@@ -275,8 +275,18 @@ def test_every_card_says_what_to_measure_on_its_gauge():
         "peg_hole": cards.peg_hole(diameter=6.0, length=6.0, fit="slide", ctx=r),
         "snap_lid": cards.snap_lid(opening=(60.0, 40.0), wall=2.0, ctx=r),
         "screw_boss": cards.screw_boss("M3", "self_tap", height=20.0, plate=2.4, ctx=r),
+        "snap_hook": cards.snap_hook(length=10.0, width=6.0, wall=2.0, ctx=r),
+        "standoff": cards.standoff("M3", "heat_set", height=8.0, base="gussets", ctx=r),
     }
-    assert set(made) == set(cards.CARDS)
+    # A card with a single half makes no fit, so it has no gauge to calibrate from: its
+    # coupon has nothing to measure.
+    single = {
+        "vent_grid": cards.vent_grid(size=(20.0, 10.0), wall=2.0, opening=2.5, ctx=r),
+        "port_cutout": cards.port_cutout("sample_phone", "usb_c", wall=2.0, ctx=r),
+    }
+    assert set(made) | set(single) == set(cards.CARDS)
+    for kind, card in single.items():
+        assert card.half_b is None and card.gauge_set().dimensions == [], kind
     for kind, card in made.items():
         gauge = card.gauge_set()
         # (The gauge of a snap lid is a short piece of it: its sizes are the gauge's own.)

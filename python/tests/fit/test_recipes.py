@@ -1,0 +1,728 @@
+"""The recipes of `hotend_fit.recipes`.
+
+Each one builds through the engine worker as the core runs it, inside the real
+`hotend-sandbox` engine profile when the launcher is built (the plain worker otherwise), at
+its defaults in PLA and in PETG, with the check options a print of the product asks for
+(orientation as prepared, contract, undeclared joints): no check fails, the joints and fit
+classes are the expected ones, the warnings are exactly the known ones, and a build stays
+under the time limit. Two or three facts of each are measured on the solid built in this
+process. The range sampler runs over every declared range of every recipe, and nothing
+fails. `read_docs` answers a plain question, and a tag alone, with the recipe, code
+included and not cut off.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import math
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from build123d import Vector
+from fit_helpers import context
+
+import hotend_fit.recipes
+from hotend_engine import docs
+from hotend_fit import cards, fit
+from hotend_fit.recipes import list_recipes
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
+
+from agent_fake_core import sandbox_launcher
+from result_contract import check_job_result
+
+RECIPES = Path(hotend_fit.recipes.__file__).parent
+WORKER = (sys.executable, "-I", "-m", "hotend_engine.worker")
+# A recipe is short: one build of it, checks included, stays well under this (seconds).
+BUILD_LIMIT_S = 60.0
+# The gateway shows at most this much of one docs entry (render.rs, docs_report).
+SHOWN_CHARS = 1500
+# The checks a print of the product asks for (the engine tests' ASKED_CHECKS).
+PRODUCT_CHECKS = {"enabled": True, "min_wall": 0.8, "verify_determinism": False,
+                  "orientation": "prepared", "contract": True, "undeclared_joints": True}
+FAMILIES = {"PLA": "pla-basic", "PETG": "petg-hf"}
+# What a maker would ask, in plain words, and the recipe that must answer it.
+QUESTIONS = {
+    "box_snap_lid": "box with a snap lid",
+    "box_screw_lid": "box with a screwed lid",
+    "divider_tray": "tray with dividers",
+    "drawer_organiser": "drawer organiser",
+    "teardrop_hole": "teardrop hole",
+    "keyhole_hanger": "keyhole",
+    "label_recess": "label recess",
+    "side_text": "text on a side face",
+    "heat_set_insert": "insert",
+    "magnet_pocket": "magnet pocket",
+    "split_two_parts": "split a part that is too big into two parts",
+    "vented_wall": "ventilation slots in a wall",
+    "cable_slot": "cable slot",
+    "board_on_standoffs": "mount a circuit board on standoffs",
+    "hinge_pin": "hinge",
+    "snap_hook_closure": "snap hook latch",
+    "port_opening": "usb port opening",
+    "fillet_refused": "fillet fails",
+    "wall_bracket": "shelf bracket for the wall",
+    "knob_d_shaft": "knob for a d shaft",
+    "device_stand": "phone stand",
+    "spacer_washer": "spacer for a screw",
+    "tube_clip": "clip for a tube",
+}
+# Words that are only in a recipe's Tags line: each finds its recipe first of every kind.
+TAG_ONLY = {"pcb": "board_on_standoffs", "organizer": "drawer_organiser",
+            "magnetic": "magnet_pocket"}
+# Tag phrases that also name an API entry or another recipe: the recipes that carry the
+# phrase, in order, are the first recipe hits (an API class named for it may come first).
+TAG_PHRASES = {"wall mount": ["wall_bracket", "keyhole_hanger"],
+               "press fit": ["magnet_pocket"], "pegs": ["split_two_parts"]}
+# The joints a recipe makes: card, how many, and the fit classes of their pairs.
+JOINTS = {
+    "box_snap_lid": ("snap_lid", 1, {"slide", "snap", "snug", "loose"}),
+    "box_screw_lid": ("screw_boss", 4, {"thread_tap", "thread_free"}),
+    "heat_set_insert": ("screw_boss", 1, {"press", "loose", "thread_free"}),
+    "board_on_standoffs": ("standoff", 4, {"thread_tap", "thread_free"}),
+    "hinge_pin": ("peg_hole", 1, {"slide"}),
+    "split_two_parts": ("peg_hole", 2, {"slide", "loose"}),
+    "snap_hook_closure": ("snap_hook", 2, {"slide", "snap", "loose"}),
+}
+# The cards the single-half recipes use (no joint to count).
+SINGLE = {"vented_wall": "vent_grid", "port_opening": "port_cutout"}
+# The recipes that take a gap from ctx.fit.clearance without a card: fit_pairs says so.
+UNVERIFIED = {"keyhole_hanger", "magnet_pocket", "cable_slot", "knob_d_shaft", "wall_bracket",
+              "spacer_washer", "tube_clip", "drawer_organiser", "label_recess", "device_stand"}
+# Builds beyond the defaults: the fillet recipe's default radius is refused on purpose, so
+# its fallback runs; with a radius the rim takes, the first fillet does.
+EXTRA = {"fillet_taken": ("fillet_refused", {"radius": 0.5}, "PLA")}
+
+
+def run_recipe(root: Path, name: str, recipe: str, params: dict, family: str) -> tuple[dict, float]:
+    job = root / name
+    job.mkdir()
+    shutil.copy(RECIPES / f"{recipe}.py", job / "model.py")
+    request_context = context()
+    request_context["material"] = {"id": FAMILIES[family], "family": family}
+    request = {
+        "protocol": 0, "op": "build", "model_path": "model.py", "params": params,
+        "context": request_context,
+        "outputs": {"step": False, "brep": True, "mesh": True, "views": []},
+        "checks": PRODUCT_CHECKS,
+        "limits": {"wall_seconds": BUILD_LIMIT_S, "max_triangles": 2_000_000},
+    }
+    (job / "request.json").write_text(json.dumps(request), encoding="utf-8")
+    command, env = [*WORKER, str(job)], None
+    launcher = sandbox_launcher()
+    if launcher is not None:
+        prefix = [str(launcher), "run", "--profile", "engine", "--job", str(job)]
+        for path in (Path(sys.prefix), Path(sys.base_prefix), Path(__file__).resolve().parents[2]):
+            prefix += ["--ro", str(path.resolve())]
+        command, env = [*prefix, "--", *command], {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+    started = time.perf_counter()
+    done = subprocess.run(command, capture_output=True, text=True, timeout=2 * BUILD_LIMIT_S,
+                          cwd=root, check=False, env=env)
+    elapsed = time.perf_counter() - started
+    assert done.returncode == 0, done.stderr[-2000:]
+    check_job_result(job)
+    return json.loads((job / "result.json").read_text(encoding="utf-8")), elapsed
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory) -> dict[str, tuple[dict, float]]:
+    root = tmp_path_factory.mktemp("recipes")
+    jobs = {f"{name}-{family}": (name, {}, family)
+            for name in list_recipes() for family in FAMILIES} | EXTRA
+    started = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        done = dict(zip(jobs, pool.map(lambda item: run_recipe(root, item[0], *item[1]),
+                                       jobs.items()), strict=True))
+    print(f"\n{len(jobs)} recipe builds in {time.perf_counter() - started:.1f} s "
+          f"({'hotend-sandbox' if sandbox_launcher() else 'plain worker'}, 4 at a time)")
+    return done
+
+
+def warns(result: dict) -> list[tuple[str, str, str]]:
+    return sorted((c["id"], c["data"].get("kind", ""), c["part"] or "")
+                  for c in result["checks"] if c["status"] == "warn")
+
+
+# --- the list -------------------------------------------------------------------------------
+
+
+def test_there_are_twenty_to_thirty_recipes_and_the_listing_names_each():
+    names = list_recipes()
+    assert 20 <= len(names) <= 30
+    assert sorted(QUESTIONS) == names
+    listed = hotend_fit.recipes.list_recipes.__doc__
+    import re
+
+    named = re.findall(r"\b([a-z]+(?:_[a-z]+)+)\b", listed.split("<name>`:", 1)[1])
+    assert named == names, listed
+    assert {spec[0] for spec in JOINTS.values()} | set(SINGLE.values()) == set(cards.CARDS)
+
+
+# --- built through the worker ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("name", sorted(QUESTIONS))
+def test_the_recipe_builds_in_the_worker_and_no_check_fails(built, name, family):
+    result, elapsed = built[f"{name}-{family}"]
+    assert result["status"] == "ok", (result["error"], [
+        (c["id"], c["part"], c["message"][:200]) for c in result["checks"]
+        if c["status"] == "fail"])
+    assert [c for c in result["checks"] if c["status"] == "fail"] == []
+    assert result["timings"]["total_s"] < BUILD_LIMIT_S and elapsed < BUILD_LIMIT_S
+    joints = [c for c in result["checks"] if c["id"] == "fit_pairs"
+              and c["data"].get("kind") == "joint"]
+    pairs = [c for c in result["checks"] if c["id"] == "fit_pairs"
+             and c["data"].get("kind") == "pair"]
+    card, count, classes = JOINTS.get(name, (None, 0, set()))
+    assert len(joints) == count and all(c["status"] == "pass" for c in joints)
+    assert {c["data"]["card"] for c in joints} == ({card} if card else set())
+    assert {c["data"]["fit_class"] for c in pairs} == classes
+    assert all(c["status"] == "pass" for c in pairs)
+    contract = [c for c in result["checks"] if c["id"] == "contract"
+                and c["status"] != "skipped"]
+    assert len(contract) == (1 if name == "box_screw_lid" else 0)
+    assert all("is met" in c["message"] for c in contract)
+    unverified = [c for c in result["checks"] if c["id"] == "fit_pairs"
+                  and c["data"].get("kind") == "unverified"]
+    assert bool(unverified) is (name in UNVERIFIED)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("name", sorted(QUESTIONS))
+def test_the_warnings_are_exactly_the_known_ones(built, name, family):
+    result, _ = built[f"{name}-{family}"]
+    assert warns(result) == WARNS[name], warns(result)
+
+
+def test_a_fillet_the_kernel_refuses_falls_back_and_still_builds(built):
+    refused, _ = built["fillet_refused-PLA"]
+    assert refused["stdout"].startswith("refused: Failed creating a fillet with radius of 1.5")
+    # The retry just under half the wall is taken: one refusal, no chamfer.
+    assert refused["stdout"].count("refused:") == 1 and "chamfer" not in refused["stdout"]
+    taken, _ = built["fillet_taken"]
+    assert taken["status"] == "ok" and taken["stdout"] == ""
+
+
+# --- measured on the solid --------------------------------------------------------------------
+
+
+def build_here(name: str, params: dict | None = None, family: str = "PLA"):
+    """The recipe built in this process, as the worker builds it: (parts, p, resolver)."""
+    from hotend_engine.context import BuildContext
+    from hotend_engine.model import StdoutCapture, load_model, merge_params, run_build
+    from hotend_engine.parts import parts_from_build
+    from hotend_engine.request import Context
+
+    model = load_model(RECIPES / f"{name}.py")
+    raw = context()
+    raw["material"] = {"id": FAMILIES[family], "family": family}
+    resolver = fit.resolver_for(raw)
+    parsed = Context.model_validate(raw)
+    ctx = BuildContext(parsed.printer, parsed.material, resolver)
+    p = merge_params(model.param_specs, params or {})
+    parts = parts_from_build(model, run_build(model, p, ctx, StdoutCapture()))
+    return {part.name: part.shape for part in parts}, p, resolver
+
+
+def inside(shape, x, y, z) -> bool:
+    return shape.is_inside(Vector(x, y, z))
+
+
+def size(shape) -> tuple[float, float, float]:
+    return tuple(round(v, 3) for v in shape.bounding_box().size)
+
+
+def _edge(shape, air, solid, steps: int = 40) -> tuple[float, float, float]:
+    """The point where the segment from `air` to `solid` meets the solid, by bisection."""
+    a, b = Vector(*air), Vector(*solid)
+    for _ in range(steps):
+        mid = (a + b) * 0.5
+        a, b = (a, mid) if shape.is_inside(mid) else (mid, b)
+    return tuple((a + b) * 0.5)
+
+
+def air_span(shape, point, axis, reach: float = 100.0, step: float = 0.1) -> float:
+    """The length of the run of air through `point` (in air) along `axis` ((1, 0, 0)...):
+    the opening measured on the solid, to the classifier's 1e-6 mm a side."""
+    origin, direction = Vector(*point), Vector(*axis)
+    assert not shape.is_inside(origin), point
+    ends = []
+    for sign in (1, -1):
+        reached = 0.0
+        while not shape.is_inside(origin + direction * (sign * (reached + step))):
+            reached += step
+            assert reached < reach, (point, axis, sign)
+        edge = _edge(shape, origin + direction * (sign * reached),
+                     origin + direction * (sign * (reached + step)))
+        ends.append((Vector(*edge) - origin).length)
+    return sum(ends)
+
+
+def facts_board_on_standoffs(parts, p, r):
+    assert size(parts["base"])[:2] == (p.pitch_x + 16, p.pitch_y + 16)
+    post = (p.pitch_x / 2, p.pitch_y / 2)
+    assert inside(parts["base"], post[0] + 2.5, post[1], 5) and not inside(
+        parts["base"], *post, 5)                                  # a post, its pilot hole
+    assert not inside(parts["plate"], *post, 2 + p.height + 0.8)  # the screw's hole
+    # Each post stands on a concave foot: solid just outside the post, just above the floor.
+    card = cards.standoff("M3", height=p.height, plate=1.6, base="fillet", ctx=r)
+    assert inside(parts["base"], post[0] + card.boss_diameter / 2 + 0.3, post[1], 2.0 + 0.1)
+
+
+def facts_box_screw_lid(parts, p, r):
+    from build123d import GeomType
+
+    assert size(parts["box"]) == (p.width + 4, p.depth + 4, p.height)
+    assert parts["lid"].bounding_box().max.Z == pytest.approx(p.height + 2.4)
+    assert len(parts["lid"].faces().filter_by(GeomType.CYLINDER)) == 4
+
+
+def facts_box_snap_lid(parts, p, r):
+    assert size(parts["box"]) == (p.width + 2 * p.wall, p.depth + 2 * p.wall, p.height)
+    assert not inside(parts["box"], 0, 0, p.height / 2)
+    assert parts["lid"].bounding_box().min.Z < p.height  # the rails hang into the box
+
+
+def facts_cable_slot(parts, p, r):
+    gap = r.clearance("loose", p.cable, printed_peg=False).hole_delta
+    radius = p.cable / 2 + gap
+    bottom = max(p.wall + radius + 2, p.height - 2 * p.cable)
+    x = -(p.width / 2 + p.wall / 2)
+    box = parts["box"]
+    assert not inside(box, x, 0, bottom + 0.5)
+    assert inside(box, x, 0, bottom - radius - 0.5)
+    # The slot is the cable and two loose gaps wide.
+    assert air_span(box, (x, 0, bottom + 1.0), (0, 1, 0)) == pytest.approx(2 * radius, abs=1e-5)
+    # A thick cable in a low box: the slot keeps 2 mm of wall above the floor.
+    low, q, _ = build_here("cable_slot", {"cable": 15.0, "height": 20.0})
+    box = low["box"]
+    x = -(q.width / 2 + q.wall / 2)
+    assert inside(box, x, 0, q.wall + 1.0)                    # wall under the slot
+    assert inside(box, x + q.wall, 0, q.wall / 2)             # the floor next to it
+
+
+def facts_device_stand(parts, p, r):
+    # The recipe's design choices, written here: ledge 6 mm, lip 12 mm, lip 10 mm thick.
+    ledge, lip, front = 6.0, 12.0, 10.0
+    assert lip > ledge
+    stand = parts["stand"]
+    assert inside(stand, front / 2, 0, lip - 0.5) and not inside(stand, front / 2, 0, lip + 0.5)
+    assert not inside(stand, front + 1, 0, ledge + 0.5)     # the lip is higher than the ledge
+    assert inside(stand, front + 1, 0, ledge - 0.5)
+    # The slot just above the ledge is the device and two loose gaps wide (the back leans
+    # away by 0.05 / tan(angle) at that height).
+    a = math.radians(p.angle)
+    gap = r.clearance("loose", p.thick, printed_peg=False).hole_delta
+    x0 = front + p.thick + 2 * gap
+    z = ledge + 0.05
+    assert air_span(stand, (front + 1, 0, z), (1, 0, 0)) == pytest.approx(
+        p.thick + 2 * gap + 0.05 / math.tan(a), abs=1e-5)
+    # The back face starts at the slot's far side on the ledge and runs `back` long at
+    # `angle`: solid just behind it, air just in front, along its whole length.
+    assert stand.bounding_box().max.Z == pytest.approx(ledge + p.back * math.sin(a), abs=1e-3)
+    for f in (0.05, 0.5, 0.95):
+        x, z = x0 + f * p.back * math.cos(a), ledge + f * p.back * math.sin(a)
+        nx, nz = math.sin(a), -math.cos(a)                  # into the back
+        assert inside(stand, x + 0.3 * nx, 0, z + 0.3 * nz), f
+        assert not inside(stand, x - 0.3 * nx, 0, z - 0.3 * nz), f
+    # Printed on its side (PRINT +y up) every layer is the whole profile: the stand is the
+    # profile extruded across, the same at both ends.
+    ends = sorted((f for f in stand.faces() if abs(f.normal_at(f.center()).Y) > 0.99),
+                  key=lambda f: f.center().Y)
+    assert len(ends) == 2 and ends[0].area == pytest.approx(ends[1].area, rel=1e-9)
+    assert stand.volume == pytest.approx(ends[0].area * p.width, rel=1e-6)
+
+
+def facts_divider_tray(parts, p, r):
+    inner = p.length - 2 * p.wall
+    cell = (inner - (p.cells - 1) * p.wall) / p.cells
+    for i in range(p.cells):
+        assert not inside(parts["tray"], -inner / 2 + cell / 2 + i * (cell + p.wall), 0, 10)
+    for i in range(1, p.cells):
+        assert inside(parts["tray"], -inner / 2 + i * (cell + p.wall) - p.wall / 2, 0, 10)
+
+
+def facts_drawer_organiser(parts, p, r):
+    # A loose gap all round the drawer, across X and across Y.
+    gx, gy = (r.clearance("loose", n, printed_hole=False).gap for n in (p.length, p.width))
+    assert size(parts["organiser"])[:2] == (pytest.approx(p.length - 2 * gx, abs=1e-3),
+                                            pytest.approx(p.width - 2 * gy, abs=1e-3))
+    assert 0 < gx < 1 and 0 < gy < 1
+
+
+def facts_fillet_refused(parts, p, r):
+    tray = parts["tray"]
+    assert size(tray) == (p.width, p.depth, p.height)
+    assert not inside(tray, p.width / 2 - 0.05, 0, p.height - 0.05)   # the rim is rounded
+    assert inside(tray, p.width / 2 - p.wall / 2, 0, p.height - 1.0)
+
+
+def facts_heat_set_insert(parts, p, r):
+    top = 2.0 + p.boss
+    assert not inside(parts["base"], 0, 0, top - 1)       # the insert's hole
+    assert inside(parts["base"], 3.5, 0, top - 1)          # the boss around it
+    assert not inside(parts["cover"], 0, 0, top + 1)       # the screw's hole
+
+
+def facts_hinge_pin(parts, p, r):
+    k = p.knuckle
+    assert not inside(parts["leaf_a"], -k / 2, 0, 4.0)     # A's knuckle is a through hole
+    assert inside(parts["leaf_b"], -k / 2, 0, 4.0)         # B's pin runs through it
+
+
+def facts_keyhole_hanger(parts, p, r):
+    from hotend_fit.cards import standards
+
+    s = standards.screw("ST4.2")
+    head = s.head_diameter + 2 * r.clearance("loose", s.head_diameter, printed_peg=False).gap
+    shank = s.diameter + 2 * r.clearance("thread_free", s.diameter, printed_peg=False).gap
+    top_edge = 8.0                                     # the recipe's design choice
+    y0, plate = p.height / 2 - head - top_edge, parts["hanger"]
+    assert not inside(plate, 0, y0, p.thick / 2)                       # the entry
+    beside = s.diameter / 2 + 0.6
+    assert not inside(plate, beside, y0 + head, 0.5)                    # the head's pocket
+    assert inside(plate, beside, y0 + head, p.thick - 0.3)             # the skin over it
+    # Measured: the entry takes the head with a loose gap, the slot the shank with a
+    # thread_free gap, and the pocket behind it the head again.
+    assert air_span(plate, (0, y0, p.thick / 2), (1, 0, 0)) == pytest.approx(head, abs=1e-5)
+    assert air_span(plate, (0, y0 + head, p.thick - 0.3), (1, 0, 0)) == pytest.approx(
+        shank, abs=1e-5)
+    assert air_span(plate, (0, y0 + head, 0.3), (1, 0, 0)) == pytest.approx(head, abs=1e-5)
+
+
+def facts_knob_d_shaft(parts, p, r):
+    knob = parts["knob"]
+    assert inside(knob, p.shaft / 2 - p.flat / 2, 0, 5)     # the flat
+    assert not inside(knob, -p.shaft / 2 + 0.2, 0, 5)       # the round side of the bore
+    count = math.floor(math.pi * p.diameter / 4)
+    angle = math.radians(360 / count / 2)
+    assert inside(knob, (p.diameter / 2 - 0.5) * math.cos(angle),
+                  (p.diameter / 2 - 0.5) * math.sin(angle), 5)
+    # The bore is the shaft and a snug gap: across the round part, and to the flat.
+    gap = r.clearance("snug", p.shaft, printed_peg=False).hole_delta
+    assert air_span(knob, (0, 0, 5), (0, 1, 0)) == pytest.approx(p.shaft + 2 * gap, abs=1e-5)
+    flat = _edge(knob, (0, 0, 5), (p.shaft, 0, 5))[0]
+    assert flat == pytest.approx(p.shaft / 2 - p.flat + gap, abs=1e-5)
+
+
+def facts_label_recess(parts, p, r):
+    from build123d import Align, Box, Pos
+
+    block = parts["block"]
+    assert not inside(block, 0, 0, p.height - p.recess / 2)
+    assert inside(block, 0, 0, p.height - p.recess - 0.1)
+    # A square-cornered label of the declared size lies in the pocket touching nothing.
+    label = Pos(0, 0, p.height) * Box(p.label_w, p.label_h, p.recess,
+                                      align=(Align.CENTER, Align.CENTER, Align.MAX))
+    overlap = block & label                                  # None when nothing is common
+    assert overlap is None or overlap.volume < 1e-9
+
+
+def facts_magnet_pocket(parts, p, r):
+    holder = parts["holder"]
+    assert size(holder)[0] == pytest.approx(p.magnet_d + 2 * p.rim)
+    top = holder.bounding_box().max.Z
+    assert not inside(holder, 0, 0, top - p.magnet_t / 2)
+    assert inside(holder, 0, 0, p.floor / 2)
+    # The pocket is the magnet and a press gap across, and a loose gap along Z deep.
+    side = r.clearance("press", p.magnet_d, printed_peg=False).hole_delta
+    depth = r.clearance("loose", p.magnet_t, axis="z", printed_peg=False).hole_delta
+    assert air_span(holder, (0, 0, top - p.magnet_t / 2), (1, 0, 0)) == pytest.approx(
+        p.magnet_d + 2 * side, abs=1e-5)
+    bottom = _edge(holder, (0, 0, top - 0.1), (0, 0, 0.1))[2]
+    assert top - bottom == pytest.approx(p.magnet_t + depth, abs=1e-5)
+
+
+def facts_port_opening(parts, p, r):
+    dock = parts["dock"]
+    assert not inside(dock, 0, -65.0 - 1.2, 4.6)       # the USB-C opening
+    # Open above it, all the way up: no solid over the port in front of the phone.
+    top = dock.bounding_box().max.Z
+    for k in range(int(top / 0.25) + 2):
+        assert not inside(dock, 0, -65.0 - 1.2, 4.6 + 0.25 * k), 4.6 + 0.25 * k
+    assert not inside(dock, -18.0, -65.0 - 1.2, 4.0)   # a microphone's hole
+
+
+def facts_side_text(parts, p, r):
+    from build123d import GeomType
+
+    block = parts["block"]
+    box = block.bounding_box()
+    assert box.min.Y == pytest.approx(-p.depth / 2 - p.relief)
+    assert (box.min.X + box.max.X) / 2 == pytest.approx(0.0, abs=1e-5)
+    # The letters' front faces are centred on the face in Z too.
+    fronts = [f for f in block.faces() if f.geom_type == GeomType.PLANE
+              and f.center().Y == pytest.approx(box.min.Y, abs=1e-5)]
+    low = min(f.bounding_box().min.Z for f in fronts)
+    high = max(f.bounding_box().max.Z for f in fronts)
+    assert (low + high) / 2 == pytest.approx(p.height / 2, abs=1e-5)
+
+
+def facts_snap_hook_closure(parts, p, r):
+    assert not inside(parts["box"], 0, p.depth / 2 + 1.0, p.height - p.arm + 1.0)  # a window
+    assert inside(parts["lid"], 0, p.depth / 2 - 1.0, p.height - 1.0)             # an arm
+
+
+def facts_spacer_washer(parts, p, r):
+    spacer = parts["spacer"]
+    assert size(spacer)[0] == pytest.approx(p.outer)
+    assert not inside(spacer, 0, 0, p.height / 2) and inside(spacer, p.outer / 2 - 0.5, 0, 1)
+    # The hole is an M4 screw and the thread_free gap all round.
+    s = cards.standards.screw("M4")
+    gap = r.clearance("thread_free", s.diameter, printed_peg=False).gap
+    assert air_span(spacer, (0, 0, p.height / 2), (1, 0, 0)) == pytest.approx(
+        s.diameter + 2 * gap, abs=1e-5)
+
+
+def facts_split_two_parts(parts, p, r):
+    assert parts["left"].bounding_box().min.X == pytest.approx(-p.length / 2)
+    assert parts["right"].bounding_box().min.X == pytest.approx(-8.0)   # the pegs reach in
+
+
+def facts_teardrop_hole(parts, p, r):
+    radius = p.hole / 2
+    apex = p.height / 2 + radius / math.sin(math.radians(45.0))
+    assert not inside(parts["block"], 0, 0, apex - 0.1)
+    assert inside(parts["block"], 0, 0, apex + 0.3)
+
+
+def facts_tube_clip(parts, p, r):
+    radius = p.tube / 2 + r.clearance("snug", p.tube, printed_peg=False).hole_delta
+    centre = radius + p.wall
+    clip = parts["clip"]
+    assert not inside(clip, 0, 0, centre + radius + p.wall / 2)   # the mouth at the top
+    assert inside(clip, radius + p.wall / 2, 0, centre)            # the ring's side
+    # The bore is the tube and a snug gap.
+    assert air_span(clip, (0, 0, centre), (1, 0, 0)) == pytest.approx(2 * radius, abs=1e-5)
+    # The mouth follows its slider: a point 52 degrees off the top of the ring is in the
+    # mouth when it opens 130 degrees, and in the ring when it opens 80.
+    for mouth, open_ in ((130.0, True), (80.0, False)):
+        built, q, rr = build_here("tube_clip", {"mouth": mouth})
+        rq = q.tube / 2 + rr.clearance("snug", q.tube, printed_peg=False).hole_delta
+        a, mid = math.radians(52.0), rq + q.wall / 2
+        point = (mid * math.sin(a), 0, rq + q.wall + mid * math.cos(a))
+        assert inside(built["clip"], *point) is not open_, mouth
+
+
+def facts_vented_wall(parts, p, r):
+    from build123d import GeomType
+
+    # 28 mm slots are split by a tie at the middle height: probe 5 mm above it.
+    x, z = p.width / 2 + p.wall / 2, (p.height + p.wall) / 2 + 5.0
+    hits = sum(not inside(parts["box"], x, y, z)
+               for y in [i * 0.5 for i in range(-20, 21)])
+    assert hits >= 10                                   # openings across the end wall
+    # Slots have round ends; with `hexagons` the openings are flat-sided only.
+    assert parts["box"].faces().filter_by(GeomType.CYLINDER)
+    hexed, q, _ = build_here("vented_wall", {"hexagons": 1})
+    assert not hexed["box"].faces().filter_by(GeomType.CYLINDER)
+    assert hexed["box"].volume < (q.width + 2 * q.wall) * (q.depth + 2 * q.wall) * q.height - (
+        q.width * q.depth * (q.height - q.wall)) - 100      # and it has openings
+
+
+def facts_wall_bracket(parts, p, r):
+    from build123d import GeomType
+
+    s = cards.standards.screw("ST4.2")
+    d = s.diameter + 2 * r.clearance("thread_free", s.diameter, printed_peg=False).gap
+    bracket, t, top, bed = parts["bracket"], p.thick, p.arm - p.thick, -p.width / 2
+    # The arm is on top, the leg hangs down, the rib is under the arm on the bed face (-y).
+    assert size(bracket)[2] == pytest.approx(p.arm, abs=1e-3)
+    assert inside(bracket, p.arm - 1, 0, top + t / 2) and not inside(bracket, p.arm - 1, 0, 1)
+    assert inside(bracket, t + 1, bed + 0.5, top - 1)                # the rib ...
+    assert inside(bracket, t + 1, bed + t - 0.5, top - 1)            # ... t thick from the bed
+    assert not inside(bracket, t + 1, bed + t + 0.5, top - 1)
+    assert inside(bracket, 0.4 * p.arm / 2, bed + t / 2, top - 0.5)
+    # The holes, where this test puts them: the upper one beside the rib with room for the
+    # screw's head under the arm, the lower one near the foot.
+    head = s.head_diameter / 2
+    upper = (bed + t + head + 0.5, top - head - 0.5)
+    lower = (0.0, 1.5 * d)
+    for y, z in (upper, lower):
+        for x in (0.1, t / 2, t - 0.1):                             # through the leg ...
+            assert not inside(bracket, x, y, z), (x, y, z)
+        assert air_span(bracket, (t / 2, y, z), (0, 1, 0)) == pytest.approx(d, abs=1e-5)
+        # ... and on the room side the head and the screwdriver find air: on the axis and
+        # on a ring of the head's radius, in front of the leg.
+        for x in (t + 0.2, t + 3.0, t + 10.0):
+            assert not inside(bracket, x, y, z), ("axis", x, y, z)
+        for k in range(12):
+            angle = 2 * math.pi * k / 12
+            ring = (y + head * math.cos(angle), z + head * math.sin(angle))
+            assert not inside(bracket, t + 0.2, *ring), ("head", ring)
+    assert lower[1] < 0.25 * p.arm                                  # near the leg's foot
+    # Printed +y up (PRINT): no flat face looks down anywhere above the bed; the holes' round
+    # roofs are the only surfaces that face down.
+    hanging = [face.area for face in bracket.faces() if face.geom_type == GeomType.PLANE
+               and face.normal_at(face.center()).Y < -0.99 and face.center().Y > bed + 1e-6]
+    assert hanging == []
+
+
+@pytest.mark.parametrize("name", sorted(QUESTIONS))
+def test_measured_facts_of_the_built_recipe(name):
+    parts, p, r = build_here(name)
+    globals()[f"facts_{name}"](parts, p, r)
+
+
+# The orientation each part is prepared in when its recipe states one (PRINT), as the check
+# results report it: (x, y, z) up.
+PRINTED = {"hinge_pin": {"leaf_a": [1, 0, 0], "leaf_b": [-1, 0, 0]},
+           "split_two_parts": {"left": [1, 0, 0], "right": [-1, 0, 0]},
+           "wall_bracket": {"bracket": [0, 1, 0]}, "device_stand": {"stand": [0, 1, 0]}}
+
+
+@pytest.mark.parametrize("name", sorted(PRINTED))
+def test_a_stated_print_orientation_is_the_one_prepared(built, name):
+    result, _ = built[f"{name}-PLA"]
+    found = {c["part"]: c["data"]["orientation"] for c in result["checks"]
+             if c["id"] == "overhangs" and "orientation" in c["data"]}
+    assert set(found) == set(PRINTED[name]), found
+    for part, up in PRINTED[name].items():
+        assert found[part]["source"] == "preferred", found[part]
+        assert found[part]["up"] == pytest.approx(up, abs=1e-9), found[part]
+
+
+# --- every declared range -------------------------------------------------------------------
+
+
+FINER, FINER_SWEEP = {"knob_d_shaft"}, 9
+
+
+@pytest.fixture(scope="module")
+def sampled() -> dict[str, dict]:
+    import functools
+    import multiprocessing
+
+    from fit_helpers import X2D_CONTEXT
+
+    from hotend_fit.sampler import sample_ranges
+
+    names = list_recipes()
+    run = functools.partial(sample_ranges, context=X2D_CONTEXT, seed=1, random_samples=0,
+                            sweep=3, max_builds=120)
+    # Steps of a few mm through each range where a recipe's shape changes with the size
+    # (the knob's groove count follows its diameter).
+    finer = functools.partial(sample_ranges, context=X2D_CONTEXT, seed=1, random_samples=0,
+                              sweep=FINER_SWEEP, max_builds=120)
+    started = time.perf_counter()
+    # Spawned, not forked: this process has the CAD kernel loaded and threads running, and a
+    # forked child can hang on a lock one of them held.
+    spawn = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=4, mp_context=spawn) as pool:
+        futures = [pool.submit(finer if name in FINER else run, RECIPES / f"{name}.py")
+                   for name in names]
+        reports = [future.result() for future in futures]
+    print(f"\nrange sampler over {len(names)} recipes in {time.perf_counter() - started:.1f} s")
+    return dict(zip(names, reports, strict=True))
+
+
+@pytest.mark.parametrize("name", sorted(QUESTIONS))
+def test_every_declared_range_passes_the_sampler(sampled, name):
+    report = sampled[name]
+    assert report["failures"] == [] and not report["truncated"], report
+
+
+# --- the text ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", sorted(QUESTIONS))
+def test_the_recipe_says_what_it_shows_declares_honest_provenance_and_types_no_gap(name):
+    source = (RECIPES / f"{name}.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    doc = ast.get_docstring(tree)
+    assert doc and ": " in doc.split("\n")[0] and "\nTags: " in f"\n{doc}"
+    params = next(node.value for node in tree.body if isinstance(node, ast.Assign)
+                  and node.targets[0].id == "PARAMS")
+    for spec in ast.literal_eval(params).values():
+        assert spec["provenance"] in ("measured", "standard", "calibrated", "guessed", "style")
+        if spec["provenance"] == "guessed":
+            assert "measure" in spec.get("label", "").lower()
+    for word in ("clearance=", "gap=", "tolerance="):
+        assert word not in source
+    card = JOINTS.get(name, (SINGLE.get(name),))[0]
+    if card:
+        assert f"cards.{card}(" in source
+
+
+@pytest.fixture(scope="module")
+def index():
+    return docs.build_index()[0]
+
+
+@pytest.mark.parametrize("name", sorted(QUESTIONS))
+def test_read_docs_finds_the_recipe_by_a_plain_question(index, name):
+    hits = docs.search(index, QUESTIONS[name], 5)  # read_docs' default limit
+    found = [hit for hit in hits if hit["kind"] == "recipe"]
+    assert found and found[0]["name"] == f"hotend_fit.recipes.{name}", [h["name"] for h in hits]
+    doc = found[0]["doc"]
+    # The answer is the docstring and the whole script, under the gateway's cut, in bytes too.
+    assert len(doc.encode()) < SHOWN_CHARS and not doc.endswith("[...]"), len(doc)
+    assert "def build(p, ctx):" in doc and "PARAMS = {" in doc
+    docstring = ast.get_docstring(ast.parse((RECIPES / f"{name}.py").read_text("utf-8")))
+    assert doc.startswith(docstring[:40]), doc[:80]
+
+
+@pytest.mark.parametrize(("word", "name"), TAG_ONLY.items())
+def test_a_word_only_in_the_tags_finds_the_recipe(index, word, name):
+    source = (RECIPES / f"{name}.py").read_text(encoding="utf-8")
+    assert source.count(word) == 1 and "Tags: " in source.split(word)[0].rsplit("\n", 1)[1]
+    hits = [hit["name"] for hit in docs.search(index, word, 5)]
+    assert hits and hits[0] == f"hotend_fit.recipes.{name}", hits
+
+
+@pytest.mark.parametrize(("phrase", "names"), TAG_PHRASES.items())
+def test_a_tag_phrase_finds_the_recipes_that_carry_it(index, phrase, names):
+    for name in names:
+        tags = (RECIPES / f"{name}.py").read_text(encoding="utf-8").split("Tags: ")[1]
+        assert phrase in tags.split("\n")[0].split(", "), name
+    hits = [hit["name"] for hit in docs.search(index, phrase, 5) if hit["kind"] == "recipe"]
+    assert hits[: len(names)] == [f"hotend_fit.recipes.{n}" for n in names], hits
+
+
+@pytest.mark.parametrize(("width", "height", "what"), [(20.0, 60.0, "wide"),
+                                                       (200.0, 5.0, "tall")])
+def test_side_text_refuses_text_larger_than_its_face_and_names_the_dimension(width, height,
+                                                                             what):
+    from types import SimpleNamespace
+
+    from hotend_fit.recipes import side_text
+
+    p = SimpleNamespace(width=width, depth=20.0, height=height, size=12.0, relief=0.8)
+    with pytest.raises(ValueError, match=f"mm {what}; use a smaller size"):
+        side_text.build(p, None)
+
+
+def test_api_questions_are_not_answered_with_recipes(index):
+    for query in ("extrude a sketch", "Box align", "Location rotation"):
+        assert not [hit for hit in docs.search(index, query, 5) if hit["kind"] == "recipe"]
+    assert docs.search(index, "recipes", 3)[0]["name"] == "hotend_fit.recipes.list_recipes"
+
+
+# The warnings of each recipe at its defaults, the same in PLA and PETG: (check, data kind,
+# part). `robustness`: the printer is not calibrated; `unverified`: a gap from ctx.fit
+# without a card; `overhangs` on the parts whose openings roof over in the prepared
+# orientation; `small_features` on the facets of a fillet and of the phone's outline.
+ROBUST, LOOSE = ("fit_pairs", "robustness", ""), ("fit_pairs", "unverified", "")
+WARNS: dict[str, list[tuple[str, str, str]]] = {
+    "board_on_standoffs": [], "box_screw_lid": [], "divider_tray": [], "heat_set_insert": [],
+    "side_text": [], "teardrop_hole": [],
+    "box_snap_lid": [ROBUST], "hinge_pin": [ROBUST], "split_two_parts": [ROBUST],
+    "cable_slot": [LOOSE], "device_stand": [LOOSE], "drawer_organiser": [LOOSE],
+    "keyhole_hanger": [LOOSE], "label_recess": [LOOSE], "magnet_pocket": [LOOSE],
+    "spacer_washer": [LOOSE], "tube_clip": [LOOSE],
+    "wall_bracket": [LOOSE, ("overhangs", "", "bracket")],
+    "fillet_refused": [("small_features", "", "tray")],
+    "knob_d_shaft": [LOOSE, ("overhangs", "", "knob")],
+    "port_opening": [("overhangs", "", "dock"), ("reference_fit", "pocket", ""),
+                     ("reference_fit", "provenance", ""), ("small_features", "", "dock")],
+    "snap_hook_closure": [ROBUST, ("overhangs", "", "box"), ("overhangs", "", "lid")],
+    "vented_wall": [("overhangs", "", "box")],
+}

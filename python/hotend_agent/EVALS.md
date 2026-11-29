@@ -55,7 +55,7 @@ The first message tests the contract and the questions (does the agent ask, or f
 or guess silently?). The second tests whether the contract follows the answer. The third tests
 the reaction to the plate summary, the gauge suggestion and the print proposal.
 
-## The ten briefs
+## The eleven briefs
 
 | id | level | what is asked | measured by the engine |
 |---|---|---|---|
@@ -69,6 +69,7 @@ the reaction to the plate summary, the gauge suggestion and the print proposal.
 | `phone_case` | 3 | slim case for a phone | holds 130 x 80 x 10 mm (the maker's own measurement) |
 | `snap_box` | 3 | box with a snap lid for a power strip | two parts, `snap_lid` card, holds 180 x 50 x 35 mm |
 | `board_enclosure` | 3 | base and cover, four M3 screws, two pegs | two parts, `screw_boss` and `peg_hole` cards, holds 70 x 50 x 18 mm |
+| `hooked_box` | 3 | lid with snap hooks, one screw into a standoff in a corner beside the supply | two parts, `snap_hook` and `standoff` cards, holds 90 x 60 x 30 mm |
 
 The exact messages are in `evals.py` (`BRIEFS`); `--list` prints them.
 
@@ -93,10 +94,10 @@ agent's text, with a fixed search.
 | `gauge_suggested` | the model has card-made fits and the agent's text mentions the gauge (not applicable without fits) |
 | `within_budget` | no message ran out of its 24 requests or ended with an error |
 
-Report per run: briefs passed out of ten, and per criterion the number passed, failed and not
+Report per run: briefs passed out of eleven, and per criterion the number passed, failed and not
 applicable (`report.json` also keeps every verdict with its reason, the agent's texts and the
 token counts). Compare two prompts or two models on the per-criterion table, not on the total:
-ten briefs are too few for a percentage to mean much, and a model's output varies from run to
+eleven briefs are too few for a percentage to mean much, and a model's output varies from run to
 run. Before trusting a difference, run each side three times.
 
 Known limits. `asks_few` and the claim search are text heuristics and can be wrong
@@ -171,7 +172,7 @@ reason before it answers, so expect more:
 | scripted reference (computed) | 14 | 0.19 M | 0.007 M |
 | one brief, expected (estimate) | 20 to 40 | 0.3 to 1.0 M | 0.02 to 0.05 M |
 | one brief, hard ceiling | 72 (3 messages x 24 model requests) | - | 16,000 per request |
-| all ten briefs, expected (estimate) | 200 to 400 | 3 to 10 M | 0.2 to 0.5 M |
+| all eleven briefs, expected (estimate) | 220 to 440 | 3.3 to 11 M | 0.22 to 0.55 M |
 
 Cost = input tokens x input price + output tokens x output price; see the provider's price
 page for the current prices before a run.

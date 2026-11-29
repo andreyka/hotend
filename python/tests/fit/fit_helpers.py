@@ -60,8 +60,11 @@ def write_table(folder: Path, data: dict | str | None = None, name: str = "calib
     return path
 
 
-def check_env(shapes: dict, resolver_: fit.FitResolver, mesh: bool = True, **options):
-    """A CheckEnv over in-process shapes, as the engine builds it after a build."""
+def check_env(shapes: dict, resolver_: fit.FitResolver, mesh: bool = True,
+              request_context: dict | None = None, **options):
+    """A CheckEnv over in-process shapes, as the engine builds it after a build.
+    `request_context` is the request's context (printer and material) the checks read; the
+    X2D with PLA when not given. Give the same one the resolver was made from."""
     from hotend_engine.checks import CheckEnv
     from hotend_engine.context import BuildContext
     from hotend_engine.parts import NamedPart
@@ -69,7 +72,8 @@ def check_env(shapes: dict, resolver_: fit.FitResolver, mesh: bool = True, **opt
     from hotend_engine.tessellate import tessellate
 
     parts = [NamedPart(name, shape, "#4c78a8") for name, shape in shapes.items()]
-    parsed = Context.model_validate(X2D_CONTEXT)
+    raw = request_context or X2D_CONTEXT
+    parsed = Context.model_validate({key: raw[key] for key in ("printer", "material")})
     ctx = BuildContext(parsed.printer, parsed.material, resolver_)
     tessellation = tessellate(parts) if mesh else None
     return CheckEnv(parts, ctx, CheckOptions(**options), tessellation,

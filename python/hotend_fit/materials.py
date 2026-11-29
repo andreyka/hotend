@@ -98,6 +98,29 @@ _FACTS: dict[str, MaterialFacts] = {
 _UNKNOWN = MaterialFacts("", False, None, 45.0, (0.8, 2.4), None, "any", (), (_RIGID_SOURCE,))
 FLEXIBLE_FAMILIES = tuple(name for name, facts in _FACTS.items() if facts.flexible)
 
+# SNAP_STRAIN_SOURCE. The largest bending strain a printed snap (a snap rail, the arm of a
+# snap hook) may see while it is pushed home, as a fraction, by family. These are the numbers
+# the snap_lid card has used since it was written: general practice for a snap printed with
+# its layers along the bending part, guessed. No source was found for a permissible snap
+# strain of printed PLA or PETG, and none at all for the other families of this table, so
+# those have no entry. Both snap cards read the figure through `snap_strain` and refuse a
+# filled filament (`is_filled`); for any other material without a figure snap_hook refuses
+# (print in PLA or PETG, join with screw_boss, or draw the joint by hand) and snap_lid takes
+# the lowest entry and says so. The figures are for the plain families only: a filled
+# filament (carbon or glass fibre) is stiffer and breaks sooner, so it gets none.
+SNAP_STRAIN: dict[str, float] = {"PLA": 0.02, "PETG": 0.04}
+SNAP_STRAIN_PROVENANCE = "guessed"
+# Fill codes: a word of the stated family or of the id, with any percentage after it
+# (PLA-CF, PA6-GF, pla-cf, petg-gf30), makes a filament filled whatever the other field says.
+FILL_CODES = ("cf", "gf")
+# Filler words: they count only in the id of a material without a stated family, since with
+# a family they are as often a colour ("PLA carbon black", "glass blue").
+FILL_WORDS = ("carbon", "glass")
+# Design choice: the grades an id may add to a family's name and still be that plain
+# family, read from its id alone (a finish, a flow or the slicer's brand-neutral preset, not
+# a filler): `pla-basic`, `petg-hf`, `pla-generic`.
+PLAIN_GRADES = ("basic", "generic", "matte", "hf")
+
 
 def _field(material: Any, name: str) -> str:
     value = material.get(name) if isinstance(material, dict) else getattr(material, name, None)
@@ -125,6 +148,76 @@ def material_facts(material: Any = None, family: str = "") -> MaterialFacts:
 
 def _unknown(family: str) -> MaterialFacts:
     return MaterialFacts(**{**asdict(_UNKNOWN), "family": family})
+
+
+def snap_strain(material: Any = None, family: str = "") -> float | None:
+    """The largest bending strain a printed snap of this material may see when it is pushed
+    home (a fraction: 0.02 is 2 %), or None when Hotend has no number for it. The numbers
+    are guessed (SNAP_STRAIN_SOURCE in this module).
+
+    A stated family is looked up as it is (`PETG-CF` is not `PETG`). A material without a
+    family gets a figure from its id only when the id is a family's name or a family and a
+    plain grade (`pla`, `pla-basic`, `petg-hf`, PLAIN_GRADES); any other id (`pla-cf10`,
+    `pla-wood`, `pla_aero`) gets none. A filled filament (`is_filled`) gets none."""
+    identifier, stated = _identity(material, family)
+    if is_filled(material, family):
+        return None
+    if stated:
+        return SNAP_STRAIN.get(stated)
+    words = _id_words(identifier)
+    if len(words) == 1 or (len(words) == 2 and words[1] in PLAIN_GRADES):
+        return SNAP_STRAIN.get(words[0].upper())
+    return None
+
+
+def material_label(material: Any = None, family: str = "", strain: float | None = None) -> str:
+    """How a card names the material in a sentence: the stated family; else the family
+    `snap_strain` recognised from the id (`strain` given); else the id itself, called a
+    filled or unrecognised filament, never a family guessed from its prefix. A filament the
+    id alone makes filled is named by its id, with the family stated (`'pla-cf' (stated as
+    PLA)`), and so is one without a family (`'petg-gf30'`): the cards say it is filled."""
+    identifier, stated = _identity(material, family)
+    if stated and identifier and _has_fill_code(identifier) and not _has_fill_code(stated):
+        return f"'{identifier[:40]}' (stated as {stated[:20]})"
+    if stated:
+        return stated
+    if strain is not None and identifier:
+        return _id_words(identifier)[0].upper()
+    if identifier and is_filled(material, family):
+        return f"'{identifier[:40]}'"
+    if identifier:
+        return f"'{identifier[:40]}' (a filled or unrecognised filament)"
+    return "an unknown material"
+
+
+def is_filled(material: Any = None, family: str = "") -> bool:
+    """True when the stated family or the id has a fill code as a word (FILL_CODES: `PLA-CF`,
+    `petg-gf30`, id `pla-cf` with family `PLA`), or, with no family stated, the id has a
+    filler word (FILL_WORDS: `pla carbon fibre`; not `pla carbon black` stated as PLA)."""
+    identifier, stated = _identity(material, family)
+    if _has_fill_code(stated) or _has_fill_code(identifier):
+        return True
+    return not stated and any(_bare(word) in FILL_WORDS for word in _id_words(identifier))
+
+
+def _bare(word: str) -> str:
+    return word.rstrip("0123456789")
+
+
+def _has_fill_code(text: str) -> bool:
+    return any(_bare(word) in FILL_CODES for word in _id_words(text))
+
+
+def _identity(material: Any, family: str) -> tuple[str, str]:
+    identifier = _field(material, "id") if material is not None else ""
+    if isinstance(material, str):
+        identifier = material
+    stated = (family or (_field(material, "family") if material is not None else "")).upper()
+    return identifier, stated
+
+
+def _id_words(text: str) -> list[str]:
+    return [word for word in re.split(r"[-_\s]+", text.lower()) if word]
 
 
 def is_flexible(material: Any = None, family: str = "") -> bool:

@@ -15,7 +15,7 @@ names every tool the core offers and no other.
 for such a run alone.
 """
 
-PROMPT_VERSION = "2026-11-25.5"
+PROMPT_VERSION = "2026-11-28.1"
 
 SYSTEM_PROMPT = """\
 You are Hotend's design agent: a careful mechanical designer working for a maker of \
@@ -132,8 +132,9 @@ A requirement that rests on a guess can only warn, and comes back as a question 
 (`from hotend_fit import cards`). A card builds both halves from one definition, with \
 clearances resolved from this printer's calibration, and declares the pairs that the \
 `fit_pairs` check then measures on the solids. Call `list_cards` before you first use one; \
-it lists the cards of this installation (at the time of writing `snap_lid`, `peg_hole` and \
-`screw_boss`) with their frames and arguments.
+it lists the cards of this installation (at the time of writing `snap_lid`, `peg_hole`, \
+`screw_boss`, `snap_hook`, `standoff`, and for one part only `vent_grid` and `port_cutout`) \
+with their frames and arguments.
 
 ```python
 snap = cards.snap_lid(opening=(p.width, p.depth), wall=p.wall, ctx=ctx)
@@ -152,7 +153,9 @@ card's frame; the card's documentation says where its origin and +Z are. A card 
 be built raises an error naming the dimension to change.
 - Bought parts (screws, inserts, magnets) use standard sizes through the cards, never a \
 measured guess.
-- The body around the cards is yours to design, in ordinary build123d.
+- The body around the cards is yours to design, in ordinary build123d. For a common task (a \
+box with a lid, a keyhole, a magnet pocket, a hinge) `read_docs` finds a short recipe that \
+builds at its defaults in PLA and PETG: start from it.
 
 # Bought devices
 

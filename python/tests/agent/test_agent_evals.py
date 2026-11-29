@@ -178,9 +178,9 @@ def test_the_usage_line_of_hotend_chat_is_read() -> None:
 # -- the plan ------------------------------------------------------------------------------------
 
 
-def test_there_are_ten_briefs_from_one_part_to_two_parts_with_fits() -> None:
+def test_there_are_eleven_briefs_from_one_part_to_two_parts_with_fits() -> None:
     briefs = evals.BRIEFS
-    assert len(briefs) == 10 and len({brief.id for brief in briefs}) == 10
+    assert len(briefs) == 11 and len({brief.id for brief in briefs}) == 11
     assert [brief.level for brief in briefs] == sorted(brief.level for brief in briefs)
     assert {brief.level for brief in briefs} == {1, 2, 3}
     for brief in briefs:
@@ -194,7 +194,12 @@ def test_there_are_ten_briefs_from_one_part_to_two_parts_with_fits() -> None:
         assert set(brief.expect.cards) <= set(cards.CARDS)
     two_part = [brief for brief in briefs if brief.expect.parts == (2, 2)]
     assert len(two_part) >= 3 and all(brief.level == 3 for brief in two_part)
-    assert {card for brief in two_part for card in brief.expect.cards} == set(cards.CARDS)
+    # Every card that makes a joint is asked for by a brief. A card with a single half
+    # (vent_grid, port_cutout) makes none, so it can never be one of the joints a brief
+    # expects (the joints_verified criterion).
+    joints = {name for name, card in cards.CARDS.items() if card.half_b is not None}
+    assert joints == {"snap_lid", "peg_hole", "screw_boss", "snap_hook", "standoff"}
+    assert {card for brief in two_part for card in brief.expect.cards} == joints
     # The last message asks for a print, knowing what is open: a proposal is then allowed.
     assert evals.PROFILE in evals.PRINT_REQUEST and "review" in evals.PRINT_REQUEST
     assert evals.MAX_TURNS == 24

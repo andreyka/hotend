@@ -793,14 +793,7 @@ impl Gateway {
             "list_cards" => {
                 // The cards are whatever the installed hotend_fit package defines, read
                 // through the engine's docs index so the list always matches the runtime.
-                let (versions, docs) = self
-                    .modeler
-                    .docs(
-                        &scope,
-                        "hotend_fit cards snap_lid peg_hole screw_boss gauge port",
-                        20,
-                    )
-                    .await?;
+                let (versions, docs) = self.modeler.docs(&scope, render::CARDS_QUERY, 20).await?;
                 if versions.get("hotend_fit").is_none_or(Option::is_none) {
                     return Ok(ToolOutcome::failure(
                         "not_installed",
@@ -808,10 +801,7 @@ impl Gateway {
                          runtime, so no cards are available; model the fit features directly",
                     ));
                 }
-                let cards: Vec<_> = docs
-                    .into_iter()
-                    .filter(|doc| doc.module.starts_with("hotend_fit.cards"))
-                    .collect();
+                let cards = render::card_listing(docs);
                 Ok(ToolOutcome::text(render::docs_report(&versions, &cards)))
             }
             tools::LIST_COMPONENTS => {

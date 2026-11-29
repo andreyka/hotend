@@ -7,6 +7,7 @@ from typing import Any
 from ..fit import Clearance
 from ..verify import CARD, ROUND, Side
 from .base import ABOVE_THE_BED, Card, CardError, Port
+from .rules import round_up
 
 FITS = ("press", "snug", "slide", "loose")
 MIN_DIAMETER_MM = 1.0
@@ -60,7 +61,7 @@ class PegHole(Card):
         if not length >= 0.5 * diameter:
             raise CardError(
                 f"peg length {length} mm is too short to locate a {diameter} mm peg; use at "
-                f"least {0.5 * diameter:g} mm"
+                f"least {round_up(0.5 * diameter):g} mm"
             )
         super().__init__(ctx, name, _declare=_declare)
         self.diameter, self.length = float(diameter), float(length)

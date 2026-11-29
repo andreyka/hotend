@@ -70,8 +70,10 @@ def test_the_version_is_a_date_and_a_serial() -> None:
 
 
 def test_the_prompt_stays_short() -> None:
-    # Unchanged on 2026-11-25 (the example search is in the research section alone).
-    # 12000 until 2026-11-22; the rules on facts the harness gets itself and the components
+    # Unchanged on 2026-11-25 (the example search is in the research section alone); the
+    # four cards added that day took 75 characters (14259), the pointer to the recipes 148
+    # (14407); on 2026-11-28 "builds at its defaults in PLA and PETG" 19 more (14426). 12000
+    # until 2026-11-22; the rules on facts the harness gets itself and the components
     # section added about 2100 characters.
     assert 4000 < len(SYSTEM_PROMPT) < 14500, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
@@ -346,6 +348,111 @@ def test_the_component_listing_names_the_sample_phone_with_its_sources() -> None
     assert data["unverified_by_feature"]["camera_plateau"] == 7 and "camera_plateau (7)" in line
     # One entry per component stays below the index's cut, however many ship.
     assert len(line) < docs.MAX_DOC_CHARS - 300
+
+
+def test_the_card_listing_finds_every_card_of_the_installed_library() -> None:
+    """What `list_cards` returns: the gateway searches the engine's docs index with
+    `CARDS_QUERY` (crates/hotend-core/src/gateway/render.rs), takes 20 hits and keeps those of
+    `hotend_fit.cards`. Every card's class must be among them, its documentation not cut by
+    the index, and no longer than the 1500 characters the gateway shows of an entry."""
+    from hotend_engine import docs
+
+    render = Path(__file__).resolve().parents[3] / "crates/hotend-core/src/gateway/render.rs"
+    found = re.search(r'pub const CARDS_QUERY: &str = "((?:[^"\\]|\\\n)*)";',
+                      render.read_text("utf-8"))
+    assert found, "CARDS_QUERY is not where this test reads it"
+    query = re.sub(r"\\\n\s*", "", found.group(1))
+    assert query.split()[:2] == ["hotend_fit", "cards"]
+    for name in cards.CARDS:
+        assert name in query.split(), name
+    entries, _ = docs.build_index()
+    hits = [hit for hit in docs.search(entries, query, 20)
+            if hit["module"].startswith("hotend_fit.cards")]
+    classes = {hit["name"].rsplit(".", 1)[1]: hit for hit in hits if hit["kind"] == "class"}
+    for name, card in cards.CARDS.items():
+        hit = classes.get(card.__name__)
+        assert hit is not None, f"list_cards would not show {name}"
+        assert not hit["doc"].endswith("[...]"), f"{name} is cut off by the docs index"
+        # The gateway cuts an entry at 1500 bytes (util.rs truncate), not characters.
+        assert len(hit["doc"].strip().encode()) <= 1500, name
+    assert len(cards.CARDS) == 7
+
+
+def gateway_truncate(text: str, limit: int) -> str:
+    """util.rs `truncate`: at most `limit` bytes, cut on a character boundary, then marked."""
+    raw = text.encode()
+    if len(raw) <= limit:
+        return text
+    return raw[:limit].decode("utf-8", errors="ignore") + "… [truncated]"
+
+
+def test_the_whole_card_listing_fits_the_answer_with_headroom() -> None:
+    """The gateway keeps the card classes, then `Port` (render.rs `card_listing`), and renders
+    each as `docs_report` does; the answer is cut at MAX_RESULT_TEXT (12,000 bytes). Rendered
+    the same way here, the listing must leave at least 500 bytes free."""
+    from hotend_engine import docs
+
+    render = (Path(__file__).resolve().parents[3]
+              / "crates/hotend-core/src/gateway/render.rs").read_text("utf-8")
+    limit = int(re.search(r"pub const MAX_RESULT_TEXT: usize = ([0-9_]+);", render)
+                .group(1).replace("_", ""))
+    query = re.sub(r"\\\n\s*", "", re.search(
+        r'pub const CARDS_QUERY: &str = "((?:[^"\\]|\\\n)*)";', render).group(1))
+    entries, versions = docs.build_index()
+    hits = [hit for hit in docs.search(entries, query, 20) if hit["kind"] == "class"
+            and hit["module"].startswith("hotend_fit.cards")]
+    listing = [hit for hit in hits if hit["module"] not in (
+        "hotend_fit.cards.base", "hotend_fit.cards.standards")]
+    listing += [hit for hit in hits if hit["name"] == "hotend_fit.cards.base.Port"][:1]
+    assert {hit["name"].rsplit(".", 1)[1] for hit in listing} == (
+        {card.__name__ for card in cards.CARDS.values()} | {"Port"})
+    text = "installed:" + "".join(f" {name} {version};" for name, version in versions.items())
+    text += "\n" + "".join(
+        f"\n## {hit['name']} ({hit['kind']})\n{hit['name'].rsplit('.', 1)[1]}"
+        f"{gateway_truncate(hit['signature'], 600)}\n"
+        f"{gateway_truncate(hit['doc'].strip(), 1500)}\n" for hit in listing)
+    assert "[truncated]" not in text  # every entry is shown whole
+    assert len(text.encode()) <= limit - 500, len(text.encode())
+
+
+def test_the_standoff_card_and_the_standoff_requirement_never_share_a_label() -> None:
+    """`standoff` names a feature card and a contract requirement kind. Whatever `read_docs`
+    or `list_cards` shows, the two come under different headings (the gateway's `## name
+    (kind)`) and each says in its first line which of the two it is."""
+    from hotend_engine import docs
+
+    render = Path(__file__).resolve().parents[3] / "crates/hotend-core/src/gateway/render.rs"
+    found = re.search(r'pub const CARDS_QUERY: &str = "((?:[^"\\]|\\\n)*)";',
+                      render.read_text("utf-8"))
+    assert found
+    query = re.sub(r"\\\n\s*", "", found.group(1))
+    entries, _ = docs.build_index()
+    for words in ("standoff", "standoff card", "standoff contract requirement", query):
+        hits = [hit for hit in docs.search(entries, words, 20)
+                if hit["name"].rsplit(".", 1)[1] == "Standoff"]
+        assert hits, words
+        headings = [f"{hit['name']} ({hit['kind']})" for hit in hits]
+        assert len(headings) == len(set(headings)), headings
+        firsts = [hit["doc"].splitlines()[0] for hit in hits]
+        assert len(firsts) == len(set(firsts)), firsts
+        for hit, first in zip(hits, firsts, strict=True):
+            role = ("the feature card" if hit["module"].startswith("hotend_fit.cards")
+                    else "Contract requirement")
+            assert role in first, (hit["name"], first)
+    summary = next(e for e in cards.list_cards() if e["name"] == "standoff")["summary"]
+    assert summary.startswith("standoff, the feature card (not the contract requirement")
+
+
+def test_the_prompt_points_to_the_recipes_and_read_docs_finds_them() -> None:
+    from hotend_engine import docs
+
+    text = " ".join(SYSTEM_PROMPT.split())
+    assert "`read_docs` finds a short recipe that builds at its defaults in PLA and PETG" in text
+    entries, _ = docs.build_index()
+    for words, recipe in (("box with a lid", "box_snap_lid"), ("keyhole", "keyhole_hanger"),
+                          ("magnet pocket", "magnet_pocket"), ("hinge", "hinge_pin")):
+        found = [hit["name"] for hit in docs.search(entries, words, 5) if hit["kind"] == "recipe"]
+        assert found and found[0] == f"hotend_fit.recipes.{recipe}", (words, found)
 
 
 def test_a_component_that_cannot_be_read_names_no_path(tmp_path: Path, monkeypatch: Any) -> None:

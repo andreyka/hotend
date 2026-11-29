@@ -471,6 +471,37 @@ pub fn docs_report(versions: &BTreeMap<String, Option<String>>, docs: &[DocEntry
     truncate(&out, MAX_RESULT_TEXT)
 }
 
+/// What `list_cards` searches the docs index for: the card names put each card's class first
+/// (`python/tests/agent/test_agent_prompt.py` checks that the class of every card of the
+/// installed hotend_fit is among the first 20 hits).
+pub const CARDS_QUERY: &str = "hotend_fit cards snap_lid peg_hole screw_boss snap_hook standoff \
+                               vent_grid port_cutout gauge port";
+/// The module of the cards' shared classes; only its `Port` is listed, after the cards.
+const CARDS_BASE: &str = "hotend_fit.cards.base";
+const CARDS_PORT: &str = "hotend_fit.cards.base.Port";
+const CARDS_MODULE: &str = "hotend_fit.cards";
+
+/// What `list_cards` shows of the docs hits: every card class (a class of a card module of
+/// `hotend_fit.cards`, in the order found), then `Port`; methods, the base classes and the
+/// standards tables are left out, so the whole listing fits the answer
+/// (`python/tests/agent/test_agent_prompt.py` holds it under the cut with headroom).
+pub fn card_listing(docs: Vec<DocEntry>) -> Vec<DocEntry> {
+    let in_cards = |doc: &DocEntry| {
+        doc.kind == "class"
+            && (doc.module == CARDS_MODULE || doc.module.starts_with("hotend_fit.cards."))
+    };
+    let (port, rest): (Vec<DocEntry>, Vec<DocEntry>) = docs
+        .into_iter()
+        .filter(in_cards)
+        .partition(|doc| doc.name == CARDS_PORT);
+    let mut listing: Vec<DocEntry> = rest
+        .into_iter()
+        .filter(|doc| doc.module != CARDS_BASE && doc.module != "hotend_fit.cards.standards")
+        .collect();
+    listing.extend(port.into_iter().take(1));
+    listing
+}
+
 /// What `list_components` searches the docs index for: every entry of the catalogue module
 /// has these words in its name.
 pub const COMPONENTS_QUERY: &str = "shipped component";
@@ -1496,5 +1527,38 @@ mod tests {
     fn long_output_is_bounded() {
         let results: Vec<Value> = (0..64).map(|_| json!({"blob": "x".repeat(5000)})).collect();
         assert!(measure_report(&results).len() <= MAX_RESULT_TEXT + 20);
+    }
+
+    #[test]
+    fn the_card_list_is_the_card_classes_then_the_port() {
+        let doc = |name: &str, kind: &str| DocEntry {
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            module: name.rsplit_once('.').map(|(m, _)| m).unwrap().to_owned(),
+            signature: String::new(),
+            doc: String::new(),
+            score: 1.0,
+        };
+        let found = vec![
+            doc("hotend_fit.cards.snap_hook.SnapHook", "class"),
+            doc("hotend_fit.cards.base.Port", "class"),
+            doc(
+                "hotend_fit.cards.snap_hook.SnapHook.gauge_dimensions",
+                "method",
+            ),
+            doc("hotend_fit.cards.base.Gauge", "class"),
+            doc("hotend_fit.cards.standards.ScrewSpec", "class"),
+            doc("hotend_fit.calibration.calibrate_from_gauge", "function"),
+            doc("hotend_fit.cards.vent_grid.VentGrid", "class"),
+        ];
+        let names: Vec<String> = card_listing(found).into_iter().map(|d| d.name).collect();
+        assert_eq!(
+            names,
+            [
+                "hotend_fit.cards.snap_hook.SnapHook",
+                "hotend_fit.cards.vent_grid.VentGrid",
+                "hotend_fit.cards.base.Port",
+            ]
+        );
     }
 }

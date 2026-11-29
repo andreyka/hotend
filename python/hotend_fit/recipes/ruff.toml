@@ -1,0 +1,3 @@
+# Recipes are model scripts (docs/PROTOCOL.md section 2) and star-import build123d by design.
+[lint]
+ignore = ["F403", "F405"]

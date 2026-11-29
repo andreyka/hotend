@@ -6,8 +6,10 @@ import math
 from typing import Any
 
 from ..fit import Clearance
+from ..materials import SNAP_STRAIN, is_filled, material_label, snap_strain
 from ..verify import CARD, HOST, Side
 from .base import ABOVE_THE_BED, Card, CardError, Port
+from .rules import finite, round_up
 
 # Height of the flat crest of the bead (mm): two layers at 0.3 mm, three at 0.2 mm.
 CREST_MM = 0.6
@@ -22,10 +24,10 @@ MIN_RAIL_MM = 1.2
 # The rail follows the wall's thickness up to this; a thicker rail only gets stiffer and
 # breaks sooner when the bead rides over the wall.
 MAX_RAIL_MM = 2.0
-# Largest bending strain the snap rail may see when the lid is pushed on, by material family.
-# General practice for a rail printed lying on the lid (loaded along its layers); guessed.
-# An unknown material gets the lowest.
-STRAIN_LIMITS = {"PLA": 0.02, "PETG": 0.04}
+# Largest bending strain the snap rail may see when the lid is pushed on, by material family:
+# `hotend_fit.materials.SNAP_STRAIN` (guessed; its source line is there). An unknown material
+# gets the lowest.
+STRAIN_LIMITS = SNAP_STRAIN
 # The groove may take at most this fraction of the wall's thickness.
 MAX_GROOVE_RATIO = 0.6
 
@@ -40,20 +42,20 @@ class SnapLid(Card):
     Frame: the origin is the centre of the opening in the plane of the box's rim; +Z points out
     of the box; `opening` is the clear inner size along X and Y at the rim.
 
-    Half A (the box) needs straight inner walls on the planes x = +/- opening[0] / 2 and
-    y = +/- opening[1] / 2 from the rim down to `depth`, at least `wall` thick; it gets a short
-    groove in each of the two long walls. Half B (the lid) needs a plate whose underside is the
-    rim plane (z = 0); it gets four rails that hang into the opening: two snap rails along the
-    long walls, each with a bead that rides over the wall and drops into the groove, and two
-    plain rails along the short walls that locate the lid. The rails are free at their ends so
-    the snap rails can flex. Pushing the lid on bends each snap rail by the snap undercut; a
-    rail that is too short for that (too small a `depth`) would break, so the card refuses it
-    and names the depth that is needed for the material.
+    Half A (the box) needs straight inner walls on x = +/- opening[0] / 2 and
+    y = +/- opening[1] / 2 from the rim down to `depth` (mm), at least `wall` (mm) thick; it
+    gets a short groove in each long wall. Half B (the lid) needs a plate whose underside is
+    the rim plane (z = 0); it gets four rails hanging into the opening: two snap rails along
+    the long walls, each with a bead that drops into the groove, and two plain rails along
+    the short walls that locate the lid. Pushing the lid on bends each snap rail by the snap
+    undercut; too short a rail (too small a `depth`) would break, so the card refuses it and
+    names the depth the material needs (PLA 2 %, PETG 4 %, guessed; a filled filament is
+    refused, another material gets the lowest and is told so).
 
-    Fit pairs, each on both sides: `wall` (snap rail against its wall, slide), `snap` (how far
-    the bead's crest stands past the wall it rides over; the snap class, negative), `seat` (crest
-    against the bottom of the groove, snug), `end` (bead end against groove end, loose) and
-    `locate` (plain rail against its wall, slide).
+    Fit pairs, each on both sides: `wall` (snap rail to its wall, slide), `snap` (how far the
+    bead's crest stands past the wall; the snap class, negative), `seat` (crest to the groove's
+    bottom, snug), `end` (bead end to groove end, loose), `locate` (plain rail to its wall,
+    slide).
     """
 
     kind = "snap_lid"
@@ -64,12 +66,21 @@ class SnapLid(Card):
                  depth: float = 8.0, name: str | None = None,
                  _shared: dict[str, Clearance] | None = None, _declare: bool = True) -> None:
         try:
-            width, length = (float(v) for v in opening)
+            width, length = opening
         except (TypeError, ValueError):
             raise CardError("snap_lid opening must be (x size, y size) in mm") from None
+        finite("snap_lid", opening_x=width, opening_y=length, wall=wall, depth=depth)
+        width, length = float(width), float(length)
         if not (width > 0 and length > 0 and wall > 0 and depth > 0):
             raise CardError("snap_lid opening, wall and depth must be positive")
         super().__init__(ctx, name, _declare=_declare)
+        if is_filled(self.resolver.material_id, self.resolver.material_family):
+            label = material_label(self.resolver.material_id, self.resolver.material_family)
+            raise CardError(
+                f"{label} is a filled filament: Hotend has no snap strain for it and a filled "
+                "snap breaks sooner; print the lid in PLA or PETG, screw it with a screw_boss, "
+                "or draw the joint by hand"
+            )
         self.opening, self.wall, self.depth = (width, length), float(wall), float(depth)
         # Canonical layout: the snap walls are the long ones, at y = +/- span / 2, running
         # along x. When the opening is longer in Y the whole card is turned a quarter turn.
@@ -95,14 +106,19 @@ class SnapLid(Card):
             raise CardError(
                 f"the snap groove is {self.groove_depth:.2f} mm deep, too much for a "
                 f"{self.wall:g} mm wall; use a wall of at least "
-                f"{self.groove_depth / MAX_GROOVE_RATIO:.2f} mm"
+                f"{round_up(self.groove_depth / MAX_GROOVE_RATIO):g} mm"
             )
         for size, gap, what in ((self.span, g_wall, "short"), (self.run, self.c_locate.gap, "long")):
             needed = 4 * (gap + self.rail)
             if size <= needed:
+                # The slide gap grows with the side it is resolved for: the side named is one
+                # whose own gap it still clears.
+                named = round_up(needed, above=True)
+                while named <= (grown := 4 * (self._slide_gap(named) + self.rail)):
+                    named = round_up(grown, above=True)
                 raise CardError(
                     f"the opening's {what} side is {size:g} mm, too small for the lid's rails; "
-                    f"it must be more than {needed:.2f} mm"
+                    f"make it at least {named:g} mm"
                 )
         # Heights (z, negative below the rim) of the bead and the groove.
         self.z_crest_low = -self.depth + self.bead_height
@@ -115,7 +131,7 @@ class SnapLid(Card):
         if -plain_from < MIN_LIP_MM:
             raise CardError(
                 f"depth {self.depth:g} mm leaves no wall above the snap groove; use at least "
-                f"{self.depth - plain_from + MIN_LIP_MM:.2f} mm"
+                f"{round_up(self.depth + plain_from + MIN_LIP_MM):g} mm"
             )
         self.z_wall = plain_from / 2
         # Undercut the printed bead has to ride over, and the bending strain that costs the
@@ -123,18 +139,27 @@ class SnapLid(Card):
         undercut = max(0.0, -self.c_snap.target)
         arm = self.depth - self.bead_height - CREST_MM / 2
         self.insertion_strain = 1.5 * self.rail * undercut / arm**2 if arm > 0 else math.inf
-        family = self.resolver.material_family
-        self.strain_limit = STRAIN_LIMITS.get(family, min(STRAIN_LIMITS.values()))
+        found = snap_strain(self.resolver.material_id, self.resolver.material_family)
+        family = material_label(self.resolver.material_id, self.resolver.material_family, found)
+        self.strain_limit = min(STRAIN_LIMITS.values()) if found is None else found
         if self.insertion_strain > self.strain_limit:
             needed = (math.sqrt(1.5 * self.rail * undercut / self.strain_limit)
                       + self.bead_height + CREST_MM / 2)
+            limit = f"{100 * self.strain_limit:g} %"
+            takes = (f"the {limit} {family} takes (a guessed figure, not a measured one)"
+                     if found is not None else
+                     f"{limit}: Hotend has no snap strain for {family} and uses the lowest it "
+                     f"has, {limit}, guessed")
             raise CardError(
                 f"a snap rail {self.depth:g} mm deep would be bent by "
-                f"{100 * self.insertion_strain:.1f} % when the lid is pushed on, more than the "
-                f"{100 * self.strain_limit:g} % {family or 'an unknown material'} takes; use "
-                f"a depth of at least {math.ceil(needed * 10) / 10:g} mm"
+                f"{100 * self.insertion_strain:.1f} % when the lid is pushed on, more than "
+                f"{takes}; use a depth of at least {math.ceil(needed * 10) / 10:g} mm"
             )
         self._declare_pairs()
+
+    def _slide_gap(self, side: float) -> float:
+        """The slide gap (mm) the resolver gives a side `side` mm long, declaring nothing."""
+        return self.resolver.clearance("slide", side).gap
 
     # ---- frame helpers ----------------------------------------------------------------
 

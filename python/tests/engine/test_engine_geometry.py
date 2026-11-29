@@ -447,5 +447,71 @@ def test_docs_search_edge_cases(index):
     assert len(docs.search(index[0], "edge", 20)) == 20
     long = docs.search(index[0], "Box", 1)[0]
     assert len(long["doc"]) <= docs.MAX_DOC_CHARS + 10
+    # A final "e" is a suffix too, so "hole" and "holes", "edge" and "edges" meet.
     assert docs.tokens("CounterSinkHole filter_by edges") == [
-        "counter", "sink", "hole", "filter", "by", "edg"]
+        "counter", "sink", "hol", "filter", "by", "edg"]
+    assert docs.tokens("hinge hinges hinged edge") == ["hing", "hing", "hing", "edg"]
+
+
+@pytest.mark.parametrize("query", ["make a hole", "hole", "holes"])
+def test_the_entry_named_for_a_word_comes_before_one_that_has_only_its_stem(index, query):
+    """`Hole` is named for "hole"; `Face.make_holes` has the word only as "holes". The stem
+    lets each find both, and the entry named for the word as typed stays first."""
+    found = [hit["name"] for hit in docs.search(index[0], query, 5)]
+    assert found[0] == "build123d.Hole", found
+    if query == "make a hole":
+        assert found[1] == "build123d.Face.make_holes", found
+
+
+@pytest.mark.parametrize(("query", "recipe"), [
+    ("magnetic", "magnet_pocket"), ("organizer", "drawer_organiser"),
+    ("pcb", "board_on_standoffs"), ("hinges", "hinge_pin"), ("keyholes", "keyhole_hanger"),
+    ("cables", "cable_slot"), ("tubes", "tube_clip"), ("engrave", "label_recess"),
+    ("recipe", "list_recipes"), ("recipes", "list_recipes"),
+])
+def test_tags_and_plural_forms_find_their_recipe_first(index, query, recipe):
+    found = docs.search(index[0], query, 5)
+    assert found[0]["name"] == f"hotend_fit.recipes.{recipe}", [hit["name"] for hit in found]
+
+
+@pytest.mark.parametrize(("query", "first"), [
+    ("Hole", "build123d.Hole"), ("edges", "build123d.edges"),
+    ("faces", "build123d.faces"), ("Box", "build123d.Box"),
+    ("fillet", "build123d.fillet"), ("CounterBoreHole", "build123d.CounterBoreHole"),
+    ("Locations", "build123d.Locations"),
+])
+def test_an_exact_api_name_is_the_first_hit(index, query, first):
+    found = [hit["name"] for hit in docs.search(index[0], query, 5)]
+    assert found[0] == first, found
+
+
+def test_a_long_entry_is_served_cut_at_a_line_and_says_so(index):
+    entry = next(e for e in index[0] if e.name == "bd_warehouse.thread.TrapezoidalThread")
+    assert len(entry.doc) > docs.MAX_DOC_CHARS                  # 2,737 characters in 0.4.0
+    hit = docs.search(index[0], "TrapezoidalThread", 1)[0]
+    assert hit["name"] == entry.name
+    assert hit["doc"].endswith("\n[...]") and len(hit["doc"]) <= docs.MAX_DOC_CHARS + 10
+    assert entry.doc.startswith(hit["doc"][: -len("\n[...]")])
+
+
+def test_a_stem_only_name_match_is_cut_only_where_an_entry_is_named_for_the_word(index):
+    """Where the old ranking already had an entry with the word as typed first, nothing
+    moves: the cut applies to names that have the word only in another form."""
+    for query, first in (("gauge", "hotend_fit.calibration.calibrate_from_gauge"),
+                         ("port", "hotend_fit.cards.port_cutout.PortCutout"),
+                         ("text on a side face", "hotend_fit.recipes.side_text"),
+                         ("box with a lid", "hotend_fit.recipes.box_snap_lid")):
+        assert docs.search(index[0], query, 1)[0]["name"] == first, query
+    assert 0 < docs.STEM_ONLY < 1
+
+
+@pytest.mark.parametrize(("query", "first"), [
+    ("add a hole", "build123d.Hole"), ("create a box", "build123d.Box"),
+    ("add text", "build123d.Text"), ("add", "build123d.add"),
+])
+def test_a_leading_verb_does_not_outrank_the_thing_asked_for(index, query, first):
+    """"add a hole": `build123d.add` is named for the verb, `Hole` for what is wanted; the
+    verb counts in names at STEM_ONLY when another word names an entry. Alone, "add" still
+    finds `add`."""
+    found = [hit["name"] for hit in docs.search(index[0], query, 5)]
+    assert found[0] == first, found

@@ -2,7 +2,8 @@
 
 Each card builds both mating halves of one joint from one definition, exposes named ports,
 emits its own smallest test gauge and declares the fit pairs the engine verifies. Cards take
-no clearance arguments: every gap comes from `ctx.fit`.
+no clearance arguments: every gap comes from `ctx.fit`. Two cards have a single half and make
+no joint (`vent_grid`, `port_cutout`): they shape one part and declare no fit pairs.
 
     from hotend_fit import cards
     card = cards.snap_lid(opening=(80, 60), wall=2.0, ctx=ctx)
@@ -16,14 +17,25 @@ from typing import Any
 
 from .base import MAX_DECLARED_CARDS, Card, CardError, Gauge, Port, frame_from_json
 from .peg_hole import PegHole
+from .port_cutout import PortCutout
 from .screw_boss import ScrewBoss
+from .snap_hook import SnapHook
 from .snap_lid import SnapLid
+from .standoff import Standoff
+from .vent_grid import VentGrid
 
 snap_lid = SnapLid
 peg_hole = PegHole
 screw_boss = ScrewBoss
+snap_hook = SnapHook
+standoff = Standoff
+vent_grid = VentGrid
+port_cutout = PortCutout
 
-CARDS: dict[str, type[Card]] = {"snap_lid": SnapLid, "peg_hole": PegHole, "screw_boss": ScrewBoss}
+CARDS: dict[str, type[Card]] = {
+    "snap_lid": SnapLid, "peg_hole": PegHole, "screw_boss": ScrewBoss, "snap_hook": SnapHook,
+    "standoff": Standoff, "vent_grid": VentGrid, "port_cutout": PortCutout,
+}
 
 
 def _signature(name: str, card: type[Card]) -> str:
@@ -45,7 +57,8 @@ def _signature(name: str, card: type[Card]) -> str:
 
 def list_cards() -> list[dict]:
     """The cards a model can use: name, call signature, the names of the two halves (which
-    are also the port names) and the card's documentation."""
+    are also the port names; `half_b` is None for a card with a single half) and the card's
+    documentation."""
     import inspect
 
     listing = []
@@ -57,7 +70,7 @@ def list_cards() -> list[dict]:
             "signature": _signature(name, card),
             "half_a": card.half_a,
             "half_b": card.half_b,
-            "ports": [card.half_a, card.half_b],
+            "ports": [half for half in (card.half_a, card.half_b) if half is not None],
             "doc": doc,
         })
     return listing
@@ -112,6 +125,11 @@ def restore_cards(resolver: Any, declarations: Any) -> list[str]:
             if not isinstance(kind, str) or kind not in CARDS:
                 raise CardError("its kind is not a known card")
             label = f"{kind} card {index + 1}"
+            if CARDS[kind].half_b is None:
+                # Never declared by a build: such a card has no fit to verify or gauge.
+                raise CardError(
+                    f"a {kind} card has a single half and makes no fit to verify or gauge"
+                )
             if not isinstance(name, str):
                 raise CardError("its name is not text")
             if (not isinstance(args, dict) or not set(args) <= _public_arguments(CARDS[kind])
@@ -131,6 +149,7 @@ def restore_cards(resolver: Any, declarations: Any) -> list[str]:
 
 
 __all__ = [
-    "CARDS", "Card", "CardError", "Gauge", "PegHole", "Port", "ScrewBoss", "SnapLid",
-    "list_cards", "peg_hole", "restore_cards", "screw_boss", "snap_lid",
+    "CARDS", "Card", "CardError", "Gauge", "PegHole", "Port", "PortCutout", "ScrewBoss",
+    "SnapHook", "SnapLid", "Standoff", "VentGrid", "list_cards", "peg_hole", "port_cutout",
+    "restore_cards", "screw_boss", "snap_hook", "snap_lid", "standoff", "vent_grid",
 ]

@@ -36,7 +36,8 @@ from .calibration import Provenance
 from .fit import FitClass
 
 PROVENANCES = ("measured", "standard", "calibrated", "guessed", "style")
-CARD_NAMES = ("snap_lid", "peg_hole", "screw_boss")
+# The cards that make a fit between two parts (vent_grid and port_cutout shape one part).
+CARD_NAMES = ("snap_lid", "peg_hole", "screw_boss", "snap_hook", "standoff")
 
 _NAME = r"^[a-z][a-z0-9_]{0,31}$"
 Name = Annotated[str, Field(pattern=_NAME)]
@@ -128,7 +129,7 @@ class Fit(_Requirement):
     """Two parts mate through a feature card with a named fit class."""
 
     kind: Literal["fit"]
-    card: Literal["snap_lid", "peg_hole", "screw_boss"]
+    card: Literal["snap_lid", "peg_hole", "screw_boss", "snap_hook", "standoff"]
     between: tuple[Name, Name]
     fit_class: FitClass
 
@@ -163,7 +164,9 @@ class ReferenceFit(_Requirement):
 
 
 class Standoff(_Requirement):
-    """A printed part stands at least `value` mm beyond a real thing on one side, so the
+    """Contract requirement `standoff` (not the feature card of the same name).
+
+    A printed part stands at least `value` mm beyond a real thing on one side, so the
     thing's face there (a screen, a lens) stays off a flat surface the part lies on.
 
     `reference` is a reference object of the request or a bought component the model made
@@ -185,6 +188,15 @@ class Standoff(_Requirement):
     at_most: float | None = Field(default=None, gt=0)
     feature: Name | None = None
     region: tuple[tuple[float, float], tuple[float, float]] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _not_the_card(cls, raw: Any) -> Any:
+        if isinstance(raw, dict) and "card" in raw:
+            raise ValueError(
+                "kind 'standoff' is the requirement that a part stands beyond a real thing; "
+                "for the standoff feature card write kind 'fit' with card 'standoff'")
+        return raw
 
     @model_validator(mode="after")
     def _a_range(self) -> Standoff:

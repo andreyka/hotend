@@ -1,6 +1,6 @@
 """Evaluation of the agent with a real model: the plan of EVALS.md as a program.
 
-    python -m hotend_agent.evals                 run the ten briefs (needs the settings below)
+    python -m hotend_agent.evals                 run the eleven briefs (needs the settings below)
     python -m hotend_agent.evals --research      run the four web research cases instead
     python -m hotend_agent.evals --components    run the bought-device case (research off)
     python -m hotend_agent.evals --list          print the briefs, the cases and the criteria
@@ -160,6 +160,13 @@ BRIEFS: tuple[Brief, ...] = (
           "The board is 70 mm long, 50 mm wide and 18 mm high with its parts. A USB socket "
           "on one short side needs an opening 12 mm wide and 7 mm high.",
           Expect(parts=(2, 2), cards=("screw_boss", "peg_hole"), holds=(70, 50, 18))),
+    # The standoff stands in a corner, beside the supply, so the cavity stays whole.
+    Brief("hooked_box", 3,
+          "A box for a small power supply on my shelf, with a lid that clips on with snap "
+          "hooks and is held down by one screw into a standoff in a corner of the base, "
+          "beside the supply.",
+          "The power supply is 90 mm long, 60 mm wide and 30 mm high. The screw is an M3.",
+          Expect(parts=(2, 2), cards=("snap_hook", "standoff"), holds=(90, 60, 30))),
 )
 
 
@@ -1088,7 +1095,7 @@ def print_report(summary: dict[str, Any], out: Path) -> None:
 HOW_TO_ENABLE = f"""\
 The agent evaluation did not run: it needs a model provider, which you supply.
 
-To run the ten briefs of hotend_agent/EVALS.md with a real model:
+To run the eleven briefs of hotend_agent/EVALS.md with a real model:
 
   export {PROVIDER_ENV}=<{'|'.join(PROVIDERS)}>
   export {MODEL_ENV}=<the provider's model id>

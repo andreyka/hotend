@@ -407,7 +407,12 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
 - `docs`: `{"op": "docs", "query": "fillet edges", "limit": 5}` -> excerpts (signature + docstring)
   from the installed build123d, bd_warehouse and hotend_fit, so they always match the pinned
   versions. Needs no model. Result: `versions` and `docs`, a list of `{name, kind, module,
-  signature, doc, score}`, best first.
+  signature, doc, score}`, best first. Each module of `hotend_fit.recipes` (a short model
+  script for a common task) is one entry of kind `recipe`, named `hotend_fit.recipes.<name>`,
+  with an empty `signature` and as `doc` its docstring followed by its code; only the docstring
+  is searched, and the words of the recipe's name and of its `Tags:` line weigh as name words.
+  A recipe stays under 1500 bytes, the gateway's cut of one entry, so `read_docs` shows it
+  whole at any limit.
 - `prepare`, `gauge`, `calibrate`: section 3.5. `prepare` works on the two files of a build;
   `gauge` on them or on cards named in the request; `calibrate` needs no model.
 - `references`: `{"op": "references", "context": {"references": [...], "material": {...}},
@@ -1046,7 +1051,12 @@ card.checks()                            # -> list of fit_pairs checks the engin
 ```
 
 Cards: `snap_lid`, `peg_hole` (press or slide), `screw_boss` (self-tapping screw or heat-set
-insert, standard sizes from bd_warehouse).
+insert, standard sizes from bd_warehouse), `snap_hook`, `standoff` (a screw boss with a foot);
+and two cards with a single half, `vent_grid` and `port_cutout`: they shape one part, make no
+joint (`half_b` is None, there is no `apply_b`) and declare no fit pairs, so they are not
+registered on the resolver, never declared to the worker (`restore_cards` refuses them) and have
+no engine gauge; `gauge_set()` is one coupon. The checks every part gets verify them, and
+`reference_fit` the keep-outs of a component feature `port_cutout` cuts for.
 
 Rules: a card takes no clearance argument; `at` is where the card's frame sits in the model (a
 build123d `Location` or `Plane`, or an `(x, y, z)` position; default the origin) and may differ
@@ -1056,8 +1066,13 @@ part is not moved or reshaped afterwards. Several cards between the same two par
 them alike: `at` of half A times the inverse of `at` of half B is the same for all of them
 (within 1e-6 mm and 1e-9 rad). A card that cannot be built raises `CardError` (a
 `model_error`) naming the dimension to change; `snap_lid` raises it when pushing the lid on
-would bend the rail by more than the material family takes (PLA 2 %, PETG 4 %, the lowest for
-an unknown family; the message names the depth that is enough), and its rail is 0.8 x wall but
+would bend the rail by more than the material takes (`hotend_fit.materials.snap_strain`: PLA
+2 %, PETG 4 %, guessed; a stated family is read as stated, an id only when it is a family's
+name or a family and a plain grade; a filled filament is refused as by `snap_hook`
+(`is_filled`: a fill code, `cf` or `gf` with any digits after, as a word of the family or of
+the id whatever the other says, so `pla-cf` stated as PLA is filled; `carbon` or `glass` only
+in an id without a family, since with one they name a colour); any other material gets the lowest, 2 %, and the message says so; the message
+names the depth that is enough), and its rail is 0.8 x wall but
 never more than 2 mm thick. `card.ports` maps the two half names to
 `Port(name, location, direction, keep_out, note)` in the card's frame; `keep_out` is a solid in
 the port's own frame (`at * port.location * keep_out` in the model): room the host of that half
@@ -1075,6 +1090,10 @@ print preparation and the undeclared-joint search use them. `cards.list_cards()`
 | `snap_lid(opening, wall, *, ctx, depth=8.0)` | `box` (grooves in the long inner walls) / `lid` (four rails under the lid plate, the long ones with a snap bead) | inner size of the opening at the rim, wall thickness | on each side `wall` (slide), `snap` (snap, negative), `seat` (snug), `end` (loose), `locate` (slide): 10 |
 | `peg_hole(diameter, length, fit="slide", *, ctx, through=False)` | `hole` / `peg` | `fit` is `press`, `snug`, `slide` or `loose`. The peg's tip is chamfered and the hole's mouth is bevelled at 45 degrees (0.08 x diameter, at most 0.4 mm): a lead-in that also keeps the mouth open when it is the first layer on the bed. The fit is the straight part below it | `radial` (`fit`), `relief` at the bottom of a blind hole (loose, z) |
 | `screw_boss(screw="M3", kind="self_tap", *, height=8.0, plate=2.4, ctx, insert=None, maker="CNCKitchen")` | `boss` / `plate` (the screw's through hole) | `screw`: `M2`..`M10` (bd_warehouse) or `ST2.2`..`ST4.8` (ISO 1478 / ISO 7049 table); `kind`: `self_tap` or `heat_set` (bd_warehouse HeatSetNut, makers CNCKitchen and ruthex) | `thread` (thread_tap) or `insert` (the maker's hole) and `insert_depth` (loose, z); `screw` (thread_free). Measured against the bought part's standard surface |
+| `snap_hook(length, width, wall, *, ctx, thickness=None)` | `catch` (a window through the wall) / `hook` (a cantilever arm hanging from the other part, with a lip) | arm length and width (the window, width plus the side gaps, at most the 20 mm bridge of print-rules.toml; its roof is that bridge, which the print rules allow without support though the `overhangs` check still lists it), the wall's thickness (at least the material's thinnest wall); `thickness` of the arm, default 1.2 mm, at least the thinnest wall; the arm's root rounded on its inner side by half its thickness (a design choice). The lip's lead-in slopes at the material's `max_overhang_deg`; its flat back locks, released by pressing the lip in through the window. The bending strain of snapping in (1.5 t y / L^2, y the snap class's undercut) must stay under `hotend_fit.materials.snap_strain` (PLA 2 %, PETG 4 %, guessed; a stated family is looked up as stated, `PLA-CF` gets none; without a family the id counts only when it is a family name or a family and a plain grade, and any other is named by its id, never by a guessed family; a filled filament, by the rule of `snap_lid` above, gets none and is named by the field that makes it filled: `'pla-cf' (stated as PLA)`). A material without one (ABS, ASA, TPU, filled, unknown) is refused with: print in PLA or PETG, join with a `screw_boss`, or draw the joint by hand. A shorter arm is refused with the larger of the two minimum lengths (wall above the window, strain), rounded up to 0.1 mm. Not proven by a print yet | `wall` (slide), `snap` (snap, negative), `latch` (loose, z: at least the 0.24 mm layer of the coarsest preset), `side_plus`, `side_minus` (loose): 5 |
+| `standoff(screw="M3", kind="self_tap", *, height=8.0, plate=2.4, ctx, base="fillet", fillet=None, insert=None, maker="CNCKitchen")` | `standoff` / `plate` | those of `screw_boss`, whose tables and pairs it uses; the held part is printed (a bought board is not half B yet); `base`: `fillet` (concave, radius `fillet`, default the post's wall, at most `height`), `gussets` (four ribs as thick as the post's wall, reaching out by the post's radius at the material's `max_overhang_deg`) or `plain` | those of `screw_boss` |
+| `vent_grid(size, wall, opening, *, ctx, pattern="slots", web=None)` | `wall` / none | `pattern` `slots` (along Y; longer than the 20 mm bridge they are split by a tie of one web, a design choice; at most 8 mm wide, the round-hole ceiling of print-rules.toml) or `hex` (flats along X, so with Y up the roofs are short bridges and 30 degree slopes, which the print rules allow without support though the `overhangs` check still lists them; the flat at most 20 mm); `web` default and minimum the material's thinnest wall (`wall_mm[0]`), at least one nozzle width; `opening` at least two nozzle widths; only whole openings, centred, at most 400 (counted before any is drawn); refused off a flat face of exactly `wall`. `count`, `open_area`, `open_ratio` | none |
+| `port_cutout(component, feature, wall, *, ctx, fit="loose", flare=0.0, inward=1.0)` | `wall` / none | a component's feature (section 4.7): its outline grown by the `fit` clearance (`loose`, `slide`, `snug`; recorded with the component), from `inward` inside the face to `wall` beyond it, the maker's keep-out cut as stated; `flare` (0 to under 60 degrees, the `min_wall` check's 30 degree wedge) widens the opening and keep-out outside the face and needs material around it. `apply_a` refuses a cut that removes nothing or does not go through, and records `cut_extent` | none |
 
 ### 4.4 The `fit_pairs` check
 
@@ -1520,8 +1539,8 @@ with `denied`):
 | `run_checks` | `checks?` | Runs checks on the current version. It does not run the range sampler (`sweep_parameters` does) |
 | `render_views` | `views`, `section?` | Returns PNGs of the current version |
 | `measure` | `queries` | Exact measurements on the current version |
-| `read_docs` | `topic` or `query`, `limit?` | Returns excerpts of the bundled build123d and Hotend card docs for the pinned versions |
-| `list_cards` | | Feature cards and their ports: the engine `docs` op filtered to `hotend_fit.cards`. Fails with `not_installed` while that package is absent |
+| `read_docs` | `topic` or `query`, `limit?` | Returns excerpts of the bundled build123d and Hotend card docs for the pinned versions, and the recipes (kind `recipe`: a tested model script with its docstring) |
+| `list_cards` | | Feature cards and their ports: the engine `docs` op searched with the card names (`render::CARDS_QUERY`, 20 hits), of which it shows the card classes and then `Port`, each whole, under the 12,000-byte answer. Fails with `not_installed` while that package is absent |
 | `list_components` | | Read-only. The bought devices shipped as components (section 4.7): per component its id for `ctx.component(id)`, name, kind, size, the provenance of its body, the number of its numbers and of those not verified (by feature) and its sources with their URLs. It joins the entries of `hotend_fit.components.catalogue` (an introduction, `shipped_components`, and one `shipped_component_<id>` per component, each a docstring the package writes from its shipped data), found through the engine `docs` op with the words `shipped component` like `list_cards`; one entry per component keeps each under the index's cut. Fails with `not_installed` while that package is absent; says so when no component is shipped |
 | `list_print_profiles` | | Read-only. The printer, material, build plate and nozzle size of the settings, and the slicer backend's table for the printer (`SliceBackend::catalogue`): the process profiles `slice` accepts (with aliases), the materials and the build plates, each with whether its name was seen on a real installation. Says so when there is no slicer backend or no table for the printer |
 | `print_plan` | `plate?`, `explain?` | Read-only. The print plan of one plate of the current version (`print_plan_get`, the text of `hotend plan show`, or with `explain` of `hotend plan explain`): every decision with its value and origin (with `explain` its rule, basis and sentence), the questions, warnings, notes, assumptions and checklist, or why it is blocked. It is computed from the version's stored layout and stores nothing: it writes no plan record and never lays the version out (either could change the plan of a pending job, `plan_changed`); before the version is laid out for the settings it fails with `not_prepared`, and a plan whose brim needs more room than the layout kept says that the next `slice` lays it out again. It changes no setting, baseline or print |

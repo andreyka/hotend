@@ -22,6 +22,12 @@ Rules a card keeps:
   a process that never ran the model script: the script's process only says which cards it
   applied where; every clearance, probe and expected face is recomputed from the card's
   definition.
+
+A card with a single half (`half_b` None: `vent_grid`, `port_cutout`) shapes one part and
+makes no joint between two: it has `apply_a` only, declares no fit pairs (so it is neither
+registered on the resolver nor declared nor gauged by the engine), and is verified by the
+checks every part gets (`min_wall`, `small_features`) and, for a component's feature, by
+`reference_fit`. Its `gauge_set()` is one coupon of the feature.
 """
 
 from __future__ import annotations
@@ -125,7 +131,8 @@ class Card:
 
     kind: ClassVar[str] = "card"
     half_a: ClassVar[str] = "a"
-    half_b: ClassVar[str] = "b"
+    # None for a card with a single half (module doc).
+    half_b: ClassVar[str | None] = "b"
 
     def __init__(self, ctx: Any, name: str | None = None, *, _declare: bool = True) -> None:
         self.resolver: FitResolver = resolver_of(ctx)
@@ -189,6 +196,13 @@ class Card:
         """The public constructor arguments (without `ctx` and `name`) as JSON data."""
         raise NotImplementedError
 
+    def _coupon_turn(self) -> Any:
+        """For a card with a single half: how its coupon is turned before it is laid on the
+        bed (the identity: as the card's frame has it, +Z up)."""
+        from build123d import Location
+
+        return Location()
+
     def gauge_dimensions(self) -> list[dict]:
         """What a caliper can measure on this card's printed halves to calibrate the
         printer: one entry per dimension with `id`, `half` (the half's name), `feature`
@@ -237,6 +251,10 @@ class Card:
 
     def apply_b(self, part: Any, at: Any = None) -> Any:
         """Put the mating half B on `part` with the card's frame at `at`; returns the new part."""
+        if self.half_b is None:
+            raise CardError(
+                f"{self.kind} has a single half and makes no joint: use apply_a only"
+            )
         return self._apply("b", part, at, *self._solids_b())
 
     def checks(self) -> list[FitPair]:
@@ -304,6 +322,10 @@ class Card:
         """The test print as named parts on the bed, with the fit pairs that verify it."""
         card = self._gauge_card()
         host_a, host_b = card._hosts()
+        if card.half_b is None:
+            coupon, _ = _onto_bed(card._coupon_turn() * card.apply_a(host_a), flip=False, x=0.0)
+            return Gauge(self.kind, {f"gauge_{self.half_a}": coupon}, [],
+                         card.gauge_dimensions())
         half_a = card.apply_a(host_a)
         half_b = card.apply_b(host_b)
         half_a, move_a = _onto_bed(half_a, flip=False, x=0.0)
@@ -320,7 +342,8 @@ class Card:
         )
 
     def gauge(self) -> Any:
-        """The smallest print that tests this fit: both halves side by side on the bed."""
+        """The smallest print that tests this fit: both halves side by side on the bed (one
+        coupon for a card with a single half)."""
         return self.gauge_set().compound
 
     # ---- internals ------------------------------------------------------------------

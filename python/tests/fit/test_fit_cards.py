@@ -189,13 +189,15 @@ def test_the_gauge_is_a_small_valid_print_with_the_products_clearances(case, ext
 def test_cards_take_no_clearance_arguments():
     banned = ("clearance", "gap", "tolerance", "offset", "interference", "play", "allowance")
     listing = cards.list_cards()
-    assert [entry["name"] for entry in listing] == ["snap_lid", "peg_hole", "screw_boss"]
+    assert [entry["name"] for entry in listing] == [
+        "snap_lid", "peg_hole", "screw_boss", "snap_hook", "standoff", "vent_grid", "port_cutout"]
     for entry in listing:
         card = cards.CARDS[entry["name"]]
         names = [n for n in inspect.signature(card.__init__).parameters if n != "self"]
         assert "ctx" in names and not [n for n in names if any(word in n for word in banned)]
         assert entry["summary"].startswith(entry["name"]) and "_shared" not in entry["signature"]
-        assert entry["ports"] == [card.half_a, card.half_b]
+        # A card with a single half (vent_grid, port_cutout) has one port.
+        assert entry["ports"] == [card.half_a] + ([card.half_b] if card.half_b else [])
     assert cards.snap_lid is cards.SnapLid and cards.peg_hole is cards.PegHole
     with pytest.raises(fit.FitError, match="pass ctx"):
         cards.peg_hole(diameter=5.0, length=6.0, ctx=None)
@@ -418,10 +420,12 @@ def test_the_snap_rail_is_capped_and_the_strain_limit_follows_the_material():
     assert card.strain_limit == 0.04 and 0.02 < card.insertion_strain <= 0.04
     with pytest.raises(CardError, match="2 % PLA takes"):
         cards.snap_lid(opening=(80.0, 60.0), wall=2.0, depth=5.5, ctx=resolver())
-    # ... and a material nobody knows gets the lowest limit.
+    # ... and a material nobody knows gets the lowest limit, and is told so.
     unknown = context()
     unknown["material"] = {"id": "mystery"}
-    with pytest.raises(CardError, match="2 % an unknown material takes"):
+    with pytest.raises(CardError, match=(
+            r"Hotend has no snap strain for 'mystery' \(a filled or unrecognised filament\) "
+            r"and uses the lowest it has, 2 %, guessed")):
         cards.snap_lid(opening=(80.0, 60.0), wall=2.0, depth=5.5, ctx=fit.resolver_for(unknown))
 
 

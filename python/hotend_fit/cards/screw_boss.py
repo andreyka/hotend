@@ -8,6 +8,7 @@ from ..fit import Clearance
 from ..verify import CARD, ROUND, Side
 from . import standards
 from .base import ABOVE_THE_BED, Card, CardError, Port
+from .rules import round_up
 
 KINDS = ("self_tap", "heat_set")
 # Boss diameter for a thread-forming screw as a multiple of the screw diameter; 2 to 2.5 is
@@ -59,9 +60,9 @@ class ScrewBoss(Card):
                  maker: str = "CNCKitchen", name: str | None = None,
                  _shared: dict[str, Clearance] | None = None, _declare: bool = True) -> None:
         if kind not in KINDS:
-            raise CardError(f"screw_boss kind must be one of {', '.join(KINDS)}, got {kind!r}")
+            raise CardError(f"{self.kind} kind must be one of {', '.join(KINDS)}, got {kind!r}")
         if not plate > 0 or not height > 0:
-            raise CardError("screw_boss height and plate must be positive")
+            raise CardError(f"{self.kind} height and plate must be positive")
         self.screw = standards.screw(screw)
         diameter = self.screw.diameter
         super().__init__(ctx, name, _declare=_declare)
@@ -71,10 +72,10 @@ class ScrewBoss(Card):
         self.free_radius = diameter / 2 + self.free.hole_delta
         self.depth_relief: Clearance | None = None
         if kind == "self_tap":
-            if height < MIN_ENGAGEMENT_RATIO * diameter:
+            if height < MIN_ENGAGEMENT_RATIO * diameter - 1e-9:
                 raise CardError(
                     f"a boss {height:g} mm tall gives a {screw} screw too little thread; use "
-                    f"at least {MIN_ENGAGEMENT_RATIO * diameter:g} mm"
+                    f"at least {round_up(MIN_ENGAGEMENT_RATIO * diameter):g} mm"
                 )
             self.grip = self._clearance(_shared, "grip", "thread_tap", diameter, printed_peg=False)
             self.mate_radius = diameter / 2
@@ -99,7 +100,7 @@ class ScrewBoss(Card):
             if spec.length + self.depth_relief.gap > self.height:
                 raise CardError(
                     f"insert {spec.size} needs a boss at least "
-                    f"{spec.length + self.depth_relief.gap:.2f} mm tall"
+                    f"{round_up(spec.length + self.depth_relief.gap):g} mm tall"
                 )
             self.insert = spec
             self.grip = self._clearance(

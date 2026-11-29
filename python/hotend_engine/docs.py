@@ -4,6 +4,14 @@ The index is built by importing build123d, bd_warehouse and (when installed) hot
 reading their public classes, functions and methods, so every excerpt matches the pinned
 versions exactly. Nothing is cached on disk; building the index takes about as long as
 importing the libraries.
+
+Recipes. Each module of `hotend_fit.recipes` is a short model script (PARAMS, build) and is
+one entry of kind `recipe`, named `hotend_fit.recipes.<name>`: its `doc` is the module's
+docstring followed by the script's code (the docstring left out), so an answer carries code
+that builds at its defaults in PLA and PETG. Only the docstring is searched, not the code,
+and the words of the recipe's name and of its `Tags:` line count as name words, so "keyhole"
+or "magnet pocket" finds the recipe and an API question is not answered with recipes. The
+same size cut applies.
 """
 
 from __future__ import annotations
@@ -21,6 +29,16 @@ PACKAGES = ("build123d", "bd_warehouse", "hotend_fit")
 DISTRIBUTIONS = {"build123d": "build123d", "bd_warehouse": "bd-warehouse",
                  "hotend_fit": "hotend-python"}
 MAX_DOC_CHARS = 1600
+# A name that has a query word only in another form than typed, while another entry is named
+# for that word, counts this much of a name match (search). A design choice: half is enough
+# to put `Hole` before `Face.make_holes` for "make a hole" and moves nothing else on the
+# test queries (tests/engine/test_engine_geometry.py).
+STEM_ONLY = 0.5
+# The verbs a request starts with ("add a hole", "create a box"). When another word of the
+# query names an entry, a name match on the leading verb counts STEM_ONLY of its weight, so
+# `Hole` comes before `add`. A design choice, kept to these two: "make" is left out because
+# `Face.make_holes` answers "make a hole" second.
+LEAD_VERBS = ("add", "create")
 _WORD = re.compile(r"[A-Za-z][a-z0-9]*|[0-9]+")
 
 
@@ -33,11 +51,24 @@ class Entry:
     doc: str
     name_tokens: frozenset[str]
     doc_tokens: dict[str, int]
+    # The words of the name (and a recipe's tags) as written, lower case, not stemmed.
+    name_words: frozenset[str] = frozenset()
+
+    @property
+    def own(self) -> str:
+        """The last part of the name, lower case: `hole` for `build123d.Hole`."""
+        return self.name.rsplit(".", 1)[-1].lower()
+
+
+def _words(text: str) -> frozenset[str]:
+    return frozenset(word.lower() for word in _WORD.findall(text))
 
 
 def _stem(word: str) -> str:
+    """A crude stem: one of a few endings taken off. A final "e" goes last, so that "hinge",
+    "hinged" and "hinges" meet, as do "slide" and "sliding"."""
     word = word.lower()
-    for suffix in ("ing", "es", "ed", "s"):
+    for suffix in ("ing", "es", "ed", "s", "e"):
         if len(word) > len(suffix) + 2 and word.endswith(suffix):
             return word[: -len(suffix)]
     return word
@@ -63,7 +94,9 @@ def _entry(name: str, kind: str, module: str, obj: object) -> Entry | None:
     counts: dict[str, int] = {}
     for token in tokens(doc):
         counts[token] = counts.get(token, 0) + 1
-    return Entry(name, kind, module, signature, doc, frozenset(tokens(name.split(".", 1)[-1])), counts)
+    short = name.split(".", 1)[-1]
+    return Entry(name, kind, module, signature, doc, frozenset(tokens(short)), counts,
+                 _words(short))
 
 
 def _module_entries(module, public_root: object | None) -> list[Entry]:
@@ -119,16 +152,62 @@ def build_index() -> tuple[list[Entry], dict[str, str | None]]:
             except Exception:  # noqa: BLE001, S112 - optional extras (VTK, Jupyter helpers)
                 continue
         for module in modules:
-            entries += _module_entries(module, package)
+            if module.__name__.startswith(RECIPES + "."):
+                entry = _recipe_entry(module)
+                if entry:
+                    entries.append(entry)
+            else:
+                entries += _module_entries(module, package)
     return entries, versions
+
+
+RECIPES = "hotend_fit.recipes"
+_TAGS = re.compile(r"^Tags:(.*)$", re.MULTILINE)
+
+
+def _recipe_entry(module) -> Entry | None:
+    """One recipe (module doc): its docstring, then its code without the docstring."""
+    import ast
+
+    doc = inspect.getdoc(module) or ""
+    try:
+        source = inspect.getsource(module)
+    except (OSError, TypeError):
+        return None
+    tree = ast.parse(source)
+    first = tree.body[0] if tree.body else None
+    if (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)):
+        source = "\n".join(source.splitlines()[first.end_lineno:])
+    short = module.__name__.rsplit(".", 1)[1]
+    found = _TAGS.search(doc)
+    title = f"recipes.{short} {found.group(1) if found else ''}"
+    counts: dict[str, int] = {}
+    for token in tokens(doc):
+        counts[token] = counts.get(token, 0) + 1
+    return Entry(f"{RECIPES}.{short}", "recipe", module.__name__, "",
+                 f"{doc}\n\n{source.strip()}\n", frozenset(tokens(title)), counts,
+                 _words(title))
 
 
 def search(entries: list[Entry], query: str, limit: int) -> list[dict]:
     """The `limit` best entries for the query: name matches count most, then docstring words,
-    each weighted by how rare the word is across the index."""
+    each weighted by how rare the word is across the index.
+
+    Plural and inflected forms meet through the stem. But where some entry's own name is a
+    word of the query exactly as typed (`Hole` for "make a hole"), an entry whose name has
+    that word only in another form (`make_holes`) counts that name match at STEM_ONLY of its
+    weight, so the entry named for the word comes first. Entries that have the word as typed
+    keep their full weight, and a word no entry is named for ("holes") changes nothing.
+    A leading verb (LEAD_VERBS) of a longer query that names an entry counts the same way."""
     wanted = list(dict.fromkeys(tokens(query)))
     if not wanted or not entries:
         return []
+    owns = {entry.own for entry in entries}
+    named = {_stem(word): word for word in _words(query) if word in owns}
+    typed = [word.lower() for word in _WORD.findall(query)]
+    verb = (_stem(typed[0]) if len(typed) > 1 and typed[0] in LEAD_VERBS
+            and any(word in owns for word in typed[1:]) else None)
     frequency = {
         t: sum(1 for e in entries if t in e.name_tokens or t in e.doc_tokens) for t in wanted
     }
@@ -140,10 +219,15 @@ def search(entries: list[Entry], query: str, limit: int) -> list[dict]:
                 continue
             rarity = math.log(1 + len(entries) / frequency[token])
             if token in entry.name_tokens:
-                score += 6.0 * rarity / math.sqrt(len(entry.name_tokens))
+                weight = 6.0 * rarity / math.sqrt(len(entry.name_tokens))
+                if token in named and named[token] not in entry.name_words:
+                    weight *= STEM_ONLY
+                if token == verb:
+                    weight *= STEM_ONLY
+                score += weight
             score += rarity * min(entry.doc_tokens.get(token, 0), 3) / 3
         if score > 0:
-            if entry.kind in ("class", "function"):
+            if entry.kind in ("class", "function", "recipe"):
                 score *= 1.25
             scored.append((score, entry))
     scored.sort(key=lambda pair: (-pair[0], pair[1].name))
