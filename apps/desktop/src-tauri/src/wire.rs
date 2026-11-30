@@ -616,6 +616,9 @@ pub struct Preparation {
     pub version: u32,
     pub printer_id: String,
     pub material_id: String,
+    /// The material family the plates were made for; `null` in a preparation made before it
+    /// was recorded.
+    pub material_family: Option<String>,
     pub options: PrepareOptions,
     pub status: EngineStatus,
     pub orientations: Vec<Orientation>,

@@ -193,6 +193,7 @@ pub struct Finding {
     /// Stable code. Errors about a line: `unknown_command`, `denied_command`,
     /// `command_out_of_place`, `unexpected_parameters`, `value_out_of_range`, `too_many`,
     /// `multiple_commands`, `ambiguous_syntax`, `malformed_number`, `text_argument`,
+    /// `family_not_measured` (a line whose rows here all hold for other material families),
     /// `line_too_long`; about motion: `out_of_reach`, `too_close_to_bed`,
     /// `extrusion_outside_reach`, `extrusion_in_the_air`, `printing_outside_body`,
     /// `unverifiable_move`, `malformed_arc`, `branch`; about extrusion:
@@ -1288,7 +1289,67 @@ impl<'a> Linter<'a> {
             self.refuse(problem, raw);
             return;
         }
-        let here: Vec<&CommandRow> = rows.iter().filter(|row| row.applies_in(section)).collect();
+        // The rows for this section, and of those scoped to material families only the ones
+        // for the job's families as Hotend planned them (never what the file says).
+        let declared = self.declared;
+        let here: Vec<&CommandRow> = rows
+            .iter()
+            .filter(|row| row.applies_in(section))
+            .filter(|row| {
+                row.holds_for(
+                    declared
+                        .filaments
+                        .iter()
+                        .map(|filament| filament.material.as_str()),
+                )
+            })
+            .collect();
+        // Rows for this section exist, but every one is held to other material families: the
+        // line's values are known only for those families, which is said in plain words.
+        let scoped_away: Vec<&CommandRow> =
+            rows.iter().filter(|row| row.applies_in(section)).collect();
+        if here.is_empty() && !scoped_away.is_empty() && denied(&name).is_none() {
+            let mut known: Vec<&str> = Vec::new();
+            for row in &scoped_away {
+                for family in row.families.iter().flatten() {
+                    if !known.contains(&family.as_str()) {
+                        known.push(family);
+                    }
+                }
+            }
+            let mut planned: Vec<&str> = Vec::new();
+            for filament in &declared.filaments {
+                let family = filament.material.trim();
+                if !family.is_empty() && !planned.contains(&family) {
+                    planned.push(family);
+                }
+            }
+            // Decided by the filaments without a family, not by comparing the distinct
+            // families with the filament count (two PLA filaments are one family).
+            let unnamed = declared
+                .filaments
+                .iter()
+                .filter(|filament| filament.material.trim().is_empty())
+                .count();
+            let job = match (unnamed, planned.len()) {
+                (_, 0) => "this job names no material family".to_owned(),
+                (0, 1) => format!("this job is planned as {}", planned[0]),
+                (0, _) => format!("this job is planned as {} together", planned.join(" and ")),
+                _ => format!(
+                    "this job is planned as {} and a filament without a family",
+                    planned.join(" and ")
+                ),
+            };
+            let problem = Problem(
+                "family_not_measured",
+                format!(
+                    "{name}: the values of this line are known only for a job of {} alone; {job}",
+                    known.join(" or ")
+                ),
+            );
+            self.refuse(problem, raw);
+            return;
+        }
         if here.is_empty() {
             let seen: BTreeSet<Section> = rows
                 .iter()
@@ -1329,10 +1390,18 @@ impl<'a> Linter<'a> {
         let mut seen = [false; 26];
         for word in &params {
             // A G word is never a parameter in this dialect; an M or T word is one only
-            // where a row of the command lists it.
+            // where a row of the command lists it, and a letter a row takes bare (a flag)
+            // is a parameter only without a value: `M500` after `M104` stays a command.
             let second_command = match word.letter {
                 b'G' => true,
-                b'M' | b'T' => !rows.iter().any(|row| row.takes(word.letter)),
+                b'M' | b'T' => !rows.iter().any(|row| {
+                    row.takes(word.letter)
+                        && (word.value.is_empty()
+                            || !matches!(
+                                row.args.get(&word.letter),
+                                Some(crate::profile::ArgSpec::Flag)
+                            ))
+                }),
                 _ => false,
             };
             if second_command {

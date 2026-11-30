@@ -55,6 +55,10 @@ pub struct Preparation {
     /// The printer and material the plates were made for.
     pub printer_id: String,
     pub material_id: String,
+    /// The material's family the plates were made for; `None` in a preparation made before
+    /// it was recorded, which is then not current.
+    #[serde(default)]
+    pub material_family: Option<String>,
     pub options: PrepareOptions,
     /// `ok`, or `check_error` when a piece fits no plate.
     pub status: EngineStatus,
@@ -119,10 +123,12 @@ impl Preparation {
     }
 
     /// Whether the preparation can be planned and sliced under these settings: made for
-    /// the same printer and material, in two passes, for the same keep-out zones.
+    /// the same printer and material (its family too), in two passes, for the same keep-out
+    /// zones.
     pub fn is_current_for(&self, settings: &crate::settings::Settings) -> bool {
         self.printer_id == settings.printer_id
             && self.material_id == settings.material.id
+            && self.material_family.as_deref() == Some(settings.material.family.as_str())
             && self.has_print_facts()
             && self.keepouts == plan::keepouts(&settings.printer_id)
     }
@@ -265,6 +271,7 @@ impl Modeler {
             number,
             &settings.printer_id,
             &settings.material.id,
+            Some(&settings.material.family),
             &self.calibration_file(&settings.printer_id),
         )
     }
@@ -406,6 +413,7 @@ impl Modeler {
             version: number,
             printer_id: settings.printer_id.clone(),
             material_id: settings.material.id.clone(),
+            material_family: Some(settings.material.family.clone()),
             options,
             status: job.result.status,
             orientations,

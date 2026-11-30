@@ -736,6 +736,11 @@ export type Preparation = {
 	version: number,
 	printer_id: string,
 	material_id: string,
+	/**
+	 *  The material family the plates were made for; `null` in a preparation made before it
+	 *  was recorded.
+	 */
+	material_family: string | null,
 	options: PrepareOptions,
 	status: EngineStatus,
 	orientations: Orientation[],

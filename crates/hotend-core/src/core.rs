@@ -160,6 +160,18 @@ pub struct CoreConfig {
 }
 
 /// Why a facade call failed. Messages say what the user can do next and never hold a secret.
+/// The setting that holds the note of the last repair of the stored settings.
+const NOTE_KEY: &str = "settings_note";
+
+/// The refusal for a printer Hotend has no discovery facts for.
+fn no_discovery(printer_id: &str) -> CoreError {
+    CoreError::NotConfigured(format!(
+        "Hotend has no discovery facts for printer {printer_id}, so it cannot look for it on \
+         the network; type its address and serial from its network screen instead. Nothing \
+         was sent."
+    ))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
@@ -502,9 +514,75 @@ impl Core {
             .collect()
     }
 
-    /// Installs the slicer used by `slice_run` and by the agent's `slice` tool.
+    /// Installs the slicer used by `slice_run` and by the agent's `slice` tool. With it the
+    /// slicer's table of profiles is known, so a material family stored against that table
+    /// (as builds before the rule could store it, `petg-basic` as PLA) is repaired here:
+    /// see [`Core::repair_material_family`].
     pub fn set_slice_backend(&self, backend: Arc<dyn SliceBackend>) {
         self.inner.gateway.set_slice_backend(backend);
+        self.repair_material_family();
+    }
+
+    /// Repairs the stored material family when the slicer's table for the configured
+    /// printer gives the stored material another one: the family becomes the table's, one
+    /// audit line records the old and the new, and a note is kept for `settings show` and
+    /// the window ([`Core::settings_note`]). Nothing is touched on a printer without a table,
+    /// for a material the table does not list, or when the family already agrees, so a
+    /// second call changes nothing. A write that fails leaves everything as it was; the
+    /// plan's block message still names the pair and the fixing command.
+    pub(crate) fn repair_material_family(&self) {
+        let Ok(mut settings) = self.inner.modeler.settings() else {
+            return;
+        };
+        let Some(catalogue) = self.slicer_catalogue(&settings.printer_id) else {
+            return;
+        };
+        if !catalogue.knows_material(&settings.material.id) {
+            return;
+        }
+        let Some(table) = catalogue.material_family(&settings.material.id) else {
+            return;
+        };
+        if settings.material.family == table {
+            return;
+        }
+        let old = std::mem::replace(&mut settings.material.family, table.to_owned());
+        if self.save_settings(&settings).is_err() {
+            return;
+        }
+        let note = format!(
+            "the family of material `{}` on printer {} was {}; Hotend changed it to {}, the \
+             slicer's table's. Versions built and prepared before are prepared again.",
+            truncate(&settings.material.id, 64),
+            truncate(&settings.printer_id, 64),
+            truncate(&old.escape_debug().to_string(), 40),
+            table
+        );
+        let _ = self.inner.store.audit(NewAudit {
+            project_id: None,
+            run_id: None,
+            kind: "settings",
+            name: "material_family".to_owned(),
+            args_sha256: None,
+            outcome: "repaired".to_owned(),
+            detail: json!({
+                "printer": settings.printer_id,
+                "material": settings.material.id,
+                "old_family": old,
+                "new_family": table,
+            }),
+        });
+        let _ = self.inner.store.set_setting(NOTE_KEY, &json!(note));
+    }
+
+    /// The note of the last repair of the stored settings, until the settings are next
+    /// saved: what `settings show` and the window say.
+    pub async fn settings_note(&self) -> Result<Option<String>, CoreError> {
+        Ok(self
+            .inner
+            .store
+            .setting(NOTE_KEY)?
+            .and_then(|value| value.as_str().map(str::to_owned)))
     }
 
     /// Sets what opens Bambu Connect's import link after a confirmed hand-off. Until it is
@@ -1226,9 +1304,27 @@ impl Core {
     /// `slicer_choose`: makes a slicer the one in use. Which slicer a slice runs follows
     /// from the printer, so this selects a printer that is sliced with `kind` (keeping the
     /// current one when it already is) and, with `executable`, the program to run for it.
+    /// The material stays; on a printer with a table its family comes from the table.
     /// Returns the settings as saved.
     pub async fn slicer_choose(
         &self,
+        kind: &str,
+        executable: Option<PathBuf>,
+    ) -> Result<Settings, CoreError> {
+        let settings = self
+            .slicer_choice(self.inner.modeler.settings()?, kind, executable)
+            .await?;
+        self.settings_save(settings, crate::settings::FamilySource::Carried)
+            .await?;
+        Ok(self.inner.modeler.settings()?)
+    }
+
+    /// The settings `settings` become when the slicer `kind` is chosen (the printer it
+    /// slices for and, with `executable`, the program), without saving anything: a command
+    /// that also changes other settings saves them all at once (`settings_save`), or none.
+    pub async fn slicer_choice(
+        &self,
+        mut settings: Settings,
         kind: &str,
         executable: Option<PathBuf>,
     ) -> Result<Settings, CoreError> {
@@ -1244,7 +1340,6 @@ impl Core {
                     .join(", ")
             )));
         };
-        let mut settings = self.inner.modeler.settings()?;
         if !slicer.printers.contains(&settings.printer_id) {
             let printer = slicer
                 .printers
@@ -1263,7 +1358,6 @@ impl Core {
                 .slicer_executables
                 .insert(kind.to_owned(), executable);
         }
-        self.settings_set(settings.clone()).await?;
         Ok(settings)
     }
 
@@ -1571,25 +1665,76 @@ impl Core {
     /// source may change here; an agreement covers one source, so a new source then waits
     /// for the person's agreement.
     ///
-    /// A material (or printer) that changes is checked against the slicer backend's table
-    /// of profiles for the printer: an id the slicer has no profile for is refused, with the
-    /// known ids. Settings saved before keep their material until it is changed.
-    pub async fn settings_set(&self, mut settings: Settings) -> Result<(), CoreError> {
+    /// The material and its family are stated together here (`FamilySource::Given`): see
+    /// [`Core::settings_save`].
+    pub async fn settings_set(&self, settings: Settings) -> Result<(), CoreError> {
+        self.settings_save(settings, crate::settings::FamilySource::Given)
+            .await
+            .map(drop)
+    }
+
+    /// Validates and saves the settings; `family` says whether the material's family was
+    /// stated with them. A printer that changes must be one this build knows. A material,
+    /// family or printer that changes is settled against the slicer backend's table of
+    /// profiles for the printer (`Settings::settle_material`): with a table the family always
+    /// comes from it, and a material it does not list is refused with the ones it lists.
+    /// Returns a note when the family was taken from the table in place of another.
+    pub async fn settings_save(
+        &self,
+        mut settings: Settings,
+        family: crate::settings::FamilySource,
+    ) -> Result<Option<String>, CoreError> {
         let current = self.inner.modeler.settings()?;
         settings.research.acknowledged_at_ms = current.research.acknowledged_at_ms;
         settings.research.acknowledged_source = current.research.acknowledged_source;
-        if settings.material.id != current.material.id || settings.printer_id != current.printer_id
+        if settings.printer_id != current.printer_id
+            && crate::profiles::printer_profile(&settings.printer_id).is_none()
         {
-            let catalogue = self
-                .inner
-                .gateway
-                .slice_backend_handle()
-                .and_then(|backend| backend.catalogue(&settings.printer_id));
-            settings
-                .validate_material(catalogue.as_ref())
-                .map_err(CoreError::InvalidInput)?;
+            let known = crate::profiles::printer_profiles()
+                .map(|printers| {
+                    printers
+                        .iter()
+                        .map(|printer| printer.id.clone())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            return Err(CoreError::InvalidInput(format!(
+                "printer `{}` is not a printer this build knows; the printers are: {known}",
+                truncate(&settings.printer_id, 64)
+            )));
         }
-        self.save_settings(&settings)
+        let catalogue = self.slicer_catalogue(&settings.printer_id);
+        let note = settings
+            .settle_material(&current, catalogue.as_ref(), family)
+            .map_err(CoreError::InvalidInput)?;
+        self.save_settings(&settings)?;
+        // A note of an earlier repair is done with once the person saves the settings. The
+        // settings are saved by now: a note that cannot be read or cleared stays, no error.
+        if self
+            .inner
+            .store
+            .setting(NOTE_KEY)
+            .ok()
+            .flatten()
+            .is_some_and(|value| !value.is_null())
+        {
+            let _ = self
+                .inner
+                .store
+                .set_setting(NOTE_KEY, &serde_json::Value::Null);
+        }
+        Ok(note)
+    }
+
+    /// What the installed slicer backend can slice with for `printer_id`: its processes,
+    /// materials (with their families) and plates; None without a backend or without a
+    /// table for that printer.
+    pub fn slicer_catalogue(&self, printer_id: &str) -> Option<crate::gateway::SlicerCatalogue> {
+        self.inner
+            .gateway
+            .slice_backend_handle()
+            .and_then(|backend| backend.catalogue(printer_id))
     }
 
     /// Validates and saves the settings as they are, the agreement included.
@@ -1619,6 +1764,78 @@ impl Core {
     ) -> Result<crate::printer_lan::PrinterLanSetup, CoreError> {
         self.inner.lan.set_address(ip, serial)?;
         self.printer_lan_get().await
+    }
+
+    /// `printer_discover`: listens for printers' announcements on the local network for
+    /// `window` (at most 30 s) on the discovery port of the printer's family, and returns
+    /// them as suggestions. Receive only: nothing is sent, nothing is stored and nothing
+    /// listens once it returns. An announcement is an unauthenticated claim; see
+    /// `hotend_printer::lan::discover` for the trust rules.
+    pub async fn printer_discover(
+        &self,
+        window: std::time::Duration,
+    ) -> Result<hotend_printer::lan::discover::Discovered, CoreError> {
+        let port = self.discovery_port()?;
+        let bind = std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port));
+        self.printer_discover_on(bind, window).await
+    }
+
+    /// [`Core::printer_discover`] on the address `bind`: all IPv4 interfaces on the discovery
+    /// port of the printer's family (what the command uses), or a loopback address on any
+    /// port (the tests), where announcements from loopback count too. Any other address is
+    /// refused.
+    #[doc(hidden)]
+    pub async fn printer_discover_on(
+        &self,
+        bind: std::net::SocketAddr,
+        window: std::time::Duration,
+    ) -> Result<hotend_printer::lan::discover::Discovered, CoreError> {
+        use hotend_printer::lan::discover::{DiscoverLimits, listen, open_listener};
+
+        let printer_id = self.inner.modeler.settings()?.printer_id;
+        let profile = crate::profiles::printer_layer_profile(&printer_id)
+            .ok_or_else(|| no_discovery(&printer_id))?;
+        let loopback = bind.ip().is_loopback();
+        let everywhere = bind.ip() == std::net::IpAddr::from(std::net::Ipv4Addr::UNSPECIFIED)
+            && bind.port() == profile.family().discovery.port;
+        if !(loopback || everywhere) {
+            return Err(CoreError::InvalidInput(format!(
+                "a look for printers listens on all IPv4 interfaces on port {} or, for tests, \
+                 on loopback; not on {bind}",
+                profile.family().discovery.port
+            )));
+        }
+        crate::printer_lan::blocking(move || {
+            let port = bind.port();
+            let socket = open_listener(bind).map_err(|error| {
+                CoreError::NotConfigured(if error.kind() == std::io::ErrorKind::AddrInUse {
+                    format!(
+                        "UDP port {port} is in use by another program that does not share it \
+                         (a slicer, for example): close it and look again. Nothing was sent."
+                    )
+                } else {
+                    format!(
+                        "Hotend cannot listen for printers on UDP port {port} ({error}). \
+                         Nothing was sent."
+                    )
+                })
+            })?;
+            let limits = DiscoverLimits {
+                window,
+                allow_loopback: loopback,
+                ..DiscoverLimits::default()
+            };
+            Ok(listen(&socket, &profile, limits))
+        })
+        .await
+    }
+
+    /// The discovery port of the printer in the settings.
+    fn discovery_port(&self) -> Result<u16, CoreError> {
+        let printer_id = self.inner.modeler.settings()?.printer_id;
+        crate::profiles::printer_layer_profile(&printer_id)
+            .map(|profile| profile.family().discovery.port)
+            .ok_or_else(|| no_discovery(&printer_id))
     }
 
     /// Forgets the printer's address and serial (a pin stays until it is forgotten).

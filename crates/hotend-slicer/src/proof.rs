@@ -615,6 +615,9 @@ pub struct EchoRow {
     pub field: Field,
     /// The key, from Hotend's keymap.
     pub key: String,
+    /// The name of the plate a bed temperature row holds for, and whether it is the plate in
+    /// use; `None` for the other rows.
+    pub plate: Option<(String, bool)>,
     pub asked: Option<Echo>,
     pub echoed: Vec<Echo>,
     pub ok: bool,
@@ -662,11 +665,24 @@ impl ProofReport {
         for row in self.echo.iter().filter(|row| !row.ok).take(4) {
             let echoed: Vec<String> = row.echoed.iter().map(ToString::to_string).collect();
             let what = match (row.code, &row.asked) {
-                (Some("profile_value_out_of_range"), _) => format!(
-                    "the {} is {} in the sliced file, outside what Hotend allows for it",
-                    row.field.plain_name(),
-                    echoed.join(" and ")
-                ),
+                (Some("profile_value_out_of_range"), _) => match &row.plate {
+                    Some((plate, in_use)) => format!(
+                        "the {plate}'s {} is {} in the sliced file{}, outside what Hotend allows \
+                         for it",
+                        row.field.plain_name(),
+                        echoed.join(" and "),
+                        if *in_use {
+                            " (the plate in use)"
+                        } else {
+                            " (a plate not in use)"
+                        }
+                    ),
+                    None => format!(
+                        "the {} is {} in the sliced file, outside what Hotend allows for it",
+                        row.field.plain_name(),
+                        echoed.join(" and ")
+                    ),
+                },
                 (_, Some(asked)) => format!(
                     "the {}: asked {asked}, the sliced file states {}",
                     row.field.plain_name(),
@@ -742,7 +758,46 @@ fn asked_number(settings: &PrintSettings, field: Field) -> Option<f64> {
     settings.get(field).number()
 }
 
-fn echo_row(row: &Row, expected: &Expected, beds: &[BedType], text: &str) -> EchoRow {
+/// Whether a row's out-of-range echo is the installed profile's own 0 for a plate not in use,
+/// passed through: the row holds a bed temperature of another plate than the one the file is
+/// for (and the file states the planned plate, `planned_plate`), every entry is exactly 0, and
+/// Hotend did not write the key (the helper's written keys are known and do not hold it).
+///
+/// A measurement, 30 November 2026, Linux command line 02.09.01.70: the installed PETG profile
+/// (`Bambu PETG Basic`) holds 0 for the Cool Plate keys, and the real program writes that 0
+/// into every PETG file, whatever the plate (the test
+/// `the_real_bambu_studio_slices_petg_on_every_plate_but_the_cool_plate`). Nothing else is
+/// let through: 0 on the plate in use, a 0 Hotend wrote, any other value out of range, and
+/// any of it in a file that states another plate than the planned one stay refused.
+fn passed_through_zero(
+    row: &Row,
+    expected: &Expected,
+    echoed: &[Echo],
+    planned_plate: bool,
+) -> bool {
+    let unused_plate = row
+        .plate
+        .is_some_and(|plate| plate.as_str() != expected.bed.id);
+    let not_written = expected
+        .written
+        .as_ref()
+        .is_some_and(|written| !written.contains_key(&row.key));
+    planned_plate
+        && unused_plate
+        && not_written
+        && !echoed.is_empty()
+        && echoed
+            .iter()
+            .all(|echo| matches!(echo, Echo::Number(number) if *number == 0.0))
+}
+
+fn echo_row(
+    row: &Row,
+    expected: &Expected,
+    beds: &[BedType],
+    text: &str,
+    planned_plate: bool,
+) -> EchoRow {
     let settings = &expected.settings;
     let entries = row.echo_entries(text);
     let echoed: Vec<Echo> = if entries.is_empty() || entries.len() > MAX_ECHO_ENTRIES {
@@ -758,7 +813,9 @@ fn echo_row(row: &Row, expected: &Expected, beds: &[BedType], text: &str) -> Ech
         .then(|| row.expected(&value, &expected.bed.id))
         .flatten();
     let mut code = None;
-    if !echoed.iter().all(|echo| row.echo_in_range(echo)) {
+    if !echoed.iter().all(|echo| row.echo_in_range(echo))
+        && !passed_through_zero(row, expected, &echoed, planned_plate)
+    {
         code = Some("profile_value_out_of_range");
     } else if let Some(asked) = &asked {
         let ok = match (row.op, asked) {
@@ -799,9 +856,17 @@ fn echo_row(row: &Row, expected: &Expected, beds: &[BedType], text: &str) -> Ech
             code = Some("setting_not_applied");
         }
     }
+    let plate = row.plate.map(|plate| {
+        let name = beds
+            .iter()
+            .find(|bed| bed.id == plate.as_str())
+            .map_or_else(|| plate.as_str().to_owned(), |bed| bed.name.clone());
+        (name, plate.as_str() == expected.bed.id)
+    });
     EchoRow {
         field: row.field,
         key: row.key.clone(),
+        plate,
         asked,
         echoed,
         ok: code.is_none(),
@@ -878,10 +943,15 @@ pub fn judge(
         };
     }
 
-    // 2. The echo.
+    // 2. The echo. Whether the file states the planned plate is known first: only then may a
+    // plate not in use hold the installed profile's own 0 (`passed_through_zero`).
+    let planned_plate = scan
+        .config
+        .get("curr_bed_type")
+        .is_some_and(|stated| *stated == expected.bed.slicer_value);
     let echo: Vec<EchoRow> = rows
         .iter()
-        .map(|row| echo_row(row, expected, beds, &scan.config[&row.key]))
+        .map(|row| echo_row(row, expected, beds, &scan.config[&row.key], planned_plate))
         .collect();
 
     // 3. The measured facts.

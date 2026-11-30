@@ -1711,7 +1711,9 @@ fn a_version_is_changed_measured_prepared_and_printed_only_after_yes_at_a_termin
     let refused = run(at(&["print", "review", &unchosen]));
     assert_eq!(refused.code, 1, "{}", refused.stdout);
     assert!(
-        refused.stderr.contains("`plate_type`: cool, textured-pei"),
+        refused
+            .stderr
+            .contains("`plate_type`: cool, textured-pei, high-temp, engineering"),
         "{}",
         refused.stderr
     );
@@ -2643,4 +2645,196 @@ fn the_research_source_is_chosen_at_the_command_line_and_needs_agreement_again()
     }
     let settings = json_of(cli(&["settings", "show", "--json"]));
     assert!(secret_like(settings.to_string().as_bytes()).is_none());
+}
+
+#[test]
+fn the_material_family_always_comes_from_the_slicers_table() {
+    let test = "the_material_family_always_comes_from_the_slicers_table";
+    if !ready(test) {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().to_str().unwrap();
+    let cli = |args: &[&str]| {
+        let mut all = vec!["--data-dir", data];
+        all.extend_from_slice(args);
+        hotend(&all)
+    };
+    let shown = || json_of(cli(&["settings", "show", "--json"]));
+    let material = || shown()["material"].clone();
+    // The files the settings are kept in (the store's database and its journal), byte for
+    // byte.
+    let stored = || -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("hotend.db"))
+            })
+            .map(|path| (path.display().to_string(), std::fs::read(&path).unwrap()))
+            .collect();
+        files.sort();
+        files
+    };
+    // A refused command: exit 2, the message, and the settings files unchanged to the byte.
+    let refused = |args: &[&str], needles: &[&str]| {
+        let before = stored();
+        assert!(!before.is_empty(), "no settings store in {data}");
+        let mut all = vec!["settings", "set"];
+        all.extend_from_slice(args);
+        let ran = run(cli(&all));
+        assert_eq!(ran.code, 2, "{args:?}: {}", ran.stdout);
+        for needle in needles {
+            assert!(ran.stderr.contains(needle), "{args:?}: {}", ran.stderr);
+        }
+        assert!(
+            ran.stderr.contains("the settings were not changed"),
+            "{}",
+            ran.stderr
+        );
+        assert!(stored() == before, "{args:?} changed the settings files");
+    };
+    // From the default (Generic PLA): only --material; the family comes with it from the
+    // table, the old one (PLA) is not kept.
+    assert_eq!(material()["id"], "pla-generic");
+    assert_eq!(material()["family"], "PLA");
+    let plain = ok(cli(&["settings", "set", "--material", "petg-basic"]));
+    // A new material brings its own family: no note.
+    assert!(!plain.stdout.contains("note:"), "{}", plain.stdout);
+    assert_eq!(material()["family"], "PETG");
+    let text = ok(cli(&["settings", "show"]));
+    assert!(text.stdout.contains("petg-basic (PETG)"), "{}", text.stdout);
+    ok(cli(&["settings", "set", "--material", "pla-basic"]));
+    assert_eq!(material()["family"], "PLA");
+
+    // On a printer with a table a stated family must be the table's: one that contradicts
+    // it is refused, naming both, and nothing changes. So petg-basic stated as PLA cannot be
+    // stored for bambu-x2d.
+    refused(
+        &["--material", "petg-basic", "--family", "PLA"],
+        &[
+            "the family PLA contradicts",
+            "`petg-basic` the family PETG on printer bambu-x2d",
+        ],
+    );
+    // A family alone is checked against the material that stays.
+    refused(&["--family", "PETG"], &["`pla-basic` the family PLA"]);
+    // The table's family, typed in another case, is taken and stored as the table spells it.
+    ok(cli(&[
+        "settings",
+        "set",
+        "--material",
+        "tpu-95a",
+        "--family",
+        "tpu",
+    ]));
+    assert_eq!(material()["family"], "TPU");
+    ok(cli(&["settings", "set", "--family", "Tpu"]));
+    assert_eq!(material()["family"], "TPU");
+    // A material the table does not list is refused with the ones it lists.
+    refused(
+        &["--material", "pla-cf"],
+        &[
+            "`pla-cf`",
+            "known materials are: pla-basic, pla-generic, petg-basic, tpu-95a",
+        ],
+    );
+    // A printer this build does not know is said first.
+    refused(
+        &["--printer", "bambu-x2", "--material", "petg-basic"],
+        &["printer `bambu-x2` is not a printer this build knows"],
+    );
+
+    // A printer without a table (prusa-mk4s), with the material in the same command: the
+    // person gives the family, and it is a family name.
+    refused(
+        &["--printer", "prusa-mk4s", "--material", "petg-basic"],
+        &["no table of slicer profiles for printer prusa-mk4s, so the family"],
+    );
+    for odd in [
+        "PLA; M104 S300",
+        "   ",
+        "PLA\nX",
+        "\u{1b}[31mPLA",
+        "ABCDEFGHIJKLMNOPQ",
+    ] {
+        refused(
+            &[
+                "--printer",
+                "prusa-mk4s",
+                "--material",
+                "petg-basic",
+                "--family",
+                odd,
+            ],
+            &["is not a family name"],
+        );
+    }
+    ok(cli(&[
+        "settings",
+        "set",
+        "--printer",
+        "prusa-mk4s",
+        "--material",
+        "petg-basic",
+        "--family",
+        " pla ",
+    ]));
+    assert_eq!(shown()["printer_id"], "prusa-mk4s");
+    assert_eq!(material()["id"], "petg-basic");
+    assert_eq!(material()["family"], "PLA");
+    // A family alone would not match the stored material there.
+    refused(&["--family", "PETG"], &["a family alone would not match"]);
+    // The way back: on bambu-x2d the family comes from the table, and the command says so.
+    let back = ok(cli(&["settings", "set", "--printer", "bambu-x2d"]));
+    assert!(
+        back.stdout.contains(
+            "note: the family of material `petg-basic` on printer bambu-x2d is PETG, from the \
+             slicer's table (it was PLA)"
+        ),
+        "{}",
+        back.stdout
+    );
+    assert_eq!(material()["family"], "PETG");
+
+    // A slicer chosen in a command that is then refused: nothing of it stays.
+    refused(
+        &["--slicer", "prusa-slicer", "--material", "pla-cf"],
+        &["must be given with it"],
+    );
+    assert_eq!(shown()["printer_id"], "bambu-x2d");
+    refused(
+        &[
+            "--slicer",
+            "bambu-studio=/usr/bin/true",
+            "--material",
+            "petg-basic",
+            "--family",
+            "PLA",
+        ],
+        &["the family PLA contradicts"],
+    );
+    assert!(shown()["slicer_executables"].get("bambu-studio").is_none());
+}
+
+#[test]
+fn a_look_for_printers_is_refused_outside_one_to_thirty_seconds_before_anything_listens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().to_str().unwrap();
+    for seconds in ["0", "31", "3600"] {
+        let ran = run(hotend(&[
+            "--data-dir",
+            data,
+            "printer",
+            "discover",
+            "--seconds",
+            seconds,
+        ]));
+        assert_eq!(ran.code, 2, "{seconds}: {}", ran.stdout);
+        assert!(ran.stderr.contains("--seconds"), "{}", ran.stderr);
+        // Refused by the argument check: no core was opened, so nothing listened.
+        assert!(!tmp.path().join("hotend.db").exists());
+    }
 }

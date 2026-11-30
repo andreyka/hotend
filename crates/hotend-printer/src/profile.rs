@@ -692,6 +692,9 @@ struct RawCommand {
     verbs: BTreeMap<String, VerbValue>,
     #[serde(default)]
     mask_chars: Option<usize>,
+    /// The material families the row holds for (`["PETG"]`); without it, every job.
+    #[serde(default)]
+    families: Option<Vec<String>>,
     what: String,
     basis: Basis,
     verified: bool,
@@ -885,9 +888,30 @@ pub struct CommandRow {
     pub basis: Basis,
     /// Whether the row was seen in a real slice, with these letters and values in its limits.
     pub verified: bool,
+    /// The material families the row holds for, upper case; `None`: every job. The family
+    /// is the job's as Hotend planned it, never what the file says.
+    pub families: Option<Vec<String>>,
 }
 
 impl CommandRow {
+    /// Whether the row holds for a job whose filaments are of `families` (the job's own,
+    /// as declared): an unscoped row always; a scoped one only when the job declares at
+    /// least one filament and every one is of a family the row names.
+    pub fn holds_for<'f>(&self, mut families: impl Iterator<Item = &'f str>) -> bool {
+        let Some(scope) = &self.families else {
+            return true;
+        };
+        let mut any = false;
+        let all = families.all(|family| {
+            any = true;
+            !family.trim().is_empty()
+                && scope
+                    .iter()
+                    .any(|scoped| scoped.eq_ignore_ascii_case(family.trim()))
+        });
+        any && all
+    }
+
     /// Whether the row applies in `section`.
     pub fn applies_in(&self, section: Section) -> bool {
         self.sections.contains(&section)
@@ -1616,10 +1640,26 @@ fn check_gcode(raw: RawGcode) -> Result<GcodeRules, ProfileError> {
                     Err(_) => return invalid(format!("`{code}` is not a tool number")),
                 }
             }
+            let families = entry.families.as_ref().map(|families| {
+                families
+                    .iter()
+                    .map(|family| family.trim().to_ascii_uppercase())
+                    .collect::<Vec<_>>()
+            });
+            if families.as_ref().is_some_and(|families| {
+                families.is_empty() || families.iter().any(String::is_empty)
+            }) {
+                return invalid(format!("`{code}` names an empty family"));
+            }
             let existing = rows.entry(code.clone()).or_default();
             // A line must match at most one row, and a text or mask command has one shape.
+            // Rows for families that do not overlap may share a section and a form.
             let clash = existing.iter().any(|known: &CommandRow| {
-                let shared = sections.iter().any(|section| known.applies_in(*section));
+                let overlap = match (&known.families, &families) {
+                    (Some(known), Some(new)) => known.iter().any(|family| new.contains(family)),
+                    _ => true,
+                };
+                let shared = overlap && sections.iter().any(|section| known.applies_in(*section));
                 let special = |class| matches!(class, GcodeClass::Text | GcodeClass::Mask);
                 shared
                     && (special(known.class)
@@ -1649,6 +1689,7 @@ fn check_gcode(raw: RawGcode) -> Result<GcodeRules, ProfileError> {
                 what: entry.what.clone(),
                 basis: entry.basis,
                 verified: entry.verified,
+                families: families.clone(),
             });
             index += 1;
         }
@@ -1965,6 +2006,45 @@ mod tests {
     }
 
     #[test]
+    fn rows_of_one_form_may_share_a_section_only_for_families_apart() {
+        let text = include_str!("../profiles/bambu.toml");
+        let petg = "families = [\"PETG\"]";
+        assert_eq!(text.matches(petg).count(), 1);
+        let x2d = x2d();
+        let rows: Vec<_> = x2d
+            .family()
+            .gcode
+            .rows
+            .get("M142")
+            .unwrap()
+            .iter()
+            .filter(|row| row.applies_in(Section::Body))
+            .collect();
+        let scopes: Vec<_> = rows.iter().map(|row| row.families.clone()).collect();
+        assert_eq!(
+            scopes,
+            [Some(vec!["PLA".to_owned()]), Some(vec!["PETG".to_owned()])]
+        );
+        let pla = &rows[0];
+        assert!(pla.holds_for(["PLA"].into_iter()));
+        assert!(pla.holds_for(["pla"].into_iter()));
+        for job in [&["PETG"][..], &["PLA", "PETG"], &["TPU"], &[""], &[]] {
+            assert!(!pla.holds_for(job.iter().copied()), "{job:?}");
+        }
+        // Overlapping, unscoped beside scoped, or an empty scope: refused.
+        for bad in [
+            "families = [\"PLA\"]",
+            "families = [\"pla\", \"ABS\"]",
+            "",
+            "families = []",
+            "families = [\" \"]",
+        ] {
+            let broken = text.replacen(petg, bad, 1);
+            assert!(Profiles::from_toml(&broken).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn every_fact_is_flagged_and_only_slice_facts_are_verified() {
         let x2d = x2d();
         let unverified = x2d.unverified();
@@ -2013,11 +2093,11 @@ mod tests {
             .lines()
             .filter(|line| !line.trim_start().starts_with('#') && line.contains("verified = true"))
             .collect();
-        assert_eq!(verified_outside.len(), 4, "{verified_outside:?}");
-        assert!(verified_outside[0].starts_with("verified = true"));
-        assert!(verified_outside[1].starts_with("verified = true"));
-        assert!(verified_outside[2].starts_with("verified = true"));
-        assert!(verified_outside[3].starts_with("travel = "));
+        assert_eq!(verified_outside.len(), 6, "{verified_outside:?}");
+        for line in &verified_outside[..5] {
+            assert!(line.starts_with("verified = true"), "{line}");
+        }
+        assert!(verified_outside[5].starts_with("travel = "));
         let plates = x2d.plates();
         assert_eq!(
             plates
@@ -2025,7 +2105,12 @@ mod tests {
                 .filter(|plate| plate.verified)
                 .map(|plate| plate.name.as_str())
                 .collect::<Vec<_>>(),
-            ["Cool Plate", "Textured PEI Plate"],
+            [
+                "Cool Plate",
+                "Textured PEI Plate",
+                "High Temp Plate",
+                "Engineering Plate"
+            ],
             "only the plates of the real slices are verified"
         );
     }

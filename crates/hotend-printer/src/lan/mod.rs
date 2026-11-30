@@ -2,8 +2,9 @@
 //! uploads, one pinned certificate for both.
 //!
 //! Two features, both off by default:
-//! - `lan-status`: the read-only status listener ([`listen`]) and the certificate checks
-//!   ([`tls`]). This is all the application (`hotend-core`) enables; a build with only it
+//! - `lan-status`: the read-only status listener ([`listen`]), the certificate checks
+//!   ([`tls`]) and the receive-only discovery listener ([`discover`]). This is all the
+//!   application (`hotend-core`) enables; a build with only it
 //!   contains no `LanPrinter`, no command publishing and no FTPS client.
 //! - `lan` (implies `lan-status`): adds the commanding transport (`LanPrinter`, `pair`,
 //!   `Endpoint`, FTPS upload; private module `command`). Only this crate's own tests
@@ -46,6 +47,7 @@
 
 #[cfg(feature = "lan")]
 mod command;
+pub mod discover;
 #[cfg(feature = "lan")]
 mod ftps;
 pub mod listen;

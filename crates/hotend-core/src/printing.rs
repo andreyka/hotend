@@ -1489,11 +1489,17 @@ impl PrintService {
             .pointer("/material/id")
             .and_then(Value::as_str)
             .unwrap_or("");
+        let material_family = record
+            .job
+            .pointer("/material/family")
+            .and_then(Value::as_str);
+        // A record without a family (written before it was recorded) compares the id only.
         crate::modeling::BuiltFor::print_warning(
             version_dir,
             version,
             self.shared.profile.id(),
             material_id,
+            material_family,
             &self
                 .data
                 .root()

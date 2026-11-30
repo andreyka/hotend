@@ -19,9 +19,11 @@ default = []
 # The real LAN transport. Both features are off by default: default builds contain no code
 # that opens a socket.
 # `lan-status`: the read-only status listener (`lan::StatusListener`) and its certificate
-# checks. It connects to one private-range address the person configured and never
-# publishes. This is the only one the application (`hotend-core`) enables.
-lan-status = ["dep:rumqttc", "dep:rustls", "dep:x509-parser", "dep:bytes"]
+# checks; the status listener connects to one private-range address the person configured and
+# never publishes. Also the discovery listener (`lan::discover`), which receives printers'
+# announcements on UDP 2021 for one bounded look a person asks for and never sends. This is the
+# only one the application (`hotend-core`) enables.
+lan-status = ["dep:rumqttc", "dep:rustls", "dep:x509-parser", "dep:bytes", "dep:socket2"]
 # `lan`: adds the transport that sends commands and files (`lan::LanPrinter`, FTPS upload),
 # which connects to loopback only. Used by this crate's own tests; nothing else enables it.
 lan = ["lan-status", "dep:suppaftp"]
@@ -43,6 +45,8 @@ rumqttc = { version = "0.25.1", optional = true, default-features = false, featu
 rustls = { version = "0.23.46", optional = true }
 suppaftp = { version = "13.0.0", optional = true, default-features = false, features = ["rustls-aws-lc-rs", "deprecated"] }
 x509-parser = { version = "0.18.1", optional = true }
+# Address reuse on the receive-only discovery socket (`lan::discover`).
+socket2 = { version = "0.6.5", optional = true }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"

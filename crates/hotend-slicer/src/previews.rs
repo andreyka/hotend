@@ -452,18 +452,26 @@ impl Rgba {
                     }
                 }
                 let o = (y as usize * side as usize + x as usize) * 4;
-                if count == 0 {
-                    let ox = ((left + right) / 2.0)
-                        .floor()
-                        .clamp(0.0, f64::from(self.width - 1));
-                    let oy = ((top + bottom) / 2.0)
-                        .floor()
-                        .clamp(0.0, f64::from(self.height - 1));
-                    let i = (oy as usize * self.width as usize + ox as usize) * 4;
-                    pixels[o..o + 4].copy_from_slice(&self.pixels[i..i + 4]);
-                } else {
-                    for (k, total) in sum.iter().enumerate() {
-                        pixels[o + k] = ((total + count / 2) / count) as u8;
+                // The mean of the covered pixels; none covered (`count` 0): the nearest one.
+                let means: Option<Vec<u64>> = sum
+                    .iter()
+                    .map(|total| (total + count / 2).checked_div(count))
+                    .collect();
+                match means {
+                    Some(means) => {
+                        for (k, mean) in means.iter().enumerate() {
+                            pixels[o + k] = *mean as u8;
+                        }
+                    }
+                    None => {
+                        let ox = ((left + right) / 2.0)
+                            .floor()
+                            .clamp(0.0, f64::from(self.width - 1));
+                        let oy = ((top + bottom) / 2.0)
+                            .floor()
+                            .clamp(0.0, f64::from(self.height - 1));
+                        let i = (oy as usize * self.width as usize + ox as usize) * 4;
+                        pixels[o..o + 4].copy_from_slice(&self.pixels[i..i + 4]);
                     }
                 }
             }

@@ -212,7 +212,7 @@ The printer layer is one interface with three ways to deliver a job:
 
 | Channel | Details |
 | --- | --- |
-| Discovery | The printer announces itself on the LAN (SSDP, UDP 2021). The user confirms the serial number shown on the printer's screen |
+| Discovery | The printer announces itself on the LAN (SSDP, UDP 2021); `hotend printer discover` lists what was announced, receive only. An announcement is a claim: the person compares the address and serial with the printer's own network screen before using them |
 | Status and commands | MQTT over TLS on port 8883, user `bblp`, password = the printer's 8-character access code. Hotend subscribes to the printer's report topic and publishes typed commands to its request topic ([protocol notes](https://github.com/Doridian/OpenBambuAPI/blob/main/mqtt.md)) |
 | File upload | FTPS on port 990 with the same credentials |
 | Camera | RTSPS on port 322. The core receives the stream and passes frames to the interface, so the access code never reaches the UI |

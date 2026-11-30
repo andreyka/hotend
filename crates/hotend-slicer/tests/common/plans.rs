@@ -74,6 +74,52 @@ pub fn recipe_settings() -> PrintSettings {
         .expect("the recipe plan is not blocked")
 }
 
+/// The recipe's piece in PETG (`petg-basic` in AMS slot 1) on the Textured PEI plate.
+pub fn petg_settings() -> PrintSettings {
+    petg_settings_on(PlateType::TexturedPei)
+}
+
+/// The recipe's piece in PETG (`petg-basic` in AMS slot 1) on `plate`.
+pub fn petg_settings_on(plate: PlateType) -> PrintSettings {
+    let material = MaterialId::parse("petg-basic").unwrap();
+    let feeds = vec![SlotFeed {
+        slot: SpoolSlot::Ams(1),
+        nozzle_id: 1,
+        main: true,
+    }];
+    let inputs = PlanInputs {
+        facts: PlateFacts::new(Family::Petg, vec![piece_facts(400.0, 400.0, 60.0, 10.0)]).unwrap(),
+        material: material.clone(),
+        setup: Setup::new(
+            Some(plate),
+            vec![Spool {
+                slot: SpoolSlot::Ams(1),
+                material_id: material,
+                family: Family::Petg,
+                colour: Colour::parse("#898989").unwrap(),
+                silk: false,
+            }],
+        )
+        .unwrap(),
+        spool_choice: None,
+        printer: PrinterFacts::new(0.4, 0.28, 70, feeds).unwrap(),
+        history: History::default(),
+        calibration: None,
+        gauge: false,
+        intent: None,
+        level: None,
+        changes: Changes::none(),
+        capabilities: Capabilities::none().with_preset(ProcessPreset::Standard020),
+        baseline: None,
+    };
+    RuleBook::builtin()
+        .unwrap()
+        .plan(&inputs)
+        .unwrap()
+        .settings
+        .expect("the PETG plan is not blocked")
+}
+
 /// A plan with no brim rule: level 0, the card's values for a calm piece.
 pub fn stock_settings() -> PrintSettings {
     plan_for(piece_facts(2400.0, 200.0, 60.0, 20.0))

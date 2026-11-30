@@ -272,7 +272,139 @@ impl Default for Settings {
     }
 }
 
+/// Where the material family of a settings write comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FamilySource {
+    /// Stated with the material (the window's menu, `--material` with `--family`): on a
+    /// printer with a table of slicer profiles it must be the table's family for the
+    /// material.
+    Given,
+    /// Stated without a material (`--family` alone): as `Given` on a printer with a table;
+    /// refused on one without, where it would not match the stored material.
+    GivenAlone,
+    /// Not stated (a command that names only the material, the printer or the slicer): on a
+    /// printer with a table it is taken from the table; without a table a new material needs
+    /// one stated.
+    Carried,
+}
+
+/// The longest material family name, in characters.
+pub const MAX_FAMILY_CHARS: usize = 16;
+
+/// A material family as a person types it for a printer without a table of slicer profiles:
+/// trimmed, 1 to [`MAX_FAMILY_CHARS`] letters, digits, `+` or `-`, kept in upper case.
+pub fn family_name(text: &str) -> Result<String, String> {
+    let family = text.trim();
+    if family.is_empty()
+        || family.chars().count() > MAX_FAMILY_CHARS
+        || !family
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-')
+    {
+        return Err(format!(
+            "the family `{}` is not a family name: give 1 to {MAX_FAMILY_CHARS} letters, \
+             digits, + or - (PLA, PETG, PA-CF)",
+            crate::util::truncate(&family.escape_debug().to_string(), 40)
+        ));
+    }
+    Ok(family.to_ascii_uppercase())
+}
+
 impl Settings {
+    /// Settles the material's family for a write over the stored `current` settings, with
+    /// the slicer's table for the printer (`catalogue`). On a printer with a table the family
+    /// always comes from the table: a stated one that contradicts it is refused naming both,
+    /// a carried one is replaced by it (the note says so), and a material the table does not
+    /// list is refused with the ones it lists. Without a table a stated family must be a
+    /// family name, a new material needs one stated, and a family alone is refused (it would
+    /// not match the stored material). Nothing is settled when neither the material, the
+    /// family nor the printer changes.
+    pub fn settle_material(
+        &mut self,
+        current: &Settings,
+        catalogue: Option<&crate::gateway::SlicerCatalogue>,
+        source: FamilySource,
+    ) -> Result<Option<String>, String> {
+        let id_changed = self.material.id != current.material.id;
+        let printer_changed = self.printer_id != current.printer_id;
+        let family_changed = self.material.family != current.material.family;
+        let unchanged = !(id_changed || printer_changed || family_changed);
+        // Nothing of the material changes: without a table, or for a material the table does
+        // not list, the stored pair stays as it is. With a table that lists it, the family is
+        // settled on every save as if carried, so any save repairs a stored wrong family.
+        if unchanged
+            && !catalogue.is_some_and(|catalogue| catalogue.knows_material(&self.material.id))
+        {
+            return Ok(None);
+        }
+        let source = if unchanged {
+            FamilySource::Carried
+        } else {
+            source
+        };
+        let id = crate::util::truncate(&self.material.id, 64);
+        let printer = crate::util::truncate(&self.printer_id, 64);
+        let Some(catalogue) = catalogue else {
+            return match source {
+                FamilySource::GivenAlone => Err(format!(
+                    "a family alone would not match the material stored (`{id}`) on printer \
+                         {printer}, which has no table of slicer profiles: give the material \
+                         with it"
+                )),
+                FamilySource::Given => {
+                    self.material.family = family_name(&self.material.family)?;
+                    Ok(None)
+                }
+                FamilySource::Carried if id_changed => Err(format!(
+                    "Hotend has no table of slicer profiles for printer {printer}, so the family \
+                     of material `{id}` must be given with it"
+                )),
+                FamilySource::Carried => Ok(None),
+            };
+        };
+        self.validate_material(Some(catalogue))?;
+        let table = catalogue
+            .material_family(&self.material.id)
+            .ok_or_else(|| {
+                format!(
+                    "the slicer's table gives no family for material `{id}`; choose one of: {}",
+                    catalogue.material_ids()
+                )
+            })?
+            .to_owned();
+        match source {
+            FamilySource::Given | FamilySource::GivenAlone
+                if !self.material.family.trim().eq_ignore_ascii_case(&table) =>
+            {
+                Err(format!(
+                    "the family {} contradicts the slicer's table, which gives material `{id}` \
+                     the family {table} on printer {printer}",
+                    crate::util::truncate(&self.material.family.escape_debug().to_string(), 40)
+                ))
+            }
+            FamilySource::Given | FamilySource::GivenAlone => {
+                self.material.family = table;
+                Ok(None)
+            }
+            // A new material brings its own family: nothing to say. A family that changes
+            // while the material stays (a printer or slicer change) is said.
+            FamilySource::Carried if self.material.family != table && id_changed => {
+                self.material.family = table;
+                Ok(None)
+            }
+            FamilySource::Carried if self.material.family != table => {
+                let note = format!(
+                    "the family of material `{id}` on printer {printer} is {table}, from the \
+                     slicer's table (it was {})",
+                    crate::util::truncate(&self.material.family.escape_debug().to_string(), 40)
+                );
+                self.material.family = table;
+                Ok(Some(note))
+            }
+            FamilySource::Carried => Ok(None),
+        }
+    }
+
     /// Checks the material against what the slicer can slice with for the printer
     /// (`catalogue`, from the slicer backend's table): an id it does not list is refused,
     /// with the ids it does list. Without a catalogue (no slicer backend, or a printer the
@@ -530,12 +662,120 @@ mod tests {
     }
 
     #[test]
+    fn the_family_is_settled_by_the_table_and_given_without_one() {
+        use crate::gateway::{CatalogueEntry, SlicerCatalogue};
+        let entry = |id: &str, family: &str| CatalogueEntry {
+            id: id.to_owned(),
+            aliases: Vec::new(),
+            name: format!("{id} profile"),
+            family: Some(family.to_owned()),
+            verified: true,
+        };
+        let table = SlicerCatalogue {
+            printer_id: DEFAULT_PRINTER_ID.to_owned(),
+            processes: Vec::new(),
+            materials: vec![entry("pla-generic", "PLA"), entry("petg-basic", "PETG")],
+            plates: Vec::new(),
+        };
+        let current = Settings::default();
+        let with = |id: &str, family: &str| {
+            let mut next = current.clone();
+            next.material.id = id.into();
+            next.material.family = family.into();
+            next
+        };
+        // With a table: carried takes the table's family; a new material says nothing, a
+        // family that changes while the material stays is said. Given must agree.
+        let mut next = with("petg-basic", "PLA");
+        let note = next
+            .settle_material(&current, Some(&table), FamilySource::Carried)
+            .unwrap();
+        assert_eq!(next.material.family, "PETG");
+        assert_eq!(note, None);
+        let stored = with("petg-basic", "PLA");
+        let mut moved = stored.clone();
+        moved.printer_id = "other-printer".into();
+        let note = moved
+            .settle_material(&stored, Some(&table), FamilySource::Carried)
+            .unwrap();
+        assert_eq!(moved.material.family, "PETG");
+        assert!(
+            note.unwrap()
+                .contains("is PETG, from the slicer's table (it was PLA)")
+        );
+        let error = with("petg-basic", "PLA")
+            .settle_material(&current, Some(&table), FamilySource::Given)
+            .unwrap_err();
+        assert!(error.contains("the family PLA contradicts"), "{error}");
+        let mut next = with("petg-basic", "petg");
+        next.settle_material(&current, Some(&table), FamilySource::Given)
+            .unwrap();
+        assert_eq!(next.material.family, "PETG");
+        let error = with("pla-cf", "PLA")
+            .settle_material(&current, Some(&table), FamilySource::Carried)
+            .unwrap_err();
+        assert!(
+            error.contains("known materials are: pla-generic, petg-basic"),
+            "{error}"
+        );
+        // Nothing that changes: a right pair stays; a stored wrong pair is settled on any
+        // save, whatever source the caller states, and the note says so.
+        let mut same = current.clone();
+        assert_eq!(
+            same.settle_material(&current, Some(&table), FamilySource::Given),
+            Ok(None)
+        );
+        let stored = with("petg-basic", "PLA");
+        let mut again = stored.clone();
+        let note = again
+            .settle_material(&stored, Some(&table), FamilySource::Given)
+            .unwrap();
+        assert_eq!(again.material.family, "PETG");
+        assert!(note.unwrap().contains("(it was PLA)"));
+        // A stored material the table does not list stays as it is on an unrelated save.
+        let unknown = with("pla-cf", "PLA");
+        let mut kept = unknown.clone();
+        assert_eq!(
+            kept.settle_material(&unknown, Some(&table), FamilySource::Given),
+            Ok(None)
+        );
+        // Without a table: a family name is given with a new material, never alone.
+        let mut next = with("petg-basic", " petg ");
+        next.settle_material(&current, None, FamilySource::Given)
+            .unwrap();
+        assert_eq!(next.material.family, "PETG");
+        for odd in [
+            "",
+            "  ",
+            "PLA; M104",
+            "PLA\nX",
+            "A\u{1b}B",
+            "ABCDEFGHIJKLMNOPQ",
+        ] {
+            let error = with("petg-basic", odd)
+                .settle_material(&current, None, FamilySource::Given)
+                .unwrap_err();
+            assert!(error.contains("is not a family name"), "{odd:?}: {error}");
+        }
+        let error = with("petg-basic", "PLA")
+            .settle_material(&current, None, FamilySource::Carried)
+            .unwrap_err();
+        assert!(error.contains("must be given with it"), "{error}");
+        let error = with("pla-generic", "PETG")
+            .settle_material(&current, None, FamilySource::GivenAlone)
+            .unwrap_err();
+        assert!(error.contains("a family alone would not match"), "{error}");
+        assert_eq!(family_name(" pa-cf "), Ok("PA-CF".to_owned()));
+    }
+
+    #[test]
     fn a_material_the_slicer_has_no_profile_for_is_refused_with_the_known_ones() {
         use crate::gateway::{CatalogueEntry, SlicerCatalogue};
         let entry = |id: &str| CatalogueEntry {
             id: id.to_owned(),
             aliases: Vec::new(),
             name: format!("{id} profile"),
+            family: None,
             verified: true,
         };
         let catalogue = SlicerCatalogue {

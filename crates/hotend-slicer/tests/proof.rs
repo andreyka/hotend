@@ -252,3 +252,174 @@ fn the_report_holds_parsed_values_only() {
     assert!(!report.error().to_string().contains("CANARY"));
     assert!(json.contains("\"unreadable\""), "{json}");
 }
+
+/// [`judge`] for a file sliced by Hotend's helper, which wrote the keys of `written` (with the
+/// values of the stream's settings block) and nothing else.
+fn judge_written(settings: &PrintSettings, text: &str, written: &[&str]) -> ProofReport {
+    let facts = GcodeFacts::builtin().unwrap();
+    let limits = ScanLimits {
+        header_bytes: 1 << 20,
+        scan_bytes: 1 << 30,
+        line_bytes: 16 * 1024,
+    };
+    let scan = proof::scan(text.as_bytes(), facts, &limits);
+    let block: std::collections::BTreeMap<String, Vec<String>> = written
+        .iter()
+        .map(|key| {
+            let value = scan.config[*key].split(',').map(str::to_owned).collect();
+            ((*key).to_owned(), value)
+        })
+        .collect();
+    let expected = Expected::for_settings(settings, Some(block)).unwrap();
+    proof::judge(
+        &expected,
+        &scan,
+        Keymap::builtin().unwrap(),
+        facts,
+        &SystemProfiles::builtin().unwrap().bed_types,
+    )
+}
+
+/// The keys Hotend's helper writes for `settings`: every enabled row that applies and whose
+/// field is set.
+fn keys_written(settings: &PrintSettings) -> Vec<&'static str> {
+    Keymap::builtin()
+        .unwrap()
+        .rows()
+        .iter()
+        .filter(|row| {
+            row.enabled && Keymap::applies(row, settings) && !settings.get(row.field).is_unset()
+        })
+        .map(|row| &*Box::leak(row.key.clone().into_boxed_str()))
+        .collect()
+}
+
+/// The PETG stream on the Textured PEI plate with both Cool Plate keys at 0, as the installed
+/// PETG profile holds them (measured 30 November 2026).
+fn petg_stream(edit: impl FnOnce(&mut Vec<(String, String)>)) -> String {
+    let settings = petg_settings();
+    // The body's bed commands, for the plan's PETG bed of 70.
+    stream(&settings, |lines| {
+        set(lines, "cool_plate_temp", "0");
+        set(lines, "cool_plate_temp_initial_layer", "0");
+        edit(lines);
+    })
+    .replace("M140 S65", &format!("M140 S{}", bed(&settings, true)))
+    .replace("M140 S60", &format!("M140 S{}", bed(&settings, false)))
+}
+
+fn bed(settings: &PrintSettings, first: bool) -> String {
+    use hotend_settings::model::Field;
+    let field = if first {
+        Field::FirstLayerBed
+    } else {
+        Field::LayersBed
+    };
+    format!("{}", settings.get(field).number().unwrap())
+}
+
+fn out_of_range(report: &ProofReport) -> Vec<&str> {
+    report
+        .echo
+        .iter()
+        .filter(|row| row.code == Some("profile_value_out_of_range"))
+        .map(|row| row.key.as_str())
+        .collect()
+}
+
+#[test]
+fn a_petg_file_with_the_profiles_own_zero_for_a_plate_not_in_use_passes() {
+    let settings = petg_settings();
+    let written = keys_written(&settings);
+    assert!(
+        !written.contains(&"cool_plate_temp_initial_layer"),
+        "{written:?}"
+    );
+    let report = judge_written(&settings, &petg_stream(|_| {}), &written);
+    assert!(report.passed(), "{}: {report:#?}", report.sentence());
+}
+
+#[test]
+fn only_the_profiles_own_zero_on_a_plate_not_in_use_is_let_through() {
+    let settings = petg_settings();
+    let written = keys_written(&settings);
+    let refused = |report: &ProofReport, key: &str| {
+        assert!(!report.passed(), "{key}: passed");
+        assert!(
+            out_of_range(report).contains(&key),
+            "{key}: {:?}",
+            out_of_range(report)
+        );
+    };
+    // 0 on the plate in use.
+    let report = judge_written(
+        &settings,
+        &petg_stream(|lines| set(lines, "textured_plate_temp_initial_layer", "0")),
+        &written,
+    );
+    refused(&report, "textured_plate_temp_initial_layer");
+    assert!(
+        report
+            .sentence()
+            .contains("the Textured PEI Plate's bed temperature of the first layer is 0 in the sliced file (the plate in use)"),
+        "{}",
+        report.sentence()
+    );
+    // 0 on the plate in use even where Hotend did not write the key: still refused as out of
+    // range (the plate in use is never let through).
+    let unwritten: Vec<&str> = written
+        .iter()
+        .copied()
+        .filter(|key| *key != "textured_plate_temp_initial_layer")
+        .collect();
+    let report = judge_written(
+        &settings,
+        &petg_stream(|lines| set(lines, "textured_plate_temp_initial_layer", "0")),
+        &unwritten,
+    );
+    refused(&report, "textured_plate_temp_initial_layer");
+    // A 0 Hotend wrote.
+    let mut with_cool = written.clone();
+    with_cool.push("cool_plate_temp_initial_layer");
+    let report = judge_written(&settings, &petg_stream(|_| {}), &with_cool);
+    refused(&report, "cool_plate_temp_initial_layer");
+    assert!(
+        report
+            .sentence()
+            .contains("the Cool Plate's bed temperature of the first layer is 0 in the sliced file (a plate not in use)"),
+        "{}",
+        report.sentence()
+    );
+    // A file sliced elsewhere: whether Hotend wrote the key is not known.
+    let report = judge(&settings, &petg_stream(|_| {}));
+    refused(&report, "cool_plate_temp_initial_layer");
+    // A file that states another plate than the planned one.
+    let report = judge_written(
+        &settings,
+        &petg_stream(|lines| set(lines, "curr_bed_type", "High Temp Plate")),
+        &written,
+    );
+    refused(&report, "cool_plate_temp_initial_layer");
+    // Any other value out of range on a plate not in use.
+    for value in ["5", "200", "0.5"] {
+        let report = judge_written(
+            &settings,
+            &petg_stream(|lines| set(lines, "cool_plate_temp_initial_layer", value)),
+            &written,
+        );
+        refused(&report, "cool_plate_temp_initial_layer");
+    }
+}
+
+#[test]
+fn a_pla_file_is_judged_by_the_same_rule() {
+    // PLA: the recipe's file passes as before; a 0 on the Cool Plate keys is refused when the
+    // file comes from elsewhere, and let through only as the profile's own 0 of a plate not in
+    // use when Hotend's helper wrote the file (the rule is the same for every material).
+    let settings = recipe_settings();
+    assert!(judge(&settings, &stream(&settings, |_| {})).passed());
+    let zero = stream(&settings, |lines| set(lines, "cool_plate_temp", "0"));
+    assert!(!judge(&settings, &zero).passed());
+    let report = judge_written(&settings, &zero, &keys_written(&settings));
+    assert!(report.passed(), "{}", report.sentence());
+}

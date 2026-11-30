@@ -37,7 +37,7 @@
 # crate fails when the two files disagree.
 
 schema = 5
-revision = "2026-11-25.2"
+revision = "2026-11-30.2"
 
 # ---------------------------------------------------------------------------------------
 # Printers
@@ -141,6 +141,38 @@ bed_max_c = 120.0
 z_trim_mm = 0.002
 verified = true
 source = "two textured slices (in a slice): names, 65 and 60 C and the trim; the ceiling is the machine's limit, not measured"
+
+# Measured 30 November 2026, real Bambu Studio 02.09.01.70, PETG (`petg-basic`) on this plate:
+# the names, 70 C in the start routine and the print, and the trim. `bed_max_c` is that
+# measured 70 C, not the plate's own limit: no hotter slice on this plate was measured, so a
+# file that commands more is refused. Seen in PLA and PETG slices: the PLA slices
+# (`pla-generic` and `pla-basic`, 30 November 2026, the same program) passed the check
+# with these names and this trim, their bed below 70 C.
+[[printer.plate]]
+id = "high-temp"
+name = "High Temp Plate"
+json_name = "hot_plate"
+bed_max_c = 70.0
+# Seen: 0.022, once, in the start routine (with the 0 it sets first, as on every plate).
+z_trim_mm = 0.022
+verified = true
+source = "real PETG slice, 30 November 2026: names, 70 C and the trim; the ceiling is the value seen"
+
+# Measured 30 November 2026, real Bambu Studio 02.09.01.70, PETG (`petg-basic`) on this plate:
+# the names, 70 C in the start routine and the print, and the trim. `bed_max_c` is that
+# measured 70 C, not the plate's own limit: no hotter slice on this plate was measured, so a
+# file that commands more is refused. Seen in PLA and PETG slices: the PLA slices
+# (`pla-generic` and `pla-basic`, 30 November 2026, the same program) passed the check
+# with these names and this trim, their bed below 70 C.
+[[printer.plate]]
+id = "engineering"
+name = "Engineering Plate"
+json_name = "eng_plate"
+bed_max_c = 70.0
+# Seen: 0.022, once, in the start routine (with the 0 it sets first, as on every plate).
+z_trim_mm = 0.022
+verified = true
+source = "real PETG slice, 30 November 2026: names, 70 C and the trim; the ceiling is the value seen"
 
 # Ids: `device_extruder` is the extruder id the printer reports and accepts;
 # `slicer_extruder` is the slicer's 1-based number for the same nozzle. The numbering is
@@ -679,6 +711,21 @@ what = "set a nozzle temperature. T names the nozzle by device extruder id (infe
 basis = "standard"
 verified = true
 
+# Measured 30 November 2026, real Bambu Studio 02.09.01.70, PETG on Textured PEI (and on the
+# High Temp and Engineering plates): in the print, at each layer change from layer 2 on, the
+# line `M104 M S250`, a bare `M` word between the command and its temperature. Only that form,
+# in the print only; the temperature is held to the nozzle limits as in the row above. What
+# the bare `M` means is not known; with a value, or in another form or section, it stays a
+# second command on the line and is refused.
+[[family.gcode.command]]
+codes = ["M104"]
+sections = ["body"]
+forms = ["MS"]
+args = { S = "nozzle_temp", M = "flag" }
+what = "set the nozzle temperature at a layer change, as the slicer writes it for PETG; the bare M is not understood"
+basis = "stated"
+verified = true
+
 [[family.gcode.command]]
 codes = ["M109"]
 forms = ["S", "SA"]
@@ -1035,7 +1082,24 @@ sections = ["body"]
 forms = ["PRSUVO"]
 args = { P = [1, 1], R = [30, 30], S = [40, 40], U = { one_of = [0.3, 0.5, 0.7] }, V = [1, 1], O = [45, 45] }
 max_count = 1
+# Seen in PLA slices only: held to jobs of PLA (the family the job was planned with).
+families = ["PLA"]
 what = "chamber auto cooling, changed at a later layer; U is the highest share of the auxiliary fan (inferred: it equals the filament's stated setting in three slices)"
+basis = "stated"
+verified = true
+
+# Measured 30 November 2026 with the real program (Bambu Studio 02.09.01.70), PETG
+# (`petg-basic`) on the Textured PEI, High Temp and Engineering plates: once per file, in the
+# print, `M142 P1 R50 S55 U0 V0.5 O55`. The same command as the row above, by its comment
+# chamber auto cooling; held to jobs of PETG only, and to exactly these values.
+[[family.gcode.command]]
+codes = ["M142"]
+sections = ["body"]
+forms = ["PRSUVO"]
+args = { P = [1, 1], R = [50, 50], S = [55, 55], U = [0, 0], V = [0.5, 0.5], O = [55, 55] }
+max_count = 1
+families = ["PETG"]
+what = "chamber auto cooling, changed at a later layer, as the slicer writes it for PETG"
 basis = "stated"
 verified = true
 

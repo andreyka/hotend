@@ -11,7 +11,9 @@ default. With `lan`, the side that uploads and sends commands (`lan::LanPrinter`
 loopback addresses only (`lan::Endpoint`), where the tests run a stand-in printer inside the test
 process. With `lan-status`, the read-only status listener (`lan::StatusListener`) connects to
 one private-range address the user configured, subscribes to the report topic and has no way to
-publish; `hotend-core` turns on `lan-status`, never `lan`. Its tests (`tests/lan_status.rs`,
+publish; the same feature brings the discovery listener (`lan::discover`), which receives
+printers' announcements on UDP 2021 for one bounded look when a person asks and never sends.
+`hotend-core` turns on `lan-status`, never `lan`. Its tests (`tests/lan_status.rs`,
 built only with `--features lan`, which includes the listener) run against the same loopback
 stand-in and prove that a whole session sends no PUBLISH.
 
@@ -295,16 +297,18 @@ have, and the check refuses those (it fails closed). Expect this for:
 - a second filament or the auxiliary nozzle (other `M620`/`M621` forms, tool changes in
   the print, a prime tower, the auxiliary nozzle has no travel box);
 - another material (some rows hold exact values that probably depend on it, for example
-  `M142` and the upper limits of the `F` values of `M620.10`, `G130` and `M983.3`);
+  the upper limits of the `F` values of `M620.10`, `G130` and `M983.3`; the `M142` of the
+  print holds its values per family, PLA and PETG, and is refused for any other);
 - another share of the auxiliary fan: the `U` of the `M142` in the print passes only as 0.7, 0.5
   or 0.3, the values seen (one hundredth of the `additional_cooling_fan_speed` each file states,
   70, 50 and 30). Hotend's print cards also cap that fan at 20 and 0 percent (`hotend-settings`,
   `data/print-cards.toml`); if `U` follows the setting, a file sliced with one of those is
   refused until such a file has been seen;
-- another build plate: the Cool Plate and the Textured PEI Plate were seen. A file is
-  acceptable only for the plate it was sliced for: its name, its word in
-  `plate_<n>.json` and its Z trim must all be the declared plate's. The High Temp and
-  Engineering plates have no row, so a job for them cannot be declared;
+- another build plate: the Cool Plate and the Textured PEI Plate were seen in PLA slices,
+  the High Temp and Engineering plates in PETG slices (30 November 2026, bed 70 C, which is
+  their ceiling until a hotter slice is seen). A file is acceptable only for the plate it was
+  sliced for: its name, its word in `plate_<n>.json` and its Z trim must all be the declared
+  plate's;
 - a first layer thinner than 0.2 mm, layers taller than 0.32 mm, spiral ("vase") prints
   whose Z rises during a move from below the first layer, lines wider than about 0.75 mm,
   a bed above 45 C on the Cool Plate, a bed above the filament's limit on the Textured PEI
@@ -364,8 +368,9 @@ Tick a fact by setting its `verified` flag and bumping the file's `revision`.
 Identity and discovery
 - [ ] The model code is `N6` and serial numbers start with `20P` (`printer.identity`).
 - [ ] The printer announces itself over SSDP on UDP 2021 with the service type and the
-      header names `discovery::parse_announcement` reads (`family.discovery`). No socket
-      code exists for discovery; only the parser.
+      header names `discovery::parse_announcement` reads (`family.discovery`). The
+      receive-only listener (`lan::discover`) is tested on loopback with made-up datagrams
+      only; it has not heard a real printer yet.
 
 Nozzles (`printer.nozzle`)
 - [ ] Device extruder id 1 is the main (direct-drive) nozzle and slicer extruder 1; device
@@ -494,7 +499,7 @@ Hand-off
 
 - Camera stream, the file tunnel on port 6000, listing or deleting files on the printer.
 - Jobs on the printer's built-in storage.
-- A socket listener for discovery.
+- A window picker for discovered printers (the command `hotend printer discover` lists them).
 - Correlating a command with the printer's reply (`sequence_id`); the outcome is read from
   status reports.
 - Bambu's HMS message catalogue: codes get a general sentence from module and severity.

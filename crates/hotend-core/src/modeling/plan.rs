@@ -457,7 +457,9 @@ impl PlatePlan {
         })
     }
 
-    /// The plan's code and sentence when it is blocked.
+    /// The plan's code and sentence when it is blocked. Facts that are refused name the
+    /// material as the settings state it and the command that takes its family from the
+    /// slicer's table, since a family that is not the material's is one way to get there.
     pub fn blocked(&self) -> Option<PlanNotice> {
         self.computed
             .plan
@@ -465,7 +467,24 @@ impl PlatePlan {
             .as_ref()
             .map(|notice| PlanNotice {
                 code: notice.code.to_owned(),
-                sentence: notice.sentence.clone(),
+                sentence: if notice.code == "facts_invalid" {
+                    format!(
+                        "{} The settings name the material `{}` as {}; if that is not its \
+                         family, choose the material again in Settings (`hotend settings set \
+                         --material {}`): its family then comes from the slicer's table, and the \
+                         version is prepared again.",
+                        notice.sentence,
+                        self.basis.material_id,
+                        self.basis
+                            .facts
+                            .get("family")
+                            .and_then(Value::as_str)
+                            .unwrap_or("no family"),
+                        self.basis.material_id
+                    )
+                } else {
+                    notice.sentence.clone()
+                },
             })
     }
 
@@ -1031,6 +1050,30 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_blocked_by_refused_facts_names_the_material_and_the_fix() {
+        let mut settings = settings();
+        settings.material.id = "petg-basic".into();
+        settings.material.family = "PLA".into();
+        let basis = PlanBasis::new(&settings, json!({"family": "PLA"}), 1);
+        let computed = basis.plan().unwrap();
+        let plan = PlatePlan {
+            plate: 1,
+            computed,
+            basis,
+        };
+        let notice = plan.blocked().unwrap();
+        assert_eq!(notice.code, "facts_invalid");
+        assert!(
+            notice.sentence.contains("the material `petg-basic` as PLA")
+                && notice
+                    .sentence
+                    .contains("`hotend settings set --material petg-basic`"),
+            "{}",
+            notice.sentence
+        );
+    }
+
+    #[test]
     fn facts_that_are_refused_or_do_not_match_the_plate_block_the_plan() {
         let facts = ring_facts();
         let mut settings = settings();
@@ -1063,6 +1106,55 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    /// The High Temp and Engineering plates hold 70 C in the printer data: the bed measured
+    /// with PETG on them, not the plates' own limit. A PLA plan on them stays inside it; a
+    /// family that needs more is blocked before anything is sliced, with a sentence that
+    /// names the limit.
+    #[test]
+    fn a_plan_on_a_plate_measured_at_70_c_stays_inside_it_or_is_blocked() {
+        let facts = ring_facts();
+        for plate in ["high-temp", "engineering"] {
+            let mut settings = settings();
+            assert_eq!(settings.material.family, "PLA");
+            settings.plate_type = Some(plate.into());
+            let (limit, _) = printer_data(&settings);
+            assert!(limit <= 70, "{plate}: {limit}");
+            let plan = PlanBasis::new(&settings, facts.clone(), pieces(&facts))
+                .plan()
+                .unwrap()
+                .plan;
+            assert!(plan.blocked.is_none(), "{plate}: {:?}", plan.blocked);
+            for field in [Field::FirstLayerBed, Field::LayersBed] {
+                let decision = plan.decision(field).unwrap();
+                assert!(
+                    matches!(decision.value, hotend_settings::Value::Whole(bed) if (35..=70).contains(&bed)),
+                    "{plate}: {decision:?}"
+                );
+            }
+            assert!(plan.derived.unwrap().bed_window_c[1] <= 70, "{plate}");
+
+            // A family whose bed starts above the measured 70 C is blocked, not sliced hotter.
+            settings.material.id = "abs-basic".into();
+            settings.material.family = "ABS".into();
+            let mut abs = facts.clone();
+            abs["family"] = json!("ABS");
+            let plan = PlanBasis::new(&settings, abs, pieces(&facts))
+                .plan()
+                .unwrap()
+                .plan;
+            let blocked = plan.blocked.unwrap();
+            assert_eq!(
+                blocked.code, "bed_limit_below_window",
+                "{plate}: {blocked:?}"
+            );
+            assert!(
+                blocked.sentence.contains("allows 70 C at most"),
+                "{}",
+                blocked.sentence
+            );
+        }
     }
 
     #[test]

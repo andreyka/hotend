@@ -625,3 +625,211 @@ fn the_real_bambu_studio_fills_first_layer_gaps_at_the_wall_speed() {
         );
     }
 }
+
+/// PETG (`petg-basic`) on the X2D through the core as the app does it, with the real program:
+/// on the Textured PEI, High Temp and Engineering plates the box is built, prepared, planned,
+/// sliced, passes the proof, is proposed, passes the G-code check and reaches the reviewed
+/// proposal (nothing is confirmed or sent, the simulated printer's log stays empty); on the
+/// Cool Plate the plan blocks it before the slicer runs.
+///
+/// The measurement behind `passed_through_zero` in `src/proof.rs` (30 November 2026, Linux
+/// command line 02.09.01.70): the installed PETG profile holds 0 for the Cool Plate keys and
+/// the real program writes that 0 into every PETG file, whatever the plate. Asserted here on
+/// the files themselves.
+#[tokio::test]
+#[ignore = "needs an installed Bambu Studio and Hotend's Python environment; run with `-- --ignored`"]
+async fn the_real_bambu_studio_slices_petg_on_every_plate_but_the_cool_plate() {
+    use hotend_core::{
+        Core, CoreConfig, DeliveryChoice, MemorySecretStore, PreviewsMode, SecretBackend, Settings,
+    };
+    let test = "the_real_bambu_studio_slices_petg_on_every_plate_but_the_cool_plate";
+    let Some(installation) = real_bambu_studio(test, &slicer()) else {
+        return;
+    };
+    let runtime = match hotend_core::PythonRuntime::discover().await {
+        Ok(runtime) => runtime,
+        Err(error) => panic!("{test} cannot run: no Python environment ({error})"),
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let core = Core::open(CoreConfig {
+        data_dir: Some(tmp.path().join("data")),
+        secrets: SecretBackend::Custom(std::sync::Arc::new(MemorySecretStore::default())),
+        runtime: Some(runtime),
+        ..CoreConfig::default()
+    })
+    .await
+    .unwrap();
+    hotend_slicer::install(&core, hotend_slicer::Programs::Installed).unwrap();
+    let mut settings = Settings {
+        printer_id: "bambu-x2d".into(),
+        previews: PreviewsMode::HotendMade,
+        ..Settings::default()
+    };
+    settings
+        .slicer_executables
+        .insert("bambu-studio".into(), installation.path.clone());
+    settings.material.id = "petg-basic".into();
+    settings.material.family = "PETG".into();
+    let project = core.project_create("PETG box").await.unwrap().id;
+    let model = include_str!("../../../python/tests/models/box.py");
+    for plate in ["textured-pei", "high-temp", "engineering", "cool"] {
+        settings.plate_type = Some(plate.into());
+        core.settings_set(settings.clone()).await.unwrap();
+        let built = core
+            .model_build(&project, model, Default::default(), "")
+            .await
+            .unwrap();
+        assert!(built.version.is_some(), "{:?}", built.result.error);
+        let sliced = core.slice_run(&project, "demo-0.20mm", None).await;
+        if plate == "cool" {
+            // PLT-1: blocked by the plan, before the slicer runs.
+            let error = sliced.unwrap_err().to_string();
+            assert!(
+                error.contains("PETG must not be printed on the Cool Plate"),
+                "{error}"
+            );
+            continue;
+        }
+        let slice = sliced.unwrap_or_else(|error| panic!("{plate}: {error}"));
+        let codes: Vec<&str> = slice
+            .summary
+            .warnings
+            .iter()
+            .map(|warning| warning.code.as_str())
+            .collect();
+        assert!(
+            codes.contains(&"print_settings_proven"),
+            "{plate}: {codes:?}"
+        );
+        let gcode = plate_gcode(&slice.output_path);
+        let stated = |key: &str| {
+            gcode
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("; {key} = ")))
+                .map(str::to_owned)
+        };
+        // The measurement: the Cool Plate keys hold the profile's own 0 in every PETG file.
+        assert_eq!(stated("cool_plate_temp").as_deref(), Some("0"), "{plate}");
+        assert_eq!(
+            stated("cool_plate_temp_initial_layer").as_deref(),
+            Some("0"),
+            "{plate}"
+        );
+        let job = core.print_propose(&project, "").await.unwrap();
+        // The G-code check and the review: the file passes the check (its chamber cooling line
+        // of the print, `M142 P1 R50 S55 U0 V0.5 O55`, is taken by the row held to PETG jobs)
+        // and the reviewed proposal names PETG. A refusal is reported with its line. Nothing
+        // is confirmed: the job is cancelled.
+        let review = core
+            .print_review(&job.id, DeliveryChoice::BambuConnect)
+            .await
+            .unwrap_or_else(|error| panic!("{plate}: the check refused the file: {error}"));
+        assert!(
+            review.review_text.contains("PETG"),
+            "{plate}: {}",
+            review.review_text
+        );
+        core.print_cancel(&job.id).await.unwrap();
+        println!("{plate}: proven, proposed and checked; nothing sent");
+    }
+    assert!(core.simulated_printer_wire_log().is_empty());
+}
+
+/// PLA (`pla-generic` and `pla-basic`) on the X2D's High Temp and Engineering plates, through
+/// the core as the app does it, with the real program: built, prepared, planned, sliced,
+/// proven, proposed and checked, up to the reviewed proposal (nothing is confirmed or sent;
+/// the simulated printer's log stays empty). The plate facts and the keymap proof of these
+/// plates were first measured with PETG; this run is the PLA side. Every stop is collected
+/// and reported with the pair it hit.
+#[tokio::test]
+#[ignore = "needs an installed Bambu Studio and Hotend's Python environment; run with `-- --ignored`"]
+async fn the_real_bambu_studio_takes_pla_on_the_high_temp_and_engineering_plates_to_review() {
+    use hotend_core::{
+        Core, CoreConfig, DeliveryChoice, MemorySecretStore, PreviewsMode, SecretBackend, Settings,
+    };
+    let test = "the_real_bambu_studio_takes_pla_on_the_high_temp_and_engineering_plates_to_review";
+    let Some(installation) = real_bambu_studio(test, &slicer()) else {
+        return;
+    };
+    let runtime = match hotend_core::PythonRuntime::discover().await {
+        Ok(runtime) => runtime,
+        Err(error) => panic!("{test} cannot run: no Python environment ({error})"),
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let core = Core::open(CoreConfig {
+        data_dir: Some(tmp.path().join("data")),
+        secrets: SecretBackend::Custom(std::sync::Arc::new(MemorySecretStore::default())),
+        runtime: Some(runtime),
+        ..CoreConfig::default()
+    })
+    .await
+    .unwrap();
+    hotend_slicer::install(&core, hotend_slicer::Programs::Installed).unwrap();
+    let mut settings = Settings {
+        printer_id: "bambu-x2d".into(),
+        previews: PreviewsMode::HotendMade,
+        ..Settings::default()
+    };
+    settings
+        .slicer_executables
+        .insert("bambu-studio".into(), installation.path.clone());
+    settings.material.family = "PLA".into();
+    let project = core.project_create("PLA box").await.unwrap().id;
+    let model = include_str!("../../../python/tests/models/box.py");
+    let mut stops = Vec::new();
+    for material in ["pla-generic", "pla-basic"] {
+        for plate in ["high-temp", "engineering"] {
+            settings.material.id = material.into();
+            settings.plate_type = Some(plate.into());
+            core.settings_set(settings.clone()).await.unwrap();
+            let built = core
+                .model_build(&project, model, Default::default(), "")
+                .await
+                .unwrap();
+            assert!(built.version.is_some(), "{:?}", built.result.error);
+            let slice = match core.slice_run(&project, "demo-0.20mm", None).await {
+                Ok(slice) => slice,
+                Err(error) => {
+                    stops.push(format!("{material} on {plate}: slice: {error}"));
+                    continue;
+                }
+            };
+            let codes: Vec<&str> = slice
+                .summary
+                .warnings
+                .iter()
+                .map(|warning| warning.code.as_str())
+                .collect();
+            if !codes.contains(&"print_settings_proven") {
+                stops.push(format!("{material} on {plate}: not proven: {codes:?}"));
+                continue;
+            }
+            let job = match core.print_propose(&project, "").await {
+                Ok(job) => job,
+                Err(error) => {
+                    stops.push(format!("{material} on {plate}: proposal: {error}"));
+                    continue;
+                }
+            };
+            match core
+                .print_review(&job.id, DeliveryChoice::BambuConnect)
+                .await
+            {
+                Ok(review) => {
+                    assert!(
+                        review.review_text.contains("PLA"),
+                        "{material} on {plate}: {}",
+                        review.review_text
+                    );
+                    core.print_cancel(&job.id).await.unwrap();
+                    println!("{material} on {plate}: proven, proposed and reviewed; nothing sent");
+                }
+                Err(error) => {
+                    stops.push(format!("{material} on {plate}: review: {error}"));
+                }
+            }
+        }
+    }
+    assert!(core.simulated_printer_wire_log().is_empty());
+    assert!(stops.is_empty(), "stops:\n{}", stops.join("\n"));
+}

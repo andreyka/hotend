@@ -944,7 +944,8 @@ The core hands `hotend-slicer` the plate's `PrintSettings` in the slice request
   the gauge's outer wall limit is refused until that setting has been measured.
 - **The proof.** The sliced file must state every asked value (per extruder for a six-entry key),
   every unwritten sticking field must state the STK-1 baseline, every mapped key must lie in its
-  field's hard range, and the first layer must keep to the plan in its commands: bed
+  field's hard range (one exception: a bed temperature row of a plate not in use may state exactly 0 when the file states the planned plate and Hotend did not write that key, which is the installed profile's own value passed through (measured 30 November 2026: the installed PETG profile holds 0 for the Cool Plate keys and the real program writes it into every PETG file); nothing else is let through, and a refusal names the row's plate and whether it is the plate in use), and the first layer must keep to the plan in its
+  commands: bed
   temperatures, part fan off and auxiliary fans at most the asked percentage, the part fan first
   on after `cooling.part_fan_off_layers` layers, feed rates at most the first layer speeds, the
   brim exactly when asked, one filament, no prime tower. A file that fails, or does not show

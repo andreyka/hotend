@@ -206,6 +206,10 @@ pub struct CatalogueEntry {
     pub aliases: Vec<String>,
     /// The slicer's own name for it (the system profile, or the plate's name).
     pub name: String,
+    /// A material's family as the settings name it (`PLA`, `PETG`), when the table gives
+    /// one; none for processes and plates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
     /// Whether the name was seen and sliced with on a real installation.
     pub verified: bool,
 }
@@ -228,6 +232,14 @@ impl SlicerCatalogue {
         self.materials
             .iter()
             .any(|entry| entry.id == id || entry.aliases.iter().any(|alias| alias == id))
+    }
+
+    /// The family the table gives the material `id` (by its id or an alias), if any.
+    pub fn material_family(&self, id: &str) -> Option<&str> {
+        self.materials
+            .iter()
+            .find(|entry| entry.id == id || entry.aliases.iter().any(|alias| alias == id))
+            .and_then(|entry| entry.family.as_deref())
     }
 
     /// The material ids, comma-separated, for a message.

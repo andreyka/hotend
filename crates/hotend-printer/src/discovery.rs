@@ -2,8 +2,8 @@
 //!
 //! Bambu printers announce themselves on the local network with SSDP-style datagrams on
 //! UDP 2021 (Bambu Lab's list of network ports; not confirmed on an X2D). This module turns
-//! one datagram into a [`Announcement`]. It opens no socket: listening is the transport's job,
-//! and nothing in a default build listens.
+//! one datagram into a [`Announcement`]. It opens no socket: the receive-only listener is
+//! `lan::discover` (feature `lan-status`), which opens one only for a look a person asks for.
 //!
 //! An announcement is a claim by whoever sent the datagram. It is used to offer the user a
 //! printer to pair with; the serial is trusted only after the user has confirmed it against
@@ -58,6 +58,42 @@ pub enum DiscoveryError {
     Missing(&'static str),
 }
 
+/// Removes control and format characters from untrusted text: bidirectional controls,
+/// zero-width characters, the soft hyphen, line and paragraph separators, the byte order mark,
+/// tag characters and the other format characters below, as well as everything
+/// `char::is_control` names.
+pub fn clean_untrusted_text(text: &str) -> String {
+    text.chars().filter(|c| !hidden(*c)).collect()
+}
+
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            u32::from(c),
+            0x00AD
+                | 0x0600..=0x0605
+                | 0x061C
+                | 0x06DD
+                | 0x070F
+                | 0x0890..=0x0891
+                | 0x08E2
+                | 0x180E
+                | 0x200B..=0x200F
+                | 0x2028..=0x202E
+                | 0x2060..=0x2064
+                | 0x2066..=0x206F
+                | 0xFEFF
+                | 0xFFF9..=0xFFFB
+                | 0x110BD
+                | 0x110CD
+                | 0x13430..=0x1343F
+                | 0x1BCA0..=0x1BCA3
+                | 0x1D173..=0x1D17A
+                | 0xE0001
+                | 0xE0020..=0xE007F
+        )
+}
+
 /// Parses one datagram received on the discovery port.
 pub fn parse_announcement(
     datagram: &[u8],
@@ -80,7 +116,9 @@ pub fn parse_announcement(
         let Some((key, value)) = line.split_once(':') else {
             continue;
         };
-        let value = clean_text(value.trim());
+        // Format characters go before the length cut, so a run of them cannot push the
+        // text out (and a value of nothing else becomes empty, so absent).
+        let value = clean_text(&clean_untrusted_text(value.trim()));
         match key.trim().to_ascii_lowercase().as_str() {
             "nt" | "st" => service = Some(value),
             "usn" => serial = Some(value),

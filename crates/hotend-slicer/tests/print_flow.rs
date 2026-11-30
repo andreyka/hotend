@@ -660,20 +660,20 @@ async fn a_print_is_checked_for_the_plate_the_person_chose_and_for_no_other() {
     );
     assert_eq!(core.print_status(&job.id).await.unwrap().status, "pending");
 
-    // A plate the slicer knows and the G-code check has no facts about can be sliced
-    // for, and is not delivered.
+    // Every plate the slicer knows now has facts in the G-code check (the High Temp and
+    // Engineering plates from PETG slices, 30 November 2026): a job for one of them is not
+    // refused as a plate the check knows nothing about.
     choose("high-temp").await;
     core.slice_run(&fixture.project, "demo-0.20mm", None)
         .await
         .unwrap();
     let job = core.print_propose(&fixture.project, "").await.unwrap();
-    let refused = core
+    let review = core
         .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
-        .await
-        .unwrap_err();
+        .await;
     assert!(
-        matches!(&refused, CoreError::Print(e) if e.code() == "unsupported"),
-        "{refused}"
+        !matches!(&review, Err(CoreError::Print(e)) if e.code() == "unsupported"),
+        "{review:?}"
     );
     assert!(core.simulated_printer_wire_log().is_empty());
 }

@@ -293,6 +293,9 @@ pub async fn slice(args: SliceArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
     }
     println!("project {}  {}", project.id, render::clean(&project.name));
     print!("{}", render::clean(&report::slice_report(&outcome)));
+    for warning in &outcome.preparation.warnings {
+        println!("warning: {}", render::clean(warning));
+    }
     println!("plate: {}", outcome.preparation.dir.display());
     println!("sliced file: {}", outcome.output_path.display());
     println!("sha256: {}", outcome.summary.sha256);

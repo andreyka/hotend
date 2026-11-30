@@ -45,6 +45,17 @@ pub enum PrinterCommand {
     AccessCode(AccessCodeCommand),
     /// Forget the confirmed printer certificate; the next `status` asks again.
     ForgetCertificate,
+    /// List the printers that announce themselves on your network: opens UDP 2021 on all IPv4
+    /// interfaces for the seconds asked (1 to 30) and only receives. Nothing is sent and
+    /// nothing is stored. The entries are unverified claims: compare the address and serial
+    /// with the printer's own network screen before you use one.
+    Discover {
+        /// Seconds to listen, 1 to 30.
+        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..=30))]
+        seconds: u64,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -69,6 +80,115 @@ pub enum AccessCodeCommand {
         #[command(flatten)]
         secrets: SecretsOpt,
     },
+}
+
+/// What every suggestion of `printer discover` is, said with the list and in its JSON.
+pub const DISCOVER_NOTICE: &str = "These are claims anyone on the network can make: before you \
+     use one, compare its address and serial with the printer's own network screen.";
+
+/// Text from an announcement, for the terminal: control and format characters removed.
+fn claimed(value: &Option<String>) -> String {
+    value.as_deref().map_or_else(
+        || "not announced".to_owned(),
+        |text| render::clean(&hotend_core::printer_discovery::clean_untrusted_text(text)),
+    )
+}
+
+/// What `printer discover` found, as lines for the terminal. Names and codes are the
+/// printers' own claims, cleaned and shown as text only. What is said follows the counters:
+/// a look cut short says so, datagrams that were not usable are counted, and the network hint
+/// is given only when nothing arrived at all.
+pub fn discover_lines(
+    found: &hotend_core::printer_discovery::Discovered,
+    seconds: u64,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for printer in &found.printers {
+        let addresses = printer
+            .addresses
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!(
+            "serial {} at {addresses}: name {}, model {}, connection {}, bound {}",
+            printer.serial.as_str(),
+            claimed(&printer.name),
+            claimed(&printer.model_code),
+            claimed(&printer.connect_mode),
+            claimed(&printer.bind_state),
+        ));
+        if let Some(warning) = &printer.warning {
+            lines.push(format!("  warning: {}", render::clean(warning)));
+        }
+    }
+    if found.printers.is_empty() {
+        lines.push(if found.received == 0 {
+            format!(
+                "nothing arrived in {seconds} s. Look longer (--seconds up to 30), or take the \
+                 address and serial from the printer's network screen: hotend settings set \
+                 --printer-lan-ip <ip> --printer-serial <serial>. Under WSL, or behind a \
+                 firewall, announcements may not reach this computer"
+            )
+        } else {
+            format!(
+                "{} datagram{} arrived in {seconds} s, none of them a usable announcement of a \
+                 printer on this network",
+                found.received,
+                if found.received == 1 { "" } else { "s" }
+            )
+        });
+    }
+    if found.truncated {
+        lines.push(
+            "the look was cut short: it keeps a limited number of announcements, printers and \
+             addresses, and more arrived than that"
+                .to_owned(),
+        );
+    }
+    if found.ended_early {
+        lines.push(
+            "the look ended early: the listening socket failed, so a printer may have been \
+             missed: look again"
+                .to_owned(),
+        );
+    }
+    if found.noisy {
+        lines.push(
+            "the network was noisy during the look (datagrams were dropped or many could not \
+             be used), so a printer may have been missed: look again"
+                .to_owned(),
+        );
+    } else if found.drops_unknown {
+        lines.push(
+            "whether the system dropped datagrams during the look is not known, so a printer \
+             may have been missed: look again if yours is not listed"
+                .to_owned(),
+        );
+    }
+    lines.push(format!(
+        "{} datagram{} arrived, {} not used",
+        found.received,
+        if found.received == 1 { "" } else { "s" },
+        found.dropped
+    ));
+    if !found.printers.is_empty() {
+        lines.push(format!(
+            "{DISCOVER_NOTICE} Nothing was stored; to use one: hotend settings set \
+             --printer-lan-ip <ip> --printer-serial <serial>"
+        ));
+    }
+    lines
+}
+
+/// What `printer discover --json` prints: the look, and a field that says what its entries
+/// are.
+pub fn discover_json(found: &hotend_core::printer_discovery::Discovered) -> serde_json::Value {
+    let mut value = serde_json::to_value(found).unwrap_or_default();
+    if let Some(object) = value.as_object_mut() {
+        object.insert("unverified".to_owned(), DISCOVER_NOTICE.into());
+    }
+    value
 }
 
 /// One line about the setup, for `settings show`.
@@ -405,6 +525,22 @@ pub async fn run(command: PrinterCommand, data_dir: Option<PathBuf>) -> Result<(
             status(&core, watch, wait, json).await
         }
         PrinterCommand::AccessCode(command) => access_code(command, data_dir).await,
+        PrinterCommand::Discover { seconds, json } => {
+            let core = app::open_core(data_dir, SecretBackend::from_env()).await?;
+            let found = core.printer_discover(Duration::from_secs(seconds)).await?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&discover_json(&found))
+                        .map_err(|e| CliError::failed(e.to_string()))?
+                );
+            } else {
+                for line in discover_lines(&found, seconds) {
+                    println!("{line}");
+                }
+            }
+            Ok(())
+        }
         PrinterCommand::ForgetCertificate => {
             let core = app::open_core(data_dir, SecretBackend::from_env()).await?;
             core.printer_certificate_forget().await?;
@@ -420,6 +556,154 @@ pub async fn run(command: PrinterCommand, data_dir: Option<PathBuf>) -> Result<(
 mod tests {
     use super::*;
     use hotend_core::{NozzleReading, PrinterProblem, PrinterState, TemperatureReading};
+
+    #[allow(clippy::unwrap_used)]
+    fn suggestion(
+        serial: &str,
+        addresses: &[&str],
+        warning: Option<&str>,
+    ) -> hotend_core::printer_discovery::Suggestion {
+        hotend_core::printer_discovery::Suggestion {
+            serial: hotend_core::printer_discovery::Serial::new(serial).unwrap(),
+            addresses: addresses.iter().map(|a| a.parse().unwrap()).collect(),
+            model_code: Some("N6".into()),
+            name: Some("Work\u{1b}[31m\u{202E}shop\u{200B}".into()),
+            connect_mode: Some("lan".into()),
+            bind_state: None,
+            warning: warning.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn discovered_printers_are_shown_as_cleaned_text_with_the_advice_and_warnings() {
+        use hotend_core::printer_discovery::Discovered;
+
+        let found = Discovered {
+            printers: vec![suggestion(
+                "20P0AB123456789",
+                &["192.168.1.50", "192.168.1.66"],
+                Some("announced from more than one address"),
+            )],
+            received: 3,
+            dropped: 1,
+            truncated: false,
+            noisy: false,
+            drops_unknown: false,
+            ended_early: false,
+        };
+        let lines = discover_lines(&found, 5);
+        assert!(lines[0].starts_with("serial 20P0AB123456789 at 192.168.1.50, 192.168.1.66:"));
+        // Control and format characters do not reach the terminal.
+        assert!(lines[0].contains("name Work[31mshop,"), "{lines:?}");
+        assert!(lines[0].contains("bound not announced"), "{lines:?}");
+        assert_eq!(lines[1], "  warning: announced from more than one address");
+        assert_eq!(lines[2], "3 datagrams arrived, 1 not used");
+        let advice = lines.last().unwrap();
+        assert!(advice.starts_with(DISCOVER_NOTICE));
+        assert!(advice.contains("Nothing was stored; to use one:"));
+        assert_eq!(lines.len(), 4);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn the_discover_wording_follows_the_counters() {
+        use hotend_core::printer_discovery::Discovered;
+
+        // Nothing arrived: the network hint, and no "to use one".
+        let none = discover_lines(&Discovered::default(), 5);
+        assert!(
+            none[0].starts_with("nothing arrived in 5 s. Look longer"),
+            "{none:?}"
+        );
+        assert!(
+            none[0].contains("hotend settings set --printer-lan-ip"),
+            "{none:?}"
+        );
+        assert!(!none[0].contains("every few seconds"), "{none:?}");
+        assert!(none[0].contains("Under WSL, or behind a firewall"));
+        assert!(
+            !none.iter().any(|line| line.contains("to use one")),
+            "{none:?}"
+        );
+        // Datagrams arrived, none usable: counted, without the network hint.
+        let junk = Discovered {
+            received: 7,
+            dropped: 7,
+            ..Discovered::default()
+        };
+        let lines = discover_lines(&junk, 5);
+        assert_eq!(
+            lines[0],
+            "7 datagrams arrived in 5 s, none of them a usable announcement of a printer on this network"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains("WSL") || line.contains("to use one"))
+        );
+        // Cut short: said, with the printers it kept.
+        let cut = Discovered {
+            printers: vec![suggestion("20P0AB123456789", &["192.168.1.50"], None)],
+            received: 600,
+            dropped: 599,
+            truncated: true,
+            noisy: true,
+            drops_unknown: false,
+            ended_early: false,
+        };
+        let lines = discover_lines(&cut, 5);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("the look was cut short")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("a printer may have been missed")),
+            "{lines:?}"
+        );
+        // A drop count that could not be read is not a quiet look: said as unknown.
+        let unknown = Discovered {
+            printers: vec![suggestion("20P0AB123456789", &["192.168.1.50"], None)],
+            received: 1,
+            drops_unknown: true,
+            ..Discovered::default()
+        };
+        let lines = discover_lines(&unknown, 5);
+        assert!(
+            lines.iter().any(|line| line
+                .starts_with("whether the system dropped datagrams during the look is not known")),
+            "{lines:?}"
+        );
+        let early = Discovered {
+            ended_early: true,
+            ..Discovered::default()
+        };
+        assert!(
+            discover_lines(&early, 5)
+                .iter()
+                .any(|line| line.starts_with("the look ended early: the listening socket failed")),
+        );
+        assert_eq!(discover_json(&early)["ended_early"], true);
+        let known = Discovered {
+            drops_unknown: false,
+            ..unknown
+        };
+        assert!(
+            !discover_lines(&known, 5)
+                .iter()
+                .any(|line| line.contains("may have been missed")),
+        );
+        // JSON: the same look, and a field that says the entries are unverified claims, cleaned.
+        let json = discover_json(&cut);
+        assert_eq!(json["unverified"], DISCOVER_NOTICE);
+        assert_eq!(json["truncated"], true);
+        assert_eq!(json["received"], 600);
+        assert_eq!(json["printers"][0]["serial"], "20P0AB123456789");
+    }
 
     #[test]
     fn the_code_is_the_first_line_trimmed_in_a_wiped_buffer() {

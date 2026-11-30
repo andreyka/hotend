@@ -410,9 +410,9 @@ The variable names are `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`,
 `OPENROUTER_API_KEY`.
 
 **Your printer.** The one printer of this build, from `printers_list`: its name, the
-"Simulated" tag and the paragraph drawn above. Material is a menu of the three materials the
-build has slicer settings for: PLA Basic, PETG Basic, TPU 95A (4.8). There is no "Add
-printer".
+"Simulated" tag and the paragraph drawn above. Material is a menu of the four materials the
+build has slicer settings for: Generic PLA (the default), PLA Basic, PETG Basic, TPU 95A (4.8).
+There is no "Add printer".
 
 **This computer.** The doctor report (`doctor_report`), which takes about 10 s. Until it
 returns: four rows with a spinner and "Checking this computer…". Then four rows, each the
@@ -1981,9 +1981,9 @@ Facts about the data that the design relies on:
   a report without a version, with the engine's sentence in `result.error`.
 - The stored conversation is text only (`role`, `text`, `at_ms`, `remembered`). Tool steps
   are not stored, which is why they are session-only (4.3.1).
-- The material in the settings is `{id, family, density_g_cm3}`: `pla-basic`, PLA, 1.24;
-  `petg-basic`, PETG, 1.27; `tpu-95a`, TPU, 1.21 (the values of the build's filament
-  settings).
+- The material in the settings is `{id, family, density_g_cm3}`: `pla-generic`, PLA, 1.24
+  (the default); `pla-basic`, PLA, 1.24; `petg-basic`, PETG, 1.27; `tpu-95a`, TPU, 1.21 (the
+  values of the build's filament settings; the family is the slicer table's).
 - A slice is out of date when the stored layout is newer than the slice
   (`preparation.created_at_ms` after the slice's `created_at_ms`), or when the quality in
   the menu is not the slice's `profile`.

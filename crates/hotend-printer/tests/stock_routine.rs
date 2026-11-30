@@ -1791,3 +1791,211 @@ fn an_axis_is_placed_only_once_homed_and_z_only_after_x_and_y() {
         "{STATEMENTS}G90\nM83\nG28 X Y\nG28 Z\nG1 X10 Y10 Z5\nM104 S0 T1\nM104 S0 T0\nM140 S0\nM141 S0\n"
     ));
 }
+
+/// The nozzle temperature line the real program writes at each layer change of a PETG print
+/// (measured 30 November 2026, Bambu Studio 02.09.01.70, PETG on Textured PEI): `M104 M S250`.
+/// Exactly that form is accepted, in the print only, with the temperature held to the nozzle
+/// limits; a bare `M` anywhere else, an `M` with a value, and a real second command stay
+/// refused.
+#[test]
+fn the_measured_m104_line_with_a_bare_m_is_accepted_and_nothing_wider() {
+    accepted(&stock_with_body("M104 M S220"));
+    for (line, code) in [
+        // A genuine second command on the line.
+        ("M104 S220 M106 S255", "multiple_commands"),
+        ("M104 M106 S220", "multiple_commands"),
+        ("M104 G1 S220", "multiple_commands"),
+        // The M with a value, or the form widened.
+        ("M104 M5 S220", "unexpected_parameters"),
+        ("M104 M", "unexpected_parameters"),
+        ("M104 M S220 T1", "unexpected_parameters"),
+        ("M104 M S220 A", "unexpected_parameters"),
+        // The temperature is still held to the nozzle limits.
+        ("M104 M S999", "temperature_over_limit"),
+        ("M104 M S250", "temperature_over_limit"),
+    ] {
+        let report = lint(&stock_with_body(line));
+        assert!(!report.passed(), "{line} passed");
+        let first = error_codes(&report).first().copied();
+        assert!(
+            first == Some(code) || code == "unexpected_parameters" && first.is_some(),
+            "{line}: expected {code}, got {:?}",
+            report.findings
+        );
+    }
+    // In the start routine the form is not accepted.
+    let report = lint(&stock_with_start("M104 M S220"));
+    assert!(!report.passed(), "{:?}", report.findings);
+}
+
+/// The print's chamber auto cooling line holds its values for the family the job was planned
+/// with (the job's record), never for the family the file names. PLA slices carry
+/// `M142 P1 R30 S40 U<share> V1 O45`; the real PETG slices of 30 November 2026 (Textured
+/// PEI, High Temp, Engineering) carry `M142 P1 R50 S55 U0 V0.5 O55` and not the PLA line.
+#[test]
+fn chamber_auto_cooling_in_the_print_holds_its_values_only_for_the_family_planned() {
+    const PLA_LINE: &str = "M142 P1 R30 S40 U0.3 V1.0 O45";
+    const PETG_LINE: &str = "M142 P1 R50 S55 U0 V0.5 O55";
+    let job = |material: &str| job_on(COOL_PLATE, vec![filament(1, material, 1)]);
+    // The stock routine tells the printer its filament; the file names `family`.
+    let naming = |family: &str, line: &str| {
+        stock_with_body(line).replace(
+            "set_filament_type:PLA",
+            &format!("set_filament_type:{family}"),
+        )
+    };
+    // The M142 line itself is refused (not only something else in the file).
+    #[track_caller]
+    fn m142_refused(declared: &DeclaredJob, gcode: &str, what: &str) {
+        let report = lint_as(declared, gcode);
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.severity == Severity::Error
+                    && finding.message.starts_with("M142")),
+            "{what}: {:?}",
+            report.findings
+        );
+    }
+
+    // Each family's values pass in a job of that family.
+    for (material, line) in [("PLA", PLA_LINE), ("PETG", PETG_LINE), ("petg", PETG_LINE)] {
+        let report = lint_as(&job(material), &naming(material, line));
+        assert!(
+            report.passed(),
+            "{line} in a {material} job: {:?}",
+            report.findings
+        );
+    }
+    // And in no other job: of the other family, of TPU or ABS, of no family, of two
+    // families, or with no filament at all. Not when the file names the family the values
+    // were seen with, either.
+    let mixed = job_on(
+        COOL_PLATE,
+        vec![filament(1, "PLA", 1), filament(2, "PETG", 0)],
+    );
+    for (line, other) in [(PLA_LINE, "PETG"), (PETG_LINE, "PLA")] {
+        let seen_with = if other == "PLA" { "PETG" } else { "PLA" };
+        let mut jobs = vec![
+            job(other),
+            job("TPU"),
+            job("ABS"),
+            job(""),
+            job(" "),
+            mixed.clone(),
+        ];
+        jobs.push(job_on(COOL_PLATE, Vec::new()));
+        for declared in &jobs {
+            for named in [other, seen_with, "TPU"] {
+                m142_refused(
+                    declared,
+                    &naming(named, line),
+                    &format!("{line}, file naming {named}, job {:?}", declared.filaments),
+                );
+            }
+        }
+    }
+    // The refusal says in plain words which families the values are known for and how the
+    // job is planned.
+    let sentence = |declared: &DeclaredJob| {
+        let report = lint_as(declared, &naming("PLA", PETG_LINE));
+        let finding = report
+            .findings
+            .iter()
+            .find(|finding| finding.message.starts_with("M142"))
+            .unwrap_or_else(|| panic!("{:?}", report.findings));
+        (finding.code, finding.message.clone())
+    };
+    let known = "M142: the values of this line are known only for a job of PLA or PETG alone; ";
+    for (declared, job) in [
+        (job("TPU"), "this job is planned as TPU"),
+        (job(""), "this job names no material family"),
+        (
+            job_on(COOL_PLATE, Vec::new()),
+            "this job names no material family",
+        ),
+        (
+            mixed.clone(),
+            "this job is planned as PLA and PETG together",
+        ),
+        (
+            job_on(
+                COOL_PLATE,
+                vec![filament(1, "TPU", 1), filament(2, "TPU", 0)],
+            ),
+            "this job is planned as TPU",
+        ),
+        (
+            job_on(COOL_PLATE, vec![filament(1, "PLA", 1), filament(2, "", 0)]),
+            "this job is planned as PLA and a filament without a family",
+        ),
+        (
+            job_on(COOL_PLATE, vec![filament(1, "", 1), filament(2, " ", 0)]),
+            "this job names no material family",
+        ),
+    ] {
+        assert_eq!(
+            sentence(&declared),
+            ("family_not_measured", format!("{known}{job}")),
+            "{:?}",
+            declared.filaments
+        );
+    }
+    // Two filaments of one family: the row of that family holds, so the line is judged by
+    // its values (the other family's values are out of range), not refused by family.
+    for (family, line) in [("PLA", PETG_LINE), ("PETG", PLA_LINE)] {
+        let two = job_on(
+            COOL_PLATE,
+            vec![filament(1, family, 1), filament(2, family, 0)],
+        );
+        let report = lint_as(&two, &naming(family, line));
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.code == "value_out_of_range"
+                    && finding.message.starts_with("M142"))
+                && !report
+                    .findings
+                    .iter()
+                    .any(|finding| finding.code == "family_not_measured"),
+            "two {family}: {:?}",
+            report.findings
+        );
+    }
+    // An M142 where no row of any family stands still gets the place sentence.
+    let report = lint_as(&job("PETG"), &stock_with_end(PETG_LINE));
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|finding| finding.code == "command_out_of_place"
+                && finding.message.starts_with("M142: it is accepted only in")),
+        "{:?}",
+        report.findings
+    );
+    // The PETG row is exactly the measured line: once, and nothing near it.
+    let petg = job("PETG");
+    for line in [
+        "M142 P1 R50 S55 U0.3 V0.5 O55",
+        "M142 P1 R50 S55 U0 V1.0 O55",
+        "M142 P1 R50 S55 U0 V0.5 O45",
+        "M142 P1 R30 S55 U0 V0.5 O55",
+        "M142 P1 R50 S40 U0 V0.5 O55",
+        "M142 P6 R50 S55 U0 V0.5 O55",
+    ] {
+        let report = lint_as(&petg, &naming("PETG", line));
+        assert!(
+            error_codes(&report) == ["value_out_of_range"],
+            "{line}: {:?}",
+            report.findings
+        );
+    }
+    let report = lint_as(&petg, &naming("PETG", &format!("{PETG_LINE}\n{PETG_LINE}")));
+    assert!(
+        error_codes(&report) == ["too_many"],
+        "{:?}",
+        report.findings
+    );
+}

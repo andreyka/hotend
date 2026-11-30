@@ -62,11 +62,13 @@ Rust core  ---- owns: SQLite store, files, OS keychain, sockets, printers, child
    |                                                      core's egress proxy; every tool call is a
    |                                                      request to the core's tool gateway
    |-- slicer          vendor CLI, sandboxed, no network
-   `-- printer         simulated; a read-only status listener for one printer the user names
+   `-- printer         simulated; a read-only status listener for one printer the user names;
+                       a receive-only listener for printers' announcements, one look at a time
 ```
 
 The Rust core is the only component that holds secrets, opens network connections (to the chosen AI
-provider, the chosen search service and a printer on the user's own network) or starts processes.
+provider, the chosen search service and a printer on the user's own network), listens for printers'
+announcements (receive only, during a look a person asks for) or starts processes.
 Python never sees an API key or a printer access code.
 
 ## 4. Non-negotiable rules

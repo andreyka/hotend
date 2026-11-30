@@ -83,6 +83,11 @@ pub use crate::modeling::{
     PlanNotice, PlatePlanSummary, Preparation, PrepareOptions, PrintPlanView, ProvenBaseline,
     RenderedView, VersionDetail,
 };
+/// Suggestions from one look for printers on the local network (`Core::printer_discover`).
+pub mod printer_discovery {
+    pub use hotend_printer::Serial;
+    pub use hotend_printer::lan::discover::{Discovered, Suggestion, clean_untrusted_text};
+}
 pub use crate::printer_lan::{
     CertificatePin, PrinterCertificate, PrinterLanAddress, PrinterLanSetup,
 };
@@ -102,7 +107,10 @@ pub use crate::secrets::{
     FileSecretStore, MemorySecretStore, Secret, SecretStore, SecretStoreKind,
 };
 pub use crate::settings::SpoolSettings;
-pub use crate::settings::{PreviewsMode, ProviderSettings, ResearchSettings, Settings};
+pub use crate::settings::{
+    FamilySource, MAX_FAMILY_CHARS, PreviewsMode, ProviderSettings, ResearchSettings, Settings,
+    family_name,
+};
 pub use crate::snapshot::{MissingPrinted, PrintedFile, SnapshotExport, SnapshotFile};
 pub use crate::store::{
     AuditEntry, PendingPrintJob, Project, ResearchLogEntry, ResearchNote, ResearchSource,

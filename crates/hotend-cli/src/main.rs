@@ -9,7 +9,8 @@
 //! A print is confirmed only by a person typing `yes` at a terminal (`print confirm`,
 //! `demo --simulate-print`); no argument or environment variable stands in for that. The
 //! same holds for trusting a real printer's certificate before its status is read
-//! (`printer status`); that reading is read-only and sends the printer nothing.
+//! (`printer status`); that reading signs in and subscribes, and sends the printer no
+//! command and no file.
 //!
 //! Exit codes: 0 the command did what was asked; 1 it ran and the outcome is a failure (a
 //! model that does not build, a failed check, a missing hard requirement in `doctor`);
@@ -120,8 +121,9 @@ enum Command {
     /// Propose, review, confirm and follow print jobs.
     #[command(subcommand)]
     Print(PrintCommand),
-    /// Read a real printer's status over your network (read-only: Hotend never sends it
-    /// anything), and set its LAN access code.
+    /// Read a real printer's status over your network (read-only: Hotend signs in and
+    /// subscribes, and sends the printer no command and no file), set its LAN access code, and list the printers that announce themselves
+    /// (receive only, for at most 30 seconds).
     #[command(subcommand)]
     Printer(printer::PrinterCommand),
     /// Show or change the settings: printer, material, provider, model, limits, slicer.

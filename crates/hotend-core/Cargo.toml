@@ -23,7 +23,8 @@ jiff = { version = "1.0.0", default-features = false, features = ["std"] }
 jsonschema = { version = "0.61.2", default-features = false }
 keyring = "4.2.0"
 # `lan-status`: the read-only status listener (`hotend_printer::lan::StatusListener`), which
-# the core runs for `printer_status_read` / `printer_watch_start`. Never `lan`: that would
+# the core runs for `printer_status_read` / `printer_watch_start`, and the receive-only discovery
+# listener (`hotend_printer::lan::discover`) for `printer_discover`. Never `lan`: that would
 # compile the commanding transport (`LanPrinter`, FTPS upload) into the application. Nothing
 # in the core sends a command or a file to a printer over the network.
 hotend-printer = { path = "../hotend-printer", features = ["lan-status"] }

@@ -102,6 +102,9 @@ pub struct MaterialEntry {
     pub id: String,
     /// The material's name in system profile names, before the printer's suffix.
     pub base: String,
+    /// The material family the settings name it by (`PLA`, `PETG`, `TPU`): required, 1 to
+    /// 16 upper-case letters, digits, `+` or `-`.
+    pub family: String,
     pub verified: bool,
 }
 
@@ -271,6 +274,18 @@ impl SystemProfiles {
             return Err(format!("`{option}` is not a command-line option"));
         }
         for printer in &file.printer {
+            for material in &printer.material {
+                let family_ok = (1..=16).contains(&material.family.len())
+                    && material.family.chars().all(|c| {
+                        c.is_ascii_uppercase() || c.is_ascii_digit() || c == '+' || c == '-'
+                    });
+                if !family_ok {
+                    return Err(format!(
+                        "the family of material `{}` of `{}` is malformed",
+                        material.id, printer.id
+                    ));
+                }
+            }
             if !plain(&printer.vendor) || printer.vendor.contains(['.', ' ']) {
                 return Err(format!(
                     "the vendor folder of `{}` is malformed",

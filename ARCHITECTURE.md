@@ -59,7 +59,7 @@ flowchart TB
 | CAD engine | `python/hotend_engine` | Runs a model script, checks it, exports, tessellates, renders, measures | No network. Writes only its job folder; reads that, the Python runtime and the sandbox's list of system paths |
 | Proven Fit | `python/hotend_fit` | Fit contract, calibration table, feature cards, components, gauges, range sampler | |
 | Slicer layer | `crates/hotend-slicer` | Detects installed slicers, applies a version policy, runs them sandboxed, reads their results as hostile input | Bundles and links no slicer code |
-| Printer layer | `crates/hotend-printer` | G-code check, confirmation summary, start token, deliveries, simulated printer, read-only status listener | The application build cannot send a printer a command. A commanding LAN transport exists behind an off-by-default feature, restricted to loopback and used only by tests |
+| Printer layer | `crates/hotend-printer` | G-code check, confirmation summary, start token, deliveries, simulated printer, read-only status listener, receive-only discovery listener | The application build cannot send a printer a command. A commanding LAN transport exists behind an off-by-default feature, restricted to loopback and used only by tests |
 | Settings | `crates/hotend-settings` | Print settings as a closed field model with rule data and a rule engine | |
 | Command line | `crates/hotend-cli` | `hotend`: a headless driver for what the application can do | Confirms a print only with `yes` typed at a terminal |
 
@@ -228,6 +228,10 @@ flowchart LR
 - **Printer status** is optional and read-only: with the access code and serial number you
   enter, the listener signs in to a printer at a private address on your network,
   subscribes to its report topic and publishes nothing. Its type has no publish method.
+- **Finding a printer** is optional and receive-only: `hotend printer discover` listens on
+  UDP 2021 for the seconds asked (at most 30) and lists what announced itself, as unverified
+  claims the person compares with the printer's own screen. It sends nothing and stores
+  nothing.
 
 A **snapshot** names a version so you can export it or go back to it. If that version was
 printed, the exact sliced file is kept with it.

@@ -1206,7 +1206,12 @@ async fn no_tool_of_the_gateway_can_start_or_confirm_a_print() {
         matches!(&error, CoreError::Print(e) if e.code() == "bed_type_not_chosen"),
         "{error}"
     );
-    assert!(error.to_string().contains("cool, textured-pei"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("cool, textured-pei, high-temp, engineering"),
+        "{error}"
+    );
     assert_eq!(core.print_status(&job.id).await.unwrap().status, "pending");
     assert_eq!(core.simulated_printer_wire_log(), wire_before);
 
@@ -1584,4 +1589,89 @@ async fn the_look_reviews_views_count_against_no_cap_and_never_as_a_refusal() {
         .filter(|a| a.name == "render_views" && a.detail["auto"] == true)
         .count();
     assert_eq!(auto, 25 + 22 + 21);
+}
+
+#[tokio::test]
+async fn a_look_for_printers_through_the_core_is_bounded_receive_only_and_says_why_it_fails() {
+    use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+    use std::time::{Duration, Instant};
+
+    let Some(t) = common::open_core(
+        "a_look_for_printers_through_the_core_is_bounded_receive_only_and_says_why_it_fails",
+        CoreConfig::default(),
+    )
+    .await
+    else {
+        return;
+    };
+    let core = &t.core;
+    // A port of loopback's own choosing: free now, used by the look below. Never the LAN.
+    let port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let sender = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let notify = "NOTIFY * HTTP/1.1\r\nLocation: 127.0.0.1\r\n\
+             NT: urn:bambulab-com:device:3dprinter:1\r\nUSN: 20P0AB123456789\r\n\
+             DevName.bambu.com: Bench\r\n\r\n";
+        socket.send_to(notify.as_bytes(), bind).unwrap();
+        socket.send_to(b"junk", bind).unwrap();
+    });
+    let started = Instant::now();
+    let found = core
+        .printer_discover_on(bind, Duration::from_millis(400))
+        .await
+        .unwrap();
+    sender.join().unwrap();
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_millis(400) && took < Duration::from_secs(2),
+        "{took:?}"
+    );
+    assert_eq!((found.received, found.dropped), (2, 1), "{found:?}");
+    assert_eq!(found.printers.len(), 1);
+    assert_eq!(found.printers[0].serial.as_str(), "20P0AB123456789");
+    // Any address but loopback or all interfaces on the discovery port is refused.
+    for odd in ["192.168.1.10:2021", "0.0.0.0:9999"] {
+        let error = core
+            .printer_discover_on(odd.parse().unwrap(), Duration::from_millis(100))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, CoreError::InvalidInput(_)), "{error:?}");
+    }
+
+    // A port another program holds without sharing it: refused as not set up, saying what to
+    // do and that nothing was sent.
+    let holder = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let busy = core
+        .printer_discover_on(holder.local_addr().unwrap(), Duration::from_millis(100))
+        .await
+        .unwrap_err();
+    let message = busy.to_string();
+    assert!(matches!(busy, CoreError::NotConfigured(_)), "{busy:?}");
+    assert!(
+        message.contains("is in use by another program") && message.contains("Nothing was sent"),
+        "{message}"
+    );
+    assert!(!message.contains("could not start"), "{message}");
+
+    // A printer without discovery facts: the same kind, and what to do instead.
+    let mut settings = core.settings_get().await.unwrap();
+    settings.printer_id = "prusa-mk4s".into();
+    settings.material.id = "pla-generic".into();
+    core.settings_set(settings).await.unwrap();
+    let error = core
+        .printer_discover(Duration::from_millis(100))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, CoreError::NotConfigured(_)), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .contains("no discovery facts for printer prusa-mk4s")
+    );
 }

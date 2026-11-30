@@ -423,6 +423,7 @@ pub fn catalogue(table: &SystemProfiles, printer_id: &str) -> Option<SlicerCatal
                 id: preset.id.clone(),
                 aliases: preset.aliases.clone(),
                 name: preset.base.clone(),
+                family: None,
                 verified: preset.verified,
             })
             .collect(),
@@ -433,6 +434,7 @@ pub fn catalogue(table: &SystemProfiles, printer_id: &str) -> Option<SlicerCatal
                 id: material.id.clone(),
                 aliases: Vec::new(),
                 name: format!("{}{}", material.base, printer.filament_suffix),
+                family: Some(material.family.clone()),
                 verified: material.verified,
             })
             .collect(),
@@ -443,6 +445,7 @@ pub fn catalogue(table: &SystemProfiles, printer_id: &str) -> Option<SlicerCatal
                 id: bed.id.clone(),
                 aliases: Vec::new(),
                 name: bed.name.clone(),
+                family: None,
                 verified: bed.verified,
             })
             .collect(),
@@ -618,6 +621,46 @@ mod tests {
                 version: "02.05.03.00".into(),
             },
         }
+    }
+
+    /// Every material of the table with its family, as the settings take it: a family that
+    /// changes in the table changes here too.
+    #[test]
+    fn every_material_of_the_table_has_its_family() {
+        let table = SystemProfiles::builtin().unwrap();
+        let catalogue = catalogue(&table, "bambu-x2d").unwrap();
+        let families: Vec<(&str, Option<&str>)> = catalogue
+            .materials
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry.family.as_deref()))
+            .collect();
+        assert_eq!(
+            families,
+            [
+                ("pla-basic", Some("PLA")),
+                ("pla-generic", Some("PLA")),
+                ("petg-basic", Some("PETG")),
+                ("tpu-95a", Some("TPU")),
+            ]
+        );
+        assert_eq!(catalogue.material_family("petg-basic"), Some("PETG"));
+        assert_eq!(catalogue.material_family("unobtainium"), None);
+    }
+
+    /// A table without a family, or with a malformed one, is refused when it is read.
+    #[test]
+    fn a_material_without_a_proper_family_is_refused() {
+        let text = include_str!("../profiles/system-profiles.toml");
+        let without = text.replacen("family = \"PETG\"\n", "", 1);
+        assert!(SystemProfiles::from_toml(&without).is_err());
+        let lower = text.replacen("family = \"PETG\"", "family = \"petg\"", 1);
+        assert!(
+            SystemProfiles::from_toml(&lower)
+                .unwrap_err()
+                .contains("family of material `petg-basic`")
+        );
+        let odd = text.replacen("family = \"PETG\"", "family = \"PETG; M104\"", 1);
+        assert!(SystemProfiles::from_toml(&odd).is_err());
     }
 
     /// The agent's `list_print_profiles` and the material check of the settings read this.

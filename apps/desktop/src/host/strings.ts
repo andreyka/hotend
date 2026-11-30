@@ -252,6 +252,7 @@ export const H = {
       "The secrets file is weaker than a keychain: any program running as you can read it, just as it can read an environment file.",
   },
   materials: [
+    { id: "pla-generic", family: "PLA", density_g_cm3: 1.24, label: "Generic PLA" },
     { id: "pla-basic", family: "PLA", density_g_cm3: 1.24, label: "PLA Basic" },
     { id: "petg-basic", family: "PETG", density_g_cm3: 1.27, label: "PETG Basic" },
     { id: "tpu-95a", family: "TPU", density_g_cm3: 1.21, label: "TPU 95A" },

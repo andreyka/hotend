@@ -400,7 +400,7 @@ export function AiSection({
   );
 }
 
-/** The material menu: the three materials the build has slicer settings for. */
+/** The material menu: the materials the build has slicer settings for. */
 export function MaterialSelect() {
   const material = useHost((state) => state.settings?.material ?? null);
   const change = useHost((state) => state.change);

@@ -82,10 +82,16 @@ WSL2. There is no installer yet.
 - The interface is tested in headless Chromium against a development bridge. No automated
   test opens the desktop application's own window. On Windows and macOS the application was
   type-checked, never built or run.
+- Finding a printer (`hotend printer discover`) is tested on loopback with made-up
+  announcements only and has not heard a real printer. Under WSL2's NAT networking expect an
+  empty list; type the address and serial from the printer's network screen instead.
 - Read-only printer status (subscribe only; Hotend sends the printer no command) is tested
   against a stand-in broker, not yet proven on a real printer.
 - X2D facts are verified in real slices, none yet on a printer. A fitted 0.4 mm nozzle is
   assumed until you set it, and the print review says so.
+- PETG is sliced by the real program on the Textured PEI, High Temp and Engineering plates,
+  its print settings are proven and its file passes the G-code check to the reviewed proposal;
+  no PETG print has been made on a printer yet.
 - Default fit numbers are general FDM practice until you print a gauge and record what you
   measured.
 - Only a joint made with a feature card is verified. A hand-made gap in model code is
@@ -219,6 +225,7 @@ data directory: `--data-dir`, else `HOTEND_DATA_DIR`, else the platform's data f
 | `hotend baseline set` / `show` / `remove` | The sticking settings of a print you reported as good: the floor for later plans on the same printer, plate and material |
 | `hotend printers` | The printers a job can run on (one, simulated) and the ways a confirmed job can be delivered |
 | `hotend printer status` / `access-code` / `forget-certificate` | Reads a real printer's status over your network (read-only); stores its LAN access code (never shown). The address and serial are set with `hotend settings set` |
+| `hotend printer discover [--seconds <1-30>]` | Lists the printers that announce themselves on your network: it opens UDP 2021 for at most 30 seconds and only receives. The entries are claims: compare the address and serial with the printer's own network screen before you use one. Nothing is stored |
 | `hotend print propose` / `status [<job>]` / `review <job>` / `cancel <job>` | Proposes the sliced file as a print job; shows jobs; checks a job's G-code and shows what would be printed, read from the file |
 | `hotend print confirm <job> [--to simulated\|bambu-connect\|folder] [--out <dir>]` | Shows the review, asks you at the terminal and delivers the job after `yes`. Refuses without a terminal; no option or environment variable confirms a print |
 | `hotend print project [--out <dir>]` | Makes the editable Bambu Studio project of a plate with Hotend's print settings; with `--out`, saves a copy after a typed `yes`. Opens nothing |
@@ -271,6 +278,7 @@ command could not run.
   by the service (`docs/WEB_RESEARCH.md`, section 16).
 - The printer status listener talks to one printer on your own network, at the private
   address you set.
+- `hotend printer discover` opens UDP 2021 on all IPv4 interfaces (0.0.0.0) for at most 30 seconds when you run it and only receives: it never sends anything, and nothing listens otherwise.
 - Everything else stays on disk: your projects, exported files and sliced files.
 
 ## Security model
@@ -337,7 +345,7 @@ instead of opening a public issue ([SECURITY.md](SECURITY.md)).
 | `crates/hotend-core` | Store, sandboxed jobs, tool gateway, agent supervisor, egress, secrets, print jobs |
 | `crates/hotend-sandbox` | Sandbox launcher and library |
 | `crates/hotend-slicer` | Slicer detection, sandboxed runs, result parsing |
-| `crates/hotend-printer` | G-code check, confirmation summary, deliveries, simulated printer, status listener |
+| `crates/hotend-printer` | G-code check, confirmation summary, deliveries, simulated printer, status listener, receive-only discovery listener |
 | `crates/hotend-settings` | Print settings model and rule engine |
 | `crates/hotend-cli` | The `hotend` command |
 | `apps/desktop` | The desktop application: Tauri shell and React interface |

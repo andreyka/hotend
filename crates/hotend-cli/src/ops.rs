@@ -159,6 +159,9 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
     let core = open(data_dir).await?;
     match command {
         SettingsCommand::Show { json } => {
+            // With the slicer's table known a stored family that contradicts it is repaired
+            // (`Core::repair_material_family`), and the note below says so.
+            app::install_slicer(&core, false)?;
             let settings = core.settings_get().await?;
             if json {
                 return print_json(&settings);
@@ -178,6 +181,9 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
                 render::clean(&settings.material.id),
                 render::clean(&settings.material.family)
             );
+            if let Some(note) = core.settings_note().await? {
+                println!("note:               {}", render::clean(&note));
+            }
             println!(
                 "build plate:        {}",
                 settings.plate_type.as_deref().map_or_else(
@@ -297,30 +303,39 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
                     )));
                 }
             }
-            // The slicer next: choosing one may switch the printer to one it slices for.
-            let slicer_chosen = slicer.is_some();
-            if let Some(choice) = slicer {
+            // The core checks a material against the slicer's table of profiles, which it
+            // knows once the slicer backend is installed.
+            if slicer.is_some() || material.is_some() || printer.is_some() || family.is_some() {
                 app::install_slicer(&core, false)?;
+            }
+            // The slicer next: choosing one may switch the printer to one it slices for. It is
+            // saved with everything else below, at once, or not at all.
+            let mut settings = previous.clone();
+            if let Some(choice) = slicer {
                 let (kind, executable) = match choice.split_once('=') {
                     Some((kind, path)) => (kind.to_owned(), Some(PathBuf::from(path))),
                     None => (choice, None),
                 };
-                core.slicer_choose(&kind, executable).await?;
+                settings = core
+                    .slicer_choice(settings, &kind, executable)
+                    .await
+                    .map_err(|error| not_changed(&error))?;
             }
-            // The core checks a material against the slicer's table of profiles, which it
-            // knows once the slicer backend is installed.
-            if material.is_some() || printer.is_some() {
-                app::install_slicer(&core, false)?;
-            }
-            let mut settings = core.settings_get().await?;
             if let Some(printer) = printer {
                 settings.printer_id = printer;
             }
+            // The core settles the material's family: with a table of slicer profiles for the
+            // printer it comes from the table, and a family given must agree with it.
+            let source = match (&material, &family) {
+                (Some(_), Some(_)) => hotend_core::FamilySource::Given,
+                (None, Some(_)) => hotend_core::FamilySource::GivenAlone,
+                (_, None) => hotend_core::FamilySource::Carried,
+            };
             if let Some(material) = material {
                 settings.material.id = material;
             }
-            if let Some(family) = family {
-                settings.material.family = family;
+            if let Some(family) = &family {
+                settings.material.family = family.clone();
             }
             if let Some(density) = density {
                 settings.material.density_g_cm3 = Some(density);
@@ -365,13 +380,12 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
                 settings.previews = previews.into();
             }
             // Settings the core refuses leave them as they were before this command, the
-            // slicer chosen above included.
-            if let Err(error) = core.settings_set(settings.clone()).await {
-                if slicer_chosen {
-                    core.settings_set(previous).await?;
-                }
-                return Err(error.into());
-            }
+            // slicer chosen above included: nothing was saved yet.
+            let note = core
+                .settings_save(settings, source)
+                .await
+                .map_err(|error| not_changed(&error))?;
+            let settings = core.settings_get().await?;
             if clear_printer_lan {
                 core.printer_lan_clear().await?;
             }
@@ -382,6 +396,22 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
                 return print_json(&settings);
             }
             println!("settings saved");
+            // A family taken from the slicer's table in place of the one before is said.
+            if let Some(note) = note {
+                println!("note: {}", render::clean(&note));
+            } else if settings.material.id == previous.material.id
+                && settings.material.family != previous.material.family
+                && family.is_none()
+            {
+                println!(
+                    "note: the family of material `{}` on printer {} is {}, from the slicer's \
+                     table (it was {})",
+                    render::clean(&settings.material.id),
+                    render::clean(&settings.printer_id),
+                    render::clean(&settings.material.family),
+                    render::clean(&previous.material.family)
+                );
+            }
             if printer_lan.is_some() {
                 println!(
                     "printer status: `hotend printer status` reads it (read-only) and first \
@@ -533,6 +563,9 @@ pub async fn prepare(args: PrepareArgs, data_dir: Option<PathBuf>) -> Result<(),
         let mut checks = String::new();
         report::check_table(&mut checks, &prepared.checks);
         print!("{}", render::clean(&checks));
+        for warning in &prepared.warnings {
+            println!("warning: {}", render::clean(warning));
+        }
     }
     if prepared.unplaced.is_empty() {
         Ok(())
@@ -673,6 +706,20 @@ pub async fn calibrate(args: CalibrateArgs, data_dir: Option<PathBuf>) -> Result
     }
     println!("the next build of every project uses the new table");
     Ok(())
+}
+
+/// A refusal of the core during `settings set`, said with what it means for the settings.
+fn not_changed(error: &hotend_core::CoreError) -> CliError {
+    let message = format!(
+        "{}; the settings were not changed",
+        render::clean(&error.to_string())
+    );
+    match error {
+        hotend_core::CoreError::InvalidInput(_) | hotend_core::CoreError::NotConfigured(_) => {
+            CliError::setup(message)
+        }
+        _ => CliError::failed(message),
+    }
 }
 
 #[cfg(test)]

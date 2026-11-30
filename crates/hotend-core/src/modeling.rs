@@ -102,6 +102,10 @@ impl ModelingError {
 pub struct BuiltFor {
     pub printer_id: String,
     pub material_id: String,
+    /// The material's family at the build; `None` in a version built before it was
+    /// recorded (then only the id is compared).
+    #[serde(default)]
+    pub material_family: Option<String>,
     /// SHA-256 of the printer's calibration table at the build; `None` when there was
     /// none (the engine's default fits).
     pub calibration_sha256: Option<String>,
@@ -119,19 +123,21 @@ impl BuiltFor {
         Self {
             printer_id: settings.printer_id.clone(),
             material_id: settings.material.id.clone(),
+            material_family: Some(settings.material.family.clone()),
             calibration_sha256: table.map(|bytes| sha256_hex(&bytes)),
         }
     }
 
     /// The warning of a print of the version in `dir` sliced for `printer_id` and
-    /// `material_id`, with the printer's calibration table at `calibration` as it is now,
-    /// when the version was built for something else. `None` when they agree or the version
-    /// does not say. The same sentence as the preparation's.
+    /// `material_id` of `material_family`, with the printer's calibration table at
+    /// `calibration` as it is now, when the version was built for something else. `None`
+    /// when they agree or the version does not say. The same sentence as the preparation's.
     pub(crate) fn print_warning(
         dir: &Path,
         number: u32,
         printer_id: &str,
         material_id: &str,
+        material_family: Option<&str>,
         calibration: &Path,
     ) -> Option<String> {
         let built = Self::read(dir)?;
@@ -151,6 +157,14 @@ impl BuiltFor {
             differs.push(format!(
                 "the material `{}` (now `{material_id}`)",
                 built.material_id
+            ));
+        } else if let (Some(family), Some(material_family)) = (
+            built.material_family.as_deref(),
+            material_family.filter(|family| !family.is_empty()),
+        ) && family != material_family
+        {
+            differs.push(format!(
+                "the material `{material_id}` as {family} (now {material_family})"
             ));
         }
         if differs.is_empty() && built.calibration_sha256 != table {
@@ -883,4 +897,42 @@ fn export_files(job: &FinishedJob, destination: &Path) -> Result<Vec<ExportedFil
         });
     }
     Ok(written)
+}
+
+#[cfg(test)]
+mod built_for_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::BuiltFor;
+
+    #[test]
+    fn a_job_record_without_a_family_compares_the_material_id_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let built = BuiltFor {
+            printer_id: "bambu-x2d".into(),
+            material_id: "petg-basic".into(),
+            material_family: Some("PLA".into()),
+            calibration_sha256: None,
+        };
+        std::fs::write(
+            dir.path().join("built_for.json"),
+            serde_json::to_vec(&built).unwrap(),
+        )
+        .unwrap();
+        let calibration = dir.path().join("none.json");
+        let warning = |family: Option<&str>| {
+            BuiltFor::print_warning(
+                dir.path(),
+                1,
+                "bambu-x2d",
+                "petg-basic",
+                family,
+                &calibration,
+            )
+        };
+        assert!(warning(Some("PETG")).unwrap().contains("as PLA (now PETG)"));
+        // A record written before the family was recorded (none, or an empty one).
+        assert_eq!(warning(None), None);
+        assert_eq!(warning(Some("")), None);
+        assert_eq!(warning(Some("PLA")), None);
+    }
 }

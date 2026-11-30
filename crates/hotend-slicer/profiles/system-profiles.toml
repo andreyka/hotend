@@ -111,23 +111,31 @@ aliases = ["demo-0.12mm"]
 base = "0.12mm Fine @BBL X2D"
 verified = false
 
+# `family`: the material family Hotend's settings name it by (PLA, PETG, TPU), written by
+# hand for each entry: the plastic the profile is for, whatever its name starts with
+# ("Generic PLA" is PLA). Nothing derives it from the name; `settings set --material` takes
+# it from here.
 [[printer.material]]
 id = "pla-basic"
 base = "Bambu PLA Basic"
+family = "PLA"
 verified = true
 
 # The vendor's stock preset for PLA of any brand; the two test slices used this profile.
 [[printer.material]]
 id = "pla-generic"
 base = "Generic PLA"
+family = "PLA"
 verified = true
 
 [[printer.material]]
 id = "petg-basic"
 base = "Bambu PETG Basic"
+family = "PETG"
 verified = false
 
 [[printer.material]]
 id = "tpu-95a"
 base = "Bambu TPU 95A"
+family = "TPU"
 verified = false

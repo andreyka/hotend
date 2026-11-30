@@ -1998,7 +1998,7 @@ printer layer's table because this crate does not depend on that layer.
    feed rate, and the header lists the filaments.
 2. The echo, per enabled row: every entry (one per extruder for a six-entry key) parses with the
    row's form and lies in the field's hard range (`profile_value_out_of_range`; a token Hotend
-   does not know is `unreadable`); a field that was asked equals the asked value, a limit is at
+   does not know is `unreadable`; one exception: a bed temperature row of a plate not in use may state exactly 0 when the file states the planned plate and Hotend did not write that key, which is the installed profile's own value passed through (measured 30 November 2026: the installed PETG profile holds 0 for the Cool Plate keys and the real program writes it into every PETG file); nothing else is let through, and a refusal names the row's plate and whether it is the plate in use); a field that was asked equals the asked value, a limit is at
    most the limit and one of the values the helper wrote (`setting_not_applied`); an unwritten
    sticking field states the STK-1 baseline of `hotend-settings` (elephant foot 0.15, first layer
    height 0.20, line width 0.50, acceleration at most 500; `setting_not_applied`).
@@ -2783,10 +2783,31 @@ choosing a project, asking at the terminal and printing. Most commands take `--p
 | `print confirm <job> [--to ...] [--out <dir>] [--time-scale n]` | `print_review`, the terminal prompt, `print_confirm`, then the job's events until it ends |
 | `print cancel <job>` | `print_cancel` |
 | `print project [--plate n] [--out <dir>] [--fake] [--json]` | `print_project_make` and where the project is; with `--out`, `print_project_review` for that folder, the terminal prompt and `print_project_deliver`. Opens nothing |
-| `settings show`, `settings set [--printer] [--material] [--family] [--density] [--provider --model] [--effort level] [--max-turns] [--plate-type id] [--nozzle mm] [--spool-colour #rrggbb] [--spool-slot slot] [--slicer kind[=program]] [--handoff-folder path \| --clear-handoff-folder] [--previews slicer\|hotend-made]`, `settings slicers` | `settings_get`, `settings_set`, `slicer_choose`, `slicers_list`; `--handoff-folder` is checked first, as a hand-off on this host would use it (`handoff_folder_check`), before anything is written: when it cannot be used nothing changes (not the slicer or any other setting named with it), and the command says so and exits 2. Settings the core refuses after a `--slicer` was chosen are put back as they were before the command |
+| `settings show`, `settings set [--printer] [--material] [--family] [--density] [--provider --model] [--effort level] [--max-turns] [--plate-type id] [--nozzle mm] [--spool-colour #rrggbb] [--spool-slot slot] [--slicer kind[=program]] [--handoff-folder path \| --clear-handoff-folder] [--previews slicer\|hotend-made]`, `settings slicers` | `settings_get`, `settings_save` (with the family source, below), `slicer_choice`, `slicers_list`; the material family rule is the paragraph below the table |
 | `audit [--all] [--limit n]` | `audit_log` |
 | `chat`, `key set\|status` | `message_send`, `provider_key_set`, `provider_key_status`; `key set keenable\|tavily` stores a search service's key (`search_key_set`) and `key status` lists both services (`--json`: `search_services: [{service, key}]`) |
 | `research status\|on\|off\|source built-in\|keenable\|tavily\|off\|...` | `research_status`, `research_consent_for` (after a typed `yes` at a terminal, for the source that was explained), `research_set`, `research_source_set` and `research_source_options` (docs/WEB_RESEARCH.md sections 8 and 16) |
+
+**The material family of `settings set`.** `Core::settings_save` settles it. On a printer with a
+table of slicer profiles (bambu-x2d, `family` of profiles/system-profiles.toml) it always comes
+from the table: `--material` alone takes it, a `--family` the table contradicts is refused
+naming both, a material the table does not list is refused with the ones it lists, any save
+settles a stored family the table contradicts, and a printer or slicer change says so when the
+family changes while the material stays (`note:`). On a printer without a table (prusa-mk4s)
+`--material` is taken only with `--family`, a family name of 1 to 16 letters, digits, `+` or `-`
+(stored in upper case), and `--family` never alone. A printer id this build does not know is
+refused first. A `--slicer` is saved together with the rest, in one save, so a refused command
+leaves every setting as it was. A family stored against the table (as builds before this rule
+could store it, `petg-basic` as PLA) is also repaired when the slicer backend is installed and
+the table becomes known (`Core::set_slice_backend`): only for a printer with a table and a
+material it lists, once, with an audit line (`settings` / `material_family`, old and new family)
+and a note that `settings show` prints until the settings are next saved
+(`Core::settings_note`). A preparation and a version record the family they were made for: a
+preparation for another family is not current, and preparing again warns that the version was
+built for the other family. A plan blocked by refused facts names the material and family the
+settings state and how to choose the material again. `--handoff-folder` is checked first, as a
+hand-off on this host would use it (`handoff_folder_check`), before anything is written: when it
+cannot be used nothing changes, and the command says so and exits 2.
 
 - Exit codes: 0 done; 1 the outcome is a failure (a model that does not build, a failed
   check, a run that did not end `done` or `budget`, a job that was not confirmed or did not
@@ -3231,9 +3252,10 @@ The crate `hotend-printer` is the only code that talks to a printer or prepares 
 default build of this crate opens a network connection: the printer is `SimulatedPrinter`. The
 real transport is behind two cargo features, both off by default. `lan` adds the commanding side
 (`LanPrinter`, uploads and commands, with `suppaftp`), which connects to loopback addresses only.
-`lan-status` is the read-only side, the status listener (`lan::StatusListener`, see "Printer
+`lan-status` is the read-only side: the status listener (`lan::StatusListener`, see "Printer
 status (read-only)" below), which connects to the one private-range address the user configured
-and has no way to publish. `hotend-core` turns on `lan-status`, never `lan`.
+and has no way to publish, and the discovery listener (`lan::discover`, see "Finding a printer"),
+which only receives. `hotend-core` turns on `lan-status`, never `lan`.
 
 **Printer facts.** `crates/hotend-printer/profiles/bambu.toml` (`schema = 5`, `revision`) holds,
 per printer: identity (model code, serial prefixes), what a sliced file for the printer says and
@@ -3267,6 +3289,8 @@ plate without a row cannot be declared:
 | --- | --- | --- | --- | --- | --- |
 | `cool` | `Cool Plate` | `cool_plate` | 45 (seen 35 for PLA; the margin is chosen) | 0.022 | the first slice |
 | `textured-pei` | `Textured PEI Plate` | `textured_plate` | 120, the machine's limit, so the filament's limit binds (seen 65, then 60 for PLA) | 0.002 | two slices |
+| `high-temp` | `High Temp Plate` | `hot_plate` | 70, a measured value (PETG), not the plate's limit; nothing hotter measured | 0.022 | seen in PLA and PETG slices, 30 November 2026 |
+| `engineering` | `Engineering Plate` | `eng_plate` | 70, a measured value (PETG), not the plate's limit; nothing hotter measured | 0.022 | seen in PLA and PETG slices, 30 November 2026 |
 
 `id` is Hotend's own id: the `plate_type` of the settings, the id recorded with a slice
 (section 6) and the id of the same plate in the slicer's `system-profiles.toml`
@@ -3276,8 +3300,9 @@ the filament's limit, and set no Z trim but 0 or the plate's `z_trim_mm` (the ar
 `plate_z_trim` of the `G29.1` row). A real slice is therefore acceptable only for the plate
 it was sliced for: each textured slice as a Cool Plate job fails on the name, the bed
 temperature and the trim, and the Cool Plate slice as a textured job on the name and the
-trim. The High Temp and Engineering plates can be sliced for (section 6) and have no row
-here, so a print for them is refused at the review (`unsupported`).
+trim. The plan holds the bed to the same ceiling before anything is sliced: a PLA plan on
+the High Temp or Engineering Plate stays at or below 70 C (55 to 65), and a family that needs
+more there is blocked (`bed_limit_below_window`, a sentence that names the limit).
 
 **The path of a job.** Each step yields the only value the next accepts:
 
@@ -3407,12 +3432,23 @@ is still held to every other rule.
   `"plate_z_trim"`: 0 or the `z_trim_mm` of the declared build plate),
   `moves` (the nozzle is somewhere unknown afterwards), `stays_put` (why a command of unknown
   meaning does not move it), `requires = "relative"`, `config` and `max_count`, `verbs` (for
-  `M1002`), `mask_chars`, `what`, `basis` (`standard`, `stated`, `inferred`, `unknown`) and
-  `verified`. A line passes only if it matches one row: command word, section, exact letter
-  set, every value within its limit. Loading the file refuses a row with a parameter that
-  has no limit, a row of unknown meaning that is taken to leave the nozzle in place without
-  a reason, a configuration row without `max_count`, `G` as a parameter letter and two rows
-  for the same command, section and form. `[[family.gcode.deny]]` names firmware, stored
+  `M1002`), `mask_chars`, `families`, `what`, `basis` (`standard`, `stated`, `inferred`,
+  `unknown`) and `verified`. A line passes only if it matches one row: command word, section,
+  exact letter set, every value within its limit. A row with `families` holds only for a job
+  whose every filament is of one of those families, the family the job was planned with (the
+  settled settings family recorded in the job), never one the file names; a job without a
+  family matches no such row. The print's chamber cooling line is the one use: `M142 P1 R30
+  S40 U0.3|0.5|0.7 V1 O45` for PLA, and `M142 P1 R50 S55 U0 V0.5 O55` for PETG (measured 30
+  November 2026 on the Textured PEI, High Temp and Engineering plates); a PETG file with the
+  PLA values, a PLA file with the PETG values and either in a TPU job are refused. When rows
+  for the section exist but every one is held to other families, the line is refused as
+  `family_not_measured` in plain words: the values of this line are known only for a job of PLA
+  or PETG alone, and how this job is planned (as TPU, as PLA and PETG together, or naming no
+  family). A line in a section where no row stands keeps `command_out_of_place`. Loading the
+  file refuses a row with a parameter that has no limit, a row of unknown meaning that is
+  taken to leave the nozzle in place without a reason, a configuration row without
+  `max_count`, `G` as a parameter letter, an empty family and two rows for the same command,
+  section and form unless both name families and none is shared. `[[family.gcode.deny]]` names firmware, stored
   settings, configuration, network, storage and pin commands; they are refused as
   `denied_command` wherever no row accepts them. Anything else not in the table is
   `unknown_command`.
@@ -3502,10 +3538,13 @@ is still held to every other rule.
   (`unassigned_extrusion`). `F` is at most `max_feed_mm_min` (60000; `value_out_of_range`). A
   file of more than `max_lines` (5,000,000; seen 42,200) lines is not read to the end
   (`gcode_too_large`).
-- **Temperatures.** `M104` (`S`, `S A`, `S T<device extruder id>`), `M109` (`S`, `S A`),
+- **Temperatures.** `M104` (`S`, `S A`, `S T<device extruder id>`, and in the print only
+  `M S`: the line `M104 M S250` the real program writes at each layer change of a PETG print,
+  measured 30 November 2026; the bare `M` is not understood, an `M` with a value stays a
+  second command), `M109` (`S`, `S A`),
   `M140`, `M190`, `M141`, `M191` are held to the declared filament and the machine, and the
   bed also to the `bed_max_c` of the declared build plate (Cool Plate 45, seen 35; Textured
-  PEI Plate 120, seen 65) (`temperature_over_limit`). Heating a nozzle no filament of the job is on is
+  PEI Plate 120, seen 65; High Temp and Engineering Plate 70, seen 70) (`temperature_over_limit`). Heating a nozzle no filament of the job is on is
   `undeclared_nozzle`. Vendor values that may be a nozzle temperature (`M620.10 T` and `P`,
   `G150 T`, `G383 T`, `G383.3 T`, `M620.17 S`) are held to the same limits and reported apart
   as `max_nozzle_reference_c`. The end routine may not heat (`heating_in_end_routine`). When
@@ -3522,7 +3561,7 @@ is still held to every other rule.
   be the number of heights at which the commands lay plastic (`layer_count_mismatch`).
   `M1002 set_filament_type` must name a declared filament (`filament_mismatch`).
 - A `Finding` is `{severity, code, line, message, excerpt}`. Error codes: `unknown_command`,
-  `denied_command`, `command_out_of_place`, `unexpected_parameters`, `value_out_of_range`,
+  `denied_command`, `command_out_of_place`, `family_not_measured`, `unexpected_parameters`, `value_out_of_range`,
   `too_many`, `multiple_commands`, `ambiguous_syntax`, `malformed_number`, `text_argument`,
   `line_too_long`, `out_of_reach`, `extrusion_outside_reach`, `printing_outside_body`,
   `unverifiable_move`, `malformed_arc`, `branch`, `temperature_over_limit`, `undeclared_tool`,
@@ -3751,7 +3790,8 @@ AccessCode, profile, name)` accepts only that certificate on MQTT (8883, user `b
 implicit FTPS (990, data connection encrypted and always to the control connection's
 address). `AccessCode` has no `Display`, `Serialize` or `Clone` and a redacted `Debug`. A
 session that drops is not re-opened and queues nothing. `discovery::parse_announcement` parses
-an SSDP announcement (UDP 2021); no socket is opened for discovery.
+an SSDP announcement (UDP 2021); the receive-only `lan::discover` opens a socket for it only for
+one look a person asks for (`hotend printer discover`).
 
 ### Printer status (read-only)
 
@@ -3891,6 +3931,43 @@ command, file or further step follows from it.
 after `yes` typed at a terminal, anything typed before the question discarded); `hotend
 printer access-code set|delete|status` (the code from a pipe or a prompt without echo, never
 from the command line); `hotend printer forget-certificate`.
+
+**Finding a printer.** `hotend printer discover [--seconds <1-30>] [--json]` binds UDP 2021,
+the discovery port of the printer's family, on all IPv4 interfaces (0.0.0.0) for the seconds
+asked and lists the printers that announced themselves (`Core::printer_discover`,
+`hotend_printer::lan::discover`). Receive only: it never sends, answers or joins anything, and
+nothing listens before the command runs or after it returns. Address reuse is set on the
+socket; on Linux another program shares the port only if it set it too, and otherwise the
+command says the port is in use (a slicer may hold it) and that nothing was sent. What ends a
+look is its deadline: the socket is polled for the time left and the deadline is checked after
+every wake-up and in the drain loop; a socket that keeps failing (three receive errors in a
+row) ends it early. A datagram from an address the status listener would not connect to (a
+private IPv4 address) or one that does not start like an SSDP announcement is counted and
+dropped unparsed; of the rest at most 512 are parsed, 16 printers and 4 addresses a serial are
+kept, and anything left out marks the look as cut short. Dropped too: anything that is not an
+announcement of the family, larger than 4096 bytes, or whose `Location` is not the address it
+came from. An announcement is an unauthenticated claim: a serial announced from more than one
+address, and an address that announced more than one serial, carry a warning, and nothing is
+chosen in advance (a person always picks). A look is `noisy` when the kernel dropped datagrams
+for the socket (Linux, `/proc/net/udp`) or more than 16 unusable datagrams arrived: a printer
+may then have been missed, and the command says so. Where the kernel's count cannot be read
+(`/proc/net/udp` missing or unreadable, the socket not in it, any system but Linux) the look
+is `drops_unknown`, not quiet, and the command says that a printer may have been missed. A
+look whose socket failed (it could not be made non-blocking, waiting on it failed, or three
+receives in a row failed) stops before its deadline as `ended_early`, and the command says the
+look ended early and a printer may have been missed. Names and model codes are cleaned before
+they are cut (control and format characters such as bidirectional overrides, zero-width
+characters, line separators and tag characters removed; a value of nothing else is absent) and
+cut to 64 and 16 characters, and shown as text only. The text names the counts (datagrams that
+arrived and that were not used); when nothing arrived it suggests a longer look or the
+address and serial from the printer's network screen, with the network hint (WSL, a firewall).
+`--json` prints `{printers: [{serial, addresses, model_code, name, connect_mode, bind_state,
+warning}], received, dropped, truncated, noisy, drops_unknown, ended_early, unverified}`, `unverified` saying the entries
+are claims to compare with the printer's own screen. Nothing is stored: the person copies an
+address and serial into `settings set` after comparing them with the printer's network screen
+once, and pairing still checks the certificate before the access code is sent. Not an agent
+tool; the window has no picker for it yet. Under WSL with NAT networking the broadcasts most
+likely do not reach the listener.
 
 **Not built.** An agent tool: the agent gets no printer status. The window's commands are in
 section 8.3.

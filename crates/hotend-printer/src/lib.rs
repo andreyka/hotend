@@ -31,8 +31,8 @@
 //! | [`watchdog`] | An accepted start is not a started print: [`StartWatchdog`] and [`JobTracker`] decide from reports |
 //! | [`explain`] | Printer states and error codes in plain language, raw code kept |
 //! | [`sim`] | [`SimulatedPrinter`], the printer used by the application and all tests |
-//! | [`discovery`] | Parsing of discovery announcements; no socket |
-//! | `lan` (feature `lan-status` or `lan`, both off by default) | `lan-status`: the read-only status listener (`StatusListener`), which connects to one private-range address, checks the certificate against the person's CA file or a pin, and has no code path that publishes; the application enables only this. `lan` adds the commanding transport: MQTT over TLS 1.2 and implicit FTPS with a pinned certificate, loopback only (`LanPrinter`), for this crate's tests |
+//! | [`discovery`] | Parsing of discovery announcements; the socket that receives them is `lan::discover` |
+//! | `lan` (feature `lan-status` or `lan`, both off by default) | `lan-status`: the read-only status listener (`StatusListener`), which connects to one private-range address, checks the certificate against the person's CA file or a pin, and has no code path that publishes, and the receive-only discovery listener (`discover`) for one bounded look; the application enables only this. `lan` adds the commanding transport: MQTT over TLS 1.2 and implicit FTPS with a pinned certificate, loopback only (`LanPrinter`), for this crate's tests |
 //!
 //! Nothing in a default build opens a network connection. See `README.md` in this crate for
 //! every protocol assumption that still has to be confirmed on a real X2D.
