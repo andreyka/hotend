@@ -439,6 +439,8 @@ impl SliceBackend for FakeSlicer {
                     name: "fake".into(),
                     version: "1".into(),
                 },
+                // A real slicer reports how long its proof took.
+                proof_ms: Some(3),
             })
         })
     }
@@ -1752,4 +1754,181 @@ async fn a_supported_piece_too_large_for_its_supports_room_is_laid_out_alone() {
             }
         }
     }
+}
+
+/// The steps of a scripted run through the core, as the window starts one: the run, the
+/// model's first text, every tool call under its registry name (a name that is not one is
+/// `other`), the worker's job and phases, preparation, plan, slice and proof, and the
+/// proposal. The steps of the run lie inside it, and the tool calls add up to no more than
+/// the run.
+#[tokio::test]
+async fn a_run_leaves_a_timeline_of_its_steps_and_their_durations() {
+    use hotend_core::store::{OTHER, StepKind};
+
+    let test = "a_run_leaves_a_timeline_of_its_steps_and_their_durations";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    core.set_slice_backend(Arc::new(FakeSlicer {
+        lie_about_hash: false,
+    }));
+    // A plate on the printer, so that the plan is complete and the slice is used.
+    let mut settings = core.settings_get().await.unwrap();
+    settings.plate_type = Some("textured-pei".into());
+    core.settings_set(settings).await.unwrap();
+    let project = core.project_create("Tray").await.unwrap();
+    let steps = json!([
+        {"say": "Building the tray. "},
+        {"tool": "write_model_code", "args": {"code": common::model("box.py"), "note": "tray"}},
+        {"tool": "no_such_tool_<script>", "args": {}},
+        {"tool": "slice", "args": {"profile": "0.20mm Standard"}},
+        {"tool": "propose_print", "args": {"note": "ready"}},
+        {"say": "Done."}
+    ]);
+    let run = core
+        .message_send(&project.id, &json!({"steps": steps}).to_string())
+        .await
+        .unwrap();
+    let run_id = run.run_id.clone();
+    let events = common::collect(run).await;
+    assert!(
+        matches!(events.last(), Some(RunEvent::Finished { error: None, .. })),
+        "{events:?}"
+    );
+    let timeline = core.timeline_get(&project.id).await.unwrap();
+    let rows = &timeline.rows;
+    let of = |kind: StepKind| rows.iter().filter(move |row| row.kind == kind);
+    let run = of(StepKind::Run).next().unwrap();
+    assert_eq!(run.run_id.as_deref(), Some(run_id.as_str()));
+    assert!(run.ok);
+    assert_eq!(of(StepKind::FirstText).count(), 1);
+    let tools: Vec<&str> = of(StepKind::Tool).map(|row| row.name.as_str()).collect();
+    assert_eq!(
+        tools,
+        ["write_model_code", OTHER, "slice", "propose_print"],
+        "{rows:#?}"
+    );
+    // The agent's string never reaches the store.
+    assert!(rows.iter().all(|row| !row.name.contains('<')));
+    let jobs: Vec<&str> = of(StepKind::Job).map(|row| row.name.as_str()).collect();
+    assert!(jobs.contains(&"build"), "{jobs:?}");
+    let phases: Vec<&str> = of(StepKind::Phase).map(|row| row.name.as_str()).collect();
+    for phase in ["build", "checks", "tessellation", "render"] {
+        assert!(phases.contains(&phase), "{phase} not in {phases:?}");
+    }
+    for kind in [
+        StepKind::Prepare,
+        StepKind::Plan,
+        StepKind::Slice,
+        StepKind::Proof,
+        StepKind::Proposal,
+    ] {
+        assert!(of(kind).count() >= 1, "{kind:?} missing: {rows:#?}");
+    }
+    assert_eq!(of(StepKind::Slice).next().unwrap().version, Some(1));
+    // Every step of the run lies inside it; the tool calls add up to no more than the run.
+    for row in rows
+        .iter()
+        .filter(|row| row.run_id.as_deref() == Some(run_id.as_str()))
+    {
+        let start = row.start_ms.unwrap_or_else(|| panic!("{row:?}"));
+        assert!(
+            start + row.duration_ms <= run.duration_ms + 1,
+            "{row:?} past {run:?}"
+        );
+    }
+    let tool_total: u64 = of(StepKind::Tool).map(|row| row.duration_ms).sum();
+    assert!(
+        tool_total <= run.duration_ms,
+        "{tool_total} > {}",
+        run.duration_ms
+    );
+    assert_eq!(timeline.dropped, 0);
+}
+
+/// A timeline that cannot be written never fails a run: the table is gone, the run still
+/// finishes and builds its version.
+#[tokio::test]
+async fn a_timeline_that_cannot_be_written_never_fails_a_run() {
+    let test = "a_timeline_that_cannot_be_written_never_fails_a_run";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let project = core.project_create("Tray").await.unwrap();
+    {
+        let connection = rusqlite::Connection::open(t.tmp.path().join("hotend.db")).unwrap();
+        connection.execute_batch("DROP TABLE timeline").unwrap();
+    }
+    let steps = json!([
+        {"say": "Building. "},
+        {"tool": "write_model_code", "args": {"code": common::model("box.py"), "note": "tray"}},
+        {"say": "Done."}
+    ]);
+    let run = core
+        .message_send(&project.id, &json!({"steps": steps}).to_string())
+        .await
+        .unwrap();
+    let events = common::collect(run).await;
+    assert!(
+        matches!(events.last(), Some(RunEvent::Finished { error: None, .. })),
+        "{events:?}"
+    );
+    let detail = core.project_get(&project.id).await.unwrap();
+    assert_eq!(detail.versions.len(), 1);
+    assert!(core.timeline_get(&project.id).await.is_err());
+}
+
+/// The first text of a run is the model's: a notice of the job runner (a worker that crashed
+/// and was restarted) reaches the person through the run's events before the model said
+/// anything, and is not counted.
+#[tokio::test]
+async fn a_job_notice_before_the_first_words_is_not_the_first_text() {
+    use hotend_core::store::StepKind;
+
+    let test = "a_job_notice_before_the_first_words_is_not_the_first_text";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let project = core.project_create("Tray").await.unwrap();
+    // The worker aborts unless its job folder says it is the restart.
+    let abort_once = "import os\nfrom build123d import *\nPARAMS = {}\n\
+        def build(p, ctx):\n    if not os.path.exists('restart.json'):\n        os.abort()\n\
+        \x20   return Box(10, 10, 10)\n";
+    let steps = json!([
+        {"tool": "write_model_code", "args": {"code": abort_once, "note": "cube"}},
+        {"say": "Built."}
+    ]);
+    let run = core
+        .message_send(&project.id, &json!({"steps": steps}).to_string())
+        .await
+        .unwrap();
+    let events = common::collect(run).await;
+    let texts: Vec<&str> = events
+        .iter()
+        .filter_map(hotend_core::agent::text_of)
+        .collect();
+    assert!(
+        texts.iter().any(|text| text.contains("restarted once")),
+        "the notice reached the person: {texts:?}"
+    );
+    let timeline = core.timeline_get(&project.id).await.unwrap();
+    let tool = timeline
+        .rows
+        .iter()
+        .find(|row| row.kind == StepKind::Tool && row.name == "write_model_code")
+        .unwrap();
+    let first: Vec<_> = timeline
+        .rows
+        .iter()
+        .filter(|row| row.kind == StepKind::FirstText)
+        .collect();
+    assert_eq!(first.len(), 1, "{:#?}", timeline.rows);
+    // The model spoke after the tool call, during which the notice came.
+    assert!(
+        first[0].start_ms.unwrap() >= tool.start_ms.unwrap() + tool.duration_ms,
+        "{first:?} before the end of {tool:?}"
+    );
 }

@@ -166,6 +166,10 @@ pub struct SliceSummary {
     pub bed: Option<SliceBed>,
     pub warnings: Vec<SliceWarning>,
     pub slicer: SlicerInfo,
+    /// How long the slicer's proof of the file took, for the timeline. Never serialized: it
+    /// is not part of the slice's record or of what the window receives.
+    #[serde(skip)]
+    pub proof_ms: Option<u64>,
 }
 
 /// The keys an editable project lists as changed from the system presets

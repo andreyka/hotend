@@ -44,7 +44,7 @@ use crate::snapshot::SnapshotExport;
 use crate::store::Snapshot;
 use crate::store::{
     AuditEntry, NewAudit, Project, ResearchLogEntry, ResearchNote, ResearchSource, Store,
-    StoreError, TranscriptEntry, Version,
+    StoreError, Timeline, TranscriptEntry, Version,
 };
 use crate::util::{new_id, now_ms, truncate};
 
@@ -1674,6 +1674,13 @@ impl Core {
         Ok(self.inner.store.list_audit(project_id, limit.min(1000))?)
     }
 
+    /// `timeline_get`: how long each step of the project's runs and versions took, oldest
+    /// first, and how many old steps were dropped (`store::Timeline`).
+    pub async fn timeline_get(&self, project_id: &str) -> Result<Timeline, CoreError> {
+        let project = self.inner.store.project(project_id)?;
+        Ok(self.inner.store.timeline(&project.id)?)
+    }
+
     // ---- settings and keys ------------------------------------------------------------
 
     /// `settings_get`: the saved settings, or the defaults.
@@ -2326,6 +2333,9 @@ impl Core {
         project_id: &str,
         text: &str,
     ) -> Result<MessageRun, CoreError> {
+        // The person's wait starts here: settings, the grant, the history and starting the
+        // agent are part of the run's time.
+        let wait_started = std::time::Instant::now();
         let inner = &self.inner;
         let text = text.trim();
         if text.is_empty() || text.len() > MAX_MESSAGE_BYTES {
@@ -2406,9 +2416,14 @@ impl Core {
                 return Err(error.into());
             }
         };
-        inner
+        inner.store.timeline_run_started(&run_id, wait_started);
+        if let Err(error) = inner
             .store
-            .append_transcript(project_id, &run_id, "user", text)?;
+            .append_transcript(project_id, &run_id, "user", text)
+        {
+            inner.store.timeline_run_forget(&run_id);
+            return Err(error.into());
+        }
         let cancel = run.cancel_handle();
 
         let research_sink = research.sink;
@@ -2432,11 +2447,31 @@ impl Core {
                     event,
                 });
             };
+            let timeline = Arc::clone(&store);
+            // Notices of the job runner come back through the run's own events like the
+            // agent's text; they are not the model's words, so they never count as its
+            // first text. The broadcast keeps their order.
+            let notices_sent: std::sync::Mutex<std::collections::VecDeque<RunEvent>> =
+                std::sync::Mutex::default();
             let mut note = |event: &RunEvent| {
-                if let Some(text) = text_of(event)
-                    && said.len() + text.len() <= MAX_TRANSCRIPT_TEXT
-                {
-                    said.push_str(text);
+                let notice = {
+                    let mut sent = notices_sent
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if sent.front() == Some(event) {
+                        sent.pop_front();
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if let Some(text) = text_of(event) {
+                    if !notice && !text.trim().is_empty() {
+                        timeline.timeline_first_text(&project_id, &id);
+                    }
+                    if said.len() + text.len() <= MAX_TRANSCRIPT_TEXT {
+                        said.push_str(text);
+                    }
                 }
                 forward(event.clone());
             };
@@ -2456,6 +2491,10 @@ impl Core {
                     event = own_events.recv() => if let Ok(event) = event { note(&event) },
                     notice = notices.recv(), if notices_open => match notice {
                         Ok(notice) => if let Some(event) = notice_event(notice) {
+                            notices_sent
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .push_back(event.clone());
                             let _ = sender.send(event);
                         },
                         Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -2465,6 +2504,10 @@ impl Core {
             };
             while let Ok(notice) = notices.try_recv() {
                 if let Some(event) = notice_event(notice) {
+                    notices_sent
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .push_back(event.clone());
                     let _ = sender.send(event);
                 }
             }
@@ -2573,6 +2616,11 @@ impl Core {
                 ),
             };
             forward(event.clone());
+            store.timeline_run_ended(
+                &project_id,
+                &id,
+                matches!(&event, RunEvent::Finished { error: None, stop_reason } if *stop_reason != StopReason::Error),
+            );
             let _ = store.audit(NewAudit {
                 project_id: Some(project_id.clone()),
                 run_id: Some(id.clone()),

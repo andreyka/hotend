@@ -519,6 +519,7 @@ pub fn to_summary(result: SliceResult) -> Result<SliceSummary, SlicerError> {
             name: result.slicer.name,
             version: result.slicer.version,
         },
+        proof_ms: result.proof_ms,
     })
 }
 
@@ -620,6 +621,7 @@ mod tests {
                 name: "Bambu Studio".into(),
                 version: "02.05.03.00".into(),
             },
+            proof_ms: None,
         }
     }
 

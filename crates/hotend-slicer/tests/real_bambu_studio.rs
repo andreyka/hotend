@@ -804,6 +804,25 @@ async fn the_real_bambu_studio_takes_pla_on_the_high_temp_and_engineering_plates
                 stops.push(format!("{material} on {plate}: not proven: {codes:?}"));
                 continue;
             }
+            // The timeline holds the real slicer's proof as a step of its own, inside the
+            // slice it belongs to: recorded just before it, no longer than it.
+            {
+                use hotend_core::store::StepKind;
+                let timeline = core.timeline_get(&project).await.unwrap();
+                let rows = &timeline.rows;
+                let slice_at = rows
+                    .iter()
+                    .rposition(|row| row.kind == StepKind::Slice)
+                    .unwrap();
+                let (proof, slice_row) = (&rows[slice_at - 1], &rows[slice_at]);
+                assert_eq!(proof.kind, StepKind::Proof, "{rows:#?}");
+                assert!(slice_row.ok && proof.ok, "{rows:#?}");
+                assert_eq!(proof.version, slice_row.version);
+                assert!(
+                    proof.duration_ms <= slice_row.duration_ms,
+                    "{proof:?} longer than {slice_row:?}"
+                );
+            }
             let job = match core.print_propose(&project, "").await {
                 Ok(job) => job,
                 Err(error) => {

@@ -285,6 +285,31 @@ impl Modeler {
         version: Option<u32>,
         options: PrepareOptions,
     ) -> Result<Preparation, ModelingError> {
+        let started = std::time::Instant::now();
+        let result = self
+            .prepare_timed(scope, project_id, version, options)
+            .await;
+        self.store.timeline_record(
+            crate::store::Step::new(
+                project_id,
+                crate::store::StepKind::Prepare,
+                "prepare",
+                started.elapsed(),
+            )
+            .run(scope.run_id.as_deref())
+            .version(result.as_ref().ok().map(|done| done.version).or(version))
+            .ok(result.is_ok()),
+        );
+        result
+    }
+
+    async fn prepare_timed(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        version: Option<u32>,
+        options: PrepareOptions,
+    ) -> Result<Preparation, ModelingError> {
         let mut orientations = BTreeMap::new();
         for (part, up) in &options.orientations {
             if !is_model_name(part) || !["+x", "-x", "+y", "-y", "+z", "-z"].contains(&up.as_str())

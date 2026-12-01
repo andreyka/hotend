@@ -647,6 +647,16 @@ impl JobRunner {
         if let Some(previous) = restart_of {
             audit.detail()["restart_of"] = json!(previous.job_id);
         }
+        if let Some(project_id) = scope.project_id.as_deref() {
+            record_job(
+                &self.store,
+                project_id,
+                scope.run_id.as_deref(),
+                request.op(),
+                duration,
+                outcome.as_ref().ok().map(|result| &result.timings),
+            );
+        }
         match &outcome {
             Ok(result) => {
                 audit.detail()["status"] = json!(result.status.as_str());
@@ -1167,6 +1177,49 @@ pub(crate) async fn stop(child: &mut Child) {
         }
     }
     let _ = child.kill().await;
+}
+
+/// The worker's phase timings the timeline keeps, by the worker's key, with the name each is
+/// recorded under. Any other key is not recorded.
+pub const PHASES: [(&str, &str); 9] = [
+    ("import_s", "import"),
+    ("model_process_s", "model"),
+    ("build_s", "build"),
+    ("checks_s", "checks"),
+    ("tessellate_s", "tessellation"),
+    ("views_s", "render"),
+    ("export_s", "export"),
+    ("prepare_s", "prepare"),
+    ("references_s", "references"),
+];
+
+/// Records a finished (or failed) worker job and its timed phases in the timeline.
+fn record_job(
+    store: &crate::store::Store,
+    project_id: &str,
+    run_id: Option<&str>,
+    op: &'static str,
+    duration: Duration,
+    timings: Option<&std::collections::BTreeMap<String, f64>>,
+) {
+    use crate::store::{Step, StepKind};
+    // The phases first: their start is the job's, which is known once the job has ended.
+    for (key, name) in PHASES {
+        if let Some(seconds) = timings
+            .and_then(|timings| timings.get(key))
+            .filter(|seconds| seconds.is_finite() && **seconds >= 0.0)
+        {
+            let phase = Duration::from_secs_f64(seconds.min(duration.as_secs_f64()));
+            // Placed at the job's start: the worker does not time when a phase began.
+            let step = Step::new(project_id, StepKind::Phase, name, phase).run(run_id);
+            store.timeline_record_at(step, duration);
+        }
+    }
+    store.timeline_record(
+        Step::new(project_id, StepKind::Job, op, duration)
+            .run(run_id)
+            .ok(timings.is_some()),
+    );
 }
 
 #[cfg(test)]

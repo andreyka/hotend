@@ -247,6 +247,7 @@ data directory: `--data-dir`, else `HOTEND_DATA_DIR`, else the platform's data f
 | `hotend print project [--out <dir>]` | Makes the editable Bambu Studio project of a plate with Hotend's print settings; with `--out`, saves a copy after a typed `yes`. Opens nothing |
 | `hotend settings show` / `set [...]` / `slicers` | Printer, material, build plate, nozzle, provider, model, turns per message, hand-off folder; the slicers and which is in use (`--slicer prusa-slicer` selects PrusaSlicer and its printer) |
 | `hotend audit [--all] [--limit n]` | The audit log: every tool call, sandboxed job, version, preparation and print step |
+| `hotend timeline [<project>] [--json]` | How long each step took (runs, tool calls, builds and their phases, preparation, plan, slice, proof, G-code check): totals per kind, then the slowest steps. Kept on this computer only |
 | `hotend chat <project> "<text>" --provider <kind> --model <id> [--secrets keyring\|env\|file]` | Sends a message to the real agent with your key and streams its text and tool calls. Ctrl-C stops it |
 | `hotend research status` / `on` / `off` / `source` / ... | Web research: turns it on after a typed `yes`, chooses where it comes from (the AI provider, Keenable, Tavily or off), shows what was found and confirms or rejects its numbers |
 | `hotend key set <provider>` / `hotend key status` | Stores a key (of an AI provider, Keenable or Tavily) in the system keychain (typed at a hidden prompt or piped in, never an argument); shows which keys are set, never the keys |

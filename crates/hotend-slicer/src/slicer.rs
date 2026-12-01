@@ -1050,6 +1050,7 @@ impl Slicer {
         }
 
         // The proof: the file must show the settings Hotend asked for.
+        let proof_started = std::time::Instant::now();
         let proof = match (setup.settings, bed, prepared) {
             (Some(settings), Some(bed), Some(prepared)) => {
                 let written = prepared
@@ -1104,6 +1105,9 @@ impl Slicer {
             }
             _ => None,
         };
+        let proof_ms = proof
+            .as_ref()
+            .map(|_| u64::try_from(proof_started.elapsed().as_millis()).unwrap_or(u64::MAX));
         Ok((
             SliceResult {
                 status: "ok".to_owned(),
@@ -1120,6 +1124,7 @@ impl Slicer {
                     name: installation.display_name(),
                     version,
                 },
+                proof_ms,
             },
             proof,
         ))

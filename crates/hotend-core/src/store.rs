@@ -9,6 +9,7 @@
 
 mod research;
 mod snapshots;
+mod timeline;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,9 @@ pub use research::{
     ResearchSource,
 };
 pub use snapshots::{MAX_SNAPSHOT_NAME, MAX_SNAPSHOT_NOTE, Snapshot, snapshot_name, snapshot_note};
+pub use timeline::{
+    MAX_RUN_CLOCKS, MAX_TIMELINE_ROWS, OTHER, Step, StepKind, Timeline, TimelineRow,
+};
 
 /// Longest project name, in characters.
 pub const MAX_PROJECT_NAME: usize = 120;
@@ -226,6 +230,29 @@ const MIGRATIONS: &[&str] = &[
     CREATE TRIGGER snapshots_keep_their_version
         BEFORE UPDATE OF project_id, version, printed_job_id, printed_sha256 ON snapshots
         BEGIN SELECT RAISE(ABORT, 'a snapshot keeps its version'); END;
+    ",
+    // 7: the timeline: how long each step of a run and of a version took (store/timeline.rs).
+    // Identifiers, closed-list kinds and names, flags and numbers only; bounded per project,
+    // with the number of rows dropped.
+    "
+    CREATE TABLE timeline (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id  TEXT NOT NULL,
+        run_id      TEXT,
+        version     INTEGER,
+        kind        TEXT NOT NULL,
+        name        TEXT NOT NULL,
+        auto        INTEGER NOT NULL,
+        ok          INTEGER NOT NULL,
+        start_ms    INTEGER,
+        duration_ms INTEGER NOT NULL,
+        at_ms       INTEGER NOT NULL
+    );
+    CREATE INDEX timeline_by_project ON timeline(project_id, id);
+    CREATE TABLE timeline_dropped (
+        project_id TEXT PRIMARY KEY,
+        dropped    INTEGER NOT NULL
+    );
     ",
 ];
 
@@ -504,6 +531,10 @@ pub struct PendingPrintJob {
 #[derive(Debug)]
 pub struct Store {
     connection: Mutex<Connection>,
+    /// The clocks of the runs this process started, for the timeline.
+    run_clocks: Mutex<timeline::RunClocks>,
+    /// Timeline writes that failed (they never fail their caller).
+    timeline_failures: std::sync::atomic::AtomicU64,
 }
 
 impl Store {
@@ -516,6 +547,8 @@ impl Store {
         migrate(&mut connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
+            run_clocks: Mutex::new(timeline::RunClocks::new()),
+            timeline_failures: std::sync::atomic::AtomicU64::new(0),
         })
     }
 

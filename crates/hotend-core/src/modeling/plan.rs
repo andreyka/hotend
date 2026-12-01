@@ -675,6 +675,29 @@ impl Modeler {
         PlatePlan::of(preparation, plate, &settings, baseline)
     }
 
+    /// [`Self::plate_plan`], recorded in the timeline as a `plan` step of `run_id`.
+    pub fn plate_plan_timed(
+        &self,
+        run_id: Option<&str>,
+        preparation: &Preparation,
+        plate: u32,
+    ) -> Result<PlatePlan, ModelingError> {
+        let started = std::time::Instant::now();
+        let plate_plan = self.plate_plan(preparation, plate);
+        self.store.timeline_record(
+            crate::store::Step::new(
+                &preparation.project_id,
+                crate::store::StepKind::Plan,
+                "plan",
+                started.elapsed(),
+            )
+            .run(run_id)
+            .version(Some(preparation.version))
+            .ok(plate_plan.is_ok()),
+        );
+        plate_plan
+    }
+
     /// The plan of one plate of a preparation under the current settings. The stored
     /// record is replaced when the settings, the proven baseline or the rule data give
     /// another plan.
@@ -716,7 +739,7 @@ impl Modeler {
                     preparation.plates.len()
                 )));
             }
-            let plate_plan = self.plate_plan(&preparation, plate)?;
+            let plate_plan = self.plate_plan_timed(scope.run_id.as_deref(), &preparation, plate)?;
             let room = preparation.clearance_mm.unwrap_or(0.0);
             if laid_out_again || required_clearance(&plate_plan.computed.plan) <= room + 1e-9 {
                 return Ok((preparation, plate_plan));

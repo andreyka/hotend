@@ -1387,9 +1387,21 @@ impl PrintService {
         let output_dir = version_dir.join("slice").join(&job.profile_hash);
         let project = store.project(&job.project_id)?;
         let name = job_name(&project.name, job.version);
+        let started = std::time::Instant::now();
         let checked = self
             .check_file(output_dir, summary.output.clone(), name, declared)
-            .await?;
+            .await;
+        store.timeline_record(
+            crate::store::Step::new(
+                &job.project_id,
+                crate::store::StepKind::GcodeCheck,
+                "gcode_check",
+                started.elapsed(),
+            )
+            .version(Some(job.version))
+            .ok(matches!(checked, Ok(Ok(_)))),
+        );
+        let checked = checked?;
         let checked = match checked {
             Ok(checked) => checked,
             Err(report) => {

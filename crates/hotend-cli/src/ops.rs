@@ -17,7 +17,7 @@ use serde_json::Value;
 use crate::error::CliError;
 use crate::{
     AuditArgs, CalibrateArgs, GaugeArgs, MeasureArgs, ParamCommand, PrepareArgs, ProjectArg,
-    RevertArgs, SettingsCommand, app, render, research, table,
+    RevertArgs, SettingsCommand, TimelineArgs, app, render, research, table,
 };
 
 fn print_json(value: &impl serde::Serialize) -> Result<(), CliError> {
@@ -493,6 +493,216 @@ pub async fn audit(args: AuditArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
     Ok(())
 }
 
+pub async fn timeline(args: TimelineArgs, data_dir: Option<PathBuf>) -> Result<(), CliError> {
+    let core = open(data_dir).await?;
+    let project = app::find_project(&core, args.project.as_deref()).await?;
+    let timeline = core.timeline_get(&project.id).await?;
+    if args.json {
+        return print_json(&serde_json::json!({
+            "project_id": timeline.project_id,
+            "dropped": timeline.dropped,
+            "runs": timeline_runs(&timeline),
+            "totals": timeline_totals(&timeline),
+            "rows": timeline.rows,
+        }));
+    }
+    for line in timeline_lines(&project.name, &timeline, args.slowest) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// One agent run of a timeline: how long until the model's first text, the whole run, and
+/// its tool steps together (the core's own calls included).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RunStat {
+    pub run_id: String,
+    pub ok: bool,
+    pub first_text_ms: Option<u64>,
+    pub duration_ms: u64,
+    pub tools_ms: u64,
+}
+
+impl RunStat {
+    /// The time the run spent outside its tool steps: waiting for the model, mostly.
+    pub fn model_wait_ms(&self) -> u64 {
+        self.duration_ms.saturating_sub(self.tools_ms)
+    }
+}
+
+/// The runs of a timeline, oldest first.
+pub fn timeline_runs(timeline: &hotend_core::store::Timeline) -> Vec<RunStat> {
+    use hotend_core::store::StepKind;
+    timeline
+        .rows
+        .iter()
+        .filter(|row| row.kind == StepKind::Run)
+        .filter_map(|run| {
+            let id = run.run_id.as_deref()?;
+            let of = |kind: StepKind| {
+                timeline
+                    .rows
+                    .iter()
+                    .filter(move |row| row.kind == kind && row.run_id.as_deref() == Some(id))
+            };
+            Some(RunStat {
+                run_id: id.to_owned(),
+                ok: run.ok,
+                first_text_ms: of(StepKind::FirstText).next().and_then(|row| row.start_ms),
+                duration_ms: run.duration_ms,
+                tools_ms: of(StepKind::Tool).map(|row| row.duration_ms).sum(),
+            })
+        })
+        .collect()
+}
+
+/// The median and the largest of some durations; `None` without any.
+fn median_and_worst(mut values: Vec<u64>) -> Option<(u64, u64)> {
+    values.sort_unstable();
+    let worst = *values.last()?;
+    let mid = values.len() / 2;
+    let median = if values.len().is_multiple_of(2) {
+        (values[mid - 1] + values[mid]) / 2
+    } else {
+        values[mid]
+    };
+    Some((median, worst))
+}
+
+/// Per kind: the number of steps and their total duration in ms, longest total first.
+pub fn timeline_totals(timeline: &hotend_core::store::Timeline) -> Vec<serde_json::Value> {
+    let mut totals: std::collections::BTreeMap<&'static str, (u64, u64)> =
+        std::collections::BTreeMap::new();
+    for row in &timeline.rows {
+        let entry = totals.entry(row.kind.as_str()).or_default();
+        entry.0 += 1;
+        entry.1 = entry.1.saturating_add(row.duration_ms);
+    }
+    let mut totals: Vec<(&str, (u64, u64))> = totals.into_iter().collect();
+    totals.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.0.cmp(b.0)));
+    totals
+        .into_iter()
+        .map(|(kind, (count, total_ms))| {
+            serde_json::json!({"kind": kind, "count": count, "total_ms": total_ms})
+        })
+        .collect()
+}
+
+/// The timeline for a person: totals per kind, then the slowest steps first.
+pub fn timeline_lines(
+    name: &str,
+    timeline: &hotend_core::store::Timeline,
+    slowest: usize,
+) -> Vec<String> {
+    let mut lines = vec![format!(
+        "timeline of {}: {} step(s){}",
+        render::clean(name),
+        timeline.rows.len(),
+        if timeline.dropped > 0 {
+            format!(", {} older step(s) dropped", timeline.dropped)
+        } else {
+            String::new()
+        }
+    )];
+    if timeline.rows.is_empty() {
+        return lines;
+    }
+    let runs = timeline_runs(timeline);
+    lines.push(format!(
+        "runs: {} ({} ended without an error)",
+        runs.len(),
+        runs.iter().filter(|run| run.ok).count()
+    ));
+    for (label, values) in [
+        (
+            "time to the first text",
+            runs.iter()
+                .filter_map(|run| run.first_text_ms)
+                .collect::<Vec<_>>(),
+        ),
+        (
+            "run length",
+            runs.iter().map(|run| run.duration_ms).collect(),
+        ),
+        (
+            "model wait (run minus its tool steps)",
+            runs.iter().map(RunStat::model_wait_ms).collect(),
+        ),
+    ] {
+        if let Some((median, worst)) = median_and_worst(values) {
+            lines.push(format!(
+                "  {label}: median {}, worst {}",
+                seconds(median),
+                seconds(worst)
+            ));
+        }
+    }
+    lines.push("totals per kind (longest first):".to_owned());
+    let rows: Vec<Vec<String>> = timeline_totals(timeline)
+        .iter()
+        .map(|total| {
+            vec![
+                total["kind"].as_str().unwrap_or("").to_owned(),
+                total["count"].to_string(),
+                seconds(total["total_ms"].as_u64().unwrap_or(0)),
+            ]
+        })
+        .collect();
+    lines.extend(
+        table::render(&["kind", "steps", "total"], &rows)
+            .lines()
+            .map(str::to_owned),
+    );
+    lines.push(
+        "(the kinds overlap: a run contains its tool calls, a tool call its job, a job its \
+         phases, a slice its proof; do not add them up)"
+            .to_owned(),
+    );
+    let mut steps: Vec<&hotend_core::store::TimelineRow> = timeline.rows.iter().collect();
+    steps.sort_by(|a, b| b.duration_ms.cmp(&a.duration_ms).then(a.seq.cmp(&b.seq)));
+    lines.push(format!(
+        "slowest steps ({} of {}):",
+        slowest.min(steps.len()),
+        steps.len()
+    ));
+    let rows: Vec<Vec<String>> = steps
+        .into_iter()
+        .take(slowest)
+        .map(|row| {
+            vec![
+                seconds(row.duration_ms),
+                row.kind.as_str().to_owned(),
+                render::shorten(&render::clean(&row.name), 24),
+                row.version.map_or("-".to_owned(), |v| v.to_string()),
+                row.start_ms.map_or("-".to_owned(), seconds),
+                if row.ok { "ok" } else { "failed" }.to_owned(),
+                if row.auto { "auto" } else { "" }.to_owned(),
+            ]
+        })
+        .collect();
+    lines.extend(
+        table::render(
+            &[
+                "took",
+                "kind",
+                "name",
+                "version",
+                "at (in run)",
+                "outcome",
+                "",
+            ],
+            &rows,
+        )
+        .lines()
+        .map(str::to_owned),
+    );
+    lines
+}
+
+fn seconds(ms: u64) -> String {
+    format!("{:.2} s", ms as f64 / 1000.0)
+}
+
 pub async fn prepare(args: PrepareArgs, data_dir: Option<PathBuf>) -> Result<(), CliError> {
     let mut options = PrepareOptions::default();
     for text in &args.copies {
@@ -726,6 +936,77 @@ fn not_changed(error: &hotend_core::CoreError) -> CliError {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn the_timeline_shows_totals_per_kind_then_the_slowest_steps() {
+        use hotend_core::store::{StepKind, Timeline, TimelineRow};
+        let row = |seq: i64, kind: StepKind, name: &str, ms: u64| TimelineRow {
+            seq,
+            run_id: Some("r".into()),
+            version: Some(1),
+            kind,
+            name: name.into(),
+            auto: false,
+            ok: true,
+            start_ms: Some(0),
+            duration_ms: ms,
+            at_ms: 0,
+        };
+        let timeline = Timeline {
+            project_id: "p".into(),
+            rows: vec![
+                row(1, StepKind::Tool, "measure", 40),
+                row(2, StepKind::Job, "build", 4_000),
+                row(3, StepKind::Tool, "write_model_code", 4_200),
+                row(4, StepKind::Run, "run", 9_000),
+            ],
+            dropped: 2,
+        };
+        let lines = timeline_lines("Tray", &timeline, 2);
+        assert_eq!(
+            lines[0],
+            "timeline of Tray: 4 step(s), 2 older step(s) dropped"
+        );
+        // The runs come before the totals: one run of 9 s, 4.24 s of it in tools.
+        assert_eq!(lines[1], "runs: 1 (1 ended without an error)");
+        assert_eq!(lines[2], "  run length: median 9.00 s, worst 9.00 s");
+        assert_eq!(
+            lines[3],
+            "  model wait (run minus its tool steps): median 4.76 s, worst 4.76 s"
+        );
+        assert_eq!(lines[4], "totals per kind (longest first):");
+        assert!(lines.iter().any(|line| line.contains("do not add them up")));
+        let runs = timeline_runs(&timeline);
+        assert_eq!(
+            runs,
+            [RunStat {
+                run_id: "r".into(),
+                ok: true,
+                first_text_ms: None,
+                duration_ms: 9_000,
+                tools_ms: 4_240,
+            }]
+        );
+        assert_eq!(median_and_worst(vec![1, 9, 4, 6]), Some((5, 9)));
+        assert_eq!(median_and_worst(Vec::new()), None);
+        let text = lines.join("\n");
+        // Totals: the run first, then the tools (two steps), then the job.
+        let run = text.find("run ").unwrap();
+        let tool = text.find("tool ").unwrap();
+        let job = text.find("job ").unwrap();
+        assert!(run < tool && tool < job, "{text}");
+        assert!(text.contains("slowest steps (2 of 4):"), "{text}");
+        let slowest = &text[text.find("slowest steps").unwrap()..];
+        assert!(
+            slowest.find("9.00 s").unwrap() < slowest.find("4.20 s").unwrap(),
+            "{text}"
+        );
+        assert!(!slowest.contains("measure"), "{text}");
+        let totals = timeline_totals(&timeline);
+        assert_eq!(totals[1]["kind"], "tool");
+        assert_eq!(totals[1]["count"], 2);
+        assert_eq!(totals[1]["total_ms"], 4_240);
+    }
 
     #[test]
     fn readings_and_pairs_are_parsed_strictly() {

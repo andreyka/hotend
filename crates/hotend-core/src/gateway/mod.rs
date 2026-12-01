@@ -57,7 +57,9 @@ use crate::import;
 use crate::jobs::JobScope;
 use crate::modeling::{BuildReport, Modeler, ModelingError, Preparation};
 use crate::settings::PreviewsMode;
-use crate::store::{NewAudit, PendingAudit, PendingPrintJob, SliceRecord, VersionStatus};
+use crate::store::{
+    NewAudit, OTHER, PendingAudit, PendingPrintJob, SliceRecord, Step, StepKind, VersionStatus,
+};
 use crate::util::{canonical_json, json_hash, now_ms, sha256_hex, truncate};
 
 /// Largest sliced file the gateway will hash and record.
@@ -477,6 +479,7 @@ impl Gateway {
     /// agent process, not the model, so it counts against no cap and is never a refusal;
     /// any other time it answers `not_offered`. Audited as `render_views` with `auto: true`.
     pub async fn look_views(&self, session: &RunSession) -> ToolOutcome {
+        let started = std::time::Instant::now();
         let mut audit = PendingAudit::new(
             self.modeler.store(),
             NewAudit {
@@ -502,7 +505,27 @@ impl Gateway {
             }
         };
         audit.finish(outcome.error.as_ref().map_or("ok", |e| e.code.as_str()));
+        self.modeler.store().timeline_record(
+            Step::new(
+                &session.project_id,
+                StepKind::Tool,
+                "render_views",
+                started.elapsed(),
+            )
+            .run(Some(&session.run_id))
+            .auto(true)
+            .ok(outcome.error.is_none()),
+        );
         outcome
+    }
+
+    /// The name a tool call is recorded under in the timeline: the registry's own name of
+    /// the tool, or [`OTHER`] for a name that is not in it. Never the string the agent sent.
+    pub fn registered_name(&self, name: &str) -> &'static str {
+        self.tools
+            .iter()
+            .find(|tool| tool.spec.name == name)
+            .map_or(OTHER, |tool| tool.spec.name)
     }
 
     async fn look_views_now(&self, session: &RunSession) -> Result<ToolOutcome, ModelingError> {
@@ -529,6 +552,7 @@ impl Gateway {
     /// refusal is a [`ToolOutcome`] with `ok: false` and is audited like a success. If the
     /// returned future is dropped before it finishes, the entry says `abandoned`.
     pub async fn call(&self, session: &RunSession, name: &str, args: Value) -> ToolOutcome {
+        let started = std::time::Instant::now();
         let canonical = canonical_json(&args);
         let args_hash = sha256_hex(canonical.as_bytes());
         let mut audit = PendingAudit::new(
@@ -554,6 +578,16 @@ impl Gateway {
             // Counted in the session's summary entry instead.
             audit.suppress();
         }
+        self.modeler.store().timeline_record(
+            Step::new(
+                &session.project_id,
+                StepKind::Tool,
+                self.registered_name(name),
+                started.elapsed(),
+            )
+            .run(Some(&session.run_id))
+            .ok(code.is_none()),
+        );
         outcome
     }
 
@@ -1012,11 +1046,38 @@ impl Gateway {
         profile: &str,
         plate: Option<u32>,
     ) -> Result<SliceOutcome, SliceFailure> {
+        let started = std::time::Instant::now();
         let mut known = SliceAuditFacts::default();
         let result = self
             .slice_plate(scope, project_id, profile, plate, false, &mut known)
             .await;
         self.audit_slice(project_id, plate.unwrap_or(1), &known, &result);
+        let store = self.modeler.store();
+        let version = match &result {
+            Ok(done) => Some(done.record.version),
+            Err(_) => known.version,
+        };
+        // The slicer's proof is a step of its own, recorded only for a slice that was used.
+        if let Ok(done) = &result
+            && let Some(proof_ms) = done.summary.proof_ms
+        {
+            store.timeline_record(
+                Step::new(
+                    project_id,
+                    StepKind::Proof,
+                    "proof",
+                    std::time::Duration::from_millis(proof_ms),
+                )
+                .run(scope.run_id.as_deref())
+                .version(version),
+            );
+        }
+        store.timeline_record(
+            Step::new(project_id, StepKind::Slice, "slice", started.elapsed())
+                .run(scope.run_id.as_deref())
+                .version(version)
+                .ok(result.is_ok()),
+        );
         result
     }
 
@@ -1114,7 +1175,9 @@ impl Gateway {
         let plate_file = preparation.plate_file(plate).ok_or_else(no_plate)?;
         // The plate's print settings. A plan whose brim needs more room than the layout
         // kept lays the version out again first, once.
-        let plate_plan = self.modeler.plate_plan(&preparation, plate)?;
+        let plate_plan =
+            self.modeler
+                .plate_plan_timed(scope.run_id.as_deref(), &preparation, plate)?;
         let room = preparation.clearance_mm.unwrap_or(0.0);
         if crate::modeling::required_clearance(&plate_plan.computed.plan) > room + 1e-9 {
             if relaid {
@@ -1439,9 +1502,19 @@ impl Gateway {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
-        Ok(store
+        let job = store
             .create_pending_print(&record, &sha256, note)
-            .map_err(ModelingError::from)?)
+            .map_err(ModelingError::from)?;
+        store.timeline_record(
+            Step::new(
+                project_id,
+                StepKind::Proposal,
+                "proposal",
+                std::time::Duration::ZERO,
+            )
+            .version(Some(version.number)),
+        );
+        Ok(job)
     }
 
     /// What the editable Bambu Studio project of one plate of the current version is made

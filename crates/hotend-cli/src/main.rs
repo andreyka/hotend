@@ -131,6 +131,8 @@ enum Command {
     Settings(SettingsCommand),
     /// Read the audit log: every tool call, build, slice and print step.
     Audit(AuditArgs),
+    /// How long each step of a project took: totals per kind, then the slowest steps.
+    Timeline(TimelineArgs),
     /// Render PNG views of the current version.
     Views(ViewsArgs),
     /// Send a message to the AI agent, using your own provider key.
@@ -572,6 +574,17 @@ impl From<PreviewsArg> for hotend_core::PreviewsMode {
 }
 
 #[derive(Debug, Args)]
+struct TimelineArgs {
+    /// Project id, the start of an id, or a name (default: the most recently changed)
+    project: Option<String>,
+    /// How many of the slowest steps to show
+    #[arg(long, default_value_t = 15)]
+    slowest: usize,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
 struct AuditArgs {
     #[command(flatten)]
     project: ProjectArg,
@@ -940,6 +953,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::Printer(command) => printer::run(command, data_dir).await,
         Command::Settings(command) => ops::settings(command, data_dir).await,
         Command::Audit(args) => ops::audit(args, data_dir).await,
+        Command::Timeline(args) => ops::timeline(args, data_dir).await,
         Command::Views(args) => commands::views(args, data_dir).await,
         Command::Chat(args) => chat::run(args, data_dir).await,
         Command::Research(command) => research::run(command, data_dir).await,

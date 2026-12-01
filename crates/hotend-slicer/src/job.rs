@@ -111,6 +111,10 @@ pub struct SliceResult {
     pub extent: Option<PrintedExtent>,
     pub warnings: Vec<SliceWarning>,
     pub slicer: SlicerInfo,
+    /// How long the proof of the file took, when there was one: for the core's timeline,
+    /// never part of the result's JSON.
+    #[serde(skip)]
+    pub proof_ms: Option<u64>,
 }
 
 /// The plate a file was sliced for.
