@@ -108,6 +108,12 @@ WSL2. There is no installer yet.
   the printer's start routine writes a Z trim Hotend has not measured (and the G-code check
   refuses), so the plan blocks such a plate before it is sliced and says what can be done;
   with or without supports. On High Temp and Engineering the same plan is held to 70 C.
+- Tall parts: a plate whose tallest piece, as laid out, is taller than 143.8 mm is not
+  sliced today. For such parts the printer's start routine adds commands Hotend's G-code
+  check does not pass yet (measured 30 November 2026 at 0.20 mm layers: 143.8 mm without
+  them, 144.0 mm with them, on the Textured PEI and Cool Plates), so the plan blocks such a
+  plate before slicing and says what can be done: lay the part down, split it, or make it
+  143.8 mm or lower. Parts up to 143.8 mm print as before.
 - Default fit numbers are general FDM practice until you print a gauge and record what you
   measured.
 - Only a joint made with a feature card is verified. A hand-made gap in model code is

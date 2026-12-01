@@ -191,6 +191,7 @@ pub const NOTICES: &[(&str, &[&str])] = &[
         "first_layer_bed_unmeasured",
         &["family", "level", "bed", "plate", "limit"],
     ),
+    ("tall_part_unmeasured", &["height", "limit"]),
     ("facts_invalid", &[]),
     ("question.plate_type", &[]),
     ("question.spools", &[]),

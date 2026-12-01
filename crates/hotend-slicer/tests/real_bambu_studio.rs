@@ -1037,3 +1037,89 @@ async fn the_real_bambu_studio_slices_with_supports_and_the_files_pass_to_review
         "the known PETG Z trim stop went away: {stops:?}"
     );
 }
+
+/// Tall parts (measured 30 November 2026): a plain block at the highest height measured without
+/// the start routine's commands for tall parts that Hotend does not pass yet (143.8 mm at 0.20
+/// mm layers) is sliced, proven, proposed and passes the G-code check to the reviewed proposal,
+/// as every plate did before; at 144.0 mm the plan is blocked and the real program is not
+/// started. Nothing is confirmed or sent.
+#[tokio::test]
+#[ignore = "needs an installed Bambu Studio and Hotend's Python environment; run with `-- --ignored`"]
+async fn the_real_bambu_studio_takes_a_block_just_under_the_tall_height_to_review() {
+    use hotend_core::{
+        Core, CoreConfig, DeliveryChoice, MemorySecretStore, PreviewsMode, SecretBackend, Settings,
+    };
+    let test = "the_real_bambu_studio_takes_a_block_just_under_the_tall_height_to_review";
+    let Some(installation) = real_bambu_studio(test, &slicer()) else {
+        return;
+    };
+    let runtime = match hotend_core::PythonRuntime::discover().await {
+        Ok(runtime) => runtime,
+        Err(error) => panic!("{test} cannot run: no Python environment ({error})"),
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let core = Core::open(CoreConfig {
+        data_dir: Some(tmp.path().join("data")),
+        secrets: SecretBackend::Custom(std::sync::Arc::new(MemorySecretStore::default())),
+        runtime: Some(runtime),
+        ..CoreConfig::default()
+    })
+    .await
+    .unwrap();
+    hotend_slicer::install(&core, hotend_slicer::Programs::Installed).unwrap();
+    let mut settings = Settings {
+        printer_id: "bambu-x2d".into(),
+        previews: PreviewsMode::HotendMade,
+        plate_type: Some("textured-pei".into()),
+        ..Settings::default()
+    };
+    settings
+        .slicer_executables
+        .insert("bambu-studio".into(), installation.path.clone());
+    settings.material.id = "pla-generic".into();
+    settings.material.family = "PLA".into();
+    core.settings_set(settings).await.unwrap();
+    let model = include_str!("../../../python/tests/models/plain_block.py");
+    let build = |height: f64| {
+        let core = &core;
+        async move {
+            let project = core.project_create("tall block").await.unwrap().id;
+            let params = std::collections::BTreeMap::from([("height".to_owned(), height)]);
+            let built = core.model_build(&project, model, params, "").await.unwrap();
+            assert!(built.version.is_some(), "{:?}", built.result.error);
+            project
+        }
+    };
+    // 143.8 mm: the reviewed proposal, with every verdict as before.
+    let project = build(143.8).await;
+    let plan = core.print_plan_get(&project, None, None).await.unwrap();
+    assert!(plan.blocked.is_none(), "{:?}", plan.blocked);
+    let slice = core.slice_run(&project, "demo-0.20mm", None).await.unwrap();
+    let codes: Vec<&str> = slice
+        .summary
+        .warnings
+        .iter()
+        .map(|warning| warning.code.as_str())
+        .collect();
+    assert!(codes.contains(&"print_settings_proven"), "{codes:?}");
+    let job = core.print_propose(&project, "").await.unwrap();
+    core.print_review(&job.id, DeliveryChoice::BambuConnect)
+        .await
+        .unwrap();
+    core.print_cancel(&job.id).await.unwrap();
+    // 144.0 mm: blocked by the plan; the real program is not started.
+    let tall = build(144.0).await;
+    let plan = core.print_plan_get(&tall, None, None).await.unwrap();
+    assert_eq!(plan.blocked.unwrap().code, "tall_part_unmeasured");
+    let error = core
+        .slice_run(&tall, "demo-0.20mm", None)
+        .await
+        .unwrap_err();
+    match &error {
+        hotend_core::CoreError::Slice(failure) => {
+            assert_eq!(failure.code(), "tall_part_unmeasured", "{error}");
+        }
+        other => panic!("not a slice refusal: {other:?}"),
+    }
+    assert!(core.simulated_printer_wire_log().is_empty());
+}

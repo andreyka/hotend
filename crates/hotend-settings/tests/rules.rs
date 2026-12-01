@@ -1529,6 +1529,26 @@ fn every_decision_has_a_sentence_and_every_sentence_is_reached() {
         check(&note.sentence);
         notices.insert(note.code);
     }
+    // The block of a plate whose tallest piece reaches the printer's tall-part height: a
+    // printer fact the corpus plates do not carry, so it is reached here with a low value.
+    let tall = named
+        .iter()
+        .map(|(_, inputs)| {
+            let mut inputs = inputs.clone();
+            inputs.printer = inputs
+                .printer
+                .clone()
+                .with_tall_clear_up_to_mm(10.0)
+                .unwrap();
+            plan(&inputs)
+        })
+        .find_map(|plan| {
+            plan.blocked
+                .filter(|notice| notice.code == "tall_part_unmeasured")
+        })
+        .expect("a corpus plate taller than 10 mm");
+    check(&tall.sentence);
+    notices.insert(tall.code);
     // Without supports there is nothing to change.
     let mut plain = named
         .iter()
@@ -2005,4 +2025,88 @@ fn a_first_layer_exactly_at_the_measured_limit_passes_and_one_above_is_blocked()
         blocked.sentence
     );
     assert!(below.settings.is_none());
+}
+
+/// Tall parts: a plate whose tallest piece, as laid out, is taller than the printer data's
+/// highest clear height (measured: 143.8 mm; the commands were there from 144.0 mm) is
+/// blocked before it is sliced, with a sentence that names the tallest piece and the limit
+/// and what can be done; a piece of exactly 143.8 mm is planned as before. The tallest piece
+/// decides, on every plate and for every material; without the printer value nothing is
+/// blocked.
+#[test]
+fn a_plate_whose_tallest_piece_reaches_the_measured_height_is_blocked() {
+    let with = |family: Family, plate: PlateType, pieces: Vec<PieceFacts>, tall: bool| {
+        let mut inputs = inputs(family, plate, pieces);
+        if tall {
+            inputs.printer = inputs
+                .printer
+                .clone()
+                .with_tall_clear_up_to_mm(143.8)
+                .unwrap();
+        }
+        plan(&inputs)
+    };
+    let pla = |pieces: Vec<PieceFacts>| with(Family::Pla, PlateType::TexturedPei, pieces, true);
+    // The boundary: 143.8 mm is planned, 143.9 and 144.0 mm are blocked.
+    let clear = pla(vec![block(80.0, 80.0, 143.8)]);
+    assert!(clear.blocked.is_none(), "{:?}", clear.blocked);
+    for (height, shown) in [(143.9, "143.9"), (144.0, "144")] {
+        let blocked = pla(vec![block(80.0, 80.0, height)]).blocked.unwrap();
+        assert_eq!(blocked.code, "tall_part_unmeasured");
+        assert_eq!(
+            blocked.sentence,
+            format!(
+                "The tallest piece on this plate is {shown} mm tall as laid out. The printer's \
+                 start routine adds commands for parts this tall that Hotend does not pass yet, \
+                 so this plate is not sliced. The tallest piece must be 143.8 mm or lower: lay \
+                 the part down, split it, or make it lower."
+            )
+        );
+    }
+    // Two pieces: the tallest decides, whatever the other.
+    let one_tall = pla(vec![block(30.0, 30.0, 30.0), block(80.0, 80.0, 150.0)])
+        .blocked
+        .unwrap();
+    assert_eq!(one_tall.code, "tall_part_unmeasured");
+    assert_eq!(
+        one_tall.sentence,
+        "The tallest piece on this plate is 150 mm tall as laid out. The printer's start routine adds commands for parts this tall that Hotend does not pass yet, so this plate is not sliced. The tallest piece must be 143.8 mm or lower: lay the part down, split it, or make it lower."
+    );
+    let both_short = pla(vec![block(30.0, 30.0, 30.0), block(80.0, 80.0, 143.8)]);
+    assert!(both_short.blocked.is_none(), "{:?}", both_short.blocked);
+    // Every plate and every material: a plan that would be made is blocked for the tall
+    // piece; one blocked for its own reason keeps it. Each plate shows the block once at least.
+    for plate in [
+        PlateType::Cool,
+        PlateType::TexturedPei,
+        PlateType::HighTemp,
+        PlateType::Engineering,
+    ] {
+        let mut shown = false;
+        for family in [Family::Pla, Family::Petg, Family::Tpu] {
+            let tall = vec![block(80.0, 80.0, 200.0)];
+            let without = with(family, plate, tall.clone(), false);
+            let blocked = with(family, plate, tall, true).blocked;
+            match without.blocked {
+                None => {
+                    assert_eq!(
+                        blocked.map(|notice| notice.code),
+                        Some("tall_part_unmeasured"),
+                        "{family:?} on {plate:?}"
+                    );
+                    shown = true;
+                }
+                Some(own) => assert_eq!(blocked.map(|notice| notice.code), Some(own.code)),
+            }
+        }
+        assert!(shown, "no material reaches the block on {plate:?}");
+    }
+    // Without the printer value the same plate is planned.
+    let unknown = with(
+        Family::Pla,
+        PlateType::TexturedPei,
+        vec![block(80.0, 80.0, 200.0)],
+        false,
+    );
+    assert!(unknown.blocked.is_none(), "{:?}", unknown.blocked);
 }

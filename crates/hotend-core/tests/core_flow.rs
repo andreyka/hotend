@@ -1932,3 +1932,69 @@ async fn a_job_notice_before_the_first_words_is_not_the_first_text() {
         "{first:?} before the end of {tool:?}"
     );
 }
+
+/// Tall parts through the core and the engine: split_two_parts prints its halves standing
+/// on their ends (the half with its pegs 158 mm tall), so its plan is blocked before slicing;
+/// turned to lie down the same plate is planned. The block names the tallest piece.
+#[tokio::test]
+async fn a_tall_plate_is_blocked_and_the_same_part_turned_down_is_planned() {
+    let test = "a_tall_plate_is_blocked_and_the_same_part_turned_down_is_planned";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let mut settings = core.settings_get().await.unwrap();
+    settings.plate_type = Some("textured-pei".into());
+    core.settings_set(settings).await.unwrap();
+    let project = core.project_create("split bar").await.unwrap();
+    let recipe = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../python/hotend_fit/recipes/split_two_parts.py"),
+    )
+    .unwrap();
+    let built = core
+        .model_build(&project.id, &recipe, Default::default(), "")
+        .await
+        .unwrap();
+    assert!(built.version.is_some(), "{:?}", built.result.error);
+    let standing = core
+        .prepare_run(&project.id, None, Default::default())
+        .await
+        .unwrap();
+    let tallest = standing.plates[0]
+        .items
+        .iter()
+        .map(|item| item.bbox.max[2] - item.bbox.min[2])
+        .fold(0.0_f64, f64::max);
+    assert!(tallest > 143.8, "{tallest}");
+    let shown = (tallest * 10.0).round() / 10.0;
+    let plan = core
+        .print_plan_get(&project.id, None, Some(1))
+        .await
+        .unwrap();
+    let blocked = plan
+        .blocked
+        .unwrap_or_else(|| panic!("not blocked at {tallest} mm"));
+    assert_eq!(blocked.code, "tall_part_unmeasured");
+    assert!(
+        blocked.sentence.starts_with(&format!(
+            "The tallest piece on this plate is {shown} mm tall as laid out."
+        )),
+        "{}",
+        blocked.sentence
+    );
+    let mut options = hotend_core::PrepareOptions::default();
+    options.orientations.insert("left".into(), "+z".into());
+    options.orientations.insert("right".into(), "+z".into());
+    let lying = core.prepare_run(&project.id, None, options).await.unwrap();
+    for plate in &lying.plates {
+        let plan = core
+            .print_plan_get(&project.id, None, Some(plate.index))
+            .await
+            .unwrap();
+        assert!(plan.blocked.is_none(), "{:?}", plan.blocked);
+        for item in &plate.items {
+            assert!(item.bbox.max[2] - item.bbox.min[2] <= 143.8, "{item:?}");
+        }
+    }
+}

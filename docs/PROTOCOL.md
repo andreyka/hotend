@@ -3344,7 +3344,15 @@ it was sliced for: each textured slice as a Cool Plate job fails on the name, th
 temperature and the trim, and the Cool Plate slice as a textured job on the name and the
 trim. A plate with `z_trim_first_layer_bed_max_c` is planned with a first-layer bed of at
 most that value: a hotter plan is blocked before it is sliced (`first_layer_bed_unmeasured`),
-because the routine would set a trim the table refuses. The plan holds the bed to the same ceiling before anything is sliced: a PLA plan on
+because the routine would set a trim the table refuses. A plate whose tallest piece, as laid
+out, is taller than `[printer.start_routine] clear_up_to_mm` (143.8 mm on the X2D, the highest
+height measured without the commands; `tall_from_mm`, 144.0 mm, is the lowest measured with
+them) is blocked before it is sliced too (`tall_part_unmeasured`): measured 30 November 2026 at 0.20 mm layers, with
+pla-generic, pla-basic and petg-basic on the Textured PEI Plate and pla-generic on the Cool
+Plate, the stock start routine adds three commands from 144.0 mm (720 layers) on and not at
+143.8 mm (719 layers); the tallest object decides, and a second short object changes
+nothing. The table holds no row for them, so such a file would be refused after slicing.
+Height and layer count are not told apart yet (only 0.20 mm layers were measured). The plan holds the bed to the same ceiling before anything is sliced: a PLA plan on
 the High Temp or Engineering Plate stays at or below 70 C (55 to 65), and a family that needs
 more there is blocked (`bed_limit_below_window`, a sentence that names the limit).
 

@@ -220,6 +220,24 @@ struct RawPrinter {
     limits: RawLimits,
     #[serde(default)]
     keepout: Vec<Keepout>,
+    #[serde(default)]
+    start_routine: Option<StartRoutine>,
+}
+
+/// What the stock start routine does for tall prints (`[printer.start_routine]`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartRoutine {
+    /// The highest height of a plate's tallest object, mm, at which the start routine was
+    /// measured without the commands for tall parts; a taller plate is blocked.
+    pub clear_up_to_mm: f64,
+    /// The lowest height of a plate's tallest object, mm, at which the start routine was
+    /// measured to add commands Hotend does not pass yet.
+    pub tall_from_mm: f64,
+    /// Whether measured in a real slice.
+    pub verified: bool,
+    #[allow(dead_code)]
+    source: String,
 }
 
 /// A part of the bed that pieces and their brims stay off, in bed coordinates (mm).
@@ -1238,6 +1256,7 @@ struct Inner {
     family: Family,
     filaments: Vec<FilamentLimits>,
     keepouts: Vec<Keepout>,
+    start_routine: Option<StartRoutine>,
 }
 
 /// The parsed profile file.
@@ -1425,6 +1444,18 @@ impl Profiles {
                     printer.id
                 ));
             }
+            if printer.start_routine.as_ref().is_some_and(|routine| {
+                !(routine.clear_up_to_mm.is_finite()
+                    && routine.tall_from_mm.is_finite()
+                    && 10.0 <= routine.clear_up_to_mm
+                    && routine.clear_up_to_mm < routine.tall_from_mm
+                    && routine.tall_from_mm <= 1000.0)
+            }) {
+                return invalid(format!(
+                    "printer `{}` has an unusable start routine height",
+                    printer.id
+                ));
+            }
             printers.push(PrinterProfile {
                 inner: Arc::new(Inner {
                     id: printer.id,
@@ -1438,6 +1469,7 @@ impl Profiles {
                     family: family.clone(),
                     filaments: raw.filament.clone(),
                     keepouts: printer.keepout,
+                    start_routine: printer.start_routine,
                 }),
             });
         }
@@ -1839,6 +1871,11 @@ impl PrinterProfile {
         &self.inner.keepouts
     }
 
+    /// What the stock start routine does for tall prints, when the data know.
+    pub fn start_routine(&self) -> Option<&StartRoutine> {
+        self.inner.start_routine.as_ref()
+    }
+
     /// The protocol family.
     pub fn family(&self) -> &Family {
         &self.inner.family
@@ -1939,6 +1976,9 @@ impl PrinterProfile {
         for zone in &inner.keepouts {
             note(zone.verified, format!("keep-out {}", zone.id));
         }
+        if let Some(routine) = &inner.start_routine {
+            note(routine.verified, "start routine heights".to_owned());
+        }
         note(family.gcode.limits.verified, "gcode move limits".to_owned());
         note(family.gcode.verified, "gcode table".to_owned());
         note(family.gcode.sections.verified, "gcode sections".to_owned());
@@ -2013,6 +2053,37 @@ mod tests {
         }
     }
 
+    /// The two heights measured around the X2D's start routine for tall parts (the highest
+    /// clear one and the lowest tall one) are facts of the printer data; data whose clear
+    /// height is not below the tall one, or out of range, are refused.
+    #[test]
+    fn the_x2d_start_routine_height_for_tall_parts_is_measured_and_checked() {
+        let x2d = x2d();
+        let routine = x2d.start_routine().unwrap();
+        assert_eq!(routine.clear_up_to_mm, 143.8);
+        assert_eq!(routine.tall_from_mm, 144.0);
+        assert!(routine.verified);
+        let text = include_str!("../profiles/bambu.toml");
+        for (good, bad) in [
+            ("clear_up_to_mm = 143.8", "clear_up_to_mm = 144.0"),
+            ("clear_up_to_mm = 143.8", "clear_up_to_mm = 150.0"),
+            ("clear_up_to_mm = 143.8", "clear_up_to_mm = 0.0"),
+            ("clear_up_to_mm = 143.8", "clear_up_to_mm = nan"),
+            ("tall_from_mm = 144.0", "tall_from_mm = 5000.0"),
+            ("tall_from_mm = 144.0", "tall_from_mm = nan"),
+        ] {
+            let broken = text.replacen(good, bad, 1);
+            assert_ne!(broken, text);
+            assert!(Profiles::from_toml(&broken).is_err(), "{bad}");
+        }
+        let unknown = text.replacen(
+            "tall_from_mm = 144.0",
+            "tall_from_mm = 144.0\nlayers = 720",
+            1,
+        );
+        assert!(Profiles::from_toml(&unknown).is_err());
+    }
+
     #[test]
     fn rows_of_one_form_may_share_a_section_only_for_families_apart() {
         let text = include_str!("../profiles/bambu.toml");
@@ -2074,13 +2145,15 @@ mod tests {
             );
         }
         // What the real slice showed is verified: the table, the markers, the travel box of
-        // the main nozzle and the printer name.
+        // the main nozzle, the printer name, and the start routine's heights for tall parts
+        // (measured in real slices, 30 November 2026).
         for observed in [
             "gcode table",
             "gcode sections",
             "gcode unplaced moves",
             "slice file names",
             "nozzle main travel",
+            "start routine heights",
             "gcode G1 [EFXYZ]",
             "gcode T [H]",
             "gcode M211 [XYZ]",
@@ -2091,8 +2164,8 @@ mod tests {
             );
         }
         // Nothing but slice facts is verified: no block outside the G-code table, the slice
-        // file names, the build plate the slice was made for and the travel box says
-        // `verified = true`.
+        // file names, the build plate the slice was made for, the travel box and the start
+        // routine's heights for tall parts says `verified = true`.
         let text = include_str!("../profiles/bambu.toml");
         let table = text.find("[family.gcode]").unwrap();
         let after_table = text[table..].find("\n[[filament]]").unwrap() + table;
@@ -2101,7 +2174,18 @@ mod tests {
             .lines()
             .filter(|line| !line.trim_start().starts_with('#') && line.contains("verified = true"))
             .collect();
-        assert_eq!(verified_outside.len(), 6, "{verified_outside:?}");
+        assert_eq!(verified_outside.len(), 7, "{verified_outside:?}");
+        // The start routine's verified line lies in its own block, found by section.
+        let routine = outside.find("[printer.start_routine]").unwrap();
+        let routine_end = outside[routine..]
+            .find("\n[")
+            .map_or(outside.len(), |at| routine + at);
+        let (in_routine, verified_outside): (Vec<&str>, Vec<&str>) =
+            verified_outside.iter().copied().partition(|line| {
+                (routine..routine_end)
+                    .contains(&(line.as_ptr() as usize - outside.as_ptr() as usize))
+            });
+        assert_eq!(in_routine, ["verified = true"]);
         for line in &verified_outside[..5] {
             assert!(line.starts_with("verified = true"), "{line}");
         }

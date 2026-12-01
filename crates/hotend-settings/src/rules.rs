@@ -633,6 +633,7 @@ impl RuleBook {
         loop {
             let plan = self.compute(inputs, &reverted)?;
             let Err(violation) = self.verify(inputs, &plan) else {
+                let plan = self.within_measured_height(inputs, plan)?;
                 return self.within_measured_first_layer(inputs, plan);
             };
             // The change of the field that breaks the rule goes first; failing that, the
@@ -660,6 +661,38 @@ impl RuleBook {
                 None => return Err(PlanError::Cross(violation)),
             };
         }
+    }
+
+    /// The plan, or the block when the tallest piece of the plate, as laid out, is taller
+    /// than the highest height at which the printer's start routine was measured without
+    /// the commands for tall parts that Hotend does not pass yet (the printer data's value;
+    /// a height between that and the lowest one measured with them is blocked too). A plan
+    /// that is blocked already keeps its own reason.
+    fn within_measured_height(
+        &self,
+        inputs: &PlanInputs,
+        plan: PrintPlan,
+    ) -> Result<PrintPlan, PlanError> {
+        let Some(limit) = inputs.printer.tall_clear_up_to_mm() else {
+            return Ok(plan);
+        };
+        if plan.blocked.is_some() {
+            return Ok(plan);
+        }
+        let tallest = inputs
+            .facts
+            .pieces()
+            .iter()
+            .map(|piece| piece.height_mm)
+            .fold(0.0_f64, f64::max);
+        // The facts carry the height to a thousandth; a piece at the limit is planned.
+        if tallest <= limit + 0.0005 {
+            return Ok(plan);
+        }
+        // Shown to a tenth, rounded up, so that a blocked piece never reads as the limit.
+        let shown = (tallest * 10.0 - 1e-6).ceil() / 10.0;
+        let filled = [("height", P::Number(shown)), ("limit", P::Number(limit))];
+        self.blocked(Some(inputs), "tall_part_unmeasured", &filled, None)
     }
 
     /// The plan, or the block when its first-layer bed is hotter than the printer data

@@ -242,6 +242,21 @@ chamber_max_c = 65.0
 verified = false
 source = "X2D FAQ (nozzle 300 C, bed 120 C, chamber 65 C)"
 
+# What the stock start routine does for tall prints. Measured 30 November 2026 (Bambu
+# Studio 02.09.01.70, Linux command line, X2D, 0.20 mm layers): a plate whose tallest
+# object is 144.0 mm (720 layers) or taller gets three more commands in the start routine,
+# which the G-code check does not pass; at 143.8 mm (719 layers) they are not there. Height
+# and layer count cannot be told apart yet: only 0.20 mm layers were measured. The tallest
+# object decides; a second, short object on the plate changes nothing. `clear_up_to_mm` is
+# the highest height measured without them, `tall_from_mm` the lowest measured with them;
+# a plan whose tallest piece is taller than `clear_up_to_mm` is blocked before it is
+# sliced, so a height between the two, never measured, is blocked too.
+[printer.start_routine]
+clear_up_to_mm = 143.8
+tall_from_mm = 144.0
+verified = true
+source = "real slices, 30 November 2026: absent at 143.8 mm, present at 144.0 mm at 0.20 mm layers (720 layers); pla-generic, pla-basic and petg-basic on the Textured PEI Plate, pla-generic on the Cool Plate; the tallest object decides, a second short object changes nothing"
+
 # ---------------------------------------------------------------------------------------
 # Protocol families
 # ---------------------------------------------------------------------------------------

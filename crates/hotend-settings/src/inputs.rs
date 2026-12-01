@@ -113,6 +113,10 @@ pub struct PrinterFacts {
     /// The highest first-layer bed temperature at which the printer data measured the
     /// plate's start routine; `None` when nothing was measured to change above some value.
     first_layer_bed_measured_max_c: Option<i64>,
+    /// The highest height of a plate's tallest piece, mm, at which the printer's start
+    /// routine was measured without the commands for tall parts Hotend does not pass yet;
+    /// a taller plate is blocked. `None` when nothing was measured.
+    tall_clear_up_to_mm: Option<f64>,
 }
 
 impl PrinterFacts {
@@ -147,7 +151,23 @@ impl PrinterFacts {
             bed_limit_c,
             feeds,
             first_layer_bed_measured_max_c: None,
+            tall_clear_up_to_mm: None,
         })
+    }
+
+    /// The same facts with the highest height at which the printer's start routine was
+    /// measured without the commands for tall parts that Hotend does not pass yet.
+    pub fn with_tall_clear_up_to_mm(mut self, height_mm: f64) -> Result<Self, InputError> {
+        if !(height_mm.is_finite() && (10.0..=1000.0).contains(&height_mm)) {
+            return Err(InputError::Printer("tall part height"));
+        }
+        self.tall_clear_up_to_mm = Some(height_mm);
+        Ok(self)
+    }
+
+    /// The highest height measured without the start routine's commands for tall parts.
+    pub fn tall_clear_up_to_mm(&self) -> Option<f64> {
+        self.tall_clear_up_to_mm
     }
 
     /// The same facts with the highest first-layer bed temperature at which the plate's

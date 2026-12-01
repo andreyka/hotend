@@ -93,6 +93,12 @@ pub struct PlanBasis {
     /// measured (printer data, `z_trim_first_layer_bed_max_c`); `None` when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_layer_bed_measured_max_c: Option<i64>,
+    /// The highest height at which the printer's start routine was measured without the
+    /// commands for tall parts that Hotend does not pass yet (`[printer.start_routine]
+    /// clear_up_to_mm`); a taller plate is blocked. Absent when the printer data have none,
+    /// and then left out of the record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tall_clear_up_to_mm: Option<f64>,
     pub feeds: Vec<FeedRecord>,
     /// The proven baseline of this printer, plate and material; absent when none is
     /// recorded (and then left out of the record, as before baselines existed).
@@ -113,6 +119,7 @@ impl PlanBasis {
             .unwrap_or(DEFAULT_NOZZLE_DIAMETER);
         let (bed_limit_c, feeds) = printer_data(settings);
         let first_layer_bed_measured_max_c = first_layer_bed_measured_max_c(settings);
+        let tall_clear_up_to_mm = tall_clear_up_to_mm(settings);
         Self {
             facts,
             pieces,
@@ -128,6 +135,7 @@ impl PlanBasis {
             max_layer_height_mm: ((nozzle_diameter_mm * MAX_LAYER_SHARE) * 100.0).round() / 100.0,
             bed_limit_c,
             first_layer_bed_measured_max_c,
+            tall_clear_up_to_mm,
             feeds,
             baseline: None,
             supports_room_short: false,
@@ -183,6 +191,11 @@ impl PlanBasis {
         if let Some(bed) = self.first_layer_bed_measured_max_c {
             printer = printer
                 .with_first_layer_bed_measured_max_c(bed)
+                .map_err(|error| BasisProblem::Input(error.to_string()))?;
+        }
+        if let Some(height) = self.tall_clear_up_to_mm {
+            printer = printer
+                .with_tall_clear_up_to_mm(height)
                 .map_err(|error| BasisProblem::Input(error.to_string()))?;
         }
         let baseline = match &self.baseline {
@@ -346,6 +359,15 @@ fn support_room_from<E>(read: Result<f64, E>) -> f64 {
 /// nozzle the printer data name for them.
 /// The highest first-layer bed temperature at which the printer data measured the start
 /// routine of the settings' plate (`z_trim_first_layer_bed_max_c`), when they have one.
+/// The highest height at which the printer's start routine was measured without the
+/// commands for tall parts that Hotend does not pass yet (`[printer.start_routine]
+/// clear_up_to_mm`), when the data have it.
+pub(crate) fn tall_clear_up_to_mm(settings: &Settings) -> Option<f64> {
+    crate::profiles::printer_layer_profile(&settings.printer_id)?
+        .start_routine()
+        .map(|routine| routine.clear_up_to_mm)
+}
+
 fn first_layer_bed_measured_max_c(settings: &Settings) -> Option<i64> {
     let layer = crate::profiles::printer_layer_profile(&settings.printer_id)?;
     let plate = layer.plate_by_id(settings.plate_type.as_deref()?)?;
@@ -1122,6 +1144,38 @@ mod tests {
 
     fn pieces(facts: &Value) -> usize {
         facts["pieces"].as_array().unwrap().len()
+    }
+
+    /// The block's height is the printer data's highest clear height: a plan whose piece is
+    /// that tall is planned through the core's plan, and a tenth taller is blocked.
+    #[test]
+    fn the_tall_part_block_takes_the_printer_datas_measured_height() {
+        let data = hotend_printer::Profiles::builtin()
+            .unwrap()
+            .printer("bambu-x2d")
+            .unwrap()
+            .start_routine()
+            .unwrap()
+            .clear_up_to_mm;
+        assert_eq!(data, 143.8);
+        let mut settings = settings();
+        assert_eq!(tall_clear_up_to_mm(&settings), Some(data));
+        settings.plate_type = Some("textured-pei".into());
+        let plan_at = |height: f64| {
+            let mut facts = ring_facts();
+            facts["pieces"][0]["height_mm"] = json!(height);
+            let basis = PlanBasis::new(&settings, facts.clone(), pieces(&facts));
+            assert_eq!(basis.tall_clear_up_to_mm, Some(data));
+            basis.plan().unwrap().plan
+        };
+        let above = plan_at(data + 0.1).blocked.unwrap();
+        assert_eq!(above.code, "tall_part_unmeasured");
+        assert_eq!(
+            above.sentence,
+            "The tallest piece on this plate is 143.9 mm tall as laid out. The printer's start routine adds commands for parts this tall that Hotend does not pass yet, so this plate is not sliced. The tallest piece must be 143.8 mm or lower: lay the part down, split it, or make it lower."
+        );
+        let at = plan_at(data);
+        assert!(at.blocked.is_none(), "{:?}", at.blocked);
     }
 
     #[test]
