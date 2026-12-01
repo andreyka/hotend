@@ -253,6 +253,7 @@ data directory: `--data-dir`, else `HOTEND_DATA_DIR`, else the platform's data f
 | `hotend print project [--out <dir>]` | Makes the editable Bambu Studio project of a plate with Hotend's print settings; with `--out`, saves a copy after a typed `yes`. Opens nothing |
 | `hotend settings show` / `set [...]` / `slicers` | Printer, material, build plate, nozzle, provider, model, turns per message, hand-off folder; the slicers and which is in use (`--slicer prusa-slicer` selects PrusaSlicer and its printer) |
 | `hotend audit [--all] [--limit n]` | The audit log: every tool call, sandboxed job, version, preparation and print step |
+| `hotend brief [<project>]` | Prints the printer and material brief exactly as a message sends it to the AI provider: built from your settings and Hotend's own data, sent again only after it changed |
 | `hotend timeline [<project>] [--json]` | How long each step took (runs, tool calls, builds and their phases, preparation, plan, slice, proof, G-code check): totals per kind, then the slowest steps. Kept on this computer only |
 | `hotend chat <project> "<text>" --provider <kind> --model <id> [--secrets keyring\|env\|file]` | Sends a message to the real agent with your key and streams its text and tool calls. Ctrl-C stops it |
 | `hotend research status` / `on` / `off` / `source` / ... | Web research: turns it on after a typed `yes`, chooses where it comes from (the AI provider, Keenable, Tavily or off), shows what was found and confirms or rejects its numbers |
@@ -275,7 +276,11 @@ command could not run.
   passes, the agent asks for others); the print plan and a slice's summary (time,
   filament, plates, warnings); the printer, material, build plate and nozzle size of the
   settings and the slicer profiles Hotend knows; the results of web research and the
-  stored research notes; and Hotend's own instructions, tool list, documentation and
+  stored research notes; the printer and material brief (the printer model, the reach of
+  each nozzle and the tallest piece Hotend slices, the build plate, the material id and
+  family, Hotend's rule numbers with their marks, the nozzle size, whether fits are
+  calibrated and when, whether a proven print is recorded and when; nothing else, and
+  nothing you typed; `hotend brief` prints it exactly); and Hotend's own instructions, tool list, documentation and
   component data, including component files you put beside the sample. Error text can name
   folders on this computer (for example the data folder, a job folder, the Python runtime,
   the slicer, the folder Hotend runs from), and a path can contain your account name; when

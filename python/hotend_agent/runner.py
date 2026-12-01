@@ -103,6 +103,8 @@ _MAX_ERROR_CHARS = 600
 _WEB_TOOLS = ("web_search", "web_fetch")
 # The research notes the core hands over are a few lines per number; more is not taken.
 _MAX_NOTES_CHARS = 16_000
+# The printer and material brief the core hands over is at most 2,048 bytes; more is not taken.
+_MAX_BRIEF_CHARS = 2_048
 _ERROR_CODE_RE = re.compile(r"[a-z_]{1,40}\Z")
 # The research states of a project as the core names them (`ResearchState`), with the
 # reason a run without search is given for each.
@@ -583,6 +585,11 @@ class Session:
         # of the instructions (a cached prefix).
         if off_note := self._research.off_note():
             self._user_text = f"{self._user_text}\n\n{off_note}"
+        # Last, the printer and material brief, when the core gives one: after the failed-runs
+        # note (already in the text), the research notes and the note on research.
+        brief = params.get("brief")
+        if isinstance(brief, str) and brief:
+            self._user_text = f"{self._user_text}\n\n{brief[:_MAX_BRIEF_CHARS]}"
         self._tool_specs = params.get("tools")
 
         self._cancel = CancellationToken()

@@ -198,6 +198,10 @@ pub struct RunRequest {
     pub(crate) web: Option<Arc<crate::search::run::ServiceGrant>>,
     /// From [`crate::egress::Egress::begin_run`]: the egress ceiling on output tokens.
     pub max_output_tokens: u64,
+    /// The printer and material brief ([`crate::brief`]), when it is new to this project's
+    /// history with this provider: the agent appends it to the maker's message, after the
+    /// research notes. `None` leaves the parameter out.
+    pub brief: Option<String>,
 }
 
 /// Why the agent stopped.
@@ -553,6 +557,9 @@ async fn run_loop(
     });
     if !request.research.is_null() {
         run_message["params"]["research"] = request.research.clone();
+    }
+    if let Some(brief) = &request.brief {
+        run_message["params"]["brief"] = json!(brief);
     }
     let run_message = run_message.to_string();
     let _ = to_child.send(run_message).await;

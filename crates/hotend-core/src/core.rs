@@ -287,6 +287,8 @@ struct Inner {
     /// never both start a run: they would share a conversation and plan their web research
     /// from the same counters.
     starting: Mutex<std::collections::HashSet<String>>,
+    /// The printer and material brief each (project, provider kind) history has seen.
+    brief_shown: Mutex<crate::brief::ShownBriefs>,
     /// The stand-in search service of a test.
     #[cfg(test)]
     search_base_for_tests: Mutex<Option<String>>,
@@ -295,6 +297,10 @@ struct Inner {
 impl Inner {
     fn runs(&self) -> std::sync::MutexGuard<'_, HashMap<String, ActiveRun>> {
         self.runs.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn brief_shown(&self) -> std::sync::MutexGuard<'_, crate::brief::ShownBriefs> {
+        self.brief_shown.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     fn starting(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
@@ -470,6 +476,7 @@ impl Core {
                 secrets,
                 runs: Mutex::new(HashMap::new()),
                 starting: Mutex::new(std::collections::HashSet::new()),
+                brief_shown: Mutex::new(crate::brief::ShownBriefs::default()),
                 #[cfg(test)]
                 search_base_for_tests: Mutex::new(None),
             }),
@@ -2323,6 +2330,24 @@ impl Core {
 
     // ---- the agent ----------------------------------------------------------------------
 
+    /// `brief`: the printer and material brief of the current settings, byte for byte as a
+    /// run's maker message gets it when it is new (docs/PROTOCOL.md section 5.1).
+    pub async fn brief(&self) -> Result<String, CoreError> {
+        self.brief_now()
+    }
+
+    fn brief_now(&self) -> Result<String, CoreError> {
+        let settings = self.inner.modeler.settings()?;
+        let table = self
+            .inner
+            .modeler
+            .calibration()
+            .ok()
+            .and_then(|calibration| calibration.table);
+        let baselines = self.inner.modeler.baselines().list().unwrap_or_default();
+        Ok(crate::brief::brief(&settings, table.as_ref(), &baselines))
+    }
+
     /// `message_send`: sends a user message to the agent and returns the run's event stream.
     ///
     /// The call returns as soon as the agent child is started. The conversation history is
@@ -2394,6 +2419,15 @@ impl Core {
             Some(note) => format!("{text}\n\n{note}"),
             None => text.to_owned(),
         };
+        // The printer and material brief: given when this project's history with this
+        // provider has not seen it as it is now. The agent puts it last on the message.
+        let brief = self.brief_now().ok();
+        let brief_hash = brief.as_deref().map(crate::brief::hash);
+        let brief_fresh = brief_hash.as_deref().is_some_and(|hash| {
+            !inner
+                .brief_shown()
+                .seen(&project.id, provider.kind.as_str(), hash)
+        });
         let request = RunRequest {
             run_id: run_id.clone(),
             project_id: project.id.clone(),
@@ -2408,6 +2442,7 @@ impl Core {
             web: research.service.clone(),
             research: research.agent,
             max_output_tokens: grant.max_output_tokens,
+            brief: brief.filter(|_| brief_fresh),
         };
         let run = match inner.supervisor.start(request, sender.clone()) {
             Ok(run) => run,
@@ -2561,9 +2596,17 @@ impl Core {
                 .map_err(|e| (e.code().to_owned(), e.to_string()))
                 .and_then(|outcome| {
                     if outcome.stop_reason != StopReason::Error {
+                        // Any future path that empties or replaces a stored history must also
+                        // forget the brief's shown hash (docs/PROTOCOL.md section 5.1).
                         store
                             .set_history(&project_id, provider.kind.as_str(), &outcome.history)
                             .map_err(|e| ("storage_error".to_owned(), e.to_string()))?;
+                        // The history now holds the brief it was given (or the one it had).
+                        if let (Some(hash), Some(inner)) = (&brief_hash, weak.upgrade()) {
+                            inner
+                                .brief_shown()
+                                .mark(&project_id, provider.kind.as_str(), hash);
+                        }
                         // The model has now seen the notes it was given, and the next run
                         // learns which instructions and tools this history was made with.
                         let _ = crate::research::remember_run(

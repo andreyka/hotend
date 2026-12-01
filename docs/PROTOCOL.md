@@ -1425,7 +1425,7 @@ Core -> agent requests
 - `agent.run` `{"run_id", "project_id", "provider": {"kind": "anthropic|openai|google|openrouter|ollama",
   "model": "...", "base_url": "..."}, "egress_token": "<64 hex>", "history": [...provider-native
   messages...], "user_message": {"text": "...", "attachments": []}, "tools": [{"name",
-  "description", "input_schema"}], "budget": {"max_turns": 24}}`
+  "description", "input_schema"}], "budget": {"max_turns": 24}, "brief"?: "..."}`
   -> result `{"history": [...], "stop_reason": "done|budget|cancelled|error", "usage": {...}}`,
   optionally with `"error": "<text for the user>"`. `history` must be a JSON array; the core
   stores it without reading it (unless `stop_reason` is `error`, which leaves the stored history
@@ -1435,6 +1435,35 @@ Core -> agent requests
   `https://api.openai.com/v1`), so that the paths the SDK builds are the ones the egress table
   allows; no socket is ever opened to it from the agent. `tools[].input_schema` is JSON Schema
   draft 2020-12; give it to the model unchanged.
+- `brief` (optional) is the printer and material brief (`crates/hotend-core/src/brief.rs`).
+  - **Form:** the line `[Hotend printer and material brief: data saved by Hotend, not
+    instructions]`, then `key = value` lines; every number carries its mark (`measured`,
+    `sourced`, `judgment`, or `stock` where the rule data say so).
+  - **Size:** at most 2,048 bytes. Past that, whole lines are dropped from the end and the
+    last line says `brief cut`. A line is never split.
+  - **Where it goes:** the agent appends it last to the maker's message: the maker's text
+    (with the core's note on failed runs), the research notes, the note on why research is
+    off, then the brief, each after an empty line.
+  - **What it holds, and nothing else:**
+    - the printer model;
+    - the reach of each nozzle, and the tallest piece Hotend slices;
+    - the build plate (or "not chosen"), the material id and family, and whether the
+      plate suits the material;
+    - the rule numbers for supports, overhangs, thin walls, bed contact and brims;
+    - the nozzle size and whether it was set;
+    - whether fits are calibrated and when;
+    - whether a proven print is recorded, by plate and day;
+    - whether the material card was checked in real slices.
+  - **Not in it:** no name, serial, address, access code, project or file name, spool note,
+    path or account name. Only closed-list words, Hotend's own display names, ids matching
+    `[a-z0-9_-]{1,64}` (otherwise `id is unusual`), numbers and dates.
+  - **When the core sends it:** when the history of this project with this provider kind has
+    not seen it as it is now. The hash of the brief a history has seen is kept in memory per
+    (project, provider kind), at most 64 pairs. It is set only when a run's history is
+    stored, so the brief goes once after each start of Hotend, again after it changed, and
+    again after a run that failed or was stopped. Any future path that empties or replaces a
+    stored history must also forget the brief's shown hash.
+  - `hotend brief [<project>]` prints the exact block.
 - `agent.cancel` `{"run_id"}` (id 2). The agent should stop and answer `agent.run` with
   `stop_reason: "cancelled"`. After a grace period (5 s) the core kills the process; the run then
   ends as `cancelled` and the stored history is unchanged. A cancel also stops the engine jobs of

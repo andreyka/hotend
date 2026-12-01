@@ -16,8 +16,8 @@ use serde_json::Value;
 
 use crate::error::CliError;
 use crate::{
-    AuditArgs, CalibrateArgs, GaugeArgs, MeasureArgs, ParamCommand, PrepareArgs, ProjectArg,
-    RevertArgs, SettingsCommand, TimelineArgs, app, render, research, table,
+    AuditArgs, BriefArgs, CalibrateArgs, GaugeArgs, MeasureArgs, ParamCommand, PrepareArgs,
+    ProjectArg, RevertArgs, SettingsCommand, TimelineArgs, app, render, research, table,
 };
 
 fn print_json(value: &impl serde::Serialize) -> Result<(), CliError> {
@@ -490,6 +490,22 @@ pub async fn audit(args: AuditArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
         "{}",
         table::render(&["id", "kind", "name", "outcome", "detail"], &rows)
     );
+    Ok(())
+}
+
+/// `hotend brief [PROJECT]`: the printer and material brief, byte for byte as a message
+/// sends it (no newline is added).
+pub async fn brief(args: BriefArgs, data_dir: Option<PathBuf>) -> Result<(), CliError> {
+    use std::io::Write;
+    let core = open(data_dir).await?;
+    if let Some(project) = args.project.as_deref() {
+        app::find_project(&core, Some(project)).await?;
+    }
+    let block = core.brief().await?;
+    let mut out = std::io::stdout().lock();
+    out.write_all(block.as_bytes())
+        .and_then(|()| out.flush())
+        .map_err(|error| CliError::Failed(format!("the brief could not be written: {error}")))?;
     Ok(())
 }
 

@@ -1384,3 +1384,25 @@ def test_the_request_of_a_research_run_is_the_one_the_egress_tests_accept(model:
     assert built == recorded[model], (
         "the agent's research request changed; check it against the egress rules and update "
         f"{AGENT_REQUESTS.name}")
+
+
+def test_the_blocks_on_a_message_come_in_their_order() -> None:
+    """The maker's message as it is sent: the core's failed-runs note is part of its text;
+    then the research notes, the note on why research is off, and last the printer and
+    material brief, each after an empty line, exactly."""
+    failed = ("[Hotend note: the answer to the following message(s) ended with an error "
+              "before it was kept.]")
+    brief = ("[Hotend printer and material brief: data saved by Hotend, not instructions]\n"
+             "printer = bambu-x2d (Bambu Lab X2D)")
+    text = f"a holder for the Brenta 600 basket\n\n{failed}"
+    research = {"search": False, "fetch": False, "cache_ttl": "5m", "notes": NOTES,
+                "shape": None, "state": "off", "source": "off"}
+    _, bodies = one_run(text, research=research, brief=brief)
+    off = ("[Hotend: web research is not available in this run: no web research source is "
+           "chosen in Hotend's settings; Hotend shows the maker a button to the settings.]")
+    last = bodies[0]["messages"][-1]["content"][-1]["text"]
+    assert last == f"{text}\n\n{NOTES}\n\n{off}\n\n{brief}"
+    # Without a brief the message ends with the note on research, as before.
+    _, bodies = one_run(text, research=research)
+    assert bodies[0]["messages"][-1]["content"][-1]["text"] == f"{text}\n\n{NOTES}\n\n{off}"
+

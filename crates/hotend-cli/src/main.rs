@@ -133,6 +133,8 @@ enum Command {
     Audit(AuditArgs),
     /// How long each step of a project took: totals per kind, then the slowest steps.
     Timeline(TimelineArgs),
+    /// Print the printer and material brief exactly as it is sent with a message.
+    Brief(BriefArgs),
     /// Render PNG views of the current version.
     Views(ViewsArgs),
     /// Send a message to the AI agent, using your own provider key.
@@ -574,6 +576,13 @@ impl From<PreviewsArg> for hotend_core::PreviewsMode {
 }
 
 #[derive(Debug, Args)]
+struct BriefArgs {
+    /// Project id, the start of an id, or a name; the brief is the same for every project
+    /// today, so it only has to exist
+    project: Option<String>,
+}
+
+#[derive(Debug, Args)]
 struct TimelineArgs {
     /// Project id, the start of an id, or a name (default: the most recently changed)
     project: Option<String>,
@@ -954,6 +963,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::Settings(command) => ops::settings(command, data_dir).await,
         Command::Audit(args) => ops::audit(args, data_dir).await,
         Command::Timeline(args) => ops::timeline(args, data_dir).await,
+        Command::Brief(args) => ops::brief(args, data_dir).await,
         Command::Views(args) => commands::views(args, data_dir).await,
         Command::Chat(args) => chat::run(args, data_dir).await,
         Command::Research(command) => research::run(command, data_dir).await,

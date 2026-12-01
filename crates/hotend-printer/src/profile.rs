@@ -236,8 +236,14 @@ pub struct StartRoutine {
     pub tall_from_mm: f64,
     /// Whether measured in a real slice.
     pub verified: bool,
-    #[allow(dead_code)]
     source: String,
+}
+
+impl StartRoutine {
+    /// Where the heights come from, in words.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
 }
 
 /// A part of the bed that pieces and their brims stay off, in bed coordinates (mm).

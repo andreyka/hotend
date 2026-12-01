@@ -28,6 +28,9 @@
 
 pub mod agent;
 pub mod api;
+pub mod brief;
+#[cfg(test)]
+mod brief_flow_tests;
 pub mod core;
 pub mod doctor;
 pub mod egress;
