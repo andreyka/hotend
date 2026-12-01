@@ -624,6 +624,24 @@ pub(crate) struct Shown {
     /// A digest of everything the egress writes into the web tool entries for this run;
     /// empty for a run without a grant.
     entries: String,
+    /// The provider kind the run's history is with: what was shown is remembered per
+    /// provider, as the brief's is, since another provider's history has not seen it.
+    provider: &'static str,
+}
+
+/// The shown notes hash as it is stored: the provider kind, then the hash of the block.
+/// A hash stored before the kind was part of it matches no provider: the block is given
+/// once more.
+fn shown_key(provider: &str, block: &str) -> String {
+    format!("{provider}:{}", notes_hash(block))
+}
+
+/// The provider kind of the settings, as the shown notes are kept by it.
+fn provider_of(settings: &Settings) -> &'static str {
+    settings
+        .provider
+        .as_ref()
+        .map_or("", |provider| provider.kind.as_str())
 }
 
 /// A digest of the grant fields that reach the tool entries of a request. The provider
@@ -740,7 +758,7 @@ pub(crate) fn plan_with(
     let blocked = blocked_hosts(store, project_id)?;
     let block = notes_block(&notes, status.state, &blocked);
     // The block is given again only when it changed since the model last saw it.
-    let fresh = notes_hash(&block) != row.notes_shown_hash;
+    let fresh = shown_key(provider_of(settings), &block) != row.notes_shown_hash;
     let global = &settings.research;
     let service_run = status.granted() && status.source.service().is_some();
     let mut service = None;
@@ -846,6 +864,7 @@ pub(crate) fn plan_with(
                 .collect(),
             blocked,
             entries,
+            provider: provider_of(settings),
         },
         status,
     })
@@ -883,7 +902,11 @@ pub(crate) fn remember_run(
     let shape = shape
         .filter(|shape| is_shape(shape))
         .map(|shape| format!("{shape}.{}", shown.entries));
-    store.set_research_hashes(project_id, Some(&notes_hash(&block)), shape.as_deref())
+    store.set_research_hashes(
+        project_id,
+        Some(&shown_key(shown.provider, &block)),
+        shape.as_deref(),
+    )
 }
 
 /// A request shape as the agent reports it: a short lower-case hex string.
@@ -2896,6 +2919,75 @@ mod tests {
             &args("lip", 3.35, "mm", PAGE, "Lip height: 3.35 mm"),
         )
         .unwrap();
+    }
+
+    /// What was shown is remembered with the provider whose history saw it: after a run with
+    /// another provider, the first provider's unchanged block is given again, once.
+    #[test]
+    fn the_notes_shown_are_kept_per_provider() {
+        let (_tmp, store, project) = store();
+        let anthropic = settings(ProviderKind::Anthropic);
+        store.add_research_use(&project, 8, 0, 8, 0).unwrap();
+        let first = plan(&store, &anthropic, &project, "run1").unwrap();
+        let block = first.agent["notes"].as_str().unwrap().to_owned();
+        assert!(block.contains("used up"), "{block}");
+        remember_run(&store, &project, &first.shown, None).unwrap();
+        // The same provider: nothing new.
+        assert_eq!(
+            plan(&store, &anthropic, &project, "run2").unwrap().agent["notes"],
+            ""
+        );
+        // A run with another provider is remembered as that provider's.
+        let openai = settings(ProviderKind::Openai);
+        let other = plan(&store, &openai, &project, "run3").unwrap();
+        remember_run(&store, &project, &other.shown, None).unwrap();
+        assert!(
+            store
+                .research_row(&project)
+                .unwrap()
+                .notes_shown_hash
+                .starts_with("openai:")
+        );
+        // Back with the first provider: its block is unchanged, but what was last shown was
+        // shown to another provider's history, so it is given again, once.
+        let back = plan(&store, &anthropic, &project, "run4").unwrap();
+        assert_eq!(back.agent["notes"], block);
+        remember_run(&store, &project, &back.shown, None).unwrap();
+        assert_eq!(
+            plan(&store, &anthropic, &project, "run5").unwrap().agent["notes"],
+            ""
+        );
+    }
+
+    /// A shown hash stored before the provider was part of it matches no provider: the
+    /// notes are given once more, and then remembered with the provider.
+    #[test]
+    fn a_shown_hash_without_its_provider_gives_the_notes_once_more() {
+        let (_tmp, store, project) = store();
+        let anthropic = settings(ProviderKind::Anthropic);
+        store.add_research_use(&project, 8, 0, 8, 0).unwrap();
+        let first = plan(&store, &anthropic, &project, "run1").unwrap();
+        let block = first.agent["notes"].as_str().unwrap().to_owned();
+        // As an older build stored it: the hash of the block alone.
+        store
+            .set_research_hashes(&project, Some(&notes_hash(&block_of(&first))), None)
+            .unwrap();
+        let again = plan(&store, &anthropic, &project, "run2").unwrap();
+        assert_eq!(again.agent["notes"], block);
+        remember_run(&store, &project, &again.shown, None).unwrap();
+        assert_eq!(
+            store.research_row(&project).unwrap().notes_shown_hash,
+            format!("anthropic:{}", notes_hash(&block_of(&again)))
+        );
+        assert_eq!(
+            plan(&store, &anthropic, &project, "run3").unwrap().agent["notes"],
+            ""
+        );
+    }
+
+    /// The block a plan's `shown` stands for.
+    fn block_of(planned: &RunPlan) -> String {
+        notes_block(&[], planned.shown.state, &planned.shown.blocked)
     }
 
     /// Regression: the budget line was recorded as shown by the run that used the budget up, so
