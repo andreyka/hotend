@@ -20,6 +20,7 @@ import {
   type ProjectDetail,
   type ShellEvent,
   type SliceOutcome,
+  type VerdictRow,
   type Version,
 } from "@/lib/core";
 
@@ -77,6 +78,10 @@ export type HotendState = {
   project: ProjectDetail | null;
   /** The engine's result per version of the open project. */
   results: Record<number, EngineResult>;
+  /** The print verdict per version as people read it, rendered by the core: its rows while
+   *  it was made for the current settings, else the one row that says it was not; empty
+   *  when it has none. Read again each time the project is opened. */
+  verdicts: Record<number, VerdictRow[]>;
   /** The text of mesh.json per version. `null` when it could not be read. */
   meshes: Record<number, string | null>;
   /** An older version on the stage, or null for the current one. */
@@ -198,6 +203,7 @@ export type HotendStore = StoreApi<HotendState>;
 const EMPTY_PROJECT = {
   project: null,
   results: {},
+  verdicts: {},
   meshes: {},
   look: null,
   redo: [],
@@ -360,7 +366,11 @@ export function createHotendStore(client: CoreClient): HotendStore {
     const readResult = async (projectId: string, number: number) => {
       if (get().results[number] !== undefined && isOpen(projectId)) return;
       const detail = await client.version_get(projectId, number);
-      if (isOpen(projectId)) set((state) => ({ results: { ...state.results, [number]: detail.result } }));
+      if (isOpen(projectId))
+        set((state) => ({
+          results: { ...state.results, [number]: detail.result },
+          verdicts: { ...state.verdicts, [number]: detail.verdict_rows ?? [] },
+        }));
     };
     const readMesh = async (projectId: string, number: number) => {
       if (get().meshes[number] !== undefined) return;
@@ -515,7 +525,11 @@ export function createHotendStore(client: CoreClient): HotendStore {
         const report = await client.parameter_set(projectId, name, value);
         if (!isOpen(projectId)) return;
         if (report.version) {
-          set((s) => ({ results: { ...s.results, [report.version?.number ?? 0]: report.result }, look: null }));
+          set((s) => ({
+            results: { ...s.results, [report.version?.number ?? 0]: report.result },
+            verdicts: { ...s.verdicts, [report.version?.number ?? 0]: report.verdict_rows ?? [] },
+            look: null,
+          }));
           await refresh(projectId);
         } else {
           const reason = report.result.error?.message ?? "";

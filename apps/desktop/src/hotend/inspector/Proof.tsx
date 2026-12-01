@@ -9,7 +9,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useHost } from "@/host/core-context";
 import { canTalk } from "@/host/store";
 import { H } from "@/host/strings";
-import type { EngineResult } from "@/lib/core";
+import type { EngineResult, VerdictRow } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { Flash, SectionLabel, StatusIcon } from "../bits";
@@ -278,7 +278,24 @@ function Group({
   );
 }
 
-export function Proof({ result }: { result: EngineResult | undefined }) {
+/** The print verdict of the version: the core's rows, one status row each, in the strip's
+ *  own layout. */
+function VerdictRows({ rows }: { rows: VerdictRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="pb-2" data-testid="proof-verdict">
+      <p className="t-caption flex h-7 items-center text-app-text-2">{S.printVerdict.title}</p>
+      {rows.map((row) => (
+        <p key={row.key} className="t-ui flex items-start gap-2 py-[5px] text-app-text-2" data-testid={`verdict-${row.key}`}>
+          <StatusIcon kind={row.kind} label={S.printVerdict.status[row.kind]} className="mt-px" />
+          <span className="min-w-0 flex-1">{row.text}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+export function Proof({ result, verdict = [] }: { result: EngineResult | undefined; verdict?: VerdictRow[] }) {
   const busy = useHotend((state) => state.rebuild !== null);
   const reading = useHotend((state) => state.look !== null);
   const fillComposer = useStudioUi((state) => state.fillComposer);
@@ -325,6 +342,7 @@ export function Proof({ result }: { result: EngineResult | undefined }) {
           <Group key={group.id} group={group} busy={busy} specs={result?.param_specs} firstProblem={proof.firstProblem?.key ?? null} />
         ),
       )}
+      <VerdictRows rows={verdict} />
     </section>
   );
 }

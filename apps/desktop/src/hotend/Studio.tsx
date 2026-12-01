@@ -102,6 +102,7 @@ export function Studio() {
   const store = useHotendStore();
   const detail = useHotend((state) => state.project);
   const results = useHotend((state) => state.results);
+  const verdicts = useHotend((state) => state.verdicts);
   const look = useHotend((state) => state.look);
   const error = useHotend((state) => state.error);
   const running = useHotend((state) => state.run?.status === "running");
@@ -357,6 +358,7 @@ export function Studio() {
 
   const onStage = stage === "design" ? (look ?? current) : current;
   const result = onStage === null ? undefined : results[onStage];
+  const printVerdict = onStage === null ? undefined : verdicts[onStage];
 
   const showInspector = !(layout.hideInspector || (stage === "design" && current === null));
   // A column slides open in 240 ms and shut in 160 ms (DESIGN_SPEC 9); its content keeps
@@ -404,7 +406,7 @@ export function Studio() {
                 {stage === "design" ? (
                   <div className="space-y-4">
                     <Sizes result={result} readOnly={look} />
-                    <Proof result={result} />
+                    <Proof result={result} verdict={printVerdict} />
                   </div>
                 ) : stage === "prepare" ? (
                   <PreparePanel />
