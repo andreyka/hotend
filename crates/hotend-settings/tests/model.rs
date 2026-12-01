@@ -27,7 +27,7 @@ fn snapshot(name: &str, actual: &str) {
 #[test]
 fn field_names_are_unique_and_round_trip() {
     let mut names: Vec<&str> = Field::ALL.iter().map(|field| field.as_str()).collect();
-    assert_eq!(names.len(), 39);
+    assert_eq!(names.len(), 40);
     for field in Field::ALL {
         assert_eq!(Field::from_token(field.as_str()), Some(*field));
         assert_eq!(Field::ALL[field.index()], *field);
@@ -183,6 +183,7 @@ fn the_hard_ranges_are_the_documented_ones() {
     assert_eq!(whole(Field::InfillPct), (5, 50));
     assert_eq!(whole(Field::SupportsThreshold), (20, 45));
     assert_eq!(whole(Field::OuterWallSpeedCap), (20, 200));
+    assert_eq!(whole(Field::OverhangWallSpeedCap), (0, 200));
     assert_eq!(whole(Field::SpeedCap), (20, 300));
     assert_eq!(whole(Field::AccelCap), (500, 10_000));
     assert_eq!(whole(Field::OuterWallAccelCap), (500, 5000));
@@ -209,6 +210,7 @@ fn only_fields_the_table_calls_optional_may_be_left_to_the_profile() {
             "layers.nozzle_c",
             "cooling.aux_fan_max_pct",
             "motion.outer_wall_speed_cap_mm_s",
+            "motion.overhang_wall_speed_cap_mm_s",
             "motion.speed_cap_mm_s",
             "motion.accel_cap_mm_s2",
             "motion.outer_wall_accel_cap_mm_s2",

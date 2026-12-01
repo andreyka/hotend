@@ -44,6 +44,7 @@
       "supports.threshold_deg": 30,
       "supports.where": "bed_only",
       "motion.outer_wall_speed_cap_mm_s": 30,
+      "motion.overhang_wall_speed_cap_mm_s": 30,
       "motion.speed_cap_mm_s": null,
       "motion.accel_cap_mm_s2": null,
       "motion.outer_wall_accel_cap_mm_s2": null,
@@ -775,12 +776,33 @@
       "rule": "CARD",
       "basis": "judgment",
       "sentence_id": "motion.outer_wall.card",
-      "sentence": "TPU prints its outer wall at 30 mm/s at most.",
+      "sentence": "TPU prints its outer wall at 30 mm/s at most, leaning walls and wall lines over nothing included.",
       "envelope": {
         "range": {
           "min": 20.0,
           "max": 30.0,
           "step": 1.0
+        }
+      },
+      "asked": null,
+      "scope": "plate",
+      "rule_value": 30,
+      "rule_source": "rule",
+      "rule_rule": "CARD",
+      "answer": null
+    },
+    {
+      "field": "motion.overhang_wall_speed_cap_mm_s",
+      "value": 30,
+      "unit": "mm/s",
+      "source": "rule",
+      "rule": "CARD",
+      "basis": "judgment",
+      "sentence_id": "motion.overhang_wall",
+      "sentence": "Where a wall leans out or a wall line hangs over nothing, it is held to the same 30 mm/s at most: the slicer's own overhang and bridge speeds are lowered to it, never raised.",
+      "envelope": {
+        "locked": {
+          "rule": "CARD"
         }
       },
       "asked": null,

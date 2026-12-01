@@ -1906,7 +1906,10 @@ each with a `verified` flag, and lists the plate types (`id`, `slicer_value`, `t
 (`[bed_type_option]` with `option`, `verified` and `use`), `stand_in_bed_type`, and per printer
 the nozzle inventory of both nozzles (`[printer.nozzle_inventory]`: `verified`, `measured_on`
 and `values`, the six keys of `keymap::NOZZLE_INVENTORY_KEYS` with one value per nozzle). The
-materials are `pla-basic`, `pla-generic` (Generic PLA, measured), `petg-basic` and `tpu-95a`. Of
+materials are `pla-basic`, `pla-generic` (Generic PLA, measured), `petg-basic` and
+`tpu-generic` (Generic TPU: its hardness is not stated, and no rule that reads a hardness grade
+is applied; sliced on Textured PEI only, the other plates refused by its card). `tpu-95a` is no
+longer offered: a plan that names it is blocked with `material_retired`. Of
 the plate types, `cool` and `textured-pei` are `verified = true` (measured: the sliced file
 states the plate and heats the bed to that plate's keys); `high-temp` and `engineering` are
 `verified = false`, never measured. A job selects a process preset and a material by an id (or
@@ -2003,7 +2006,17 @@ and for exactly the sliced values (measured 30 November 2026 with the Linux comm
 `initial_layer_print_height` (`0.25`), `outer_wall_speed` (`100`), `default_acceleration`
 (`4000`) and `outer_wall_acceleration` (`2000`); the three limits also only when the entries
 they write are the six the real slice wrote (`verified_written`: 100, 100, 100, 50, 50, 50;
-4000, 4000, 4000, 1000, 1000, 1000; 2000, 2000, 2000, 1000, 1000, 1000). `support_type` and
+4000, 4000, 4000, 1000, 1000, 1000; 2000, 2000, 2000, 1000, 1000, 1000). `outer_wall_speed`
+is verified for `30` too (the TPU card's limit, sliced with Generic TPU on Textured PEI on 1
+December 2026, writing 30 on every entry). The outer wall on overhangs
+(`motion.overhang_wall_speed_cap_mm_s`, the outer wall limit's own value, set by the rules) maps
+to the slicer's overhang speeds `overhang_1_4_speed` to `overhang_4_4_speed` and
+`overhang_totally_speed`, limits with `zero_is_off` (an entry of 0 is the slicer's "no slowdown",
+the wall's own speed): only `overhang_2_4_speed` is verified (`30`, 30 on every entry, Textured
+PEI); the others are used as installed (at or below 30 there). `bridge_speed` is a limit of the
+same field: it sets the slicer's `Overhang wall` lines (wall lines over nothing), verified for
+`30` (30 on every entry) and `100` (50, 50, 50, 50, 100, 100: PLA at level 2), Textured PEI.
+`support_type` and
 `support_threshold_angle` are not verified: every supported slice echoed the installed
 `tree(auto)` and `30` with nothing written, so they are used only as installed;
 `normal(auto)` and another angle are refused.
@@ -2050,7 +2063,8 @@ words, fan words and the closed feature list are printer-family facts kept in
 `feature_prefix` `FEATURE:`, the settings block markers, part fans `M106` without `P` and `P1`,
 auxiliary fans `P2` and `P10`, chamber fan `P3`, `tower_word`, `brim_feature`, the start
 routine's end marker `start_end` (`MACHINE_START_GCODE_END`) and the end routine's start
-marker `end_start` (`MACHINE_END_GCODE_START`), `outer_wall_feature` (`Outer wall`), and the
+marker `end_start` (`MACHINE_END_GCODE_START`), `outer_wall_feature` (`Outer wall`),
+`overhang_wall_feature` (`Overhang wall`, wall lines over nothing), and the
 first-layer features `Brim`, `Outer wall`, `Inner wall` and `Gap infill` bound to the first
 layer speed and `Bottom surface` bound to the infill speed; `Gap infill` was measured on 18
 November 2026 filling first-layer gaps at the wall speed); they stand here and not in the
@@ -2094,8 +2108,9 @@ printer layer's table because this crate does not depend on that layer.
    0.001 mm above layer 1's highest (`first_layer_lowest`, `extrusion_below_first_layer`),
    and every extruding move of layer 2 within 0.001 mm of the planned first layer height
    plus the preset's layer height (`second_layer_height`; both `first_layer_height_not_applied`).
-   With a motion limit asked, on layer 2 and later: the outer wall's highest feed rate at most
-   the outer wall limit plus 0.5 mm/s (`outer_wall_speed`, `outer_wall_too_fast`), and the
+   With a motion limit asked, on layer 2 and later: the highest feed rate of the outer wall and
+   of the wall lines over nothing (`Overhang wall`) at most the outer wall limit plus 0.5 mm/s
+   (`outer_wall_speed`, `outer_wall_too_fast`), and the
    acceleration in force at every extruding move, and at every outer wall move, at most the
    acceleration limit and the outer wall acceleration limit (`acceleration`,
    `outer_wall_acceleration`; `acceleration_above_limit`). Layer 1, travel and the end
@@ -3553,18 +3568,35 @@ is still held to every other rule.
   `"plate_z_trim"`: 0 or the `z_trim_mm` of the declared build plate),
   `moves` (the nozzle is somewhere unknown afterwards), `stays_put` (why a command of unknown
   meaning does not move it), `requires = "relative"`, `config` and `max_count`, `verbs` (for
-  `M1002`), `mask_chars`, `families`, `what`, `basis` (`standard`, `stated`, `inferred`,
+  `M1002`), `mask_chars`, `families`, `review` (a plain one-line sentence, on a row with
+  `families` only: the print review shows it once, with the accepted lines of the rows that
+  carry it), `what`, `basis` (`standard`, `stated`, `inferred`,
   `unknown`) and `verified`. A line passes only if it matches one row: command word, section,
   exact letter set, every value within its limit. A row with `families` holds only for a job
   whose every filament is of one of those families, the family the job was planned with (the
   settled settings family recorded in the job), never one the file names; a job without a
   family matches no such row. The print's chamber cooling line is the one use: `M142 P1 R30
   S40 U0.3|0.5|0.7 V1 O45` for PLA, and `M142 P1 R50 S55 U0 V0.5 O55` for PETG (measured 30
-  November 2026 on the Textured PEI, High Temp and Engineering plates); a PETG file with the
-  PLA values, a PLA file with the PETG values and either in a TPU job are refused. When rows
+  November 2026 on the Textured PEI, High Temp and Engineering plates), and `M142 P1 R30 S40
+  U0.7 V1 O45` for TPU (all five Generic TPU slices of 1 December 2026, once in the print; U is
+  the preset's auxiliary fan of 70); a PETG file with the PLA values and a PLA file with the
+  PETG values are refused; in a TPU job the PETG values and PLA's U 0.3 and 0.5 are refused, the
+  TPU line in a PETG job is refused, and in a PLA job the TPU line passes by PLA's own row (it is
+  PLA's U 0.7 form). The start
+  routine's two detection lines are held to families too: `M1015.3 S0` and `M1015.4 S1 K1 H0.4`
+  to PLA and PETG (seen in every PLA and PETG slice), `M1015.3 S1 H0.4` and `M1015.4 S0 K0
+  H0.4` to TPU (Generic TPU on the 0.4 mm nozzle, Textured PEI, 1 December 2026), each family
+  passing only its own values and only in the start routine; the end routine's `M1015.3 S0`
+  holds for every job. The two TPU rows carry the review sentence "For TPU the printer's start
+  routine switches its clog detection on and its check for printing without filament off (the
+  routine's own description). Hotend lets exactly these two lines through for TPU and nowhere
+  else." So a TPU job has three rows of its own: the two detection lines and the chamber
+  cooling line. The check has no way to require a line, so it does not demand them. The audit
+  entry of a delivery (`starting`, `handed_off`, `exported`) names every line the check let
+  through for the job's family only, as `family_lines` (`<command> (<section>)`). When rows
   for the section exist but every one is held to other families, the line is refused as
   `family_not_measured` in plain words: the values of this line are known only for a job of PLA
-  or PETG alone, and how this job is planned (as TPU, as PLA and PETG together, or naming no
+  or PETG or TPU alone, and how this job is planned (as TPU, as PLA and PETG together, or naming no
   family). A line in a section where no row stands keeps `command_out_of_place`. Loading the
   file refuses a row with a parameter that has no limit, a row of unknown meaning that is
   taken to leave the nozzle in place without a reason, a configuration row without

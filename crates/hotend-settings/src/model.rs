@@ -112,6 +112,7 @@ token_enum! {
         SupportsThreshold => "supports.threshold_deg",
         SupportsWhere => "supports.where",
         OuterWallSpeedCap => "motion.outer_wall_speed_cap_mm_s",
+        OverhangWallSpeedCap => "motion.overhang_wall_speed_cap_mm_s",
         SpeedCap => "motion.speed_cap_mm_s",
         AccelCap => "motion.accel_cap_mm_s2",
         OuterWallAccelCap => "motion.outer_wall_accel_cap_mm_s2",
@@ -163,6 +164,7 @@ impl Field {
             Field::SupportsThreshold => "support angle",
             Field::SupportsWhere => "where supports may stand",
             Field::OuterWallSpeedCap => "outer wall speed limit",
+            Field::OverhangWallSpeedCap => "outer wall speed limit on overhangs",
             Field::SpeedCap => "speed limit",
             Field::AccelCap => "acceleration limit",
             Field::OuterWallAccelCap => "outer wall acceleration limit",
@@ -874,6 +876,21 @@ impl PrintSettings {
             .get(field.index())
             .copied()
             .unwrap_or(Value::Unset)
+    }
+
+    /// The same settings with `field` left as the installed profile has it, for a measurement
+    /// that compares a slice with and without one value. No plan is made this way. Refused for
+    /// a field that must have a value.
+    pub fn without(&self, field: Field) -> Result<Self, RangeError> {
+        bounds::check(field, &Value::Unset)?;
+        let mut values = self.values.clone();
+        if let Some(slot) = values.get_mut(field.index()) {
+            *slot = Value::Unset;
+        }
+        Ok(Self {
+            values,
+            filaments: self.filaments.clone(),
+        })
     }
 
     /// Every field with its value, in the order of [`Field::ALL`].

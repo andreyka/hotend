@@ -57,6 +57,7 @@ pub const fn side(field: Field) -> Side {
         | Field::AuxFanFirstLayers
         | Field::AuxFanMax
         | Field::OuterWallSpeedCap
+        | Field::OverhangWallSpeedCap
         | Field::SpeedCap
         | Field::AccelCap
         | Field::OuterWallAccelCap

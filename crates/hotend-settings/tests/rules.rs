@@ -1172,17 +1172,17 @@ fn what_cannot_be_printed_is_blocked_with_a_code_and_a_sentence() {
     for (id, blocked) in [
         ("tpu-85a", true),
         ("tpu-90a", false),
-        ("tpu-95a", false),
+        ("tpu-95a-hf", false),
         ("tpu-generic", false),
     ] {
         let plan = plan(&common::inputs_with_material(soft.clone(), id));
         assert_eq!(plan.blocked.is_some(), blocked, "{id}");
         if !blocked {
-            // The 90A grade has a flow cap, and so has a filament whose hardness the id
-            // does not name; 95A is harder than every grade of the card.
+            // The 90A grade has a flow cap; `tpu-95a-hf` is harder than every grade of the card,
+            // and a filament whose hardness is not stated has no grade.
             assert_eq!(
                 value(&plan, Field::MaxFlowCap),
-                if id == "tpu-95a" {
+                if matches!(id, "tpu-95a-hf" | "tpu-generic") {
                     Value::Unset
                 } else {
                     Value::Decimal(2.5)
@@ -1507,6 +1507,17 @@ fn every_decision_has_a_sentence_and_every_sentence_is_reached() {
         }
     }
     notices.insert(book().refused_facts().unwrap().blocked.unwrap().code);
+    // TPU on the High Temp plate, under the book that allows it there as the material table
+    // does: the level sentence for a bed and speeds that do not change with the level.
+    let allowing = common::tpu_on_every_plate_book();
+    let thin = foot(600.0, 600.0, 90.0, 5.0);
+    let tpu_high_temp = allowing
+        .plan(&inputs(Family::Tpu, PlateType::HighTemp, vec![thin]))
+        .unwrap();
+    for decision in &tpu_high_temp.decisions {
+        check(&decision.sentence);
+        decisions.insert(decision.sentence_id);
+    }
     // The note of a supported piece laid out alone: given by the core from the plate's
     // layout, through the rule book, in place of `supports_room`.
     let supported = named
@@ -2188,4 +2199,196 @@ fn a_plate_whose_tallest_piece_reaches_the_measured_height_is_blocked() {
         false,
     );
     assert!(unknown.blocked.is_none(), "{:?}", unknown.blocked);
+}
+
+/// A material no longer offered is blocked before anything else, with the one to choose
+/// instead; a flexible material whose hardness the id does not state gets one note, and one
+/// that names its hardness does not.
+#[test]
+fn a_retired_material_is_blocked_and_an_unstated_hardness_is_noted() {
+    let retired = plan(&common::inputs_with_material(common::sleeve(), "tpu-95a"));
+    let blocked = retired.blocked.as_ref().unwrap();
+    assert_eq!(blocked.code, "material_retired");
+    assert_eq!(
+        blocked.sentence,
+        "This material is no longer offered; choose Generic TPU."
+    );
+    assert!(retired.settings.is_none());
+    let note = "This TPU profile is meant for TPU of about 95A; softer TPU (90A, 85A) is not \
+                supported yet.";
+    for (id, noted) in [
+        ("tpu-generic", true),
+        ("tpu-90a", false),
+        ("tpu-95a-hf", false),
+    ] {
+        let plan = plan(&common::inputs_with_material(common::sleeve(), id));
+        assert!(plan.blocked.is_none(), "{id}: {:?}", plan.blocked);
+        let notes: Vec<&str> = plan
+            .notes
+            .iter()
+            .filter(|notice| notice.code == "flexible_hardness_unstated")
+            .map(|notice| notice.sentence.as_str())
+            .collect();
+        assert_eq!(notes, if noted { vec![note] } else { Vec::new() }, "{id}");
+    }
+}
+
+/// Every rule that reads the hardness (MAT-2, the grade's flow cap and its list lines): with
+/// the hardness not stated each writes nothing and blocks nothing, and only the note says so;
+/// with a stated soft grade each behaves as before.
+#[test]
+fn an_unstated_hardness_fires_no_rule_that_reads_a_grade() {
+    let soft = common::corpus()
+        .into_iter()
+        .find(|(name, _)| name == "blocked/tpu-85a")
+        .map(|(_, inputs)| inputs)
+        .unwrap();
+    let flow = |plan: &PrintPlan| value(plan, Field::MaxFlowCap);
+    let notes = |plan: &PrintPlan| -> Vec<&'static str> {
+        plan.notes.iter().map(|notice| notice.code).collect()
+    };
+    // Not stated: no cap, no grade line, not blocked; the note once.
+    for inputs in [common::sleeve(), soft.clone()] {
+        let unstated = plan(&common::inputs_with_material(inputs, "tpu-generic"));
+        assert!(unstated.blocked.is_none(), "{:?}", unstated.blocked);
+        assert_eq!(flow(&unstated), Value::Unset);
+        assert_eq!(
+            notes(&unstated)
+                .iter()
+                .filter(|code| **code == "flexible_hardness_unstated")
+                .count(),
+            1
+        );
+        let lines: Vec<&str> = unstated
+            .checklist
+            .items
+            .iter()
+            .map(|item| item.id)
+            .collect();
+        assert!(!lines.contains(&"tpu.load"), "{lines:?}");
+    }
+    // Stated soft grades as before: 90A capped with the loading line, 85A refused (MAT-2).
+    let ninety = plan(&common::inputs_with_material(common::sleeve(), "tpu-90a"));
+    assert_eq!(flow(&ninety), Value::decimal(2.5));
+    assert!(
+        ninety
+            .checklist
+            .items
+            .iter()
+            .any(|item| item.id == "tpu.load")
+    );
+    assert!(!notes(&ninety).contains(&"flexible_hardness_unstated"));
+    let eighty_five = plan(&common::inputs_with_material(soft, "tpu-85a"));
+    assert_eq!(
+        eighty_five.blocked.map(|notice| notice.code),
+        Some("material_not_printable")
+    );
+}
+
+/// Generic TPU is measured on the Textured PEI Plate only: on every other plate the plan is
+/// blocked before slicing, each with its one code and sentence, and on Textured PEI it plans.
+#[test]
+fn tpu_plans_on_the_textured_plate_only() {
+    let piece = || vec![foot(1200.0, 480.0, 160.0, 12.0)];
+    for (plate, code, sentence) in [
+        (
+            PlateType::Cool,
+            "plate_material_conflict",
+            "TPU must not be printed on the Cool Plate. Put the Textured PEI plate on and tell Hotend.",
+        ),
+        (
+            PlateType::HighTemp,
+            "plate_unmeasured_for_material",
+            "Generic TPU is measured on the Textured PEI Plate only; choose that plate for this print.",
+        ),
+        (
+            PlateType::Engineering,
+            "plate_unmeasured_for_material",
+            "Generic TPU is measured on the Textured PEI Plate only; choose that plate for this print.",
+        ),
+    ] {
+        let inputs =
+            common::inputs_with_material(inputs(Family::Tpu, plate, piece()), "tpu-generic");
+        let blocked = plan(&inputs).blocked.expect("blocked");
+        assert_eq!(
+            (blocked.code, blocked.sentence.as_str()),
+            (code, sentence),
+            "{plate:?}"
+        );
+    }
+    let textured = common::inputs_with_material(
+        inputs(Family::Tpu, PlateType::TexturedPei, piece()),
+        "tpu-generic",
+    );
+    let planned = plan(&textured);
+    assert!(planned.blocked.is_none(), "{:?}", planned.blocked);
+    assert_eq!(value(&planned, Field::OuterWallSpeedCap), Value::Whole(30));
+}
+
+/// The outer wall limit holds on overhangs too: every plan of the corpus, the proven corpus and
+/// the generated plates that carries an outer wall limit carries the overhang limit with the
+/// same value, and none carries one without the other.
+#[test]
+fn every_plan_with_an_outer_wall_limit_has_the_same_limit_on_overhangs() {
+    let mut with_limit = 0;
+    for inputs in corpus()
+        .into_iter()
+        .chain(common::proven_corpus())
+        .map(|(_, inputs)| inputs)
+        .chain(generated(300))
+    {
+        let plan = plan(&inputs);
+        if plan.blocked.is_some() {
+            continue;
+        }
+        let outer = value(&plan, Field::OuterWallSpeedCap);
+        let overhang = value(&plan, Field::OverhangWallSpeedCap);
+        assert_eq!(outer, overhang);
+        with_limit += usize::from(outer != Value::Unset);
+    }
+    assert!(
+        with_limit > 0,
+        "no plan of the corpus has an outer wall limit"
+    );
+}
+
+/// The card's refusal names a code whose sentence the catalogue has, on a refused plate only.
+#[test]
+fn a_cards_refusal_needs_its_sentence_and_a_refused_plate() {
+    let rules = include_str!("../data/print-rules.toml");
+    let cards = include_str!("../data/print-cards.toml");
+    let intents = include_str!("../data/intents.toml");
+    let sentences = include_str!("../data/sentences.toml");
+    let refused = "[card.plate.high-temp]\nstatus = \"refused\"\nrefusal = \"plate_unmeasured_for_material\"\n";
+    assert_eq!(cards.matches(refused).count(), 1);
+    // A code the sentences do not have.
+    let unknown = cards.replace(
+        refused,
+        "[card.plate.high-temp]\nstatus = \"refused\"\nrefusal = \"no_such_notice\"\n",
+    );
+    let error = RuleBook::from_toml(rules, &unknown, intents, sentences)
+        .err()
+        .map(|error| error.to_string());
+    assert!(
+        error.as_deref().is_some_and(|error| error.contains(
+            "the TPU card refuses the high-temp plate with `no_such_notice`, which has no sentence"
+        )),
+        "{error:?}"
+    );
+    // A refusal on a plate that is not refused.
+    let textured = "[card.plate.textured-pei]\nstatus = \"ok\"\nglue = \"no\"\nbed = [35, 35]";
+    assert_eq!(cards.matches(textured).count(), 1);
+    let on_ok = cards.replace(
+        textured,
+        "[card.plate.textured-pei]\nstatus = \"ok\"\nrefusal = \"plate_unmeasured_for_material\"\nglue = \"no\"\nbed = [35, 35]",
+    );
+    let error = RuleBook::from_toml(rules, &on_ok, intents, sentences)
+        .err()
+        .map(|error| error.to_string());
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|error| error.contains("only a refused plate names a refusal")),
+        "{error:?}"
+    );
 }

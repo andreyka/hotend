@@ -24,7 +24,7 @@ const CASE: &str = "scenarios/sample-phone-case/model.py";
 /// The material of the scenario: the flexible one a stretch fit needs.
 fn tpu() -> MaterialContext {
     MaterialContext {
-        id: "tpu-95a".into(),
+        id: "tpu-generic".into(),
         family: "TPU".into(),
         density_g_cm3: None,
         max_overhang_deg: None,

@@ -251,6 +251,105 @@ pub fn slender_settings_on(plate: PlateType) -> PrintSettings {
     .expect("the slender plan is not blocked")
 }
 
+/// A thin-walled shell of Generic TPU (walls of 1.5 mm, as a phone case has) from the outside
+/// holder of the main nozzle on the Textured PEI plate, as the rules plan it: the outer wall
+/// at most 30 mm/s, leaning walls included.
+pub fn tpu_settings() -> PrintSettings {
+    tpu_settings_under(RuleBook::builtin().unwrap())
+}
+
+/// [`tpu_settings`] without the card's limit for the outer wall: the installed profile's own
+/// speeds, for the comparison a measurement needs. No build of Hotend plans like this.
+pub fn tpu_settings_without_the_outer_wall_cap() -> PrintSettings {
+    let cap = "outer_wall_cap_mm_s = 30\nouter_wall_cap_mark = \"judgment\"\n";
+    tpu_settings_with_data(&[], &[(cap, "")])
+}
+
+/// [`tpu_settings`] with the card's limit for the outer wall at `cap` mm/s in place of 30.
+pub fn tpu_settings_with_the_outer_wall_cap(cap: u32) -> PrintSettings {
+    let line = "outer_wall_cap_mm_s = 30\n";
+    let new = format!("outer_wall_cap_mm_s = {cap}\n");
+    tpu_settings_with_data(&[], &[(line, new.as_str())])
+}
+
+/// [`tpu_settings`] with the outer wall limit, but with its decision on overhangs taken out:
+/// the slicer's own overhang speeds, for the comparison a measurement needs. No plan is like
+/// this; the test makes it from the plan's settings.
+pub fn tpu_settings_without_the_overhang_limit() -> PrintSettings {
+    tpu_settings()
+        .without(hotend_settings::model::Field::OverhangWallSpeedCap)
+        .unwrap()
+}
+
+/// [`tpu_settings`] under the rule data with each `(old, new)` of `rules` and `cards` replaced
+/// (each old text exactly once).
+fn tpu_settings_with_data(rules: &[(&str, &str)], cards: &[(&str, &str)]) -> PrintSettings {
+    let change = |text: &str, edits: &[(&str, &str)]| {
+        let mut text = text.to_owned();
+        for (old, new) in edits {
+            assert_eq!(text.matches(old).count(), 1, "{old}");
+            text = text.replace(old, new);
+        }
+        text
+    };
+    tpu_settings_under(
+        &RuleBook::from_toml(
+            &change(
+                include_str!("../../../hotend-settings/data/print-rules.toml"),
+                rules,
+            ),
+            &change(
+                include_str!("../../../hotend-settings/data/print-cards.toml"),
+                cards,
+            ),
+            include_str!("../../../hotend-settings/data/intents.toml"),
+            include_str!("../../../hotend-settings/data/sentences.toml"),
+        )
+        .unwrap(),
+    )
+}
+
+fn tpu_settings_under(book: &RuleBook) -> PrintSettings {
+    let mut piece = piece_facts(400.0, 400.0, 60.0, 10.0);
+    piece.min_wall_mm = Some(1.5);
+    let material = MaterialId::parse("tpu-generic").unwrap();
+    let slot = SpoolSlot::ExternalMain;
+    let mut inputs = inputs_on(
+        piece,
+        Changes::none(),
+        Capabilities::none(),
+        PlateType::TexturedPei,
+    );
+    inputs.facts = PlateFacts::new(Family::Tpu, inputs.facts.pieces().to_vec()).unwrap();
+    inputs.material = material.clone();
+    inputs.setup = Setup::new(
+        Some(PlateType::TexturedPei),
+        vec![Spool {
+            slot,
+            material_id: material,
+            family: Family::Tpu,
+            colour: Colour::parse("#898989").unwrap(),
+            silk: false,
+        }],
+    )
+    .unwrap();
+    inputs.printer = PrinterFacts::new(
+        0.4,
+        0.28,
+        70,
+        vec![SlotFeed {
+            slot,
+            nozzle_id: 1,
+            main: true,
+        }],
+    )
+    .unwrap();
+    book.plan(&inputs)
+        .unwrap()
+        .settings
+        .expect("the TPU plan is not blocked")
+}
+
 /// The settings block a slicer would echo for `settings`, as `(key, value)` lines: the asked
 /// value for every field that applies, a made-up value inside the field range for the others,
 /// the sticking baseline for an unwritten sticking field. Six-entry keys are echoed per

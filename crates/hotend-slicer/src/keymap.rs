@@ -1197,6 +1197,12 @@ mod tests {
                 "support_threshold_angle",
                 "support_on_build_plate_only",
                 "outer_wall_speed",
+                "overhang_1_4_speed",
+                "overhang_2_4_speed",
+                "overhang_3_4_speed",
+                "overhang_4_4_speed",
+                "overhang_totally_speed",
+                "bridge_speed",
                 "inner_wall_speed",
                 "sparse_infill_speed",
                 "internal_solid_infill_speed",
@@ -1241,14 +1247,17 @@ mod tests {
                 "enable_support",
                 "support_on_build_plate_only",
                 "outer_wall_speed",
+                "overhang_2_4_speed",
+                "bridge_speed",
                 "default_acceleration",
                 "outer_wall_acceleration",
                 "enable_prime_tower",
                 "filament_colour",
             ]
         );
-        // The four level-2 rows: measured on Textured PEI only, for exactly the sliced texts and,
-        // for the limits, the six entries written there.
+        // The four level-2 rows, the TPU outer wall limit (30) and its overhang speed: measured
+        // on Textured PEI only, for exactly the sliced texts and, for the limits, the six entries
+        // written there.
         type Scoped<'a> = (&'a str, &'a [String], &'a [PlateType], &'a [Vec<String>]);
         let scoped: Vec<Scoped> = keymap()
             .rows()
@@ -1283,9 +1292,26 @@ mod tests {
                 ),
                 (
                     "outer_wall_speed",
-                    texts("100").as_slice(),
+                    &["100".to_owned(), "30".to_owned()][..],
                     &textured[..],
-                    six("100", "50").as_slice()
+                    &[six("100", "50")[0].clone(), six("30", "30")[0].clone()][..]
+                ),
+                (
+                    "overhang_2_4_speed",
+                    texts("30").as_slice(),
+                    &textured[..],
+                    six("30", "30").as_slice()
+                ),
+                (
+                    "bridge_speed",
+                    &["30".to_owned(), "100".to_owned()][..],
+                    &textured[..],
+                    &[
+                        six("30", "30")[0].clone(),
+                        ["50", "50", "50", "50", "100", "100"]
+                            .map(str::to_owned)
+                            .to_vec()
+                    ][..]
                 ),
                 (
                     "default_acceleration",
@@ -1445,7 +1471,7 @@ mod tests {
     fn a_row_measured_on_some_plates_or_lists_is_checked_on_load() {
         let base = KEYMAP_TOML;
         let first = "verified_texts = [\"0.25\"]\nverified_plates = [\"textured-pei\"]";
-        let speeds = "verified_written = [[\"100\", \"100\", \"100\", \"50\", \"50\", \"50\"]]";
+        let speeds = "verified_written = [[\"100\", \"100\", \"100\", \"50\", \"50\", \"50\"], [\"30\", \"30\", \"30\", \"30\", \"30\", \"30\"]]";
         for (from, to, error) in [
             (
                 first,

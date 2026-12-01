@@ -326,4 +326,208 @@ G1 X19.8 Y29.8 Z0.8 E1
         let error = stand_in.export_project(&job).unwrap_err();
         assert_eq!(error.code(), "project_export_failed");
     }
+
+    /// The slender PLA plan (level 2, outer wall and its overhangs at 100) through the keymap
+    /// and the profile helper: on Textured PEI `bridge_speed`, installed 50, 50, 50, 50, 200,
+    /// 200, is written 50, 50, 50, 50, 100, 100 (as the real slice of 1 December 2026 wrote it)
+    /// and the overhang steps stay as installed; on the Cool Plate the same plan is refused before
+    /// the program runs with today's code (its outer wall limit is measured on Textured PEI only).
+    #[test]
+    fn the_slender_pla_plan_writes_the_measured_bridge_speed_on_textured_pei_only() {
+        use hotend_settings::model::PlateType;
+        if !sandbox_ready(
+            "the_slender_pla_plan_writes_the_measured_bridge_speed_on_textured_pei_only",
+        ) {
+            return;
+        }
+        let tree = recipe_tree();
+        tree.put(
+            "process",
+            "0.20mm Standard @BBL X2D",
+            r#"{"type": "process", "name": "0.20mm Standard @BBL X2D", "from": "system",
+                "instantiation": "true", "inherits": "fdm_process_common",
+                "layer_height": "0.2", "initial_layer_print_height": "0.2",
+                "brim_width": "5", "brim_object_gap": "0.1",
+                "skirt_loops": "0", "initial_layer_speed": ["50", "50", "50", "50", "50", "50"],
+                "initial_layer_infill_speed": ["105", "105", "105", "105", "105", "105"],
+                "outer_wall_speed": ["200", "500", "500", "50", "50", "50"],
+                "overhang_1_4_speed": ["0", "0", "0", "0", "0", "0"],
+                "overhang_2_4_speed": ["50", "50", "50", "50", "50", "50"],
+                "overhang_3_4_speed": ["30", "20", "20", "30", "20", "20"],
+                "overhang_4_4_speed": ["10", "10", "10", "10", "10", "10"],
+                "overhang_totally_speed": ["10", "10", "10", "10", "10", "10"],
+                "bridge_speed": ["50", "50", "50", "50", "200", "200"],
+                "default_acceleration": ["10000", "10000", "10000", "1000", "1000", "1000"],
+                "outer_wall_acceleration": ["5000", "5000", "5000", "1000", "1000", "1000"],
+                "enable_support": "0", "enable_prime_tower": "1",
+                "sparse_infill_density": "15%", "sparse_infill_pattern": "grid",
+                "seam_position": "aligned",
+                "compatible_printers": ["Bambu Lab X2D 0.4 nozzle"]}"#,
+        );
+        let slicer = tree.slicer();
+        let silent = Script::new(SlicerKind::BambuStudio, "echo ran > ran.txt; exit 0");
+
+        let dir = JobDir::new(&["box_20x30x10.3mf"]);
+        let mut job = recipe_job(&dir);
+        job.print_settings = Some(slender_settings());
+        let error = slicer.slice_with(&silent.installation, &job).unwrap_err();
+        assert_eq!(error.code(), "result_missing", "{error}");
+        let process = job_profile(&dir, "process.json");
+        assert_eq!(
+            process["bridge_speed"],
+            serde_json::json!(["50", "50", "50", "50", "100", "100"])
+        );
+        assert_eq!(
+            process["overhang_2_4_speed"],
+            serde_json::json!(["50", "50", "50", "50", "50", "50"])
+        );
+
+        let dir = JobDir::new(&["box_20x30x10.3mf"]);
+        let mut job = recipe_job(&dir);
+        job.print_settings = Some(slender_settings_on(PlateType::Cool));
+        job.bed_type = Some("cool".into());
+        let error = slicer.slice_with(&silent.installation, &job).unwrap_err();
+        assert_eq!(error.code(), "setting_unmeasured", "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("outer wall speed limit of 100 mm/s"),
+            "{error}"
+        );
+        assert!(!dir.path.join("ran.txt").exists());
+    }
+
+    /// [`recipe_tree`] with the outer wall and overhang speeds the TPU plan limits and a TPU
+    /// filament profile, with made-up stock values in the installed shape (an overhang step of
+    /// 0 is the slicer's "no slowdown").
+    fn tpu_tree() -> SystemTree {
+        let tree = recipe_tree();
+        tree.put(
+            "process",
+            "0.20mm Standard @BBL X2D",
+            r#"{"type": "process", "name": "0.20mm Standard @BBL X2D", "from": "system",
+                "instantiation": "true", "inherits": "fdm_process_common",
+                "layer_height": "0.2", "initial_layer_print_height": "0.2",
+                "brim_width": "5", "brim_object_gap": "0.1",
+                "skirt_loops": "0", "initial_layer_speed": ["50", "50", "50", "50", "50", "50"],
+                "initial_layer_infill_speed": ["105", "105", "105", "105", "105", "105"],
+                "outer_wall_speed": ["200", "500", "500", "50", "50", "50"],
+                "overhang_1_4_speed": ["0", "0", "0", "0", "0", "0"],
+                "overhang_2_4_speed": ["50", "50", "50", "50", "50", "50"],
+                "overhang_3_4_speed": ["30", "20", "20", "30", "20", "20"],
+                "overhang_4_4_speed": ["10", "10", "10", "10", "10", "10"],
+                "overhang_totally_speed": ["10", "10", "10", "10", "10", "10"],
+                "bridge_speed": ["50", "50", "50", "50", "200", "200"],
+                "enable_support": "0", "enable_prime_tower": "1",
+                "sparse_infill_density": "15%", "sparse_infill_pattern": "grid",
+                "seam_position": "aligned",
+                "compatible_printers": ["Bambu Lab X2D 0.4 nozzle"]}"#,
+        );
+        tree.put(
+            "filament",
+            "Generic TPU @BBL X2D 0.4 nozzle",
+            r#"{"type": "filament", "name": "Generic TPU @BBL X2D 0.4 nozzle", "from": "system",
+                "instantiation": "true", "inherits": "fdm_filament_common",
+                "filament_type": ["TPU"], "filament_density": ["1.24"],
+                "textured_plate_temp": ["40"], "textured_plate_temp_initial_layer": ["40"],
+                "close_fan_the_first_x_layers": ["1"], "first_x_layer_fan_speed": ["40"],
+                "additional_cooling_fan_speed": ["70"],
+                "compatible_printers": ["Bambu Lab X2D 0.4 nozzle"]}"#,
+        );
+        tree
+    }
+
+    fn tpu_job(dir: &JobDir, settings: hotend_settings::PrintSettings) -> hotend_slicer::SliceJob {
+        let mut job = placed_box_job(dir);
+        job.filaments = vec![filament(1, "tpu-generic", "TPU", 1)];
+        job.bed_type = Some("textured-pei".into());
+        job.print_settings = Some(settings);
+        job.nozzle_diameter_mm = Some(0.4);
+        job
+    }
+
+    /// The TPU plan's outer wall limit, on overhangs too, through the keymap and the profile
+    /// helper: exactly the measured entries are written (30 everywhere for the outer wall and
+    /// for the overhang step installed above it); the overhang steps at or below 30 stay as
+    /// installed, an entry of 0 stays 0; a plan without the limit leaves everything installed;
+    /// another limit is refused before the program runs.
+    #[test]
+    fn the_tpu_plans_outer_wall_limit_is_written_only_as_measured() {
+        if !sandbox_ready("the_tpu_plans_outer_wall_limit_is_written_only_as_measured") {
+            return;
+        }
+        let tree = tpu_tree();
+        let slicer = tree.slicer();
+        let silent = Script::new(SlicerKind::BambuStudio, "echo ran > ran.txt; exit 0");
+        let thirty = serde_json::json!(["30", "30", "30", "30", "30", "30"]);
+        let installed = [
+            (
+                "outer_wall_speed",
+                serde_json::json!(["200", "500", "500", "50", "50", "50"]),
+            ),
+            (
+                "overhang_1_4_speed",
+                serde_json::json!(["0", "0", "0", "0", "0", "0"]),
+            ),
+            (
+                "overhang_2_4_speed",
+                serde_json::json!(["50", "50", "50", "50", "50", "50"]),
+            ),
+            (
+                "overhang_3_4_speed",
+                serde_json::json!(["30", "20", "20", "30", "20", "20"]),
+            ),
+            (
+                "overhang_4_4_speed",
+                serde_json::json!(["10", "10", "10", "10", "10", "10"]),
+            ),
+            (
+                "overhang_totally_speed",
+                serde_json::json!(["10", "10", "10", "10", "10", "10"]),
+            ),
+            (
+                "bridge_speed",
+                serde_json::json!(["50", "50", "50", "50", "200", "200"]),
+            ),
+        ];
+        let run = |settings| {
+            let dir = JobDir::new(&["box_20x30x10.3mf"]);
+            let error = slicer
+                .slice_with(&silent.installation, &tpu_job(&dir, settings))
+                .unwrap_err();
+            assert_eq!(error.code(), "result_missing", "{error}");
+            job_profile(&dir, "process.json")
+        };
+
+        let limited = run(tpu_settings());
+        for (key, value) in &installed {
+            let expected = match *key {
+                "outer_wall_speed" | "overhang_2_4_speed" | "bridge_speed" => &thirty,
+                _ => value,
+            };
+            assert_eq!(&limited[key], expected, "{key}");
+        }
+        let unlimited = run(tpu_settings_without_the_outer_wall_cap());
+        for (key, value) in &installed {
+            assert_eq!(&unlimited[key], value, "{key}");
+        }
+
+        for cap in [25, 60] {
+            let dir = JobDir::new(&["box_20x30x10.3mf"]);
+            let error = slicer
+                .slice_with(
+                    &silent.installation,
+                    &tpu_job(&dir, tpu_settings_with_the_outer_wall_cap(cap)),
+                )
+                .unwrap_err();
+            assert_eq!(error.code(), "setting_unmeasured", "{cap}: {error}");
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("outer wall speed limit of {cap} mm/s")),
+                "{error}"
+            );
+            assert!(!dir.path.join("ran.txt").exists(), "{cap}: the program ran");
+        }
+    }
 }

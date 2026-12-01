@@ -470,7 +470,8 @@ tokens = { everywhere = "0", bed_only = "1" }
 # with this key on and off, 14 real slices. Verified on Textured PEI only
 # (`verified_plates`) and for the six entries written there. Highest outer-wall feed on later
 # layers: 100.0 on; off 159.12 (pla-generic) and 200.0 (pla-basic). The proof checks it from
-# the commands (`outer_wall_speed`).
+# the commands (`outer_wall_speed`). 30 is the TPU card limit, sliced with Generic TPU on Textured
+# PEI on 1 December 2026 (PC local date); 100 was sliced with PLA.
 [[map]]
 field = "motion.outer_wall_speed_cap_mm_s"
 role = "process"
@@ -482,9 +483,111 @@ absent = "refuse"
 min = 20
 max = 200
 verified = true
-verified_texts = ["100"]
+verified_texts = ["100", "30"]
 verified_plates = ["textured-pei"]
-verified_written = [["100", "100", "100", "50", "50", "50"]]
+verified_written = [["100", "100", "100", "50", "50", "50"], ["30", "30", "30", "30", "30", "30"]]
+
+# The outer wall on overhangs: the slicer prints an outer wall that leans out at its stepped
+# overhang speeds (`overhang_1_4_speed` to `overhang_4_4_speed`, by how far the line hangs out)
+# and `overhang_totally_speed`, not at `outer_wall_speed`. Measured 1 December 2026 (PC local
+# date), Linux command line 02.09.01.70, X2D, Textured PEI, Generic TPU with the outer wall at
+# 30: walls leaning out 27 and 37 degrees ran at 36.0 and 42.43 mm/s with `overhang_2_4_speed`
+# installed at 50 (42.43 is the filament's flow limit), and at 30.0 with it at 30; the other
+# steps are installed at or below 30 (0, 30/20, 10, 10). Each row lowers its entries to the
+# plan's limit and raises none; an entry of 0 is the slicer's "no slowdown" (the wall's own
+# speed, which `outer_wall_speed` limits) and stays 0 (`zero_is_off`). Only
+# `overhang_2_4_speed` was written in a real slice (30); the others are used as installed.
+[[map]]
+field = "motion.overhang_wall_speed_cap_mm_s"
+role = "process"
+key = "overhang_1_4_speed"
+shape = "per_variant"
+form = "integer"
+op = "cap"
+absent = "refuse"
+min = 0
+max = 200
+zero_is_off = true
+verified = false
+
+[[map]]
+field = "motion.overhang_wall_speed_cap_mm_s"
+role = "process"
+key = "overhang_2_4_speed"
+shape = "per_variant"
+form = "integer"
+op = "cap"
+absent = "refuse"
+min = 0
+max = 200
+zero_is_off = true
+verified = true
+verified_texts = ["30"]
+verified_plates = ["textured-pei"]
+verified_written = [["30", "30", "30", "30", "30", "30"]]
+
+[[map]]
+field = "motion.overhang_wall_speed_cap_mm_s"
+role = "process"
+key = "overhang_3_4_speed"
+shape = "per_variant"
+form = "integer"
+op = "cap"
+absent = "refuse"
+min = 0
+max = 200
+zero_is_off = true
+verified = false
+
+[[map]]
+field = "motion.overhang_wall_speed_cap_mm_s"
+role = "process"
+key = "overhang_4_4_speed"
+shape = "per_variant"
+form = "integer"
+op = "cap"
+absent = "refuse"
+min = 0
+max = 200
+zero_is_off = true
+verified = false
+
+[[map]]
+field = "motion.overhang_wall_speed_cap_mm_s"
+role = "process"
+key = "overhang_totally_speed"
+shape = "per_variant"
+form = "integer"
+op = "cap"
+absent = "refuse"
+min = 0
+max = 200
+zero_is_off = true
+verified = false
+
+# `bridge_speed` sets the slicer's `Overhang wall` lines: wall lines that hang over nothing.
+# Measured 1 December 2026 (PC local date), Linux command line 02.09.01.70, X2D, Textured PEI:
+# in the sample phone case in Generic TPU 20 such lines ran at 39.3 mm/s (the installed 50,
+# held by the filament's flow limit at the 0.45 mm inner wall line) and at 30.0 with this key
+# at 30, nothing else changing (the `Bridge` feature follows the filament's own bridge speed);
+# lowering `inner_wall_speed` or `overhang_1_4_speed` did not move them; a 45 degree box with
+# no such lines was the same with it at 30. Verified on Textured PEI for 30 (Generic TPU) and
+# 100 (PLA at level 2, the Bowden entries of 200 lowered), with the entries written there.
+[[map]]
+field = "motion.overhang_wall_speed_cap_mm_s"
+role = "process"
+key = "bridge_speed"
+shape = "per_variant"
+form = "integer"
+op = "cap"
+absent = "refuse"
+min = 0
+max = 200
+zero_is_off = true
+verified = true
+verified_texts = ["30", "100"]
+verified_plates = ["textured-pei"]
+verified_written = [["30", "30", "30", "30", "30", "30"], ["50", "50", "50", "50", "100", "100"]]
 
 [[map]]
 field = "motion.speed_cap_mm_s"

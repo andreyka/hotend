@@ -97,6 +97,8 @@ pub struct GcodeFacts {
     pub end_start: String,
     /// The feature of the outer wall, whose speed and acceleration have limits of their own.
     pub outer_wall_feature: String,
+    /// The feature of wall lines that hang over nothing, held to the outer wall's speed limit.
+    pub overhang_wall_feature: String,
     /// The features of support material, on any layer: support is present exactly when the
     /// file has an extruding move under one of them.
     pub support_features: Vec<String>,
@@ -140,6 +142,7 @@ impl GcodeFacts {
             &facts.start_end,
             &facts.end_start,
             &facts.outer_wall_feature,
+            &facts.overhang_wall_feature,
         ];
         if !words.iter().all(|text| word(text)) {
             return Err("a marker word has a character that is not allowed".into());
@@ -276,6 +279,10 @@ pub struct PartMoves {
     pub outer_wall_moves: u64,
     /// The highest feed rate of the outer wall on layer 2 and up, in mm/s.
     pub outer_wall_feed_max_mm_s: Option<f64>,
+    /// The highest feed rate of wall lines that hang over nothing on layer 2 and up, mm/s.
+    pub overhang_wall_feed_max_mm_s: Option<f64>,
+    /// Such moves with no feed rate commanded before them.
+    pub overhang_wall_feed_unknown: u64,
     /// Outer wall moves on layer 2 and up with no feed rate commanded before them.
     pub outer_wall_feed_unknown: u64,
     /// The highest acceleration in force at an extruding move on layer 2 and up, mm/s².
@@ -312,6 +319,7 @@ struct State<'a> {
     /// any other form.
     accel: Option<f64>,
     feature_is_outer_wall: bool,
+    feature_is_overhang_wall: bool,
     /// The start routine's end marker was seen.
     after_start: bool,
     /// The end routine's start marker was seen: its moves are not the part's.
@@ -392,6 +400,7 @@ impl State<'_> {
             self.feature = Some(facts.feature_index(name));
             self.feature_is_brim = name == facts.brim_feature;
             self.feature_is_outer_wall = name == facts.outer_wall_feature;
+            self.feature_is_overhang_wall = name == facts.overhang_wall_feature;
             self.feature_is_support = facts.support_features.iter().any(|known| known == name);
             return;
         }
@@ -578,6 +587,7 @@ impl State<'_> {
     fn part_move(&mut self) {
         let layer = self.layer;
         let outer_wall = self.feature_is_outer_wall;
+        let overhang_wall = self.feature_is_overhang_wall;
         let (z, accel, feed) = (self.z, self.accel, self.feed_mm_min);
         let part = &mut self.scan.part;
         part.moves += 1;
@@ -610,6 +620,12 @@ impl State<'_> {
         match accel {
             Some(accel) => max(&mut part.accel_max, accel),
             None => part.accel_unknown += 1,
+        }
+        if overhang_wall {
+            match feed {
+                Some(feed) => max(&mut part.overhang_wall_feed_max_mm_s, feed / 60.0),
+                None => part.overhang_wall_feed_unknown += 1,
+            }
         }
         if outer_wall {
             match accel {
@@ -711,6 +727,7 @@ pub fn scan<R: Read>(mut reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> 
         z: None,
         accel: None,
         feature_is_outer_wall: false,
+        feature_is_overhang_wall: false,
         after_start: false,
         in_end: false,
     };
@@ -1284,7 +1301,9 @@ pub fn judge(
                 .into(),
         );
     }
-    if asks(Field::OuterWallSpeedCap) && part.outer_wall_feed_unknown > 0 {
+    if asks(Field::OuterWallSpeedCap)
+        && part.outer_wall_feed_unknown + part.overhang_wall_feed_unknown > 0
+    {
         missing.push("an outer wall move with no commanded speed".into());
     }
     if asks(Field::AccelCap) && part.accel_unknown > 0 {
@@ -1517,7 +1536,14 @@ pub fn judge(
     );
     // The motion limits, from the commands, whenever the plan asked for them.
     if let Some(cap) = asked_number(settings, Field::OuterWallSpeedCap) {
-        let measured = part.outer_wall_feed_max_mm_s;
+        // The outer wall and the wall lines that hang over nothing (`Overhang wall`).
+        let measured = match (
+            part.outer_wall_feed_max_mm_s,
+            part.overhang_wall_feed_max_mm_s,
+        ) {
+            (Some(outer), Some(overhang)) => Some(outer.max(overhang)),
+            (outer, overhang) => outer.or(overhang),
+        };
         fact(
             "outer_wall_speed",
             Some(cap),

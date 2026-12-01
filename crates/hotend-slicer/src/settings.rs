@@ -112,8 +112,8 @@ const DEMO_PROFILES: &[(SlicerKind, ProfileRole, &str, &str)] = &[
     demo!(
         SlicerKind::BambuStudio,
         ProfileRole::Filament,
-        "tpu-95a",
-        "bambu-studio/filament/tpu-95a.json"
+        "tpu-generic",
+        "bambu-studio/filament/tpu-generic.json"
     ),
     demo!(
         SlicerKind::PrusaSlicer,

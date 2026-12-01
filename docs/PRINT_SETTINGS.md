@@ -53,6 +53,7 @@ fit calibration when one exists. **F** fixed in version 1. "opt" means the value
 | `supports.threshold_deg` | whole, degrees | 20 to 45 | A |
 | `supports.where` | token | `everywhere`, `bed_only` | R, A |
 | `motion.outer_wall_speed_cap_mm_s` | whole, mm/s, cap, opt | 20 to 200 | A |
+| `motion.overhang_wall_speed_cap_mm_s` | whole, mm/s, cap, opt | 0 to 200 | R: the outer wall limit's value and reason, never chosen on its own |
 | `motion.speed_cap_mm_s` | whole, mm/s, cap, opt | 20 to 300 | A |
 | `motion.accel_cap_mm_s2` | whole, mm/s2, cap, opt | 500 to 10000 | A |
 | `motion.outer_wall_accel_cap_mm_s2` | whole, mm/s2, cap, opt | 500 to 5000 | A |
@@ -267,6 +268,8 @@ holds the question.
 | `nozzle_size_unproven` | the baseline first layer (0.2 mm high, 0.5 mm wide) is not one the fitted nozzle prints | |
 | `bed_limit_below_window` | the printer's or the filament's highest bed temperature lies below the low end of the card's window for this plate: no bed temperature is both inside the window and allowed | |
 | `first_layer_bed_unmeasured` | the plan's first-layer bed is hotter than the printer data measured the plate's start routine with (`z_trim_first_layer_bed_max_c` of `bambu.toml`, 70 C on Textured PEI): above it the routine sets a Z trim Hotend has not measured. PETG at adhesion level 1 (75 C) on Textured PEI is the case. The sentence names the level, the bed and the limit, and what can be done: a wider footing so that a lower level suffices, another plate or another material | |
+| `plate_unmeasured_for_material` | the material's card refuses the plate because no slice there has been measured (`refusal` of the card's plate: Generic TPU on the High Temp and Engineering plates, which the material table allows); the sentence names the plate that is measured | |
+| `material_retired` | the material is no longer offered (`[[retired]]` of the rule data: `tpu-95a`, replaced by Generic TPU on 1 December 2026); the sentence names the one to choose instead. Checked before anything else | |
 | `tall_part_unmeasured` | the tallest piece of the plate, as laid out, is taller than the printer data's clear height for the plan's first layer height (`[printer.start_routine] clear_up_to_mm` with `first_layer_mm`, and `other_first_layer`; on the X2D 143.8 mm with the 0.20 mm first layer, measured 30 November 2026 at 0.20 mm layers, the commands there from `tall_from_mm`, 144.0 mm; and 143.8 mm with level 2's 0.25 mm first layer, measured 1 December 2026; a first layer height never measured takes the lowest measured height). Hotend does not slice taller plates, by design (a project decision of 30 November 2026): the printer's start routine adds commands for them that the G-code check does not pass. The sentence names the tallest piece's height and the limit, and what can be done: lay the part down, split it, or make it 143.8 mm or lower. A plan blocked for another reason keeps that reason | |
 | `facts_invalid` | the engine's facts were refused; the caller asks `RuleBook::refused_facts()` for this plan | |
 
@@ -623,6 +626,7 @@ the bed.
 | `supports_room_short` | note | in place of `supports_room`: the plate holds a supported piece too large for the supports' room, laid out alone with its brim's room only; supports near the edge may be incomplete; turn the part so that its overhang faces inward, or split it |
 | `level_3` | note | level 3 |
 | `dedicated_hotend` | note | a flexible material |
+| `flexible_hardness_unstated` | note | a flexible material whose hardness is not stated (Generic TPU): the note says which hardness the profile is meant for and that softer TPU is not supported yet (judgment); no rule that reads a hardness grade is applied |
 | `proven_baseline` | note | a proven baseline applies to the plate; the sentence names the day of the print |
 | `proven_limited` | warning | a value of the proven baseline lies beyond what the plate allows (the bed window cut at the printer's limit, the widest brim, the longest fan delay) and is held there |
 
@@ -1035,6 +1039,27 @@ layer 1 (its own first-layer acceleration, `S500`, and its own speeds), the top 
 own `S2000`, on and off), and the speed of the inner walls and of every feature but the outer
 wall (inner walls at 33.45 mm/s on and off, bridges at 50). The commanded Z does not include
 the start routine's trim (`G29.1 Z0`, then `Z0.002`, in both).
+
+**Measured on 1 December 2026 for Generic TPU on Textured PEI** (Linux build 02.09.01.70 in
+Hotend's sandbox, X2D main nozzle, Generic TPU from the outside holder; scratch data). Generic
+TPU (`tpu-generic`) replaced the first TPU: its preset states no hardness, so no rule that reads
+a hardness grade applies to it (no flow limit is written; the preset's own 3.2 mm3/s stays), and
+the plan notes that the profile is meant for TPU of about 95A (a judgment). It is
+measured and offered on the Textured PEI Plate only: the TPU card refuses the High Temp and
+Engineering plates (`plate_unmeasured_for_material`) and, as before, the Cool Plate.
+
+| What | Evidence in the commands | Now |
+| --- | --- | --- |
+| `outer_wall_speed` 30 (the TPU card's limit) | upright walls of the placed box: every outer wall move after layer 1 at 30 mm/s; without the limit up to 42.43 mm/s (the flow limit) | measured, Textured PEI, written 30 on every entry |
+| Walls that lean out (27 and 37 degrees) | with the limit on the outer wall only: 36.0 and 42.43 mm/s, at the slicer's `overhang_2_4_speed` of 50 (42.43 is the flow limit); with that key at 30 as well, 30.0 at both angles; the other overhang steps are installed at or below 30 | the outer wall on overhangs (`motion.overhang_wall_speed_cap_mm_s`), always the outer wall limit: `overhang_2_4_speed` measured at 30, the other steps used as installed |
+| The sample phone case | with both limits: every outer wall move after layer 1 at 30 mm/s or less | the proof's outer wall fact holds |
+| Wall lines over nothing (`Overhang wall`) | 20 such lines in the sample case (inner wall width) ran at 39.3 mm/s: the slicer's `bridge_speed` of 50, held by the flow limit; at 30.0 with that key at 30, nothing else changing (lowering `inner_wall_speed` or `overhang_1_4_speed` did not move them); none on the leaning boxes up to 45 degrees | `bridge_speed` is a limit of the outer wall on overhangs, measured at 30 (Generic TPU) and 100 (PLA at level 2, the Bowden entries of 200 lowered); the proof's outer wall fact reads these lines too |
+| Start routine | `M1015.3 S1 H0.4` and `M1015.4 S0 K0 H0.4` in place of the PLA and PETG forms, and `M142 P1 R30 S40 U0.7 V1 O45` once in the print, in all five Generic TPU slices | three rows held to TPU in the G-code check |
+
+So the plan says the outer wall prints at 30 mm/s at most, leaning walls included, and the
+proof's outer wall fact holds the whole file to it: with the overhang decision taken out of the
+same settings (a measurement only; no plan is made like that) the file of the 27 degree box is
+refused (`outer_wall_too_fast`).
 
 Measured with the real program (Linux build of 02.09.01.70, 18 November 2026): the
 recipe on a 20 x 30 x 10 mm box sliced to 50 layers, 3.32 g and 894 s, and the proof passed; the

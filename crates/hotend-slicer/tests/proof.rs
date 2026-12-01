@@ -714,3 +714,27 @@ fn the_heights_and_the_motion_limits_are_read_from_the_commands() {
         );
     }
 }
+
+/// The outer wall limit holds for the slicer's `Overhang wall` lines too: a faster one fails the
+/// same fact with the same code, and one at the limit passes.
+#[test]
+fn wall_lines_over_nothing_are_held_to_the_outer_wall_limit() {
+    let (slender, on) = slender_stream();
+    let with_overhang = |feed: &str| {
+        on.replace(
+            "G1 X30 Y30 E1 F6000\n",
+            &format!("G1 X30 Y30 E1 F6000\n; FEATURE: Overhang wall\nG1 X31 Y30 E.5 F{feed}\n; FEATURE: Outer wall\nG1 X32 Y30 E.5 F6000\n"),
+        )
+    };
+    let report = judge(&slender, &with_overhang("6000"));
+    assert!(report.passed(), "{}", report.sentence());
+    let report = judge(&slender, &with_overhang("7200"));
+    assert_eq!(failed(&report), ["outer_wall_speed"]);
+    assert_eq!(report.code, Some("outer_wall_too_fast"));
+    let fact = report
+        .facts
+        .iter()
+        .find(|fact| fact.id == "outer_wall_speed")
+        .unwrap();
+    assert_eq!((fact.asked, fact.measured), (Some(100.0), Some(120.0)));
+}

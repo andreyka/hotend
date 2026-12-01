@@ -987,14 +987,14 @@ async fn a_version_built_for_another_material_says_so_when_it_is_prepared() {
     );
 
     let mut settings = core.settings_get().await.unwrap();
-    settings.material.id = "tpu-95a".to_owned();
+    settings.material.id = "tpu-generic".to_owned();
     settings.material.family = "TPU".to_owned();
     core.settings_set(settings).await.unwrap();
     let again = core
         .slice_run(&fixture.project, "demo-0.20mm", None)
         .await
         .unwrap();
-    assert_eq!(again.preparation.material_id, "tpu-95a");
+    assert_eq!(again.preparation.material_id, "tpu-generic");
     let warning = again
         .preparation
         .warnings
@@ -1003,7 +1003,7 @@ async fn a_version_built_for_another_material_says_so_when_it_is_prepared() {
         .unwrap_or_else(|| panic!("{:?}", again.preparation.warnings));
     assert!(
         warning.contains("`pla-generic`")
-            && warning.contains("`tpu-95a`")
+            && warning.contains("`tpu-generic`")
             && warning.contains("build it again"),
         "{warning}"
     );
@@ -1020,7 +1020,7 @@ async fn a_version_built_for_another_material_says_so_when_it_is_prepared() {
         .find(|finding| finding.code == "built_for_other")
         .unwrap_or_else(|| panic!("{:?}", review.warnings));
     assert!(
-        seen.message.contains("`pla-generic`") && seen.message.contains("`tpu-95a`"),
+        seen.message.contains("`pla-generic`") && seen.message.contains("`tpu-generic`"),
         "{}",
         seen.message
     );
@@ -1425,6 +1425,57 @@ async fn an_editable_project_whose_plan_changed_is_not_handed_over() {
         .unwrap_err();
     assert_eq!(code_of(&refused), "not_reviewed", "{refused}");
     assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+}
+
+/// The sample phone case in Generic TPU from the outside holder, as the app makes it: built,
+/// prepared, planned, sliced by the stand-in, proposed and reviewed. The real program's half
+/// is in `real_bambu_studio.rs`. Nothing is confirmed or delivered.
+#[tokio::test]
+async fn the_phone_case_in_tpu_is_planned_for_the_outside_holder_and_its_review_names_tpu() {
+    let test = "the_phone_case_in_tpu_is_planned_for_the_outside_holder_and_its_review_names_tpu";
+    let Some((_tmp, core)) = tpu_core(test, Programs::StandIn, |_| {}).await else {
+        return;
+    };
+    let case = phone_case(&core).await;
+    // The stand-in proves nothing about the settings, and does not claim to.
+    let codes: Vec<&str> = case
+        .slice
+        .summary
+        .warnings
+        .iter()
+        .map(|warning| warning.code.as_str())
+        .collect();
+    assert!(codes.contains(&"fake_slicer"), "{codes:?}");
+    assert!(!codes.contains(&"print_settings_proven"), "{codes:?}");
+
+    let job = core.print_propose(&case.project, "").await.unwrap();
+    let review = core
+        .print_review(&job.id, DeliveryChoice::BambuConnect)
+        .await
+        .unwrap();
+    for line in [
+        "Filament 1: TPU on the main nozzle (id 1), 0.4 mm nozzle.",
+        "Build plate: Textured PEI Plate, as chosen for this job; the file was sliced for it.",
+    ] {
+        assert!(
+            review.review_text.contains(line),
+            "`{line}` is missing in:\n{}",
+            review.review_text
+        );
+    }
+    assert_eq!(review.pieces, ["case"]);
+    // A hand-off leaves the spool to the person: the review claims none, the list says which.
+    assert!(review.spools.is_empty(), "{:?}", review.spools);
+    assert!(
+        !review
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "built_for_other"),
+        "{:?}",
+        review.warnings
+    );
+    core.print_cancel(&job.id).await.unwrap();
+    assert!(core.simulated_printer_wire_log().is_empty());
 }
 
 /// A plate whose rules switch supports on (the phone dock: two free overhangs) reaches the

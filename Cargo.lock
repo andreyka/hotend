@@ -2136,6 +2136,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "hotend-core",
+ "hotend-printer",
  "hotend-sandbox",
  "hotend-settings",
  "libc",

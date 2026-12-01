@@ -194,32 +194,23 @@ source = "window from the material table; no glue on this plate (85A and 90A gui
 status = "refused"
 source = "refused by the material table; the TPU guide lists it as compatible and the stricter page wins"
 
+# Generic TPU was sliced on the Textured PEI Plate only (1 December 2026). The material table
+# allows these two plates (window 35 to 45 C and 30 to 35 C, glue required); they stay refused
+# until a TPU slice on them is measured.
 [card.plate.high-temp]
-status = "ok"
-glue = "required"
-bed = [35, 35]
-bed_mark = "judgment"
-bed_raised = [35, 35]
-bed_raised_mark = "judgment"
-window = [35, 45]
-window_mark = "sourced"
-source = "window from the material table; glue required (page on plates)"
+status = "refused"
+refusal = "plate_unmeasured_for_material"
+source = "measured on the Textured PEI Plate only (real slices, 1 December 2026); the material table allows it with glue"
 
 [card.plate.engineering]
-status = "ok"
-glue = "required"
-bed = [35, 35]
-bed_mark = "judgment"
-bed_raised = [35, 35]
-bed_raised_mark = "judgment"
-window = [30, 35]
-window_mark = "sourced"
-source = "window from the material table; glue (85A and 90A guide)"
+status = "refused"
+refusal = "plate_unmeasured_for_material"
+source = "measured on the Textured PEI Plate only (real slices, 1 December 2026); the material table allows it with glue"
 
 # Softer grades are pushed more slowly. 95A has no cap.
 # A grade row holds for its hardness and every softer one down to the next row. A harder
-# material than every row gets none of it; a material whose id names no hardness gets the
-# softest row. `list` are the lines of the list the grade adds.
+# material than every row gets none of it, and so does a material whose hardness is not stated
+# (no grade is assumed for it). `list` are the lines of the list the grade adds.
 [[card.grade]]
 shore_a = 90
 max_flow_cap_mm3_s = 2.5

@@ -34,12 +34,12 @@ TPU cool L2: blocked plate_material_conflict
 TPU textured-pei L0: level 0 brim none 0 gap 0.1 | first layer 15/20 mm/s h - | bed 35/35 window [35, 45] | fan off 3 aux 0/- | list plate.textured-pei,glue.none,spool.external,tpu.dry,tpu.load,open_sliced,no_sync,bed_levelling,after.flexible,outcome | 
 TPU textured-pei L1: level 1 brim none 0 gap 0.1 | first layer 15/20 mm/s h - | bed 40/40 window [35, 45] | fan off 3 aux 0/- | list plate.textured-pei,glue.none,spool.external,tpu.dry,tpu.load,open_sliced,no_sync,bed_levelling,after.flexible,outcome | 
 TPU textured-pei L2: level 2 brim outer 5 gap 0.1 | first layer 15/20 mm/s h 0.25 | bed 40/40 window [35, 45] | fan off 5 aux 0/- | list plate.textured-pei,glue.none,spool.external,tpu.dry,tpu.load,open_sliced,no_sync,bed_levelling,after.flexible_brim,outcome | 
-TPU high-temp L0: level 0 brim none 0 gap 0.1 | first layer 15/20 mm/s h - | bed 35/35 window [35, 45] | fan off 3 aux 0/- | list plate.high-temp,glue.required,spool.external,tpu.dry,tpu.load,open_sliced,no_sync,bed_levelling,after.flexible,outcome | 
-TPU high-temp L1: level 1 brim none 0 gap 0.1 | first layer 15/20 mm/s h - | bed 35/35 window [35, 45] | fan off 3 aux 0/- | list plate.high-temp,glue.required,spool.external,tpu.dry,tpu.load,open_sliced,no_sync,bed_levelling,after.flexible,outcome | 
-TPU high-temp L2: level 2 brim outer 5 gap 0.1 | first layer 15/20 mm/s h - | bed 35/35 window [35, 45] | fan off 5 aux 0/- | list plate.high-temp,glue.required,spool.external,tpu.dry,tpu.load,open_sliced,no_sync,bed_levelling,after.flexible_brim,outcome | 
-TPU engineering L0: level 0 brim none 0 gap 0.1 | first layer 15/20 mm/s h - | bed 35/35 window [30, 35] | fan off 3 aux 0/- | list plate.engineering,glue.required,spool.external,tpu.dry,tpu.load,open_sliced,no_sync,bed_levelling,after.flexible,outcome | 
-TPU engineering L1: level 1 brim none 0 gap 0.1 | first layer 15/20 mm/s h - | bed 35/35 window [30, 35] | fan off 3 aux 0/- | list plate.engineering,glue.required,spool.external,tpu.dry,tpu.load,open_sliced,no_sync,bed_levelling,after.flexible,outcome | 
-TPU engineering L2: level 2 brim outer 5 gap 0.1 | first layer 15/20 mm/s h - | bed 35/35 window [30, 35] | fan off 5 aux 0/- | list plate.engineering,glue.required,spool.external,tpu.dry,tpu.load,open_sliced,no_sync,bed_levelling,after.flexible_brim,outcome | 
+TPU high-temp L0: blocked plate_unmeasured_for_material
+TPU high-temp L1: blocked plate_unmeasured_for_material
+TPU high-temp L2: blocked plate_unmeasured_for_material
+TPU engineering L0: blocked plate_unmeasured_for_material
+TPU engineering L1: blocked plate_unmeasured_for_material
+TPU engineering L2: blocked plate_unmeasured_for_material
 TPU cool-supertack L0: blocked plate_not_supported
 TPU cool-supertack L1: blocked plate_not_supported
 TPU cool-supertack L2: blocked plate_not_supported

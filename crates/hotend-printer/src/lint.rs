@@ -239,6 +239,23 @@ pub struct ConfigurationUse {
     pub what: String,
 }
 
+/// A command accepted by a row held to the job's material families. The review shows the
+/// ones whose row has a review sentence, under that sentence; the delivery's audit entry
+/// names them all.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NotedUse {
+    /// The row's review sentence, if it has one.
+    pub note: Option<String>,
+    /// The command as written, upper case, single spaces.
+    pub command: String,
+    /// Where it stands.
+    pub section: Section,
+    /// How often it occurs there.
+    pub count: u32,
+    /// What it does, from the table.
+    pub what: String,
+}
+
 /// What the file says about itself in its leading comments. These are claims of the file,
 /// not facts about it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -311,6 +328,8 @@ pub struct GcodeStats {
     pub unplaced_moves: u32,
     /// Accepted commands that change limits or stored configuration.
     pub configuration: Vec<ConfigurationUse>,
+    /// The accepted commands of rows held to material families, in the order first seen.
+    pub noted: Vec<NotedUse>,
     /// What the file says about itself.
     pub stated: StatedFacts,
 }
@@ -1490,6 +1509,9 @@ impl<'a> Linter<'a> {
         if let Some(kind) = row.config {
             self.note_configuration(kind, &name, &params, section, row);
         }
+        if row.families.is_some() {
+            self.note_use(row.review.as_deref(), &name, &params, section, row);
+        }
         if !self.note_heat(&name, row, &params, section, raw) {
             return;
         }
@@ -1768,6 +1790,38 @@ impl<'a> Linter<'a> {
         };
         *record = Some(record.map_or(value, |seen| seen.max(value)));
         Ok(())
+    }
+
+    fn note_use(
+        &mut self,
+        note: Option<&str>,
+        name: &str,
+        params: &[Word<'_>],
+        section: Section,
+        row: &CommandRow,
+    ) {
+        let mut command = name.to_owned();
+        for word in params {
+            command.push(' ');
+            command.push(word.letter as char);
+            command.push_str(word.value);
+        }
+        let uses = &mut self.stats.noted;
+        match uses
+            .iter()
+            .position(|known| known.command == command && known.section == section)
+        {
+            Some(at) => uses[at].count += 1,
+            // Bounded by the few rows with a sentence; the cap only guards the table.
+            None if uses.len() < 16 => uses.push(NotedUse {
+                note: note.map(str::to_owned),
+                command,
+                section,
+                count: 1,
+                what: row.what.clone(),
+            }),
+            None => {}
+        }
     }
 
     fn note_configuration(

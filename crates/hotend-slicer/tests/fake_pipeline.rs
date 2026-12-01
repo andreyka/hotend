@@ -241,7 +241,7 @@ fn x2d_rules_stop_a_job_before_anything_is_written_or_run() {
     let job = x2d_job(
         &dir,
         "box_20x30x10.3mf",
-        vec![filament(1, "tpu-95a", "TPU 95A", 0)],
+        vec![filament(1, "tpu-generic", "TPU", 0)],
     );
     assert_eq!(
         slicer.slice(&job).unwrap_err().code(),
@@ -252,7 +252,7 @@ fn x2d_rules_stop_a_job_before_anything_is_written_or_run() {
     let job = x2d_job(
         &dir,
         "box_20x30x10.3mf",
-        vec![filament(1, "tpu-95a", "TPU 95A", 1)],
+        vec![filament(1, "tpu-generic", "TPU", 1)],
     );
     assert!(slicer.slice(&job).is_ok());
 

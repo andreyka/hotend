@@ -1907,9 +1907,10 @@ fn chamber_auto_cooling_in_the_print_holds_its_values_only_for_the_family_planne
             .unwrap_or_else(|| panic!("{:?}", report.findings));
         (finding.code, finding.message.clone())
     };
-    let known = "M142: the values of this line are known only for a job of PLA or PETG alone; ";
+    let known =
+        "M142: the values of this line are known only for a job of PLA or PETG or TPU alone; ";
     for (declared, job) in [
-        (job("TPU"), "this job is planned as TPU"),
+        (job("ABS"), "this job is planned as ABS"),
         (job(""), "this job names no material family"),
         (
             job_on(COOL_PLATE, Vec::new()),
@@ -1922,9 +1923,9 @@ fn chamber_auto_cooling_in_the_print_holds_its_values_only_for_the_family_planne
         (
             job_on(
                 COOL_PLATE,
-                vec![filament(1, "TPU", 1), filament(2, "TPU", 0)],
+                vec![filament(1, "ABS", 1), filament(2, "ABS", 0)],
             ),
-            "this job is planned as TPU",
+            "this job is planned as ABS",
         ),
         (
             job_on(COOL_PLATE, vec![filament(1, "PLA", 1), filament(2, "", 0)]),
@@ -1998,4 +1999,289 @@ fn chamber_auto_cooling_in_the_print_holds_its_values_only_for_the_family_planne
         "{:?}",
         report.findings
     );
+}
+
+/// The start routine's two detection lines per material family (measured in real slices of
+/// the X2D, Textured PEI): PLA and PETG carry `M1015.3 S0` and `M1015.4 S1 K1 H0.4`, TPU
+/// carries `M1015.3 S1 H0.4` and `M1015.4 S0 K0 H0.4`. A job passes only the values of its own
+/// family, only in the start routine and only in these forms; the end routine's `M1015.3 S0`
+/// holds for every job. The review names the TPU lines once.
+#[test]
+fn each_family_passes_only_its_own_detection_lines_in_the_start_routine() {
+    let on = |family: &str| job_on(TEXTURED_PLATE, vec![filament(1, family, 1)]);
+    // The fixtures tell the printer PLA; each job tells it its own family.
+    let check = |family: &str, gcode: &str| {
+        let told = for_textured(gcode).replace(
+            "set_filament_type:PLA",
+            &format!("set_filament_type:{family}"),
+        );
+        lint_as(&on(family), &told)
+    };
+    let tpu_lines = "M1015.3 S1 H0.4\nM1015.4 S0 K0 H0.4";
+    let table_lines = "M1015.3 S0\nM1015.4 S1 K1 H0.4";
+
+    // Each family with its own lines passes.
+    for (family, lines) in [
+        ("PLA", table_lines),
+        ("PETG", table_lines),
+        ("TPU", tpu_lines),
+    ] {
+        let report = check(family, &stock_with_start(lines));
+        assert!(report.passed(), "{family}: {:?}", report.findings);
+    }
+    // What the review lists for each family: nothing for PLA and PETG; for TPU exactly the two
+    // lines, once each in the start routine, under the one sentence.
+    let noted = |family: &str, lines: &str| -> Vec<(String, Section, u32, Option<String>)> {
+        check(family, &stock_with_start(lines))
+            .stats
+            .noted
+            .into_iter()
+            .map(|used| (used.command, used.section, used.count, used.note))
+            .collect()
+    };
+    let sentence = "For TPU the printer's start routine switches its clog detection on and its \
+                    check for printing without filament off (the routine's own description). \
+                    Hotend lets exactly these two lines through for TPU and nowhere else.";
+    assert_eq!(
+        noted("TPU", tpu_lines),
+        [
+            (
+                "M1015.3 S1 H0.4".to_owned(),
+                Section::Start,
+                1,
+                Some(sentence.to_owned())
+            ),
+            (
+                "M1015.4 S0 K0 H0.4".to_owned(),
+                Section::Start,
+                1,
+                Some(sentence.to_owned())
+            ),
+        ]
+    );
+    // PLA and PETG jobs: their start lines are held to their families too, with no sentence.
+    for family in ["PLA", "PETG"] {
+        assert_eq!(
+            noted(family, table_lines),
+            [
+                ("M1015.3 S0".to_owned(), Section::Start, 1, None),
+                ("M1015.4 S1 K1 H0.4".to_owned(), Section::Start, 1, None),
+            ],
+            "{family}"
+        );
+    }
+
+    // Every other case is refused, each with its one code.
+    let cases: [(&str, String, &str); 19] = [
+        // The other family's values.
+        (
+            "TPU",
+            stock_with_start("M1015.3 S0"),
+            "unexpected_parameters",
+        ),
+        (
+            "TPU",
+            stock_with_start("M1015.4 S1 K1 H0.4"),
+            "value_out_of_range",
+        ),
+        (
+            "PLA",
+            stock_with_start("M1015.3 S1 H0.4"),
+            "unexpected_parameters",
+        ),
+        (
+            "PLA",
+            stock_with_start("M1015.4 S0 K0 H0.4"),
+            "value_out_of_range",
+        ),
+        (
+            "PETG",
+            stock_with_start("M1015.3 S1 H0.4"),
+            "unexpected_parameters",
+        ),
+        (
+            "PETG",
+            stock_with_start("M1015.4 S0 K0 H0.4"),
+            "value_out_of_range",
+        ),
+        // Other S, K or H values for TPU (H is the nozzle size; only 0.4 was sliced).
+        (
+            "TPU",
+            stock_with_start("M1015.3 S0 H0.4"),
+            "value_out_of_range",
+        ),
+        (
+            "TPU",
+            stock_with_start("M1015.3 S1 H0.6"),
+            "value_out_of_range",
+        ),
+        (
+            "TPU",
+            stock_with_start("M1015.4 S1 K0 H0.4"),
+            "value_out_of_range",
+        ),
+        (
+            "TPU",
+            stock_with_start("M1015.4 S0 K1 H0.4"),
+            "value_out_of_range",
+        ),
+        (
+            "TPU",
+            stock_with_start("M1015.4 S0 K0 H0.6"),
+            "value_out_of_range",
+        ),
+        // A third form.
+        (
+            "TPU",
+            stock_with_start("M1015.3 S1"),
+            "unexpected_parameters",
+        ),
+        (
+            "TPU",
+            stock_with_start("M1015.3 S1 K0 H0.4"),
+            "unexpected_parameters",
+        ),
+        (
+            "TPU",
+            stock_with_start("M1015.4 S0 H0.4"),
+            "unexpected_parameters",
+        ),
+        // After the start routine: in the print no row has them; the end routine has its
+        // own forms, without H.
+        (
+            "TPU",
+            stock_with_body("M1015.3 S1 H0.4"),
+            "command_out_of_place",
+        ),
+        (
+            "TPU",
+            stock_with_body("M1015.4 S0 K0 H0.4"),
+            "command_out_of_place",
+        ),
+        (
+            "TPU",
+            stock_with_end("M1015.3 S1 H0.4"),
+            "unexpected_parameters",
+        ),
+        (
+            "TPU",
+            stock_with_end("M1015.4 S0 K0 H0.4"),
+            "unexpected_parameters",
+        ),
+        // A family none of the start rows was seen with.
+        ("ABS", stock_with_start("M1015.3 S0"), "family_not_measured"),
+    ];
+    for (family, gcode, code) in cases {
+        let report = check(family, &gcode);
+        assert_eq!(
+            error_codes(&report),
+            [code],
+            "{family}: {:?}",
+            report.findings
+        );
+    }
+    // The end routine's line holds for every job.
+    for family in ["PLA", "PETG", "TPU", "ABS"] {
+        let report = check(family, &stock_with_end("M1015.3 S0"));
+        assert!(report.passed(), "{family}: {:?}", report.findings);
+    }
+}
+
+/// The print's chamber cooling line, once per file, per family: PLA `U` 0.3, 0.5 or 0.7, PETG
+/// `R50 S55 U0 V0.5 O55`, TPU `R30 S40 U0.7 V1 O45` (five Generic TPU slices). Each family
+/// passes only its own values, once, in the print only.
+#[test]
+fn each_family_passes_only_its_own_chamber_cooling_line() {
+    let on = |family: &str| job_on(TEXTURED_PLATE, vec![filament(1, family, 1)]);
+    let check = |family: &str, gcode: &str| {
+        let told = for_textured(gcode).replace(
+            "set_filament_type:PLA",
+            &format!("set_filament_type:{family}"),
+        );
+        lint_as(&on(family), &told)
+    };
+    let tpu = "M142 P1 R30 S40 U0.7 V1 O45";
+    let pla = "M142 P1 R30 S40 U0.3 V1 O45";
+    let petg = "M142 P1 R50 S55 U0 V0.5 O55";
+    for (family, line) in [("TPU", tpu), ("PLA", pla), ("PETG", petg)] {
+        let report = check(family, &stock_with_body(line));
+        assert!(report.passed(), "{family}: {:?}", report.findings);
+    }
+    let tpu_job = check("TPU", &stock_with_body(tpu));
+    let noted: Vec<(&str, Section, u32, Option<&str>)> = tpu_job
+        .stats
+        .noted
+        .iter()
+        .map(|used| {
+            (
+                used.command.as_str(),
+                used.section,
+                used.count,
+                used.note.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        noted,
+        [("M142 P1 R30 S40 U0.7 V1 O45", Section::Body, 1, None)]
+    );
+    let cases: [(&str, String, &str); 13] = [
+        // Another U for TPU.
+        (
+            "TPU",
+            stock_with_body("M142 P1 R30 S40 U0.3 V1 O45"),
+            "value_out_of_range",
+        ),
+        (
+            "TPU",
+            stock_with_body("M142 P1 R30 S40 U0.5 V1 O45"),
+            "value_out_of_range",
+        ),
+        // Any other value changed.
+        (
+            "TPU",
+            stock_with_body("M142 P2 R30 S40 U0.7 V1 O45"),
+            "value_out_of_range",
+        ),
+        (
+            "TPU",
+            stock_with_body("M142 P1 R31 S40 U0.7 V1 O45"),
+            "value_out_of_range",
+        ),
+        (
+            "TPU",
+            stock_with_body("M142 P1 R30 S41 U0.7 V1 O45"),
+            "value_out_of_range",
+        ),
+        (
+            "TPU",
+            stock_with_body("M142 P1 R30 S40 U0.7 V0.5 O45"),
+            "value_out_of_range",
+        ),
+        (
+            "TPU",
+            stock_with_body("M142 P1 R30 S40 U0.7 V1 O55"),
+            "value_out_of_range",
+        ),
+        // Each family its own: the PETG line in a TPU job, the TPU line in a PETG job (PLA
+        // shares TPU's values but U 0.7 is one of PLA's: it passes there by PLA's own row).
+        ("TPU", stock_with_body(petg), "value_out_of_range"),
+        ("PETG", stock_with_body(tpu), "value_out_of_range"),
+        // A second such line in one file.
+        ("TPU", stock_with_body(&format!("{tpu}\n{tpu}")), "too_many"),
+        // In the start or the end routine (the start has its own M142 form).
+        ("TPU", stock_with_start(tpu), "unexpected_parameters"),
+        ("TPU", stock_with_end(tpu), "command_out_of_place"),
+        // A family with no M142 row in the print.
+        ("ABS", stock_with_body(tpu), "family_not_measured"),
+    ];
+    for (family, gcode, code) in cases {
+        let report = check(family, &gcode);
+        assert_eq!(
+            error_codes(&report),
+            [code],
+            "{family}: {:?}",
+            report.findings
+        );
+    }
 }

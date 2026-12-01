@@ -937,11 +937,11 @@ mod tests {
         assert_eq!(alias.process, chosen.process);
         // Names that follow the pattern but were not seen are listed as such.
         let guessed = table
-            .select("bambu-x2d", "fine-0.12mm", &["pla-basic", "tpu-95a"])
+            .select("bambu-x2d", "fine-0.12mm", &["pla-basic", "tpu-generic"])
             .unwrap();
         assert_eq!(
             guessed.unverified,
-            ["0.12mm Fine @BBL X2D", "Bambu TPU 95A @BBL X2D 0.4 nozzle"]
+            ["0.12mm Fine @BBL X2D", "Generic TPU @BBL X2D 0.4 nozzle"]
         );
         // The plate type is the one override of a preset that sets none.
         let cool = table.bed_type("cool").unwrap();

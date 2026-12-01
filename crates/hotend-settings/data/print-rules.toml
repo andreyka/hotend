@@ -118,6 +118,13 @@ refused_nozzle_mm = 0.4
 mark = "judgment"
 source = "one or a few models per plate (vendor TPU guide); 85A with a 0.4 mm nozzle is not supported (vendor 85A and 90A guide); the number 4 is judgment"
 
+# Materials Hotend no longer offers, and what to choose instead. A plan for one is blocked
+# with `material_retired`. The first TPU was offered until 1 December 2026; Generic TPU replaced
+# it.
+[[retired]]
+id = "tpu-95a"
+instead = "Generic TPU"
+
 # SUP-1 to SUP-4. A region does not count when it is a bridge of at most `bridge_max_mm`, the
 # ceiling of a round hole of at most `hole_max_mm`, or a free overhang reaching at most
 # `reach_max_mm`.

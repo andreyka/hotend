@@ -69,7 +69,8 @@ pub use crate::handoff::{HandOffFolder, HandOffPathError, HostKind, PlacedPath, 
 pub use crate::ident::{PrinterIdentity, Serial};
 pub use crate::job::{CheckedJob, JobError, JobSummary, SummaryFilament, check_job};
 pub use crate::lint::{
-    ConfigurationUse, DeclaredFilament, DeclaredJob, Finding, GcodeStats, LintReport, Severity,
+    ConfigurationUse, DeclaredFilament, DeclaredJob, Finding, GcodeStats, LintReport, NotedUse,
+    Severity,
 };
 pub use crate::opener::{LinkOpener, OpenError, StandInOpener, platform_opener};
 pub use crate::printer::{Printer, PrinterError, StartError, UploadedJob, start_print};

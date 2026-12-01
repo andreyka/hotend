@@ -2726,7 +2726,7 @@ fn the_material_family_always_comes_from_the_slicers_table() {
         "settings",
         "set",
         "--material",
-        "tpu-95a",
+        "tpu-generic",
         "--family",
         "tpu",
     ]));
@@ -2738,7 +2738,7 @@ fn the_material_family_always_comes_from_the_slicers_table() {
         &["--material", "pla-cf"],
         &[
             "`pla-cf`",
-            "known materials are: pla-basic, pla-generic, petg-basic, tpu-95a",
+            "known materials are: pla-basic, pla-generic, petg-basic, tpu-generic",
         ],
     );
     // A printer this build does not know is said first.

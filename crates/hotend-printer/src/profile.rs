@@ -799,6 +799,9 @@ struct RawCommand {
     /// The material families the row holds for (`["PETG"]`); without it, every job.
     #[serde(default)]
     families: Option<Vec<String>>,
+    /// A sentence the print review shows once when a line of this row was accepted.
+    #[serde(default)]
+    review: Option<String>,
     what: String,
     basis: Basis,
     verified: bool,
@@ -995,6 +998,9 @@ pub struct CommandRow {
     /// The material families the row holds for, upper case; `None`: every job. The family
     /// is the job's as Hotend planned it, never what the file says.
     pub families: Option<Vec<String>>,
+    /// A sentence the print review shows once when a line of this row was accepted; only a
+    /// row held to material families has one.
+    pub review: Option<String>,
 }
 
 impl CommandRow {
@@ -1748,6 +1754,16 @@ fn check_gcode(raw: RawGcode) -> Result<GcodeRules, ProfileError> {
                 "{named}: a configuration command needs `max_count`"
             ));
         }
+        if entry.review.as_ref().is_some_and(|review| {
+            entry.families.is_none()
+                || review.trim().is_empty()
+                || review.chars().count() > 400
+                || review.chars().any(char::is_control)
+        }) {
+            return invalid(format!(
+                "{named}: a review sentence belongs to a row held to material families, in one line of plain text"
+            ));
+        }
         for code in entry.codes {
             let tool_number = code.strip_prefix('T').filter(|rest| digits(rest));
             let code_ok = match class {
@@ -1814,6 +1830,7 @@ fn check_gcode(raw: RawGcode) -> Result<GcodeRules, ProfileError> {
                 basis: entry.basis,
                 verified: entry.verified,
                 families: families.clone(),
+                review: entry.review.clone(),
             });
             index += 1;
         }
@@ -2207,6 +2224,57 @@ mod tests {
         assert!(Profiles::from_toml(&unknown).is_err());
     }
 
+    /// A review sentence belongs to a row held to material families, in one line of plain
+    /// text; the two TPU rows carry the same one.
+    #[test]
+    fn a_review_sentence_belongs_to_a_family_row_in_one_plain_line() {
+        let text = include_str!("../profiles/bambu.toml");
+        let x2d = x2d();
+        let reviews: Vec<(&str, Option<&str>)> = ["M1015.3", "M1015.4"]
+            .iter()
+            .flat_map(|code| x2d.family().gcode.rows_of(code))
+            .filter(|row| row.families.as_deref() == Some(&["TPU".to_owned()][..]))
+            .map(|row| (row.forms[0].as_str(), row.review.as_deref()))
+            .collect();
+        let sentence = "For TPU the printer's start routine switches its clog detection on and \
+                        its check for printing without filament off (the routine's own \
+                        description). Hotend lets exactly these two lines through for TPU and \
+                        nowhere else.";
+        assert_eq!(reviews, [("HS", Some(sentence)), ("HKS", Some(sentence))]);
+        let refused = "a review sentence belongs to a row held to material families, in one \
+                       line of plain text";
+        let first = "review = \"For TPU the printer's start routine switches";
+        for (from, to) in [
+            // On a row without families.
+            (
+                "args = { S = [0, 0] }\nwhat = \"clog detection off\"".to_owned(),
+                "args = { S = [0, 0] }\nreview = \"a sentence\"\nwhat = \"clog detection off\""
+                    .to_owned(),
+            ),
+            // Empty.
+            (
+                format!("{first} its clog detection on"),
+                format!("review = \" \"\n# {first} its clog detection on"),
+            ),
+            // Over two lines.
+            (
+                first.to_owned(),
+                "review = \"For TPU\\nthe printer's start routine switches".to_owned(),
+            ),
+        ] {
+            assert!(text.contains(&from), "{from}");
+            let error = Profiles::from_toml(&text.replacen(&from, &to, 1))
+                .err()
+                .map(|error| error.to_string());
+            assert!(
+                error
+                    .as_deref()
+                    .is_some_and(|error| error.contains(refused)),
+                "{to}: {error:?}"
+            );
+        }
+    }
+
     #[test]
     fn rows_of_one_form_may_share_a_section_only_for_families_apart() {
         let text = include_str!("../profiles/bambu.toml");
@@ -2225,7 +2293,11 @@ mod tests {
         let scopes: Vec<_> = rows.iter().map(|row| row.families.clone()).collect();
         assert_eq!(
             scopes,
-            [Some(vec!["PLA".to_owned()]), Some(vec!["PETG".to_owned()])]
+            [
+                Some(vec!["PLA".to_owned()]),
+                Some(vec!["PETG".to_owned()]),
+                Some(vec!["TPU".to_owned()])
+            ]
         );
         let pla = &rows[0];
         assert!(pla.holds_for(["PLA"].into_iter()));

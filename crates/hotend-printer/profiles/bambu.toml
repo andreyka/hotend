@@ -1140,6 +1140,21 @@ what = "chamber auto cooling, changed at a later layer, as the slicer writes it 
 basis = "stated"
 verified = true
 
+# Measured 1 December 2026 with the real program (Bambu Studio 02.09.01.70), Generic TPU on the
+# Textured PEI plate: all five Generic TPU slices carry `M142 P1 R30 S40 U0.7 V1 O45` exactly
+# once in the print. U 0.7 is one hundredth of the preset's `additional_cooling_fan_speed` of
+# 70, as the PLA row above says of U. Held to jobs of TPU only, and to exactly these values.
+[[family.gcode.command]]
+codes = ["M142"]
+sections = ["body"]
+forms = ["PRSUVO"]
+args = { P = [1, 1], R = [30, 30], S = [40, 40], U = [0.7, 0.7], V = [1, 1], O = [45, 45] }
+max_count = 1
+families = ["TPU"]
+what = "chamber auto cooling, changed at a later layer, for TPU"
+basis = "stated"
+verified = true
+
 [[family.gcode.command]]
 codes = ["G29.2"]
 sections = ["start"]
@@ -1357,9 +1372,24 @@ what = "deformation compensation off"
 basis = "stated"
 verified = true
 
+# The start routine sets the two detections per material. PLA and PETG slices carry these
+# two forms in the start routine; TPU slices carry the two TPU rows below instead (measured
+# with the Linux command line 02.09.01.70 on the X2D, Textured PEI). Each row is held to the
+# families it was seen with, so a job of one family passes only its own values. H is the nozzle
+# size: only the 0.4 mm nozzle was sliced.
 [[family.gcode.command]]
 codes = ["M1015.3"]
-sections = ["start", "end"]
+sections = ["start"]
+forms = ["S"]
+args = { S = [0, 0] }
+families = ["PLA", "PETG"]
+what = "clog detection off"
+basis = "stated"
+verified = true
+
+[[family.gcode.command]]
+codes = ["M1015.3"]
+sections = ["end"]
 forms = ["S"]
 args = { S = [0, 0] }
 what = "clog detection off"
@@ -1371,7 +1401,32 @@ codes = ["M1015.4"]
 sections = ["start"]
 forms = ["SKH"]
 args = { S = [1, 1], K = [1, 1], H = [0.4, 0.4] }
+families = ["PLA", "PETG"]
 what = "detection of printing without filament on; H is the nozzle size"
+basis = "stated"
+verified = true
+
+# TPU: clog detection on, and the detection of printing without filament off, in the start
+# routine only (Generic TPU on the 0.4 mm nozzle, real slices of 1 December 2026).
+[[family.gcode.command]]
+codes = ["M1015.3"]
+sections = ["start"]
+forms = ["SH"]
+args = { S = [1, 1], H = [0.4, 0.4] }
+families = ["TPU"]
+what = "clog detection on, for TPU; H is the nozzle size"
+review = "For TPU the printer's start routine switches its clog detection on and its check for printing without filament off (the routine's own description). Hotend lets exactly these two lines through for TPU and nowhere else."
+basis = "stated"
+verified = true
+
+[[family.gcode.command]]
+codes = ["M1015.4"]
+sections = ["start"]
+forms = ["SKH"]
+args = { S = [0, 0], K = [0, 0], H = [0.4, 0.4] }
+families = ["TPU"]
+what = "detection of printing without filament off, for TPU; H is the nozzle size"
+review = "For TPU the printer's start routine switches its clog detection on and its check for printing without filament off (the routine's own description). Hotend lets exactly these two lines through for TPU and nowhere else."
 basis = "stated"
 verified = true
 

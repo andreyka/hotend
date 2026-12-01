@@ -1763,7 +1763,7 @@ impl Gateway {
         project_id: &str,
         version: u32,
         plate: u32,
-    ) -> Result<Option<(String, Option<String>)>, ModelingError> {
+    ) -> Result<Option<(String, Vec<ReviewSentence>)>, ModelingError> {
         let Some(preparation) = self.modeler.preparation(project_id, version)? else {
             return Ok(None);
         };
@@ -1771,13 +1771,20 @@ impl Gateway {
         if current.blocked().is_some() {
             return Ok(None);
         }
-        let supports = current
-            .computed
-            .plan
+        // What the print review shows of the plan, in this order: that supports are on, and
+        // the note on a flexible material whose hardness is not stated.
+        let plan = &current.computed.plan;
+        let supports = plan
             .decision(hotend_settings::model::Field::SupportsEnabled)
             .filter(|decision| decision.value == hotend_settings::model::Value::Flag(true))
-            .map(|decision| decision.sentence.clone());
-        Ok(Some((current.computed.sha256.clone(), supports)))
+            .map(|decision| ("supports_on", decision.sentence.clone()));
+        let hardness = plan
+            .notes
+            .iter()
+            .find(|note| note.code == "flexible_hardness_unstated")
+            .map(|note| (note.code, note.sentence.clone()));
+        let shown = supports.into_iter().chain(hardness).collect();
+        Ok(Some((current.computed.sha256.clone(), shown)))
     }
 
     pub fn plan_is_current(
@@ -1793,6 +1800,9 @@ impl Gateway {
             .is_some_and(|(sha256, _)| sha256 == plan_sha256))
     }
 }
+
+/// A sentence of the plan the print review shows: its code and its text.
+pub type ReviewSentence = (&'static str, String);
 
 /// The settings of a `sweep_parameters` call, checked against the current version's
 /// parameters: every name declared, every value finite, inside the declared range and whole

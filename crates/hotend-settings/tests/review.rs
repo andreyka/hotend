@@ -708,8 +708,8 @@ fn a_crowded_flexible_plate_shows_its_lines() {
     assert!(ids.len() <= 10);
 }
 
-/// The hand-loading line is the vendor's for 85A and 90A. A harder grade does not get it; a
-/// softer one and one whose hardness the id does not name do. The flow cap follows the same
+/// The hand-loading line is the vendor's for 85A and 90A. A harder grade does not get it, nor
+/// a material whose hardness is not stated; a softer one does. The flow cap follows the same
 /// grade.
 #[test]
 fn a_hardness_takes_the_nearest_softer_or_equal_grade() {
@@ -717,9 +717,8 @@ fn a_hardness_takes_the_nearest_softer_or_equal_grade() {
         ("tpu-86a", true),
         ("tpu-88a", true),
         ("tpu-90a", true),
-        ("tpu-generic", true),
+        ("tpu-generic", false),
         ("tpu-91a", false),
-        ("tpu-95a", false),
         ("tpu-95a-hf", false),
     ] {
         let plan = plan(&common::inputs_with_material(common::sleeve(), id));
@@ -829,7 +828,15 @@ fn the_level_sentence_says_what_changed() {
         !text.contains("slower") && text.contains("hotter"),
         "{text}"
     );
-    let (id, text) = sentence(&inputs(Family::Tpu, PlateType::HighTemp, vec![thin()]));
+    // On the High Temp plate (allowed by the material table, refused by Hotend until a TPU
+    // slice there is measured) the bed pair is the same at every level too.
+    let book = common::tpu_on_every_plate_book();
+    let plan = book
+        .plan(&inputs(Family::Tpu, PlateType::HighTemp, vec![thin()]))
+        .unwrap();
+    assert_eq!(whole(&plan, Field::Level), 1);
+    let decision = plan.decision(Field::Level).unwrap();
+    let (id, text) = (decision.sentence_id, decision.sentence.clone());
     assert_eq!(id, "level.1.same");
     assert!(
         !text.contains("slower") && !text.contains("hotter"),

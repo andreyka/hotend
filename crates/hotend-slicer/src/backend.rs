@@ -642,7 +642,7 @@ mod tests {
                 ("pla-basic", Some("PLA")),
                 ("pla-generic", Some("PLA")),
                 ("petg-basic", Some("PETG")),
-                ("tpu-95a", Some("TPU")),
+                ("tpu-generic", Some("TPU")),
             ]
         );
         assert_eq!(catalogue.material_family("petg-basic"), Some("PETG"));

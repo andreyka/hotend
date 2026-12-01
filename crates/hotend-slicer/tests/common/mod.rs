@@ -7,7 +7,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+mod phone_case;
 mod plans;
+#[allow(unused_imports)]
+pub use phone_case::*;
 #[allow(unused_imports)]
 pub use plans::*;
 
@@ -437,7 +440,7 @@ impl SystemTree {
         for (base, kind, density, nozzle, textured, id) in [
             ("Bambu PLA Basic", "PLA", "1.24", "220", "55", "TST01"),
             ("Bambu PETG Basic", "PETG", "1.27", "250", "70", "TST02"),
-            ("Bambu TPU 95A", "TPU", "1.21", "230", "40", "TST03"),
+            ("Generic TPU", "TPU", "1.24", "240", "35", "TST03"),
         ] {
             tree.put(
                 "filament",

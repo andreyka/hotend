@@ -109,6 +109,9 @@ pub const INFILL_PCT: (i64, i64) = (5, 50);
 pub const SUPPORT_THRESHOLD_DEG: (i64, i64) = (20, 45);
 /// Outer wall speed cap, in mm/s.
 pub const OUTER_WALL_SPEED_CAP: (i64, i64) = (20, 200);
+/// The outer wall's limit on overhangs: the outer wall limit's value, and the slicer's own
+/// overhang speeds (0 means none of its own, 10 is the slowest step installed) when written.
+pub const OVERHANG_WALL_SPEED_CAP: (i64, i64) = (0, 200);
 /// General speed cap, in mm/s.
 pub const SPEED_CAP: (i64, i64) = (20, 300);
 /// Acceleration cap, in mm/s2.
@@ -377,6 +380,14 @@ pub const fn spec(field: Field) -> FieldSpec {
             true,
             Motion,
             "A",
+        ),
+        // Set by the rules alone, to the outer wall limit: never asked for on its own.
+        Field::OverhangWallSpeedCap => (
+            Unit::MillimetrePerSecond,
+            whole(OVERHANG_WALL_SPEED_CAP),
+            true,
+            Motion,
+            "R",
         ),
         Field::SpeedCap => (
             Unit::MillimetrePerSecond,

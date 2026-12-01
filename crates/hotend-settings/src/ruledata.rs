@@ -382,6 +382,19 @@ pub struct RuleData {
     pub cross: Cross,
     /// The fit signature.
     pub signature: SignatureRules,
+    /// Materials no longer offered.
+    #[serde(default)]
+    pub retired: Vec<Retired>,
+}
+
+/// A material Hotend no longer offers, and the one to choose instead.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retired {
+    /// The material id.
+    pub id: String,
+    /// The name of the material to choose instead, as people see it.
+    pub instead: String,
 }
 
 fn rules_error(error: impl ToString) -> DataError {

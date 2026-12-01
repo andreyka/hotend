@@ -134,8 +134,10 @@ base = "Bambu PETG Basic"
 family = "PETG"
 verified = false
 
+# The vendor's stock preset for TPU of any brand. It states no hardness, and Hotend records
+# none for it: no rule that reads a hardness grade is applied to it.
 [[printer.material]]
-id = "tpu-95a"
-base = "Bambu TPU 95A"
+id = "tpu-generic"
+base = "Generic TPU"
 family = "TPU"
 verified = false

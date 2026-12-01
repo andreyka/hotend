@@ -365,6 +365,24 @@ impl RuleBook {
                     ),
                 ));
             }
+            // A refusal is a notice without places that the sentences have.
+            for plate in crate::model::PlateType::ALL {
+                let Some(code) = card.on(*plate).and_then(|on| on.refusal.as_deref()) else {
+                    continue;
+                };
+                let declared = crate::explain::NOTICES
+                    .iter()
+                    .any(|(known, places)| *known == code && places.is_empty());
+                if !declared || book.catalogue.notice(code, &[]).is_err() {
+                    return Err(DataError::new(
+                        "print-cards.toml",
+                        format!(
+                            "the {} card refuses the {plate} plate with `{code}`, which has no sentence",
+                            card.family
+                        ),
+                    ));
+                }
+            }
         }
         Ok(book)
     }
@@ -752,6 +770,18 @@ impl RuleBook {
             .ok_or_else(|| PlanError::Sentence("card".to_owned()))?;
 
         // ---- What must be answered or changed before there is a plan. ----
+        if let Some(retired) = data
+            .retired
+            .iter()
+            .find(|retired| retired.id == inputs.material.as_str())
+        {
+            return self.blocked(
+                Some(inputs),
+                "material_retired",
+                &[("instead", P::Word(&retired.instead))],
+                None,
+            );
+        }
         let Some(plate) = inputs.setup.plate_type() else {
             return self.blocked(
                 Some(inputs),
@@ -797,10 +827,13 @@ impl RuleBook {
         // PLT-1.
         let bed = match (on.status, on.bed_values()) {
             (PlateStatus::Ok | PlateStatus::Warning, Some(bed)) => bed,
-            _ => {
-                let filled = [("family", family_word), ("plate", plate_word)];
-                return self.blocked(Some(inputs), "plate_material_conflict", &filled, None);
-            }
+            _ => match on.refusal.as_deref() {
+                Some(code) => return self.blocked(Some(inputs), code, &[], None),
+                None => {
+                    let filled = [("family", family_word), ("plate", plate_word)];
+                    return self.blocked(Some(inputs), "plate_material_conflict", &filled, None);
+                }
+            },
         };
         // PLT-2: a bed temperature lies inside the card's window and at or below
         // the printer's and the filament's limit. Below the window there is none, and a bed
@@ -1997,6 +2030,38 @@ impl RuleBook {
             )?,
         }
         .whole();
+        // The outer wall on overhangs: the same limit, for the same reason. The slicer prints
+        // a wall that leans out at its own overhang speeds, which the outer wall limit alone
+        // does not reach (measured 1 December 2026).
+        let (overhang_why, overhang_value) = draft
+            .decision_mut(Field::OuterWallSpeedCap)
+            .map(|decision| {
+                (
+                    Why {
+                        source: decision.source,
+                        rule: decision.rule,
+                        basis: decision.basis,
+                    },
+                    decision.value,
+                )
+            })
+            .unwrap_or((none, Value::Unset));
+        match outer_cap {
+            Some(cap) => draft.plain(
+                Field::OverhangWallSpeedCap,
+                overhang_value,
+                overhang_why,
+                "motion.overhang_wall",
+                &[("value", P::Whole(cap))],
+            )?,
+            None => draft.plain(
+                Field::OverhangWallSpeedCap,
+                Value::Unset,
+                none,
+                "motion.none",
+                &[],
+            )?,
+        };
         draft.plain(Field::SpeedCap, Value::Unset, none, "motion.none", &[])?;
         if gentle {
             let cap = data.gentle.accel_cap_mm_s2;
@@ -2111,6 +2176,9 @@ impl RuleBook {
         }
         if card.flexible {
             notes.push(cat.notice("dedicated_hotend", &[])?);
+            if inputs.material.shore_a().is_none() {
+                notes.push(cat.notice("flexible_hardness_unstated", &[])?);
+            }
         }
         if baseline.is_some() {
             notes.push(cat.notice("proven_baseline", &[("date", date)])?);

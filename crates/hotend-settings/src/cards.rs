@@ -72,6 +72,10 @@ pub struct PlateCard {
     pub window: Option<[i64; 2]>,
     /// What `window` rests on.
     pub window_mark: Option<Basis>,
+    /// For a refused plate: the notice its refusal says, when it is not the general
+    /// `plate_material_conflict`.
+    #[serde(default)]
+    pub refusal: Option<String>,
     /// Where the numbers come from.
     pub source: String,
 }
@@ -212,13 +216,13 @@ impl Card {
 
     /// The grade for a Shore A hardness: the row with the lowest hardness that is not
     /// softer than the material, so a row holds for its hardness and every softer one. A
-    /// material harder than every row has no grade. A material whose id names no hardness
-    /// gets the softest row: what is not known is printed as carefully as the softest
-    /// filament the card knows.
+    /// material harder than every row has no grade. A material whose hardness is not stated
+    /// has none either: no rule is applied on a grade it was never given.
     pub fn grade(&self, shore_a: Option<u8>) -> Option<&Grade> {
+        let hardness = shore_a?;
         self.grade
             .iter()
-            .filter(|grade| shore_a.is_none_or(|hardness| grade.shore_a >= hardness))
+            .filter(|grade| grade.shore_a >= hardness)
             .min_by_key(|grade| grade.shore_a)
     }
 }
@@ -328,6 +332,9 @@ fn check_card(card: &Card) -> Result<(), DataError> {
         let on = card
             .on(plate)
             .ok_or_else(|| bad(family, "a plate type is missing"))?;
+        if on.refusal.is_some() && on.status != PlateStatus::Refused {
+            return Err(bad(family, "only a refused plate names a refusal"));
+        }
         let Some(bed) = on.bed_values() else {
             if on.status == PlateStatus::Refused {
                 continue;

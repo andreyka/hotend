@@ -48,7 +48,7 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::{Archive, ArchiveError, ArchiveLimits};
 use crate::lint::{
-    ConfigurationUse, DeclaredJob, Extent, Finding, LintReport, MAX_FINDINGS, Severity,
+    ConfigurationUse, DeclaredJob, Extent, Finding, LintReport, MAX_FINDINGS, NotedUse, Severity,
     configuration_sentence, lint_gcode, quoted,
 };
 use crate::md5::Md5;
@@ -129,6 +129,7 @@ pub struct SummaryFilament {
 ///     max_nozzle_c: None, max_bed_c: None, max_chamber_c: None, extent: None,
 ///     printer_name: String::new(), stated_printer: None, plate_type: None,
 ///     max_nozzle_reference_c: None, configuration: Vec::new(), unplaced_moves: 0,
+///     noted: Vec::new(),
 /// };
 /// ```
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -175,6 +176,9 @@ pub struct JobSummary {
     pub configuration: Vec<ConfigurationUse>,
     /// Moves that start from a position only the printer knows (short, start routine only).
     pub unplaced_moves: u32,
+    /// What the check let through for this job's material only: the accepted lines of rows
+    /// held to material families.
+    pub noted: Vec<NotedUse>,
 }
 
 /// A whole number of seconds as `2 h 5 min` or `11 min 50 s`.
@@ -329,6 +333,32 @@ impl JobSummary {
                         used.what
                     ));
                 }
+            }
+        }
+        let mut notes: Vec<&str> = Vec::new();
+        for note in self.noted.iter().filter_map(|used| used.note.as_deref()) {
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
+        for note in notes {
+            lines.push(note.to_owned());
+            for used in self
+                .noted
+                .iter()
+                .filter(|used| used.note.as_deref() == Some(note))
+            {
+                let times = if used.count == 1 {
+                    "once".to_owned()
+                } else {
+                    format!("{} times", used.count)
+                };
+                lines.push(format!(
+                    "    {}, {times} in {}: {}.",
+                    used.command,
+                    used.section.phrase(),
+                    used.what
+                ));
             }
         }
         if self.unplaced_moves > 0 {
@@ -1366,6 +1396,7 @@ pub fn check_job(
         max_nozzle_reference_c: stats.max_nozzle_reference_c,
         configuration: stats.configuration.clone(),
         unplaced_moves: stats.unplaced_moves,
+        noted: stats.noted.clone(),
     };
     Ok(CheckedJob {
         path: path.to_path_buf(),

@@ -1444,6 +1444,30 @@ mod tests {
         }
     }
 
+    /// A project made while the first TPU was offered still names it in its settings: it opens
+    /// and plans, and the plan says that the material is no longer offered and what to choose,
+    /// with no settings to slice; nothing maps it to another material in silence.
+    #[test]
+    fn a_project_naming_a_retired_material_plans_with_what_to_choose_instead() {
+        let mut facts = ring_facts();
+        facts["family"] = json!("TPU");
+        let mut settings = settings();
+        settings.material.id = "tpu-95a".into();
+        settings.material.family = "TPU".into();
+        settings.plate_type = Some("textured-pei".into());
+        settings.spool.slot = "external_main".into();
+        let basis = PlanBasis::new(&settings, facts.clone(), pieces(&facts));
+        assert_eq!(basis.material_id, "tpu-95a");
+        let plan = basis.plan().unwrap().plan;
+        let blocked = plan.blocked.as_ref().unwrap();
+        assert_eq!(blocked.code, "material_retired");
+        assert_eq!(
+            blocked.sentence,
+            "This material is no longer offered; choose Generic TPU."
+        );
+        assert!(plan.settings.is_none());
+    }
+
     /// The four level-2 rows (first layer 0.25 mm and the gentle motion limits) are measured on
     /// Textured PEI with PLA only, and the keymap scopes them to the plate, not the material.
     /// What keeps PETG from writing them there: PETG at adhesion level 2 on Textured PEI asks

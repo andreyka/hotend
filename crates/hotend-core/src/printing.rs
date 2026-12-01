@@ -1002,6 +1002,22 @@ impl Shared {
     }
 }
 
+/// The audit field `family_lines` of a delivery: every line the check let through only for
+/// the job's material family, as `<command> (<section>)`; `None` when there is none.
+fn family_lines(checked: &CheckedJob) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let lines: Vec<String> = checked
+        .summary()
+        .noted
+        .iter()
+        .map(|used| format!("{} ({})", used.command, used.section.phrase()))
+        .collect();
+    (!lines.is_empty()).then(|| {
+        let mut fields = serde_json::Map::new();
+        fields.insert("family_lines".to_owned(), json!(lines));
+        fields
+    })
+}
+
 /// The audit text of an opener whose task did not finish.
 const OPENER_TASK_FAILED: &str = "the opener's task failed";
 
@@ -1715,6 +1731,9 @@ impl PrintService {
             return Err(PrintError::LayoutChanged);
         }
         let checked = Arc::clone(&review.job);
+        // The lines the check let through for this job's material only, for the audit entry of
+        // the delivery.
+        let family_lines = family_lines(&checked);
         let review_text = checked.summary().review_text();
         let shown = shown_review(shown, &review_text).ok_or(PrintError::SummaryMismatch)?;
         let kind = review.delivery.as_str();
@@ -1785,9 +1804,14 @@ impl PrintService {
                     ..PrintJobDetail::default()
                 };
                 // The follower may already have moved the job on.
-                let reported =
-                    self.shared
-                        .transition(id, &["starting"], "starting", Some(kind), &detail);
+                let reported = self.shared.transition_noting(
+                    id,
+                    &["starting"],
+                    "starting",
+                    Some(kind),
+                    &detail,
+                    family_lines,
+                );
                 match reported {
                     Ok(started) => Ok(started),
                     Err(PrintError::NotPending { .. }) => self.job(id),
@@ -1883,6 +1907,8 @@ impl PrintService {
                     opener: Some(described),
                     ..PrintJobDetail::default()
                 };
+                let mut audit = audit;
+                audit.extend(family_lines.unwrap_or_default());
                 self.shared.transition_noting(
                     id,
                     &["starting"],
@@ -1923,8 +1949,14 @@ impl PrintService {
                     path: Some(path),
                     ..PrintJobDetail::default()
                 };
-                self.shared
-                    .transition(id, &["starting"], "exported", Some(kind), &detail)
+                self.shared.transition_noting(
+                    id,
+                    &["starting"],
+                    "exported",
+                    Some(kind),
+                    &detail,
+                    family_lines,
+                )
             }
         }
     }

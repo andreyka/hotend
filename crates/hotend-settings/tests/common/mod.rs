@@ -20,6 +20,39 @@ pub fn book() -> &'static RuleBook {
     RuleBook::builtin().expect("the embedded data files load")
 }
 
+/// The rule book with TPU allowed on the High Temp and Engineering plates, as the material
+/// table allows it (window 35 to 45 C and 30 to 35 C, glue required). Hotend refuses both
+/// until a TPU slice there is measured; this book keeps the rules that only TPU there reaches
+/// under test.
+pub fn tpu_on_every_plate_book() -> RuleBook {
+    let cards = include_str!("../../data/print-cards.toml");
+    let allowed = |plate: &str, window: &str| {
+        format!(
+            "[card.plate.{plate}]\nstatus = \"ok\"\nglue = \"required\"\nbed = [35, 35]\n\
+             bed_mark = \"judgment\"\nbed_raised = [35, 35]\nbed_raised_mark = \"judgment\"\n\
+             window = {window}\nwindow_mark = \"sourced\"\nsource = \"the material table\"\n"
+        )
+    };
+    let mut changed = cards.to_owned();
+    for (plate, window) in [("high-temp", "[35, 45]"), ("engineering", "[30, 35]")] {
+        let refused = format!(
+            "[card.plate.{plate}]\nstatus = \"refused\"\nrefusal = \"plate_unmeasured_for_material\"\n"
+        );
+        let at = changed.find(&refused).expect("the TPU refusal");
+        let end = changed[at..]
+            .find("\n\n")
+            .map_or(changed.len(), |end| at + end + 1);
+        changed.replace_range(at..end, &allowed(plate, window));
+    }
+    RuleBook::from_toml(
+        include_str!("../../data/print-rules.toml"),
+        &changed,
+        include_str!("../../data/intents.toml"),
+        include_str!("../../data/sentences.toml"),
+    )
+    .expect("the book with TPU on every plate loads")
+}
+
 /// A piece with a solid rectangular foot of `a` by `b` mm and the given height: no overhang,
 /// no holes, no fits.
 pub fn block(a: f64, b: f64, height: f64) -> PieceFacts {
@@ -328,6 +361,12 @@ pub fn corpus() -> Vec<(String, PlanInputs)> {
     push("box", box_with_bore(true));
     push("box-hole-only", box_with_bore(false));
     push("lid", lid());
+    // A flexible material whose hardness the id does not state, and one no longer offered.
+    push(
+        "sleeve-generic",
+        inputs_with_material(sleeve(), "tpu-generic"),
+    );
+    push("sleeve-retired", inputs_with_material(sleeve(), "tpu-95a"));
 
     // Every family on every plate at levels 0 to 3 (through the history).
     for family in Family::ALL.iter().copied() {

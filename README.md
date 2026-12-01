@@ -87,6 +87,12 @@ WSL2. There is no installer yet.
   empty list; type the address and serial from the printer's network screen instead.
 - Read-only printer status (subscribe only; Hotend sends the printer no command) is tested
   against a stand-in broker, not yet proven on a real printer.
+- TPU: Generic TPU from the outside holder of the main nozzle, on the Textured PEI Plate only
+  (the other plates are refused until a TPU slice there is measured). Its outer wall is held to
+  30 mm/s, leaning walls included. Three printer lines of its own (two in the start routine, the
+  chamber cooling line in the print) pass the G-code check for TPU jobs only. The preset states
+  no hardness; the plan says it is meant for TPU of about 95A and that softer TPU is not
+  supported yet.
 - X2D facts are verified in real slices, none yet on a printer. A fitted 0.4 mm nozzle is
   assumed until you set it, and the print review says so.
 - PETG is sliced by the real program on the Textured PEI, High Temp and Engineering plates,

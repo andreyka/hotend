@@ -72,7 +72,7 @@ async fn an_x2d_request_is_sliced_into_the_versions_slice_folder() {
 
     // TPU on the X2D goes to the main nozzle, which is allowed.
     let tpu = backend
-        .slice(version.request("bambu-x2d", "TPU", "tpu-95a"))
+        .slice(version.request("bambu-x2d", "TPU", "tpu-generic"))
         .await
         .unwrap();
     assert_eq!(tpu.filament[0].nozzle_id, 1);

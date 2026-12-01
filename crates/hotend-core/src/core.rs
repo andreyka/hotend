@@ -1440,21 +1440,22 @@ impl Core {
         // speak first); a refused review is not kept.
         // The plan's sentence on supports comes from the same check: any error of it
         // forgets the review like a plan that changed.
-        let supports = match self.job_plan_check(job_id) {
-            Ok(supports) => supports,
+        let shown = match self.job_plan_check(job_id) {
+            Ok(shown) => shown,
             Err(error) => {
                 self.inner.prints.forget_review(job_id);
                 return Err(error);
             }
         };
         // Supports: the person sees, before they say yes, that the plan switched them on,
-        // why, and that they add filament and time and are removed after printing.
-        if let Some(sentence) = supports {
+        // why, and that they add filament and time and are removed after printing. A flexible
+        // material whose hardness is not stated: what the profile is meant for, once.
+        for (at, (code, sentence)) in shown.into_iter().enumerate() {
             review.warnings.insert(
-                0,
+                at,
                 crate::printing::LintFinding {
                     severity: crate::printing::LintSeverity::Warning,
-                    code: "supports_on".to_owned(),
+                    code: code.to_owned(),
                     line: 0,
                     message: sentence,
                     excerpt: String::new(),
@@ -1514,23 +1515,24 @@ impl Core {
         self.job_plan_check(job_id).map(|_| ())
     }
 
-    /// [`Self::job_plan_is_current`], with the current plan's sentence on supports when it
-    /// switches them on: one computation of the plan, one way to fail.
-    fn job_plan_check(&self, job_id: &str) -> Result<Option<String>, CoreError> {
+    /// [`Self::job_plan_is_current`], with the current plan's sentences for the review (on
+    /// supports when it switches them on, and the note on an unstated hardness): one
+    /// computation of the plan, one way to fail.
+    fn job_plan_check(&self, job_id: &str) -> Result<Vec<(&'static str, String)>, CoreError> {
         let job = self.inner.store.print_job(job_id)?;
         let Some(record) =
             self.inner
                 .store
                 .slice(&job.project_id, job.version, &job.profile_hash)?
         else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let Some(plan_sha256) = record
             .job
             .get("plan_sha256")
             .and_then(serde_json::Value::as_str)
         else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let plate = record
             .job
@@ -1543,7 +1545,7 @@ impl Core {
             .gateway
             .plan_state(&job.project_id, job.version, plate)?
         {
-            Some((sha256, supports)) if sha256 == plan_sha256 => Ok(supports),
+            Some((sha256, shown)) if sha256 == plan_sha256 => Ok(shown),
             _ => Err(PrintError::PlanChanged.into()),
         }
     }

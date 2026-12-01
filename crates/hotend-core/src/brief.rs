@@ -486,7 +486,7 @@ mod tests {
         ("pla-generic", "PLA"),
         ("pla-basic", "PLA"),
         ("petg-basic", "PETG"),
-        ("tpu-95a", "TPU"),
+        ("tpu-generic", "TPU"),
     ];
 
     fn full_calibration(printer: &str) -> Value {

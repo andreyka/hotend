@@ -44,6 +44,7 @@
       "supports.threshold_deg": 30,
       "supports.where": "bed_only",
       "motion.outer_wall_speed_cap_mm_s": null,
+      "motion.overhang_wall_speed_cap_mm_s": null,
       "motion.speed_cap_mm_s": null,
       "motion.accel_cap_mm_s2": null,
       "motion.outer_wall_accel_cap_mm_s2": null,
@@ -782,6 +783,27 @@
           "min": 20.0,
           "max": 200.0,
           "step": 1.0
+        }
+      },
+      "asked": null,
+      "scope": "plate",
+      "rule_value": null,
+      "rule_source": "profile",
+      "rule_rule": "SPD-1",
+      "answer": null
+    },
+    {
+      "field": "motion.overhang_wall_speed_cap_mm_s",
+      "value": null,
+      "unit": "mm/s",
+      "source": "profile",
+      "rule": "SPD-1",
+      "basis": "stock",
+      "sentence_id": "motion.none",
+      "sentence": "No limit: the speeds of the installed preset apply.",
+      "envelope": {
+        "locked": {
+          "rule": "SPD-1"
         }
       },
       "asked": null,
