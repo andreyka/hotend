@@ -153,18 +153,40 @@ G1 X19.8 Y29.8 Z0.8 E1
             return;
         }
         let tree = recipe_tree();
+        // The installed process holds the motion limits' keys (made-up values).
+        tree.put(
+            "process",
+            "0.20mm Standard @BBL X2D",
+            r#"{"type": "process", "name": "0.20mm Standard @BBL X2D", "from": "system",
+                "instantiation": "true", "inherits": "fdm_process_common",
+                "layer_height": "0.2", "initial_layer_print_height": "0.2",
+                "brim_width": "5", "brim_object_gap": "0.1",
+                "skirt_loops": "0", "initial_layer_speed": ["50", "50", "50", "50", "50", "50"],
+                "initial_layer_infill_speed": ["105", "105", "105", "105", "105", "105"],
+                "enable_support": "0", "enable_prime_tower": "1",
+                "sparse_infill_density": "15%", "sparse_infill_pattern": "grid",
+                "seam_position": "aligned",
+                "outer_wall_speed": ["200", "500", "500", "50", "50", "50"],
+                "default_acceleration": ["10000", "10000", "10000", "1000", "1000", "1000"],
+                "outer_wall_acceleration": ["5000", "5000", "5000", "1000", "1000", "1000"],
+                "compatible_printers": ["Bambu Lab X2D 0.4 nozzle"]}"#,
+        );
         let slicer = tree.slicer();
         let dir = JobDir::new(&["box_20x30x10.3mf"]);
         let mut job = recipe_job(&dir);
-        // The slender plan's first layer of 0.25 mm (level 2 on Textured PEI) has never been
-        // sliced with. (Until 18 November 2026 the calm plan's `no_brim` was refused here.)
-        job.print_settings = Some(slender_settings());
+        // The slender plan's gentle motion (level 2) is measured on Textured PEI only: on the
+        // Cool Plate its outer wall speed limit of 100 mm/s has never been sliced with. (Until
+        // 1 December 2026 the slender plan's first layer of 0.25 mm was refused here, and until
+        // 18 November 2026 the calm plan's `no_brim`.)
+        job.print_settings = Some(slender_settings_on(hotend_settings::model::PlateType::Cool));
+        job.bed_type = Some("cool".into());
         let ran = Script::new(SlicerKind::BambuStudio, "echo ran > ran.txt");
         let error = slicer.slice_with(&ran.installation, &job).unwrap_err();
-        assert_eq!(error.code(), "setting_unmeasured");
+        assert_eq!(error.code(), "setting_unmeasured", "{error}");
         let text = error.to_string();
         assert!(
-            text.contains("first layer height") && text.contains("never been measured"),
+            text.contains("outer wall speed limit of 100 mm/s")
+                && text.contains("never been measured"),
             "{text}"
         );
         assert!(!dir.path.join("ran.txt").exists());

@@ -232,17 +232,97 @@ pub struct StartRoutine {
     /// measured without the commands for tall parts; a taller plate is blocked.
     pub clear_up_to_mm: f64,
     /// The lowest height of a plate's tallest object, mm, at which the start routine was
-    /// measured to add commands Hotend does not pass yet.
+    /// measured to add commands Hotend does not pass.
     pub tall_from_mm: f64,
+    /// The first layer height, mm, the two heights were measured with.
+    pub first_layer_mm: f64,
+    /// Whether measured in a real slice.
+    pub verified: bool,
+    source: String,
+    /// The highest clear height measured with other first layer heights
+    /// (`[[printer.start_routine.other_first_layer]]`).
+    #[serde(default)]
+    pub other_first_layer: Vec<FirstLayerClear>,
+}
+
+/// The highest clear height measured with one other first layer height.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirstLayerClear {
+    /// The first layer height, mm.
+    pub first_layer_mm: f64,
+    /// The highest height of a plate's tallest object, mm, measured without the commands for
+    /// tall parts with this first layer.
+    pub clear_up_to_mm: f64,
     /// Whether measured in a real slice.
     pub verified: bool,
     source: String,
 }
 
+impl FirstLayerClear {
+    /// Where the height comes from, in words.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+}
+
+/// Two first layer heights closer than this are the same, mm.
+const FIRST_LAYER_SAME_MM: f64 = 0.0005;
+
 impl StartRoutine {
     /// Where the heights come from, in words.
     pub fn source(&self) -> &str {
         &self.source
+    }
+
+    /// Every measured clear height with its first layer height, `(first layer, clear)`, the
+    /// main measurement first.
+    pub fn clear_heights(&self) -> Vec<(f64, f64)> {
+        std::iter::once((self.first_layer_mm, self.clear_up_to_mm))
+            .chain(
+                self.other_first_layer
+                    .iter()
+                    .map(|other| (other.first_layer_mm, other.clear_up_to_mm)),
+            )
+            .collect()
+    }
+
+    /// The clear height for a plan with this first layer height: the one measured with it,
+    /// or, for a first layer height never measured, the lowest measured clear height.
+    pub fn clear_up_to_mm_for(&self, first_layer_mm: f64) -> f64 {
+        let heights = self.clear_heights();
+        heights
+            .iter()
+            .find(|(first, _)| (first - first_layer_mm).abs() < FIRST_LAYER_SAME_MM)
+            .map(|(_, clear)| *clear)
+            .unwrap_or_else(|| {
+                heights
+                    .iter()
+                    .map(|(_, clear)| *clear)
+                    .fold(f64::INFINITY, f64::min)
+            })
+    }
+
+    /// Whether the data hold together: finite heights in range, each clear height below 1000 mm,
+    /// the main clear height below the main tall one, first layer heights in range and each
+    /// measured once.
+    fn well_formed(&self) -> bool {
+        let first_ok = |first: f64| first.is_finite() && (0.05..=1.0).contains(&first);
+        let clear_ok = |clear: f64| clear.is_finite() && (10.0..=1000.0).contains(&clear);
+        let heights = self.clear_heights();
+        clear_ok(self.clear_up_to_mm)
+            && self.tall_from_mm.is_finite()
+            && self.clear_up_to_mm < self.tall_from_mm
+            && self.tall_from_mm <= 1000.0
+            && heights
+                .iter()
+                .all(|(first, clear)| first_ok(*first) && clear_ok(*clear))
+            && heights.iter().enumerate().all(|(at, (first, _))| {
+                !heights[..at]
+                    .iter()
+                    .any(|(known, _)| (known - first).abs() < FIRST_LAYER_SAME_MM)
+            })
+            && self.other_first_layer.len() <= 8
     }
 }
 
@@ -1450,13 +1530,11 @@ impl Profiles {
                     printer.id
                 ));
             }
-            if printer.start_routine.as_ref().is_some_and(|routine| {
-                !(routine.clear_up_to_mm.is_finite()
-                    && routine.tall_from_mm.is_finite()
-                    && 10.0 <= routine.clear_up_to_mm
-                    && routine.clear_up_to_mm < routine.tall_from_mm
-                    && routine.tall_from_mm <= 1000.0)
-            }) {
+            if printer
+                .start_routine
+                .as_ref()
+                .is_some_and(|routine| !routine.well_formed())
+            {
                 return invalid(format!(
                     "printer `{}` has an unusable start routine height",
                     printer.id
@@ -1984,6 +2062,12 @@ impl PrinterProfile {
         }
         if let Some(routine) = &inner.start_routine {
             note(routine.verified, "start routine heights".to_owned());
+            for other in &routine.other_first_layer {
+                note(
+                    other.verified,
+                    format!("start routine height, first layer {}", other.first_layer_mm),
+                );
+            }
         }
         note(family.gcode.limits.verified, "gcode move limits".to_owned());
         note(family.gcode.verified, "gcode table".to_owned());
@@ -2069,6 +2153,28 @@ mod tests {
         assert_eq!(routine.clear_up_to_mm, 143.8);
         assert_eq!(routine.tall_from_mm, 144.0);
         assert!(routine.verified);
+        // Measured with the 0.20 mm first layer and with level 2's 0.25 mm: 143.8 mm both.
+        assert_eq!(routine.clear_heights(), [(0.2, 143.8), (0.25, 143.8)]);
+        assert!(routine.other_first_layer.iter().all(|other| other.verified));
+        assert_eq!(routine.clear_up_to_mm_for(0.2), 143.8);
+        assert_eq!(routine.clear_up_to_mm_for(0.25), 143.8);
+        // Another first layer height takes the lowest measured clear height.
+        let lower = Profiles::from_toml(&include_str!("../profiles/bambu.toml").replacen(
+            "first_layer_mm = 0.25\nclear_up_to_mm = 143.8",
+            "first_layer_mm = 0.25\nclear_up_to_mm = 120.5",
+            1,
+        ))
+        .unwrap();
+        let lower = lower
+            .printer("bambu-x2d")
+            .unwrap()
+            .start_routine()
+            .unwrap()
+            .clone();
+        assert_eq!(lower.clear_up_to_mm_for(0.25), 120.5);
+        assert_eq!(lower.clear_up_to_mm_for(0.2), 143.8);
+        assert_eq!(lower.clear_up_to_mm_for(0.16), 120.5);
+        assert_eq!(lower.clear_up_to_mm_for(0.28), 120.5);
         let text = include_str!("../profiles/bambu.toml");
         for (good, bad) in [
             ("clear_up_to_mm = 143.8", "clear_up_to_mm = 144.0"),
@@ -2077,6 +2183,17 @@ mod tests {
             ("clear_up_to_mm = 143.8", "clear_up_to_mm = nan"),
             ("tall_from_mm = 144.0", "tall_from_mm = 5000.0"),
             ("tall_from_mm = 144.0", "tall_from_mm = nan"),
+            ("first_layer_mm = 0.2\n", "first_layer_mm = 0.0\n"),
+            ("first_layer_mm = 0.2\n", "first_layer_mm = 0.25\n"),
+            ("first_layer_mm = 0.25\n", "first_layer_mm = 0.2\n"),
+            (
+                "first_layer_mm = 0.25\nclear_up_to_mm = 143.8",
+                "first_layer_mm = 0.25\nclear_up_to_mm = 5.0",
+            ),
+            (
+                "first_layer_mm = 0.25\nclear_up_to_mm = 143.8",
+                "first_layer_mm = 0.25\nclear_up_to_mm = nan",
+            ),
         ] {
             let broken = text.replacen(good, bad, 1);
             assert_ne!(broken, text);
@@ -2180,18 +2297,21 @@ mod tests {
             .lines()
             .filter(|line| !line.trim_start().starts_with('#') && line.contains("verified = true"))
             .collect();
-        assert_eq!(verified_outside.len(), 7, "{verified_outside:?}");
-        // The start routine's verified line lies in its own block, found by section.
+        assert_eq!(verified_outside.len(), 8, "{verified_outside:?}");
+        // The start routine's verified lines lie in its own blocks (its main measurement and
+        // the one with another first layer), found by section.
         let routine = outside.find("[printer.start_routine]").unwrap();
         let routine_end = outside[routine..]
-            .find("\n[")
-            .map_or(outside.len(), |at| routine + at);
+            .match_indices("\n[")
+            .map(|(at, _)| routine + at)
+            .find(|at| !outside[at + 1..].starts_with("[[printer.start_routine."))
+            .unwrap_or(outside.len());
         let (in_routine, verified_outside): (Vec<&str>, Vec<&str>) =
             verified_outside.iter().copied().partition(|line| {
                 (routine..routine_end)
                     .contains(&(line.as_ptr() as usize - outside.as_ptr() as usize))
             });
-        assert_eq!(in_routine, ["verified = true"]);
+        assert_eq!(in_routine, ["verified = true", "verified = true"]);
         for line in &verified_outside[..5] {
             assert!(line.starts_with("verified = true"), "{line}");
         }

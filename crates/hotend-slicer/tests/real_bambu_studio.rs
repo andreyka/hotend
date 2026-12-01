@@ -347,15 +347,97 @@ fn the_real_bambu_studio_slices_with_the_holder_recipe_and_the_proof_passes() {
         );
     }
 
-    // A plan with a value never measured with this slicer is refused before the program runs:
-    // a very slender piece gets gentle motion, and its acceleration limit has never been
-    // sliced with. (Until 18 November 2026 the calm plan was refused here for `no_brim`; that
-    // value is measured now, see the next test.)
+    // A very slender piece gets level 2: on Textured PEI a first layer of 0.25 mm and gentle
+    // motion, all four sliced and measured on 30 November 2026. The plan slices, the proof
+    // passes, the four values are written with the entries measured, and the file's commands
+    // show them.
+    let slender_settings = slender_settings();
     let mut slender = recipe_job(&dir);
-    slender.print_settings = Some(slender_settings());
-    let error = slicer.slice_with(&installation, &slender).unwrap_err();
-    println!("slender plan: {}: {error}", error.code());
-    assert_eq!(error.code(), "setting_unmeasured");
+    slender.print_settings = Some(slender_settings.clone());
+    let result = slicer
+        .slice_with(&installation, &slender)
+        .unwrap_or_else(|error| panic!("slender plan: {}: {error}", error.code()));
+    let slender_codes = common::codes(&result.warnings);
+    assert!(
+        slender_codes.contains(&"print_settings_proven"),
+        "{slender_codes:?}"
+    );
+    let overrides = result
+        .warnings
+        .iter()
+        .find(|w| w.code == "profile_overrides")
+        .unwrap();
+    let written: Vec<&str> = overrides
+        .message
+        .split_once(": ")
+        .map_or(Vec::new(), |(_, list)| list.split(", ").collect());
+    for (key, value) in [
+        ("initial_layer_print_height", "0.25"),
+        ("outer_wall_speed", "100,100,100,50,50,50"),
+        ("default_acceleration", "4000,4000,4000,1000,1000,1000"),
+        ("outer_wall_acceleration", "2000,2000,2000,1000,1000,1000"),
+    ] {
+        let found: Vec<&&str> = written
+            .iter()
+            .filter(|item| item.starts_with(&format!("{key} = ")))
+            .collect();
+        assert_eq!(
+            found,
+            [&format!("{key} = {value}").as_str()],
+            "{}",
+            overrides.message
+        );
+    }
+    let output = dir.path.join(&result.output);
+    let expected = hotend_slicer::proof::Expected::for_settings(&slender_settings, None).unwrap();
+    let report = hotend_slicer::proof::check_sliced_file(&output, 1, &expected).unwrap();
+    assert!(report.passed(), "{}", report.sentence());
+    let fact = |id: &str| {
+        let fact = report.facts.iter().find(|fact| fact.id == id).unwrap();
+        assert!(fact.ok, "{id}: {fact:?}");
+        (fact.asked, fact.measured)
+    };
+    assert_eq!(fact("first_layer_height"), (Some(0.25), Some(0.25)));
+    assert_eq!(fact("second_layer_height"), (Some(0.45), Some(0.45)));
+    for (id, limit) in [
+        ("outer_wall_speed", 100.0),
+        ("acceleration", 4000.0),
+        ("outer_wall_acceleration", 2000.0),
+    ] {
+        let (asked, measured) = fact(id);
+        assert_eq!(asked, Some(limit), "{id}");
+        assert!(
+            measured.is_some_and(|value| value > 0.0 && value <= limit),
+            "{id}: {measured:?}"
+        );
+    }
+
+    // The same plan with one value never sliced is refused before the program runs, naming
+    // that setting: a first layer of 0.24 mm (from a gauge's record), and an outer wall limit
+    // of 90 mm/s.
+    use hotend_settings::Changes;
+    use hotend_settings::inputs::Asker;
+    use hotend_settings::model::{Field, Value};
+    let lower_wall = Changes::none()
+        .with(Field::OuterWallSpeedCap, Value::Whole(90), Asker::Person)
+        .unwrap();
+    for (settings, named) in [
+        (
+            slender_settings_with(Changes::none(), Some(0.24)),
+            "first layer height of 0.24 mm",
+        ),
+        (
+            slender_settings_with(lower_wall, None),
+            "outer wall speed limit of 90 mm/s",
+        ),
+    ] {
+        let mut unmeasured = recipe_job(&dir);
+        unmeasured.print_settings = Some(settings);
+        let error = slicer.slice_with(&installation, &unmeasured).unwrap_err();
+        println!("never sliced: {}: {error}", error.code());
+        assert_eq!(error.code(), "setting_unmeasured", "{error}");
+        assert!(error.to_string().contains(named), "{named}: {error}");
+    }
 }
 
 /// The G-code text of plate 1 inside a sliced 3MF.
@@ -1039,7 +1121,7 @@ async fn the_real_bambu_studio_slices_with_supports_and_the_files_pass_to_review
 }
 
 /// Tall parts (measured 30 November 2026): a plain block at the highest height measured without
-/// the start routine's commands for tall parts that Hotend does not pass yet (143.8 mm at 0.20
+/// the start routine's commands for tall parts that Hotend does not pass (143.8 mm at 0.20
 /// mm layers) is sliced, proven, proposed and passes the G-code check to the reviewed proposal,
 /// as every plate did before; at 144.0 mm the plan is blocked and the real program is not
 /// started. Nothing is confirmed or sent.

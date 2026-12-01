@@ -18,6 +18,9 @@ use crate::model::{
 use crate::propose::Changes;
 use crate::signature::FitSignature;
 
+/// Two first layer heights closer than this are the same, mm.
+const SAME_FIRST_LAYER_MM: f64 = 0.0005;
+
 /// An input that is not usable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InputError {
@@ -114,9 +117,11 @@ pub struct PrinterFacts {
     /// plate's start routine; `None` when nothing was measured to change above some value.
     first_layer_bed_measured_max_c: Option<i64>,
     /// The highest height of a plate's tallest piece, mm, at which the printer's start
-    /// routine was measured without the commands for tall parts Hotend does not pass yet;
-    /// a taller plate is blocked. `None` when nothing was measured.
+    /// routine was measured without the commands for tall parts Hotend does not pass; a
+    /// taller plate is blocked. `None` when nothing was measured.
     tall_clear_up_to_mm: Option<f64>,
+    /// The same, measured with a given first layer height, mm: `(first layer, clear)`.
+    tall_clear_by_first_layer: Vec<(f64, f64)>,
 }
 
 impl PrinterFacts {
@@ -152,11 +157,13 @@ impl PrinterFacts {
             feeds,
             first_layer_bed_measured_max_c: None,
             tall_clear_up_to_mm: None,
+            tall_clear_by_first_layer: Vec::new(),
         })
     }
 
     /// The same facts with the highest height at which the printer's start routine was
-    /// measured without the commands for tall parts that Hotend does not pass yet.
+    /// measured without the commands for tall parts that Hotend does not pass, whatever the
+    /// first layer.
     pub fn with_tall_clear_up_to_mm(mut self, height_mm: f64) -> Result<Self, InputError> {
         if !(height_mm.is_finite() && (10.0..=1000.0).contains(&height_mm)) {
             return Err(InputError::Printer("tall part height"));
@@ -165,9 +172,46 @@ impl PrinterFacts {
         Ok(self)
     }
 
-    /// The highest height measured without the start routine's commands for tall parts.
+    /// The same facts with the highest such height measured with the first layer height
+    /// `first_layer_mm`. A first layer height may be given once.
+    pub fn with_tall_clear_for_first_layer(
+        mut self,
+        first_layer_mm: f64,
+        height_mm: f64,
+    ) -> Result<Self, InputError> {
+        let height_ok = height_mm.is_finite() && (10.0..=1000.0).contains(&height_mm);
+        let first_ok = first_layer_mm.is_finite() && (0.05..=1.0).contains(&first_layer_mm);
+        let new = !self
+            .tall_clear_by_first_layer
+            .iter()
+            .any(|(known, _)| (known - first_layer_mm).abs() < SAME_FIRST_LAYER_MM);
+        if !(height_ok && first_ok && new) {
+            return Err(InputError::Printer("tall part height"));
+        }
+        self.tall_clear_by_first_layer
+            .push((first_layer_mm, height_mm));
+        Ok(self)
+    }
+
+    /// The lowest height measured without the start routine's commands for tall parts, of
+    /// every first layer height measured.
     pub fn tall_clear_up_to_mm(&self) -> Option<f64> {
-        self.tall_clear_up_to_mm
+        self.tall_clear_by_first_layer
+            .iter()
+            .map(|(_, clear)| *clear)
+            .chain(self.tall_clear_up_to_mm)
+            .reduce(f64::min)
+    }
+
+    /// The highest height measured without the start routine's commands for tall parts for
+    /// a plan whose first layer is `first_layer_mm`: the one measured with that first layer,
+    /// or, for a first layer height never measured, the lowest measured height.
+    pub fn tall_clear_up_to_mm_for(&self, first_layer_mm: f64) -> Option<f64> {
+        self.tall_clear_by_first_layer
+            .iter()
+            .find(|(known, _)| (known - first_layer_mm).abs() < SAME_FIRST_LAYER_MM)
+            .map(|(_, clear)| *clear)
+            .or_else(|| self.tall_clear_up_to_mm())
     }
 
     /// The same facts with the highest first-layer bed temperature at which the plate's

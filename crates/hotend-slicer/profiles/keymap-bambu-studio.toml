@@ -22,6 +22,10 @@
 #   to the values that were measured. A row or value that is not verified is only used when
 #   the asked value equals what the installed profile already holds; then nothing is written.
 #   Any other value is refused (`setting_unmeasured`), never written unseen;
+# - `verified_plates`: the row is verified on these plates only (on another plate, or when
+#   the plate is not known, it is not verified);
+# - `verified_written`: a limit of one entry per variant is verified only when the entries it
+#   writes are exactly one of these lists, as the real slice wrote them;
 # - `plate`: the bed temperature rows hold for this plate only;
 # - `enabled = false`: reserved, neither written nor judged (the jerk rows).
 #
@@ -36,7 +40,7 @@
 # and its proof run echoed them.
 
 schema = 1
-revision = "2026-11-30.1"
+revision = "2026-12-01.1"
 measured_on = "Bambu Studio 02.09.01.70 (Windows window and Linux command line), 17, 18 and 30 November 2026"
 
 [[map]]
@@ -113,6 +117,12 @@ min = 0.0
 max = 0.3
 verified = false
 
+# Measured 30 November 2026 (PC local date), Linux command line 02.09.01.70, X2D main nozzle
+# (variant 1, Direct Drive Standard), Textured PEI, pla-generic and pla-basic: the plank and
+# split_two_parts at level 2 and a scratch square tube (210 x 210 x 170 mm, wall 1.68), each
+# with this key on and off, 14 real slices. Verified on Textured PEI only (`verified_plates`).
+# Every layer-1 extruding move at Z 0.25, the first of layer 2 at 0.45; the proof checks
+# both from the commands (`first_layer_height`, `second_layer_height`).
 [[map]]
 field = "first_layer.height_mm"
 role = "process"
@@ -123,7 +133,9 @@ op = "set"
 absent = "refuse"
 min = 0.16
 max = 0.28
-verified = false
+verified = true
+verified_texts = ["0.25"]
+verified_plates = ["textured-pei"]
 
 [[map]]
 field = "first_layer.line_width_mm"
@@ -452,6 +464,13 @@ verified = true
 verified_texts = ["1"]
 tokens = { everywhere = "0", bed_only = "1" }
 
+# Measured 30 November 2026 (PC local date), Linux command line 02.09.01.70, X2D main nozzle
+# (variant 1, Direct Drive Standard), Textured PEI, pla-generic and pla-basic: the plank and
+# split_two_parts at level 2 and a scratch square tube (210 x 210 x 170 mm, wall 1.68), each
+# with this key on and off, 14 real slices. Verified on Textured PEI only
+# (`verified_plates`) and for the six entries written there. Highest outer-wall feed on later
+# layers: 100.0 on; off 159.12 (pla-generic) and 200.0 (pla-basic). The proof checks it from
+# the commands (`outer_wall_speed`).
 [[map]]
 field = "motion.outer_wall_speed_cap_mm_s"
 role = "process"
@@ -462,7 +481,10 @@ op = "cap"
 absent = "refuse"
 min = 20
 max = 200
-verified = false
+verified = true
+verified_texts = ["100"]
+verified_plates = ["textured-pei"]
+verified_written = [["100", "100", "100", "50", "50", "50"]]
 
 [[map]]
 field = "motion.speed_cap_mm_s"
@@ -524,6 +546,13 @@ min = 20
 max = 300
 verified = false
 
+# Measured 30 November 2026 (PC local date), Linux command line 02.09.01.70, X2D main nozzle
+# (variant 1, Direct Drive Standard), Textured PEI, pla-generic and pla-basic: the plank and
+# split_two_parts at level 2 and a scratch square tube (210 x 210 x 170 mm, wall 1.68), each
+# with this key on and off, 14 real slices. Verified on Textured PEI only (`verified_plates`) and
+# for the six entries written there. On layers 2 and up the extruding features without a key of
+# their own are printed at M204 S4000 on; travel, layer 1 and the top surface keep their own
+# values. The proof checks it from the commands (`acceleration`).
 [[map]]
 field = "motion.accel_cap_mm_s2"
 role = "process"
@@ -534,8 +563,17 @@ op = "cap"
 absent = "refuse"
 min = 500
 max = 10000
-verified = false
+verified = true
+verified_texts = ["4000"]
+verified_plates = ["textured-pei"]
+verified_written = [["4000", "4000", "4000", "1000", "1000", "1000"]]
 
+# Measured 30 November 2026 (PC local date), Linux command line 02.09.01.70, X2D main nozzle
+# (variant 1, Direct Drive Standard), Textured PEI, pla-generic and pla-basic: the plank and
+# split_two_parts at level 2 and a scratch square tube (210 x 210 x 170 mm, wall 1.68), each
+# with this key on and off, 14 real slices. Verified on Textured PEI only (`verified_plates`) and
+# for the six entries written there. Outer walls on layers 2 and up at M204 S2000 on, S5000 off.
+# The proof checks it from the commands (`outer_wall_acceleration`).
 [[map]]
 field = "motion.outer_wall_accel_cap_mm_s2"
 role = "process"
@@ -546,7 +584,10 @@ op = "cap"
 absent = "refuse"
 min = 500
 max = 5000
-verified = false
+verified = true
+verified_texts = ["2000"]
+verified_plates = ["textured-pei"]
+verified_written = [["2000", "2000", "2000", "1000", "1000", "1000"]]
 
 [[map]]
 field = "motion.max_flow_cap_mm3_s"

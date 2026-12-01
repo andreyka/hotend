@@ -47,6 +47,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use hotend_settings::model::PlateType;
+
 use crate::keymap::{self, Absent, Keymap, Op, Role};
 use crate::system::SystemProfiles;
 
@@ -492,16 +494,39 @@ struct Applied {
     unchanged: Vec<String>,
 }
 
+/// The plate a request slices for: the one `curr_bed_type` text of its items, as a plate of
+/// the table compiled into this program. `None` when no item or more than one names a plate,
+/// or the name is not in the table: then no row measured on some plates only is verified.
+fn request_plate(request: &Request) -> Option<PlateType> {
+    let table = SystemProfiles::builtin().ok()?;
+    let mut named = request
+        .items
+        .iter()
+        .flat_map(|item| &item.items)
+        .filter(|asked| asked.key == "curr_bed_type");
+    let text = &named.next()?.text;
+    if named.next().is_some() {
+        return None;
+    }
+    let bed = table
+        .bed_types
+        .iter()
+        .find(|bed| bed.slicer_value == *text)?;
+    PlateType::from_token(&bed.id)
+}
+
 /// Applies the keymap items of a request item, and for the machine profile the nozzle
 /// inventory, to a flattened profile. Each item is checked against the keymap compiled into
 /// this program, whatever the request says: the key must be a row of its role and pass the
 /// deny list, the operation and the absent policy must be the row's, and the text must have
 /// the row's form and lie in its range. The values of the inventory come from the table
-/// compiled into this program, never from the request.
+/// compiled into this program, never from the request. `plate` is the plate of the whole
+/// request ([`request_plate`]); a row measured on some plates only is verified on those.
 fn apply_items(
     profile: &mut Flattened,
     item: &RequestItem,
     machine: &str,
+    plate: Option<PlateType>,
 ) -> Result<Applied, FlattenError> {
     let setting = |code: &'static str, key: &str, detail: &str| FlattenError::Setting {
         code,
@@ -565,7 +590,7 @@ fn apply_items(
                 "the value does not have the form or the range of the setting",
             ));
         }
-        match keymap::resolve(row, &asked.text, profile.value(key).as_ref())
+        match keymap::resolve_on(row, &asked.text, profile.value(key).as_ref(), plate)
             .map_err(|error| setting(error.code, key, &error.detail))?
         {
             keymap::Resolution::Write {
@@ -1001,6 +1026,7 @@ pub fn run_request(request: &Request, out_dir: &Path) -> Result<Vec<ReportItem>,
     // A vendor folder that is a link would make the link's target the tree that is read.
     let root_is_link =
         std::fs::symlink_metadata(&request.root).is_ok_and(|meta| meta.file_type().is_symlink());
+    let plate = request_plate(request);
     for item in &request.items {
         if !valid_role(&item.role) || !valid_output(&item.output) {
             return Err(fail(item, "bad_request", "the request is malformed".into()));
@@ -1014,7 +1040,7 @@ pub fn run_request(request: &Request, out_dir: &Path) -> Result<Vec<ReportItem>,
                 let mut profile =
                     flatten(&request.root.join(&item.role), &item.name, &request.limits)?;
                 let dropped = profile.restrict_to_role(&item.role)?;
-                let applied = apply_items(&mut profile, item, &request.machine)?;
+                let applied = apply_items(&mut profile, item, &request.machine, plate)?;
                 let json = profile.to_json(&request.limits)?;
                 Ok((profile, dropped, applied, json))
             };
@@ -1327,6 +1353,166 @@ pub(crate) mod tests {
 
     fn read(out: &Path, name: &str) -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(out.join(name)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn rows_measured_on_one_plate_are_written_on_that_plate_only() {
+        // The four level-2 rows are verified on Textured PEI only, the limits for the six entries
+        // the real slice wrote. Made-up profile values in the measured shape.
+        let tmp = tree();
+        let process = |outer_wall: &str| {
+            format!(
+                r#"{{"type": "process", "instantiation": "true",
+                    "initial_layer_print_height": "0.2",
+                    "outer_wall_speed": [{outer_wall}],
+                    "default_acceleration": ["10000", "10000", "10000", "1000", "1000", "1000"],
+                    "outer_wall_acceleration": ["5000", "5000", "5000", "1000", "1000", "1000"]}}"#
+            )
+        };
+        let level_2 = |plate: &str| {
+            vec![
+                setting("curr_bed_type", Op::Set, plate, Absent::Add),
+                setting(
+                    "initial_layer_print_height",
+                    Op::Set,
+                    "0.25",
+                    Absent::Refuse,
+                ),
+                setting("outer_wall_speed", Op::Cap, "100", Absent::Refuse),
+                setting("default_acceleration", Op::Cap, "4000", Absent::Refuse),
+                setting("outer_wall_acceleration", Op::Cap, "2000", Absent::Refuse),
+            ]
+        };
+        put(
+            tmp.path(),
+            "process",
+            "0.20mm Test @Test Printer",
+            &process(r#""200", "500", "500", "50", "50", "50""#),
+        );
+        let out = tempfile::tempdir().unwrap();
+        let items = run_request(
+            &request(tmp.path(), level_2("Textured PEI Plate"), Vec::new()),
+            out.path(),
+        )
+        .unwrap();
+        let written = read(out.path(), "process.json");
+        assert_eq!(written["initial_layer_print_height"], "0.25");
+        assert_eq!(
+            written["outer_wall_speed"],
+            serde_json::json!(["100", "100", "100", "50", "50", "50"])
+        );
+        assert_eq!(
+            written["default_acceleration"],
+            serde_json::json!(["4000", "4000", "4000", "1000", "1000", "1000"])
+        );
+        assert_eq!(
+            written["outer_wall_acceleration"],
+            serde_json::json!(["2000", "2000", "2000", "1000", "1000", "1000"])
+        );
+        assert_eq!(items[1].applied.len(), 5);
+
+        // On any other plate each of them is unmeasured: the first is refused.
+        for plate in ["Cool Plate", "High Temp Plate", "Engineering Plate"] {
+            let error = run_request(
+                &request(tmp.path(), level_2(plate), Vec::new()),
+                tempfile::tempdir().unwrap().path(),
+            )
+            .unwrap_err();
+            assert_eq!(
+                (error.code.as_str(), error.key.as_str()),
+                ("setting_unmeasured", "initial_layer_print_height"),
+                "{plate}"
+            );
+            let mut limits_only = level_2(plate);
+            limits_only.remove(1);
+            let error = run_request(
+                &request(tmp.path(), limits_only, Vec::new()),
+                tempfile::tempdir().unwrap().path(),
+            )
+            .unwrap_err();
+            assert_eq!(
+                (error.code.as_str(), error.key.as_str()),
+                ("setting_unmeasured", "outer_wall_speed"),
+                "{plate}"
+            );
+        }
+        // Without a plate, or with two, nothing scoped is verified.
+        let mut no_plate = level_2("Textured PEI Plate");
+        no_plate.remove(0);
+        let error = run_request(
+            &request(tmp.path(), no_plate, Vec::new()),
+            tempfile::tempdir().unwrap().path(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            (error.code.as_str(), error.key.as_str()),
+            ("setting_unmeasured", "initial_layer_print_height")
+        );
+        let mut two = level_2("Textured PEI Plate");
+        two.truncate(2);
+        let filament_plate = vec![setting("curr_bed_type", Op::Set, "Cool Plate", Absent::Add)];
+        let error = run_request(
+            &request(tmp.path(), two, filament_plate),
+            tempfile::tempdir().unwrap().path(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            (error.code.as_str(), error.key.as_str()),
+            ("setting_unmeasured", "initial_layer_print_height")
+        );
+
+        // Another text on the measured plate stays unmeasured.
+        for (index, key, text) in [
+            (1, "initial_layer_print_height", "0.24"),
+            (2, "outer_wall_speed", "90"),
+            (3, "default_acceleration", "5000"),
+            (4, "outer_wall_acceleration", "2500"),
+        ] {
+            let mut other = level_2("Textured PEI Plate");
+            other[index].text = text.into();
+            let error = run_request(
+                &request(tmp.path(), other, Vec::new()),
+                tempfile::tempdir().unwrap().path(),
+            )
+            .unwrap_err();
+            assert_eq!(
+                (error.code.as_str(), error.key.as_str()),
+                ("setting_unmeasured", key)
+            );
+        }
+
+        // An installed list that makes the limit write entries no slice wrote is unmeasured;
+        // one that ends in the measured entries is not.
+        put(
+            tmp.path(),
+            "process",
+            "0.20mm Test @Test Printer",
+            &process(r#""80", "500", "500", "50", "50", "50""#),
+        );
+        let mut speed_only = level_2("Textured PEI Plate");
+        speed_only.truncate(3);
+        speed_only.remove(1);
+        let error = run_request(
+            &request(tmp.path(), speed_only.clone(), Vec::new()),
+            tempfile::tempdir().unwrap().path(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            (error.code.as_str(), error.key.as_str()),
+            ("setting_unmeasured", "outer_wall_speed")
+        );
+        put(
+            tmp.path(),
+            "process",
+            "0.20mm Test @Test Printer",
+            &process(r#""150", "150", "150", "50", "50", "50""#),
+        );
+        let out = tempfile::tempdir().unwrap();
+        run_request(&request(tmp.path(), speed_only, Vec::new()), out.path()).unwrap();
+        assert_eq!(
+            read(out.path(), "process.json")["outer_wall_speed"],
+            serde_json::json!(["100", "100", "100", "50", "50", "50"])
+        );
     }
 
     #[test]

@@ -39,6 +39,7 @@ M83
 ; CHANGE_LAYER
 M106 P2 S0
 M106 P10 S0
+G1 Z.2
 ; FEATURE: Brim
 G1 X10 Y10 F1200
 G1 X20 Y10 E1
@@ -52,12 +53,17 @@ G1 X21 Y20 E1
 G1 X30 Y20 E1 F1800
 ; CHANGE_LAYER
 M140 S60
+G1 Z.4
+M204 S2000
 ; FEATURE: Outer wall
 G1 X30 Y30 E1 F6000
 ; CHANGE_LAYER
+G1 Z.6
 G1 X40 Y30 E1
 ; CHANGE_LAYER
 M106 S255
+G1 Z.8
+M204 S4000
 ; FEATURE: Sparse infill
 G1 X40 Y40 E1
 ";
@@ -475,4 +481,236 @@ fn support_material_is_present_exactly_when_supports_were_asked_for() {
     // A move that only travels under a support feature is not support material.
     let report = judge(&supported, &with_support(&on, "G1 X31 Y21 F1200"));
     assert_eq!(report.code, Some("support_missing"), "{report:#?}");
+}
+
+/// The ids of the facts that failed.
+fn failed(report: &ProofReport) -> Vec<&'static str> {
+    report
+        .facts
+        .iter()
+        .filter(|fact| !fact.ok)
+        .map(|fact| fact.id)
+        .collect()
+}
+
+/// The slender plan's stream (level 2 on Textured PEI: first layer 0.25 mm, walls 15 and
+/// bottom 25 mm/s on it, part fan off for 5 layers, outer wall limit 100 mm/s, accelerations
+/// 4000 and 2000 mm/s2): the body's heights shifted by 0.05 mm, its first layer slowed to the
+/// plan's speeds and the part fan left off. Every value is made up here.
+fn slender_stream() -> (PrintSettings, String) {
+    let settings = slender_settings();
+    let text = stream(&settings, |_| {})
+        .replace("M140 S65", &format!("M140 S{}", bed(&settings, true)))
+        .replace("M140 S60", &format!("M140 S{}", bed(&settings, false)))
+        .replace("G1 Z.2\n", "G1 Z.25\n")
+        .replace("G1 Z.4\n", "G1 Z.45\n")
+        .replace("G1 Z.6\n", "G1 Z.65\n")
+        .replace("G1 Z.8\n", "G1 Z.85\n")
+        .replace("F1200", "F900")
+        .replace("F1800\n", "F1500\n")
+        .replace("M106 S255\n", "");
+    (settings, text)
+}
+
+#[test]
+fn the_heights_and_the_motion_limits_are_read_from_the_commands() {
+    use hotend_settings::model::{Field, Value};
+
+    let fact = |report: &ProofReport, id: &str| {
+        report
+            .facts
+            .iter()
+            .find(|fact| fact.id == id)
+            .map(|fact| (fact.asked, fact.measured))
+    };
+    // The recipe (first layer as installed, 0.2 mm; no motion limits): the heights from the
+    // commands, and no motion fact.
+    let recipe = recipe_settings();
+    let base = stream(&recipe, |_| {});
+    let report = judge(&recipe, &base);
+    assert!(report.passed(), "{}", report.sentence());
+    assert_eq!(
+        fact(&report, "first_layer_height"),
+        Some((Some(0.2), Some(0.2)))
+    );
+    assert_eq!(
+        fact(&report, "first_layer_lowest"),
+        Some((Some(0.2), Some(0.4)))
+    );
+    assert_eq!(
+        fact(&report, "second_layer_height"),
+        Some((Some(0.4), Some(0.4)))
+    );
+    for id in [
+        "outer_wall_speed",
+        "acceleration",
+        "outer_wall_acceleration",
+    ] {
+        assert_eq!(fact(&report, id), None, "{id}");
+    }
+
+    // The slender plan: all six facts measured, and they hold.
+    let (slender, on) = slender_stream();
+    assert_eq!(slender.get(Field::FirstLayerHeight), Value::Decimal(0.25));
+    let report = judge(&slender, &on);
+    assert!(report.passed(), "{}", report.sentence());
+    assert_eq!(
+        fact(&report, "first_layer_height"),
+        Some((Some(0.25), Some(0.25)))
+    );
+    assert_eq!(
+        fact(&report, "second_layer_height"),
+        Some((Some(0.45), Some(0.45)))
+    );
+    assert_eq!(
+        fact(&report, "outer_wall_speed"),
+        Some((Some(100.0), Some(100.0)))
+    );
+    assert_eq!(
+        fact(&report, "acceleration"),
+        Some((Some(4000.0), Some(4000.0)))
+    );
+    assert_eq!(
+        fact(&report, "outer_wall_acceleration"),
+        Some((Some(2000.0), Some(2000.0)))
+    );
+
+    // Each way of missing them fails with its own fact and code.
+    let cases: Vec<(&str, &str, PrintSettings, String)> = vec![
+        // A layer-1 move at 0.30 mm when 0.25 was asked.
+        (
+            "first_layer_height",
+            "first_layer_height_not_applied",
+            slender.clone(),
+            on.replace("G1 X20 Y10 E1\n", "G1 X20 Y10 Z.3 E1\nG1 Z.25\n"),
+        ),
+        // A first layer of 0.25 mm when 0.20 was planned.
+        (
+            "first_layer_height",
+            "first_layer_height_not_applied",
+            recipe.clone(),
+            base.replace("G1 Z.2\n", "G1 Z.25\n"),
+        ),
+        // The second layer at 0.50 mm.
+        (
+            "second_layer_height",
+            "first_layer_height_not_applied",
+            slender.clone(),
+            on.replace("G1 Z.45\n", "G1 Z.5\n"),
+        ),
+        // An extruding move after the start routine below layer 1, with relative E (the
+        // stream's own `M83`) and as an arc.
+        (
+            "first_layer_lowest",
+            "extrusion_below_first_layer",
+            slender.clone(),
+            on.replace(
+                "; MACHINE_START_GCODE_END\n",
+                "; MACHINE_START_GCODE_END\nG1 Z.1\nG1 X5 Y5 E.5\n",
+            ),
+        ),
+        (
+            "first_layer_lowest",
+            "extrusion_below_first_layer",
+            slender.clone(),
+            on.replace(
+                "; MACHINE_START_GCODE_END\n",
+                "; MACHINE_START_GCODE_END\nG1 X5 Y5 Z.1\nG2 X7 Y5 I1 J0 E.5\n",
+            ),
+        ),
+        // With absolute E as well.
+        (
+            "first_layer_lowest",
+            "extrusion_below_first_layer",
+            slender.clone(),
+            on.replace(
+                "; MACHINE_START_GCODE_END\n",
+                "; MACHINE_START_GCODE_END\nM82\nG92 E0\nG1 Z.1\nG1 X5 Y5 E.5\nM83\n",
+            ),
+        ),
+        // A move at the first layer's own height on a later layer.
+        (
+            "first_layer_lowest",
+            "extrusion_below_first_layer",
+            slender.clone(),
+            on.replace("G1 Z.65\n", "G1 Z.25\n"),
+        ),
+        // A faster outer wall above the first layer.
+        (
+            "outer_wall_speed",
+            "outer_wall_too_fast",
+            slender.clone(),
+            on.replace("G1 X30 Y30 E1 F6000", "G1 X30 Y30 E1 F7200"),
+        ),
+        // A higher acceleration for the outer wall, and for the rest.
+        (
+            "outer_wall_acceleration",
+            "acceleration_above_limit",
+            slender.clone(),
+            on.replace("M204 S2000\n", "M204 S3000\n"),
+        ),
+        (
+            "acceleration",
+            "acceleration_above_limit",
+            slender.clone(),
+            on.replace("M204 S4000\n", "M204 S5000\n"),
+        ),
+    ];
+    for (id, code, settings, text) in cases {
+        let report = judge(&settings, &text);
+        assert_eq!(failed(&report), [id], "{id}: {}", report.sentence());
+        assert_eq!(report.code, Some(code), "{id}");
+    }
+
+    // Moves of the end routine are not the part's; without its marker they are.
+    let ended = format!("{on}; MACHINE_END_GCODE_START\nG1 Z.1\nG1 X5 Y5 E.5\n");
+    assert!(judge(&slender, &ended).passed());
+    let unmarked = format!("{on}G1 Z.1\nG1 X5 Y5 E.5\n");
+    let report = judge(&slender, &unmarked);
+    assert_eq!(failed(&report), ["first_layer_lowest"]);
+
+    // What the commands do not show makes the proof incomplete, never passed.
+    for (missing, text) in [
+        (
+            "the end of the printer's start routine is not marked",
+            on.replace("; MACHINE_START_GCODE_END\n", ""),
+        ),
+        (
+            "an extruding move of the part with no height commanded before it",
+            on.replace("G1 Z.25\n", ""),
+        ),
+        (
+            "an extruding move of the part with no height commanded before it",
+            on.replace("G1 Z.25\n", "G1 Z.25\nG28\n"),
+        ),
+        (
+            "no outer wall move above the first layer, so its limits cannot be shown to hold",
+            on.replace(
+                "M204 S2000\n; FEATURE: Outer wall\n",
+                "M204 S2000\n; FEATURE: Outer perimeter\n",
+            ),
+        ),
+        (
+            "an outer wall move with no commanded speed",
+            on.replace("G1 X30 Y30 E1 F6000", "G1 X30 Y30 E1 F0")
+                .replace("F900", "F0")
+                .replace("F1500\n", "F0\n"),
+        ),
+        (
+            "an extruding move on layer 2 or later with no acceleration Hotend can read",
+            on.replace("M204 S2000\n", "M204 P2000 T3000\n"),
+        ),
+        (
+            "an extruding move on layer 2 or later with no acceleration Hotend can read",
+            on.replace("M204 S2000\n", ""),
+        ),
+    ] {
+        let report = judge(&slender, &text);
+        assert_eq!(report.status, ProofStatus::Incomplete, "{missing}");
+        assert!(
+            report.missing.iter().any(|said| said == missing),
+            "{missing}: {:?}",
+            report.missing
+        );
+    }
 }

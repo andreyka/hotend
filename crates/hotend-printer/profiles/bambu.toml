@@ -243,19 +243,34 @@ verified = false
 source = "X2D FAQ (nozzle 300 C, bed 120 C, chamber 65 C)"
 
 # What the stock start routine does for tall prints. Measured 30 November 2026 (Bambu
-# Studio 02.09.01.70, Linux command line, X2D, 0.20 mm layers): a plate whose tallest
-# object is 144.0 mm (720 layers) or taller gets three more commands in the start routine,
-# which the G-code check does not pass; at 143.8 mm (719 layers) they are not there. Height
-# and layer count cannot be told apart yet: only 0.20 mm layers were measured. The tallest
-# object decides; a second, short object on the plate changes nothing. `clear_up_to_mm` is
-# the highest height measured without them, `tall_from_mm` the lowest measured with them;
-# a plan whose tallest piece is taller than `clear_up_to_mm` is blocked before it is
-# sliced, so a height between the two, never measured, is blocked too.
+# Studio 02.09.01.70, Linux command line, X2D, 0.20 mm layers, 0.20 mm first layer): a plate
+# whose tallest object is 144.0 mm (720 layers) or taller gets three more commands in the
+# start routine, which the G-code check does not pass; at 143.8 mm (719 layers) they are not
+# there, nor at 143.9 mm (one real slice: 719 layers, none of the three). Height and layer
+# count cannot be told apart yet: only 0.20 mm layers were measured. The tallest object
+# decides; a second, short object on the plate changes nothing. `clear_up_to_mm` is the
+# highest height measured without them, `tall_from_mm` the lowest measured with them, both
+# with the first layer `first_layer_mm`. Hotend does not slice a plate whose tallest piece is
+# taller than the clear height for the plan's first layer (a project decision of 30 November
+# 2026: stop tall prints early); a first layer height never measured takes the lowest
+# measured clear height.
 [printer.start_routine]
 clear_up_to_mm = 143.8
 tall_from_mm = 144.0
+first_layer_mm = 0.2
 verified = true
-source = "real slices, 30 November 2026: absent at 143.8 mm, present at 144.0 mm at 0.20 mm layers (720 layers); pla-generic, pla-basic and petg-basic on the Textured PEI Plate, pla-generic on the Cool Plate; the tallest object decides, a second short object changes nothing"
+source = "real slices, 30 November 2026: absent at 143.8 mm and 143.9 mm (719 layers), present at 144.0 mm (720 layers), 0.20 mm layers and first layer; pla-generic, pla-basic and petg-basic on the Textured PEI Plate, pla-generic on the Cool Plate; the tallest object decides, a second short object changes nothing"
+
+# The same with the 0.25 mm first layer of level 2 on Textured PEI. Measured 1 December 2026
+# (PC local date; same build), pla-generic, Textured PEI, a 30 x 30 mm block at level 2: none of
+# the three commands at 143.8 mm (719 layers, first layer at Z 0.25) nor at 143.75, 143.7,
+# 143.65, 143.6 and 143.55 mm (718 layers). Nothing taller is planned, so nothing taller was
+# sliced.
+[[printer.start_routine.other_first_layer]]
+first_layer_mm = 0.25
+clear_up_to_mm = 143.8
+verified = true
+source = "real slices, 1 December 2026: absent at 143.8 mm (719 layers) and at 143.55 to 143.75 mm (718 layers) with a 0.25 mm first layer and 0.20 mm layers; pla-generic on the Textured PEI Plate at level 2"
 
 # ---------------------------------------------------------------------------------------
 # Protocol families

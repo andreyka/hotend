@@ -665,20 +665,27 @@ impl RuleBook {
 
     /// The plan, or the block when the tallest piece of the plate, as laid out, is taller
     /// than the highest height at which the printer's start routine was measured without
-    /// the commands for tall parts that Hotend does not pass yet (the printer data's value;
-    /// a height between that and the lowest one measured with them is blocked too). A plan
-    /// that is blocked already keeps its own reason.
+    /// the commands for tall parts that Hotend does not pass (the printer data's value for
+    /// the plan's first layer height, the asked one or the STK-1 baseline when the plan
+    /// leaves it as installed; for a first layer height never measured, the lowest measured
+    /// value; a height between that and the lowest one measured with them is blocked too).
+    /// A plan that is blocked already keeps its own reason.
     fn within_measured_height(
         &self,
         inputs: &PlanInputs,
         plan: PrintPlan,
     ) -> Result<PrintPlan, PlanError> {
-        let Some(limit) = inputs.printer.tall_clear_up_to_mm() else {
-            return Ok(plan);
-        };
         if plan.blocked.is_some() {
             return Ok(plan);
         }
+        let first_layer = plan
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.get(Field::FirstLayerHeight).number())
+            .unwrap_or(self.data.baseline.first_layer_height_mm);
+        let Some(limit) = inputs.printer.tall_clear_up_to_mm_for(first_layer) else {
+            return Ok(plan);
+        };
         let tallest = inputs
             .facts
             .pieces()

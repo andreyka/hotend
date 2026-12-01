@@ -55,6 +55,8 @@ const MAX_ECHO_ENTRIES: usize = 16;
 const BED_SLACK_C: f64 = 1.0;
 /// How far a first layer feed rate may lie above the asked speed.
 const SPEED_SLACK_MM_S: f64 = 0.5;
+/// How far a commanded layer height may lie from the planned one, mm.
+const HEIGHT_SLACK_MM: f64 = 0.001;
 
 /// Which first layer speed holds for a feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +91,12 @@ pub struct GcodeFacts {
     pub chamber_fan: u8,
     pub tower_word: String,
     pub brim_feature: String,
+    /// The comment that ends the printer's start routine, and the one that starts its end
+    /// routine: the part's moves lie between them.
+    pub start_end: String,
+    pub end_start: String,
+    /// The feature of the outer wall, whose speed and acceleration have limits of their own.
+    pub outer_wall_feature: String,
     /// The features of support material, on any layer: support is present exactly when the
     /// file has an extruding move under one of them.
     pub support_features: Vec<String>,
@@ -129,6 +137,9 @@ impl GcodeFacts {
             &facts.config_end,
             &facts.tower_word,
             &facts.brim_feature,
+            &facts.start_end,
+            &facts.end_start,
+            &facts.outer_wall_feature,
         ];
         if !words.iter().all(|text| word(text)) {
             return Err("a marker word has a character that is not allowed".into());
@@ -154,6 +165,13 @@ impl GcodeFacts {
             .any(|feature| feature.name == facts.brim_feature)
         {
             return Err("the brim feature is not in the feature list".into());
+        }
+        if !facts
+            .feature
+            .iter()
+            .any(|feature| feature.name == facts.outer_wall_feature)
+        {
+            return Err("the outer wall feature is not in the feature list".into());
         }
         let fan_ok = |index: &u8| *index <= 15;
         if facts.part_fans.is_empty()
@@ -226,8 +244,48 @@ pub struct ProofScan {
     /// The box of every support extruding move, `[[x low, x high], [y low, y high]]` in mm:
     /// the start and end of each (an arc: the box of its whole circle); `None` without one.
     pub support_box: Option<[[f64; 2]; 2]>,
+    /// The part's extruding moves from the commands: after the start routine's end marker and
+    /// before the end routine's start marker.
+    pub part: PartMoves,
     /// The stream was longer than the scan limit or could not be read to its end.
     pub incomplete: bool,
+}
+
+/// The part's extruding moves as the commands give them: their heights, and on layer 2 and
+/// up their speed and acceleration. Layers are counted by the layer marker; the heights are
+/// the commanded `Z` (absolute or relative, set by `G92`, unknown after `G28`), so the
+/// marker's layer 1 is checked against the commands: it must be the lowest height at which
+/// the part extrudes, and no other extruding move may lie at or below it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct PartMoves {
+    /// The start routine's end marker was seen.
+    pub start_ended: bool,
+    /// Extruding moves of the part: after the start routine, before the end routine.
+    pub moves: u64,
+    /// The lowest and highest height of the extruding moves of layer 1.
+    pub layer_1_z: Option<[f64; 2]>,
+    /// The lowest and highest height of the extruding moves of layer 2.
+    pub layer_2_z: Option<[f64; 2]>,
+    /// The lowest height of an extruding move that is not on layer 1.
+    pub other_lowest_z: Option<f64>,
+    /// Extruding moves with no height commanded before them.
+    pub z_unknown: u64,
+    /// Extruding moves of the part on layer 2 and up.
+    pub above_layer_1: u64,
+    /// Outer wall moves on layer 2 and up.
+    pub outer_wall_moves: u64,
+    /// The highest feed rate of the outer wall on layer 2 and up, in mm/s.
+    pub outer_wall_feed_max_mm_s: Option<f64>,
+    /// Outer wall moves on layer 2 and up with no feed rate commanded before them.
+    pub outer_wall_feed_unknown: u64,
+    /// The highest acceleration in force at an extruding move on layer 2 and up, mm/s².
+    pub accel_max: Option<f64>,
+    /// Extruding moves on layer 2 and up with no readable acceleration in force.
+    pub accel_unknown: u64,
+    /// The highest acceleration in force at an outer wall move on layer 2 and up, mm/s².
+    pub outer_wall_accel_max: Option<f64>,
+    /// Outer wall moves on layer 2 and up with no readable acceleration in force.
+    pub outer_wall_accel_unknown: u64,
 }
 
 struct State<'a> {
@@ -248,6 +306,16 @@ struct State<'a> {
     xy_relative: bool,
     /// The nozzle's X and Y, when known.
     at: [Option<f64>; 2],
+    /// The commanded height, when known.
+    z: Option<f64>,
+    /// The acceleration of the last `M204 S<value>`; `None` before one, or after an `M204` of
+    /// any other form.
+    accel: Option<f64>,
+    feature_is_outer_wall: bool,
+    /// The start routine's end marker was seen.
+    after_start: bool,
+    /// The end routine's start marker was seen: its moves are not the part's.
+    in_end: bool,
 }
 
 impl State<'_> {
@@ -304,6 +372,15 @@ impl State<'_> {
             self.scan.layers_seen = self.layer;
             return;
         }
+        if body == facts.start_end {
+            self.after_start = true;
+            self.scan.part.start_ended = true;
+            return;
+        }
+        if body == facts.end_start {
+            self.in_end = true;
+            return;
+        }
         if let Some(name) = body.strip_prefix(facts.feature_prefix.as_str()) {
             let name = name.trim();
             if name
@@ -314,6 +391,7 @@ impl State<'_> {
             }
             self.feature = Some(facts.feature_index(name));
             self.feature_is_brim = name == facts.brim_feature;
+            self.feature_is_outer_wall = name == facts.outer_wall_feature;
             self.feature_is_support = facts.support_features.iter().any(|known| known == name);
             return;
         }
@@ -341,6 +419,19 @@ impl State<'_> {
         let Some(word) = words.next() else {
             return;
         };
+        if word.eq_ignore_ascii_case("M204") {
+            // Only `M204 S<value>` sets the acceleration Hotend reads; any other form leaves it
+            // unknown.
+            let mut rest = line.split_whitespace().skip(1);
+            self.accel = match (rest.next(), rest.next()) {
+                (Some(token), None) => token
+                    .strip_prefix(['S', 's'])
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .filter(|value| value.is_finite() && (0.0..=100_000.0).contains(value)),
+                _ => None,
+            };
+            return;
+        }
         let mut params: [Option<f64>; 9] = [None; 9];
         const LETTERS: [char; 9] = ['X', 'Y', 'E', 'F', 'S', 'P', 'Z', 'I', 'J'];
         for token in words.take(16) {
@@ -358,7 +449,7 @@ impl State<'_> {
                     .filter(|value| value.is_finite() && value.abs() <= 100_000.0);
             }
         }
-        let [x, y, e, f, s, p, _z, i, j] = params;
+        let [x, y, e, f, s, p, z, i, j] = params;
         match word.to_ascii_uppercase().as_str() {
             "M140" | "M190" => {
                 if let Some(s) = s.filter(|s| (0.0..=1000.0).contains(s)) {
@@ -402,13 +493,26 @@ impl State<'_> {
                 if x.is_some() || y.is_some() {
                     self.at = [x.or(self.at[0]), y.or(self.at[1])];
                 }
+                if z.is_some() {
+                    self.z = z;
+                }
             }
             "G90" => self.xy_relative = false,
             "G91" => self.xy_relative = true,
-            "G28" => self.at = [None, None],
+            "G28" => {
+                self.at = [None, None];
+                self.z = None;
+            }
             "G0" | "G1" | "G2" | "G3" => {
                 if let Some(f) = f.filter(|f| *f > 0.0) {
                     self.feed_mm_min = Some(f);
+                }
+                if let Some(z) = z {
+                    self.z = if self.xy_relative {
+                        self.z.map(|now| now + z)
+                    } else {
+                        Some(z)
+                    };
                 }
                 let extruded = match e {
                     None => 0.0,
@@ -469,6 +573,56 @@ impl State<'_> {
         }
     }
 
+    /// One extruding move of the part: its height, and on layer 2 and up its speed and
+    /// acceleration.
+    fn part_move(&mut self) {
+        let layer = self.layer;
+        let outer_wall = self.feature_is_outer_wall;
+        let (z, accel, feed) = (self.z, self.accel, self.feed_mm_min);
+        let part = &mut self.scan.part;
+        part.moves += 1;
+        let widen = |range: &mut Option<[f64; 2]>, z: f64| {
+            *range = Some(range.map_or([z, z], |[low, high]| [low.min(z), high.max(z)]));
+        };
+        match z {
+            None => part.z_unknown += 1,
+            Some(z) => {
+                if layer == 1 {
+                    widen(&mut part.layer_1_z, z);
+                } else {
+                    part.other_lowest_z = Some(part.other_lowest_z.map_or(z, |low| low.min(z)));
+                }
+                if layer == 2 {
+                    widen(&mut part.layer_2_z, z);
+                }
+            }
+        }
+        if layer < 2 {
+            return;
+        }
+        part.above_layer_1 += 1;
+        if outer_wall {
+            part.outer_wall_moves += 1;
+        }
+        let max = |known: &mut Option<f64>, value: f64| {
+            *known = Some(known.map_or(value, |known| known.max(value)));
+        };
+        match accel {
+            Some(accel) => max(&mut part.accel_max, accel),
+            None => part.accel_unknown += 1,
+        }
+        if outer_wall {
+            match accel {
+                Some(accel) => max(&mut part.outer_wall_accel_max, accel),
+                None => part.outer_wall_accel_unknown += 1,
+            }
+            match feed {
+                Some(feed) => max(&mut part.outer_wall_feed_max_mm_s, feed / 60.0),
+                None => part.outer_wall_feed_unknown += 1,
+            }
+        }
+    }
+
     fn extruding_move(&mut self) {
         let facts = self.facts;
         if self.layer == 3 && self.scan.layer_3_bed_c.is_none() {
@@ -476,6 +630,9 @@ impl State<'_> {
         }
         if self.feature_is_support {
             self.scan.support_moves += 1;
+        }
+        if self.after_start && !self.in_end {
+            self.part_move();
         }
         if self.layer != 1 {
             return;
@@ -551,6 +708,11 @@ pub fn scan<R: Read>(mut reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> 
         e: 0.0,
         xy_relative: false,
         at: [None, None],
+        z: None,
+        accel: None,
+        feature_is_outer_wall: false,
+        after_start: false,
+        in_end: false,
     };
     let mut line: Vec<u8> = Vec::new();
     let mut too_long = false;
@@ -569,7 +731,12 @@ pub fn scan<R: Read>(mut reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> 
                     state.command(code);
                 }
             }
-            None => {}
+            // A command too long to read could set the height or the acceleration: both are
+            // unknown after it.
+            None => {
+                state.z = None;
+                state.accel = None;
+            }
         }
         line.clear();
     };
@@ -885,6 +1052,28 @@ fn fact_sentence(fact: &FactRow) -> String {
         }
         "brim" => "the first layer has a brim although none was asked for".to_owned(),
         "prime_tower" => "the sliced file prints a prime tower".to_owned(),
+        "first_layer_height" => {
+            format!("the first layer is printed at a height of {measured} mm instead of {asked} mm")
+        }
+        "first_layer_lowest" => format!(
+            "the part extrudes at {measured} mm outside its first layer, which lies at {asked} mm: \
+             the first layer is not the lowest"
+        ),
+        "second_layer_height" => format!(
+            "the second layer is printed at a height of {measured} mm instead of {asked} mm"
+        ),
+        "outer_wall_speed" => format!(
+            "outer walls above the first layer are printed at up to {measured} mm/s, above the \
+             limit of {asked} mm/s"
+        ),
+        "acceleration" => format!(
+            "the part is printed above the first layer at an acceleration of up to {measured} \
+             mm/s2, above the limit of {asked} mm/s2"
+        ),
+        "outer_wall_acceleration" => format!(
+            "outer walls above the first layer are printed at an acceleration of up to \
+             {measured} mm/s2, above the limit of {asked} mm/s2"
+        ),
         "supports" if fact.asked.is_some_and(|asked| asked > 0.0) => {
             "the sliced file has no support material although supports were asked for".to_owned()
         }
@@ -1075,6 +1264,39 @@ pub fn judge(
     if scan.filament_ids.is_empty() {
         missing.push("the header does not list the filaments".into());
     }
+    let part = &scan.part;
+    if !part.start_ended {
+        missing.push("the end of the printer's start routine is not marked".into());
+    } else if part.z_unknown > 0 {
+        missing.push("an extruding move of the part with no height commanded before it".into());
+    } else if part.layer_1_z.is_none() || part.layer_2_z.is_none() {
+        missing.push("no extruding move of the part on layer 1 or layer 2".into());
+    }
+    let asks = |field: Field| asked_number(settings, field).is_some();
+    // An outer wall limit cannot be shown to hold by a file that prints the part above the
+    // first layer with no outer wall there: the feature name may have changed.
+    if (asks(Field::OuterWallSpeedCap) || asks(Field::OuterWallAccelCap))
+        && part.above_layer_1 > 0
+        && part.outer_wall_moves == 0
+    {
+        missing.push(
+            "no outer wall move above the first layer, so its limits cannot be shown to hold"
+                .into(),
+        );
+    }
+    if asks(Field::OuterWallSpeedCap) && part.outer_wall_feed_unknown > 0 {
+        missing.push("an outer wall move with no commanded speed".into());
+    }
+    if asks(Field::AccelCap) && part.accel_unknown > 0 {
+        missing.push(
+            "an extruding move on layer 2 or later with no acceleration Hotend can read".into(),
+        );
+    }
+    if asks(Field::OuterWallAccelCap) && part.outer_wall_accel_unknown > 0 {
+        missing.push(
+            "an outer wall move on layer 2 or later with no acceleration Hotend can read".into(),
+        );
+    }
     if !missing.is_empty() {
         return ProofReport {
             status: ProofStatus::Incomplete,
@@ -1250,6 +1472,80 @@ pub fn judge(
         !scan.tower_seen,
         "unexpected_prime_tower",
     );
+    // The heights from the commands, against the planned first layer height (the asked one,
+    // or the baseline the installed profile must hold) and the preset's layer height.
+    let planned_first = asked_number(settings, Field::FirstLayerHeight)
+        .unwrap_or(expected.baseline.first_layer_height_mm);
+    let layer_height = settings
+        .process()
+        .map(|process| process.layer_height_hundredths() as f64 / 100.0);
+    let farthest = |range: Option<[f64; 2]>, from: f64| {
+        range.map(|[low, high]| {
+            if (low - from).abs() > (high - from).abs() {
+                low
+            } else {
+                high
+            }
+        })
+    };
+    let within = |range: Option<[f64; 2]>, wanted: Option<f64>| {
+        matches!((range, wanted), (Some([low, high]), Some(wanted))
+            if (low - wanted).abs() <= HEIGHT_SLACK_MM && (high - wanted).abs() <= HEIGHT_SLACK_MM)
+    };
+    fact(
+        "first_layer_height",
+        Some(planned_first),
+        farthest(part.layer_1_z, planned_first),
+        within(part.layer_1_z, Some(planned_first)),
+        "first_layer_height_not_applied",
+    );
+    let layer_1_top = part.layer_1_z.map(|[_, high]| high);
+    fact(
+        "first_layer_lowest",
+        layer_1_top,
+        part.other_lowest_z,
+        matches!((part.other_lowest_z, layer_1_top), (Some(other), Some(top)) if other > top + HEIGHT_SLACK_MM),
+        "extrusion_below_first_layer",
+    );
+    let second = layer_height.map(|height| planned_first + height);
+    fact(
+        "second_layer_height",
+        second,
+        farthest(part.layer_2_z, second.unwrap_or(planned_first)),
+        within(part.layer_2_z, second),
+        "first_layer_height_not_applied",
+    );
+    // The motion limits, from the commands, whenever the plan asked for them.
+    if let Some(cap) = asked_number(settings, Field::OuterWallSpeedCap) {
+        let measured = part.outer_wall_feed_max_mm_s;
+        fact(
+            "outer_wall_speed",
+            Some(cap),
+            measured,
+            measured.is_none_or(|speed| speed <= cap + SPEED_SLACK_MM_S),
+            "outer_wall_too_fast",
+        );
+    }
+    if let Some(cap) = asked_number(settings, Field::AccelCap) {
+        let measured = part.accel_max;
+        fact(
+            "acceleration",
+            Some(cap),
+            measured,
+            measured.is_none_or(|accel| accel <= cap),
+            "acceleration_above_limit",
+        );
+    }
+    if let Some(cap) = asked_number(settings, Field::OuterWallAccelCap) {
+        let measured = part.outer_wall_accel_max;
+        fact(
+            "outer_wall_acceleration",
+            Some(cap),
+            measured,
+            measured.is_none_or(|accel| accel <= cap),
+            "acceleration_above_limit",
+        );
+    }
     // Reported, never judged: the start routine sets it and no key controls it.
     fact(
         "chamber_fan_first_layer",

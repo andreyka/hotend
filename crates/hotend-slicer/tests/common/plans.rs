@@ -17,17 +17,40 @@ pub fn plan_for(piece: PieceFacts) -> PrintPlan {
 /// As [`plan_for`], with `changes` asked for and `capabilities` verified beside the standard
 /// preset.
 pub fn plan_with(piece: PieceFacts, changes: Changes, capabilities: Capabilities) -> PrintPlan {
+    plan_on(piece, changes, capabilities, PlateType::TexturedPei)
+}
+
+/// As [`plan_with`], on `plate`.
+pub fn plan_on(
+    piece: PieceFacts,
+    changes: Changes,
+    capabilities: Capabilities,
+    plate: PlateType,
+) -> PrintPlan {
+    RuleBook::builtin()
+        .unwrap()
+        .plan(&inputs_on(piece, changes, capabilities, plate))
+        .unwrap()
+}
+
+/// The inputs of [`plan_on`].
+pub fn inputs_on(
+    piece: PieceFacts,
+    changes: Changes,
+    capabilities: Capabilities,
+    plate: PlateType,
+) -> PlanInputs {
     let material = MaterialId::parse("pla-generic").unwrap();
     let feeds = vec![SlotFeed {
         slot: SpoolSlot::Ams(1),
         nozzle_id: 1,
         main: true,
     }];
-    let inputs = PlanInputs {
+    PlanInputs {
         facts: PlateFacts::new(Family::Pla, vec![piece]).unwrap(),
         material: material.clone(),
         setup: Setup::new(
-            Some(PlateType::TexturedPei),
+            Some(plate),
             vec![Spool {
                 slot: SpoolSlot::Ams(1),
                 material_id: material,
@@ -47,8 +70,7 @@ pub fn plan_with(piece: PieceFacts, changes: Changes, capabilities: Capabilities
         changes,
         capabilities: capabilities.with_preset(ProcessPreset::Standard020),
         baseline: None,
-    };
-    RuleBook::builtin().unwrap().plan(&inputs).unwrap()
+    }
 }
 
 /// A piece by contact area, contact perimeter, contact span and height, with no overhang.
@@ -177,9 +199,56 @@ pub fn calm_thin_walled_settings() -> PrintSettings {
 /// A very slender piece (12 by 12 mm, 80 mm tall): level 2 with gentle motion, whose motion
 /// limits have never been sliced with.
 pub fn slender_settings() -> PrintSettings {
-    plan_for(piece_facts(144.0, 48.0, 12.0, 80.0))
+    slender_settings_on(PlateType::TexturedPei)
+}
+
+/// The slender plan on Textured PEI with `changes` asked for and a gauge's first layer height
+/// `calibrated_first_layer_mm` recorded (its other values those of the stock profile).
+pub fn slender_settings_with(
+    changes: Changes,
+    calibrated_first_layer_mm: Option<f64>,
+) -> PrintSettings {
+    use hotend_settings::signature::{FitSignature, SignatureParts};
+    let mut inputs = inputs_on(
+        piece_facts(144.0, 48.0, 12.0, 80.0),
+        changes,
+        Capabilities::none(),
+        PlateType::TexturedPei,
+    );
+    inputs.calibration = calibrated_first_layer_mm.map(|first_layer_height_mm| {
+        FitSignature::new(SignatureParts {
+            process: ProcessPreset::Standard020,
+            layer_height_mm: 0.2,
+            first_layer_height_mm,
+            first_layer_line_width_mm: 0.5,
+            elephant_foot_mm: 0.15,
+            outer_wall_cap_mm_s: None,
+            first_layer_bed_c: 65,
+            layers_bed_c: 60,
+            brim_gap_mm: 0.0,
+            material_id: MaterialId::parse("pla-generic").unwrap(),
+            nozzle_id: 1,
+        })
+        .unwrap()
+    });
+    RuleBook::builtin()
+        .unwrap()
+        .plan(&inputs)
+        .unwrap()
         .settings
         .expect("the slender plan is not blocked")
+}
+
+/// The slender plan on `plate`.
+pub fn slender_settings_on(plate: PlateType) -> PrintSettings {
+    plan_on(
+        piece_facts(144.0, 48.0, 12.0, 80.0),
+        Changes::none(),
+        Capabilities::none(),
+        plate,
+    )
+    .settings
+    .expect("the slender plan is not blocked")
 }
 
 /// The settings block a slicer would echo for `settings`, as `(key, value)` lines: the asked

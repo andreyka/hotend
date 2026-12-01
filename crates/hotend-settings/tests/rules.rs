@@ -2027,6 +2027,85 @@ fn a_first_layer_exactly_at_the_measured_limit_passes_and_one_above_is_blocked()
     assert!(below.settings.is_none());
 }
 
+/// Tall parts by first layer: the clear height is the one measured with the plan's first
+/// layer height (level 2 on Textured PEI: 0.25 mm; level 0: the installed 0.20 mm), and a
+/// first layer height never measured takes the lowest measured clear height. Made-up heights
+/// keep the cases apart.
+#[test]
+fn the_tall_part_limit_is_the_one_measured_with_the_plans_first_layer() {
+    let with = |pieces: Vec<PieceFacts>, heights: &[(f64, f64)]| {
+        let mut inputs = inputs(Family::Pla, PlateType::TexturedPei, pieces);
+        let mut printer = inputs.printer.clone();
+        for (first, clear) in heights {
+            printer = printer
+                .with_tall_clear_for_first_layer(*first, *clear)
+                .unwrap();
+        }
+        inputs.printer = printer;
+        plan(&inputs)
+    };
+    let level = |plan: &PrintPlan| plan.decision(Field::Level).and_then(|d| d.value.whole());
+    // A very slender block (level 2, first layer 0.25 mm) and a calm one (level 0, 0.20 mm),
+    // both 130 mm tall.
+    let slender = || vec![block(30.0, 30.0, 130.0)];
+    let calm = || vec![block(100.0, 100.0, 130.0)];
+    let both = [(0.2, 143.8), (0.25, 120.0)];
+    let blocked = with(slender(), &both).blocked.unwrap();
+    assert_eq!(blocked.code, "tall_part_unmeasured");
+    assert!(
+        blocked.sentence.contains("must be 120 mm or lower"),
+        "{}",
+        blocked.sentence
+    );
+    let planned = with(calm(), &both);
+    assert!(planned.blocked.is_none(), "{:?}", planned.blocked);
+    assert_eq!(level(&planned), Some(0));
+    // Each at its own measured height.
+    let at = with(slender(), &[(0.2, 143.8), (0.25, 130.0)]);
+    assert!(at.blocked.is_none(), "{:?}", at.blocked);
+    assert_eq!(level(&at), Some(2));
+    assert_eq!(
+        at.settings.as_ref().unwrap().get(Field::FirstLayerHeight),
+        Value::Decimal(0.25)
+    );
+    // The 0.25 mm first layer never measured: the lowest measured height, here 100 mm.
+    let lowest = with(slender(), &[(0.2, 143.8), (0.16, 100.0)])
+        .blocked
+        .unwrap();
+    assert!(
+        lowest.sentence.contains("must be 100 mm or lower"),
+        "{}",
+        lowest.sentence
+    );
+    // The installed first layer measured lower than another: the calm block takes its own.
+    let own = with(calm(), &[(0.2, 125.0), (0.25, 143.8)])
+        .blocked
+        .unwrap();
+    assert!(
+        own.sentence.contains("must be 125 mm or lower"),
+        "{}",
+        own.sentence
+    );
+    // A first layer height may be given once.
+    let printer = inputs(Family::Pla, PlateType::TexturedPei, calm())
+        .printer
+        .with_tall_clear_for_first_layer(0.2, 143.8)
+        .unwrap();
+    assert!(
+        printer
+            .clone()
+            .with_tall_clear_for_first_layer(0.2002, 140.0)
+            .is_err()
+    );
+    assert!(
+        printer
+            .clone()
+            .with_tall_clear_for_first_layer(0.0, 140.0)
+            .is_err()
+    );
+    assert!(printer.with_tall_clear_for_first_layer(0.25, 5.0).is_err());
+}
+
 /// Tall parts: a plate whose tallest piece, as laid out, is taller than the printer data's
 /// highest clear height (measured: 143.8 mm; the commands were there from 144.0 mm) is
 /// blocked before it is sliced, with a sentence that names the tallest piece and the limit
@@ -2056,10 +2135,10 @@ fn a_plate_whose_tallest_piece_reaches_the_measured_height_is_blocked() {
         assert_eq!(
             blocked.sentence,
             format!(
-                "The tallest piece on this plate is {shown} mm tall as laid out. The printer's \
-                 start routine adds commands for parts this tall that Hotend does not pass yet, \
-                 so this plate is not sliced. The tallest piece must be 143.8 mm or lower: lay \
-                 the part down, split it, or make it lower."
+                "The tallest piece on this plate is {shown} mm tall as laid out. Hotend does \
+                 not slice parts this tall on this printer: its start routine adds commands for \
+                 them that Hotend does not pass. The tallest piece must be 143.8 mm or lower: \
+                 lay the part down, split it, or make it lower."
             )
         );
     }
@@ -2070,7 +2149,7 @@ fn a_plate_whose_tallest_piece_reaches_the_measured_height_is_blocked() {
     assert_eq!(one_tall.code, "tall_part_unmeasured");
     assert_eq!(
         one_tall.sentence,
-        "The tallest piece on this plate is 150 mm tall as laid out. The printer's start routine adds commands for parts this tall that Hotend does not pass yet, so this plate is not sliced. The tallest piece must be 143.8 mm or lower: lay the part down, split it, or make it lower."
+        "The tallest piece on this plate is 150 mm tall as laid out. Hotend does not slice parts this tall on this printer: its start routine adds commands for them that Hotend does not pass. The tallest piece must be 143.8 mm or lower: lay the part down, split it, or make it lower."
     );
     let both_short = pla(vec![block(30.0, 30.0, 30.0), block(80.0, 80.0, 143.8)]);
     assert!(both_short.blocked.is_none(), "{:?}", both_short.blocked);

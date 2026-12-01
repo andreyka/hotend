@@ -94,11 +94,17 @@ pub struct PlanBasis {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_layer_bed_measured_max_c: Option<i64>,
     /// The highest height at which the printer's start routine was measured without the
-    /// commands for tall parts that Hotend does not pass yet (`[printer.start_routine]
+    /// commands for tall parts that Hotend does not pass (`[printer.start_routine]
     /// clear_up_to_mm`); a taller plate is blocked. Absent when the printer data have none,
     /// and then left out of the record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tall_clear_up_to_mm: Option<f64>,
+    /// The same per first layer height, `[first layer, clear]` in mm, every measurement of
+    /// the printer data (`[printer.start_routine]` and its `other_first_layer`): the plan
+    /// takes the one for its first layer, and for a first layer never measured the lowest.
+    /// Left out of the record when empty (records made before it hold the single height).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tall_clear_by_first_layer: Vec<[f64; 2]>,
     pub feeds: Vec<FeedRecord>,
     /// The proven baseline of this printer, plate and material; absent when none is
     /// recorded (and then left out of the record, as before baselines existed).
@@ -120,6 +126,7 @@ impl PlanBasis {
         let (bed_limit_c, feeds) = printer_data(settings);
         let first_layer_bed_measured_max_c = first_layer_bed_measured_max_c(settings);
         let tall_clear_up_to_mm = tall_clear_up_to_mm(settings);
+        let tall_clear_by_first_layer = tall_clear_by_first_layer(settings);
         Self {
             facts,
             pieces,
@@ -136,6 +143,7 @@ impl PlanBasis {
             bed_limit_c,
             first_layer_bed_measured_max_c,
             tall_clear_up_to_mm,
+            tall_clear_by_first_layer,
             feeds,
             baseline: None,
             supports_room_short: false,
@@ -193,10 +201,18 @@ impl PlanBasis {
                 .with_first_layer_bed_measured_max_c(bed)
                 .map_err(|error| BasisProblem::Input(error.to_string()))?;
         }
-        if let Some(height) = self.tall_clear_up_to_mm {
-            printer = printer
-                .with_tall_clear_up_to_mm(height)
-                .map_err(|error| BasisProblem::Input(error.to_string()))?;
+        if self.tall_clear_by_first_layer.is_empty() {
+            if let Some(height) = self.tall_clear_up_to_mm {
+                printer = printer
+                    .with_tall_clear_up_to_mm(height)
+                    .map_err(|error| BasisProblem::Input(error.to_string()))?;
+            }
+        } else {
+            for [first_layer, height] in &self.tall_clear_by_first_layer {
+                printer = printer
+                    .with_tall_clear_for_first_layer(*first_layer, *height)
+                    .map_err(|error| BasisProblem::Input(error.to_string()))?;
+            }
         }
         let baseline = match &self.baseline {
             Some(entry) => Some(
@@ -360,12 +376,27 @@ fn support_room_from<E>(read: Result<f64, E>) -> f64 {
 /// The highest first-layer bed temperature at which the printer data measured the start
 /// routine of the settings' plate (`z_trim_first_layer_bed_max_c`), when they have one.
 /// The highest height at which the printer's start routine was measured without the
-/// commands for tall parts that Hotend does not pass yet (`[printer.start_routine]
+/// commands for tall parts that Hotend does not pass (`[printer.start_routine]
 /// clear_up_to_mm`), when the data have it.
 pub(crate) fn tall_clear_up_to_mm(settings: &Settings) -> Option<f64> {
     crate::profiles::printer_layer_profile(&settings.printer_id)?
         .start_routine()
         .map(|routine| routine.clear_up_to_mm)
+}
+
+/// Every clear height of the printer data with the first layer height it was measured with,
+/// `[first layer, clear]`; empty when the data have none.
+pub(crate) fn tall_clear_by_first_layer(settings: &Settings) -> Vec<[f64; 2]> {
+    crate::profiles::printer_layer_profile(&settings.printer_id)
+        .and_then(|layer| layer.start_routine().cloned())
+        .map(|routine| {
+            routine
+                .clear_heights()
+                .into_iter()
+                .map(|(first, clear)| [first, clear])
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn first_layer_bed_measured_max_c(settings: &Settings) -> Option<i64> {
@@ -1166,13 +1197,14 @@ mod tests {
             facts["pieces"][0]["height_mm"] = json!(height);
             let basis = PlanBasis::new(&settings, facts.clone(), pieces(&facts));
             assert_eq!(basis.tall_clear_up_to_mm, Some(data));
+            assert_eq!(basis.tall_clear_by_first_layer, [[0.2, data], [0.25, data]]);
             basis.plan().unwrap().plan
         };
         let above = plan_at(data + 0.1).blocked.unwrap();
         assert_eq!(above.code, "tall_part_unmeasured");
         assert_eq!(
             above.sentence,
-            "The tallest piece on this plate is 143.9 mm tall as laid out. The printer's start routine adds commands for parts this tall that Hotend does not pass yet, so this plate is not sliced. The tallest piece must be 143.8 mm or lower: lay the part down, split it, or make it lower."
+            "The tallest piece on this plate is 143.9 mm tall as laid out. Hotend does not slice parts this tall on this printer: its start routine adds commands for them that Hotend does not pass. The tallest piece must be 143.8 mm or lower: lay the part down, split it, or make it lower."
         );
         let at = plan_at(data);
         assert!(at.blocked.is_none(), "{:?}", at.blocked);
@@ -1410,6 +1442,82 @@ mod tests {
             assert!(plan.blocked.is_none(), "{plate}: {:?}", plan.blocked);
             assert_eq!((level(&plan), bed(&plan)), (Some(1), Some(70)), "{plate}");
         }
+    }
+
+    /// The four level-2 rows (first layer 0.25 mm and the gentle motion limits) are measured on
+    /// Textured PEI with PLA only, and the keymap scopes them to the plate, not the material.
+    /// What keeps PETG from writing them there: PETG at adhesion level 2 on Textured PEI asks
+    /// for the raised first-layer bed of 75 C, above the measured 70 C, so the plan the window
+    /// uses is blocked before slicing and has no settings to write (level 2 here from the
+    /// geometry: a very slender piece).
+    #[test]
+    fn petg_at_level_2_on_textured_pei_is_stopped_before_slicing_by_the_bed_block() {
+        let mut slender = ring_facts();
+        // One 30 x 30 x 130 mm block: tipping 130 / 30 = 4.33, "very slender" (level 2).
+        slender["family"] = json!("PETG");
+        slender["total_contact_mm2"] = json!(900.0);
+        let piece = &mut slender["pieces"][0];
+        piece["contact_mm2"] = json!(900.0);
+        piece["contact_perimeter_mm"] = json!(120.0);
+        piece["strip_width_mm"] = json!(15.0);
+        piece["contact_span_mm"] = json!(30.0);
+        piece["height_mm"] = json!(130.0);
+        piece["slenderness"] = json!(130.0 / 30.0);
+        piece["inner_loops"] = json!([]);
+        piece["fit_at_bed"] = json!([]);
+        let plan_of = |material: &str, family: &str, facts: &Value| {
+            let mut settings = settings();
+            settings.material.id = material.into();
+            settings.material.family = family.into();
+            settings.plate_type = Some("textured-pei".into());
+            let mut facts = facts.clone();
+            facts["family"] = json!(family);
+            PlanBasis::new(&settings, facts.clone(), pieces(&facts))
+                .plan()
+                .unwrap()
+                .plan
+        };
+        let level = |plan: &hotend_settings::PrintPlan| {
+            plan.decision(Field::Level)
+                .and_then(|decision| decision.value.whole())
+        };
+
+        // The same piece in PLA is planned at level 2 with the four values.
+        let pla = plan_of("pla-generic", "PLA", &slender);
+        assert!(pla.blocked.is_none(), "{:?}", pla.blocked);
+        assert_eq!(level(&pla), Some(2));
+        let settings = pla.settings.as_ref().unwrap();
+        assert_eq!(
+            [
+                settings.get(Field::FirstLayerHeight),
+                settings.get(Field::OuterWallSpeedCap),
+                settings.get(Field::AccelCap),
+                settings.get(Field::OuterWallAccelCap),
+            ],
+            [
+                hotend_settings::model::Value::Decimal(0.25),
+                hotend_settings::model::Value::Whole(100),
+                hotend_settings::model::Value::Whole(4000),
+                hotend_settings::model::Value::Whole(2000),
+            ]
+        );
+
+        // In PETG: blocked by the first-layer bed, with no settings.
+        let petg = plan_of("petg-basic", "PETG", &slender);
+        let blocked = petg
+            .blocked
+            .as_ref()
+            .unwrap_or_else(|| panic!("PETG at level 2 is not blocked"));
+        assert_eq!(blocked.code, "first_layer_bed_unmeasured");
+        assert!(
+            blocked.sentence.contains("PETG at adhesion level 2")
+                && blocked
+                    .sentence
+                    .contains("first-layer bed of 75 C on the Textured PEI"),
+            "{}",
+            blocked.sentence
+        );
+        assert!(petg.settings.is_none());
     }
 
     /// With supports on, the room supports need (`[supports] reach_mm`, 14 mm) is added to

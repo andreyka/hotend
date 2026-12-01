@@ -267,7 +267,7 @@ holds the question.
 | `nozzle_size_unproven` | the baseline first layer (0.2 mm high, 0.5 mm wide) is not one the fitted nozzle prints | |
 | `bed_limit_below_window` | the printer's or the filament's highest bed temperature lies below the low end of the card's window for this plate: no bed temperature is both inside the window and allowed | |
 | `first_layer_bed_unmeasured` | the plan's first-layer bed is hotter than the printer data measured the plate's start routine with (`z_trim_first_layer_bed_max_c` of `bambu.toml`, 70 C on Textured PEI): above it the routine sets a Z trim Hotend has not measured. PETG at adhesion level 1 (75 C) on Textured PEI is the case. The sentence names the level, the bed and the limit, and what can be done: a wider footing so that a lower level suffices, another plate or another material | |
-| `tall_part_unmeasured` | the tallest piece of the plate, as laid out, is taller than the printer data's `[printer.start_routine] clear_up_to_mm` (143.8 mm on the X2D: the highest height measured without the commands; they were there from `tall_from_mm`, 144.0 mm; measured 30 November 2026 at 0.20 mm layers): the printer's start routine adds commands the G-code check does not pass yet. The sentence names the tallest piece's height and the limit, and what can be done: lay the part down, split it, or make it 143.8 mm or lower. A plan blocked for another reason keeps that reason | |
+| `tall_part_unmeasured` | the tallest piece of the plate, as laid out, is taller than the printer data's clear height for the plan's first layer height (`[printer.start_routine] clear_up_to_mm` with `first_layer_mm`, and `other_first_layer`; on the X2D 143.8 mm with the 0.20 mm first layer, measured 30 November 2026 at 0.20 mm layers, the commands there from `tall_from_mm`, 144.0 mm; and 143.8 mm with level 2's 0.25 mm first layer, measured 1 December 2026; a first layer height never measured takes the lowest measured height). Hotend does not slice taller plates, by design (a project decision of 30 November 2026): the printer's start routine adds commands for them that the G-code check does not pass. The sentence names the tallest piece's height and the limit, and what can be done: lay the part down, split it, or make it 143.8 mm or lower. A plan blocked for another reason keeps that reason | |
 | `facts_invalid` | the engine's facts were refused; the caller asks `RuleBook::refused_facts()` for this plan | |
 
 **Codes that need their own mapping.** Three codes of this crate need a sentence and a mapping
@@ -983,7 +983,13 @@ The core hands `hotend-slicer` the plate's `PrintSettings` in the slice request
   temperatures, part fan off and auxiliary fans at most the asked percentage, the part fan first
   on after `cooling.part_fan_off_layers` layers, feed rates at most the first layer speeds, the
   brim exactly when asked, support material exactly when supports are asked (moves under a
-  support feature on any layer), one filament, no prime tower. A file that fails, or does not show
+  support feature on any layer), one filament, no prime tower. The heights come from the
+  commands too: layer 1 at the planned first layer height, nothing of the part extruded at
+  or below it on another layer, and layer 2 at the first layer plus the layer height, each
+  within 0.001 mm. When the plan asks for motion limits, the outer wall above the first layer
+  is no faster than its limit plus 0.5 mm/s (the slack of every speed the proof checks), the
+  accelerations in force there are within theirs exactly, and a file with no outer wall move
+  above the first layer does not show enough to tell. A file that fails, or does not show
   enough to tell, is not a slice. The report holds parsed values and codes only; messages name a
   field by `Field::plain_name()`.
 - **Without settings.** A real slice without print settings runs with the installed profiles as
@@ -1005,8 +1011,30 @@ repeats it):
 
 Without these the plan of the bundled example (level 0, no brim) and the holder's plan by the
 rules alone were refused (`setting_unmeasured`, then `proof_incomplete` for the gap fill and
-`gcode_rejected` for M142). Other unmeasured values stay refused, for example the 0.25 mm
-first layer of level 2 on Textured PEI.
+`gcode_rejected` for M142). Other unmeasured values stay refused, for example the gauge's
+outer wall limit of 60 mm/s.
+
+**Measured on 30 November 2026 for level 2 on Textured PEI** (Linux build 02.09.01.70 in
+Hotend's sandbox, X2D main nozzle, pla-generic and pla-basic: the plank and split_two_parts at
+level 2 and a scratch square tube, each key on and off; 14 real slices; admitted on 1 December
+2026). The four values of level 2's first layer and gentle motion are written on Textured PEI
+only, and each limit only when it writes the six entries the slice wrote; on another plate,
+with another value, or where the installed entries would make the limit write other entries,
+they are refused before the slicer runs (`setting_unmeasured`). PETG at level 2 on Textured
+PEI is blocked before slicing by its first-layer bed of 75 C, so it never writes them.
+
+| Key | Value | Evidence in the commands | Now |
+| --- | --- | --- | --- |
+| `initial_layer_print_height` | 0.25 | every layer-1 extruding move at Z 0.25, the first of layer 2 at 0.45 (off: 0.20 and 0.40) | measured, Textured PEI; the proof checks both heights in every file |
+| `outer_wall_speed` | limit 100 (written 100, 100, 100, 50, 50, 50) | highest outer-wall feed above layer 1: 100.0 on; 159.12 (pla-generic) and 200.0 (pla-basic) off | measured, Textured PEI; the proof checks it |
+| `default_acceleration` | limit 4000 (written 4000, 4000, 4000, 1000, 1000, 1000) | above layer 1 the extruding features without an acceleration of their own at `M204 S4000` | measured, Textured PEI; the proof checks every extruding move above layer 1 |
+| `outer_wall_acceleration` | limit 2000 (written 2000, 2000, 2000, 1000, 1000, 1000) | outer walls above layer 1 at `M204 S2000` on, `S5000` off | measured, Textured PEI; the proof checks it |
+
+What gentle motion does not limit, as measured: travel (the travel moves keep `M204 S10000`),
+layer 1 (its own first-layer acceleration, `S500`, and its own speeds), the top surface (its
+own `S2000`, on and off), and the speed of the inner walls and of every feature but the outer
+wall (inner walls at 33.45 mm/s on and off, bridges at 50). The commanded Z does not include
+the start routine's trim (`G29.1 Z0`, then `Z0.002`, in both).
 
 Measured with the real program (Linux build of 02.09.01.70, 18 November 2026): the
 recipe on a 20 x 30 x 10 mm box sliced to 50 layers, 3.32 g and 894 s, and the proof passed; the

@@ -1975,7 +1975,7 @@ without a profile folder is not run: `profile_not_found`.
 `filament`), `key`, `shape` (`scalar`, `per_filament`, `per_variant`), `form` (`integer`,
 `decimal2`, `percent`, `flag01`, `enum` with `tokens`, `colour`, `plate`), `op` (`set` or
 `cap`), `absent` (`refuse` or `add`), `min`/`max`, `verified`, optional `verified_texts`,
-`zero_is_off`, `plate`, `enabled`) says which key carries each field of `hotend-settings` and how
+`verified_plates`, `verified_written`, `zero_is_off`, `plate`, `enabled`) says which key carries each field of `hotend-settings` and how
 a value is written (`hotend_slicer::keymap`). The loader refuses a row whose field is unknown or
 carried by no key, a machine row, a key that is not lower-case ASCII letters, digits and `_` or
 that is on the constant deny list `keymap::DENIED` (G-code, scripts, paths, files, hosts, tokens,
@@ -1996,7 +1996,14 @@ file's settings say `no_brim` and no layer has a brim feature), `brim_width`, `b
 `first_x_layer_fan_speed`, `additional_cooling_fan_speed`, `wall_loops`, `enable_support` (`0`
 and `1`, measured 30 November 2026 with the Linux command line 02.09.01.70 on Textured PEI with
 pla-generic, pla-basic and petg-basic), `support_on_build_plate_only` (`1` only; `0` is the
-installed value), `enable_prime_tower` (`0` only) and `filament_colour`. `support_type` and
+installed value), `enable_prime_tower` (`0` only), `filament_colour`, and the four rows of
+level 2's first layer and gentle motion, verified on Textured PEI only (`verified_plates`)
+and for exactly the sliced values (measured 30 November 2026 with the Linux command line
+02.09.01.70, X2D, pla-generic and pla-basic, each key on and off):
+`initial_layer_print_height` (`0.25`), `outer_wall_speed` (`100`), `default_acceleration`
+(`4000`) and `outer_wall_acceleration` (`2000`); the three limits also only when the entries
+they write are the six the real slice wrote (`verified_written`: 100, 100, 100, 50, 50, 50;
+4000, 4000, 4000, 1000, 1000, 1000; 2000, 2000, 2000, 1000, 1000, 1000). `support_type` and
 `support_threshold_angle` are not verified: every supported slice echoed the installed
 `tree(auto)` and `30` with nothing written, so they are used only as installed;
 `normal(auto)` and another angle are refused.
@@ -2015,8 +2022,11 @@ installed value), `enable_prime_tower` (`0` only) and `filament_colour`. `suppor
   is not a plain number is `setting_not_numeric`, an entry of 0 is `setting_not_applied` unless
   the row says 0 is off. An installed value of another shape is `setting_shape_mismatch`, a
   missing key with `absent = "refuse"` is `setting_key_missing`.
-- A row that is not verified, or a value outside its `verified_texts`, is used only when the
-  asked value equals what the installed profile holds: then nothing is written and the key is
+- A row that is not verified, a value outside its `verified_texts`, a row with
+  `verified_plates` on another plate (or when the request names no plate, or more than one:
+  the helper takes the plate from the request's one `curr_bed_type` item), and a limit whose
+  written entries are none of its `verified_written` lists are used only when the asked
+  value leaves what the installed profile holds unchanged: then nothing is written and the key is
   reported `unchanged`. Any other value is `setting_unmeasured`, whose message names the field
   in plain words, the asked value, and that it has never been measured with this slicer. Nothing
   is run. (The recipe of the test slices, level 1 with a 5 mm brim, uses only verified rows or
@@ -2038,7 +2048,9 @@ never refuses. The marker
 words, fan words and the closed feature list are printer-family facts kept in
 `crates/hotend-slicer/profiles/bambu-gcode-facts.toml` (`layer_marker` `CHANGE_LAYER`,
 `feature_prefix` `FEATURE:`, the settings block markers, part fans `M106` without `P` and `P1`,
-auxiliary fans `P2` and `P10`, chamber fan `P3`, `tower_word`, `brim_feature`, and the
+auxiliary fans `P2` and `P10`, chamber fan `P3`, `tower_word`, `brim_feature`, the start
+routine's end marker `start_end` (`MACHINE_START_GCODE_END`) and the end routine's start
+marker `end_start` (`MACHINE_END_GCODE_START`), `outer_wall_feature` (`Outer wall`), and the
 first-layer features `Brim`, `Outer wall`, `Inner wall` and `Gap infill` bound to the first
 layer speed and `Bottom surface` bound to the infill speed; `Gap infill` was measured on 18
 November 2026 filling first-layer gaps at the wall speed); they stand here and not in the
@@ -2047,7 +2059,13 @@ printer layer's table because this crate does not depend on that layer.
    the bytes kept for it, every enabled keymap key is stated once and not dropped for length (the
    scanner records the key of a value it drops), three layer markers and an extruding move on
    layer 3 were seen, every extruding move of layer 1 carries a listed feature and a commanded
-   feed rate, and the header lists the filaments.
+   feed rate, and the header lists the filaments; the start routine's end is marked, every
+   extruding move of the part (after that marker, before the end routine's) has a commanded
+   height, and layers 1 and 2 have one; with a motion limit asked, every outer wall move has a
+   feed rate and every extruding move on layer 2 or later (for the outer wall limit: every
+   outer wall move) has an acceleration in force that Hotend can read (`M204 S<value>` only;
+   any other `M204` form leaves it unknown); with an outer wall limit asked, a part printed
+   above layer 1 has an outer wall move there (none: its limits cannot be shown to hold).
 2. The echo, per enabled row: every entry (one per extruder for a six-entry key) parses with the
    row's form and lies in the field's hard range (`profile_value_out_of_range`; a token Hotend
    does not know is `unreadable`; one exception: a bed temperature row of a plate not in use may state exactly 0 when the file states the planned plate and Hotend did not write that key, which is the installed profile's own value passed through (measured 30 November 2026: the installed PETG profile holds 0 for the Cool Plate keys and the real program writes it into every PETG file); nothing else is let through, and a refusal names the row's plate and whether it is the plate in use); a field that was asked equals the asked value, a limit is at
@@ -2067,6 +2085,22 @@ printer layer's table because this crate does not depend on that layer.
    `profiles/bambu-gcode-facts.toml`: `Support`, `Support interface`, `Support transition`) on
    any layer (`support_missing`, `support_unexpected`), support on layer 1 held to the first
    layer speed of the walls; no prime tower feature (`unexpected_prime_tower`).
+   The heights from the commands (`Z` of `G0` to `G3`, absolute or relative, set by `G92`,
+   unknown after `G28`; an extruding move is one with positive extrusion, absolute or
+   relative, and an X or Y word, arcs included; retracts, wipes and Z hops are not), checked
+   against the layer markers: every extruding move of layer 1 within 0.001 mm of the planned
+   first layer height (the asked one, or the STK-1 baseline 0.20 when the plan leaves it as
+   installed) (`first_layer_height`), every other extruding move of the part more than
+   0.001 mm above layer 1's highest (`first_layer_lowest`, `extrusion_below_first_layer`),
+   and every extruding move of layer 2 within 0.001 mm of the planned first layer height
+   plus the preset's layer height (`second_layer_height`; both `first_layer_height_not_applied`).
+   With a motion limit asked, on layer 2 and later: the outer wall's highest feed rate at most
+   the outer wall limit plus 0.5 mm/s (`outer_wall_speed`, `outer_wall_too_fast`), and the
+   acceleration in force at every extruding move, and at every outer wall move, at most the
+   acceleration limit and the outer wall acceleration limit (`acceleration`,
+   `outer_wall_acceleration`; `acceleration_above_limit`). Layer 1, travel and the end
+   routine are not held to the motion limits: gentle motion does not limit them (measured,
+   PRINT_SETTINGS.md).
    The chamber fan during layer 1 is reported, never judged.
 `ProofReport` is `{status: passed | failed | incomplete, code, missing, echo: [{field, key, asked,
 echoed, ok, code}], facts: [{id, asked, measured, ok, code}]}`: parsed numbers, flags, Hotend's
@@ -3374,14 +3408,20 @@ temperature and the trim, and the Cool Plate slice as a textured job on the name
 trim. A plate with `z_trim_first_layer_bed_max_c` is planned with a first-layer bed of at
 most that value: a hotter plan is blocked before it is sliced (`first_layer_bed_unmeasured`),
 because the routine would set a trim the table refuses. A plate whose tallest piece, as laid
-out, is taller than `[printer.start_routine] clear_up_to_mm` (143.8 mm on the X2D, the highest
-height measured without the commands; `tall_from_mm`, 144.0 mm, is the lowest measured with
-them) is blocked before it is sliced too (`tall_part_unmeasured`): measured 30 November 2026 at 0.20 mm layers, with
-pla-generic, pla-basic and petg-basic on the Textured PEI Plate and pla-generic on the Cool
-Plate, the stock start routine adds three commands from 144.0 mm (720 layers) on and not at
-143.8 mm (719 layers); the tallest object decides, and a second short object changes
-nothing. The table holds no row for them, so such a file would be refused after slicing.
-Height and layer count are not told apart yet (only 0.20 mm layers were measured). The plan holds the bed to the same ceiling before anything is sliced: a PLA plan on
+out, is taller than the clear height for the plan's first layer height is blocked before it
+is sliced too (`tall_part_unmeasured`), by design: Hotend does not slice taller plates (a
+project decision of 30 November 2026). `[printer.start_routine] clear_up_to_mm` is the highest
+height measured without the commands with the first layer `first_layer_mm` (143.8 mm with
+0.20 mm on the X2D; `tall_from_mm`, 144.0 mm, is the lowest measured with them), and each
+`[[printer.start_routine.other_first_layer]]` the same for another first layer height (143.8 mm
+with level 2's 0.25 mm, measured 1 December 2026: none of the commands at 143.8 mm, 719 layers,
+nor at 143.55 to 143.75 mm); a first layer height never measured takes the lowest measured
+height. Measured 30 November 2026 at 0.20 mm layers, with pla-generic, pla-basic and
+petg-basic on the Textured PEI Plate and pla-generic on the Cool Plate, the stock start
+routine adds three commands from 144.0 mm (720 layers) on and not at 143.8 mm or 143.9 mm
+(719 layers); the tallest object decides, and a second short object changes nothing. The
+table holds no row for them, so such a file would be refused after slicing. Height and
+layer count are not told apart yet (only 0.20 mm layers were measured). The plan holds the bed to the same ceiling before anything is sliced: a PLA plan on
 the High Temp or Engineering Plate stays at or below 70 C (55 to 65), and a family that needs
 more there is blocked (`bed_limit_below_window`, a sentence that names the limit).
 

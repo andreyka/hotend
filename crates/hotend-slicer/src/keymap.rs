@@ -21,7 +21,10 @@
 //! - a row or a value that was not measured with the real program ([`Row::is_verified`]) is
 //!   only used when the asked value equals what the installed profile already holds: then
 //!   nothing is written and the item is reported unchanged. Any other value is refused with
-//!   `setting_unmeasured` ([`resolve`]); it is never written unseen;
+//!   `setting_unmeasured` ([`resolve`]); it is never written unseen. A row measured on some
+//!   plates only (`verified_plates`) is verified on those plates alone, and a limit whose
+//!   written entries were measured (`verified_written`) is verified only when it writes one
+//!   of those lists exactly;
 //! - `cap` lowers every entry of a list to at most the value and raises none; an entry that is
 //!   not a plain number is `setting_not_numeric`, and an entry of 0 (which can mean "follow
 //!   another setting") is `setting_not_applied` unless the row says 0 is off.
@@ -239,6 +242,10 @@ struct RawRow {
     enabled: bool,
     #[serde(default)]
     plate: Option<String>,
+    #[serde(default)]
+    verified_plates: Vec<String>,
+    #[serde(default)]
+    verified_written: Vec<Vec<String>>,
 }
 
 fn enabled_default() -> bool {
@@ -278,6 +285,12 @@ pub struct Row {
     pub enabled: bool,
     /// The plate the row holds for (the bed temperature rows).
     pub plate: Option<PlateType>,
+    /// When not empty, the row is verified on these plates only; on any other plate, or when
+    /// the plate is not known, it is not verified.
+    pub verified_plates: Vec<PlateType>,
+    /// When not empty (a limit of one entry per variant), the row is verified only when the
+    /// entries it writes are exactly one of these lists, as a real slice wrote them.
+    pub verified_written: Vec<Vec<String>>,
 }
 
 /// What a sliced file states for a mapped key, parsed with the row's form. Nothing of the
@@ -357,10 +370,20 @@ pub fn plain_number(text: &str) -> Option<f64> {
 }
 
 impl Row {
-    /// Whether `text` is a measured value of this row.
+    /// Whether `text` is a measured value of this row on every plate. A row measured on some
+    /// plates only is not.
     pub fn is_verified(&self, text: &str) -> bool {
+        self.verified_plates.is_empty() && self.is_verified_on(text, None)
+    }
+
+    /// Whether `text` is a measured value of this row on `plate` (`None`: not known, which
+    /// passes only a row measured on every plate). The written entries are judged by
+    /// [`resolve`].
+    pub fn is_verified_on(&self, text: &str, plate: Option<PlateType>) -> bool {
         self.verified
             && (self.verified_texts.is_empty() || self.verified_texts.iter().any(|t| t == text))
+            && (self.verified_plates.is_empty()
+                || plate.is_some_and(|plate| self.verified_plates.contains(&plate)))
     }
 
     /// The number a text of a numeric form stands for.
@@ -575,10 +598,21 @@ fn same_entries(row: &Row, old: &[String], new: &[String]) -> bool {
         })
 }
 
-/// Applies one item to the installed value `old` (`None`: the profile lacks the key). Pure:
-/// the profile helper writes what this returns. `text` must have passed
-/// [`Row::text_valid`].
+/// [`resolve_on`] for a slice whose plate is not known: a row measured on some plates only is
+/// not verified.
 pub fn resolve(row: &Row, text: &str, old: Option<&Json>) -> Result<Resolution, MapError> {
+    resolve_on(row, text, old, None)
+}
+
+/// Applies one item to the installed value `old` (`None`: the profile lacks the key) for a
+/// slice on `plate` (`None`: not known). Pure: the profile helper writes what this returns.
+/// `text` must have passed [`Row::text_valid`].
+pub fn resolve_on(
+    row: &Row,
+    text: &str,
+    old: Option<&Json>,
+    plate: Option<PlateType>,
+) -> Result<Resolution, MapError> {
     let fail = |code: &'static str, detail: String| MapError {
         code,
         key: row.key.clone(),
@@ -630,7 +664,13 @@ pub fn resolve(row: &Row, text: &str, old: Option<&Json>) -> Result<Resolution, 
     let changed = old_entries
         .as_ref()
         .is_none_or(|old| !same_entries(row, old, &new_entries));
-    if !row.is_verified(text) {
+    let measured = row.is_verified_on(text, plate)
+        && (row.verified_written.is_empty()
+            || row
+                .verified_written
+                .iter()
+                .any(|written| same_entries(row, written, &new_entries)));
+    if !measured {
         return match (changed, old_entries) {
             (false, Some(old)) => Ok(Resolution::Unchanged { old }),
             _ => Err(fail(
@@ -856,8 +896,13 @@ impl Keymap {
                     file: KEYMAP_FILE,
                     message: format!("`{}` has no row", item.key),
                 })?;
-            let outcome = resolve(row, &item.text, base(item.role, &item.key).as_ref())
-                .map_err(|error| self.error(&error, Some(settings)))?;
+            let outcome = resolve_on(
+                row,
+                &item.text,
+                base(item.role, &item.key).as_ref(),
+                settings.plate_type(),
+            )
+            .map_err(|error| self.error(&error, Some(settings)))?;
             resolved.push((item, outcome));
         }
         Ok(resolved)
@@ -1037,6 +1082,28 @@ fn check_row(raw: RawRow) -> Result<Row, String> {
         (Some(_), _) => return Err(bad("only a bed temperature row names a plate")),
         (None, _) => None,
     };
+    let mut verified_plates = Vec::new();
+    for token in &raw.verified_plates {
+        let found = PlateType::from_token(token)
+            .filter(|plate| *plate != PlateType::CoolSupertack)
+            .ok_or_else(|| bad("a verified plate is not a plate of Hotend's table"))?;
+        if verified_plates.contains(&found) {
+            return Err(bad("a verified plate is named twice"));
+        }
+        verified_plates.push(found);
+    }
+    if !verified_plates.is_empty() && (!raw.verified || plate.is_some()) {
+        return Err(bad(
+            "`verified_plates` belongs to a verified row that does not name its own plate",
+        ));
+    }
+    if !raw.verified_written.is_empty()
+        && (!raw.verified || raw.op != Op::Cap || raw.shape != Shape::PerVariant)
+    {
+        return Err(bad(
+            "`verified_written` belongs to a verified limit of one entry per variant",
+        ));
+    }
     let row = Row {
         field,
         role: raw.role,
@@ -1052,6 +1119,8 @@ fn check_row(raw: RawRow) -> Result<Row, String> {
         zero_is_off: raw.zero_is_off,
         enabled: raw.enabled,
         plate,
+        verified_plates,
+        verified_written: raw.verified_written,
     };
     if !row.verified && !row.verified_texts.is_empty() {
         return Err(bad("`verified_texts` belongs to a verified row"));
@@ -1060,6 +1129,15 @@ fn check_row(raw: RawRow) -> Result<Row, String> {
         // A plate name cannot be checked here; every other form can.
         if row.form == Form::Plate || !row.text_valid(text, &[]) {
             return Err(bad("a verified text is not a value of the row"));
+        }
+    }
+    for written in &row.verified_written {
+        let fits = (1..=MAX_ENTRIES).contains(&written.len())
+            && written.iter().all(|entry| row.text_valid(entry, &[]));
+        if !fits {
+            return Err(bad(
+                "a verified written list is not a list of values of the row",
+            ));
         }
     }
     Ok(row)
@@ -1151,6 +1229,7 @@ mod tests {
                 "brim_width",
                 "brim_object_gap",
                 "skirt_loops",
+                "initial_layer_print_height",
                 "initial_layer_speed",
                 "initial_layer_infill_speed",
                 "textured_plate_temp_initial_layer",
@@ -1161,8 +1240,65 @@ mod tests {
                 "wall_loops",
                 "enable_support",
                 "support_on_build_plate_only",
+                "outer_wall_speed",
+                "default_acceleration",
+                "outer_wall_acceleration",
                 "enable_prime_tower",
                 "filament_colour",
+            ]
+        );
+        // The four level-2 rows: measured on Textured PEI only, for exactly the sliced texts and,
+        // for the limits, the six entries written there.
+        type Scoped<'a> = (&'a str, &'a [String], &'a [PlateType], &'a [Vec<String>]);
+        let scoped: Vec<Scoped> = keymap()
+            .rows()
+            .iter()
+            .filter(|row| !row.verified_plates.is_empty() || !row.verified_written.is_empty())
+            .map(|row| {
+                (
+                    row.key.as_str(),
+                    row.verified_texts.as_slice(),
+                    row.verified_plates.as_slice(),
+                    row.verified_written.as_slice(),
+                )
+            })
+            .collect();
+        let six = |direct: &str, bowden: &str| {
+            vec![
+                [direct, direct, direct, bowden, bowden, bowden]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ]
+        };
+        let texts = |text: &str| vec![text.to_owned()];
+        let textured = [PlateType::TexturedPei];
+        assert_eq!(
+            scoped,
+            [
+                (
+                    "initial_layer_print_height",
+                    texts("0.25").as_slice(),
+                    &textured[..],
+                    &[][..]
+                ),
+                (
+                    "outer_wall_speed",
+                    texts("100").as_slice(),
+                    &textured[..],
+                    six("100", "50").as_slice()
+                ),
+                (
+                    "default_acceleration",
+                    texts("4000").as_slice(),
+                    &textured[..],
+                    six("4000", "1000").as_slice()
+                ),
+                (
+                    "outer_wall_acceleration",
+                    texts("2000").as_slice(),
+                    &textured[..],
+                    six("2000", "1000").as_slice()
+                ),
             ]
         );
     }
@@ -1306,6 +1442,65 @@ mod tests {
     }
 
     #[test]
+    fn a_row_measured_on_some_plates_or_lists_is_checked_on_load() {
+        let base = KEYMAP_TOML;
+        let first = "verified_texts = [\"0.25\"]\nverified_plates = [\"textured-pei\"]";
+        let speeds = "verified_written = [[\"100\", \"100\", \"100\", \"50\", \"50\", \"50\"]]";
+        for (from, to, error) in [
+            (
+                first,
+                "verified_texts = [\"0.25\"]\nverified_plates = [\"glass\"]",
+                "the row `initial_layer_print_height`: a verified plate is not a plate of \
+                 Hotend's table",
+            ),
+            (
+                first,
+                "verified_texts = [\"0.25\"]\nverified_plates = [\"textured-pei\", \"textured-pei\"]",
+                "the row `initial_layer_print_height`: a verified plate is named twice",
+            ),
+            (
+                "verified = true\nverified_texts = [\"0.25\"]\nverified_plates = [\"textured-pei\"]",
+                "verified = false\nverified_plates = [\"textured-pei\"]",
+                "the row `initial_layer_print_height`: `verified_plates` belongs to a verified \
+                 row that does not name its own plate",
+            ),
+            (
+                "plate = \"textured-pei\"\nshape = \"per_filament\"",
+                "plate = \"textured-pei\"\nverified_plates = [\"textured-pei\"]\nshape = \"per_filament\"",
+                "the row `textured_plate_temp_initial_layer`: `verified_plates` belongs to a \
+                 verified row that does not name its own plate",
+            ),
+            (
+                first,
+                "verified_texts = [\"0.25\"]\nverified_plates = [\"textured-pei\"]\nverified_written = [[\"0.25\"]]",
+                "the row `initial_layer_print_height`: `verified_written` belongs to a verified \
+                 limit of one entry per variant",
+            ),
+            (
+                speeds,
+                "verified_written = [[\"100\", \"100\", \"100\", \"50\", \"50\", \"5\"]]",
+                "the row `outer_wall_speed`: a verified written list is not a list of values of \
+                 the row",
+            ),
+            (
+                speeds,
+                "verified_written = [[]]",
+                "the row `outer_wall_speed`: a verified written list is not a list of values of \
+                 the row",
+            ),
+        ] {
+            assert!(base.contains(from), "{from}");
+            assert_eq!(
+                Keymap::from_toml(&base.replacen(from, to, 1))
+                    .err()
+                    .as_deref(),
+                Some(error),
+                "{to}"
+            );
+        }
+    }
+
+    #[test]
     fn values_are_written_by_the_fixed_formatters_only() {
         let colour = Colour::parse("#898989").unwrap();
         for (key, value, text) in [
@@ -1367,6 +1562,9 @@ mod tests {
         // A hand-written speed list of six variants, three direct drive and three Bowden.
         let speeds = Row {
             verified: true,
+            verified_texts: Vec::new(),
+            verified_plates: Vec::new(),
+            verified_written: Vec::new(),
             ..row("outer_wall_speed").clone()
         };
         let installed = strings(&["200", "500", "500", "50", "50", "50"]);

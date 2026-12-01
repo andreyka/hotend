@@ -9,7 +9,7 @@
 # here, no profile or G-code text.
 
 schema = 1
-revision = "2026-11-30.1"
+revision = "2026-12-01.1"
 measured_on = "Bambu Studio 02.09.01.70 for the X2D, 17, 18 and 30 November 2026"
 
 # The comment that starts every layer, and the prefix of the comment that names the feature
@@ -32,6 +32,14 @@ chamber_fan = 3
 tower_word = "tower"
 # The feature of the brim lines.
 brim_feature = "Brim"
+# The comment that ends the printer's start routine and the one that starts its end routine:
+# the part's moves lie between them (the proof reads their heights, and on layer 2 and up
+# their speed and acceleration, from the commands). Measured in every real slice since
+# 17 November 2026.
+start_end = "MACHINE_START_GCODE_END"
+end_start = "MACHINE_END_GCODE_START"
+# The feature of the outer wall, which has its own speed and acceleration limits.
+outer_wall_feature = "Outer wall"
 # The features of support material, on any layer. Measured 30 November 2026 (Linux command
 # line 02.09.01.70, X2D, Textured PEI): with supports asked for, tree supports were printed
 # under `Support` (on the first layer too) and `Support interface`, normal supports also under
