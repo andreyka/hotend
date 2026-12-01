@@ -328,6 +328,16 @@ Every field except `op` has a default. Unknown fields are rejected (exit code 2)
 not leave it. Optional fields beyond the example: `outputs.view_size` (`[w, h]`, 64 to 2048,
 default `[768, 768]`), `checks.only` (list of check ids to run), `checks.sample_ranges`,
 `material.density_g_cm3`, `material.max_overhang_deg` (default 45 when absent).
+
+A build may also ask for the orient stage of print preparation (section 3.5): `orient` with
+`margin` (default 2), `copies` and `orientations` as a `prepare` request has them. It runs after
+the checks, on the build's own tessellation, with clearance 0 and every part on the main nozzle
+(`context.printer` is needed), and the result then carries `stage: "orient"`, `orientations`
+and `facts` exactly as a `prepare` request of stage `orient` with those options would, and the
+timing `orient_s`. Nothing is laid out and no file is written for it. When it cannot run (no
+printer, an unknown part) the build stands without those fields and with one warning that starts
+"The parts were not judged for printing". The core uses it for the build's print verdict
+(section 8, `BuildReport.printability`) and does not store these fields with the version.
 View names: `iso`, `front`, `back`, `left`, `right`, `top`, `bottom`.
 
 Reference objects. `context.references` lists real things the model is built around, each a
@@ -2350,6 +2360,33 @@ inside `output_dir` (same rules as section 1), hashes it itself and refuses a re
 `sha256` differs (`hash_mismatch`). `propose_print` only writes a pending print job row; what
 can happen to it afterwards is section 8.2, and none of it is reachable from a tool.
 
+**The dry run of a plan's settings.** Two more methods of the seam, both
+`NotConfigured` by default, take `SettingsCheck {printer_id, slicer_executables, print_settings}`:
+`check_settings` answers `SettingsAnswer::Checked {refused: [SettingRefusal {code, key, setting}]}`
+(every setting of the plan a real slice refuses, whatever the code, in the order the profile
+reader meets them; codes, slicer keys and Hotend's words for the plan field with the plan's
+value, `settings_check::setting_words`; never an installed value), `NotRead` or `NotApplicable`,
+and `read_installed` answers whether it read. `CoreSliceBackend` implements
+them on `Slicer::check_settings` and `Slicer::read_installed`:
+
+- The settings asked are the real slice's (`slicer::profile_items`: the preset's overrides and
+  the plate, then the plan's), and each is decided by the real slice's own function
+  (`keymap::check_asked`, which the profile reader's `apply_items` runs), through
+  `keymap::decide`, which goes on after a refusal and returns every one in order.
+- The installed values come from the profile reader only (`hotend-profile-flatten`, in the
+  `slicer` sandbox, as for a real slice), run with the stock items and `report_installed`
+  on the process and the slot-1 filament: its report then carries, per profile, every keymap
+  key of the role with its value before anything was put on top (`{"text": ...}`, `{"list":
+  [...]}`, `"other"` for a value of no row's shape or beyond the report bounds, or `null` when
+  the profile lacks it; the report bounds are the ones `resolve_on` checks before anything
+  else, so `"other"` is refused with `setting_shape_mismatch` exactly where the real value is) and every file it read (`{path, bytes, modified_ns}`, the path below
+  the vendor folder). The core-side reads them back as hostile input (keymap keys of the role
+  only, bounded values, plain relative paths).
+- They are kept in memory only, per profile folder, machine, process and filament profile
+  (one reading serves every plate), and are stale once any file read has another size or time.
+- No slicer is started: an installation counts only once it was found before (by a slice or
+  the doctor); until then the answer is `NotApplicable`.
+
 Slicing consumes the plate, never the model: `slice_current` lays the version out first unless
 a stored preparation is for the printer and material in the settings (a stale one is redone
 with its own options), then hands the backend the plate's 3MF.
@@ -2562,12 +2599,12 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `project_create` | `name` | `Project` |
 | `project_get` | `project_id` | `ProjectDetail {project, versions, transcript}`; a transcript line is `{id, run_id, role, text, at_ms, remembered}` (section 1) |
 | `versions_list` | `project_id` | `Vec<Version {project_id, number, created_at_ms, parent, origin, note, status, code_sha256, params}>`, oldest first |
-| `version_get` | `project_id`, `number` | `VersionDetail {version, dir, result}` (`result` is the engine result, section 3.3) |
+| `version_get` | `project_id`, `number` | `VersionDetail {version, dir, result, printability, verdict_rows}` (`result` is the engine result, section 3.3; `printability` the stored print verdict and `verdict_rows` the rows people read, below) |
 | `version_mesh` | `project_id`, `number` | the bytes of `mesh.json` |
 | `version_revert` | `project_id`, `number` | `Version`: that version is the current one again; nothing is changed or removed, the next build continues from it |
 | `questions_list` | `project_id`, `version: Option<u32>` (default: the current one) | `Vec<Question {requirement, text}>`: what the contract asks the user (section 4.1) |
 | `measure_run` | `project_id`, `queries: Vec<JSON object>` (section 3.2 `measure`) | `Vec<JSON object>`, one answer per query, in order |
-| `model_build` | `project_id`, `code`, `params`, `note` | `BuildReport {version: Option<Version>, result}`; the same path as the `write_model_code` tool |
+| `model_build` | `project_id`, `code`, `params`, `note` | `BuildReport {version: Option<Version>, result, printability, verdict_rows}`; the same path as the `write_model_code` tool. `printability` and `verdict_rows` (below) are absent when the model script failed |
 | `parameter_set` | `project_id`, `name`, `value` | `BuildReport`; a refused value is a report without a version |
 | `checks_run` | `project_id`, `checks: Option<Vec<String>>`, `sample_ranges` | the engine result of a check-only build of the current version |
 | `views_render` | `project_id`, `views`, `section: Option<Section>`, `size` | `Vec<RenderedView {name, png}>` of the current version; as JSON `png` is base64 |
@@ -2622,6 +2659,89 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `doctor_report` | `skip_self_tests` | `DoctorReport {ok, hotend, debug_build, checks: [{id, label, status, required, detail, fix}], sandbox, slicers, keys_from_environment}` (section 8.1; `keys_from_environment` lists the providers whose key the store in use reads from the environment, where it wins over a stored key: only with the environment and file stores); `hotend_core::doctor::report` gives the same without an open core |
 | `message_send` | `project_id`, `text` | `MessageRun {run_id}`, a stream of `RunEvent`: `{"kind": "agent", "event"}`, then one of `{"kind": "finished", "stop_reason", "error"}` or `{"kind": "failed", "code", "message"}` |
 | `run_cancel` | `run_id` | whether the run was still going |
+
+**Print verdict (`BuildReport.printability`).** Worked out after every build that made a
+version, from the build's orient stage (section 3.2): no plan record, no layout, no store
+change. It is kept beside its version as `printability.json`, with what it was made for
+(`made_for`, below). Its fields hold codes, part names, numbers, rule ids and the plan's own
+sentence for a block; people read it as `verdict_rows`, never as these fields.
+
+- `status: "planned"`: the plate's plan, `PlanBasis::plan` on the facts of every piece, is not
+  blocked; `plate` is then set and `blocked` is absent.
+- `status: "blocked"`: that plan is blocked; `blocked {code, part, sentence}` is set and
+  `plate` is absent. `sentence` is the plan's own sentence for the block, as `plan show` says
+  it, at most 1,000 bytes (a longer one is cut at a character boundary, the cut marker
+  included). `part` is set only when the parts differ on the block: at least one other part's
+  own plan is not blocked with that code; it is then the first part whose own plan is. When
+  every part carries the block, or one part is alone on the plate, no part is named.
+- `status: "not_judged"`: the orient stage did not run or its facts were refused; `plate_type`,
+  `plate` and `blocked` are absent and `parts` is empty.
+- With a plate chosen in the settings, the verdict is that plate's plan and nothing else, as
+  `plan show` gives it: `plate_type` is that plate and `assumed: false`, and a blocked plan is
+  `status: "blocked"` with its code, never another plate's plan. Only with no plate chosen is a
+  plate assumed (`assumed: true`): the first of `textured-pei`, `high-temp`, `cool`,
+  `engineering` that gives a plan, or `textured-pei` when none does. The layout's room is chosen
+  in the same order.
+- `plate` and each part line's `judged` hold `supports`, `bridges_mm` (the longest bridge,
+  absent without one), `brim {kind, width_mm}`, `level` and `rules` (the rules of supports, brim
+  kind and level, each once).
+  - `supports: "off"`: the plan has supports off and allows no other value.
+  - `supports: "offered"`: the plan has supports off and allows them on.
+  - `supports: "needed"`: the plan has supports on.
+- `parts`: one line per part, `{part, copies, blocked, judged}`: that part's pieces planned
+  alone on the same plate type. It explains and decides nothing; `judged` is absent while the
+  part's own plan or the plate's plan is blocked, and `blocked {code, sentence}` is set when the
+  part's own plan is.
+- `slicer_check: {"state": "checked", "refused": [{code, key, setting}, ...]}`: the plate's planned
+  settings were held against the installed slicer's profiles with the real slice's own
+  decision, without slicing (section 6); `refused` lists every setting a real slice refuses, in
+  the order it would meet them, as the setting code (`setting_unmeasured`,
+  `setting_key_missing`, `setting_shape_mismatch`, `setting_not_numeric`,
+  `setting_not_applied`, `setting_out_of_range`, `setting_key_denied`), the slicer key, and
+  `setting`: Hotend's words for the plan field and the plan's own value for it, as a slicing
+  error names it ("outer wall speed limit of 100 mm/s"); never an installed value. Empty: a
+  real slice refuses none. `{"state": "not_checked"}`: the plan is not planned, no slicer is
+  installed into the core, the slicer's profiles are not read (the stand-in, PrusaSlicer, an
+  installation not found yet), or their installed values are not read yet: the verdict starts
+  that reading (the sandboxed profile reader, never the slicer) and waits for it at most
+  `CoreConfig::verdict.settings_read_wait` (300 ms in the product; not a person's setting and
+  not in the window); when it is in by then the verdict is checked, otherwise it is
+  `not_checked` and the reading carries on for the next build. A dry run that gives more than
+  256 refusals, or one that is not plain, is `not_checked`.
+- `works_on`: set when the chosen plate's plan is blocked, or `slicer_check` lists a refusal:
+  the first other plate type (in the order above) whose plan is not blocked and, when its
+  settings can be checked, has no refusal at all. Absent when there is none or nothing is wrong.
+- `made_for {printer_id, material_id, plate_type, nozzle_diameter_mm, nozzle_size_set,
+  spool_slot, spool_colour, spool_colour_set, spool_silk, baseline, revisions}`: everything of
+  the settings the plan basis reads (`plate_type` the plate chosen, `null` for none), the proven
+  baseline it used (`{printer_id, plate_type, material_id, printed_on, recorded_at_ms}`, absent
+  without one), and `revisions`: the revision of every data file the plan and the dry run read,
+  by name: `print_rules`, `print_cards`, `intents`, `sentences` (the plan's revisions),
+  `printer_data` (the printer data), and `keymap` (the slicer keymap, while a slicer is
+  installed into the core: `SliceBackend::data_revisions`). One function (`Modeler::made_for`)
+  gives it when the verdict is made and when it is shown. Absent for a verdict not judged.
+- A stored verdict is read back only within what a build writes: block sentences of at most
+  1,000 bytes, plain codes, part names that are model names, known plate types, at most 64
+  parts and 256 refusals, each refusal plain (`SettingRefusal::is_plain`). A file outside these
+  bounds is no verdict, as a file that does not parse.
+- `verdict_rows` (on `BuildReport` and `VersionDetail`): the verdict as people read it,
+  `[{key, kind, text}]` with `kind` one of `note`, `problem`, `question`, rendered by the core
+  (`verdict_text::rows`) from the `[verdict]` sentences of `sentences.toml`, the one source of
+  its words; the window adds only its title and status labels, and `project show` prints the
+  texts. Rows: the plate (planned; or blocked, with the part that blocks it when `blocked.part`
+  names one, and the plan's own sentence for the block), the plate that works, the slicer check
+  (each refused setting by `setting`, then why: never measured with this slicer on this plate
+  for `setting_unmeasured`, otherwise the installed slicer profile does not take it; then the
+  plate that works), then one row per part. A blocked part's own row (and its line in the
+  assistant's block) is given only when its sentence differs from the plate's block sentence:
+  the same sentence is said once. A row holds no code, slicer key or rule id. `version_get` gives the verdict's rows only while its
+  `made_for` equals what the current settings give; otherwise, or for a verdict stored without
+  `made_for`, the one row `other_settings` (`question`): made for other settings, build again
+  to judge it for the current ones. The assistant's block after a build (`print verdict:`)
+  keeps the codes, keys and rule ids and adds the block's sentence. It holds at most 1,024
+  bytes in every case: parts that do not fit are counted in a last line, whole lines are
+  dropped from the end, and as the last resort the plate's line is cut at a character boundary
+  (every block sentence of the catalogue fits whole with the line of the plate that works).
 
 **Errors.** Every command fails with `CoreError`; the interface receives `ApiError`
 (`From<CoreError>`), a tagged enum of plain data: `{"kind", "message", "next_step"}` with

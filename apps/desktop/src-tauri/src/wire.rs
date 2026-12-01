@@ -174,6 +174,13 @@ pub struct ProjectDetail {
 pub struct VersionDetail {
     pub version: Version,
     pub result: EngineResult,
+    /// The print verdict its build worked out (PROTOCOL.md section 8, "Print verdict").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printability: Option<Printability>,
+    /// The verdict as people read it, rendered by the core: while it was made for the current
+    /// settings, its rows; otherwise the one row that says it was made for other settings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verdict_rows: Vec<VerdictRow>,
     pub dir: String,
 }
 
@@ -182,6 +189,149 @@ pub struct BuildReport {
     /// Absent when the model did not build or refused the value.
     pub version: Option<Version>,
     pub result: EngineResult,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printability: Option<Printability>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verdict_rows: Vec<VerdictRow>,
+}
+
+// ---- the print verdict (PROTOCOL.md section 8) -------------------------------------------
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictStatus {
+    Planned,
+    Blocked,
+    NotJudged,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictSupports {
+    Off,
+    Offered,
+    Needed,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct VerdictBrim {
+    pub kind: String,
+    pub width_mm: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct VerdictJudged {
+    pub supports: VerdictSupports,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridges_mm: Option<f64>,
+    pub brim: VerdictBrim,
+    pub level: i64,
+    pub rules: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct VerdictBlocked {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// The plan's own sentence for the block.
+    #[serde(default)]
+    pub sentence: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct VerdictPartBlocked {
+    pub code: String,
+    pub sentence: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct VerdictPart {
+    pub part: String,
+    pub copies: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<VerdictPartBlocked>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judged: Option<VerdictJudged>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct SettingRefusal {
+    pub code: String,
+    pub key: String,
+    /// Hotend's words for the setting and the plan's value ("outer wall speed limit of
+    /// 100 mm/s").
+    #[serde(default)]
+    pub setting: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct VerdictBaseline {
+    pub printer_id: String,
+    pub plate_type: String,
+    pub material_id: String,
+    pub printed_on: String,
+    pub recorded_at_ms: i64,
+}
+
+/// What a stored verdict was made for (PROTOCOL.md section 8, "Print verdict").
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct VerdictMadeFor {
+    pub printer_id: String,
+    pub material_id: String,
+    pub plate_type: Option<String>,
+    pub nozzle_diameter_mm: f64,
+    pub nozzle_size_set: bool,
+    pub spool_slot: String,
+    pub spool_colour: String,
+    pub spool_colour_set: bool,
+    pub spool_silk: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<VerdictBaseline>,
+    /// The revisions of the data files the plan and the dry run read, by name.
+    #[serde(default)]
+    pub revisions: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictRowKind {
+    Note,
+    Problem,
+    Question,
+}
+
+/// One row of the verdict people read, rendered by the core.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct VerdictRow {
+    pub key: String,
+    pub kind: VerdictRowKind,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case", tag = "state")]
+pub enum SlicerCheck {
+    Checked { refused: Vec<SettingRefusal> },
+    NotChecked,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct Printability {
+    pub status: VerdictStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plate_type: Option<String>,
+    pub assumed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<VerdictBlocked>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plate: Option<VerdictJudged>,
+    pub parts: Vec<VerdictPart>,
+    pub slicer_check: SlicerCheck,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub works_on: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_for: Option<VerdictMadeFor>,
 }
 
 // ---- the engine's result (PROTOCOL.md section 3.3) ---------------------------------------

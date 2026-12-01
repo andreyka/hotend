@@ -44,9 +44,10 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 pub use slice::{
-    CatalogueEntry, FilamentUse, HOTEND_MADE_PREVIEWS, PlacedPiece, PlateRenders,
-    ProjectExportSummary, ProjectKeys, SUPPORTS_AT_EDGE, SliceBackend, SliceBed, SliceError,
-    SliceRequest, SliceSummary, SliceWarning, SlicerCatalogue, SlicerInfo, SlicerInstallation,
+    CatalogueEntry, ChosenPrograms, FilamentUse, HOTEND_MADE_PREVIEWS, PlacedPiece, PlateRenders,
+    ProjectExportSummary, ProjectKeys, SUPPORTS_AT_EDGE, SettingRefusal, SettingsAnswer,
+    SettingsCheck, SliceBackend, SliceBed, SliceError, SliceRequest, SliceSummary, SliceWarning,
+    SlicerCatalogue, SlicerInfo, SlicerInstallation,
 };
 pub use tools::{CHECK_IDS, RECORD_SOURCE, ToolSpec, WEB_FETCH, WEB_SEARCH};
 

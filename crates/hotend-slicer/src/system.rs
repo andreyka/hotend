@@ -37,7 +37,8 @@ use crate::error::SlicerError;
 use hotend_settings::PrintSettings;
 
 use crate::flatten::{
-    self, AppliedReport, FlattenLimits, Report, Request, RequestItem, SettingItem,
+    self, AppliedReport, FileStamp, FlattenLimits, Installed, InstalledReport, Report, Request,
+    RequestItem, SettingItem,
 };
 use crate::job::untrusted_text;
 use crate::keymap::{self, Keymap, Role};
@@ -515,6 +516,13 @@ pub struct Prepared {
     pub applied: Vec<(Role, AppliedReport)>,
     /// Keys of rows that are not measured whose asked value the profile already held.
     pub unchanged: Vec<(Role, String)>,
+    /// With [`ProfileItems::report_installed`]: the installed value of every keymap key of
+    /// the process and the slot-1 filament profile (checked: keymap keys of the role only).
+    pub installed: Vec<(Role, InstalledReport)>,
+    /// With [`ProfileItems::report_installed`]: every profile file read (checked paths).
+    pub files: Vec<FileStamp>,
+    /// The vendor folder the files' paths are below.
+    pub vendor_dir: PathBuf,
 }
 
 impl Prepared {
@@ -550,6 +558,9 @@ pub struct ProfileItems {
     pub filament: Vec<SettingItem>,
     /// Write the nozzle inventory into the machine profile (project export only).
     pub inventory: bool,
+    /// Ask the reader for the installed values and the files it read, of the process and the
+    /// slot-1 filament profile (the dry run's cold check).
+    pub report_installed: bool,
 }
 
 /// What a run of the profile reader may read besides the system's own paths: the vendor's
@@ -629,13 +640,18 @@ pub(crate) fn flatten_into_job(
         items: names
             .into_iter()
             .zip(outputs)
-            .map(|((role, name, items, inventory), output)| RequestItem {
-                role: role.to_owned(),
-                name,
-                output: output.clone(),
-                items,
-                inventory,
-            })
+            .enumerate()
+            .map(
+                |(index, ((role, name, items_of, inventory), output))| RequestItem {
+                    role: role.to_owned(),
+                    name,
+                    output: output.clone(),
+                    items: items_of,
+                    inventory,
+                    // The process (1) and the slot-1 filament (2): the profiles items go into.
+                    report_installed: items.report_installed && (index == 1 || index == 2),
+                },
+            )
             .collect(),
     };
     let out_dir = job_dir.join(PROFILES_DIR);
@@ -846,6 +862,52 @@ pub(crate) fn flatten_into_job(
             (entry.key.clone(), untrusted_text(&value, 64))
         })
         .collect();
+    // The installed values and the files read, for the dry run, read back as hostile input:
+    // only where they were asked for, only keymap keys of the role, bounded values, plain
+    // relative paths.
+    let mut installed = Vec::new();
+    let mut files = Vec::new();
+    for (item, asked) in report.items.iter().zip(&request.items) {
+        if !asked.report_installed {
+            if !item.installed.is_empty() || !item.files.is_empty() {
+                return Err(unusable(
+                    "the profile reader reported installed values Hotend did not ask for".into(),
+                ));
+            }
+            continue;
+        }
+        let role = if asked.role == "process" {
+            Role::Process
+        } else {
+            Role::Filament
+        };
+        let value_ok = |value: &Installed| match value {
+            Installed::Text(text) => text.chars().count() <= keymap::MAX_ENTRY_CHARS,
+            Installed::List(list) => {
+                list.len() <= keymap::MAX_ENTRIES
+                    && list
+                        .iter()
+                        .all(|entry| entry.chars().count() <= keymap::MAX_ENTRY_CHARS)
+            }
+            Installed::Other => true,
+        };
+        if item.installed.len() > map.rows().len()
+            || item.files.len() > limits.max_files
+            || !item.installed.iter().all(|entry| {
+                map.row(role, &entry.key).is_some() && entry.value.as_ref().is_none_or(value_ok)
+            })
+            || !item
+                .files
+                .iter()
+                .all(|stamp| FileStamp::valid_path(&stamp.path))
+        {
+            return Err(unusable(
+                "the profile reader reported installed values out of bounds".into(),
+            ));
+        }
+        installed.extend(item.installed.iter().cloned().map(|entry| (role, entry)));
+        files.extend(item.files.iter().cloned());
+    }
     Ok(Prepared {
         report,
         compatibility_unstated,
@@ -853,6 +915,9 @@ pub(crate) fn flatten_into_job(
         overrides,
         applied,
         unchanged,
+        installed,
+        files,
+        vendor_dir,
     })
 }
 

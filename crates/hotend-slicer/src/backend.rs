@@ -35,9 +35,19 @@ use hotend_core::gateway::{
     SlicerInfo as CoreSlicerInfo,
 };
 use hotend_core::{
-    Core, ProjectExportSummary, SliceBackend, SliceBed, SliceError, SliceRequest, SliceSummary,
-    SlicerCatalogue, SlicerInstallation,
+    Core, ProjectExportSummary, SettingRefusal, SettingsAnswer, SettingsCheck, SliceBackend,
+    SliceBed, SliceError, SliceRequest, SliceSummary, SlicerCatalogue, SlicerInstallation,
 };
+
+use crate::settings_check::SettingsOutcome;
+
+/// A slicer error as the core's seam carries it.
+fn failed(error: SlicerError) -> SliceError {
+    SliceError::Failed {
+        code: error.code().to_owned(),
+        message: error.to_string(),
+    }
+}
 
 use crate::detect::{Found, Installation};
 use crate::error::SlicerError;
@@ -108,6 +118,10 @@ enum Source {
     Configured {
         config: Box<SlicerConfig>,
         current: Mutex<Option<Configured>>,
+        /// What was found and the dry run's installed values: kept here, so that a slicer
+        /// made again (other executables, or a fresh look) does not lose them.
+        found: Arc<crate::slicer::FoundCache>,
+        installed: Arc<crate::settings_check::InstalledCache>,
     },
 }
 
@@ -131,6 +145,8 @@ impl CoreSliceBackend {
             source: Source::Configured {
                 config: Box::new(config),
                 current: Mutex::new(None),
+                found: Arc::default(),
+                installed: Arc::default(),
             },
         }
     }
@@ -141,9 +157,14 @@ impl CoreSliceBackend {
         executables: &BTreeMap<String, PathBuf>,
         fresh: bool,
     ) -> Result<Arc<Slicer>, SlicerError> {
-        let (config, current) = match &self.source {
+        let (config, current, found, installed) = match &self.source {
             Source::Fixed(slicer) => return Ok(Arc::clone(slicer)),
-            Source::Configured { config, current } => (config, current),
+            Source::Configured {
+                config,
+                current,
+                found,
+                installed,
+            } => (config, current, found, installed),
         };
         let mut current = current.lock().unwrap_or_else(|p| p.into_inner());
         if let (false, Some((made_for, slicer))) = (fresh, current.as_ref())
@@ -165,7 +186,11 @@ impl CoreSliceBackend {
                 })?;
             config.executables.insert(kind, path.clone());
         }
-        let slicer = Arc::new(Slicer::new(config)?);
+        let slicer = Arc::new(Slicer::sharing(
+            config,
+            Arc::clone(found),
+            Arc::clone(installed),
+        )?);
         *current = Some((executables.clone(), Arc::clone(&slicer)));
         Ok(slicer)
     }
@@ -365,6 +390,68 @@ impl SliceBackend for CoreSliceBackend {
         })
     }
 
+    /// [`Slicer::check_settings`]: keys only, no installed value.
+    fn check_settings(
+        &self,
+        request: SettingsCheck,
+    ) -> BoxFuture<'_, Result<SettingsAnswer, SliceError>> {
+        Box::pin(async move {
+            let slicer = self
+                .slicer(&request.slicer_executables, false)
+                .map_err(failed)?;
+            let settings = request.print_settings.clone();
+            let answer = tokio::task::spawn_blocking(move || {
+                slicer.check_settings(&request.printer_id, &request.print_settings)
+            })
+            .await
+            .map_err(|e| SliceError::Failed {
+                code: "check_failed".into(),
+                message: e.to_string(),
+            })?
+            .map_err(failed)?;
+            let keymap = crate::keymap::Keymap::builtin().map_err(failed)?;
+            Ok(match answer {
+                None => SettingsAnswer::NotApplicable,
+                Some(SettingsOutcome::NotRead) => SettingsAnswer::NotRead,
+                Some(SettingsOutcome::Checked { refused, .. }) => SettingsAnswer::Checked {
+                    refused: refused
+                        .into_iter()
+                        .map(|(code, key)| SettingRefusal {
+                            code: code.to_owned(),
+                            setting: crate::settings_check::setting_words(keymap, &key, &settings),
+                            key,
+                        })
+                        .collect(),
+                },
+            })
+        })
+    }
+
+    /// The keymap's revision: the data the dry run decides with.
+    fn data_revisions(&self) -> BTreeMap<String, String> {
+        crate::keymap::Keymap::builtin()
+            .map(|keymap| BTreeMap::from([("keymap".to_owned(), keymap.revision.clone())]))
+            .unwrap_or_default()
+    }
+
+    /// [`Slicer::read_installed`]: the sandboxed profile reader, once per key.
+    fn read_installed(&self, request: SettingsCheck) -> BoxFuture<'_, Result<bool, SliceError>> {
+        Box::pin(async move {
+            let slicer = self
+                .slicer(&request.slicer_executables, false)
+                .map_err(failed)?;
+            tokio::task::spawn_blocking(move || {
+                slicer.read_installed(&request.printer_id, &request.print_settings)
+            })
+            .await
+            .map_err(|e| SliceError::Failed {
+                code: "read_failed".into(),
+                message: e.to_string(),
+            })?
+            .map_err(failed)
+        })
+    }
+
     /// The table of system profiles (`profiles/system-profiles.toml`): the process presets
     /// and materials Hotend maps for the printer, and the build plates. Read from the
     /// built-in table only; no installation is probed.
@@ -394,7 +481,9 @@ impl SliceBackend for CoreSliceBackend {
             let found = slicer
                 .as_ref()
                 .map_err(ToString::to_string)
-                .and_then(|slicer| slicer.detect_kind(kind).map_err(|e| e.to_string()));
+                // A fresh look, as the settings page and the doctor ask for; what is found
+                // replaces what was found before, for the same programs.
+                .and_then(|slicer| slicer.detect_kind_again(kind).map_err(|e| e.to_string()));
             match found {
                 Ok(found) if found.is_empty() => rows.push(missing_row(kind, &printers, None)),
                 Ok(found) => rows.extend(

@@ -173,6 +173,11 @@ class BuildRequest(_Request):
     outputs: Outputs = Outputs()
     checks: CheckOptions = CheckOptions()
     limits: Limits = Limits()
+    # The orient stage of print preparation, run on the build's own tessellation after the
+    # checks: the result then carries `stage: "orient"`, `orientations` and `facts` exactly
+    # as a `prepare` request of stage `orient` with the same options would. Absent: the
+    # build answers as before.
+    orient: BuildOrient | None = None
 
 
 class MeasureRequest(_Request):
@@ -299,6 +304,18 @@ class PrepareRequest(_PlateRequest):
     views: tuple[ViewName, ...] = ("iso", "top")
     view_size: tuple[int, int] = (768, 768)
     limits: Limits = Limits()
+
+
+class BuildOrient(_Strict):
+    """The options of a build's orient stage (`BuildRequest.orient`): those of a `prepare`
+    request of stage `orient` with clearance 0 and every part on the main nozzle."""
+
+    margin: Length = 2.0
+    copies: dict[str, Copies] = {}
+    orientations: dict[str, Any] = {}
+
+
+BuildRequest.model_rebuild()
 
 
 class CardRef(_Strict):

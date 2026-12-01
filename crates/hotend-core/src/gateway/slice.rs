@@ -306,4 +306,154 @@ pub trait SliceBackend: Send + Sync {
     ) -> BoxFuture<'_, Result<ProjectExportSummary, SliceError>> {
         Box::pin(async { Err(SliceError::NotConfigured) })
     }
+
+    /// Holds a plan's settings against the installed slicer's profiles without slicing and
+    /// without starting any program: the real slice's own decision on installed values read
+    /// before. The default is [`SliceError::NotConfigured`].
+    fn check_settings(
+        &self,
+        _request: SettingsCheck,
+    ) -> BoxFuture<'_, Result<SettingsAnswer, SliceError>> {
+        Box::pin(async { Err(SliceError::NotConfigured) })
+    }
+
+    /// Reads the installed values [`Self::check_settings`] needs for `request`, once, with
+    /// the sandboxed profile reader a real slice runs (never the slicer). Returns whether a
+    /// reading was made. The default is [`SliceError::NotConfigured`].
+    fn read_installed(&self, _request: SettingsCheck) -> BoxFuture<'_, Result<bool, SliceError>> {
+        Box::pin(async { Err(SliceError::NotConfigured) })
+    }
+
+    /// The revisions of the data files [`Self::check_settings`] decides with, by name (the
+    /// keymap's, `keymap`). A stored verdict is shown only while they are the same. The
+    /// default is none.
+    fn data_revisions(&self) -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
+}
+
+/// A backend asked for its installations with the programs the person chose in the
+/// settings, whatever the caller passes: the doctor looks for the slicers as a slice does.
+/// Every other method goes to the backend unchanged.
+pub struct ChosenPrograms {
+    backend: std::sync::Arc<dyn SliceBackend>,
+    executables: BTreeMap<String, PathBuf>,
+}
+
+impl ChosenPrograms {
+    pub fn new(
+        backend: std::sync::Arc<dyn SliceBackend>,
+        executables: BTreeMap<String, PathBuf>,
+    ) -> Self {
+        Self {
+            backend,
+            executables,
+        }
+    }
+}
+
+impl SliceBackend for ChosenPrograms {
+    fn slice(&self, request: SliceRequest) -> BoxFuture<'_, Result<SliceSummary, SliceError>> {
+        self.backend.slice(request)
+    }
+
+    fn installations(&self, _executables: &BTreeMap<String, PathBuf>) -> Vec<SlicerInstallation> {
+        self.backend.installations(&self.executables)
+    }
+
+    fn catalogue(&self, printer_id: &str) -> Option<SlicerCatalogue> {
+        self.backend.catalogue(printer_id)
+    }
+
+    fn export_project(
+        &self,
+        request: SliceRequest,
+    ) -> BoxFuture<'_, Result<ProjectExportSummary, SliceError>> {
+        self.backend.export_project(request)
+    }
+
+    fn check_settings(
+        &self,
+        request: SettingsCheck,
+    ) -> BoxFuture<'_, Result<SettingsAnswer, SliceError>> {
+        self.backend.check_settings(request)
+    }
+
+    fn read_installed(&self, request: SettingsCheck) -> BoxFuture<'_, Result<bool, SliceError>> {
+        self.backend.read_installed(request)
+    }
+
+    fn data_revisions(&self) -> BTreeMap<String, String> {
+        self.backend.data_revisions()
+    }
+}
+
+/// What a dry run of a plan's settings is about.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsCheck {
+    pub printer_id: String,
+    /// The slicer executables the user chose in the settings, by slicer kind.
+    pub slicer_executables: BTreeMap<String, PathBuf>,
+    /// The plan's settings (process preset, material and plate included).
+    pub print_settings: hotend_settings::PrintSettings,
+}
+
+/// One setting a real slice refuses: the mapping code (one of the slicer's setting codes, such
+/// as `setting_unmeasured` or `setting_key_missing`), the slicer key, and Hotend's words for
+/// the plan field and its value, as a slicing error names it ("outer wall speed limit of
+/// 100 mm/s"). Never an installed value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingRefusal {
+    pub code: String,
+    pub key: String,
+    #[serde(default)]
+    pub setting: String,
+}
+
+/// The most refusals a verdict keeps: more than any plan asks of a slicer. A dry run that
+/// gives more is not a check, and a stored verdict with more is not read back.
+pub const MAX_REFUSALS: usize = 256;
+
+impl SettingRefusal {
+    /// Whether a dry run's refusals can be kept: at most [`MAX_REFUSALS`], each plain.
+    pub fn all_kept(refused: &[Self]) -> bool {
+        refused.len() <= MAX_REFUSALS && refused.iter().all(Self::is_plain)
+    }
+
+    /// Whether the code and the key are plain tokens of a sane length (lower-case ASCII
+    /// letters, digits and `_`, at most 64 characters each) and the words one plain line of at
+    /// most 160 characters.
+    pub fn is_plain(&self) -> bool {
+        let plain = |text: &str| {
+            !text.is_empty()
+                && text.len() <= 64
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        };
+        let words = self.setting.chars().count() <= 160
+            && !self
+                .setting
+                .chars()
+                .any(|c| c.is_control() || c == '{' || c == '}');
+        plain(&self.code) && plain(&self.key) && words
+    }
+
+    /// Whether the slicer refuses it because the value was never measured with it (and not
+    /// because the installed profile does not take it).
+    pub fn is_unmeasured(&self) -> bool {
+        self.code == "setting_unmeasured"
+    }
+}
+
+/// The answer of a dry run. Codes and keys only: an installed value never leaves the backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsAnswer {
+    /// Checked: every setting of the plan a real slice refuses, in the order it would meet
+    /// them (empty when it refuses none).
+    Checked { refused: Vec<SettingRefusal> },
+    /// The installed values are not read yet ([`SliceBackend::read_installed`]).
+    NotRead,
+    /// This slicer's profiles are not read (the stand-in, PrusaSlicer).
+    NotApplicable,
 }

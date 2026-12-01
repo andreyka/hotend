@@ -9,13 +9,14 @@ mod request;
 mod result;
 #[cfg(test)]
 pub(crate) use result::MAX_CLEARANCE_MM;
+pub(crate) use result::MAX_PARTS;
 
 pub use request::{
-    Anchor, BuildRequest, CalibrateRequest, CardRef, CheckOptions, CheckOrientation, DocsRequest,
-    EngineContext, EngineLimits, EngineRequest, ExportFormat, ExportRequest, GaugeFeature,
-    GaugeReading, GaugeRequest, Keepout, MAX_KEEPOUTS, MAX_SWEEP_SETTINGS, MaterialContext,
-    MeasureRequest, NozzleContext, Outputs, PrepareRequest, PrepareStage, PrinterContext, Reach,
-    Section, SectionPlane, SweepRequest, UpHint, VIEW_NAMES, ViewsRequest,
+    Anchor, BuildOrient, BuildRequest, CalibrateRequest, CardRef, CheckOptions, CheckOrientation,
+    DocsRequest, EngineContext, EngineLimits, EngineRequest, ExportFormat, ExportRequest,
+    GaugeFeature, GaugeReading, GaugeRequest, Keepout, MAX_KEEPOUTS, MAX_SWEEP_SETTINGS,
+    MaterialContext, MeasureRequest, NozzleContext, Outputs, PrepareRequest, PrepareStage,
+    PrinterContext, Reach, Section, SectionPlane, SweepRequest, UpHint, VIEW_NAMES, ViewsRequest,
 };
 pub use result::{
     Artifacts, BBox, CalibrationChange, CheckResult, CheckSeverity, CheckStatus, ComponentUse,

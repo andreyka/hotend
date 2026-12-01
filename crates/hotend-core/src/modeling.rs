@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::engine::{
-    Artifacts, BuildRequest, CheckOptions, DocEntry, DocsRequest, EngineContext, EngineLimits,
-    EngineRequest, EngineResult, EngineStatus, ExportFormat, ExportRequest, MeasureRequest,
-    Outputs, Section, VIEW_NAMES, ViewsRequest,
+    Artifacts, BuildOrient, BuildRequest, CheckOptions, DocEntry, DocsRequest, EngineContext,
+    EngineLimits, EngineRequest, EngineResult, EngineStatus, ExportFormat, ExportRequest,
+    MeasureRequest, Outputs, Section, VIEW_NAMES, ViewsRequest,
 };
 use crate::jobs::{FinishedJob, JobError, JobFile, JobRunner, JobScope};
 use crate::paths::{DataDir, PathError};
@@ -33,6 +33,8 @@ use crate::util::{is_model_name, sha256_hex};
 mod baseline;
 mod plan;
 mod plates;
+mod printability;
+pub mod verdict_text;
 
 pub use baseline::{
     BASELINES_FILE, BaselineFields, BaselineRemoval, BaselineStore, InvalidBaseline, MAX_BASELINES,
@@ -47,6 +49,11 @@ pub use plates::{
     Calibration, CalibrationUpdate, GaugeExport, GaugeFile, MAX_COPIES, PlatePlanSummary,
     Preparation, PrepareOptions,
 };
+pub use printability::{
+    BaselineId, Blocked, Brim, Judged, MadeFor, PartBlocked, PartLine, Printability, SlicerCheck,
+    Supports, Verdict, VerdictStatus, judge,
+};
+pub use verdict_text::{RowKind, VerdictRow};
 
 /// Largest model script (the engine's own limit).
 pub const MAX_CODE_BYTES: usize = 512 * 1024;
@@ -58,6 +65,26 @@ const MAX_CALIBRATION_BYTES: u64 = 1024 * 1024;
 /// (those left are reported as not run).
 const SWEEP_WALL_SECONDS: u64 = 240;
 const SWEEP_BUDGET_SECONDS: f64 = 180.0;
+/// How long a verdict's reading of the installed slicer profiles may take before it counts
+/// as failed (the reader's own sandbox limit is shorter).
+const SETTINGS_READ_SECONDS: u64 = 120;
+/// How the print verdict of a build is worked out (`CoreConfig::verdict`). Not a person's
+/// setting: the product uses the default; tests set what they need.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerdictOptions {
+    /// How long a verdict waits for a reading of the installed slicer profiles it started
+    /// before it says `not_checked` (the reading carries on for the next build). Default
+    /// 300 ms; the reading of real profiles took 12 ms.
+    pub settings_read_wait: std::time::Duration,
+}
+
+impl Default for VerdictOptions {
+    fn default() -> Self {
+        Self {
+            settings_read_wait: std::time::Duration::from_millis(300),
+        }
+    }
+}
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Why a model operation failed.
@@ -198,6 +225,13 @@ pub struct BuildReport {
     pub version: Option<Version>,
     /// The engine's validated result.
     pub result: EngineResult,
+    /// The print verdict of the build's parts; `None` when the model script
+    /// failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printability: Option<Printability>,
+    /// The verdict as people read it ([`verdict_text::rows`]); empty without a verdict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verdict_rows: Vec<VerdictRow>,
 }
 
 /// A stored version with its engine result and folder.
@@ -206,6 +240,14 @@ pub struct VersionDetail {
     pub version: Version,
     /// The engine result stored with the version (`result.json`).
     pub result: EngineResult,
+    /// The print verdict worked out when the version was built (`printability.json`), under
+    /// the settings of that moment; absent for a version built before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printability: Option<Printability>,
+    /// The verdict as people read it, while it was made for the current settings; otherwise
+    /// one row that says it was made for other settings. Empty without a verdict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verdict_rows: Vec<VerdictRow>,
     /// The version folder; artefact paths in `result.artifacts` are relative to it.
     pub dir: PathBuf,
 }
@@ -252,6 +294,31 @@ pub struct Modeler {
     store: Arc<Store>,
     jobs: JobRunner,
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The installed slicer, for the verdict's dry run of a plan's settings.
+    slicer: SlicerHandle,
+    verdict: VerdictOptions,
+}
+
+/// The dry run's request for a plan's settings under the person's settings.
+fn settings_check(
+    settings: &Settings,
+    print_settings: hotend_settings::PrintSettings,
+) -> crate::gateway::SettingsCheck {
+    crate::gateway::SettingsCheck {
+        printer_id: settings.printer_id.clone(),
+        slicer_executables: settings.slicer_executables.clone(),
+        print_settings,
+    }
+}
+
+/// The installed slicer of a [`Modeler`], if any.
+#[derive(Default)]
+struct SlicerHandle(std::sync::RwLock<Option<Arc<dyn crate::gateway::SliceBackend>>>);
+
+impl std::fmt::Debug for SlicerHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SlicerHandle")
+    }
 }
 
 /// Files to place in a job folder: the name inside the folder and the content.
@@ -264,7 +331,28 @@ impl Modeler {
             store,
             jobs,
             locks: Mutex::new(HashMap::new()),
+            slicer: SlicerHandle::default(),
+            verdict: VerdictOptions::default(),
         }
+    }
+
+    /// The same, with `verdict` for working out the print verdict of a build.
+    pub fn with_verdict_options(mut self, verdict: VerdictOptions) -> Self {
+        self.verdict = verdict;
+        self
+    }
+
+    /// Installs the slicer the build's verdict holds a plan's settings against.
+    pub fn set_slice_backend(&self, backend: Arc<dyn crate::gateway::SliceBackend>) {
+        *self.slicer.0.write().unwrap_or_else(|p| p.into_inner()) = Some(backend);
+    }
+
+    fn slice_backend(&self) -> Option<Arc<dyn crate::gateway::SliceBackend>> {
+        self.slicer
+            .0
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     /// The data directory layout.
@@ -351,11 +439,76 @@ impl Modeler {
         };
         let bytes = std::fs::read(&path).map_err(io)?;
         let result = serde_json::from_slice(&bytes).map_err(|e| io(std::io::Error::other(e)))?;
+        let printability = read_verdict(&dir);
+        let verdict_rows = match &printability {
+            None => Vec::new(),
+            Some(verdict) => {
+                let current = self
+                    .settings()
+                    .ok()
+                    .and_then(|settings| self.made_for(&settings).ok());
+                if verdict.made_for.is_some() && verdict.made_for == current {
+                    verdict_text::rows(verdict).unwrap_or_default()
+                } else {
+                    verdict_text::other_settings_rows().unwrap_or_default()
+                }
+            }
+        };
         Ok(VersionDetail {
             version,
             result,
+            printability,
+            verdict_rows,
             dir,
         })
+    }
+
+    /// What a verdict made now would be made for: the one key a stored verdict is held to
+    /// when it is made and when it is shown (the plan basis of the settings with their proven
+    /// baseline, and [`Self::data_revisions`]).
+    pub fn made_for(&self, settings: &Settings) -> Result<MadeFor, ModelingError> {
+        let baseline = self.baseline_for(settings)?;
+        Ok(MadeFor::of(
+            &PlanBasis::new(settings, Value::Null, 0).with_baseline(baseline),
+            self.data_revisions()?,
+        ))
+    }
+
+    /// The revisions of every data file the plan and the dry run read: the plan's four
+    /// (`print_rules`, `print_cards`, `intents`, `sentences`), the printer data
+    /// (`printer_data`), and the installed slicer's (`keymap`).
+    fn data_revisions(&self) -> Result<BTreeMap<String, String>, ModelingError> {
+        let fault = |error: &dyn std::fmt::Display| {
+            ModelingError::Invalid(format!(
+                "Hotend's data files could not be read ({error}); this is a fault of Hotend, \
+                 not of the model"
+            ))
+        };
+        let plan = hotend_settings::RuleBook::builtin()
+            .map_err(|e| fault(&e))?
+            .revisions();
+        // The built-in printer data never change while Hotend runs: read once.
+        static PRINTER_DATA: std::sync::OnceLock<Result<String, String>> =
+            std::sync::OnceLock::new();
+        let printer_data = PRINTER_DATA
+            .get_or_init(|| {
+                hotend_printer::Profiles::builtin()
+                    .map(|printers| printers.revision().to_owned())
+                    .map_err(|e| e.to_string())
+            })
+            .clone()
+            .map_err(|e| fault(&e))?;
+        let mut revisions = BTreeMap::from([
+            ("print_rules".to_owned(), plan.print_rules),
+            ("print_cards".to_owned(), plan.print_cards),
+            ("intents".to_owned(), plan.intents),
+            ("sentences".to_owned(), plan.sentences),
+            ("printer_data".to_owned(), printer_data),
+        ]);
+        if let Some(backend) = self.slice_backend() {
+            revisions.extend(backend.data_revisions());
+        }
+        Ok(revisions)
     }
 
     fn read_code(&self, version: &Version) -> Result<String, ModelingError> {
@@ -404,15 +557,31 @@ impl Modeler {
                 ..Outputs::default()
             },
             checks: CheckOptions::product(),
+            orient: Some(BuildOrient {
+                margin: PRINT_MARGIN_MM,
+                copies: BTreeMap::new(),
+                orientations: BTreeMap::new(),
+            }),
             ..BuildRequest::default()
         });
-        let job = self.jobs.run(scope, &request, files).await?;
+        let mut job = self.jobs.run(scope, &request, files).await?;
         if job.result.status == EngineStatus::ModelError {
             return Ok(BuildReport {
                 version: None,
                 result: job.result.clone(),
+                printability: None,
+                verdict_rows: Vec::new(),
             });
         }
+        // The orient stage's fields feed the verdict and are not stored with the version:
+        // its result is what it was before the print verdict.
+        let orientations = std::mem::take(&mut job.result.orientations);
+        let facts = job.result.facts.take();
+        job.result.stage = None;
+        // Boxed: its state (plans, the dry run's answers) stays off the stack of whatever
+        // awaits a build.
+        let printability =
+            Box::pin(self.verdict_timed(scope, project_id, &settings, orientations, facts)).await;
 
         let staging = self
             .data
@@ -420,8 +589,15 @@ impl Modeler {
             .join(format!(".staging-{}", job.id));
         let code_owned = code.to_owned();
         let staged_dir = staging.clone();
+        let kept_verdict = printability.clone();
         let staged = tokio::task::spawn_blocking(move || {
-            let outcome = stage_version(&job, &staged_dir, &code_owned, &built_for);
+            let outcome = stage_version(
+                &job,
+                &staged_dir,
+                &code_owned,
+                &built_for,
+                Some(&kept_verdict),
+            );
             if outcome.is_err() {
                 let _ = std::fs::remove_dir_all(&staged_dir);
             }
@@ -484,6 +660,200 @@ impl Modeler {
         Ok(BuildReport {
             version: Some(version),
             result: staged,
+            verdict_rows: verdict_text::rows(&printability).unwrap_or_default(),
+            printability: Some(printability),
+        })
+    }
+
+    /// The print verdict of a build's orient stage, recorded in the timeline as the `plan`
+    /// step `verdict`. A fault working it out gives `not_judged`: the build stands. With a
+    /// slicer installed, a planned verdict's settings are held against the slicer's installed
+    /// profiles in memory; when those were never read, the verdict says `not_checked` and
+    /// the sandboxed profile reader reads them off the build's path (its own step,
+    /// `settings_read`), for the next build.
+    async fn verdict_timed(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        settings: &Settings,
+        orientations: Vec<crate::engine::Orientation>,
+        facts: Option<Value>,
+    ) -> Printability {
+        let started = std::time::Instant::now();
+        let judged = match facts {
+            None => Ok(None),
+            Some(facts) => self.baseline_for(settings).and_then(|baseline| {
+                let pieces = orientations.iter().map(|o| o.copies as usize).sum();
+                let basis = PlanBasis::new(settings, facts, pieces).with_baseline(baseline);
+                judge(&basis, &orientations).map(|verdict| Some((basis, verdict)))
+            }),
+        };
+        let ok = judged.is_ok();
+        let printability = match judged {
+            Ok(Some((basis, verdict))) => {
+                let mut printability = self
+                    .checked(scope, project_id, settings, &basis, verdict)
+                    .await;
+                // What it was made for, by the one function that gives it at show time too.
+                if printability.status != VerdictStatus::NotJudged {
+                    printability.made_for = self.made_for(settings).ok();
+                }
+                printability
+            }
+            Ok(None) | Err(_) => Printability::not_judged(),
+        };
+        self.store.timeline_record(
+            crate::store::Step::new(
+                project_id,
+                crate::store::StepKind::Plan,
+                "verdict",
+                started.elapsed(),
+            )
+            .run(scope.run_id.as_deref())
+            .ok(ok),
+        );
+        printability
+    }
+
+    /// A planned verdict held against the installed slicer's profiles: `checked` with every
+    /// setting a real slice refuses, or `not_checked` (and the reading started for the next
+    /// build). See [`Self::works_on`] for the plate that works.
+    async fn checked(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        settings: &Settings,
+        basis: &PlanBasis,
+        verdict: Verdict,
+    ) -> Printability {
+        use crate::gateway::SettingsAnswer;
+        let Verdict {
+            mut printability,
+            computed,
+        } = verdict;
+        let backend = self.slice_backend();
+        let planned = computed
+            .and_then(|computed| computed.plan.settings)
+            .filter(|_| printability.status == VerdictStatus::Planned);
+        if let (Some(plan_settings), Some(backend)) = (planned, backend.as_ref()) {
+            let asked = settings_check(settings, plan_settings);
+            printability.slicer_check = match backend.check_settings(asked.clone()).await {
+                Ok(SettingsAnswer::Checked { refused })
+                    if crate::gateway::SettingRefusal::all_kept(&refused) =>
+                {
+                    SlicerCheck::Checked { refused }
+                }
+                Ok(SettingsAnswer::NotRead) => {
+                    // The reading starts now and runs on whatever happens here; the verdict
+                    // waits for it a short while and checks when it is in.
+                    let mut reading = self.read_installed_later(
+                        scope,
+                        project_id,
+                        Arc::clone(backend),
+                        asked.clone(),
+                    );
+                    match tokio::time::timeout(self.verdict.settings_read_wait, &mut reading).await
+                    {
+                        Ok(Ok(true)) => match backend.check_settings(asked).await {
+                            Ok(SettingsAnswer::Checked { refused })
+                                if crate::gateway::SettingRefusal::all_kept(&refused) =>
+                            {
+                                SlicerCheck::Checked { refused }
+                            }
+                            _ => SlicerCheck::NotChecked,
+                        },
+                        // Not in yet (it carries on for the next build), or it failed.
+                        _ => SlicerCheck::NotChecked,
+                    }
+                }
+                _ => SlicerCheck::NotChecked,
+            };
+        }
+        let refused = matches!(
+            &printability.slicer_check,
+            SlicerCheck::Checked { refused } if !refused.is_empty()
+        );
+        // A chosen plate that is blocked, or a plan a real slice refuses: name the plate
+        // that works. Without a plate chosen nothing is blocked by the plate.
+        if (printability.status == VerdictStatus::Blocked && !printability.assumed) || refused {
+            printability.works_on = self
+                .works_on(settings, basis, &printability, backend.as_deref())
+                .await;
+        }
+        printability
+    }
+
+    /// The first other plate type, in the order tried, whose plan is not blocked and, when
+    /// the slicer's profiles can be checked for it, has no refusal at all.
+    async fn works_on(
+        &self,
+        settings: &Settings,
+        basis: &PlanBasis,
+        printability: &Printability,
+        backend: Option<&dyn crate::gateway::SliceBackend>,
+    ) -> Option<String> {
+        use crate::gateway::SettingsAnswer;
+        let plate = printability
+            .plate_type
+            .as_deref()
+            .and_then(hotend_settings::model::PlateType::from_token);
+        for (other, computed) in printability::other_plates(basis, plate).unwrap_or_default() {
+            let Some(other_settings) = computed.plan.settings else {
+                continue;
+            };
+            let passes = match backend {
+                None => true,
+                Some(backend) => match backend
+                    .check_settings(settings_check(settings, other_settings))
+                    .await
+                {
+                    Ok(SettingsAnswer::Checked { refused }) => refused.is_empty(),
+                    // Not checkable: the plan alone decides.
+                    Ok(SettingsAnswer::NotRead | SettingsAnswer::NotApplicable)
+                    | Err(crate::gateway::SliceError::NotConfigured) => true,
+                    Err(_) => false,
+                },
+            };
+            if passes {
+                return Some(other.as_str().to_owned());
+            }
+        }
+        None
+    }
+
+    /// Starts the sandboxed profile reader for the installed values of `request` in a task of
+    /// its own, recorded as the `plan` step `settings_read`; its handle answers whether a
+    /// reading was made. Dropping the handle leaves the task running. A failure, or no answer
+    /// within [`SETTINGS_READ_SECONDS`], leaves the values unread: later verdicts stay
+    /// `not_checked` until a reading succeeds.
+    fn read_installed_later(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        backend: Arc<dyn crate::gateway::SliceBackend>,
+        request: crate::gateway::SettingsCheck,
+    ) -> tokio::task::JoinHandle<bool> {
+        let store = Arc::clone(&self.store);
+        let project_id = project_id.to_owned();
+        let run_id = scope.run_id.clone();
+        tokio::spawn(async move {
+            let started = std::time::Instant::now();
+            let read = tokio::time::timeout(
+                std::time::Duration::from_secs(SETTINGS_READ_SECONDS),
+                backend.read_installed(request),
+            )
+            .await;
+            store.timeline_record(
+                crate::store::Step::new(
+                    &project_id,
+                    crate::store::StepKind::Plan,
+                    "settings_read",
+                    started.elapsed(),
+                )
+                .run(run_id.as_deref())
+                .ok(matches!(read, Ok(Ok(_)))),
+            );
+            matches!(read, Ok(Ok(_)))
         })
     }
 
@@ -538,6 +908,7 @@ impl Modeler {
                 ..CheckOptions::product()
             },
             limits: EngineLimits::default(),
+            orient: None,
         });
         Ok(self.jobs.run(scope, &request, files).await?.result.clone())
     }
@@ -752,13 +1123,32 @@ fn expect_path(
     }
 }
 
+/// The file of a version that keeps the print verdict of its build.
+const VERDICT_FILE: &str = "printability.json";
+/// The largest verdict file that is read back.
+const MAX_VERDICT_BYTES: u64 = 256 * 1024;
+
+/// The print verdict kept with a version, when it is a plain file of a sane size that parses
+/// and stays within what a build writes ([`Printability::within_bounds`]); otherwise none.
+fn read_verdict(dir: &Path) -> Option<Printability> {
+    let path = dir.join(VERDICT_FILE);
+    let metadata = std::fs::symlink_metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_VERDICT_BYTES {
+        return None;
+    }
+    let verdict: Printability = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    verdict.within_bounds().then_some(verdict)
+}
+
 /// Copies a finished build into a staging folder laid out as a version folder and returns
-/// the result as it is stored (artefacts limited to what was copied).
+/// the result as it is stored (artefacts limited to what was copied). The print verdict, when
+/// there is one, is kept beside it.
 fn stage_version(
     job: &FinishedJob,
     staging: &Path,
     code: &str,
     built_for: &BuiltFor,
+    printability: Option<&Printability>,
 ) -> Result<EngineResult, ModelingError> {
     let io = |path: &Path| {
         let path = path.to_path_buf();
@@ -818,6 +1208,10 @@ fn stage_version(
     let compact = serde_json::to_vec(&result).map_err(json_error)?;
     write("result.json", compact)?;
     write(BuiltFor::FILE, to_json(json!(built_for))?)?;
+    if let Some(printability) = printability {
+        let value = serde_json::to_value(printability).map_err(json_error)?;
+        write(VERDICT_FILE, to_json(value)?)?;
+    }
     seal(staging);
     Ok(result)
 }

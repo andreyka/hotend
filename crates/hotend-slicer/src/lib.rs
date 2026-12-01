@@ -58,6 +58,7 @@ pub mod project;
 pub mod proof;
 mod run;
 pub mod settings;
+pub mod settings_check;
 pub mod slicer;
 pub mod system;
 pub mod version;

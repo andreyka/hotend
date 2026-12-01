@@ -121,6 +121,17 @@ pub async fn project(command: ProjectCommand, data_dir: Option<PathBuf>) -> Resu
                     "{}",
                     render::versions_table(&detail.versions, detail.project.current_version)
                 );
+                // The print verdict of the current version as people read it, while it was
+                // made for the current settings; otherwise the one row that says so.
+                if let Some(number) = detail.project.current_version {
+                    let rows = core.version_get(&found.id, number).await?.verdict_rows;
+                    if !rows.is_empty() {
+                        println!("\nprint verdict:");
+                        for row in &rows {
+                            println!("{}", render::indented(&row.text, "  "));
+                        }
+                    }
+                }
             }
             if !pending.is_empty() {
                 println!("\nprint jobs (a pending one waits for `hotend print confirm`):");

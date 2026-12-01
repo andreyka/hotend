@@ -235,7 +235,8 @@ fn lines(
     let data = book.data();
     let supports = &data.supports;
     out.push(format!(
-        "supports = tree, threshold {} degrees from the bed, on the bed only or everywhere as the rules decide ({})",
+        "supports = {}, threshold {} degrees from the bed, on the bed only or everywhere as the rules decide ({})",
+        hotend_settings::rules::STOCK_SUPPORT_KIND.as_str(),
         supports.threshold_deg,
         supports.mark.as_str()
     ));

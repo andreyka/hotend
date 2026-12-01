@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use hotend_sandbox::{Limits, Profile};
 use hotend_settings::PrintSettings;
@@ -126,11 +126,40 @@ pub struct Slicer {
     facts: PrinterFacts,
     store: SettingsStore,
     system: SystemProfiles,
-    detected: Mutex<HashMap<SlicerKind, Vec<Installation>>>,
+    /// What was found, by kind and the program the configuration names for it. Shared with
+    /// the other slicers of one backend ([`Slicer::sharing`]), so that a new slicer for the
+    /// same programs does not look again.
+    detected: Arc<FoundCache>,
+    /// The installed values of the dry run, in memory only; shared like `detected`.
+    installed: Arc<crate::settings_check::InstalledCache>,
+}
+
+/// Installations found, by kind and the program the configuration named (`None`: looked for
+/// on the system's own paths).
+pub type FoundCache = Mutex<HashMap<(SlicerKind, Option<PathBuf>), Vec<Installation>>>;
+
+/// What a dry run of a plan's settings is about: the profile folder, the profiles and plate
+/// it selects, and the settings a real slice would ask of them.
+struct CheckTarget {
+    folder: PathBuf,
+    selection: Selection,
+    bed: BedType,
+    items: ProfileItems,
 }
 
 impl Slicer {
     pub fn new(config: SlicerConfig) -> Result<Self, SlicerError> {
+        Self::sharing(config, Arc::default(), Arc::default())
+    }
+
+    /// A slicer that keeps what was found and the installed values in the given caches, which
+    /// outlive it: the backend makes a new slicer when the chosen programs change, and the
+    /// two caches stay.
+    pub fn sharing(
+        config: SlicerConfig,
+        detected: Arc<FoundCache>,
+        installed: Arc<crate::settings_check::InstalledCache>,
+    ) -> Result<Self, SlicerError> {
         let store = match &config.profile_dir {
             Some(dir) => SettingsStore::with_dir(dir),
             None => SettingsStore::demo_only(),
@@ -140,8 +169,222 @@ impl Slicer {
             facts: PrinterFacts::builtin()?,
             store,
             system: SystemProfiles::builtin()?,
-            detected: Mutex::new(HashMap::new()),
+            detected,
+            installed,
         })
+    }
+
+    /// The key of `kind` in the cache of what was found.
+    fn found_key(&self, kind: SlicerKind) -> (SlicerKind, Option<PathBuf>) {
+        (kind, self.config.executables.get(&kind).cloned())
+    }
+
+    /// Looks for the slicers of `kind` again, as [`Self::detect_kind`] does the first time.
+    pub fn detect_kind_again(&self, kind: SlicerKind) -> Result<Vec<Installation>, SlicerError> {
+        let key = self.found_key(kind);
+        self.detected
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&key);
+        self.detect_kind(kind)
+    }
+
+    /// The profiles and settings a real slice of `settings` on `printer_id` would use, with
+    /// the installed Bambu Studio's profile folder. `None` for a slicer whose profiles are
+    /// not read (the stand-in, PrusaSlicer): there is nothing to check against.
+    fn check_target(
+        &self,
+        printer_id: &str,
+        settings: &PrintSettings,
+    ) -> Result<Option<CheckTarget>, SlicerError> {
+        let printer = self.facts.printer(printer_id)?;
+        if printer.slicer != SlicerKind::BambuStudio {
+            return Ok(None);
+        }
+        // Only an installation found before: looking for one would run the slicer to read its
+        // version, and a dry run never starts the slicer.
+        let detected = self
+            .detected
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&self.found_key(printer.slicer))
+            .and_then(|found| found.iter().find(|i| !i.verdict.is_refused()).cloned());
+        let Some(installation) = detected.filter(|installation| !installation.fake) else {
+            return Ok(None);
+        };
+        let Some(folder) =
+            system::profile_folder(&installation, self.config.system_profiles.as_deref())
+        else {
+            return Ok(None);
+        };
+        let process = settings.process().ok_or_else(|| {
+            SlicerError::InvalidJob("the print settings name no process preset".into())
+        })?;
+        let material = match settings.filaments() {
+            [filament] => filament.material_id.as_str().to_owned(),
+            _ => {
+                return Err(SlicerError::InvalidJob(
+                    "print settings are for a plate with one filament".into(),
+                ));
+            }
+        };
+        let plate = settings.plate_type().ok_or_else(|| {
+            SlicerError::InvalidJob("the print settings name no plate type".into())
+        })?;
+        let selection = self
+            .system
+            .select(printer_id, process.as_str(), &[material.as_str()])?;
+        let bed = self.system.bed_type(plate.as_str())?.clone();
+        let items = profile_items(&selection, &bed, Some(settings), false)?;
+        Ok(Some(CheckTarget {
+            folder,
+            selection,
+            bed,
+            items,
+        }))
+    }
+
+    /// The dry run of a plan's settings against the installed profiles: the real
+    /// slice's decision on the installed values read before. `NotRead` when there are none,
+    /// or they are stale; [`Self::read_installed`] reads them. No program is started here.
+    pub fn check_settings(
+        &self,
+        printer_id: &str,
+        settings: &PrintSettings,
+    ) -> Result<Option<crate::settings_check::SettingsOutcome>, SlicerError> {
+        use crate::settings_check::{SettingsOutcome, cache_key, decide_on, outcome};
+        let Some(target) = self.check_target(printer_id, settings)? else {
+            return Ok(None);
+        };
+        let key = cache_key(&target.folder, &target.selection);
+        let Some(snapshot) = self.installed.get(&key) else {
+            return Ok(Some(SettingsOutcome::NotRead));
+        };
+        let decided = decide_on(
+            keymap::Keymap::builtin()?,
+            &target.items,
+            &self.system.bed_types,
+            &snapshot,
+        );
+        Ok(Some(outcome(&decided)))
+    }
+
+    /// Reads the installed values the dry run of `settings` needs, once, with the profile
+    /// reader in the sandbox: the very program a real slice runs, with the stock items only
+    /// (the preset's overrides and the plate), asked to report the values before it puts
+    /// anything on top. No slicer is started. Returns whether a reading was made (`false`: a
+    /// fresh one was there, or there is nothing to read).
+    pub fn read_installed(
+        &self,
+        printer_id: &str,
+        settings: &PrintSettings,
+    ) -> Result<bool, SlicerError> {
+        use crate::settings_check::{cache_key, snapshot_of};
+        let Some(target) = self.check_target(printer_id, settings)? else {
+            return Ok(false);
+        };
+        let key = cache_key(&target.folder, &target.selection);
+        if self.installed.get(&key).is_some() {
+            return Ok(false);
+        }
+        let job = tempfile::Builder::new()
+            .prefix("hotend-installed-")
+            .tempdir()
+            .map_err(|e| SlicerError::io("create", std::path::Path::new("temp"), e))?;
+        let profiles = job.path().join(command::PROFILES_DIR);
+        std::fs::create_dir_all(&profiles).map_err(|e| SlicerError::io("create", &profiles, e))?;
+        let file_name = |role: &str, slot: Option<u32>| {
+            let path = command::settings_path(SlicerKind::BambuStudio, role, slot);
+            path.rsplit('/').next().unwrap_or_default().to_owned()
+        };
+        let outputs = vec![
+            file_name("machine", None),
+            file_name("process", None),
+            file_name("filament", Some(1)),
+        ];
+        let items = ProfileItems {
+            process: target.selection.base_items(&target.bed)?,
+            filament: Vec::new(),
+            inventory: false,
+            report_installed: true,
+        };
+        let prepared = system::flatten_into_job(
+            job.path(),
+            &target.folder,
+            &target.selection,
+            &items,
+            None,
+            &outputs,
+            &self.config.flatten_limits,
+            self.config.profile_reader.as_deref(),
+        )?;
+        self.installed.put(key, snapshot_of(&prepared));
+        Ok(true)
+    }
+
+    /// For the equality test of the dry run: the refusals of the profile reader on
+    /// the real slice's settings of `settings`, one after the other. The reader stops at the
+    /// first; the refused setting is taken out and the reader run again, until it passes.
+    /// Runs the sandboxed reader only, never the slicer. `None` as [`Self::check_settings`].
+    #[doc(hidden)]
+    pub fn reader_refusals(
+        &self,
+        printer_id: &str,
+        settings: &PrintSettings,
+    ) -> Result<Option<Vec<(String, String)>>, SlicerError> {
+        let Some(mut target) = self.check_target(printer_id, settings)? else {
+            return Ok(None);
+        };
+        let mut refused = Vec::new();
+        loop {
+            let job = tempfile::Builder::new()
+                .prefix("hotend-refusals-")
+                .tempdir()
+                .map_err(|e| SlicerError::io("create", std::path::Path::new("temp"), e))?;
+            let profiles = job.path().join(command::PROFILES_DIR);
+            std::fs::create_dir_all(&profiles)
+                .map_err(|e| SlicerError::io("create", &profiles, e))?;
+            let file_name = |role: &str, slot: Option<u32>| {
+                let path = command::settings_path(SlicerKind::BambuStudio, role, slot);
+                path.rsplit('/').next().unwrap_or_default().to_owned()
+            };
+            let outputs = vec![
+                file_name("machine", None),
+                file_name("process", None),
+                file_name("filament", Some(1)),
+            ];
+            let outcome = system::flatten_into_job(
+                job.path(),
+                &target.folder,
+                &target.selection,
+                &target.items,
+                Some(settings),
+                &outputs,
+                &self.config.flatten_limits,
+                self.config.profile_reader.as_deref(),
+            );
+            let report = std::fs::read(profiles.join(crate::flatten::REPORT_NAME))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<crate::flatten::Report>(&bytes).ok());
+            match (outcome, report.and_then(|report| report.error)) {
+                (Ok(_), _) => return Ok(Some(refused)),
+                (Err(_), Some(error)) if keymap::MAPPING_CODES.contains(&error.code.as_str()) => {
+                    let list = if error.role == "process" {
+                        &mut target.items.process
+                    } else {
+                        &mut target.items.filament
+                    };
+                    let Some(at) = list.iter().position(|item| item.key == error.key) else {
+                        return Err(SlicerError::InvalidJob(
+                            "the reader refused a setting that was not asked".into(),
+                        ));
+                    };
+                    list.remove(at);
+                    refused.push((error.code, error.key));
+                }
+                (Err(error), _) => return Err(error),
+            }
+        }
     }
 
     /// The printer facts this slicer checks jobs against.
@@ -171,13 +414,14 @@ impl Slicer {
 
     /// The installed slicers of one kind (see [`Slicer::detect`]).
     pub fn detect_kind(&self, kind: SlicerKind) -> Result<Vec<Installation>, SlicerError> {
+        let key = self.found_key(kind);
         let mut cache = self.detected.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(known) = cache.get(&kind) {
+        if let Some(known) = cache.get(&key) {
             return Ok(known.clone());
         }
         let setting = self.config.executables.get(&kind).map(PathBuf::as_path);
         let found = detect::detect(kind, setting, &self.config.policy)?;
-        cache.insert(kind, found.clone());
+        cache.insert(key, found.clone());
         Ok(found)
     }
 
@@ -601,29 +845,7 @@ impl Slicer {
                     .iter()
                     .map(|filament| file_name("filament", Some(filament.slot))),
             );
-            let mut items = ProfileItems {
-                process: selection.base_items(bed)?,
-                filament: Vec::new(),
-                inventory,
-            };
-            if let Some(settings) = settings {
-                for item in keymap::Keymap::builtin()?.items(settings, bed)? {
-                    if item.key == "curr_bed_type" {
-                        continue; // the plate is already one of the base items
-                    }
-                    let setting = SettingItem {
-                        key: item.key,
-                        op: item.op,
-                        text: item.text,
-                        absent: item.absent,
-                    };
-                    match item.role {
-                        keymap::Role::Process => items.process.push(setting),
-                        keymap::Role::Filament => items.filament.push(setting),
-                        keymap::Role::Machine => {}
-                    }
-                }
-            }
+            let items = profile_items(selection, bed, settings, inventory)?;
             prepared = Some(system::flatten_into_job(
                 &job_dir,
                 folder,
@@ -1665,6 +1887,42 @@ fn prepare_job_dir(job_dir: &Path) -> Result<(), SlicerError> {
         }
     }
     Ok(())
+}
+
+/// The settings a real slice puts on top of the flattened profiles: the preset's overrides
+/// and the plate, then the plan's (its plate item aside: the plate is already a base item).
+/// The real slice and the dry run both take them from here.
+pub fn profile_items(
+    selection: &Selection,
+    bed: &BedType,
+    settings: Option<&PrintSettings>,
+    inventory: bool,
+) -> Result<ProfileItems, SlicerError> {
+    let mut items = ProfileItems {
+        process: selection.base_items(bed)?,
+        filament: Vec::new(),
+        inventory,
+        report_installed: false,
+    };
+    if let Some(settings) = settings {
+        for item in keymap::Keymap::builtin()?.items(settings, bed)? {
+            if item.key == "curr_bed_type" {
+                continue; // the plate is already one of the base items
+            }
+            let setting = SettingItem {
+                key: item.key,
+                op: item.op,
+                text: item.text,
+                absent: item.absent,
+            };
+            match item.role {
+                keymap::Role::Process => items.process.push(setting),
+                keymap::Role::Filament => items.filament.push(setting),
+                keymap::Role::Machine => {}
+            }
+        }
+    }
+    Ok(items)
 }
 
 #[cfg(test)]

@@ -222,6 +222,50 @@ conflict = "This change breaks a rule that ties several settings together (rule 
 "conflict.brim_needs_width" = "This plate has no brim. Ask for a brim width as well; a brim kind alone draws nothing."
 
 # ---------------------------------------------------------------------------------------
+# The print verdict of a build, as the assistant, the command line and the window say it.
+# What the plan decides and the rule behind it, what blocks it, then what the maker can
+# change. No sentence says a part will print or is fine: a verdict is a plan, not a promise.
+# Not part of any plan (the plans' revisions do not cover this table). No number is typed
+# here: every number is a place, filled from the plan when the verdict is rendered.
+# ---------------------------------------------------------------------------------------
+[verdict]
+planned = "Planned on the {plate}: {supports}, {brim}, adhesion level {level} ({rules})."
+planned_assumed = "No plate is chosen, so this is the plan for the {plate}, the first plate that plans: {supports}, {brim}, adhesion level {level} ({rules})."
+blocked = "Not planned on the {plate}: {code}. {reason}"
+blocked_part = "Not planned on the {plate}: {code}, because of {part}. {reason}"
+blocked_assumed = "No plate is chosen, and no plate plans it: {code}. {reason}"
+works_on = "The {plate} plans it: choose that plate in the settings."
+works_nowhere = "No other plate plans it either. What can be changed: lay the part down, split it, make it smaller, or choose another material."
+not_judged = "Not judged: the print facts of the parts could not be worked out."
+not_checked = "Not checked against the slicer's installed settings yet, so a slice may still refuse a setting."
+checked = "Checked against the slicer's installed settings without slicing: a slice refuses none of them."
+refused = "A slice refuses {key} ({code}): the {setting}."
+refused_works_on = "On the {plate} a slice refuses none: choose that plate to slice it."
+refused_nowhere = "No other plate avoids these refusals. What can be changed: the plan's settings, the plate or the material."
+part = "{part} ({copies}x) alone: {supports}, {brim}, adhesion level {level} ({rules})."
+part_bridge = "{part}: longest bridge {span} mm."
+part_blocked = "{part} alone: not planned ({code}). {reason}"
+more_parts = "And {count} more parts."
+# The rows people read (the window, the command line): no code, no slicer key, no rule id.
+"row.planned" = "Planned on the {plate}: {supports}, {brim}, adhesion level {level}."
+"row.planned_assumed" = "No plate is chosen, so this is the plan for the {plate}, the first plate that plans: {supports}, {brim}, adhesion level {level}."
+"row.blocked" = "Not planned on the {plate}. {reason}"
+"row.blocked_part" = "Not planned on the {plate} because of {part}. {reason}"
+"row.blocked_assumed" = "No plate is chosen, and no plate plans it. {reason}"
+"row.refused_unmeasured" = "A slice refuses the {setting}: it has never been measured with this slicer on the {plate}."
+"row.refused_profile" = "A slice refuses the {setting}: the installed slicer profile does not take it."
+"row.part" = "{part} alone: {supports}, {brim}, adhesion level {level}."
+"row.part_blocked" = "{part} alone is not planned. {reason}"
+"row.other_settings" = "This verdict was made for other settings. Build again to judge it for the current ones."
+"supports.off" = "supports off"
+"supports.offered" = "supports off, may be switched on"
+"supports.needed" = "supports on"
+"brim.none" = "no brim"
+"brim.outer" = "an outer brim of {width} mm"
+"brim.inner" = "an inner brim of {width} mm"
+"brim.outer_and_inner" = "a brim of {width} mm outside and inside"
+
+# ---------------------------------------------------------------------------------------
 # The before-you-print list. Classes: 1 plate, 2 feed and loading, 3 which file to open,
 # 4 send window, 5 what to watch, 6 afterwards. Within a class the order here is the order
 # in the list, and when lines must go, the last line of the highest class goes first.

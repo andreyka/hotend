@@ -81,6 +81,24 @@ pub struct BuildRequest {
     pub outputs: Outputs,
     pub checks: CheckOptions,
     pub limits: EngineLimits,
+    /// The orient stage of print preparation, run inside the build on its own tessellation
+    /// (the print verdict): the result then carries `stage`, `orientations` and `facts` as a `prepare`
+    /// of stage `orient` would. `None` asks as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<BuildOrient>,
+}
+
+/// The options of a build's orient stage: those of a `prepare` request of stage `orient`
+/// with clearance 0 and every part on the main nozzle.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BuildOrient {
+    pub margin: f64,
+    /// Copies per part (default 1).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub copies: BTreeMap<String, u32>,
+    /// The user's choice of orientation per part, used before the model's `PRINT`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub orientations: BTreeMap<String, UpHint>,
 }
 
 /// Printer, material and calibration the model is built for.

@@ -44,6 +44,11 @@ use crate::signature::{FitSignature, SignatureParts};
 /// Rounding slack when two decimals with two places are compared.
 const EPS: f64 = 1e-9;
 
+/// The support kind a plan has unless another one is verified and asked for: the slicer's
+/// stock kind (SUP-4). The brief names it; a test of hotend-slicer holds it to the keymap's
+/// installed value of the support kind.
+pub const STOCK_SUPPORT_KIND: SupportKind = SupportKind::Tree;
+
 /// The rules with their data: thresholds, material cards, intents and sentences.
 #[derive(Debug, Clone)]
 pub struct RuleBook {
@@ -1914,7 +1919,7 @@ impl RuleBook {
         let support_kind = if hang.fit_overhang && normal_ok {
             SupportKind::Normal
         } else {
-            SupportKind::Tree
+            STOCK_SUPPORT_KIND
         };
         draft.set(
             Field::SupportsKind,

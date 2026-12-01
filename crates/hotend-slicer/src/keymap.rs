@@ -246,6 +246,8 @@ struct RawRow {
     verified_plates: Vec<String>,
     #[serde(default)]
     verified_written: Vec<Vec<String>>,
+    #[serde(default)]
+    installed: Option<String>,
 }
 
 fn enabled_default() -> bool {
@@ -291,6 +293,10 @@ pub struct Row {
     /// When not empty (a limit of one entry per variant), the row is verified only when the
     /// entries it writes are exactly one of these lists, as a real slice wrote them.
     pub verified_written: Vec<Vec<String>>,
+    /// The value the installed profiles hold, as every measured slice echoed it while nothing
+    /// was written; recorded for the rows whose stock value Hotend's own words name (the
+    /// support kind and angle of the brief). It is never written.
+    pub installed: Option<String>,
 }
 
 /// What a sliced file states for a mapped key, parsed with the row's form. Nothing of the
@@ -689,6 +695,127 @@ pub fn resolve_on(
         new: new_entries,
         changed,
     })
+}
+
+/// One asked setting as it is checked before anything is written, whatever asked for it:
+/// the key must be a row of its role that passes the deny list, the operation and the absent
+/// policy must be the row's, and the text must have the row's form and lie in its range;
+/// then [`resolve_on`] against the installed value `old`. `plates` are the plate names of the
+/// profile table. The one decision of the profile helper (which writes what it returns) and of
+/// the dry run ([`decide`]).
+#[allow(clippy::too_many_arguments)]
+pub fn check_asked(
+    keymap: &Keymap,
+    role: Role,
+    key: &str,
+    op: Op,
+    absent: Absent,
+    text: &str,
+    old: Option<&Json>,
+    plate: Option<PlateType>,
+    plates: &[&str],
+) -> Result<Resolution, MapError> {
+    let fail = |code: &'static str, detail: &str| MapError {
+        code,
+        key: key.to_owned(),
+        detail: detail.to_owned(),
+    };
+    if !key_allowed(role, key) {
+        return Err(fail(
+            "setting_key_denied",
+            "the setting is on the deny list or not a key",
+        ));
+    }
+    let Some(row) = keymap.row(role, key).filter(|row| row.enabled) else {
+        return Err(fail(
+            "setting_key_denied",
+            "the setting is not a row of the keymap for this profile",
+        ));
+    };
+    if row.op != op || row.absent != absent || !row.text_valid(text, plates) {
+        return Err(fail(
+            "setting_out_of_range",
+            "the value does not have the form or the range of the setting",
+        ));
+    }
+    resolve_on(row, text, old, plate)
+}
+
+/// One setting asked of one profile, as the profile helper receives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub role: Role,
+    pub key: String,
+    pub op: Op,
+    pub text: String,
+    pub absent: Absent,
+}
+
+/// What [`decide`] found: every asked setting with its outcome, in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decided {
+    pub outcomes: Vec<(Asked, Result<Resolution, MapError>)>,
+}
+
+impl Decided {
+    /// The refusals, in the order the settings were asked.
+    pub fn refusals(&self) -> Vec<&MapError> {
+        self.outcomes
+            .iter()
+            .filter_map(|(_, outcome)| outcome.as_ref().err())
+            .collect()
+    }
+
+    /// The keys refused with `setting_unmeasured`, each once, in order.
+    pub fn unmeasured(&self) -> Vec<String> {
+        let mut keys: Vec<String> = Vec::new();
+        for error in self.refusals() {
+            if error.code == "setting_unmeasured" && !keys.contains(&error.key) {
+                keys.push(error.key.clone());
+            }
+        }
+        keys
+    }
+}
+
+/// The dry run of the profile helper: every asked setting checked with [`check_asked`], in
+/// order, against the installed values `installed` (by role and key; `None` when the profile
+/// lacks the key). A key is asked at most once of a profile (a second time is refused, as the
+/// helper refuses it), so no setting sees another's write. Unlike the helper it goes on after
+/// a refusal, so it returns every refusal, not only the first; up to the first refusal the two
+/// are the same.
+pub fn decide(
+    keymap: &Keymap,
+    asked: &[Asked],
+    plate: Option<PlateType>,
+    plates: &[&str],
+    installed: &dyn Fn(Role, &str) -> Option<Json>,
+) -> Decided {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut outcomes = Vec::with_capacity(asked.len());
+    for item in asked {
+        let outcome = if seen.insert((item.role, item.key.clone())) {
+            check_asked(
+                keymap,
+                item.role,
+                &item.key,
+                item.op,
+                item.absent,
+                &item.text,
+                installed(item.role, &item.key).as_ref(),
+                plate,
+                plates,
+            )
+        } else {
+            Err(MapError {
+                code: "setting_key_denied",
+                key: item.key.clone(),
+                detail: "the setting is asked for twice".to_owned(),
+            })
+        };
+        outcomes.push((item.clone(), outcome));
+    }
+    Decided { outcomes }
 }
 
 /// A field's value for people: the number with its unit, or the token.
@@ -1121,7 +1248,16 @@ fn check_row(raw: RawRow) -> Result<Row, String> {
         plate,
         verified_plates,
         verified_written: raw.verified_written,
+        installed: raw.installed,
     };
+    // An installed value has the row's own form: a text the row could write.
+    if let Some(installed) = &row.installed
+        && !row.text_valid(installed, &[])
+    {
+        return Err(bad(
+            "`installed` does not have the form or the range of the row",
+        ));
+    }
     if !row.verified && !row.verified_texts.is_empty() {
         return Err(bad("`verified_texts` belongs to a verified row"));
     }

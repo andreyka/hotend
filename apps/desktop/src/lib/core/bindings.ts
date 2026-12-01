@@ -243,6 +243,8 @@ export type BuildReport = {
 	/**  Absent when the model did not build or refused the value. */
 	version: Version | null,
 	result: EngineResult,
+	printability?: Printability | null,
+	verdict_rows?: VerdictRow[],
 };
 
 export type Calibration = {
@@ -880,6 +882,18 @@ export type PrintSummary = {
 	extent: [([number, number, number]), ([number, number, number])] | null,
 };
 
+export type Printability = {
+	status: VerdictStatus,
+	plate_type?: string | null,
+	assumed: boolean,
+	blocked?: VerdictBlocked | null,
+	plate?: VerdictJudged | null,
+	parts: VerdictPart[],
+	slicer_check: SlicerCheck,
+	works_on?: string | null,
+	made_for?: VerdictMadeFor | null,
+};
+
 /**  The sliced file of the print of a snapshot's version (`hotend_core::PrintedFile`). */
 export type PrintedFile = {
 	job_id: string,
@@ -1156,6 +1170,16 @@ export type Section = {
 
 export type SectionPlane = "XY" | "XZ" | "YZ";
 
+export type SettingRefusal = {
+	code: string,
+	key: string,
+	/**
+	 *  Hotend's words for the setting and the plan's value ("outer wall speed limit of
+	 *  100 mm/s").
+	 */
+	setting?: string,
+};
+
 export type Settings = {
 	provider: ProviderSettings | null,
 	printer_id: string,
@@ -1301,6 +1325,8 @@ export type SliceWarning = {
 	message: string,
 };
 
+export type SlicerCheck = { state: "checked"; refused: SettingRefusal[] } | { state: "not_checked" };
+
 export type SlicerInfo = {
 	name: string,
 	version: string,
@@ -1420,6 +1446,75 @@ export type Unplaced = {
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 
+export type VerdictBaseline = {
+	printer_id: string,
+	plate_type: string,
+	material_id: string,
+	printed_on: string,
+	recorded_at_ms: number,
+};
+
+export type VerdictBlocked = {
+	code: string,
+	part?: string | null,
+	/**  The plan's own sentence for the block. */
+	sentence?: string,
+};
+
+export type VerdictBrim = {
+	kind: string,
+	width_mm: number | null,
+};
+
+export type VerdictJudged = {
+	supports: VerdictSupports,
+	bridges_mm?: number | null,
+	brim: VerdictBrim,
+	level: number,
+	rules: string[],
+};
+
+/**  What a stored verdict was made for (PROTOCOL.md section 8, "Print verdict"). */
+export type VerdictMadeFor = {
+	printer_id: string,
+	material_id: string,
+	plate_type: string | null,
+	nozzle_diameter_mm: number | null,
+	nozzle_size_set: boolean,
+	spool_slot: string,
+	spool_colour: string,
+	spool_colour_set: boolean,
+	spool_silk: boolean,
+	baseline?: VerdictBaseline | null,
+	/**  The revisions of the data files the plan and the dry run read, by name. */
+	revisions?: { [key in string]: string },
+};
+
+export type VerdictPart = {
+	part: string,
+	copies: number,
+	blocked?: VerdictPartBlocked | null,
+	judged?: VerdictJudged | null,
+};
+
+export type VerdictPartBlocked = {
+	code: string,
+	sentence: string,
+};
+
+/**  One row of the verdict people read, rendered by the core. */
+export type VerdictRow = {
+	key: string,
+	kind: VerdictRowKind,
+	text: string,
+};
+
+export type VerdictRowKind = "note" | "problem" | "question";
+
+export type VerdictStatus = "planned" | "blocked" | "not_judged";
+
+export type VerdictSupports = "off" | "offered" | "needed";
+
 /**  One immutable build of the model. */
 export type Version = {
 	project_id: string,
@@ -1437,6 +1532,13 @@ export type Version = {
 export type VersionDetail = {
 	version: Version,
 	result: EngineResult,
+	/**  The print verdict its build worked out (PROTOCOL.md section 8, "Print verdict"). */
+	printability?: Printability | null,
+	/**
+	 *  The verdict as people read it, rendered by the core: while it was made for the current
+	 *  settings, its rows; otherwise the one row that says it was made for other settings.
+	 */
+	verdict_rows?: VerdictRow[],
 	dir: string,
 };
 

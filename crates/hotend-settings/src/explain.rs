@@ -286,6 +286,66 @@ pub const LINES: &[(&str, &[&str])] = &[
     ("outcome", &[]),
 ];
 
+/// The sentences of a build's print verdict (hotend-core), with the places of each. They
+/// are not part of any plan: the plans' revisions do not cover them. No template holds a
+/// digit: every number is a place, filled when the verdict is rendered.
+pub const VERDICT: &[(&str, &[&str])] = &[
+    ("planned", &["plate", "supports", "brim", "level", "rules"]),
+    (
+        "planned_assumed",
+        &["plate", "supports", "brim", "level", "rules"],
+    ),
+    ("blocked", &["plate", "code", "reason"]),
+    ("blocked_part", &["plate", "code", "part", "reason"]),
+    ("blocked_assumed", &["code", "reason"]),
+    ("works_on", &["plate"]),
+    ("works_nowhere", &[]),
+    ("not_judged", &[]),
+    ("not_checked", &[]),
+    ("checked", &[]),
+    ("refused", &["key", "code", "setting"]),
+    ("refused_works_on", &["plate"]),
+    ("refused_nowhere", &[]),
+    (
+        "part",
+        &["part", "copies", "supports", "brim", "level", "rules"],
+    ),
+    ("part_bridge", &["part", "span"]),
+    ("part_blocked", &["part", "code", "reason"]),
+    ("more_parts", &["count"]),
+    ("row.planned", &["plate", "supports", "brim", "level"]),
+    (
+        "row.planned_assumed",
+        &["plate", "supports", "brim", "level"],
+    ),
+    ("row.blocked", &["plate", "reason"]),
+    ("row.blocked_part", &["plate", "part", "reason"]),
+    ("row.blocked_assumed", &["reason"]),
+    ("row.refused_unmeasured", &["setting", "plate"]),
+    ("row.refused_profile", &["setting"]),
+    ("row.part", &["part", "supports", "brim", "level"]),
+    ("row.part_blocked", &["part", "reason"]),
+    ("row.other_settings", &[]),
+    ("supports.off", &[]),
+    ("supports.offered", &[]),
+    ("supports.needed", &[]),
+    ("brim.none", &[]),
+    ("brim.outer", &["width"]),
+    ("brim.inner", &["width"]),
+    ("brim.outer_and_inner", &["width"]),
+];
+
+/// What fills a place of a print verdict sentence ([`VERDICT`]).
+#[derive(Debug, Clone, Copy)]
+pub enum VerdictPlace<'a> {
+    /// A whole number.
+    Whole(i64),
+    /// A decimal, written with at most two places.
+    Number(f64),
+    /// A code, a part name, a slicer key, a catalogue word or another verdict sentence.
+    Text(&'a str),
+}
+
 /// The tokens of the word table for who asked for a change.
 pub const ASKER_WORDS: &[&str] = &["agent", "person"];
 
@@ -311,6 +371,7 @@ struct File {
     decision: BTreeMap<String, String>,
     notice: BTreeMap<String, String>,
     answer: BTreeMap<String, String>,
+    verdict: BTreeMap<String, String>,
     line: Vec<LineRow>,
 }
 
@@ -322,6 +383,7 @@ pub struct Catalogue {
     decisions: BTreeMap<String, String>,
     notices: BTreeMap<String, String>,
     answers: BTreeMap<String, String>,
+    verdicts: BTreeMap<String, String>,
     /// Class and text by id, with the position in the file for the order inside a class.
     lines: BTreeMap<String, (u8, usize, String)>,
 }
@@ -422,6 +484,17 @@ impl Catalogue {
         check_table("decision", DECISIONS, &file.decision)?;
         check_table("notice", NOTICES, &file.notice)?;
         check_table("answer", ANSWERS, &file.answer)?;
+        check_table("verdict", VERDICT, &file.verdict)?;
+        if let Some((id, _)) = file
+            .verdict
+            .iter()
+            .find(|(_, text)| text.chars().any(|c| c.is_ascii_digit()))
+        {
+            return Err(DataError::new(
+                FILE,
+                format!("the verdict sentence `{id}` types a number; make it a place"),
+            ));
+        }
 
         let mut lines = BTreeMap::new();
         for (position, row) in file.line.into_iter().enumerate() {
@@ -492,8 +565,61 @@ impl Catalogue {
             decisions: file.decision,
             notices: file.notice,
             answers: file.answer,
+            verdicts: file.verdict,
             lines,
         })
+    }
+
+    /// A sentence of a build's print verdict ([`VERDICT`]) with its places filled. A place
+    /// nothing was given for is an error.
+    pub fn verdict(
+        &self,
+        id: &str,
+        filled: &[(&'static str, VerdictPlace<'_>)],
+    ) -> Result<String, PlanError> {
+        let (id, _) = declared(VERDICT, id)?;
+        let places: Vec<(&'static str, P<'_>)> = filled
+            .iter()
+            .map(|(name, value)| {
+                (
+                    *name,
+                    match value {
+                        VerdictPlace::Whole(whole) => P::Whole(*whole),
+                        VerdictPlace::Number(number) => P::Number(*number),
+                        VerdictPlace::Text(text) => P::Word(text),
+                    },
+                )
+            })
+            .collect();
+        render(id, self.verdicts.get(id), &places)
+    }
+
+    /// Every sentence of the print verdict, by id, as the file has it (for tests).
+    pub fn verdict_templates(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.verdicts
+            .iter()
+            .map(|(id, text)| (id.as_str(), text.as_str()))
+    }
+
+    /// Every notice sentence (what blocks or notes a plan), by id, as the file has it (for
+    /// tests that bound what a verdict says with them).
+    pub fn notice_templates(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.notices
+            .iter()
+            .map(|(id, text)| (id.as_str(), text.as_str()))
+    }
+
+    /// Every word of a word table (`plate`, `intent`, `colour`, `asker`), for tests.
+    pub fn table_words(&self, table: &str) -> impl Iterator<Item = &str> {
+        self.words
+            .get(table)
+            .into_iter()
+            .flat_map(|words| words.values().map(String::as_str))
+    }
+
+    /// The catalogue's word for a plate type token.
+    pub fn plate_word(&self, token: &str) -> Result<&str, PlanError> {
+        self.word("plate", token)
     }
 
     /// The revision of the file.
@@ -508,6 +634,7 @@ impl Catalogue {
             .values()
             .chain(self.notices.values())
             .chain(self.answers.values())
+            .chain(self.verdicts.values())
             .map(String::as_str)
             .chain(self.lines.values().map(|(_, _, text)| text.as_str()))
             .chain(

@@ -1181,7 +1181,7 @@ pub(crate) async fn stop(child: &mut Child) {
 
 /// The worker's phase timings the timeline keeps, by the worker's key, with the name each is
 /// recorded under. Any other key is not recorded.
-pub const PHASES: [(&str, &str); 9] = [
+pub const PHASES: [(&str, &str); 10] = [
     ("import_s", "import"),
     ("model_process_s", "model"),
     ("build_s", "build"),
@@ -1191,6 +1191,8 @@ pub const PHASES: [(&str, &str); 9] = [
     ("export_s", "export"),
     ("prepare_s", "prepare"),
     ("references_s", "references"),
+    // The orient stage a build runs for its print verdict.
+    ("orient_s", "orient"),
 ];
 
 /// Records a finished (or failed) worker job and its timed phases in the timeline.

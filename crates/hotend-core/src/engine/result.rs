@@ -9,7 +9,8 @@ use super::{PROTOCOL_VERSION, VIEW_NAMES};
 use crate::util::{is_model_name, truncate};
 
 const MAX_PARAMS: usize = 64;
-const MAX_PARTS: usize = 64;
+/// The most parts (and orientations) a result holds.
+pub(crate) const MAX_PARTS: usize = 64;
 const MAX_CHECKS: usize = 2048;
 const MAX_WARNINGS: usize = 64;
 const MAX_RESULTS: usize = 64;

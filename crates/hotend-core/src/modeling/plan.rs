@@ -276,32 +276,67 @@ impl PlanBasis {
 
     /// [`Self::clearance_mm`] in its two parts: the brim's room and the supports' room.
     pub fn room_mm(&self) -> Result<Option<Room>, ModelingError> {
-        let mut tried = vec![self.plate_type()];
-        tried.extend(
-            [
-                PlateType::TexturedPei,
-                PlateType::HighTemp,
-                PlateType::Cool,
-                PlateType::Engineering,
-            ]
-            .map(Some),
-        );
-        for plate_type in tried {
+        Ok(match self.first_unblocked()? {
+            FirstPlan::Planned { computed, .. } => Some(required_room(&computed.plan)),
+            FirstPlan::FactsInvalid | FirstPlan::AllBlocked => None,
+        })
+    }
+
+    /// The plan of the settings' plate type, or, while that is blocked, of the first plate
+    /// type of [`PLATE_TYPES_TRIED`] that gives a plan. The one place that order is walked:
+    /// the room of a layout and the build's verdict both come from here.
+    pub(crate) fn first_unblocked(&self) -> Result<FirstPlan, ModelingError> {
+        let chosen = self.plate_type();
+        for plate_type in std::iter::once(chosen).chain(PLATE_TYPES_TRIED.map(Some)) {
             let computed = self.plan_with(plate_type)?;
-            if computed.plan.blocked.is_none() {
-                return Ok(Some(required_room(&computed.plan)));
-            }
-            if computed
-                .plan
-                .blocked
-                .as_ref()
-                .is_some_and(|blocked| blocked.code == "facts_invalid")
-            {
-                return Ok(None);
+            match computed.plan.blocked.as_ref().map(|blocked| blocked.code) {
+                None => {
+                    return Ok(FirstPlan::Planned {
+                        plate_type,
+                        computed: Box::new(computed),
+                    });
+                }
+                Some("facts_invalid") => return Ok(FirstPlan::FactsInvalid),
+                Some(_) => {}
             }
         }
-        Ok(None)
+        Ok(FirstPlan::AllBlocked)
     }
+
+    /// The plan on one plate type, whatever the settings say.
+    pub(crate) fn plan_on(
+        &self,
+        plate_type: Option<PlateType>,
+    ) -> Result<ComputedPlan, ModelingError> {
+        self.plan_with(plate_type)
+    }
+
+    /// The plate type of the settings, as the plan reads it.
+    pub(crate) fn chosen_plate_type(&self) -> Option<PlateType> {
+        self.plate_type()
+    }
+}
+
+/// The plate types tried, in order, while the settings' own gives no plan.
+pub(crate) const PLATE_TYPES_TRIED: [PlateType; 4] = [
+    PlateType::TexturedPei,
+    PlateType::HighTemp,
+    PlateType::Cool,
+    PlateType::Engineering,
+];
+
+/// What [`PlanBasis::first_unblocked`] found.
+#[derive(Debug)]
+pub(crate) enum FirstPlan {
+    /// A plan on `plate_type`.
+    Planned {
+        plate_type: Option<PlateType>,
+        computed: Box<ComputedPlan>,
+    },
+    /// The facts are refused, whatever the plate.
+    FactsInvalid,
+    /// Every plate type tried gives a blocked plan.
+    AllBlocked,
 }
 
 fn defect(error: impl std::fmt::Display) -> ModelingError {

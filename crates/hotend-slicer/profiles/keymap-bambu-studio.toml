@@ -40,7 +40,7 @@
 # and its proof run echoed them.
 
 schema = 1
-revision = "2026-12-01.1"
+revision = "2026-12-01.2"
 measured_on = "Bambu Studio 02.09.01.70 (Windows window and Linux command line), 17, 18 and 30 November 2026"
 
 [[map]]
@@ -439,6 +439,9 @@ op = "set"
 absent = "refuse"
 verified = false
 tokens = { tree = "tree(auto)", normal = "normal(auto)" }
+# What the installed profiles hold (echoed by all fifteen slices above); the brief names it,
+# and a test of hotend-slicer holds the brief's words to it.
+installed = "tree(auto)"
 
 [[map]]
 field = "supports.threshold_deg"
@@ -451,6 +454,7 @@ absent = "refuse"
 min = 20
 max = 45
 verified = false
+installed = "30"
 
 [[map]]
 field = "supports.where"

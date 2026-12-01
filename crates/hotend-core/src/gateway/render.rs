@@ -398,6 +398,14 @@ pub fn build_report(report: &BuildReport, current_before: Option<u32>) -> String
     if result.status != EngineStatus::ModelError {
         check_table(&mut out, &result.checks);
     }
+    // The print verdict, from sentence data, at most its own cap.
+    if let Some(block) = report
+        .printability
+        .as_ref()
+        .and_then(crate::modeling::verdict_text::block)
+    {
+        out.push_str(&block);
+    }
     stdout(&mut out, result);
     with_questions(&out, result)
 }
@@ -1087,6 +1095,8 @@ mod tests {
                           "traceback": "  File \"model.py\", line 9, in build"},
                 "stdout": "about to fillet\n"}),
             ),
+            printability: None,
+            verdict_rows: Vec::new(),
         };
         let text = build_report(&report, Some(2));
         assert!(text.starts_with(
@@ -1096,6 +1106,37 @@ mod tests {
         assert!(text.contains("line 9, in build"));
         assert!(text.contains("stdout:\nabout to fillet"));
         assert!(!text.contains("checks:"));
+        assert!(!text.contains("print verdict:"));
+    }
+
+    #[test]
+    fn a_build_report_carries_its_print_verdict_block() {
+        let mut verdict = crate::modeling::Printability::not_judged();
+        verdict.status = crate::modeling::VerdictStatus::Blocked;
+        verdict.plate_type = Some("cool".into());
+        verdict.blocked = Some(crate::modeling::Blocked {
+            code: "plate_material_conflict".into(),
+            part: None,
+            sentence: "PLA must not be printed on the Cool Plate.".into(),
+        });
+        verdict.works_on = Some("textured-pei".into());
+        let report = BuildReport {
+            version: None,
+            result: result(json!({"protocol": 0, "op": "build", "status": "ok",
+                                  "error": null, "stdout": "hello\n"})),
+            printability: Some(verdict),
+            verdict_rows: Vec::new(),
+        };
+        let text = build_report(&report, Some(2));
+        let block = "print verdict:\nNot planned on the Cool Plate: plate_material_conflict. PLA \
+                     must not be printed on the Cool Plate.\nThe Textured PEI plate plans it: \
+                     choose that plate in the settings.\n";
+        assert!(text.contains(block), "{text}");
+        // Before the script's own output.
+        assert!(
+            text.find(block).unwrap() < text.find("stdout:").unwrap(),
+            "{text}"
+        );
     }
 
     #[test]

@@ -157,6 +157,8 @@ pub struct CoreConfig {
     /// printer's status live (`bambu-ca.pem`); `None` uses `HOTEND_CONFIG_DIR` or the
     /// user's configuration folder plus `hotend` ([`crate::printer_lan::config_dir`]).
     pub config_dir: Option<PathBuf>,
+    /// How the print verdict of a build is worked out (not a person's setting).
+    pub verdict: crate::modeling::VerdictOptions,
 }
 
 /// Why a facade call failed. Messages say what the user can do next and never hold a secret.
@@ -437,7 +439,10 @@ impl Core {
             .unwrap_or_else(|| AgentCommand::python_module(&runtime));
         let jobs = JobRunner::new(data.clone(), runtime, Arc::clone(&store), config.jobs);
         let job_notices = jobs.notices();
-        let modeler = Arc::new(Modeler::new(data.clone(), Arc::clone(&store), jobs));
+        let modeler = Arc::new(
+            Modeler::new(data.clone(), Arc::clone(&store), jobs)
+                .with_verdict_options(config.verdict),
+        );
         let gateway =
             Arc::new(Gateway::new(Arc::clone(&modeler), config.gateway).map_err(CoreError::Setup)?);
         let supervisor = AgentSupervisor::new(
@@ -526,6 +531,7 @@ impl Core {
     /// (as builds before the rule could store it, `petg-basic` as PLA) is repaired here:
     /// see [`Core::repair_material_family`].
     pub fn set_slice_backend(&self, backend: Arc<dyn SliceBackend>) {
+        self.inner.modeler.set_slice_backend(Arc::clone(&backend));
         self.inner.gateway.set_slice_backend(backend);
         self.repair_material_family();
     }
@@ -1662,9 +1668,21 @@ impl Core {
 
     /// `doctor_report`: what this machine has and what is missing, with the slicers of the
     /// installed backend. [`crate::doctor::report`] gives the same without an open core.
+    /// The slicers are looked for as a slice looks for them: with the programs chosen in the
+    /// settings first.
     pub async fn doctor_report(&self, skip_self_tests: bool) -> crate::doctor::DoctorReport {
+        let executables = self
+            .inner
+            .modeler
+            .settings()
+            .map(|settings| settings.slicer_executables)
+            .unwrap_or_default();
+        let slicers = self.inner.gateway.slice_backend_handle().map(|backend| {
+            Arc::new(crate::gateway::ChosenPrograms::new(backend, executables))
+                as Arc<dyn SliceBackend>
+        });
         let mut report = crate::doctor::report(crate::doctor::DoctorOptions {
-            slicers: self.inner.gateway.slice_backend_handle(),
+            slicers,
             skip_self_tests,
         })
         .await;

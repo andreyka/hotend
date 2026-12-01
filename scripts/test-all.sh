@@ -26,11 +26,18 @@
 # reported as skipped, with their names, when it is not.
 #
 # Rust tests marked `ignore` are not run by `cargo test`; the script counts them, names
-# them, and says in the summary which of them it ran afterwards. There are 24 today:
+# them, and says in the summary which of them it ran afterwards. There are 34 today:
 #   4   an installed PrusaSlicer (hotend-slicer real_prusaslicer; Hotend never installs a
 #       slicer): with `prusa-slicer` on PATH they are run for real, in the sandbox; without
 #       it that step is reported as skipped
-#   8   an installed Bambu Studio (hotend-slicer real_bambu_studio); never run here
+#   1   the print verdict against `plan show` on every sample model and recipe (hotend-core
+#       print_verdict; slow, it needs only the engine): always run, in its own step
+#   2   the dry run of a plan's settings on an installed Bambu Studio's profiles
+#       (hotend-slicer real_dry_run; finding the program reads its version with `--help`,
+#       then only the sandboxed profile reader runs): run in its own step with
+#       HOTEND_BAMBU_STUDIO set, where a test that cannot run fails; without it that step is
+#       reported as skipped
+#   15  an installed Bambu Studio (hotend-slicer real_bambu_studio); never run here
 #   10  local slice files, which are not in the repository: hotend-printer real_slice (5) and
 #       hotend-slicer real_proof (2) with HOTEND_REAL_SLICE_DIR, hotend-slicer real_reference
 #       (3) with HOTEND_REAL_SLICE_REF; never run here
@@ -58,6 +65,9 @@
 #   HOTEND_TEST_REAL_PRUSASLICER=0
 #                               do not run the real-PrusaSlicer tests even when one is
 #                               installed (default: run them when `prusa-slicer` is on PATH)
+#   HOTEND_BAMBU_STUDIO=<program>
+#                               the installed Bambu Studio whose profiles the dry-run step
+#                               reads (without it that step is reported as skipped)
 #
 # No test uses the network, a provider key or a printer; the printer is always the simulated
 # one. The only real slicer a test runs is an installed PrusaSlicer, in the step named
@@ -88,6 +98,8 @@ plan "cargo test --workspace"
 plan "cargo clippy -D warnings (hotend-printer, lan)"
 plan "cargo test (hotend-printer, lan)"
 plan "real PrusaSlicer tests"
+plan "print verdict equality"
+plan "dry run on Bambu profiles"
 plan "hotend demo"
 plan "agent eval self-check"
 # The desktop interface (apps/desktop), when the checkout has it: its own type check, lint,
@@ -318,6 +330,27 @@ run_real_prusaslicer_tests() {
   fi
 }
 
+# The print verdict of a build against `plan show` on every sample model and recipe
+# (ignored by `cargo test`: slow). It needs only the engine, so it always runs; a test that
+# cannot run fails unless HOTEND_TEST_ALLOW_SKIP=1.
+run_print_verdict_test() {
+  (cd "$REPO" && cargo test --locked -p hotend-core --test print_verdict -- --ignored)
+}
+
+# The dry run of a plan's settings on the profiles of the Bambu Studio HOTEND_BAMBU_STUDIO
+# names: the program is found as the product finds it (its version read once with `--help`,
+# in the sandbox), then only the sandboxed profile reader runs; a test that cannot run fails.
+# Without HOTEND_BAMBU_STUDIO the step is reported as skipped, as the real-PrusaSlicer step is
+# without a PrusaSlicer: Hotend never installs a slicer.
+run_real_dry_run_tests() {
+  if [ -z "${HOTEND_BAMBU_STUDIO:-}" ]; then
+    say "test-all: the dry-run tests on Bambu Studio's profiles were not run: no HOTEND_BAMBU_STUDIO."
+    return "$SKIP"
+  fi
+  (cd "$REPO" && cargo test --locked -p hotend-slicer --test real_dry_run -- \
+    --ignored --test-threads 1)
+}
+
 run_demo() {
   local out
   out="$(mktemp -d "${TMPDIR:-/tmp}/hotend-demo.XXXXXX")" || return 1
@@ -374,6 +407,8 @@ step cargo_test --locked --workspace
 step cargo_in_repo clippy --locked -p hotend-printer --all-targets --features lan -- -D warnings
 step cargo_test --locked -p hotend-printer --features lan
 step run_real_prusaslicer_tests
+step run_print_verdict_test
+step run_real_dry_run_tests
 step run_demo
 step run_agent_eval_selfcheck
 if [ -f "$DESKTOP/package.json" ]; then

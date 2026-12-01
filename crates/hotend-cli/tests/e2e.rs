@@ -1523,6 +1523,36 @@ fn a_model_file_is_built_checked_exported_rendered_and_sliced() {
         "{}",
         show.stdout
     );
+    // The print verdict as people read it: no code, slicer key or rule id.
+    let verdict = show
+        .stdout
+        .split_once("print verdict:\n")
+        .map(|(_, rest)| rest.split("\n\n").next().unwrap_or(rest).to_owned())
+        .unwrap_or_else(|| panic!("no print verdict:\n{}", show.stdout));
+    assert!(verdict.contains("adhesion level"), "{verdict}");
+    assert!(
+        !verdict.contains('_') && !verdict.contains("SUP-") && !verdict.contains("AD-"),
+        "{verdict}"
+    );
+    // Made for other settings once the material changes.
+    ok(hotend(&[
+        "--data-dir",
+        data,
+        "settings",
+        "set",
+        "--material",
+        "petg-basic",
+        "--family",
+        "PETG",
+    ]));
+    let show = ok(hotend(&["--data-dir", data, "project", "show"]));
+    assert!(
+        show.stdout
+            .contains("print verdict:\n  This verdict was made for other settings."),
+        "{}",
+        show.stdout
+    );
+    assert!(!show.stdout.contains("adhesion level"), "{}", show.stdout);
 
     assert_no_secret_in_files(tmp.path());
 }

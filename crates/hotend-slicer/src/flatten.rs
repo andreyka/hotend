@@ -377,7 +377,58 @@ pub struct Flattened {
     pub chain: Vec<String>,
     /// Every template that was included, in the order it was applied.
     pub includes: Vec<String>,
+    /// Every file that was read, in the order it was read.
+    pub files: Vec<FileStamp>,
     values: Values,
+}
+
+/// One profile file the reader read: its path below the vendor's profile folder (role folder
+/// first, `/` between parts), its size and its modification time. What the installed values
+/// of a dry run were read from; a file whose size or time changed makes them stale.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileStamp {
+    pub path: String,
+    pub bytes: u64,
+    /// Nanoseconds since the Unix epoch; 0 when the system states no time.
+    pub modified_ns: u64,
+}
+
+impl FileStamp {
+    /// The stamp of a file as it is now.
+    pub fn of(path: &Path, shown_path: String) -> Option<Self> {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        meta.is_file().then(|| Self {
+            path: shown_path,
+            bytes: meta.len(),
+            modified_ns: modified_ns(&meta),
+        })
+    }
+
+    /// Whether `path` is a relative path of plain parts only (no `..`, no root, no empty
+    /// part, no control character), at most 6 parts and 400 bytes: the only paths a stamp
+    /// read back from the reader's report may name.
+    pub fn valid_path(path: &str) -> bool {
+        path.len() <= 400
+            && path.split('/').count() <= 6
+            && path.split('/').all(|part| {
+                !part.is_empty()
+                    && part != "."
+                    && part != ".."
+                    && !part.contains('\\')
+                    && !part.chars().any(char::is_control)
+            })
+            && !path.contains(':')
+    }
+}
+
+fn modified_ns(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| {
+            u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
+        })
 }
 
 impl Flattened {
@@ -568,30 +619,18 @@ fn apply_items(
                 "the setting is asked for twice",
             ));
         }
-        if !keymap::key_allowed(role, key) {
-            return Err(setting(
-                "setting_key_denied",
-                key,
-                "the setting is on the deny list or not a key",
-            ));
-        }
-        let Some(row) = keymap.row(role, key).filter(|row| row.enabled) else {
-            return Err(setting(
-                "setting_key_denied",
-                key,
-                "the setting is not a row of the keymap for this profile",
-            ));
-        };
-        if row.op != asked.op || row.absent != asked.absent || !row.text_valid(&asked.text, &plates)
-        {
-            return Err(setting(
-                "setting_out_of_range",
-                key,
-                "the value does not have the form or the range of the setting",
-            ));
-        }
-        match keymap::resolve_on(row, &asked.text, profile.value(key).as_ref(), plate)
-            .map_err(|error| setting(error.code, key, &error.detail))?
+        match keymap::check_asked(
+            keymap,
+            role,
+            key,
+            asked.op,
+            asked.absent,
+            &asked.text,
+            profile.value(key).as_ref(),
+            plate,
+            &plates,
+        )
+        .map_err(|error| setting(error.code, key, &error.detail))?
         {
             keymap::Resolution::Write {
                 value,
@@ -719,6 +758,7 @@ struct Reader<'a> {
     wanted: &'a str,
     files: usize,
     includes: Vec<String>,
+    stamps: Vec<FileStamp>,
 }
 
 impl Reader<'_> {
@@ -756,6 +796,19 @@ impl Reader<'_> {
             }
         })?;
         let meta = file.metadata().map_err(|e| unreadable(e.to_string()))?;
+        // Below the vendor's folder: the role folder's own name first.
+        let below = self.index.real.parent().unwrap_or(&self.index.real);
+        if let Ok(relative) = real.strip_prefix(below) {
+            let parts: Vec<String> = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            self.stamps.push(FileStamp {
+                path: parts.join("/"),
+                bytes: meta.len(),
+                modified_ns: modified_ns(&meta),
+            });
+        }
         if !meta.is_file() {
             return Err(unreadable("it is not a regular file".into()));
         }
@@ -886,14 +939,92 @@ pub fn flatten(
         wanted: name,
         files: 0,
         includes: Vec::new(),
+        stamps: Vec::new(),
     };
     let (values, chain) = reader.resolve(name, &mut Vec::new())?;
     Ok(Flattened {
         name: name.to_owned(),
         chain,
         includes: reader.includes,
+        files: reader.stamps,
         values,
     })
+}
+
+/// An installed value of a keymap key as the reader reports it for a dry run: in the forms
+/// [`keymap::resolve_on`] reads, bounded as its reports are. Any other value, or one beyond
+/// the bounds, is `other`, which the dry run reads as a value of another shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Installed {
+    Text(String),
+    List(Vec<String>),
+    Other,
+}
+
+impl Installed {
+    fn of(value: &serde_json::Value) -> Self {
+        let short = |text: &str| text.chars().count() <= keymap::MAX_ENTRY_CHARS;
+        match value {
+            serde_json::Value::String(text) if short(text) => Self::Text(text.clone()),
+            serde_json::Value::Array(list)
+                if list.len() <= keymap::MAX_ENTRIES
+                    && list.iter().all(|entry| entry.as_str().is_some_and(short)) =>
+            {
+                Self::List(
+                    list.iter()
+                        .filter_map(|entry| entry.as_str().map(str::to_owned))
+                        .collect(),
+                )
+            }
+            _ => Self::Other,
+        }
+    }
+
+    /// The value as [`keymap::resolve_on`] reads it; `other` is a value of no row's shape.
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Self::Text(text) => serde_json::Value::String(text.clone()),
+            Self::List(list) => serde_json::Value::Array(
+                list.iter()
+                    .cloned()
+                    .map(serde_json::Value::String)
+                    .collect(),
+            ),
+            Self::Other => serde_json::Value::Null,
+        }
+    }
+}
+
+/// The installed value of one key of the keymap, before anything was put on top; `None` when
+/// the profile lacks the key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstalledReport {
+    pub key: String,
+    pub value: Option<Installed>,
+}
+
+/// The installed values of every enabled keymap row of `role` in `profile`, in keymap order.
+fn installed_values(profile: &Flattened, role: &str) -> Vec<InstalledReport> {
+    let role = match role {
+        "machine" => return Vec::new(),
+        "process" => Role::Process,
+        _ => Role::Filament,
+    };
+    let Ok(keymap) = Keymap::builtin() else {
+        return Vec::new();
+    };
+    let mut out: Vec<InstalledReport> = Vec::new();
+    for row in keymap.rows() {
+        if row.role == role && row.enabled && !out.iter().any(|seen| seen.key == row.key) {
+            out.push(InstalledReport {
+                key: row.key.clone(),
+                value: profile.value(&row.key).as_ref().map(Installed::of),
+            });
+        }
+    }
+    out
 }
 
 /// What the core asks the helper to do. The core writes it; the helper trusts it.
@@ -926,6 +1057,10 @@ pub struct RequestItem {
     /// compiled into the helper).
     #[serde(default)]
     pub inventory: bool,
+    /// Also report the installed value of every keymap key of the role and every file read
+    /// (the dry run's installed values). Left out of the request when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub report_installed: bool,
 }
 
 /// One setting to put on top of a flattened profile.
@@ -983,6 +1118,13 @@ pub struct ReportItem {
     /// nothing was written.
     #[serde(default)]
     pub unchanged: Vec<String>,
+    /// With `report_installed`: the installed value of every keymap key of the role, before
+    /// anything was put on top.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub installed: Vec<InstalledReport>,
+    /// With `report_installed`: every file read for this profile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileStamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1035,16 +1177,27 @@ pub fn run_request(request: &Request, out_dir: &Path) -> Result<Vec<ReportItem>,
             let error = FlattenError::Escape(shown(&request.root.display().to_string()));
             return Err(fail(item, error.code(), error.to_string()));
         }
-        let flatten_item =
-            || -> Result<(Flattened, Vec<String>, Applied, Vec<u8>), FlattenError> {
-                let mut profile =
-                    flatten(&request.root.join(&item.role), &item.name, &request.limits)?;
-                let dropped = profile.restrict_to_role(&item.role)?;
-                let applied = apply_items(&mut profile, item, &request.machine, plate)?;
-                let json = profile.to_json(&request.limits)?;
-                Ok((profile, dropped, applied, json))
+        type Flattening = (
+            Flattened,
+            Vec<String>,
+            Vec<InstalledReport>,
+            Applied,
+            Vec<u8>,
+        );
+        let flatten_item = || -> Result<Flattening, FlattenError> {
+            let mut profile = flatten(&request.root.join(&item.role), &item.name, &request.limits)?;
+            let dropped = profile.restrict_to_role(&item.role)?;
+            // Read before anything is put on top: the dry run applies the items itself.
+            let installed = if item.report_installed {
+                installed_values(&profile, &item.role)
+            } else {
+                Vec::new()
             };
-        let (profile, dropped, applied, json) = flatten_item().map_err(|error| {
+            let applied = apply_items(&mut profile, item, &request.machine, plate)?;
+            let json = profile.to_json(&request.limits)?;
+            Ok((profile, dropped, installed, applied, json))
+        };
+        let (profile, dropped, installed, applied, json) = flatten_item().map_err(|error| {
             let key = match &error {
                 FlattenError::Setting { key, .. } => key.clone(),
                 _ => String::new(),
@@ -1074,6 +1227,12 @@ pub fn run_request(request: &Request, out_dir: &Path) -> Result<Vec<ReportItem>,
             dropped,
             applied: applied.applied,
             unchanged: applied.unchanged,
+            installed,
+            files: if item.report_installed {
+                profile.files.clone()
+            } else {
+                Vec::new()
+            },
         });
         written.push((item, json));
     }
@@ -1323,6 +1482,7 @@ pub(crate) mod tests {
             output: output.into(),
             items,
             inventory: false,
+            report_installed: false,
         };
         Request {
             root: root.to_path_buf(),
@@ -1749,6 +1909,7 @@ pub(crate) mod tests {
                 output: "machine.json".into(),
                 items: Vec::new(),
                 inventory: true,
+                report_installed: false,
             }],
         };
         let items = run_request(&request, out.path()).unwrap();
@@ -2173,6 +2334,7 @@ pub(crate) mod tests {
                 output: "machine.json".into(),
                 items: Vec::new(),
                 inventory: false,
+                report_installed: false,
             }],
         };
         let error = run_request(&request, out.path()).unwrap_err();
@@ -2267,6 +2429,7 @@ pub(crate) mod tests {
             output: output.into(),
             items: Vec::new(),
             inventory: false,
+            report_installed: false,
         };
         let mut request = Request {
             root: tmp.path().to_path_buf(),
@@ -2345,5 +2508,355 @@ pub(crate) mod tests {
             run_request(&request, out.path()).unwrap_err().code,
             "bad_request"
         );
+    }
+
+    /// Profiles whose installed values make the settings below refused by construction: a
+    /// list where a text belongs, an entry that is no number, an entry of 0, a list of two
+    /// for one filament, a missing key, rows and values never measured.
+    fn refusing_tree() -> tempfile::TempDir {
+        let tmp = tree();
+        put(
+            tmp.path(),
+            "process",
+            "0.20mm Test @Test Printer",
+            r#"{"type": "process", "instantiation": "true", "wall_loops": ["2"],
+                "initial_layer_speed": ["50", "nil", "50", "50", "50", "50"],
+                "outer_wall_speed": ["200", "0", "150", "50", "50", "50"],
+                "sparse_infill_density": "15%", "support_type": "tree(auto)",
+                "support_threshold_angle": "30", "brim_object_gap": "0.1"}"#,
+        );
+        put(
+            tmp.path(),
+            "filament",
+            "Test PLA @Test Printer 0.4 nozzle",
+            r#"{"type": "filament", "instantiation": "true",
+                "additional_cooling_fan_speed": ["0"], "textured_plate_temp": ["55", "60"]}"#,
+        );
+        tmp
+    }
+
+    fn refused_settings() -> (Vec<SettingItem>, Vec<SettingItem>) {
+        let process = vec![
+            setting("curr_bed_type", Op::Set, "Textured PEI Plate", Absent::Add),
+            setting("wall_loops", Op::Set, "3", Absent::Refuse),
+            setting("initial_layer_speed", Op::Cap, "30", Absent::Refuse),
+            setting("outer_wall_speed", Op::Cap, "100", Absent::Refuse),
+            setting("sparse_infill_density", Op::Set, "20%", Absent::Refuse),
+            setting("support_type", Op::Set, "normal(auto)", Absent::Refuse),
+            setting("support_threshold_angle", Op::Set, "40", Absent::Refuse),
+            setting("brim_object_gap", Op::Set, "0.1", Absent::Refuse),
+            setting(
+                "initial_layer_print_height",
+                Op::Set,
+                "0.25",
+                Absent::Refuse,
+            ),
+        ];
+        let filament = vec![
+            setting(
+                "additional_cooling_fan_speed",
+                Op::Cap,
+                "50",
+                Absent::Refuse,
+            ),
+            setting("textured_plate_temp", Op::Set, "60", Absent::Refuse),
+        ];
+        (process, filament)
+    }
+
+    /// The installed values as the dry run gets them: the reader's report of a run with the
+    /// stock item only (the plate), asked to report them.
+    fn installed_of(root: &Path) -> (Vec<(Role, InstalledReport)>, Vec<FileStamp>) {
+        let plate = vec![setting(
+            "curr_bed_type",
+            Op::Set,
+            "Textured PEI Plate",
+            Absent::Add,
+        )];
+        let mut request = request(root, plate, Vec::new());
+        request.items[1].report_installed = true;
+        request.items[2].report_installed = true;
+        let out = tempfile::tempdir().unwrap();
+        let items = run_request(&request, out.path()).unwrap();
+        assert!(items[0].installed.is_empty() && items[0].files.is_empty());
+        let mut installed = Vec::new();
+        let mut files = Vec::new();
+        for (item, role) in items[1..].iter().zip([Role::Process, Role::Filament]) {
+            installed.extend(item.installed.iter().cloned().map(|entry| (role, entry)));
+            files.extend(item.files.iter().cloned());
+        }
+        (installed, files)
+    }
+
+    /// The dry run as the backend runs it: the reader's report made a snapshot, and
+    /// `decide_on` with the settings of the two profiles.
+    fn dry_run(
+        root: &Path,
+        process: &[SettingItem],
+        filament: &[SettingItem],
+    ) -> Vec<(String, String)> {
+        use crate::settings_check::{Snapshot, decide_on};
+        let (installed, files) = installed_of(root);
+        let snapshot = Snapshot::from_report(root.to_path_buf(), &installed, files);
+        let items = crate::system::ProfileItems {
+            process: process.to_vec(),
+            filament: filament.to_vec(),
+            inventory: false,
+            report_installed: false,
+        };
+        let table = SystemProfiles::builtin().unwrap();
+        let decided = decide_on(
+            Keymap::builtin().unwrap(),
+            &items,
+            &table.bed_types,
+            &snapshot,
+        );
+        decided
+            .refusals()
+            .into_iter()
+            .map(|error| (error.code.to_owned(), error.key.clone()))
+            .collect()
+    }
+
+    /// The reader's refusals one after the other: each run stops at the first; the refused
+    /// setting is taken out and the request run again, until it passes.
+    fn reader_refusals(
+        root: &Path,
+        mut process: Vec<SettingItem>,
+        mut filament: Vec<SettingItem>,
+    ) -> Vec<(String, String)> {
+        let mut refused = Vec::new();
+        loop {
+            let out = tempfile::tempdir().unwrap();
+            match run_request(
+                &request(root, process.clone(), filament.clone()),
+                out.path(),
+            ) {
+                Ok(_) => return refused,
+                Err(error) => {
+                    let list = if error.role == "process" {
+                        &mut process
+                    } else {
+                        &mut filament
+                    };
+                    let at = list.iter().position(|item| item.key == error.key).unwrap();
+                    list.remove(at);
+                    refused.push((error.code, error.key));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_dry_run_refuses_what_the_reader_refuses_key_by_key_and_in_order() {
+        let tmp = refusing_tree();
+        let (process, filament) = refused_settings();
+        let dry = dry_run(tmp.path(), &process, &filament);
+        let real = reader_refusals(tmp.path(), process, filament);
+        assert_eq!(dry, real);
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|(code, key)| ((*code).to_owned(), (*key).to_owned()))
+                .collect()
+        };
+        assert_eq!(
+            real,
+            pairs(&[
+                ("setting_shape_mismatch", "wall_loops"),
+                ("setting_not_numeric", "initial_layer_speed"),
+                ("setting_not_applied", "outer_wall_speed"),
+                ("setting_unmeasured", "sparse_infill_density"),
+                ("setting_unmeasured", "support_type"),
+                ("setting_unmeasured", "support_threshold_angle"),
+                ("setting_key_missing", "initial_layer_print_height"),
+                // additional_cooling_fan_speed: 0 is off for this row, so the cap holds.
+                ("setting_shape_mismatch", "textured_plate_temp"),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_dry_run_and_the_reader_agree_when_nothing_is_refused() {
+        let tmp = settings_tree();
+        let process = vec![
+            setting("curr_bed_type", Op::Set, "Textured PEI Plate", Absent::Add),
+            setting("outer_wall_speed", Op::Cap, "100", Absent::Refuse),
+            setting("brim_object_gap", Op::Set, "0.1", Absent::Refuse),
+        ];
+        assert_eq!(dry_run(tmp.path(), &process, &[]), Vec::new());
+        assert_eq!(reader_refusals(tmp.path(), process, Vec::new()), Vec::new());
+    }
+
+    #[test]
+    fn a_key_asked_twice_is_refused_alike() {
+        let tmp = settings_tree();
+        let process = vec![
+            setting("wall_loops", Op::Set, "2", Absent::Refuse),
+            setting("wall_loops", Op::Set, "2", Absent::Refuse),
+        ];
+        let out = tempfile::tempdir().unwrap();
+        let error = run_request(
+            &request(tmp.path(), process.clone(), Vec::new()),
+            out.path(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            dry_run(tmp.path(), &process, &[]),
+            vec![(error.code, error.key)]
+        );
+    }
+
+    #[test]
+    fn the_reader_reports_installed_values_and_files_only_when_asked() {
+        let tmp = settings_tree();
+        let (installed, files) = installed_of(tmp.path());
+        let value = |role: Role, key: &str| {
+            installed
+                .iter()
+                .find(|(of, entry)| *of == role && entry.key == key)
+                .map(|(_, entry)| entry.value.clone())
+        };
+        assert_eq!(
+            value(Role::Process, "wall_loops"),
+            Some(Some(Installed::Text("2".into())))
+        );
+        assert_eq!(
+            value(Role::Filament, "additional_cooling_fan_speed"),
+            Some(Some(Installed::List(vec!["70".into()])))
+        );
+        // A keymap key the profile lacks is reported as lacking.
+        assert_eq!(
+            value(Role::Process, "initial_layer_print_height"),
+            Some(None)
+        );
+        // Every file read, by its path below the vendor's folder.
+        let paths: Vec<&str> = files.iter().map(|stamp| stamp.path.as_str()).collect();
+        assert!(
+            paths.contains(&"process/0.20mm Test @Test Printer.json"),
+            "{paths:?}"
+        );
+        assert!(
+            paths.contains(&"filament/Test PLA @Test Printer 0.4 nozzle.json"),
+            "{paths:?}"
+        );
+        assert!(
+            paths.iter().all(|path| FileStamp::valid_path(path)),
+            "{paths:?}"
+        );
+        // Not asked: nothing reported.
+        let out = tempfile::tempdir().unwrap();
+        let items = run_request(&request(tmp.path(), Vec::new(), Vec::new()), out.path()).unwrap();
+        assert!(
+            items
+                .iter()
+                .all(|item| item.installed.is_empty() && item.files.is_empty())
+        );
+    }
+
+    #[test]
+    fn a_changed_profile_file_makes_the_installed_values_stale() {
+        let tmp = settings_tree();
+        let (_, files) = installed_of(tmp.path());
+        let snapshot = crate::settings_check::Snapshot {
+            vendor_dir: tmp.path().to_path_buf(),
+            files,
+            values: Default::default(),
+        };
+        assert!(snapshot.fresh());
+        // The same content written again keeps the size; the time moves on.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        put(
+            tmp.path(),
+            "filament",
+            "Test PLA @Test Printer 0.4 nozzle",
+            r#"{"type": "filament", "instantiation": "true", "additional_cooling_fan_speed": ["80"],
+                "textured_plate_temp": ["55"]}"#,
+        );
+        assert!(!snapshot.fresh());
+    }
+
+    /// Installed values beyond the report's bounds reach the dry run as `other` (read as a
+    /// value of no row's shape), while the reader decides on the real value. Each case on a
+    /// set row and on a limit row: an entry longer than the bound, a list longer than it.
+    /// What each side says is printed; they must say the same.
+    #[test]
+    fn values_beyond_the_report_bounds_are_refused_alike() {
+        let long = "5".repeat(keymap::MAX_ENTRY_CHARS + 6);
+        let many = |entry: &str| vec![format!("\"{entry}\""); keymap::MAX_ENTRIES + 1].join(", ");
+        let trees = [
+            (
+                // set row, entry too long (scalar); limit row, entry too long; set row, list
+                // too long (one filament).
+                format!(
+                    r#"{{"type": "process", "instantiation": "true", "wall_loops": "{long}",
+                        "initial_layer_speed": ["50", "{long}", "50", "50", "50", "50"]}}"#
+                ),
+                format!(
+                    r#"{{"type": "filament", "instantiation": "true",
+                        "textured_plate_temp": [{}]}}"#,
+                    many("55")
+                ),
+            ),
+            (
+                // limit row, list too long; set row, entry too long (one filament).
+                format!(
+                    r#"{{"type": "process", "instantiation": "true", "wall_loops": "2",
+                        "initial_layer_speed": [{}]}}"#,
+                    many("50")
+                ),
+                format!(
+                    r#"{{"type": "filament", "instantiation": "true",
+                        "textured_plate_temp": ["{long}"]}}"#
+                ),
+            ),
+        ];
+        let process = vec![
+            setting("wall_loops", Op::Set, "3", Absent::Refuse),
+            setting("initial_layer_speed", Op::Cap, "30", Absent::Refuse),
+        ];
+        let filament = vec![setting(
+            "textured_plate_temp",
+            Op::Set,
+            "60",
+            Absent::Refuse,
+        )];
+        for (index, (process_json, filament_json)) in trees.iter().enumerate() {
+            let tmp = tree();
+            put(
+                tmp.path(),
+                "process",
+                "0.20mm Test @Test Printer",
+                process_json,
+            );
+            put(
+                tmp.path(),
+                "filament",
+                "Test PLA @Test Printer 0.4 nozzle",
+                filament_json,
+            );
+            let dry = dry_run(tmp.path(), &process, &filament);
+            let real = reader_refusals(tmp.path(), process.clone(), filament.clone());
+            println!("tree {index}: reader {real:?}; dry run {dry:?}");
+            assert_eq!(dry, real, "tree {index}");
+            assert_eq!(real.len(), if index == 0 { 3 } else { 2 }, "tree {index}");
+        }
+    }
+
+    #[test]
+    fn a_stamp_names_a_plain_relative_path_only() {
+        for good in ["process/a.json", "filament/BBL/b c @X.json"] {
+            assert!(FileStamp::valid_path(good), "{good}");
+        }
+        for bad in [
+            "",
+            "/etc/passwd",
+            "process/../x.json",
+            "a//b",
+            "C:/x",
+            "a\\b",
+            "./a",
+        ] {
+            assert!(!FileStamp::valid_path(bad), "{bad}");
+        }
     }
 }

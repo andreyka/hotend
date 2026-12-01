@@ -578,6 +578,22 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
             result["status"] = "check_error"
         timings["checks_s"] = round(time.perf_counter() - started, 3)
 
+    if request.orient is not None and tessellation is not None:
+        # The orient stage on this build's tessellation. A failure leaves the fields out:
+        # the core then says the parts were not judged; the build itself stands.
+        started = time.perf_counter()
+        try:
+            orientations, facts = _build_orient(request.orient, request.context, parts,
+                                                tessellation, ctx, model)
+            result.update({"stage": "orient", "orientations": orientations, "facts": facts})
+        except BadRequest as exc:
+            result["warnings"].append(f"The parts were not judged for printing: {exc}.")
+        except Exception as exc:  # noqa: BLE001 - the build result is still worth returning
+            traceback.print_exc(file=sys.stderr)
+            result["warnings"].append(
+                f"The parts were not judged for printing: {str(exc)[:200]}.")
+        timings["orient_s"] = round(time.perf_counter() - started, 3)
+
     if tessellation is not None:
         ghosts = []
         if outputs.ghosts and not isinstance(ctx.fit, MissingFit) and ctx.fit.pockets:
@@ -888,9 +904,86 @@ def _restore_fits(ctx, notes: dict) -> None:
         ctx.fit.restore({"cards": notes["fits"], "loose": []})
 
 
-def run_prepare(request, job_dir: Path, timings: dict) -> dict:
+def _asked_orientations(orientations: dict) -> dict[str, tuple]:
+    """The `up` of each part a request asks for (`orientations`). Raises BadRequest."""
+    if not orientations:
+        return {}
     from pydantic import ValidationError
 
+    from hotend_fit.contract import describe_errors, parse_print
+
+    try:
+        return {name: hint.vector for name, hint in parse_print(orientations).parts.items()}
+    except ValidationError as exc:
+        raise BadRequest(f"orientations is not valid: {describe_errors(exc)}") from exc
+
+
+def _choose_orientations(parts, tessellation, nozzles, asked, preferred_by_model, features,
+                         limit, room, pinned, facts):
+    """The orient stage of print preparation, shared by `prepare` and a build's `orient`:
+    part name -> (mesh, chosen orientation, print facts of one piece or None). `room` is the
+    margin plus the clearance; `facts` asks for the print facts."""
+    from . import prepare, printfacts
+
+    chosen = {}
+    for part in parts:
+        mesh = tessellation.meshes[part.name]
+        preferred, by = None, None
+        if part.name in asked:
+            preferred, by = asked[part.name], "the request"
+        elif part.name in preferred_by_model:
+            preferred, by = preferred_by_model[part.name], "the model"
+        geometry = prepare.PartGeometry(part, mesh if len(mesh.triangles) else None)
+        # The clearance is room the piece needs too: an orientation that only fits the
+        # reach without it is not one that prints with its brim.
+        choice = prepare.choose_orientation(
+            geometry, limit, features.get(part.name), preferred, by,
+            nozzles[part.name].reach.size, room, pinned,
+        )
+        piece = (printfacts.piece_facts(geometry, mesh, choice.up, limit,
+                                        features.get(part.name), choice.measures)
+                 if facts else None)
+        chosen[part.name] = (mesh, choice, piece)
+    return chosen
+
+
+def _build_orient(options, context, parts, tessellation, ctx, model) -> tuple[list, dict]:
+    """A build's orient stage (`BuildRequest.orient`): the `orientations` and `facts` a
+    `prepare` request of stage `orient`, clearance 0, every part on the main nozzle, would
+    answer with."""
+    from . import prepare, printfacts
+
+    names = [part.name for part in parts]
+    for field_name in ("copies", "orientations"):
+        unknown = [name for name in getattr(options, field_name) if name not in names]
+        if unknown:
+            raise BadRequest(f"orient.{field_name} names unknown part(s) {', '.join(unknown)}")
+    if sum(options.copies.get(name, 1) for name in names) > prepare.MAX_INSTANCES:
+        raise BadRequest(f"a preparation holds at most {prepare.MAX_INSTANCES} pieces")
+    asked = _asked_orientations(options.orientations)
+    nozzle = _nozzle_by_id(context.printer, None)
+    if nozzle.reach is None:
+        raise BadRequest("every nozzle that prints a part needs its reach in context.printer")
+    material = context.material
+    limit = (material.max_overhang_deg if material and material.max_overhang_deg
+             else prepare.DEFAULT_MAX_OVERHANG_DEG)
+    hints = model.print_hints.parts if model.print_hints else {}
+    by_model = {name: tuple(float(c) for c in hint.vector) for name, hint in hints.items()}
+    chosen = _choose_orientations(parts, tessellation, {name: nozzle for name in names}, asked,
+                                  by_model, prepare.fit_features(parts, ctx.fit), limit,
+                                  options.margin, False, True)
+    orientations, pieces = [], []
+    for part in parts:
+        _mesh, choice, piece = chosen[part.name]
+        copies = options.copies.get(part.name, 1)
+        entry = choice.to_json()
+        entry.update({"copies": copies, "nozzle_id": nozzle.id, "facts": piece})
+        orientations.append(entry)
+        pieces += [piece] * copies
+    return orientations, printfacts.plate_facts(printfacts.family_token(material), pieces)
+
+
+def run_prepare(request, job_dir: Path, timings: dict) -> dict:
     from . import prepare, printfacts
     from .checks import has_blocking_failure
     from .checks.base import ERROR, FAIL, PASS, WARN, WARNING, CheckResult
@@ -919,15 +1012,7 @@ def run_prepare(request, job_dir: Path, timings: dict) -> dict:
                              f"the plate has: {', '.join(names)}")
     if sum(request.copies.get(name, 1) for name in names) > prepare.MAX_INSTANCES:
         raise BadRequest(f"a preparation holds at most {prepare.MAX_INSTANCES} pieces")
-    asked: dict[str, tuple] = {}
-    if request.orientations:
-        try:
-            from hotend_fit.contract import describe_errors, parse_print
-
-            asked = {name: hint.vector
-                     for name, hint in parse_print(request.orientations).parts.items()}
-        except ValidationError as exc:
-            raise BadRequest(f"orientations is not valid: {describe_errors(exc)}") from exc
+    asked = _asked_orientations(request.orientations)
     printer, material = request.context.printer, request.context.material
     nozzles = {name: _nozzle_by_id(printer, request.nozzles.get(name)) for name in names}
     if any(nozzle.reach is None for nozzle in nozzles.values()):
@@ -961,21 +1046,12 @@ def run_prepare(request, job_dir: Path, timings: dict) -> dict:
 
         facts = material_facts(material)
         flexible = facts if facts.nozzle == "direct_drive" else None
+    chosen = _choose_orientations(parts, tessellation, nozzles, asked,
+                                  notes.get("orientations", {}), features, limit,
+                                  request.margin + request.clearance, pinned, settings)
     for part in parts:
-        mesh = tessellation.meshes[part.name]
+        mesh, choice, piece = chosen[part.name]
         nozzle = nozzles[part.name]
-        preferred, by = None, None
-        if part.name in asked:
-            preferred, by = asked[part.name], "the request"
-        elif part.name in notes.get("orientations", {}):
-            preferred, by = notes["orientations"][part.name], "the model"
-        geometry = prepare.PartGeometry(part, mesh if len(mesh.triangles) else None)
-        # The clearance is room the piece needs too: an orientation that only fits the
-        # reach without it is not one that prints with its brim.
-        choice = prepare.choose_orientation(
-            geometry, limit, features.get(part.name), preferred, by, nozzle.reach.size,
-            request.margin + request.clearance, pinned,
-        )
         moved, moved_mesh, translation = prepare.turned_part(part, mesh, choice.rotation)
         turned[part.name] = (moved, moved_mesh, choice)
         copies = request.copies.get(part.name, 1)
@@ -989,8 +1065,7 @@ def run_prepare(request, job_dir: Path, timings: dict) -> dict:
         entry = choice.to_json()
         entry.update({"copies": copies, "nozzle_id": nozzle.id})
         if settings:
-            part_facts[part.name] = entry["facts"] = printfacts.piece_facts(
-                geometry, mesh, choice.up, limit, features.get(part.name), choice.measures)
+            part_facts[part.name] = entry["facts"] = piece
         result["orientations"].append(entry)
     placed, unplaced = [], []
     if lays_out:

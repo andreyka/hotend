@@ -1293,6 +1293,59 @@ fn every_value_lies_in_its_hard_range_and_in_its_allowed_set() {
     assert!(plans > 400, "only {plans} plans were not blocked");
 }
 
+/// The print verdict's sentences (`[verdict]`) are not part of any plan: other verdict words
+/// give the same plans, byte for byte and hash for hash.
+#[test]
+fn no_verdict_sentence_is_read_into_a_plan() {
+    let start = SENTENCES.find("\n[verdict]\n").expect("a [verdict] table");
+    let end = start + SENTENCES[start..].find("\n# ----").expect("the table ends");
+    let mut changed = String::from(&SENTENCES[..start]);
+    let mut rewritten = 0;
+    for line in SENTENCES[start..end].lines() {
+        match line.split_once(" = \"") {
+            Some((id, _)) if !line.starts_with('#') => {
+                // The same places, other words around them.
+                let places: String = line
+                    .match_indices('{')
+                    .map(|(at, _)| {
+                        let close = line[at..].find('}').unwrap();
+                        format!(" {}", &line[at..=at + close])
+                    })
+                    .collect();
+                changed.push_str(&format!("{id} = \"Other words{places}.\"\n"));
+                rewritten += 1;
+            }
+            _ => {
+                changed.push_str(line);
+                changed.push('\n');
+            }
+        }
+    }
+    changed.push_str(&SENTENCES[end + 1..]);
+    assert_eq!(rewritten, hotend_settings::explain::VERDICT.len());
+    let other = RuleBook::from_toml(RULES, CARDS, INTENTS, &changed).unwrap();
+    assert_ne!(
+        other.catalogue().verdict("checked", &[]).unwrap(),
+        RuleBook::builtin()
+            .unwrap()
+            .catalogue()
+            .verdict("checked", &[])
+            .unwrap()
+    );
+    for inputs in generated(60)
+        .into_iter()
+        .chain(corpus().into_iter().map(|(_, inputs)| inputs))
+    {
+        let first = plan(&inputs);
+        let again = other.plan(&inputs).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&first).unwrap(),
+            serde_json::to_vec(&again).unwrap()
+        );
+        assert_eq!(first.sha256().unwrap(), again.sha256().unwrap());
+    }
+}
+
 #[test]
 fn the_plan_is_a_pure_function_of_its_inputs() {
     let fresh = RuleBook::from_toml(RULES, CARDS, INTENTS, SENTENCES).unwrap();
