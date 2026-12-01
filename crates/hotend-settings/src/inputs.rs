@@ -110,6 +110,9 @@ pub struct PrinterFacts {
     max_layer_height_mm: f64,
     bed_limit_c: i64,
     feeds: Vec<SlotFeed>,
+    /// The highest first-layer bed temperature at which the printer data measured the
+    /// plate's start routine; `None` when nothing was measured to change above some value.
+    first_layer_bed_measured_max_c: Option<i64>,
 }
 
 impl PrinterFacts {
@@ -143,7 +146,23 @@ impl PrinterFacts {
             max_layer_height_mm,
             bed_limit_c,
             feeds,
+            first_layer_bed_measured_max_c: None,
         })
+    }
+
+    /// The same facts with the highest first-layer bed temperature at which the plate's
+    /// start routine was measured (above it, it does something Hotend has not measured).
+    pub fn with_first_layer_bed_measured_max_c(mut self, bed_c: i64) -> Result<Self, InputError> {
+        if !(bounds::BED_C.0..=bounds::BED_C.1).contains(&bed_c) {
+            return Err(InputError::Printer("measured first-layer bed temperature"));
+        }
+        self.first_layer_bed_measured_max_c = Some(bed_c);
+        Ok(self)
+    }
+
+    /// The highest first-layer bed temperature the plate's start routine was measured with.
+    pub fn first_layer_bed_measured_max_c(&self) -> Option<i64> {
+        self.first_layer_bed_measured_max_c
     }
 
     /// The nozzle diameter in mm.

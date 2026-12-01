@@ -359,10 +359,13 @@ impl Modeler {
         let pieces: u32 = first.result.orientations.iter().map(|o| o.copies).sum();
         let all_facts = first.result.facts.clone().unwrap_or(Value::Null);
         let baseline = self.baseline_for(&settings)?;
-        let clearance = PlanBasis::new(&settings, all_facts, pieces as usize)
+        let room = PlanBasis::new(&settings, all_facts, pieces as usize)
             .with_baseline(baseline.clone())
-            .clearance_mm()?
-            .unwrap_or(0.0);
+            .room_mm()?;
+        let clearance = room.map_or(0.0, plan::Room::total);
+        // Said apart so that a piece unplaced for it is told that the supports' room, not the
+        // brim's, is what does not fit.
+        let supports_room = room.map(|room| room.supports_mm).filter(|room| *room > 0.0);
         let pinned = first
             .result
             .orientations
@@ -379,6 +382,7 @@ impl Modeler {
         let request = EngineRequest::Prepare(PrepareRequest {
             stage: Some(PrepareStage::Plate),
             clearance: Some(clearance),
+            supports_room,
             orientations: pinned,
             ..base
         });

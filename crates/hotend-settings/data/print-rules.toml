@@ -133,8 +133,20 @@ flexible_forced_above_mm2 = 200.0
 over_part_from_mm2 = 4.0
 fit_overhang_from_mm2 = 4.0
 threshold_deg = 30
+# The room supports need beside a piece, mm: with supports on, every piece is kept this far
+# from the edge of the reach and from every keep-out zone, and twice this far from every
+# other piece, on top of its brim's room. Judgment from measurement, not a bound: the
+# largest support reach beyond a piece's footprint measured on 30 November 2026 was 13.5 mm
+# (five parts, three materials, the real slices of the supports work).
+reach_mm = 14.0
+# Support material nearer than this to the edge of the reach, mm, in a sliced file: the
+# slicer may have cut supports off there without saying so, and the slice result and the
+# review warn (never refuse). Judgment from one measurement (30 November 2026): the snap box
+# at the layout's margin had its supports cut short and ending 1.39 mm from the reach edge;
+# the same parts in the centred layout, 51.71 mm.
+edge_warn_mm = 2.0
 mark = "judgment"
-source = "the threshold is the stock value; the limits are judgment"
+source = "the threshold is the stock value; the limits are judgment; reach_mm from the largest measured support reach, 13.5 mm (30 November 2026); edge_warn_mm from one measurement, supports cut off at the reach edge ended 1.39 mm from it, centred 51.71 mm (30 November 2026)"
 
 # SPD-2 gentle motion for tall, slender pieces.
 [gentle]

@@ -9,8 +9,8 @@
 # here, no profile or G-code text.
 
 schema = 1
-revision = "2026-11-18.2"
-measured_on = "Bambu Studio 02.09.01.70 for the X2D, 17 and 18 November 2026"
+revision = "2026-11-30.1"
+measured_on = "Bambu Studio 02.09.01.70 for the X2D, 17, 18 and 30 November 2026"
 
 # The comment that starts every layer, and the prefix of the comment that names the feature
 # of the moves that follow.
@@ -32,6 +32,11 @@ chamber_fan = 3
 tower_word = "tower"
 # The feature of the brim lines.
 brim_feature = "Brim"
+# The features of support material, on any layer. Measured 30 November 2026 (Linux command
+# line 02.09.01.70, X2D, Textured PEI): with supports asked for, tree supports were printed
+# under `Support` (on the first layer too) and `Support interface`, normal supports also under
+# `Support transition`; with supports off none of the three appeared.
+support_features = ["Support", "Support interface", "Support transition"]
 
 # The closed list of features an extruding move of the first layer may carry. `bound` says
 # which first layer speed holds for it: `wall` (the first layer speed) or `fill` (the first
@@ -65,5 +70,13 @@ verified = true
 # (tests/real_bambu_studio.rs, the_real_bambu_studio_fills_first_layer_gaps_at_the_wall_speed).
 [[feature]]
 name = "Gap infill"
+bound = "wall"
+verified = true
+
+# Support on the first layer: measured 30 November 2026 (Linux command line 02.09.01.70) with
+# tree supports under the phone dock, the port-opening recipe and two test parts: printed at
+# the first layer speed of the walls (PLA: 30 mm/s with walls 30 and infill 50).
+[[feature]]
+name = "Support"
 bound = "wall"
 verified = true

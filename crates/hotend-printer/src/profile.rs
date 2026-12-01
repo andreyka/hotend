@@ -1071,6 +1071,11 @@ pub struct BuildPlate {
     /// a real slice. A file for a plate without one cannot set a trim other than 0.
     #[serde(default)]
     pub z_trim_mm: Option<f64>,
+    /// The highest first-layer bed temperature, °C, at which the stock start routine was
+    /// measured to set `z_trim_mm`; above it the routine sets another trim. `None` when no
+    /// such change was measured.
+    #[serde(default)]
+    pub z_trim_first_layer_bed_max_c: Option<f64>,
     /// Whether the names were seen in a real slice.
     pub verified: bool,
     /// Where the facts come from.
@@ -1330,7 +1335,10 @@ impl Profiles {
                 // more than a quarter of a 0.2 mm layer.
                 let trim_ok = plate
                     .z_trim_mm
-                    .is_none_or(|trim| trim.is_finite() && (0.0..=0.05).contains(&trim));
+                    .is_none_or(|trim| trim.is_finite() && (0.0..=0.05).contains(&trim))
+                    && plate
+                        .z_trim_first_layer_bed_max_c
+                        .is_none_or(|bed| bed.is_finite() && bed > 0.0 && bed <= plate.bed_max_c);
                 if !names_ok || !trim_ok || !plate.bed_max_c.is_finite() || plate.bed_max_c <= 0.0 {
                     return invalid(format!(
                         "build plate `{}` of `{}` has an unusable name or limit",
@@ -2215,6 +2223,9 @@ mod tests {
             (textured.json_name.as_deref(), textured.z_trim_mm),
             (Some("textured_plate"), Some(0.002))
         );
+        // Measured: above a 70 C first layer the routine sets another trim on this plate.
+        assert_eq!(textured.z_trim_first_layer_bed_max_c, Some(70.0));
+        assert_eq!(cool.z_trim_first_layer_bed_max_c, None);
         assert!(x2d.plate("cool plate").is_none());
         assert_eq!(x2d.plate_by_id("cool"), Some(cool));
         assert_eq!(

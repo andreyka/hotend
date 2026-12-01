@@ -33,7 +33,7 @@ role = "main"
 drive = "direct"
 ids = { device_extruder = 1, slicer_extruder = 1, verified = false }
 reach = { x = [0.0, 256.0], y = [0.0, 256.0], z = [0.0, 260.0], verified = false }
-source = "hotend-printer profiles/bambu.toml, revision 2026-11-30.2"
+source = "hotend-printer profiles/bambu.toml, revision 2026-11-30.3"
 
 [[printer.nozzle]]
 role = "auxiliary"
@@ -41,7 +41,7 @@ drive = "bowden"
 ids = { device_extruder = 0, slicer_extruder = 2, verified = false }
 reach = { x = [20.5, 256.0], y = [0.0, 256.0], z = [0.0, 256.0], verified = false }
 max_speed = { mm_s = 200.0, verified = false }
-source = "hotend-printer profiles/bambu.toml, revision 2026-11-30.2"
+source = "hotend-printer profiles/bambu.toml, revision 2026-11-30.3"
 
 # END GENERATED nozzles of bambu-x2d
 

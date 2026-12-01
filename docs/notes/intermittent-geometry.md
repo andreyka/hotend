@@ -20,6 +20,20 @@ passed on the next run without a change.
 Once, the test process itself aborted (signal 6) in a combined run beside a cargo test build. The
 failing test is not known, and neither is whether it is the same defect.
 
+3. 30 November 2026, Ubuntu under WSL2, while the supports work was being measured:
+   the real-program test `the_real_bambu_studio_slices_with_supports_and_the_files_pass_to_review`,
+   first run. Part: the phone dock (`python/tests/models/phone_dock.py`), material pla-basic,
+   step: the model build (`model_build` through the core, the engine worker), on its second
+   build in that run (the same model had built for pla-generic minutes before):
+
+   ```text
+   dock = usb.apply_a(dock, at=Pos(0, 0, 0))
+   OCP.OCP.TopoDS.TopoDS_LockedShape: BRep_Builder::SameParameter
+   ```
+
+   No retry: Hotend has no retry for it, and none was added. The run was started again by
+   hand and the same build passed; so did every later run of that test (three).
+
 ## What was tried
 
 - The first test, alone, in fresh processes: 1456 runs, 0 failures.

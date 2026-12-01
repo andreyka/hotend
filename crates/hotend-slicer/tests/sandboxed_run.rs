@@ -698,6 +698,11 @@ fn a_failed_real_run_names_what_no_real_run_has_confirmed() {
             "printf '{\"error_string\": \"unknown option\", \"return_code\": -2}' > output/result.json",
             "slicer_failed",
         ),
+        // The same return code with another message is not the measured conflict.
+        (
+            "printf '{\"error_string\": \"something else\", \"return_code\": -101}' > output/result.json",
+            "slicer_failed",
+        ),
     ] {
         let failing = Script::new(SlicerKind::BambuStudio, body);
         let error = slicer.slice_with(&failing.installation, &job).unwrap_err();
@@ -707,6 +712,19 @@ fn a_failed_real_run_names_what_no_real_run_has_confirmed() {
             assert!(text.contains(part), "{body}: `{part}` is not in: {text}");
         }
     }
+
+    // The measured conflict refusal has its own code and says what can be done.
+    let conflict = Script::new(
+        SlicerKind::BambuStudio,
+        "printf '{\"error_string\": \" G-code conflicts detected after slicing.\", \"return_code\": -101}' > output/result.json",
+    );
+    let error = slicer.slice_with(&conflict.installation, &job).unwrap_err();
+    assert_eq!(error.code(), "pieces_conflict", "{error}");
+    let text = error.to_string();
+    assert!(
+        text.contains("would run into each other") && text.contains("fewer copies"),
+        "{text}"
+    );
 
     // What was measured is not listed: the plate, which goes into the process settings and
     // not onto the command line, and the profile names the real program was run with.

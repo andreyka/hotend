@@ -67,6 +67,11 @@ pub struct SliceRequest {
 /// from [`PlateRenders`]; the print review shows it.
 pub const HOTEND_MADE_PREVIEWS: &str = "hotend_made_previews";
 
+/// Code of the slice warning that support material reaches the edge of the reach in the
+/// sliced file, so that the slicer may have cut supports off there; the print review shows
+/// it next to `supports_on`.
+pub const SUPPORTS_AT_EDGE: &str = "supports_at_edge";
+
 /// Hotend's own renders of a prepared plate (`prepare/plates/<n>/views/`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlateRenders {

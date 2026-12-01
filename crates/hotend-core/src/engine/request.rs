@@ -368,9 +368,14 @@ pub struct PrepareRequest {
     /// section 3.5). `None` asks in the old way: no stage, no facts in the result.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stage: Option<PrepareStage>,
-    /// Room in mm kept free round every piece for its brim, 0 to 20.
+    /// Room in mm kept free round every piece for its brim and, with supports on, for
+    /// its supports, 0 to 40.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clearance: Option<f64>,
+    /// How much of `clearance` is the room supports need, 0 to 20 and never more than
+    /// `clearance`: the engine then says when that room is what does not fit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supports_room: Option<f64>,
     /// Where the group of pieces lies on the plate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Anchor>,
@@ -395,6 +400,7 @@ impl Default for PrepareRequest {
             limits: EngineLimits::default(),
             stage: None,
             clearance: None,
+            supports_room: None,
             anchor: None,
             keepouts: Vec::new(),
         }

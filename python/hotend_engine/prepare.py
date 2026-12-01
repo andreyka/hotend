@@ -63,7 +63,11 @@ piece needs is decided by the print settings rules, not here.
 (the brim has no room, the piece has), `keepout` when the keep-out zones leave it no room
 even then, `too_large` when it is larger than its nozzle's reach inside the margin, and
 `no_reach` when the request gives its nozzle no reach. The word is for the caller that
-chose the clearance: only the first is solved by a narrower brim.
+chose the clearance: only the first is solved by less room. When the caller says how much
+of the clearance is the room supports need (`supports_room`), a piece that would lie on an
+empty plate with the rest of it (its brim's room) but not with all of it is not unplaced:
+it is laid out alone on a plate of its own, centred, with its brim's room only, and that
+plate's layout record says so by its smaller `clearance`.
 
 Everything here is computed from the B-rep and its tessellation; no model code runs.
 """
@@ -571,6 +575,9 @@ class Placed:
     quarter_turn: bool
     # How far the plate's pieces were moved together after the shelf layout (`anchor`).
     offset: tuple[float, float] = (0.0, 0.0)
+    # The room kept round the pieces of its plate: the request's clearance, or the brim's
+    # room alone for a supported piece laid out alone (module doc).
+    clearance: float = 0.0
 
     def to_json(self) -> dict:
         return {
@@ -615,7 +622,8 @@ def touched_zones(low: tuple[float, float], high: tuple[float, float], clearance
 
 
 def lay_out(items: list[Item], gap: float, margin: float, clearance: float = 0.0,
-            keepouts: Any = (), anchor: str = FRONT_LEFT) -> tuple[list[Placed], list[dict]]:
+            keepouts: Any = (), anchor: str = FRONT_LEFT,
+            supports_room: float = 0.0) -> tuple[list[Placed], list[dict]]:
     """Shelf layout (module doc). Returns the placed items, with their plate number from 1,
     and the items that fit no plate, each with the reason."""
     keepouts = tuple(keepouts)
@@ -632,22 +640,41 @@ def lay_out(items: list[Item], gap: float, margin: float, clearance: float = 0.0
         # Pieces that end up in the middle of the bed are usually far from every zone.
         # Then the rows need not be broken around a zone at the front: lay them out as if
         # there were none, centre them, and keep that when nothing touches a zone.
-        slots, unplaced = _shelf(items, gap, margin, clearance, ())
+        slots, unplaced, alone = _shelf(items, gap, margin, clearance, (), supports_room)
         offsets = offsets_of(slots, ())
         if any(_touches((x + offsets[number][0], y + offsets[number][1]),
                         (x + offsets[number][0] + width, y + offsets[number][1] + depth), zone)
                for _, number, x, y, width, depth, _ in slots for zone in keepouts):
             slots = None
     if slots is None:
-        slots, unplaced = _shelf(items, gap, margin, clearance, keepouts)
+        slots, unplaced, alone = _shelf(items, gap, margin, clearance, keepouts,
+                                        supports_room)
         offsets = offsets_of(slots, keepouts)
+    # A supported piece that fits an empty plate with its brim's room but not with the
+    # supports' room as well: alone on a plate of its own after the others, centred, with
+    # its brim's room only.
+    rooms: dict[int, float] = {}
+    plate = max((slot[1] for slot in slots), default=0)
+    for index in alone:
+        one, rest, _ = _shelf([items[index]], gap, margin, clearance - supports_room, keepouts)
+        if not one:
+            # Not expected: the shelf found that it lies on an empty plate with that room.
+            unplaced.extend(rest)
+            continue
+        plate += 1
+        _, _, x, y, width, depth, turned = one[0]
+        slots.append((index, plate, x, y, width, depth, turned))
+        offsets[plate] = _anchor_offset([(items[index].nozzle, x, y, width, depth)], margin,
+                                        keepouts)
+        rooms[plate] = clearance - supports_room
     placed: list[tuple[int, Placed]] = []
     for index, number, x, y, width, depth, turned in slots:
         item = items[index]
         offset = offsets[number]
-        # The piece itself lies `clearance` inside its grown footprint.
-        x, y = x + clearance + offset[0], y + clearance + offset[1]
-        width, depth = width - 2 * clearance, depth - 2 * clearance
+        room = rooms.get(number, clearance)
+        # The piece itself lies `room` inside its grown footprint.
+        x, y = x + room + offset[0], y + room + offset[1]
+        width, depth = width - 2 * room, depth - 2 * room
         spin = quarter_turn() if turned else np.eye(3)
         # A quarter turn about the origin puts the footprint at x from -(its depth) to 0.
         shift = np.array([x + (item.size[1] if turned else 0.0), y, 0.0])
@@ -657,16 +684,19 @@ def lay_out(items: list[Item], gap: float, margin: float, clearance: float = 0.0
             translation=spin @ item.translation + shift,
             shape=location_of(spin, shift) * item.shape, mesh=mesh,
             low=(x, y, 0.0), high=(x + width, y + depth, item.size[2]), quarter_turn=turned,
-            offset=offset,
+            offset=offset, clearance=room,
         )))
     placed.sort(key=lambda entry: (entry[1].plate, entry[0]))
     return [entry for _, entry in placed], unplaced
 
 
 def _shelf(items: list[Item], gap: float, margin: float, clearance: float,
-           keepouts: tuple) -> tuple[list[tuple], list[dict]]:
+           keepouts: tuple, supports_room: float = 0.0
+           ) -> tuple[list[tuple], list[dict], list[int]]:
     """The rows of the shelf layout: (index, plate, x, y, width, depth, turned) for the
-    grown footprint of every piece that found a place, and the pieces that found none."""
+    grown footprint of every piece that found a place, the pieces that found none, and the
+    indexes of the pieces that would lie on an empty plate with the clearance less
+    `supports_room` (their brim's room) but not with all of it (laid out alone after)."""
     order = sorted(
         range(len(items)),
         key=lambda i: (-min(items[i].size[0], items[i].size[1]),
@@ -680,6 +710,9 @@ def _shelf(items: list[Item], gap: float, margin: float, clearance: float,
     plate, cursor_x, row_y, row_depth = 1, -math.inf, -math.inf, 0.0
     room_words = f"with a {margin:g} mm margin" + (
         f" and {clearance:g} mm of clearance around it" if clearance > 0.0 else "")
+    # The brim's room alone: what is left of the clearance without the supports' room.
+    brim_room = clearance - supports_room if 0.0 < supports_room <= clearance else None
+    alone: list[int] = []
     for index in order:
         item = items[index]
         room = _allowed(item.nozzle, margin)
@@ -709,8 +742,11 @@ def _shelf(items: list[Item], gap: float, margin: float, clearance: float,
         # The footprint grown by the clearance is what is laid out.
         width, depth, turned, lies = lying(clearance)
         if not lies or height > z_room + REACH_TOLERANCE_MM:
-            bare = (clearance > 0.0 and height <= z_room + REACH_TOLERANCE_MM
-                    and lying(0.0)[3])
+            tall = height > z_room + REACH_TOLERANCE_MM
+            if brim_room is not None and not tall and lying(brim_room)[3]:
+                alone.append(index)
+                continue
+            bare = clearance > 0.0 and not tall and lying(0.0)[3]
             unplaced.append({
                 "name": item.name, "part": item.part, "copy": item.copy,
                 "reason": (
@@ -767,10 +803,16 @@ def _shelf(items: list[Item], gap: float, margin: float, clearance: float,
             # Only a keep-out zone can leave no room on an empty plate. The row in hand
             # stays as it is for the pieces that follow. Would the piece have lain there
             # without its clearance?
-            bare_width, bare_depth, _, _ = lying(0.0)
-            bare = clearance > 0.0 and empty_row(
-                -math.inf, lambda cursor, row, spot=spot, width=bare_width, depth=bare_depth:
-                spot(cursor, row, width, depth)) is not None
+            def lies_with(room_mm: float, spot=spot) -> bool:
+                room_width, room_depth, _, _ = lying(room_mm)
+                return empty_row(
+                    -math.inf, lambda cursor, row, grown_width=room_width, grown_depth=room_depth:
+                    spot(cursor, row, grown_width, grown_depth)) is not None
+
+            if brim_room is not None and lies_with(brim_room):
+                alone.append(index)
+                continue
+            bare = clearance > 0.0 and lies_with(0.0)
             unplaced.append({
                 "name": item.name, "part": item.part, "copy": item.copy,
                 "reason": (
@@ -787,7 +829,7 @@ def _shelf(items: list[Item], gap: float, margin: float, clearance: float,
         row_depth = max(row_depth, depth)
         slots.append((index, plate, x, y, width, depth, turned))
 
-    return slots, unplaced
+    return slots, unplaced, alone
 
 
 def _anchor_offset(grown: list[tuple[Any, float, float, float, float]], margin: float,

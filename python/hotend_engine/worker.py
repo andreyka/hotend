@@ -757,7 +757,7 @@ def _keepout_check(placed: list, request):
     collisions = [
         {"piece": p.item.name, "plate": p.plate, "zone": zone}
         for p in placed
-        for zone in prepare.touched_zones(p.low[:2], p.high[:2], request.clearance,
+        for zone in prepare.touched_zones(p.low[:2], p.high[:2], p.clearance,
                                           request.keepouts)
     ]
     zones = [{"id": zone.id, "min": list(zone.min), "max": list(zone.max)}
@@ -838,7 +838,9 @@ def _write_plates(placed: list, printer, request, job_dir: Path, result: dict,
         }
         if facts is not None:
             plate["layout"] = {
-                "clearance": request.clearance, "margin": request.margin,
+                # The room this plate kept: smaller than the request's for a supported
+                # piece laid out alone with its brim's room only (prepare.lay_out).
+                "clearance": members[0].clearance, "margin": request.margin,
                 "anchor": request.anchor,
                 "offset": [round(v, 6) for v in members[0].offset],
             }
@@ -993,7 +995,8 @@ def run_prepare(request, job_dir: Path, timings: dict) -> dict:
     placed, unplaced = [], []
     if lays_out:
         placed, unplaced = prepare.lay_out(items, request.gap, request.margin,
-                                           request.clearance, request.keepouts, request.anchor)
+                                           request.clearance, request.keepouts, request.anchor,
+                                           supports_room=request.supports_room)
     result["unplaced"] = _unplaced_entries(unplaced, settings)
     if settings:
         result["stage"] = request.stage

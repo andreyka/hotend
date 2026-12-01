@@ -758,8 +758,8 @@ When the request's material is flexible (section 4.8), `prepare` adds the check
 `material_nozzle` (severity `error`) per part: `pass` on the main nozzle, `fail` on any other,
 because flexible filament is fed only by the direct-drive main nozzle of the X2D.
 
-**Print settings.** `prepare` and `gauge` take four more fields, `stage`, `clearance`,
-`anchor` and `keepouts`, and a request that names one of them gets the facts and the layout
+**Print settings.** `prepare` and `gauge` take five more fields, `stage`, `clearance`,
+`supports_room`, `anchor` and `keepouts`, and a request that names one of them gets the facts and the layout
 of each plate back; docs/PRINT_SETTINGS.md, "Engine: print facts and plate files", is the
 full text. How the core uses them:
 
@@ -767,8 +767,18 @@ full text. How the core uses them:
   `"clearance": 0`, `"anchor": "centre"`, `"margin": 5`, the printer's keep-out zones, no
   plate file and no views. The core reads the top-level `facts` (every piece, copies
   included) and works out the room each piece needs for its brim: the widest brim the print
-  rules give, plus 1 mm, 0 without a brim. While the plan still waits for an answer (no
-  plate chosen), the brim rules, which read only geometry and material, are run with each
+  rules give, plus 1 mm, 0 without a brim; with supports on, `[supports] reach_mm` (14 mm)
+  more, which pass two also sends alone as `supports_room`. A supported piece that fits an
+  empty plate with its brim's room but not with the supports' room is laid out alone on a
+  plate of its own, centred, with its brim's room only (that plate's `layout.clearance` is
+  the smaller number), and the plate's plan gives the note `supports_room_short` in place
+  of `supports_room`. When the rule data cannot be read, the supports' room is 20 mm,
+  never 0. Supports that would cross the edge of the plate are cut off by the slicer without
+  a word (measured 30 November 2026: a box at the layout's margin had its supports end
+  1.39 mm from the edge, 3.9 mm short). Hotend keeps room for supports in the layout, lays a
+  piece too large for that room out alone and says so, and warns when support material in
+  the sliced file ends at the edge, but it cannot see what was cut. While the plan still
+  waits for an answer (no plate chosen), the brim rules, which read only geometry and material, are run with each
   plate type in turn; refused facts give 0. Pass two: `"stage": "plate"` with every part's
   `up` from pass one pinned (a vector), that `clearance`, `"anchor": "centre"` (parts
   mid-bed), `"margin": 5` and the keep-out zones. The stored preparation keeps the
@@ -779,7 +789,7 @@ full text. How the core uses them:
   145 and Y 0 to 8 mm around the load line the start routine draws (`verified = false`).
 - The result is hostile input like the rest: `stage` must be `all`, `orient` or `plate`;
   every facts object must be an object, and all facts of one result together at most 8 MiB
-  of text; `plates[].layout` is `{clearance (0 to 20), margin (0 to 1000), anchor
+  of text; `plates[].layout` is `{clearance (0 to 40), margin (0 to 1000), anchor
   (front_left or centre), offset ([x, y] within 1000)}` and nothing else;
   `unplaced[].cause` is `clearance`, `keepout`, `too_large` or `no_reach`; the `keepout`
   check has severity `error`, no part and `data` of exactly `{clearance, zones: [{id, min,
@@ -1955,7 +1965,12 @@ keys the measured real slices changed and echoed: `curr_bed_type`, `brim_type` (
 file's settings say `no_brim` and no layer has a brim feature), `brim_width`, `brim_object_gap`, `skirt_loops`, `initial_layer_speed`,
 `initial_layer_infill_speed`, the two Textured PEI bed keys, `close_fan_the_first_x_layers`,
 `first_x_layer_fan_speed`, `additional_cooling_fan_speed`, `wall_loops`, `enable_support` (`0`
-only), `enable_prime_tower` (`0` only) and `filament_colour`.
+and `1`, measured 30 November 2026 with the Linux command line 02.09.01.70 on Textured PEI with
+pla-generic, pla-basic and petg-basic), `support_on_build_plate_only` (`1` only; `0` is the
+installed value), `enable_prime_tower` (`0` only) and `filament_colour`. `support_type` and
+`support_threshold_angle` are not verified: every supported slice echoed the installed
+`tree(auto)` and `30` with nothing written, so they are used only as installed;
+`normal(auto)` and another angle are refused.
 - `Keymap::items(settings, bed)` turns every field that is not "as the installed profile has it"
   into items `{field, role, key, op, text, absent}`; `text` comes only from fixed formatters (a
   whole number, a decimal with at most two places, a percentage with its sign, `0` or `1`, a
@@ -1982,7 +1997,15 @@ only), `enable_prime_tower` (`0` only) and `filament_colour`.
 **The proof** (`hotend_slicer::proof`). After a real slice with print settings, the sliced file
 is read once more as hostile input and judged against the settings; a file that does not pass is
 an error with the proof's code and a sentence made of field names and parsed numbers, and
-nothing of the run is a result. A pass adds the warning `print_settings_proven`. The marker
+nothing of the run is a result. A pass adds the warning `print_settings_proven`. Beside the
+support count the proof measures where support material lies: the box of every support
+extruding move (start and end; an arc, the box of its whole circle), following `G90`/`G91`
+and forgetting the position at `G28`. Its distance to each limit of the reach of the job's
+nozzles is the report's `support_edge` (`x_low_mm`, `x_high_mm`, `y_low_mm`, `y_high_mm`);
+a side nearer than `[supports] edge_warn_mm` of the rule data (2.0 mm, judgment from one
+measurement: supports cut off at the edge ended 1.39 mm from it, the same parts centred
+51.71 mm) adds the warning `supports_at_edge`, which names the side and the distance. It
+never refuses. The marker
 words, fan words and the closed feature list are printer-family facts kept in
 `crates/hotend-slicer/profiles/bambu-gcode-facts.toml` (`layer_marker` `CHANGE_LAYER`,
 `feature_prefix` `FEATURE:`, the settings block markers, part fans `M106` without `P` and `P1`,
@@ -2010,7 +2033,11 @@ printer layer's table because this crate does not depend on that layer.
    part fan first on after `cooling.part_fan_off_layers` layers (`fan_on_first_layer`); the feed
    rate of every layer 1 move at most the first layer speed (wall-bound features) or infill speed
    (fill-bound) plus 0.5 mm/s (`first_layer_too_fast`); brim moves on layer 1 exactly when a brim
-   is asked (`brim_missing`, `brim_unexpected`); no prime tower feature (`unexpected_prime_tower`).
+   is asked (`brim_missing`, `brim_unexpected`); support material exactly when supports are
+   asked: extruding moves under a support feature (`support_features` of
+   `profiles/bambu-gcode-facts.toml`: `Support`, `Support interface`, `Support transition`) on
+   any layer (`support_missing`, `support_unexpected`), support on layer 1 held to the first
+   layer speed of the walls; no prime tower feature (`unexpected_prime_tower`).
    The chamber fan during layer 1 is reported, never judged.
 `ProofReport` is `{status: passed | failed | incomplete, code, missing, echo: [{field, key, asked,
 echoed, ok, code}], facts: [{id, asked, measured, ok, code}]}`: parsed numbers, flags, Hotend's
@@ -2141,7 +2168,8 @@ extruder id the job assigned.
 - A file that states a filament density of 0, or a weight of 0 g for a centimetre or more of
   filament, was sliced with incomplete settings and is the error `unusable_output`.
 
-Other warning codes: `print_settings_missing`, `print_settings_proven`, `process_from_plan`,
+Other warning codes: `print_settings_missing`, `print_settings_proven`, `supports_at_edge`,
+`process_from_plan`,
 `material_from_plan`,
 `fake_slicer`, `slicer_version`, `slicer_version_mismatch`, `demo_profile`,
 `profile_compatibility`, `profile_keys_dropped`, `profile_overrides`, `unverified_profile_names`,
@@ -2152,14 +2180,17 @@ Other warning codes: `print_settings_missing`, `print_settings_proven`, `process
 `code`, not a result: `invalid_job`, `unknown_printer`, `out_of_reach`, `material_not_allowed`,
 `slicer_not_installed`, `slicer_version_refused`, `profile_not_found`, `profile_unusable`,
 `input_format`, `input_refused`, `bed_type_not_chosen`, `sandbox_unavailable`, `slicer_timeout`,
-`slicer_failed`, `result_missing`, `bed_type_not_applied`, `bed_temperature_not_applied`,
+`slicer_failed`, `pieces_conflict` (Bambu Studio's return code -101 with its message about
+G-code conflicts: pieces or their supports run into each other; nothing is used, and fewer
+copies on a plate is what can be done), `result_missing`, `bed_type_not_applied`, `bed_temperature_not_applied`,
 `positions_not_kept`, `positions_unknown`, `unusable_output`, `incomplete_result`,
 `hostile_output`, `io`, `internal_data`, `nozzle_not_supported`, the mapping codes
 `setting_unmeasured`, `setting_out_of_range`, `setting_key_denied`, `setting_key_missing`,
 `setting_not_numeric`, `setting_shape_mismatch`, `setting_not_applied`, the proof codes
 `proof_incomplete`, `profile_value_out_of_range`, `setting_not_applied`, `bed_type_not_applied`,
 `bed_temperature_not_applied`, `fan_on_first_layer`, `first_layer_too_fast`, `brim_missing`,
-`brim_unexpected`, `unexpected_filament_change`, `unexpected_prime_tower`, and for a project
+`brim_unexpected`, `support_missing`, `support_unexpected`, `unexpected_filament_change`,
+`unexpected_prime_tower`, and for a project
 `project_export_failed`, `project_not_self_contained`.
 
 **Reading the output.** The sliced file must be a regular file inside the job folder, not reached
@@ -2908,7 +2939,15 @@ into the core and has no entry (section 8).
    assumption; a record older than that field counts as not set) and
    `hotend_made_previews` (the slice's warning of that code, "plate previews made by
    Hotend: ...": the pictures Bambu Connect and the printer show are Hotend's renders, not
-   Bambu Studio's). A `bambu_connect` review of a file without the entries Bambu Connect
+   Bambu Studio's), and `supports_at_edge` (the slice's warning of that code: support
+   material reaches the edge of the reach, the slicer may have cut supports off there),
+   shown right after `supports_on`, and first of all `supports_on` when the plate's
+   current plan switches
+   supports on: the plan's own sentence (why, and that supports add filament and print time
+   and must be removed after printing), taken in the same check that holds the job to its
+   plan, so that any error of it forgets the review like a plan that changed. The window's
+   confirmation dialog and the terminal prompt show the warnings, this one first, before
+   the yes; `review_text`, which the confirmation is bound to, does not carry it. A `bambu_connect` review of a file without the entries Bambu Connect
    needs is refused with `not_importable` before the hand-off folder is resolved. For a `bambu_connect`
    review the core resolves the hand-off folder first and `handoff` is `HandOffTarget
    {folder, windows_folder, opener, opens}`: where the file would go (its Windows form under
@@ -3261,7 +3300,8 @@ which only receives. `hotend-core` turns on `lan-status`, never `lan`.
 per printer: identity (model code, serial prefixes), what a sliced file for the printer says and
 holds (`slice_file`: `printer_models`, `printer_settings_ids`, `nozzle_diameters_mm`, the entry
 names `entries` and `required_entries`), the build plates (`[[printer.plate]]`: `id`, `name`,
-optional `json_name`, `bed_max_c`, optional `z_trim_mm`; the plate table below), the nozzles
+optional `json_name`, `bed_max_c`, optional `z_trim_mm`, optional
+`z_trim_first_layer_bed_max_c`; the plate table below), the nozzles
 (`ids = {device_extruder, slicer_extruder}`, `reach`, optional `travel`, `max_speed`,
 `external_tray`) and machine limits; per protocol family: transport, storage, discovery, the
 `project_file` rules, AMS numbering, speed presets, known error codes and the G-code table with
@@ -3288,7 +3328,7 @@ plate without a row cannot be declared:
 | `id` | `name` (`curr_bed_type`) | `json_name` (`plate_<n>.json`) | `bed_max_c` | `z_trim_mm` | Measured in |
 | --- | --- | --- | --- | --- | --- |
 | `cool` | `Cool Plate` | `cool_plate` | 45 (seen 35 for PLA; the margin is chosen) | 0.022 | the first slice |
-| `textured-pei` | `Textured PEI Plate` | `textured_plate` | 120, the machine's limit, so the filament's limit binds (seen 65, then 60 for PLA) | 0.002 | two slices |
+| `textured-pei` | `Textured PEI Plate` | `textured_plate` | 120, the machine's limit, so the filament's limit binds (seen 65, then 60 for PLA) | 0.002, with a first-layer bed of at most 70 C (`z_trim_first_layer_bed_max_c`; measured 30 November 2026 in controlled pairs: 71 to 75 C give -0.003, PLA and PETG alike, the later layers' bed does not matter) | two slices |
 | `high-temp` | `High Temp Plate` | `hot_plate` | 70, a measured value (PETG), not the plate's limit; nothing hotter measured | 0.022 | seen in PLA and PETG slices, 30 November 2026 |
 | `engineering` | `Engineering Plate` | `eng_plate` | 70, a measured value (PETG), not the plate's limit; nothing hotter measured | 0.022 | seen in PLA and PETG slices, 30 November 2026 |
 
@@ -3300,7 +3340,9 @@ the filament's limit, and set no Z trim but 0 or the plate's `z_trim_mm` (the ar
 `plate_z_trim` of the `G29.1` row). A real slice is therefore acceptable only for the plate
 it was sliced for: each textured slice as a Cool Plate job fails on the name, the bed
 temperature and the trim, and the Cool Plate slice as a textured job on the name and the
-trim. The plan holds the bed to the same ceiling before anything is sliced: a PLA plan on
+trim. A plate with `z_trim_first_layer_bed_max_c` is planned with a first-layer bed of at
+most that value: a hotter plan is blocked before it is sliced (`first_layer_bed_unmeasured`),
+because the routine would set a trim the table refuses. The plan holds the bed to the same ceiling before anything is sliced: a PLA plan on
 the High Temp or Engineering Plate stays at or below 70 C (55 to 65), and a family that needs
 more there is blocked (`bed_limit_below_window`, a sentence that names the limit).
 

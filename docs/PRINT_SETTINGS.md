@@ -266,6 +266,7 @@ holds the question.
 | `nozzle_choice_unproven` | the spool feeds the auxiliary nozzle, or its slot is unknown to the printer data (NOZ-1) | |
 | `nozzle_size_unproven` | the baseline first layer (0.2 mm high, 0.5 mm wide) is not one the fitted nozzle prints | |
 | `bed_limit_below_window` | the printer's or the filament's highest bed temperature lies below the low end of the card's window for this plate: no bed temperature is both inside the window and allowed | |
+| `first_layer_bed_unmeasured` | the plan's first-layer bed is hotter than the printer data measured the plate's start routine with (`z_trim_first_layer_bed_max_c` of `bambu.toml`, 70 C on Textured PEI): above it the routine sets a Z trim Hotend has not measured. PETG at adhesion level 1 (75 C) on Textured PEI is the case. The sentence names the level, the bed and the limit, and what can be done: a wider footing so that a lower level suffices, another plate or another material | |
 | `facts_invalid` | the engine's facts were refused; the caller asks `RuleBook::refused_facts()` for this plan | |
 
 **Codes that need their own mapping.** Three codes of this crate need a sentence and a mapping
@@ -369,6 +370,30 @@ shape cannot talk a brim away.
   after a change, the planned brim is 8 to 10 mm where the rules asked for 3 to 5; a layout
   made with the smaller number lets brims merge or cross a keep-out. When the wider brim does
   not fit, that is `brim_does_not_fit`, not a narrower clearance.
+- **Room for supports.** With supports on, `[supports] reach_mm` of the rule data (14 mm,
+  judgment from the largest support reach measured, 13.5 mm) is added to that clearance. The
+  layout grows every footprint by the clearance on all sides, so the one number keeps each
+  piece 14 mm from the edge of the reach and from every keep-out zone and 28 mm from every
+  other piece, besides its brim's room; the plan says so in the note `supports_room`. The
+  clearance is passed, and the plate laid out again once when a plan needs more, exactly like
+  the brim's. The data check holds `reach_mm` at 20 mm at most, so that the widest brim
+  (15 mm) and its 1 mm plus it stay within the 40 mm a request may carry. When the rule
+  data cannot be read, the supports' room is that largest value, 20 mm, never 0. The core
+  sends the supports' part of the clearance as `supports_room`. A supported piece that fits
+  an empty plate with its brim's room but not with the supports' room as well is laid out
+  alone on a plate of its own, after the others, centred, with its brim's room only; its
+  plan gives the note `supports_room_short` in place of `supports_room` (the core reads it
+  from the plate's smaller `layout.clearance`). Pieces that fit with the whole room are laid
+  out as before.
+- **Known limit: supports at the plate edge.** Supports that would cross the edge of the
+  plate are cut off by the slicer without a word (measured 30 November 2026: a box at the
+  layout's margin had its supports end 1.39 mm from the edge, 3.9 mm short). Hotend keeps
+  room for supports in the layout, lays a piece too large for that room out alone and says
+  so, and warns when support material in the sliced file ends at the edge, but it cannot see
+  what was cut. The slice result and the
+  review carry the warning `supports_at_edge` when support material comes nearer than
+  `[supports] edge_warn_mm` (2.0 mm, judgment from one measurement: 1.39 mm cut off, 51.71
+  mm centred) to a side of the reach.
 - **Flexible material at level 2.** AD-6 keeps a flexible brim at 0 or 3 mm; level 2 still
   widens it like any other (5 to 6 mm), because the level exists to make the print hold and a
   flexible piece that came loose needs it too. Such a brim does not snap off, so the list then
@@ -593,6 +618,8 @@ the bed.
 | `settings_not_proven` | warning | the card is unproven (ABS, ASA); the list starts with `unproven` |
 | `bed_limited` | warning | PLT-2: a bed temperature was held at the printer's or the filament's limit |
 | `chamber_fan` | note | always: the chamber fan of the first layer is the printer's own |
+| `supports_room` | note | supports are on: each piece keeps `[supports] reach_mm` (14 mm) to the edge of the reach and to every keep-out zone and twice it to every other piece, on top of its brim's room |
+| `supports_room_short` | note | in place of `supports_room`: the plate holds a supported piece too large for the supports' room, laid out alone with its brim's room only; supports near the edge may be incomplete; turn the part so that its overhang faces inward, or split it |
 | `level_3` | note | level 3 |
 | `dedicated_hotend` | note | a flexible material |
 | `proven_baseline` | note | a proven baseline applies to the plate; the sentence names the day of the print |
@@ -935,8 +962,14 @@ The core hands `hotend-slicer` the plate's `PrintSettings` in the slice request
 - **Measured or refused.** A key is marked measured only when a real slice changed it and the
   sliced file stated the asked value: plate, brim kind (`outer`, and `none` since 18 November
   2026), brim width and gap, skirt, both first layer speeds, the Textured PEI bed pair, part fan
-  delay, auxiliary fan on the first layers and its limit, wall loops, supports off, prime tower
-  off and the filament colour. Any other field is used only when its value equals what the
+  delay, auxiliary fan on the first layers and its limit, wall loops, supports off and on
+  and supports asked from the bed only (measured 30 November 2026; the tree kind, the 30 degree
+  angle and "from anywhere" are the installed values, never written, so they are not marked
+  measured and are used only as installed), prime tower off and the filament colour. A support
+  value that is not measured (normal supports, another angle) is refused with a sentence that
+  says tree supports at the installed angle have been measured and this value has not, and
+  names what can be done to the part instead: turn it with `PRINT`, reshape the overhang, or
+  split it. Any other field is used only when its value equals what the
   installed profile already holds (nothing is written then). A different value is refused before
   the slicer runs with `setting_unmeasured`: "Hotend's <field> of <value> has never been
   measured with this slicer". So a plan with the measured recipe (level 1, 5 mm brim, Textured
@@ -948,7 +981,8 @@ The core hands `hotend-slicer` the plate's `PrintSettings` in the slice request
   commands: bed
   temperatures, part fan off and auxiliary fans at most the asked percentage, the part fan first
   on after `cooling.part_fan_off_layers` layers, feed rates at most the first layer speeds, the
-  brim exactly when asked, one filament, no prime tower. A file that fails, or does not show
+  brim exactly when asked, support material exactly when supports are asked (moves under a
+  support feature on any layer), one filament, no prime tower. A file that fails, or does not show
   enough to tell, is not a slice. The report holds parsed values and codes only; messages name a
   field by `Field::plain_name()`.
 - **Without settings.** A real slice without print settings runs with the installed profiles as
@@ -1101,7 +1135,8 @@ refuses unknown keys, so the new keys come only to a caller that asked in the ne
 | Field | Values | Default | Meaning |
 |---|---|---|---|
 | `stage` | `all`, `orient`, `plate` | `all` | which part of the preparation runs |
-| `clearance` | 0 to 20 mm | 0 | room kept free round every piece for its brim |
+| `clearance` | 0 to 40 mm | 0 | room kept free round every piece for its brim and, with supports on, its supports |
+| `supports_room` | 0 to 20 mm, at most `clearance` | 0 | how much of `clearance` is the supports' room; a piece that would lie on an empty plate with the rest of the clearance but not with all of it is laid out alone on a plate of its own, centred, with that smaller room, which its `layout.clearance` states |
 | `anchor` | `front_left`, `centre` | `front_left` | where the group of pieces lies on the plate |
 | `keepouts` | at most 16 of `{id, min: [x, y], max: [x, y]}` | none | boxes on the bed that pieces and brims stay off; `id` matches `^[a-z][a-z0-9_]{0,31}$` and is used once, `max` is larger than `min`, coordinates within 1000 mm |
 

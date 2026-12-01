@@ -89,11 +89,20 @@ pub struct PlanBasis {
     pub printer_id: String,
     pub max_layer_height_mm: f64,
     pub bed_limit_c: i64,
+    /// The highest first-layer bed temperature at which the plate's start routine was
+    /// measured (printer data, `z_trim_first_layer_bed_max_c`); `None` when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_layer_bed_measured_max_c: Option<i64>,
     pub feeds: Vec<FeedRecord>,
     /// The proven baseline of this printer, plate and material; absent when none is
     /// recorded (and then left out of the record, as before baselines existed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline: Option<ProvenBaseline>,
+    /// The plate's layout kept less room than the preparation asked for: a supported piece
+    /// laid out alone with its brim's room only. The plan then says so in its own note
+    /// (`supports_room_short`); left out of the record when false, as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_room_short: bool,
 }
 
 impl PlanBasis {
@@ -103,6 +112,7 @@ impl PlanBasis {
             .nozzle_diameter_mm
             .unwrap_or(DEFAULT_NOZZLE_DIAMETER);
         let (bed_limit_c, feeds) = printer_data(settings);
+        let first_layer_bed_measured_max_c = first_layer_bed_measured_max_c(settings);
         Self {
             facts,
             pieces,
@@ -117,9 +127,17 @@ impl PlanBasis {
             printer_id: settings.printer_id.clone(),
             max_layer_height_mm: ((nozzle_diameter_mm * MAX_LAYER_SHARE) * 100.0).round() / 100.0,
             bed_limit_c,
+            first_layer_bed_measured_max_c,
             feeds,
             baseline: None,
+            supports_room_short: false,
         }
+    }
+
+    /// See [`Self::supports_room_short`].
+    pub fn with_supports_room_short(mut self, short: bool) -> Self {
+        self.supports_room_short = short;
+        self
     }
 
     /// The same basis with the proven baseline of its printer, plate and material.
@@ -155,13 +173,18 @@ impl PlanBasis {
                 main: feed.main,
             });
         }
-        let printer = PrinterFacts::new(
+        let mut printer = PrinterFacts::new(
             self.nozzle_diameter_mm,
             self.max_layer_height_mm,
             self.bed_limit_c,
             feeds,
         )
         .map_err(|error| BasisProblem::Input(error.to_string()))?;
+        if let Some(bed) = self.first_layer_bed_measured_max_c {
+            printer = printer
+                .with_first_layer_bed_measured_max_c(bed)
+                .map_err(|error| BasisProblem::Input(error.to_string()))?;
+        }
         let baseline = match &self.baseline {
             Some(entry) => Some(
                 entry
@@ -202,11 +225,14 @@ impl PlanBasis {
 
     fn plan_with(&self, plate_type: Option<PlateType>) -> Result<ComputedPlan, ModelingError> {
         let book = RuleBook::builtin().map_err(defect)?;
-        let plan = match self.inputs(plate_type) {
+        let mut plan = match self.inputs(plate_type) {
             Ok(inputs) => book.plan(&inputs).map_err(defect)?,
             Err(BasisProblem::Facts) => book.refused_facts().map_err(defect)?,
             Err(BasisProblem::Input(message)) => return Err(ModelingError::Invalid(message)),
         };
+        if self.supports_room_short {
+            book.mark_supports_room_short(&mut plan).map_err(defect)?;
+        }
         let sha256 = plan.sha256().map_err(defect)?;
         Ok(ComputedPlan { plan, sha256 })
     }
@@ -216,6 +242,11 @@ impl PlanBasis {
     /// question the brim rules (which read only the geometry and the material) are run with
     /// each plate type in turn; `None` when none gives a plan.
     pub fn clearance_mm(&self) -> Result<Option<f64>, ModelingError> {
+        Ok(self.room_mm()?.map(Room::total))
+    }
+
+    /// [`Self::clearance_mm`] in its two parts: the brim's room and the supports' room.
+    pub fn room_mm(&self) -> Result<Option<Room>, ModelingError> {
         let mut tried = vec![self.plate_type()];
         tried.extend(
             [
@@ -229,7 +260,7 @@ impl PlanBasis {
         for plate_type in tried {
             let computed = self.plan_with(plate_type)?;
             if computed.plan.blocked.is_none() {
-                return Ok(Some(required_clearance(&computed.plan)));
+                return Ok(Some(required_room(&computed.plan)));
             }
             if computed
                 .plan
@@ -251,24 +282,79 @@ fn defect(error: impl std::fmt::Display) -> ModelingError {
     ))
 }
 
-/// The room a plan's brim needs round every piece: its width plus 1 mm, 0 without one.
+/// The room a plan needs round every piece, in mm: for its brim, and for its supports.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room {
+    /// The brim's width plus 1 mm; 0 without a brim.
+    pub brim_mm: f64,
+    /// `[supports] reach_mm` with supports on; 0 with supports off.
+    pub supports_mm: f64,
+}
+
+impl Room {
+    /// The clearance the layout keeps round every piece: both together.
+    pub fn total(self) -> f64 {
+        self.brim_mm + self.supports_mm
+    }
+}
+
+/// The room a plan needs round every piece, in mm: its brim's width plus 1 mm (0 without a
+/// brim), plus the room supports need when they are on.
 pub fn required_clearance(plan: &PrintPlan) -> f64 {
+    required_room(plan).total()
+}
+
+/// [`required_clearance`] in its two parts.
+pub fn required_room(plan: &PrintPlan) -> Room {
     let kind = plan.value(Field::BrimKind).and_then(|value| value.token());
     let width = plan
         .value(Field::BrimWidth)
         .and_then(|value| value.whole())
         .unwrap_or(0);
-    if kind.is_none_or(|kind| kind == "none") || width <= 0 {
+    let brim = if kind.is_none_or(|kind| kind == "none") || width <= 0 {
         0.0
     } else {
         width as f64 + 1.0
+    };
+    // With supports on, the room supports need is added (`[supports] reach_mm` of the rule
+    // data). The layout grows every piece's footprint by the clearance on every side, so
+    // one number keeps it from the reach edge and every keep-out zone (reach_mm) and from
+    // every other piece (twice it).
+    let supports = plan.value(Field::SupportsEnabled) == Some(hotend_settings::Value::Flag(true));
+    Room {
+        brim_mm: brim,
+        supports_mm: if supports {
+            support_room_from(
+                hotend_settings::RuleBook::builtin().map(|book| book.data().supports.reach_mm),
+            )
+        } else {
+            0.0
+        },
     }
+}
+
+/// The room supports need beside a piece, from `[supports] reach_mm` as read from the rule
+/// data. When it cannot be read, the largest room the data may give: never less room than
+/// the data would ask for, never 0.
+fn support_room_from<E>(read: Result<f64, E>) -> f64 {
+    read.unwrap_or(hotend_settings::ruledata::SUPPORT_REACH_MAX_MM)
 }
 
 /// The printer data the plan needs: the bed limit (the lowest of the plate's, the
 /// machine's and the filament family's) and the slots with the nozzle each feeds. The AMS
 /// slots feed the main nozzle in version 1 (rule NOZ-1); the outside holders feed the
 /// nozzle the printer data name for them.
+/// The highest first-layer bed temperature at which the printer data measured the start
+/// routine of the settings' plate (`z_trim_first_layer_bed_max_c`), when they have one.
+fn first_layer_bed_measured_max_c(settings: &Settings) -> Option<i64> {
+    let layer = crate::profiles::printer_layer_profile(&settings.printer_id)?;
+    let plate = layer.plate_by_id(settings.plate_type.as_deref()?)?;
+    plate
+        .z_trim_first_layer_bed_max_c
+        .filter(|bed| bed.is_finite())
+        .map(|bed| bed.floor() as i64)
+}
+
 fn printer_data(settings: &Settings) -> (i64, Vec<FeedRecord>) {
     let mut feeds = Vec::new();
     let Some(layer) = crate::profiles::printer_layer_profile(&settings.printer_id) else {
@@ -448,7 +534,15 @@ impl PlatePlan {
                 layout.items.len(),
             )
         });
-        let basis = PlanBasis::new(settings, facts, pieces).with_baseline(baseline);
+        // A plate laid out with less room than the preparation asked for holds a supported
+        // piece laid out alone with its brim's room only (the engine's layout record).
+        let short = layout
+            .and_then(|layout| layout.layout.as_ref())
+            .zip(preparation.clearance_mm)
+            .is_some_and(|(layout, asked)| layout.clearance + 1e-9 < asked);
+        let basis = PlanBasis::new(settings, facts, pieces)
+            .with_baseline(baseline)
+            .with_supports_room_short(short);
         let computed = basis.plan()?;
         Ok(Self {
             plate,
@@ -1155,6 +1249,199 @@ mod tests {
                 blocked.sentence
             );
         }
+    }
+
+    /// Textured PEI: above a 70 C first layer the start routine sets a Z trim Hotend has not
+    /// measured (controlled pairs, 30 November 2026), so a plan whose first layer is hotter
+    /// there is blocked before slicing, with what can be done. PETG at adhesion level 1 asks
+    /// for 75 C: blocked. PLA at level 1 (65 C) and PETG at level 0 (70 C) are not. On the
+    /// High Temp and Engineering plates the bed is held to their measured 70 C: PETG at
+    /// level 1 is clamped to 70 C there and not blocked.
+    #[test]
+    fn a_first_layer_hotter_than_the_measured_trim_condition_is_blocked_before_slicing() {
+        let facts = ring_facts();
+        let plan_of = |material: &str, family: &str, plate: &str, facts: &Value| {
+            let mut settings = settings();
+            settings.material.id = material.into();
+            settings.material.family = family.into();
+            settings.plate_type = Some(plate.into());
+            let mut facts = facts.clone();
+            facts["family"] = json!(family);
+            PlanBasis::new(&settings, facts.clone(), pieces(&facts))
+                .plan()
+                .unwrap()
+                .plan
+        };
+        let bed = |plan: &hotend_settings::PrintPlan| {
+            plan.decision(Field::FirstLayerBed)
+                .and_then(|decision| decision.value.whole())
+        };
+        let level = |plan: &hotend_settings::PrintPlan| {
+            plan.decision(Field::Level)
+                .and_then(|decision| decision.value.whole())
+        };
+
+        // The ring is at level 1 in PLA: 65 C on Textured PEI, inside the measured 70 C.
+        let pla = plan_of("pla-generic", "PLA", "textured-pei", &facts);
+        assert!(pla.blocked.is_none(), "{:?}", pla.blocked);
+        assert_eq!((level(&pla), bed(&pla)), (Some(1), Some(65)));
+
+        // PETG at level 1 asks for 75 C on Textured PEI: blocked, with what to do.
+        let petg = plan_of("petg-basic", "PETG", "textured-pei", &facts);
+        let blocked = petg
+            .blocked
+            .as_ref()
+            .unwrap_or_else(|| panic!("{:?}", bed(&petg)));
+        assert_eq!(blocked.code, "first_layer_bed_unmeasured");
+        for words in [
+            "PETG at adhesion level 1",
+            "first-layer bed of 75 C on the Textured PEI",
+            "Above 70 C",
+            "lower adhesion level",
+            "another plate or another material",
+        ] {
+            assert!(
+                blocked.sentence.contains(words),
+                "{words:?}: {}",
+                blocked.sentence
+            );
+        }
+
+        // PETG at level 0 (a calm part: the box) stays at 70 C and is not blocked.
+        // A calm plate: one 80 x 50 x 5 mm block, its whole underside on the bed, no hole and
+        // no fit at the bed. The facts stay consistent with one another (the plate's total
+        // contact, the strip width and the slenderness follow from the contact), or the
+        // plan would be blocked as `facts_invalid` instead.
+        let mut calm = facts.clone();
+        calm["total_contact_mm2"] = json!(4000.0);
+        let piece = &mut calm["pieces"][0];
+        piece["contact_mm2"] = json!(4000.0);
+        piece["contact_perimeter_mm"] = json!(260.0);
+        piece["strip_width_mm"] = json!(30.769231);
+        piece["contact_span_mm"] = json!(80.0);
+        piece["height_mm"] = json!(5.0);
+        piece["slenderness"] = json!(0.079057);
+        piece["inner_loops"] = json!([]);
+        piece["fit_at_bed"] = json!([]);
+        let petg_calm = plan_of("petg-basic", "PETG", "textured-pei", &calm);
+        assert!(petg_calm.blocked.is_none(), "{:?}", petg_calm.blocked);
+        assert_eq!((level(&petg_calm), bed(&petg_calm)), (Some(0), Some(70)));
+
+        // On High Temp and Engineering PETG at level 1 is held to the measured 70 C.
+        for plate in ["high-temp", "engineering"] {
+            let plan = plan_of("petg-basic", "PETG", plate, &facts);
+            assert!(plan.blocked.is_none(), "{plate}: {:?}", plan.blocked);
+            assert_eq!((level(&plan), bed(&plan)), (Some(1), Some(70)), "{plate}");
+        }
+    }
+
+    /// With supports on, the room supports need (`[supports] reach_mm`, 14 mm) is added to
+    /// the clearance the layout keeps round every piece, on top of the brim's; with supports
+    /// off nothing is added. The plan says so in one sentence.
+    #[test]
+    fn a_plan_with_supports_on_asks_the_layout_for_the_room_supports_need() {
+        let reach = hotend_settings::RuleBook::builtin()
+            .unwrap()
+            .data()
+            .supports
+            .reach_mm;
+        assert_eq!(reach, 14.0);
+        let mut settings = settings();
+        settings.plate_type = Some("textured-pei".into());
+        let plain = ring_facts();
+        // The same ring with 30 mm2 of overhang that is not classified: supports on.
+        let mut hanging = plain.clone();
+        hanging["pieces"][0]["overhang_mm2"] = json!(30.0);
+        hanging["pieces"][0]["overhang_over_part_mm2"] = json!(30.0);
+        hanging["pieces"][0]["overhang_regions"] = Value::Null;
+        let plan_of = |facts: &Value| {
+            PlanBasis::new(&settings, facts.clone(), pieces(facts))
+                .plan()
+                .unwrap()
+                .plan
+        };
+        let off = plan_of(&plain);
+        let on = plan_of(&hanging);
+        assert!(
+            off.blocked.is_none() && on.blocked.is_none(),
+            "{:?} {:?}",
+            off.blocked,
+            on.blocked
+        );
+        assert_eq!(
+            off.value(Field::SupportsEnabled),
+            Some(hotend_settings::Value::Flag(false))
+        );
+        assert_eq!(
+            on.value(Field::SupportsEnabled),
+            Some(hotend_settings::Value::Flag(true))
+        );
+        // The ring's level 1 brim (5 mm) is the same in both plans.
+        assert_eq!(required_clearance(&off), 6.0);
+        assert_eq!(required_clearance(&on), 6.0 + 14.0);
+        assert_eq!(
+            required_room(&on),
+            Room {
+                brim_mm: 6.0,
+                supports_mm: 14.0
+            }
+        );
+        assert_eq!(
+            required_room(&off),
+            Room {
+                brim_mm: 6.0,
+                supports_mm: 0.0
+            }
+        );
+        // Laid out before the plan is final, the same two parts.
+        let basis = PlanBasis::new(&settings, hanging.clone(), pieces(&hanging));
+        assert_eq!(
+            basis.room_mm().unwrap(),
+            Some(Room {
+                brim_mm: 6.0,
+                supports_mm: 14.0
+            })
+        );
+        assert_eq!(basis.clearance_mm().unwrap(), Some(20.0));
+        let room: Vec<&str> = on
+            .notes
+            .iter()
+            .filter(|note| note.code == "supports_room")
+            .map(|note| note.sentence.as_str())
+            .collect();
+        assert_eq!(
+            room,
+            [
+                "Supports need room: each piece is kept 14 mm from the edge of the printable \
+              area and from the parts of the bed the printer keeps free, and 28 mm from \
+              other pieces, so fewer pieces fit on a plate."
+            ]
+        );
+        assert!(off.notes.iter().all(|note| note.code != "supports_room"));
+    }
+
+    /// When the rule data cannot be read, supports get the largest room the data may give
+    /// (20 mm), never none.
+    #[test]
+    fn the_support_room_fails_closed_when_the_rule_data_cannot_be_read() {
+        assert_eq!(support_room_from::<&str>(Err("unreadable")), 20.0);
+        assert_eq!(
+            support_room_from::<&str>(Err("unreadable")),
+            hotend_settings::ruledata::SUPPORT_REACH_MAX_MM
+        );
+        assert_eq!(support_room_from::<&str>(Ok(14.0)), 14.0);
+    }
+
+    /// The widest brim a plan can have (the field's 15 mm) and its 1 mm, with the room
+    /// supports need, is a clearance the engine takes and the result check accepts.
+    #[test]
+    fn the_widest_clearance_a_plan_can_ask_for_is_one_the_engine_takes() {
+        let book = hotend_settings::RuleBook::builtin().unwrap();
+        let widest_brim = 15.0;
+        assert!(book.data().brim.limit.max_warp_high_mm as f64 <= widest_brim);
+        let widest = widest_brim + 1.0 + book.data().supports.reach_mm;
+        assert_eq!(widest, 30.0);
+        assert!(widest <= crate::engine::MAX_CLEARANCE_MM);
     }
 
     #[test]

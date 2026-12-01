@@ -37,7 +37,7 @@
 # crate fails when the two files disagree.
 
 schema = 5
-revision = "2026-11-30.2"
+revision = "2026-11-30.3"
 
 # ---------------------------------------------------------------------------------------
 # Printers
@@ -138,6 +138,13 @@ json_name = "textured_plate"
 bed_max_c = 120.0
 # Seen: 0.002, once, in the start routine of each textured slice, where the first slice
 # has 0.022.
+# Measured 30 November 2026 (real Bambu Studio 02.09.01.70, controlled pairs of the same job
+# with only `textured_plate_temp_initial_layer` changed, PETG and PLA, two parts): with a
+# first-layer bed of up to 70 C the start routine sets 0.002; from 71 C (71 to 75 C run) it
+# sets -0.003, which the G-code check refuses. The bed of the later layers does not change
+# it. `z_trim_first_layer_bed_max_c` is that measured 70 C: a plan whose first layer is
+# hotter on this plate is blocked before it is sliced.
+z_trim_first_layer_bed_max_c = 70.0
 z_trim_mm = 0.002
 verified = true
 source = "two textured slices (in a slice): names, 65 and 60 C and the trim; the ceiling is the machine's limit, not measured"

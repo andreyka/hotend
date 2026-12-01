@@ -497,3 +497,85 @@ def test_the_plate_ops_succeed_when_only_the_job_folder_is_writable(plates, name
     assert result["plates"] == free.result["plates"]
     assert confined.files() == free.files()
     assert ".engine-scratch" not in {p.name for p in confined.dir.iterdir()}
+
+
+def test_one_clearance_keeps_supported_pieces_from_the_edge_the_keepout_and_each_other():
+    """With supports on, the core lays a plate out with the support room (`[supports]
+    reach_mm`, 14 mm) added to the brim's clearance. The layout grows each footprint by it on
+    every side, so one number keeps every piece 14 mm from the edge of the reach and from a
+    keep-out zone, and 28 mm from every other piece."""
+    from hotend_engine.request import Keepout
+
+    reach_mm, margin, gap = 14.0, 5.0, 5.0
+    zone = Keepout(id="start_load_line", min=(55.0, 0.0), max=(145.0, 8.0))
+    for anchor in (prepare.FRONT_LEFT, prepare.CENTRE):
+        placed, unplaced = prepare.lay_out(items(12, (40.0, 30.0, 10.0), MAIN), gap=gap,
+                                           margin=margin, clearance=reach_mm,
+                                           keepouts=[zone], anchor=anchor)
+        assert placed and not unplaced
+        for entry in placed:
+            reach = entry.item.nozzle.reach
+            assert entry.low[0] >= reach.x[0] + reach_mm - 1e-6
+            assert entry.low[1] >= reach.y[0] + reach_mm - 1e-6
+            assert entry.high[0] <= reach.x[1] - reach_mm + 1e-6
+            assert entry.high[1] <= reach.y[1] - reach_mm + 1e-6
+            # From the zone: at least 14 mm on one axis (boxes apart by that much).
+            apart_x = max(zone.min[0] - entry.high[0], entry.low[0] - zone.max[0])
+            apart_y = max(zone.min[1] - entry.high[1], entry.low[1] - zone.max[1])
+            assert max(apart_x, apart_y) >= reach_mm - 1e-6, (anchor, entry.low, entry.high)
+        same_plate = [(a, b) for i, a in enumerate(placed) for b in placed[i + 1:]
+                      if a.plate == b.plate]
+        assert same_plate
+        for a, b in same_plate:
+            apart = max(b.low[0] - a.high[0], a.low[0] - b.high[0],
+                        b.low[1] - a.high[1], a.low[1] - b.high[1])
+            assert apart >= 2 * reach_mm - 1e-6, (anchor, a.low, b.low)
+
+
+def test_a_long_supported_piece_is_laid_out_alone_with_its_brims_room():
+    """One piece 225 mm long on the X2D's 256 mm reach with a 5 mm margin: it lies with its
+    brim's room (6 mm), not with the brim's and the supports' (6 + 14 mm). Without
+    `supports_room` (a request of before) it is unplaced as before, word for word; with it,
+    it is laid out alone on a plate of its own, centred, with its brim's room only, after
+    the pieces that fit with the whole room."""
+    piece = items(1, (225.0, 60.0, 20.0), MAIN)
+    placed, unplaced = prepare.lay_out(piece, gap=5.0, margin=5.0, clearance=20.0,
+                                       anchor=prepare.CENTRE)
+    assert placed == []
+    assert unplaced == [{
+        "name": "p.1", "part": "p", "copy": 1, "cause": "clearance",
+        "reason": ("it is 225.0 x 60.0 x 20.0 mm as turned for printing, larger than the "
+                   "main nozzle's reach of 246.0 x 246.0 x 260.0 mm (with a 5 mm margin and "
+                   "20 mm of clearance around it)")}]
+    small = items(3, (40.0, 30.0, 10.0), MAIN, "s")
+    for anchor in (prepare.CENTRE, prepare.FRONT_LEFT):
+        placed, unplaced = prepare.lay_out(piece + small, gap=5.0, margin=5.0, clearance=20.0,
+                                           anchor=anchor, supports_room=14.0)
+        assert unplaced == []
+        by_name = {entry.item.name: entry for entry in placed}
+        alone = by_name["p.1"]
+        # After the plate of the pieces that fit with the whole room, alone, centred.
+        assert [entry.plate for entry in placed if entry.item.name.startswith("s")] == [1] * 3
+        assert alone.plate == 2 and alone.clearance == 6.0
+        assert [entry.item.name for entry in placed if entry.plate == 2] == ["p.1"]
+        assert alone.low[0] + alone.high[0] == pytest.approx(256.0)
+        assert alone.low[1] + alone.high[1] == pytest.approx(256.0)
+        assert all(by_name[f"s.{n}"].clearance == 20.0 for n in (1, 2, 3))
+    # Too large even with its brim's room only: unplaced as before, nothing about supports.
+    wide = items(1, (240.0, 60.0, 20.0), MAIN)
+    placed, unplaced = prepare.lay_out(wide, gap=5.0, margin=5.0, clearance=20.0,
+                                       anchor=prepare.CENTRE, supports_room=14.0)
+    assert placed == []
+    assert unplaced == [{
+        "name": "p.1", "part": "p", "copy": 1, "cause": "clearance",
+        "reason": ("it is 240.0 x 60.0 x 20.0 mm as turned for printing, larger than the "
+                   "main nozzle's reach of 246.0 x 246.0 x 260.0 mm (with a 5 mm margin and "
+                   "20 mm of clearance around it)")}]
+    # Two such pieces: one plate each.
+    placed, unplaced = prepare.lay_out(items(2, (225.0, 60.0, 20.0), MAIN), gap=5.0,
+                                       margin=5.0, clearance=20.0, anchor=prepare.CENTRE,
+                                       supports_room=14.0)
+    assert unplaced == []
+    assert sorted((entry.item.name, entry.plate) for entry in placed) == [("p.1", 1),
+                                                                         ("p.2", 2)]
+    assert all(entry.clearance == 6.0 for entry in placed)

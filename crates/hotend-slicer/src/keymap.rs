@@ -874,7 +874,27 @@ impl Keymap {
             }
             _ => String::new(),
         };
+        let supports = row.is_some_and(|row| {
+            matches!(
+                row.field,
+                Field::SupportsEnabled
+                    | Field::SupportsKind
+                    | Field::SupportsThreshold
+                    | Field::SupportsWhere
+            )
+        });
         let message = match error.code {
+            // Tree supports at the installed angle are measured; another support value is
+            // not, and there is no other value a person can choose today: say what can be
+            // done to the part instead.
+            "setting_unmeasured" if supports => format!(
+                "Hotend's {field}{asked} has not been measured with this slicer: tree supports \
+                 at the installed angle have been, from the bed only or everywhere, but no real \
+                 slice has shown that the slicer applies this one, so nothing was sliced. What \
+                 can be done now: turn the part so that less of it hangs (the model's `PRINT` \
+                 setting), reshape the overhang (a chamfer, or a roof steeper than the \
+                 material's limit), or split the part into pieces that print without supports"
+            ),
             "setting_unmeasured" => format!(
                 "Hotend's {field}{asked} has never been measured with this slicer: no real \
                  slice has shown that the slicer applies it, and it differs from what the \
@@ -1140,6 +1160,7 @@ mod tests {
                 "additional_cooling_fan_speed",
                 "wall_loops",
                 "enable_support",
+                "support_on_build_plate_only",
                 "enable_prime_tower",
                 "filament_colour",
             ]
@@ -1461,13 +1482,54 @@ mod tests {
             resolve(brim, "no_brim", Some(&Json::String("auto_brim".into()))).unwrap(),
             Resolution::Write { changed: true, .. }
         ));
+        // Supports on and the plan's support values were measured on 30 November 2026;
+        // normal supports and another angle were not.
         let support = row("enable_support");
+        assert!(matches!(
+            resolve(support, "1", Some(&Json::String("0".into()))).unwrap(),
+            Resolution::Write { changed: true, .. }
+        ));
+        let kind = row("support_type");
         assert_eq!(
-            resolve(support, "1", Some(&Json::String("0".into())))
+            resolve(
+                kind,
+                "normal(auto)",
+                Some(&Json::String("tree(auto)".into()))
+            )
+            .unwrap_err()
+            .code,
+            "setting_unmeasured"
+        );
+        let angle = row("support_threshold_angle");
+        assert_eq!(
+            resolve(angle, "40", Some(&Json::String("30".into())))
                 .unwrap_err()
                 .code,
             "setting_unmeasured"
         );
+        // The refusal of an unmeasured support value names what can be done to the part and
+        // no choice the person does not have.
+        let text = keymap()
+            .error(
+                &MapError {
+                    key: "support_type".into(),
+                    code: "setting_unmeasured",
+                    detail: String::new(),
+                },
+                None,
+            )
+            .to_string();
+        for words in [
+            "support kind",
+            "has not been measured",
+            "tree supports at the installed angle have been",
+            "PRINT",
+            "reshape the overhang",
+            "split the part",
+        ] {
+            assert!(text.contains(words), "{words:?}: {text}");
+        }
+        assert!(!text.contains("Choose the value"), "{text}");
         // Numbers compare as numbers.
         let gap = row("brim_object_gap");
         assert!(matches!(

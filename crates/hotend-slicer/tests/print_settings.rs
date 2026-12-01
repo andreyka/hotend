@@ -185,6 +185,68 @@ G1 X19.8 Y29.8 Z0.8 E1
         assert!(!dir.path.join("ran.txt").exists());
     }
 
+    /// Supports on, tree, at the installed angle are measured; a support kind or an angle
+    /// that is not is refused before the program runs, with the asked value and what can
+    /// be done to the part instead.
+    #[test]
+    fn a_support_kind_or_angle_never_measured_is_refused_with_what_can_be_done() {
+        use hotend_settings::model::{Field, Value};
+        if !sandbox_ready("a_support_kind_or_angle_never_measured_is_refused_with_what_can_be_done")
+        {
+            return;
+        }
+        let tree = recipe_tree();
+        // The installed process holds supports off, tree, 30 degrees, everywhere.
+        tree.put(
+            "process",
+            "0.20mm Standard @BBL X2D",
+            r#"{"type": "process", "name": "0.20mm Standard @BBL X2D", "from": "system",
+                "instantiation": "true", "inherits": "fdm_process_common",
+                "layer_height": "0.2", "initial_layer_print_height": "0.2",
+                "brim_width": "5", "brim_object_gap": "0.1",
+                "skirt_loops": "0", "initial_layer_speed": ["50", "50", "50", "50", "50", "50"],
+                "initial_layer_infill_speed": ["105", "105", "105", "105", "105", "105"],
+                "enable_support": "0", "support_type": "tree(auto)",
+                "support_threshold_angle": "30", "support_on_build_plate_only": "0",
+                "enable_prime_tower": "1",
+                "sparse_infill_density": "15%", "sparse_infill_pattern": "grid",
+                "seam_position": "aligned",
+                "compatible_printers": ["Bambu Lab X2D 0.4 nozzle"]}"#,
+        );
+        let slicer = tree.slicer();
+        let dir = JobDir::new(&["box_20x30x10.3mf"]);
+        let ran = Script::new(SlicerKind::BambuStudio, "echo ran > ran.txt");
+        for (field, value, said) in [
+            (
+                Field::SupportsKind,
+                Value::Token("normal"),
+                "support kind of normal",
+            ),
+            (
+                Field::SupportsThreshold,
+                Value::Whole(40),
+                "support angle of 40",
+            ),
+        ] {
+            let mut job = recipe_job(&dir);
+            job.print_settings = Some(supported_settings_asking(field, value));
+            let error = slicer.slice_with(&ran.installation, &job).unwrap_err();
+            assert_eq!(error.code(), "setting_unmeasured", "{error}");
+            let text = error.to_string();
+            for words in [
+                said,
+                "has not been measured",
+                "tree supports at the installed angle have been",
+                "PRINT",
+                "reshape the overhang",
+                "split the part",
+            ] {
+                assert!(text.contains(words), "{words:?}: {text}");
+            }
+            assert!(!dir.path.join("ran.txt").exists());
+        }
+    }
+
     #[test]
     fn plate_nozzle_and_missing_settings_are_named() {
         if !sandbox_ready("plate_nozzle_and_missing_settings_are_named") {

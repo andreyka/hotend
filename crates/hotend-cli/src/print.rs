@@ -685,6 +685,75 @@ mod tests {
         .unwrap()
     }
 
+    /// The plan's sentence on supports is printed before the question, as the first of the
+    /// warnings, whole; the review text it is not part of stays as it is.
+    #[test]
+    fn the_supports_sentence_is_shown_before_the_question() {
+        let mut shown_review = review("Print file \"plate_1.gcode.3mf\".");
+        let mut supports = shown_review.warnings[0].clone();
+        supports.code = "supports_on".to_owned();
+        supports.message = "Supports are on because of 2 overhanging areas, the largest about 14 mm2. Bambu Studio decides the exact places. They add filament and print time, and must be removed after printing.".to_owned();
+        shown_review.warnings.insert(0, supports);
+        // Many warnings: the supports sentence still comes first and whole.
+        for i in 0..14 {
+            let mut other = shown_review.warnings[1].clone();
+            other.message = format!("lint finding {i}");
+            shown_review.warnings.push(other);
+        }
+        let shown = shown_text(&shown_review);
+        let at = shown
+            .find("- supports_on (line 0): Supports are on because of 2 overhanging areas, the largest about 14 mm2. Bambu Studio decides the exact places. They add filament and print time, and must be removed after printing.")
+            .unwrap_or_else(|| panic!("{shown}"));
+        assert!(
+            at > shown.find(&shown_review.review_text).unwrap(),
+            "{shown}"
+        );
+        assert_eq!(
+            shown_review.review_text,
+            "Print file \"plate_1.gcode.3mf\"."
+        );
+    }
+
+    /// Support material at the edge of the reach: the warning is printed before the
+    /// question, whole, right after the plan's sentence on supports, even among many lint
+    /// findings.
+    #[test]
+    fn the_supports_at_edge_warning_is_shown_next_to_supports_on() {
+        let mut shown_review = review("Print file \"plate_1.gcode.3mf\".");
+        let lint = shown_review.warnings[0].clone();
+        let mut supports = lint.clone();
+        supports.code = "supports_on".to_owned();
+        supports.message = "Supports are on because of 2 overhanging areas, the largest about 14 mm2. Bambu Studio decides the exact places. They add filament and print time, and must be removed after printing.".to_owned();
+        let mut edge = lint.clone();
+        edge.code = "supports_at_edge".to_owned();
+        edge.message = "support material reaches the front (low Y) edge (1.39 mm from it) of the printable area, nearer than 2 mm; the slicer may have cut supports off there without saying so. Check the overhang near that edge, or move or turn the part".to_owned();
+        shown_review.warnings = [supports, edge]
+            .into_iter()
+            .chain((0..14).map(|i| {
+                let mut other = lint.clone();
+                other.message = format!("lint finding {i}");
+                other
+            }))
+            .collect();
+        let shown = shown_text(&shown_review);
+        let supports_at = shown
+            .find("- supports_on (line 0): Supports are on because")
+            .unwrap_or_else(|| panic!("{shown}"));
+        let edge_at = shown
+            .find("- supports_at_edge (line 0): support material reaches the front (low Y) edge (1.39 mm from it) of the printable area, nearer than 2 mm; the slicer may have cut supports off there without saying so. Check the overhang near that edge, or move or turn the part")
+            .unwrap_or_else(|| panic!("{shown}"));
+        assert!(supports_at < edge_at, "{shown}");
+        // Next to it: no other warning between the two.
+        assert!(
+            !shown[supports_at..edge_at].contains("lint finding"),
+            "{shown}"
+        );
+        assert!(
+            edge_at > shown.find(&shown_review.review_text).unwrap(),
+            "{shown}"
+        );
+    }
+
     /// The terminal shows the printer layer's review text as it is: every character, in
     /// one piece, each line flush left, between the lines the CLI adds.
     #[test]

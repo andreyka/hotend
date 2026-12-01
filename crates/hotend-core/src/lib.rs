@@ -73,8 +73,9 @@ pub use crate::engine::{
 };
 pub use crate::gateway::{
     ContentItem, GatewayPolicy, HOTEND_MADE_PREVIEWS, PlacedPiece, PlateRenders,
-    ProjectExportSummary, ProjectKeys, SliceBackend, SliceBed, SliceError, SliceOutcome,
-    SliceRequest, SliceSummary, SlicerCatalogue, SlicerInstallation, ToolOutcome, ToolSpec,
+    ProjectExportSummary, ProjectKeys, SUPPORTS_AT_EDGE, SliceBackend, SliceBed, SliceError,
+    SliceOutcome, SliceRequest, SliceSummary, SlicerCatalogue, SlicerInstallation, ToolOutcome,
+    ToolSpec,
 };
 pub use crate::jobs::JobConfig;
 pub use crate::modeling::{

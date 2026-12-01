@@ -339,6 +339,21 @@ pub fn corpus() -> Vec<(String, PlanInputs)> {
             }
         }
     }
+    // Textured PEI with the printer data's measured first-layer bed for its trim (70 C): PETG
+    // at level 1 asks for more and is blocked; at level 0 it is not.
+    for level in 0..=1u8 {
+        let mut inputs = inputs(Family::Petg, PlateType::TexturedPei, vec![calm()]);
+        inputs.history = History::new(level, None).unwrap();
+        inputs.printer = inputs
+            .printer
+            .clone()
+            .with_first_layer_bed_measured_max_c(70)
+            .unwrap();
+        push(
+            &format!("PETG/textured-pei/L{level}/measured-trim-bed"),
+            inputs,
+        );
+    }
     // Every intent, with what is verified today and with everything.
     for intent in Intent::ALL.iter().copied() {
         for (label, caps) in [("measured", measured()), ("everything", everything())] {

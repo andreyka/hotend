@@ -790,6 +790,16 @@ impl Slicer {
             SlicerKind::PrusaSlicer => None,
         };
         if let Some(report) = report.as_ref().filter(|report| !report.succeeded()) {
+            // The one refusal measured with its own meaning: matched on its return code and
+            // the form of its message, nothing else.
+            if report.return_code == CONFLICT_RETURN_CODE
+                && report
+                    .error
+                    .trim_start()
+                    .starts_with(CONFLICT_MESSAGE_START)
+            {
+                return Err(SlicerError::Conflict);
+            }
             let words = if report.error.is_empty() {
                 "it gave no message.".to_owned()
             } else {
@@ -1068,11 +1078,28 @@ impl Slicer {
                 if !report.passed() {
                     return Err(report.error());
                 }
+                let mut report = report;
                 warnings.push(SliceWarning::new(
                     "print_settings_proven",
                     "the sliced file states every print setting Hotend asked for, and its \
                      first layer was checked: bed, fans, speeds and brim",
                 ));
+                // Support material at the edge of the reach: the slicer may have cut
+                // supports off there without saying so. A warning, never a refusal.
+                if let Some((x, y)) = job_reach(job, printer) {
+                    report.support_edge = crate::proof::SupportEdge::of(&scan, x, y);
+                }
+                let below = hotend_settings::RuleBook::builtin()
+                    .map_err(|error| SlicerError::Data {
+                        file: "hotend-settings data/print-rules.toml",
+                        message: error.to_string(),
+                    })?
+                    .data()
+                    .supports
+                    .edge_warn_mm;
+                if let Some(message) = report.support_edge.and_then(|edge| edge.warning(below)) {
+                    warnings.push(SliceWarning::new(hotend_core::SUPPORTS_AT_EDGE, message));
+                }
                 Some(report)
             }
             _ => None,
@@ -1098,6 +1125,12 @@ impl Slicer {
         ))
     }
 }
+
+/// The return code and the start of the message with which Bambu Studio refuses a plate
+/// whose pieces or supports run into each other (measured 30 November 2026, Linux command
+/// line 02.09.01.70).
+pub const CONFLICT_RETURN_CODE: i64 = -101;
+pub const CONFLICT_MESSAGE_START: &str = "G-code conflicts detected";
 
 /// What [`Slicer::setup`] prepared for the runs of one job.
 struct Setup<'a> {
@@ -1217,6 +1250,32 @@ fn check_bed(
         plate_type: stated,
         temperature_c: parsed.bed_temperature_c,
     })
+}
+
+/// The reach every nozzle the job uses has in common, X and Y in mm: the largest low and
+/// the smallest high limit (support material near the tightest edge may be cut off there);
+/// `None` when no filament of the job names a nozzle of the printer.
+fn job_reach(job: &SliceJob, printer: &Printer) -> Option<([f64; 2], [f64; 2])> {
+    let mut nozzles: Vec<&crate::printer::Nozzle> = Vec::new();
+    for filament in &job.filaments {
+        if let Some(nozzle) = printer.nozzle(filament.nozzle_id)
+            && !nozzles.iter().any(|known| std::ptr::eq(*known, nozzle))
+        {
+            nozzles.push(nozzle);
+        }
+    }
+    if nozzles.is_empty() {
+        return None;
+    }
+    let reach = |pick: fn(&crate::printer::Reach) -> [f64; 2]| {
+        nozzles
+            .iter()
+            .map(|nozzle| pick(&nozzle.reach))
+            .fold([f64::NEG_INFINITY, f64::INFINITY], |[low, high], [a, b]| {
+                [low.max(a), high.min(b)]
+            })
+    };
+    Some((reach(|r| r.x), reach(|r| r.y)))
 }
 
 /// Compares where the sliced file prints with where the nozzles can go and, when the
@@ -1746,6 +1805,42 @@ mod tests {
             assert!(meta.file_type().is_dir(), "{name}");
             assert_eq!(std::fs::read_dir(job_dir.join(name)).unwrap().count(), 0);
         }
+    }
+
+    /// The support edge warning is measured against the tightest limits of the nozzles
+    /// the job uses: on the X2D the auxiliary nozzle reaches from X 20.5 mm, so with
+    /// both nozzles support material at X 21 mm is 0.5 mm from the edge and warns; with the
+    /// main nozzle alone it is 21 mm away and does not.
+    #[test]
+    fn the_support_edge_is_measured_against_the_tightest_reach_of_the_jobs_nozzles() {
+        let facts = PrinterFacts::builtin().unwrap();
+        let x2d = facts.printer("bambu-x2d").unwrap();
+        let dir = Path::new("/unused");
+        let main = job(dir, vec![filament(1, 1)]);
+        let both = job(dir, vec![filament(1, 0), filament(2, 1)]);
+        assert_eq!(job_reach(&main, x2d), Some(([0.0, 256.0], [0.0, 256.0])));
+        assert_eq!(job_reach(&both, x2d), Some(([20.5, 256.0], [0.0, 256.0])));
+        assert_eq!(job_reach(&job(dir, vec![filament(1, 7)]), x2d), None);
+        let text = "G90\nM83\n; CHANGE_LAYER\n; FEATURE: Support\nG1 X21 Y100\nG1 X40 Y100 E0.4\n";
+        let scanned = crate::proof::scan(
+            text.as_bytes(),
+            crate::proof::GcodeFacts::builtin().unwrap(),
+            &{
+                crate::output::gcode::ScanLimits {
+                    header_bytes: 1 << 20,
+                    scan_bytes: 1 << 30,
+                    line_bytes: 4096,
+                }
+            },
+        );
+        let edge = |job: &SliceJob| {
+            let (x, y) = job_reach(job, x2d).unwrap();
+            crate::proof::SupportEdge::of(&scanned, x, y).unwrap()
+        };
+        assert_eq!(edge(&main).x_low_mm, 21.0);
+        assert_eq!(edge(&main).warning(2.0), None);
+        assert_eq!(edge(&both).x_low_mm, 0.5);
+        assert_eq!(edge(&both).near(2.0), [("left (low X)", 0.5)]);
     }
 
     #[test]

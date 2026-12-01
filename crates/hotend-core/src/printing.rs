@@ -779,30 +779,44 @@ fn nozzle_size_assumed(declared: &DeclaredJob, record_job: &Value) -> Option<Lin
 /// says so: the person sees, before confirming, that the pictures Bambu Connect and the
 /// printer show are not Bambu Studio's.
 fn hotend_made_previews(summary: &SliceSummary) -> Option<LintFinding> {
+    slice_notice(summary, crate::gateway::HOTEND_MADE_PREVIEWS)
+}
+
+/// The warning that support material reaches the edge of the reach, when the slice says
+/// so: the person sees, before confirming, that the slicer may have cut supports off.
+fn supports_at_edge(summary: &SliceSummary) -> Option<LintFinding> {
+    slice_notice(summary, crate::gateway::SUPPORTS_AT_EDGE)
+}
+
+/// A warning of the slice, by its code, as a finding of the review.
+fn slice_notice(summary: &SliceSummary, code: &str) -> Option<LintFinding> {
     let warning = summary
         .warnings
         .iter()
-        .find(|warning| warning.code == crate::gateway::HOTEND_MADE_PREVIEWS)?;
+        .find(|warning| warning.code == code)?;
     Some(LintFinding {
         severity: LintSeverity::Warning,
-        code: crate::gateway::HOTEND_MADE_PREVIEWS.to_owned(),
+        code: code.to_owned(),
         line: 0,
         message: truncate(&warning.message, 600),
         excerpt: String::new(),
     })
 }
 
-/// The warnings of a print review, in the order they are shown. The notice that the plate
-/// previews are Hotend's comes first: the native dialog and the command line show only
-/// the first warnings, and the linter can report many.
+/// The warnings of a print review, in the order they are shown. The warning that support
+/// material reaches the edge comes first (the core puts the plan's `supports_on` sentence
+/// before it, so the two stand together), then the notice that the plate previews are
+/// Hotend's: the native dialog and the command line show only the first warnings, and the
+/// linter can report many.
 fn review_warnings(
+    edge: Option<LintFinding>,
     previews: Option<LintFinding>,
     built_for_other: Option<LintFinding>,
     lint: impl Iterator<Item = LintFinding>,
     nozzle_size_assumed: Option<LintFinding>,
 ) -> Vec<LintFinding> {
-    previews
-        .into_iter()
+    edge.into_iter()
+        .chain(previews)
         .chain(built_for_other)
         .chain(lint)
         .chain(nozzle_size_assumed)
@@ -1449,6 +1463,7 @@ impl PrintService {
             summary: summary_of(&checked),
             review_text: checked.summary().review_text(),
             warnings: review_warnings(
+                supports_at_edge(&summary),
                 hotend_made_previews(&summary),
                 built_for_other,
                 checked.lint().findings.iter().map(Into::into),
@@ -2175,6 +2190,7 @@ mod review_order_tests {
         .expect("a slice summary");
         let lint: Vec<LintFinding> = (0..8).map(|i| finding(&format!("lint_{i}"))).collect();
         let warnings = review_warnings(
+            supports_at_edge(&summary),
             hotend_made_previews(&summary),
             Some(finding("built_for_other")),
             lint.into_iter(),
@@ -2197,5 +2213,41 @@ mod review_order_tests {
         }))
         .expect("a slice summary");
         assert!(hotend_made_previews(&plain).is_none());
+        assert!(supports_at_edge(&plain).is_none());
+    }
+
+    /// Support material at the edge: the slice's warning is the first of the review's
+    /// own, before the previews notice and many lint findings, word for word; the core puts
+    /// the plan's `supports_on` sentence before it.
+    #[test]
+    fn the_supports_at_edge_warning_comes_first_among_many() {
+        let edge = "support material reaches the front (low Y) edge (1.39 mm from it) of the \
+                    printable area, nearer than 2 mm; the slicer may have cut supports off \
+                    there without saying so. Check the overhang near that edge, or move or \
+                    turn the part";
+        let summary: SliceSummary = serde_json::from_value(serde_json::json!({
+            "status": "ok", "output": "output/plate_1.gcode.3mf", "sha256": "ab",
+            "time_s": 60.0, "filament": [], "layers": 1,
+            "warnings": [
+                {"code": "print_settings_proven", "message": "proven"},
+                {"code": "hotend_made_previews", "message": "previews"},
+                {"code": "supports_at_edge", "message": edge}
+            ],
+            "slicer": {"name": "BambuStudio", "version": "02.09.01.70"}
+        }))
+        .expect("a slice summary");
+        let lint: Vec<LintFinding> = (0..8).map(|i| finding(&format!("lint_{i}"))).collect();
+        let warnings = review_warnings(
+            supports_at_edge(&summary),
+            hotend_made_previews(&summary),
+            None,
+            lint.into_iter(),
+            None,
+        );
+        let codes: Vec<&str> = warnings.iter().map(|w| w.code.as_str()).collect();
+        assert_eq!(&codes[..2], ["supports_at_edge", "hotend_made_previews"]);
+        assert_eq!(warnings.len(), 10);
+        assert_eq!(warnings[0].message, edge);
+        assert_eq!(warnings[0].severity, LintSeverity::Warning);
     }
 }

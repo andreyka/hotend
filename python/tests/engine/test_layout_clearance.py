@@ -299,8 +299,14 @@ def test_the_layout_fields_of_a_request():
     gauge = parse_request({"op": "gauge", "stage": "orient"})
     assert isinstance(gauge, GaugeRequest) and gauge.print_settings is True
     assert parse_request({"op": "gauge"}).print_settings is False
-    # Naming any one of the four fields speaks the interface, also with its default value.
-    for field in ({"stage": "all"}, {"clearance": 0}, {"anchor": "front_left"}, {"keepouts": []}):
+    assert plain.supports_room == 0.0
+    supported = parse_request({"op": "prepare", "clearance": 20.0, "supports_room": 14.0})
+    assert (supported.clearance, supported.supports_room) == (20.0, 14.0)
+    assert parse_request({"op": "prepare", "clearance": 14.0,
+                          "supports_room": 14.0}).supports_room == 14.0
+    # Naming any one of the five fields speaks the interface, also with its default value.
+    for field in ({"stage": "all"}, {"clearance": 0}, {"supports_room": 0},
+                  {"anchor": "front_left"}, {"keepouts": []}):
         assert parse_request({"op": "prepare", **field}).print_settings is True
     # A margin or a gap alone is a request of before.
     assert parse_request({"op": "prepare", "margin": 5.0, "gap": 3.0}).print_settings is False
@@ -310,7 +316,11 @@ def test_the_layout_fields_of_a_request():
     {"stage": "slice"},
     {"stage": None},
     {"clearance": -0.1},
-    {"clearance": 20.5},
+    {"clearance": 40.5},
+    {"clearance": 20.0, "supports_room": 20.5},
+    {"clearance": 10.0, "supports_room": 14.0},
+    {"clearance": 20.0, "supports_room": -1.0},
+    {"clearance": 20.0, "supports_room": "14"},
     {"clearance": float("nan")},
     {"clearance": float("inf")},
     {"clearance": "6; M104 S300"},

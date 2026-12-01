@@ -684,7 +684,7 @@
       "rule": "SUP-1",
       "basis": "judgment",
       "sentence_id": "supports.on.one",
-      "sentence": "Supports are on because of one overhanging area of about 60 mm2. Bambu Studio decides the exact places.",
+      "sentence": "Supports are on because of one overhanging area of about 60 mm2. Bambu Studio decides the exact places. They add filament and print time, and must be removed after printing.",
       "envelope": {
         "set": {
           "allowed": [
@@ -755,7 +755,7 @@
       "rule": "SUP-3",
       "basis": "judgment",
       "sentence_id": "supports.where.bed_only",
-      "sentence": "Supports stand on the bed only.",
+      "sentence": "Hotend asks the slicer for supports from the bed only, and the sliced file must state it; where the slicer puts them is its own choice.",
       "envelope": {
         "set": {
           "allowed": [
@@ -1008,6 +1008,10 @@
     {
       "code": "chamber_fan",
       "sentence": "During the first layer the printer runs its chamber fan at half speed. No setting changes that, and Hotend leaves it to the printer."
+    },
+    {
+      "code": "supports_room",
+      "sentence": "Supports need room: each piece is kept 14 mm from the edge of the printable area and from the parts of the bed the printer keeps free, and 28 mm from other pieces, so fewer pieces fit on a plate."
     }
   ],
   "blocked": null,

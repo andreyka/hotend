@@ -214,15 +214,21 @@ def _plain_zero(value: float) -> float:
 # The lengths of a layout are numbers and nothing else: strict, so that no text ("6") and
 # no flag (true) is read as a length. A whole number is a number.
 Length = Annotated[float, Field(ge=0, le=50, strict=True), AfterValidator(_plain_zero)]
-# Room kept free around every piece for its brim (PrepareRequest.clearance).
-Clearance = Annotated[float, Field(ge=0, le=20, strict=True), AfterValidator(_plain_zero)]
+# Room kept free around every piece for its brim and, with supports on, for its supports
+# (PrepareRequest.clearance): the widest brim (15 mm) and its 1 mm plus the support room (at
+# most 20 mm) fit within 40.
+Clearance = Annotated[float, Field(ge=0, le=40, strict=True), AfterValidator(_plain_zero)]
 BedCoordinate = Annotated[float, Field(ge=-1000, le=1000, strict=True),
                           AfterValidator(_plain_zero)]
 Stage = Literal["all", "orient", "plate"]
 Anchor = Literal["front_left", "centre"]
 # The request fields of the print settings feature. A request that names none of them is
 # answered exactly as before the feature existed (`_PlateRequest.print_settings`).
-_PRINT_SETTINGS_FIELDS = frozenset({"stage", "clearance", "anchor", "keepouts"})
+_PRINT_SETTINGS_FIELDS = frozenset({"stage", "clearance", "supports_room", "anchor",
+                                    "keepouts"})
+# How much of the clearance is the room supports need (PrepareRequest.supports_room): at
+# most the rule data's largest value, 20 mm.
+SupportsRoom = Annotated[float, Field(ge=0, le=20, strict=True), AfterValidator(_plain_zero)]
 
 
 class Keepout(_Strict):
@@ -253,6 +259,9 @@ class _PlateRequest(_Request):
     # Grown onto every footprint before the layout: the widest brim plus what is to stay
     # free around it. The print settings rules choose the brim; the engine only makes room.
     clearance: Clearance = 0.0
+    # How much of `clearance` is the supports' room, so that a piece unplaced for it is told
+    # so (a narrower brim does not help it). Never more than `clearance`.
+    supports_room: SupportsRoom = 0.0
     # `centre`: the pieces of a plate are moved together to the middle of the reach.
     anchor: Anchor = "front_left"
     keepouts: tuple[Keepout, ...] = Field(default=(), max_length=16)
@@ -262,6 +271,8 @@ class _PlateRequest(_Request):
         ids = [zone.id for zone in self.keepouts]
         if len(set(ids)) != len(ids):
             raise ValueError("keepouts names a zone twice")
+        if self.supports_room > self.clearance:
+            raise ValueError("supports_room is part of clearance and cannot be larger")
         return self
 
     @property

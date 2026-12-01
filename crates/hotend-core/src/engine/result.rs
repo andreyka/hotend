@@ -1052,8 +1052,9 @@ const STAGES: [&str; 3] = ["all", "orient", "plate"];
 const ANCHORS: [&str; 2] = ["front_left", "centre"];
 /// Causes an unplaced piece may name.
 const CAUSES: [&str; 4] = ["clearance", "keepout", "too_large", "no_reach"];
-/// The largest clearance a request may ask for, mm.
-const MAX_CLEARANCE_MM: f64 = 20.0;
+/// The largest clearance a request may ask for, mm: the widest brim (15 mm) and its 1 mm
+/// plus the room supports need (`[supports] reach_mm`, at most 20 mm) fit within it.
+pub(crate) const MAX_CLEARANCE_MM: f64 = 40.0;
 /// The largest margin or offset a layout may state, mm.
 const MAX_LAYOUT_MM: f64 = 1000.0;
 
@@ -1322,7 +1323,7 @@ mod tests {
         assert!(result(plate.clone(), keepout(collision), "plate").is_ok());
         assert!(result(plate.clone(), keepout(json!([])), "later").is_err());
         let mut bad_layout = plate.clone();
-        bad_layout["layout"]["clearance"] = json!(25.0);
+        bad_layout["layout"]["clearance"] = json!(40.5);
         assert!(result(bad_layout, keepout(json!([])), "plate").is_err());
         let mut bad_anchor = plate.clone();
         bad_anchor["layout"]["anchor"] = json!("middle");

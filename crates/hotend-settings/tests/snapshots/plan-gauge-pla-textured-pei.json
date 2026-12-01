@@ -697,8 +697,8 @@
       "source": "rule",
       "rule": "SUP-4",
       "basis": "stock",
-      "sentence_id": "supports.kind.tree",
-      "sentence": "Tree supports, the standard kind.",
+      "sentence_id": "supports.kind.tree.off",
+      "sentence": "Supports are off. If they were switched on, they would be tree supports, the standard kind.",
       "envelope": {
         "set": {
           "allowed": [
@@ -720,8 +720,8 @@
       "source": "rule",
       "rule": "SUP-2",
       "basis": "stock",
-      "sentence_id": "supports.threshold",
-      "sentence": "Faces flatter than 30 degrees from horizontal get support, the standard value.",
+      "sentence_id": "supports.threshold.off",
+      "sentence": "Supports are off. If they were switched on, faces flatter than 30 degrees from horizontal would get support, the standard value.",
       "envelope": {
         "range": {
           "min": 20.0,
@@ -743,8 +743,8 @@
       "source": "rule",
       "rule": "SUP-3",
       "basis": "judgment",
-      "sentence_id": "supports.where.bed_only",
-      "sentence": "Supports stand on the bed only.",
+      "sentence_id": "supports.where.bed_only.off",
+      "sentence": "Supports are off. If they were switched on, Hotend would ask the slicer for supports from the bed only.",
       "envelope": {
         "set": {
           "allowed": [

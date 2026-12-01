@@ -833,3 +833,188 @@ async fn the_real_bambu_studio_takes_pla_on_the_high_temp_and_engineering_plates
     assert!(core.simulated_printer_wire_log().is_empty());
     assert!(stops.is_empty(), "stops:\n{}", stops.join("\n"));
 }
+
+/// Supports with the real program, through the core as the app does it (30 November 2026,
+/// the measurement behind the support rows of the keymap and the support features of the
+/// proof): PLA (`pla-generic`, `pla-basic`) and PETG on Textured PEI, for the phone dock, the
+/// port-opening recipe, a shelf that hangs over its own base (supports everywhere), a ledge that
+/// hangs over the bed only (supports on the bed only) and the snap-hook box laid on its side,
+/// whose mating face rests on support. Each plan switches supports on; each file is sliced,
+/// passes the proof (support material present, the support keys echoed), is proposed and
+/// passes the G-code check to the reviewed proposal. Nothing is confirmed or sent; the
+/// simulated printer's log stays empty. Every stop is collected with the pair it hit.
+#[tokio::test]
+#[ignore = "needs an installed Bambu Studio and Hotend's Python environment; run with `-- --ignored`"]
+async fn the_real_bambu_studio_slices_with_supports_and_the_files_pass_to_review() {
+    use hotend_core::{
+        Core, CoreConfig, DeliveryChoice, MemorySecretStore, PreviewsMode, SecretBackend, Settings,
+    };
+    let test = "the_real_bambu_studio_slices_with_supports_and_the_files_pass_to_review";
+    let Some(installation) = real_bambu_studio(test, &slicer()) else {
+        return;
+    };
+    let runtime = match hotend_core::PythonRuntime::discover().await {
+        Ok(runtime) => runtime,
+        Err(error) => panic!("{test} cannot run: no Python environment ({error})"),
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let core = Core::open(CoreConfig {
+        data_dir: Some(tmp.path().join("data")),
+        secrets: SecretBackend::Custom(std::sync::Arc::new(MemorySecretStore::default())),
+        runtime: Some(runtime),
+        ..CoreConfig::default()
+    })
+    .await
+    .unwrap();
+    hotend_slicer::install(&core, hotend_slicer::Programs::Installed).unwrap();
+    // Name, model, the side a part is laid on (part and direction), where supports stand.
+    type Part<'a> = (&'a str, &'a str, Option<(&'a str, &'a str)>, &'a str);
+    let parts: [Part; 5] = [
+        (
+            "phone dock",
+            include_str!("../../../python/tests/models/phone_dock.py"),
+            None,
+            "everywhere",
+        ),
+        (
+            "port opening",
+            include_str!("../../../python/hotend_fit/recipes/port_opening.py"),
+            None,
+            "everywhere",
+        ),
+        (
+            "shelf",
+            include_str!("../../../python/tests/models/support_shelf.py"),
+            None,
+            "everywhere",
+        ),
+        (
+            "ledge",
+            include_str!("../../../python/tests/models/support_ledge.py"),
+            None,
+            "bed_only",
+        ),
+        (
+            "snap-hook box on its side",
+            include_str!("../../../python/hotend_fit/recipes/snap_hook_closure.py"),
+            Some(("box", "+x")),
+            "everywhere",
+        ),
+    ];
+    let mut stops = Vec::new();
+    for (material, family) in [
+        ("pla-generic", "PLA"),
+        ("pla-basic", "PLA"),
+        ("petg-basic", "PETG"),
+    ] {
+        for (name, model, up, place) in parts {
+            let mut settings = Settings {
+                printer_id: "bambu-x2d".into(),
+                previews: PreviewsMode::HotendMade,
+                plate_type: Some("textured-pei".into()),
+                ..Settings::default()
+            };
+            settings
+                .slicer_executables
+                .insert("bambu-studio".into(), installation.path.clone());
+            settings.material.id = material.into();
+            settings.material.family = family.into();
+            core.settings_set(settings).await.unwrap();
+            let project = core.project_create(name).await.unwrap().id;
+            let built = core
+                .model_build(&project, model, Default::default(), "")
+                .await
+                .unwrap();
+            assert!(built.version.is_some(), "{name}: {:?}", built.result.error);
+            if let Some((part, side)) = up {
+                let mut options = hotend_core::PrepareOptions::default();
+                options.orientations.insert(part.into(), side.into());
+                core.prepare_run(&project, None, options).await.unwrap();
+            }
+            let plan = core.print_plan_get(&project, None, None).await.unwrap();
+            if let Some(blocked) = &plan.blocked {
+                stops.push(format!(
+                    "{material}, {name}: plan: {}: {}",
+                    blocked.code, blocked.sentence
+                ));
+                continue;
+            }
+            let value = |field: &str| {
+                plan.decisions
+                    .iter()
+                    .find(|decision| decision.field == field)
+                    .map(|decision| decision.value.clone())
+            };
+            assert_eq!(
+                value("supports.enabled"),
+                Some(serde_json::json!(true)),
+                "{name}"
+            );
+            assert_eq!(
+                value("supports.where"),
+                Some(serde_json::json!(place)),
+                "{name}"
+            );
+            let slice = match core.slice_run(&project, "demo-0.20mm", None).await {
+                Ok(slice) => slice,
+                Err(error) => {
+                    stops.push(format!("{material}, {name}: slice: {error}"));
+                    continue;
+                }
+            };
+            let codes: Vec<&str> = slice
+                .summary
+                .warnings
+                .iter()
+                .map(|warning| warning.code.as_str())
+                .collect();
+            assert!(
+                codes.contains(&"print_settings_proven"),
+                "{name}: {codes:?}"
+            );
+            // Support material at the edge of the reach (a warning, never a stop): counted.
+            let edge = slice
+                .summary
+                .warnings
+                .iter()
+                .find(|warning| warning.code == "supports_at_edge")
+                .map_or("none", |warning| warning.message.as_str());
+            println!("{material}, {name}: supports_at_edge: {edge}");
+            let job = match core.print_propose(&project, "").await {
+                Ok(job) => job,
+                Err(error) => {
+                    stops.push(format!("{material}, {name}: proposal: {error}"));
+                    continue;
+                }
+            };
+            match core
+                .print_review(&job.id, DeliveryChoice::BambuConnect)
+                .await
+            {
+                Ok(_) => {
+                    core.print_cancel(&job.id).await.unwrap();
+                    println!("{material}, {name}: supported, proven, reviewed; nothing sent");
+                }
+                Err(error) => stops.push(format!("{material}, {name}: review: {error}")),
+            }
+        }
+    }
+    assert!(core.simulated_printer_wire_log().is_empty());
+    // One stop is known (30 November 2026): PETG on Textured PEI at level 1 (first layer bed
+    // 75 C, the snap-hook box) would make the program write a Z trim of -0.003 mm, which the
+    // G-code check refuses. The plan now blocks that plate before it is sliced
+    // (`first_layer_bed_unmeasured`). It has nothing to do with supports; it is asserted here
+    // so that any other stop, or this one going away, is seen.
+    let known = |stop: &String| {
+        stop.starts_with(
+            "petg-basic, snap-hook box on its side: plan: first_layer_bed_unmeasured: ",
+        ) && stop.contains("first-layer bed of 75 C")
+    };
+    let other: Vec<&String> = stops.iter().filter(|stop| !known(stop)).collect();
+    assert!(other.is_empty(), "stops:\n{}", stops.join("\n"));
+    assert_eq!(
+        stops.len(),
+        1,
+        "the known PETG Z trim stop went away: {stops:?}"
+    );
+}

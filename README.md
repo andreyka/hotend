@@ -92,6 +92,22 @@ WSL2. There is no installer yet.
 - PETG is sliced by the real program on the Textured PEI, High Temp and Engineering plates,
   its print settings are proven and its file passes the G-code check to the reviewed proposal;
   no PETG print has been made on a printer yet.
+- Supports (switched on by the rules, with the installed tree kind and 30 degree angle, and
+  asked from the bed only or from anywhere): sliced with supports and checked with the real
+  program for 15 slices, five parts in pla-generic, pla-basic and petg-basic on Textured PEI;
+  no print with supports has been made on a printer yet. Where the slicer puts the supports
+  is its own choice; Hotend checks that the file has support material and states what was
+  asked. Supports that would cross the edge of the plate are cut off by the slicer without a
+  word (measured 30 November 2026: a box at the layout's margin had its supports end 1.39 mm
+  from the edge, 3.9 mm short). Hotend keeps room for supports in the layout, lays a piece
+  too large for that room out alone and says so, and warns when support material in the
+  sliced file ends at the edge, but it cannot see what was cut. Normal supports are not
+  measured. Only the rules decide on or off; a person's own "off" needs the window and
+  comes later.
+- PETG at adhesion level 1 on Textured PEI asks for a first-layer bed of 75 C. Above 70 C
+  the printer's start routine writes a Z trim Hotend has not measured (and the G-code check
+  refuses), so the plan blocks such a plate before it is sliced and says what can be done;
+  with or without supports. On High Temp and Engineering the same plan is held to 70 C.
 - Default fit numbers are general FDM practice until you print a gauge and record what you
   measured.
 - Only a joint made with a feature card is verified. A hand-made gap in model code is

@@ -7,6 +7,8 @@
 
 mod request;
 mod result;
+#[cfg(test)]
+pub(crate) use result::MAX_CLEARANCE_MM;
 
 pub use request::{
     Anchor, BuildRequest, CalibrateRequest, CardRef, CheckOptions, CheckOrientation, DocsRequest,

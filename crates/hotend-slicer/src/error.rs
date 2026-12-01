@@ -130,6 +130,16 @@ pub enum SlicerError {
     #[error("the slicer reported an error (return code {return_code}): {message}")]
     Reported { return_code: i64, message: String },
 
+    /// The slicer refused the plate because the paths of its pieces, or of their supports,
+    /// run into each other (measured 30 November 2026: return code -101 with its message
+    /// about G-code conflicts, a full plate of supported pieces 5 mm apart).
+    #[error(
+        "the slicer found that pieces on this plate, or their supports, would run into each \
+         other, so nothing was sliced and nothing is used. What can be done now: put fewer \
+         copies on a plate"
+    )]
+    Conflict,
+
     /// The file was sliced for another plate than the job asked for, or does not say.
     #[error(
         "the job asked for the {asked}, but the sliced file {got}. The bed temperature \
@@ -233,6 +243,7 @@ impl SlicerError {
             Self::Failed { .. } => "slicer_failed",
             Self::ResultMissing { .. } => "result_missing",
             Self::Reported { .. } => "slicer_failed",
+            Self::Conflict => "pieces_conflict",
             Self::BedTypeNotApplied { .. } => "bed_type_not_applied",
             Self::BedTemperature { .. } => "bed_temperature_not_applied",
             Self::Setting { code, .. } | Self::Proof { code, .. } | Self::Project { code, .. } => {

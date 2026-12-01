@@ -1431,9 +1431,28 @@ impl Core {
         // A job sliced with Hotend's print settings is reviewed only while they are still
         // the plate's plan (the review's own checks, such as the plate and the layout,
         // speak first); a refused review is not kept.
-        if let Err(error) = self.job_plan_is_current(job_id) {
-            self.inner.prints.forget_review(job_id);
-            return Err(error);
+        // The plan's sentence on supports comes from the same check: any error of it
+        // forgets the review like a plan that changed.
+        let supports = match self.job_plan_check(job_id) {
+            Ok(supports) => supports,
+            Err(error) => {
+                self.inner.prints.forget_review(job_id);
+                return Err(error);
+            }
+        };
+        // Supports: the person sees, before they say yes, that the plan switched them on,
+        // why, and that they add filament and time and are removed after printing.
+        if let Some(sentence) = supports {
+            review.warnings.insert(
+                0,
+                crate::printing::LintFinding {
+                    severity: crate::printing::LintSeverity::Warning,
+                    code: "supports_on".to_owned(),
+                    line: 0,
+                    message: sentence,
+                    excerpt: String::new(),
+                },
+            );
         }
         // The numbers of this version that came from the web and that nobody has confirmed:
         // the person sees them before they say yes.
@@ -1485,20 +1504,26 @@ impl Core {
     /// plate and those are no longer the plate's plan (`plan_changed`). A job whose slice
     /// is gone is left to the review, which refuses it on its own.
     fn job_plan_is_current(&self, job_id: &str) -> Result<(), CoreError> {
+        self.job_plan_check(job_id).map(|_| ())
+    }
+
+    /// [`Self::job_plan_is_current`], with the current plan's sentence on supports when it
+    /// switches them on: one computation of the plan, one way to fail.
+    fn job_plan_check(&self, job_id: &str) -> Result<Option<String>, CoreError> {
         let job = self.inner.store.print_job(job_id)?;
         let Some(record) =
             self.inner
                 .store
                 .slice(&job.project_id, job.version, &job.profile_hash)?
         else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(plan_sha256) = record
             .job
             .get("plan_sha256")
             .and_then(serde_json::Value::as_str)
         else {
-            return Ok(());
+            return Ok(None);
         };
         let plate = record
             .job
@@ -1506,14 +1531,13 @@ impl Core {
             .and_then(serde_json::Value::as_u64)
             .and_then(|plate| u32::try_from(plate).ok())
             .unwrap_or(1);
-        if self
+        match self
             .inner
             .gateway
-            .plan_is_current(&job.project_id, job.version, plate, plan_sha256)?
+            .plan_state(&job.project_id, job.version, plate)?
         {
-            Ok(())
-        } else {
-            Err(PrintError::PlanChanged.into())
+            Some((sha256, supports)) if sha256 == plan_sha256 => Ok(supports),
+            _ => Err(PrintError::PlanChanged.into()),
         }
     }
 

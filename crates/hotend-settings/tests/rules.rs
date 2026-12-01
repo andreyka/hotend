@@ -1507,6 +1507,39 @@ fn every_decision_has_a_sentence_and_every_sentence_is_reached() {
         }
     }
     notices.insert(book().refused_facts().unwrap().blocked.unwrap().code);
+    // The note of a supported piece laid out alone: given by the core from the plate's
+    // layout, through the rule book, in place of `supports_room`.
+    let supported = named
+        .iter()
+        .map(|(_, inputs)| plan(inputs))
+        .find(|plan| plan.notes.iter().any(|note| note.code == "supports_room"))
+        .expect("a corpus plate with supports on");
+    let mut short = supported.clone();
+    assert!(book().mark_supports_room_short(&mut short).unwrap());
+    let at = |plan: &hotend_settings::PrintPlan, code: &str| {
+        plan.notes.iter().position(|note| note.code == code)
+    };
+    assert_eq!(
+        at(&short, "supports_room_short"),
+        at(&supported, "supports_room")
+    );
+    assert_eq!(at(&short, "supports_room"), None);
+    assert_eq!(short.notes.len(), supported.notes.len());
+    for note in &short.notes {
+        check(&note.sentence);
+        notices.insert(note.code);
+    }
+    // Without supports there is nothing to change.
+    let mut plain = named
+        .iter()
+        .map(|(_, inputs)| plan(inputs))
+        .find(|plan| {
+            plan.blocked.is_none() && plan.notes.iter().all(|note| note.code != "supports_room")
+        })
+        .expect("a corpus plate without supports");
+    let before = plain.clone();
+    assert!(!book().mark_supports_room_short(&mut plain).unwrap());
+    assert_eq!(plain, before);
     let missing = |declared: &[(&'static str, &[&str])],
                    seen: &BTreeSet<&'static str>|
      -> Vec<&'static str> {
@@ -1711,6 +1744,39 @@ fn edited(file: &str, from: &str, to: &str) -> String {
     file.replacen(from, to, 1)
 }
 
+/// The room supports need is at most 20 mm, so that the widest brim and it stay within the
+/// clearance a request to the engine may carry (40 mm); any other value is refused by name.
+#[test]
+fn the_support_room_is_held_to_twenty_mm() {
+    let load = |to: &str| {
+        RuleBook::from_toml(
+            &edited(RULES, "reach_mm = 14.0", to),
+            CARDS,
+            INTENTS,
+            SENTENCES,
+        )
+        .map(|book| book.data().supports.reach_mm)
+        .map_err(|error| (error.file, error.problem))
+    };
+    assert_eq!(load("reach_mm = 20.0"), Ok(20.0));
+    assert_eq!(load("reach_mm = 0.0"), Ok(0.0));
+    for bad in [
+        "reach_mm = 20.5",
+        "reach_mm = -1.0",
+        "reach_mm = nan",
+        "reach_mm = inf",
+    ] {
+        assert_eq!(
+            load(bad),
+            Err((
+                "print-rules.toml",
+                "supports.reach_mm must be between 0 and 20 mm".to_string()
+            )),
+            "{bad}"
+        );
+    }
+}
+
 #[test]
 fn a_data_file_cannot_widen_a_range_or_weaken_a_level() {
     let load = |rules: &str, cards: &str, intents: &str, sentences: &str| {
@@ -1886,4 +1952,57 @@ fn inputs_take_only_their_closed_values() {
         plan(&inputs).blocked.unwrap().code,
         "nozzle_choice_unproven"
     );
+}
+
+/// The block of a first layer hotter than the measured trim condition holds at its boundary:
+/// the same plan (PETG at level 1 on Textured PEI) is blocked with a measured limit one
+/// below its first-layer bed and not blocked with the limit equal to it. The limit moves, not
+/// the bed.
+#[test]
+fn a_first_layer_exactly_at_the_measured_limit_passes_and_one_above_is_blocked() {
+    use hotend_settings::model::{Field, PlateType};
+    let mut base = common::inputs(Family::Petg, PlateType::TexturedPei, vec![common::calm()]);
+    base.history = History::new(1, None).unwrap();
+    let unlimited = common::plan(&base);
+    assert!(unlimited.blocked.is_none(), "{:?}", unlimited.blocked);
+    let bed = unlimited
+        .settings
+        .as_ref()
+        .unwrap()
+        .get(Field::FirstLayerBed)
+        .whole()
+        .unwrap();
+    let with_limit = |limit: i64| {
+        let mut inputs = base.clone();
+        inputs.printer = inputs
+            .printer
+            .clone()
+            .with_first_layer_bed_measured_max_c(limit)
+            .unwrap();
+        common::plan(&inputs)
+    };
+    let at = with_limit(bed);
+    assert!(at.blocked.is_none(), "limit {bed}: {:?}", at.blocked);
+    assert_eq!(
+        at.settings
+            .as_ref()
+            .unwrap()
+            .get(Field::FirstLayerBed)
+            .whole(),
+        Some(bed)
+    );
+    let below = with_limit(bed - 1);
+    let blocked = below
+        .blocked
+        .unwrap_or_else(|| panic!("limit {} not blocked", bed - 1));
+    assert_eq!(blocked.code, "first_layer_bed_unmeasured");
+    assert!(
+        blocked
+            .sentence
+            .contains(&format!("first-layer bed of {bed} C"))
+            && blocked.sentence.contains(&format!("Above {} C", bed - 1)),
+        "{}",
+        blocked.sentence
+    );
+    assert!(below.settings.is_none());
 }

@@ -45,8 +45,8 @@ use tokio::sync::watch;
 
 pub use slice::{
     CatalogueEntry, FilamentUse, HOTEND_MADE_PREVIEWS, PlacedPiece, PlateRenders,
-    ProjectExportSummary, ProjectKeys, SliceBackend, SliceBed, SliceError, SliceRequest,
-    SliceSummary, SliceWarning, SlicerCatalogue, SlicerInfo, SlicerInstallation,
+    ProjectExportSummary, ProjectKeys, SUPPORTS_AT_EDGE, SliceBackend, SliceBed, SliceError,
+    SliceRequest, SliceSummary, SliceWarning, SlicerCatalogue, SlicerInfo, SlicerInstallation,
 };
 pub use tools::{CHECK_IDS, RECORD_SOURCE, ToolSpec, WEB_FETCH, WEB_SEARCH};
 
@@ -1682,6 +1682,31 @@ impl Gateway {
     /// version under the current settings and proven baseline, and the plan is not blocked.
     /// The review and the confirmation of a print job, and of an editable project, are
     /// refused when it is not.
+    /// The plate's current plan as a job is held to it: its hash, and its sentence on
+    /// supports when it switches them on (why, and that they add filament and time and are
+    /// removed after printing). `None` without a preparation or for a blocked plan.
+    pub fn plan_state(
+        &self,
+        project_id: &str,
+        version: u32,
+        plate: u32,
+    ) -> Result<Option<(String, Option<String>)>, ModelingError> {
+        let Some(preparation) = self.modeler.preparation(project_id, version)? else {
+            return Ok(None);
+        };
+        let current = self.modeler.current_plate_plan(&preparation, plate)?;
+        if current.blocked().is_some() {
+            return Ok(None);
+        }
+        let supports = current
+            .computed
+            .plan
+            .decision(hotend_settings::model::Field::SupportsEnabled)
+            .filter(|decision| decision.value == hotend_settings::model::Value::Flag(true))
+            .map(|decision| decision.sentence.clone());
+        Ok(Some((current.computed.sha256.clone(), supports)))
+    }
+
     pub fn plan_is_current(
         &self,
         project_id: &str,
@@ -1689,12 +1714,10 @@ impl Gateway {
         plate: u32,
         plan_sha256: &str,
     ) -> Result<bool, ModelingError> {
-        let Some(preparation) = self.modeler.preparation(project_id, version)? else {
-            return Ok(false);
-        };
         // With the proven baseline, as every other plan of the plate is computed.
-        let current = self.modeler.current_plate_plan(&preparation, plate)?;
-        Ok(current.blocked().is_none() && current.computed.sha256 == plan_sha256)
+        Ok(self
+            .plan_state(project_id, version, plate)?
+            .is_some_and(|(sha256, _)| sha256 == plan_sha256))
     }
 }
 

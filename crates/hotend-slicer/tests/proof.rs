@@ -423,3 +423,56 @@ fn a_pla_file_is_judged_by_the_same_rule() {
     let report = judge_written(&settings, &zero, &keys_written(&settings));
     assert!(report.passed(), "{}", report.sentence());
 }
+
+/// Support material is a measured fact, not only an echo: a file must have extruding moves
+/// under a support feature exactly when supports were asked for, on any layer. Support on the
+/// first layer is held to the first layer speed of the walls.
+#[test]
+fn support_material_is_present_exactly_when_supports_were_asked_for() {
+    use hotend_settings::model::{Field, Value};
+
+    let supported = supported_settings();
+    assert_eq!(supported.get(Field::SupportsEnabled), Value::Flag(true));
+    let with_support = |body: &str, layer_1: &str| {
+        body.replace(
+            "; FEATURE: Bottom surface",
+            &format!("; FEATURE: Support\n{layer_1}\n; FEATURE: Bottom surface"),
+        )
+    };
+    let on = stream(&supported, |_| {});
+    let fact = |report: &ProofReport| {
+        report
+            .facts
+            .iter()
+            .find(|fact| fact.id == "supports")
+            .cloned()
+            .unwrap()
+    };
+    // Asked for and present on the first layer: passes, the moves counted.
+    let report = judge(&supported, &with_support(&on, "G1 X31 Y21 E1 F1200"));
+    assert!(report.passed(), "{report:#?}");
+    assert_eq!(fact(&report).measured, Some(1.0));
+    // Present only higher up, under the interface feature: passes.
+    let higher = on.replace(
+        "G1 X40 Y30 E1\n",
+        "G1 X40 Y30 E1\n; FEATURE: Support interface\nG1 X41 Y30 E1\n; FEATURE: Outer wall\n",
+    );
+    assert!(judge(&supported, &higher).passed());
+    // Asked for and absent: the file is not used.
+    let report = judge(&supported, &on);
+    assert!(!report.passed());
+    assert_eq!(report.code, Some("support_missing"), "{report:#?}");
+    // Not asked for and present: not used either.
+    let plain = recipe_settings();
+    let report = judge(
+        &plain,
+        &with_support(&stream(&plain, |_| {}), "G1 X31 Y21 E1 F1200"),
+    );
+    assert_eq!(report.code, Some("support_unexpected"), "{report:#?}");
+    // Support on the first layer faster than the walls may be printed there.
+    let report = judge(&supported, &with_support(&on, "G1 X31 Y21 E1 F3000"));
+    assert_eq!(report.code, Some("first_layer_too_fast"), "{report:#?}");
+    // A move that only travels under a support feature is not support material.
+    let report = judge(&supported, &with_support(&on, "G1 X31 Y21 F1200"));
+    assert_eq!(report.code, Some("support_missing"), "{report:#?}");
+}

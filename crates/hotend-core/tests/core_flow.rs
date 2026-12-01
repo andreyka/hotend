@@ -1675,3 +1675,81 @@ async fn a_look_for_printers_through_the_core_is_bounded_receive_only_and_says_w
             .contains("no discovery facts for printer prusa-mk4s")
     );
 }
+
+/// A supported piece that fits an empty plate with its brim's room but not with the room
+/// its supports need: laid out alone on its own plate, centred, with its brim's room
+/// only, and its plan says so in its own note instead of the usual one. A shorter piece
+/// keeps the whole room and the usual note; two long pieces get a plate each. Through the
+/// core and the engine; nothing is sliced.
+#[tokio::test]
+async fn a_supported_piece_too_large_for_its_supports_room_is_laid_out_alone() {
+    let test = "a_supported_piece_too_large_for_its_supports_room_is_laid_out_alone";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let mut settings = core.settings_get().await.unwrap();
+    settings.plate_type = Some("textured-pei".into());
+    core.settings_set(settings).await.unwrap();
+    let short = "This piece is too large for the room its supports need, so it is laid out alone on its own plate with only its brim's room. The slicer cuts supports off at the edge of the printable area without saying so, so supports near the edge may be incomplete. What can be done: turn the part so that its overhang faces inward, or split it.";
+    // Length, copies; then whether each plate keeps the whole room.
+    for (length, copies) in [(225.0, 1), (180.0, 1), (225.0, 2)] {
+        let project = core.project_create("beam").await.unwrap();
+        let params = std::collections::BTreeMap::from([("length".to_owned(), length)]);
+        let built = core
+            .model_build(&project.id, &common::model("support_beam.py"), params, "")
+            .await
+            .unwrap();
+        assert!(built.version.is_some(), "{:?}", built.result.error);
+        let mut options = hotend_core::PrepareOptions::default();
+        options.copies.insert("beam".into(), copies);
+        let prepared = core.prepare_run(&project.id, None, options).await.unwrap();
+        assert!(prepared.unplaced.is_empty(), "{:?}", prepared.unplaced);
+        let asked = prepared.clearance_mm.unwrap();
+        assert_eq!(
+            prepared.plates.len(),
+            copies as usize,
+            "{length} x {copies}"
+        );
+        for plate in &prepared.plates {
+            assert_eq!(plate.items.len(), 1);
+            let layout = plate.layout.as_ref().unwrap();
+            let plan = core
+                .print_plan_get(&project.id, None, Some(plate.index))
+                .await
+                .unwrap();
+            assert!(plan.blocked.is_none(), "{:?}", plan.blocked);
+            let enabled = plan
+                .decisions
+                .iter()
+                .find(|decision| decision.field == "supports.enabled")
+                .unwrap();
+            assert_eq!(enabled.value, json!(true));
+            let codes: Vec<&str> = plan.notes.iter().map(|note| note.code.as_str()).collect();
+            if length > 200.0 {
+                // Alone, centred on the 256 mm reach, with the brim's room only.
+                assert_eq!(layout.clearance, asked - 14.0, "{layout:?}");
+                let bbox = &plate.items[0].bbox;
+                assert!(
+                    ((bbox.min[0] + bbox.max[0]) / 2.0 - 128.0).abs() < 0.01,
+                    "{bbox:?}"
+                );
+                assert!(
+                    ((bbox.min[1] + bbox.max[1]) / 2.0 - 128.0).abs() < 0.01,
+                    "{bbox:?}"
+                );
+                let note = plan
+                    .notes
+                    .iter()
+                    .find(|note| note.code == "supports_room_short")
+                    .unwrap_or_else(|| panic!("{codes:?}"));
+                assert_eq!(note.sentence, short);
+                assert!(!codes.contains(&"supports_room"), "{codes:?}");
+            } else {
+                assert_eq!(layout.clearance, asked, "{layout:?}");
+                assert!(codes.contains(&"supports_room"), "{codes:?}");
+                assert!(!codes.contains(&"supports_room_short"), "{codes:?}");
+            }
+        }
+    }
+}

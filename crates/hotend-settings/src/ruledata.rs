@@ -13,6 +13,11 @@ use crate::explain::{DataError, check_revision};
 use crate::model::{Basis, Field, InfillPattern, Intent, PlateType, ProcessPreset, Seam, Value};
 
 const RULES_FILE: &str = "print-rules.toml";
+
+/// The largest room supports may ask for beside a piece (`[supports] reach_mm`), mm: with
+/// the widest brim (15 mm) and its 1 mm it stays within the 40 mm clearance a request to the
+/// engine may carry. Also the room taken when the rule data cannot be read.
+pub const SUPPORT_REACH_MAX_MM: f64 = 20.0;
 const INTENTS_FILE: &str = "intents.toml";
 
 /// STK-1: the sticking values of the standard preset.
@@ -279,6 +284,13 @@ pub struct Supports {
     pub fit_overhang_from_mm2: f64,
     /// The support threshold in degrees from horizontal.
     pub threshold_deg: i64,
+    /// The room supports need beside a piece, mm: with supports on, the distance a piece
+    /// keeps to the edge of the reach and to every keep-out zone (and twice it to every
+    /// other piece), on top of its brim's room.
+    pub reach_mm: f64,
+    /// Support material nearer than this to the edge of the reach, mm, in a sliced file
+    /// gives a warning (`supports_at_edge`): the slicer may have cut supports off there.
+    pub edge_warn_mm: f64,
     /// What the numbers rest on.
     pub mark: Basis,
     /// Where they come from.
@@ -428,6 +440,20 @@ impl RuleData {
         whole(Field::Level, self.level.ask_max)?;
         whole(Field::WallLoops, self.walls.loops)?;
         whole(Field::SupportsThreshold, self.supports.threshold_deg)?;
+        // At most 20 mm: with the widest brim (15 mm) and its 1 mm the layout's clearance
+        // stays within the 40 mm a request to the engine may carry.
+        if !(self.supports.reach_mm.is_finite()
+            && (0.0..=SUPPORT_REACH_MAX_MM).contains(&self.supports.reach_mm))
+        {
+            return Err(rules_error("supports.reach_mm must be between 0 and 20 mm"));
+        }
+        if !(self.supports.edge_warn_mm.is_finite()
+            && (0.0..=10.0).contains(&self.supports.edge_warn_mm))
+        {
+            return Err(rules_error(
+                "supports.edge_warn_mm must be between 0 and 10 mm",
+            ));
+        }
         whole(Field::AccelCap, self.gentle.accel_cap_mm_s2)?;
         whole(
             Field::OuterWallAccelCap,

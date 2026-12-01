@@ -89,6 +89,9 @@ pub struct GcodeFacts {
     pub chamber_fan: u8,
     pub tower_word: String,
     pub brim_feature: String,
+    /// The features of support material, on any layer: support is present exactly when the
+    /// file has an extruding move under one of them.
+    pub support_features: Vec<String>,
     pub feature: Vec<Feature>,
 }
 
@@ -129,6 +132,14 @@ impl GcodeFacts {
         ];
         if !words.iter().all(|text| word(text)) {
             return Err("a marker word has a character that is not allowed".into());
+        }
+        if facts.support_features.is_empty()
+            || facts
+                .support_features
+                .iter()
+                .any(|name| !word(name) || name.contains(':'))
+        {
+            return Err("every support feature is a plain name".into());
         }
         if facts.feature.is_empty()
             || facts.feature.iter().any(|feature| {
@@ -210,6 +221,11 @@ pub struct ProofScan {
     pub first_part_fan_on_layer: Option<u32>,
     /// A feature whose name contains the tower word was seen.
     pub tower_seen: bool,
+    /// Extruding moves under a support feature, on any layer.
+    pub support_moves: u64,
+    /// The box of every support extruding move, `[[x low, x high], [y low, y high]]` in mm:
+    /// the start and end of each (an arc: the box of its whole circle); `None` without one.
+    pub support_box: Option<[[f64; 2]; 2]>,
     /// The stream was longer than the scan limit or could not be read to its end.
     pub incomplete: bool,
 }
@@ -222,11 +238,16 @@ struct State<'a> {
     layer: u32,
     feature: Option<Option<usize>>,
     feature_is_brim: bool,
+    feature_is_support: bool,
     feed_mm_min: Option<f64>,
     bed_c: Option<f64>,
     fans: [Option<f64>; 16],
     e_absolute: bool,
     e: f64,
+    /// `G91`: X and Y are relative.
+    xy_relative: bool,
+    /// The nozzle's X and Y, when known.
+    at: [Option<f64>; 2],
 }
 
 impl State<'_> {
@@ -293,6 +314,7 @@ impl State<'_> {
             }
             self.feature = Some(facts.feature_index(name));
             self.feature_is_brim = name == facts.brim_feature;
+            self.feature_is_support = facts.support_features.iter().any(|known| known == name);
             return;
         }
         if in_header
@@ -319,8 +341,8 @@ impl State<'_> {
         let Some(word) = words.next() else {
             return;
         };
-        let mut params: [Option<f64>; 7] = [None; 7];
-        const LETTERS: [char; 7] = ['X', 'Y', 'E', 'F', 'S', 'P', 'Z'];
+        let mut params: [Option<f64>; 9] = [None; 9];
+        const LETTERS: [char; 9] = ['X', 'Y', 'E', 'F', 'S', 'P', 'Z', 'I', 'J'];
         for token in words.take(16) {
             let mut chars = token.chars();
             let Some(letter) = chars.next().map(|c| c.to_ascii_uppercase()) else {
@@ -336,7 +358,7 @@ impl State<'_> {
                     .filter(|value| value.is_finite() && value.abs() <= 100_000.0);
             }
         }
-        let [x, y, e, f, s, p, _z] = params;
+        let [x, y, e, f, s, p, _z, i, j] = params;
         match word.to_ascii_uppercase().as_str() {
             "M140" | "M190" => {
                 if let Some(s) = s.filter(|s| (0.0..=1000.0).contains(s)) {
@@ -377,7 +399,13 @@ impl State<'_> {
                 if let Some(e) = e {
                     self.e = e;
                 }
+                if x.is_some() || y.is_some() {
+                    self.at = [x.or(self.at[0]), y.or(self.at[1])];
+                }
             }
+            "G90" => self.xy_relative = false,
+            "G91" => self.xy_relative = true,
+            "G28" => self.at = [None, None],
             "G0" | "G1" | "G2" | "G3" => {
                 if let Some(f) = f.filter(|f| *f > 0.0) {
                     self.feed_mm_min = Some(f);
@@ -391,7 +419,20 @@ impl State<'_> {
                     }
                     Some(e) => e,
                 };
+                let from = self.at;
+                let relative = self.xy_relative;
+                let step = |now: Option<f64>, word: Option<f64>| match word {
+                    None => now,
+                    Some(value) if relative => now.map(|now| now + value),
+                    Some(value) => Some(value),
+                };
+                let to = [step(from[0], x), step(from[1], y)];
+                self.at = to;
                 if extruded > 0.0 && (x.is_some() || y.is_some()) {
+                    if self.feature_is_support {
+                        let arc = matches!(word.to_ascii_uppercase().as_str(), "G2" | "G3");
+                        self.support_span(from, to, arc.then_some([i, j]));
+                    }
                     self.extruding_move();
                 }
             }
@@ -399,10 +440,42 @@ impl State<'_> {
         }
     }
 
+    /// Widens the box of support material by one support extruding move: its start and
+    /// its end, and for an arc the box of its whole circle (never less than the arc).
+    fn support_span(
+        &mut self,
+        from: [Option<f64>; 2],
+        to: [Option<f64>; 2],
+        arc: Option<[Option<f64>; 2]>,
+    ) {
+        let mut points = Vec::with_capacity(4);
+        for [x, y] in [from, to] {
+            if let (Some(x), Some(y)) = (x, y) {
+                points.push((x, y));
+            }
+        }
+        if let (Some([i, j]), [Some(x), Some(y)]) = (arc, from)
+            && (i.is_some() || j.is_some())
+        {
+            let (i, j) = (i.unwrap_or(0.0), j.unwrap_or(0.0));
+            let (centre_x, centre_y, radius) = (x + i, y + j, i.hypot(j));
+            points.push((centre_x - radius, centre_y - radius));
+            points.push((centre_x + radius, centre_y + radius));
+        }
+        for (x, y) in points {
+            let found = self.scan.support_box.get_or_insert([[x, x], [y, y]]);
+            found[0] = [found[0][0].min(x), found[0][1].max(x)];
+            found[1] = [found[1][0].min(y), found[1][1].max(y)];
+        }
+    }
+
     fn extruding_move(&mut self) {
         let facts = self.facts;
         if self.layer == 3 && self.scan.layer_3_bed_c.is_none() {
             self.scan.layer_3_bed_c = Some(self.bed_c);
+        }
+        if self.feature_is_support {
+            self.scan.support_moves += 1;
         }
         if self.layer != 1 {
             return;
@@ -470,11 +543,14 @@ pub fn scan<R: Read>(mut reader: R, facts: &GcodeFacts, limits: &ScanLimits) -> 
         layer: 0,
         feature: None,
         feature_is_brim: false,
+        feature_is_support: false,
         feed_mm_min: None,
         bed_c: None,
         fans: [None; 16],
         e_absolute: true,
         e: 0.0,
+        xy_relative: false,
+        at: [None, None],
     };
     let mut line: Vec<u8> = Vec::new();
     let mut too_long = false;
@@ -644,6 +720,66 @@ pub struct ProofReport {
     pub missing: Vec<String>,
     pub echo: Vec<EchoRow>,
     pub facts: Vec<FactRow>,
+    /// How near support material comes to each side of the reach (a measured fact beside
+    /// the support count; it warns, never fails). Set by the slicer, which knows the reach.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub support_edge: Option<SupportEdge>,
+}
+
+/// The smallest distance of any support extruding move to each limit of the reach, mm
+/// (negative beyond it).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SupportEdge {
+    pub x_low_mm: f64,
+    pub x_high_mm: f64,
+    pub y_low_mm: f64,
+    pub y_high_mm: f64,
+}
+
+impl SupportEdge {
+    /// The distances of the scan's support material to the reach `x` and `y`; `None`
+    /// without support material.
+    pub fn of(scan: &ProofScan, x: [f64; 2], y: [f64; 2]) -> Option<Self> {
+        let [[x_low, x_high], [y_low, y_high]] = scan.support_box?;
+        Some(Self {
+            x_low_mm: x_low - x[0],
+            x_high_mm: x[1] - x_high,
+            y_low_mm: y_low - y[0],
+            y_high_mm: y[1] - y_high,
+        })
+    }
+
+    /// The sides nearer than `below` mm, by name, with their distances.
+    pub fn near(&self, below: f64) -> Vec<(&'static str, f64)> {
+        [
+            ("left (low X)", self.x_low_mm),
+            ("right (high X)", self.x_high_mm),
+            ("front (low Y)", self.y_low_mm),
+            ("back (high Y)", self.y_high_mm),
+        ]
+        .into_iter()
+        .filter(|(_, distance)| *distance < below)
+        .collect()
+    }
+
+    /// The warning when support material comes nearer than `below` mm to a side: which
+    /// side, how near, what the slicer may have done and what can be done.
+    pub fn warning(&self, below: f64) -> Option<String> {
+        let near = self.near(below);
+        if near.is_empty() {
+            return None;
+        }
+        let sides: Vec<String> = near
+            .iter()
+            .map(|(side, distance)| format!("the {side} edge ({distance:.2} mm from it)"))
+            .collect();
+        Some(format!(
+            "support material reaches {} of the printable area, nearer than {below} mm; the \
+             slicer may have cut supports off there without saying so. Check the overhang \
+             near that edge, or move or turn the part",
+            sides.join(" and ")
+        ))
+    }
 }
 
 impl ProofReport {
@@ -749,6 +885,12 @@ fn fact_sentence(fact: &FactRow) -> String {
         }
         "brim" => "the first layer has a brim although none was asked for".to_owned(),
         "prime_tower" => "the sliced file prints a prime tower".to_owned(),
+        "supports" if fact.asked.is_some_and(|asked| asked > 0.0) => {
+            "the sliced file has no support material although supports were asked for".to_owned()
+        }
+        "supports" => {
+            "the sliced file has support material although supports were not asked for".to_owned()
+        }
         _ => format!("{}: asked {asked}, measured {measured}", fact.id),
     }
 }
@@ -940,6 +1082,7 @@ pub fn judge(
             missing,
             echo: Vec::new(),
             facts: Vec::new(),
+            support_edge: None,
         };
     }
 
@@ -1086,6 +1229,20 @@ pub fn judge(
             "brim_unexpected"
         },
     );
+    // Support material is present exactly when supports were asked for: the echo of the key
+    // alone does not show that the program made any.
+    let support_asked = settings.get(Field::SupportsEnabled) == Value::Flag(true);
+    fact(
+        "supports",
+        Some(if support_asked { 1.0 } else { 0.0 }),
+        Some(scan.support_moves as f64),
+        (scan.support_moves > 0) == support_asked,
+        if support_asked {
+            "support_missing"
+        } else {
+            "support_unexpected"
+        },
+    );
     fact(
         "prime_tower",
         Some(0.0),
@@ -1116,6 +1273,7 @@ pub fn judge(
         missing: Vec::new(),
         echo,
         facts: fact_rows,
+        support_edge: None,
     }
 }
 
@@ -1157,7 +1315,7 @@ mod tests {
         let facts = GcodeFacts::builtin().unwrap();
         assert_eq!(facts.layer_marker, "CHANGE_LAYER");
         // Brim, outer and inner wall, bottom surface, and gap fill (measured 18 November 2026).
-        assert_eq!(facts.feature.len(), 5);
+        assert_eq!(facts.feature.len(), 6);
         for (from, to) in [
             ("schema = 1", "schema = 2"),
             (
@@ -1229,6 +1387,84 @@ G1 X4 Y1 E0.5
         assert_eq!(first.feed_max_mm_s[&bottom], 30.0);
         assert_eq!(scan.layer_3_bed_c, Some(Some(57.0)));
         assert_eq!(scan.first_part_fan_on_layer, Some(2));
+    }
+
+    /// Support material near the edge of the reach: the box of the support moves is
+    /// measured from the commands, and a side nearer than the rule data's 2.0 mm warns and
+    /// names the side. Constructed files: at 1.39 mm (the measured clip) it warns; at 2.5 mm
+    /// it does not; a move of another feature at the edge does not count; relative moves,
+    /// arcs and an unknown position are followed.
+    #[test]
+    fn support_material_at_the_edge_of_the_reach_is_measured_and_warns() {
+        let facts = GcodeFacts::builtin().unwrap();
+        let below = hotend_settings::RuleBook::builtin()
+            .unwrap()
+            .data()
+            .supports
+            .edge_warn_mm;
+        assert_eq!(below, 2.0);
+        let edge = |body: &str| {
+            let text = format!("G90\nG28\nM83\n; CHANGE_LAYER\n{body}");
+            let scanned = scan(text.as_bytes(), facts, &limits());
+            SupportEdge::of(&scanned, [0.0, 256.0], [0.0, 256.0])
+        };
+        // 1.39 mm from the front edge: warns, names the front.
+        let clipped =
+            edge("; FEATURE: Support\nG1 X150 Y40 F3000\nG1 X160 Y1.39 E0.4\nG1 X170 Y30 E0.4\n")
+                .unwrap();
+        assert_eq!(clipped.y_low_mm, 1.39);
+        assert_eq!(clipped.x_low_mm, 150.0);
+        assert_eq!(clipped.near(below), [("front (low Y)", 1.39)]);
+        assert_eq!(
+            clipped.warning(below).unwrap(),
+            "support material reaches the front (low Y) edge (1.39 mm from it) of the \
+             printable area, nearer than 2 mm; the slicer may have cut supports off there \
+             without saying so. Check the overhang near that edge, or move or turn the part"
+        );
+        // 2.5 mm: no warning.
+        let kept = edge("; FEATURE: Support\nG1 X150 Y40 F3000\nG1 X160 Y2.5 E0.4\n").unwrap();
+        assert_eq!(kept.y_low_mm, 2.5);
+        assert_eq!(kept.warning(below), None);
+        // A wall at the edge, support moves inside: the wall does not count.
+        let wall = edge(
+            "; FEATURE: Outer wall\nG1 X0.5 Y0.5 F3000\nG1 X255.5 Y0.5 E3\n\
+             ; FEATURE: Support\nG1 X100 Y100\nG1 X120 Y100 E0.4\n",
+        )
+        .unwrap();
+        assert_eq!(
+            [wall.x_low_mm, wall.x_high_mm, wall.y_low_mm, wall.y_high_mm],
+            [100.0, 136.0, 100.0, 156.0]
+        );
+        assert_eq!(wall.warning(below), None);
+        // No support material: nothing measured.
+        assert_eq!(edge("; FEATURE: Outer wall\nG1 X1 Y1\nG1 X5 Y1 E1\n"), None);
+        // A travel under the support feature is not support material: only where extrusion
+        // starts and ends counts.
+        let travel =
+            edge("; FEATURE: Support\nG1 X254.5 Y100\nG1 X130 Y100\nG1 X120 Y110 E0.4\n").unwrap();
+        assert_eq!(travel.x_high_mm, 126.0);
+        // Relative moves: from X 100 Y 100, 155 mm to the right ends 1 mm from the right edge.
+        let relative = edge("; FEATURE: Support\nG1 X100 Y100\nG91\nG1 X155 E0.4\nG90\n").unwrap();
+        assert_eq!(relative.x_high_mm, 1.0);
+        assert_eq!(relative.near(below), [("right (high X)", 1.0)]);
+        // An arc: the box of its whole circle (radius 10 round X 100 Y 11): 1 mm from the front.
+        let arc = edge("; FEATURE: Support\nG1 X90 Y11\nG2 X110 Y11 I10 J0 E0.4\n").unwrap();
+        assert_eq!(arc.y_low_mm, 1.0);
+        // Two sides at once are both named.
+        let both = edge("; FEATURE: Support interface\nG1 X1 Y100\nG1 X1 Y255 E0.4\n").unwrap();
+        assert_eq!(
+            both.near(below),
+            [("left (low X)", 1.0), ("back (high Y)", 1.0)]
+        );
+        assert!(both.warning(below).unwrap().starts_with(
+            "support material reaches the left (low X) edge (1.00 mm from it) and the back \
+             (high Y) edge (1.00 mm from it) of the printable area"
+        ));
+        // After homing the position is unknown until an absolute move: a relative support
+        // move from nowhere counts only its own end once known.
+        let unknown =
+            edge("G91\n; FEATURE: Support\nG1 X5 Y5 E0.4\nG90\nG1 X50 Y50 E0.4\n").unwrap();
+        assert_eq!(unknown.x_low_mm, 50.0);
     }
 
     #[test]

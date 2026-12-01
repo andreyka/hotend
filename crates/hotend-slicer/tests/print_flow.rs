@@ -1426,3 +1426,265 @@ async fn an_editable_project_whose_plan_changed_is_not_handed_over() {
     assert_eq!(code_of(&refused), "not_reviewed", "{refused}");
     assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
 }
+
+/// A plate whose rules switch supports on (the phone dock: two free overhangs) reaches the
+/// program with supports on in its settings, now that supports on was measured (30 November
+/// 2026); until then it was refused before the program ran. Through the core with installed
+/// programs: a made-up profile tree (`HOTEND_BAMBU_PROFILES`) whose process holds supports
+/// off, and a program chosen as Bambu Studio in the settings that records that it ran and
+/// slices nothing. (The wording of a refused support value is tested in `src/keymap.rs`.)
+#[tokio::test]
+async fn a_plate_that_needs_supports_reaches_the_program_with_supports_on() {
+    let test = "a_plate_that_needs_supports_reaches_the_program_with_supports_on";
+    if !sandbox_ready(test) {
+        return;
+    }
+    let runtime = hotend_core::PythonRuntime::discover()
+        .await
+        .unwrap_or_else(|error| panic!("{test} cannot run: no Python environment ({error})"));
+    // A program that says it is Bambu Studio and records it if it is ever run to slice.
+    let program = Script::new(
+        hotend_slicer::SlicerKind::BambuStudio,
+        r#"case "$1" in --help) echo BambuStudio-02.09.01.70 ;; *) echo ran > ran.txt; exit 1 ;; esac"#,
+    );
+    let tree = SystemTree::new();
+    // The keys of the plan, with made-up stock values; supports off, as installed.
+    tree.put(
+        "process",
+        "0.20mm Standard @BBL X2D",
+        r#"{"type": "process", "name": "0.20mm Standard @BBL X2D", "from": "system",
+            "instantiation": "true", "inherits": "fdm_process_common",
+            "layer_height": "0.2", "initial_layer_print_height": "0.2",
+            "brim_width": "5", "brim_object_gap": "0.1", "brim_type": "auto_brim",
+            "skirt_loops": "0", "initial_layer_speed": ["50", "50", "50", "50", "50", "50"],
+            "initial_layer_infill_speed": ["105", "105", "105", "105", "105", "105"],
+            "enable_support": "0", "support_type": "tree(auto)",
+            "support_threshold_angle": "30", "support_on_build_plate_only": "0",
+            "sparse_infill_density": "15%", "sparse_infill_pattern": "grid", "seam_position": "aligned",
+            "enable_prime_tower": "1", "compatible_printers": ["Bambu Lab X2D 0.4 nozzle"]}"#,
+    );
+    tree.put(
+        "filament",
+        "Generic PLA @BBL X2D 0.4 nozzle",
+        r#"{"type": "filament", "name": "Generic PLA @BBL X2D 0.4 nozzle", "from": "system",
+            "instantiation": "true", "inherits": "fdm_filament_common",
+            "filament_type": ["PLA"], "filament_density": ["1.24"],
+            "textured_plate_temp": ["55"], "textured_plate_temp_initial_layer": ["55"],
+            "close_fan_the_first_x_layers": ["1"], "first_x_layer_fan_speed": ["40"],
+            "additional_cooling_fan_speed": ["70"],
+            "compatible_printers": ["Bambu Lab X2D 0.4 nozzle"]}"#,
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let core = Core::open(CoreConfig {
+        data_dir: Some(tmp.path().join("data")),
+        secrets: SecretBackend::Custom(Arc::new(MemorySecretStore::default())),
+        runtime: Some(runtime),
+        ..CoreConfig::default()
+    })
+    .await
+    .unwrap();
+    // SAFETY (of the test process): only this test installs programs from the environment,
+    // and it reads the variable once, here.
+    unsafe { std::env::set_var(hotend_slicer::SYSTEM_PROFILES_ENV, &tree.root) };
+    hotend_slicer::install(&core, Programs::Installed).unwrap();
+    unsafe { std::env::remove_var(hotend_slicer::SYSTEM_PROFILES_ENV) };
+    let mut settings = Settings {
+        plate_type: Some(PLATE.to_owned()),
+        previews: hotend_core::PreviewsMode::HotendMade,
+        ..Settings::default()
+    };
+    settings
+        .slicer_executables
+        .insert("bambu-studio".into(), program.installation.path.clone());
+    core.settings_set(settings).await.unwrap();
+    let project = core.project_create("Phone dock").await.unwrap();
+    let dock = include_str!("../../../python/tests/models/phone_dock.py");
+    let built = core
+        .model_build(&project.id, dock, Default::default(), "")
+        .await
+        .unwrap();
+    assert!(built.version.is_some(), "{:?}", built.result.error);
+    let error = core
+        .slice_run(&project.id, "demo-0.20mm", None)
+        .await
+        .unwrap_err();
+    // The program ran and sliced nothing; the profiles it was given hold supports on.
+    assert!(
+        !format!("{error:?}").contains("setting_unmeasured"),
+        "{error:?}"
+    );
+    let processes: Vec<std::path::PathBuf> = walk(&tmp.path().join("data"))
+        .into_iter()
+        .filter(|path| path.ends_with("profiles/process.json"))
+        .collect();
+    assert_eq!(processes.len(), 1, "{processes:?}");
+    let process: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&processes[0]).unwrap()).unwrap();
+    assert_eq!(process["enable_support"], serde_json::json!("1"));
+    assert!(
+        processes[0]
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("ran.txt")
+            .exists(),
+        "the program did not run"
+    );
+}
+
+/// Every file below `dir`.
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(walk(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// A plate whose plan switches supports on says so where the person decides: the plan's
+/// sentence and the review the person confirms name supports, why, and that they add
+/// filament and time and are removed after printing. A plate without supports says nothing
+/// of them. Through the core with the stand-in slicer; nothing is confirmed.
+#[tokio::test]
+async fn the_review_says_when_supports_are_on_and_what_they_cost() {
+    let test = "the_review_says_when_supports_are_on_and_what_they_cost";
+    let Some((_tmp, core)) = opened(test, PrinterOptions::default()).await else {
+        return;
+    };
+    core.settings_set(Settings {
+        plate_type: Some(PLATE.to_owned()),
+        previews: hotend_core::PreviewsMode::HotendMade,
+        ..Settings::default()
+    })
+    .await
+    .unwrap();
+    let said = [
+        "Supports are on because",
+        "add filament and print time",
+        "must be removed after printing",
+    ];
+    for (model, supported) in [
+        (
+            include_str!("../../../python/tests/models/phone_dock.py"),
+            true,
+        ),
+        (MODEL, false),
+    ] {
+        let project = core.project_create("Supports").await.unwrap();
+        let built = core
+            .model_build(&project.id, model, Default::default(), "")
+            .await
+            .unwrap();
+        assert!(built.version.is_some(), "{:?}", built.result.error);
+        let plan = core.print_plan_get(&project.id, None, None).await.unwrap();
+        let decision = plan
+            .decisions
+            .iter()
+            .find(|decision| decision.field == "supports.enabled")
+            .unwrap();
+        assert_eq!(decision.value == serde_json::json!(true), supported);
+        core.slice_run(&project.id, "demo-0.20mm", None)
+            .await
+            .unwrap();
+        let job = core.print_propose(&project.id, "").await.unwrap();
+        let review = core
+            .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
+            .await
+            .unwrap();
+        let warning = review
+            .warnings
+            .iter()
+            .find(|warning| warning.code == "supports_on");
+        if supported {
+            let warning = warning.unwrap_or_else(|| panic!("{:?}", review.warnings));
+            for words in said {
+                assert!(decision.sentence.contains(words), "{}", decision.sentence);
+                assert!(warning.message.contains(words), "{}", warning.message);
+            }
+        } else {
+            assert!(warning.is_none(), "{:?}", review.warnings);
+        }
+        core.print_cancel(&job.id).await.unwrap();
+    }
+}
+
+/// The 225 mm supported beam, laid out alone with its brim's room
+/// only, is sliced with the stand-in through the core. The slice does not lay the version
+/// out again (the plan's room is the brim's, which the plate kept), the plate keeps the
+/// smaller clearance, the plan is the one the layout gave (same hash, its own note), and a
+/// proposal is made whose review carries `supports_on`. Nothing is confirmed.
+#[tokio::test]
+async fn the_long_supported_beam_laid_out_alone_slices_and_reviews_without_a_new_layout() {
+    let test = "the_long_supported_beam_laid_out_alone_slices_and_reviews_without_a_new_layout";
+    let Some((_tmp, core)) = opened(test, PrinterOptions::default()).await else {
+        return;
+    };
+    core.settings_set(Settings {
+        plate_type: Some(PLATE.to_owned()),
+        previews: hotend_core::PreviewsMode::HotendMade,
+        ..Settings::default()
+    })
+    .await
+    .unwrap();
+    let project = core.project_create("Long beam").await.unwrap();
+    let params = std::collections::BTreeMap::from([("length".to_owned(), 225.0)]);
+    let beam = include_str!("../../../python/tests/models/support_beam.py");
+    let built = core
+        .model_build(&project.id, beam, params, "")
+        .await
+        .unwrap();
+    assert!(built.version.is_some(), "{:?}", built.result.error);
+    let prepared = core
+        .prepare_run(&project.id, None, Default::default())
+        .await
+        .unwrap();
+    let asked = prepared.clearance_mm.unwrap();
+    let kept = prepared.plates[0].layout.as_ref().unwrap().clearance;
+    assert_eq!(prepared.plates.len(), 1);
+    assert_eq!(kept, asked - 14.0);
+    let plan = core
+        .print_plan_get(&project.id, None, Some(1))
+        .await
+        .unwrap();
+    assert!(plan.blocked.is_none(), "{:?}", plan.blocked);
+    assert!(
+        plan.notes
+            .iter()
+            .any(|note| note.code == "supports_room_short"),
+        "{:?}",
+        plan.notes
+    );
+    core.slice_run(&project.id, "demo-0.20mm", None)
+        .await
+        .unwrap();
+    // Not laid out again: the stored preparation is the same one, with the same room.
+    let after = core.preparation_get(&project.id, 1).await.unwrap().unwrap();
+    assert_eq!(after.created_at_ms, prepared.created_at_ms);
+    assert_eq!(after.dir, prepared.dir);
+    assert_eq!(after.clearance_mm, Some(asked));
+    assert_eq!(after.plates[0].layout.as_ref().unwrap().clearance, kept);
+    // The plan is the one the layout gave.
+    let replanned = core
+        .print_plan_get(&project.id, None, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(replanned.sha256, plan.sha256);
+    let job = core.print_propose(&project.id, "").await.unwrap();
+    let review = core
+        .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
+        .await
+        .unwrap();
+    assert_eq!(
+        review.warnings.first().map(|warning| warning.code.as_str()),
+        Some("supports_on"),
+        "{:?}",
+        review.warnings
+    );
+    core.print_cancel(&job.id).await.unwrap();
+}

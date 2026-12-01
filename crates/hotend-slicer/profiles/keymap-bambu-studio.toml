@@ -36,8 +36,8 @@
 # and its proof run echoed them.
 
 schema = 1
-revision = "2026-11-18.1"
-measured_on = "Bambu Studio 02.09.01.70 (Windows window and Linux command line), 17 and 18 November 2026"
+revision = "2026-11-30.1"
+measured_on = "Bambu Studio 02.09.01.70 (Windows window and Linux command line), 17, 18 and 30 November 2026"
 
 [[map]]
 field = "setup.plate_type"
@@ -396,6 +396,16 @@ absent = "refuse"
 verified = false
 tokens = { aligned = "aligned", back = "back" }
 
+# Supports (measured 30 November 2026, Linux command line 02.09.01.70, X2D, Textured PEI, with
+# pla-generic, pla-basic and petg-basic): `enable_support` 1 was written and echoed, and the file
+# had support material (extruding moves under the support features of
+# bambu-gcode-facts.toml); with 0 it had none. `support_on_build_plate_only` 1 was written for
+# the parts whose overhang hangs over the bed only and echoed. A key counts as measured only
+# when a real slice changed it: `support_type` tree(auto), `support_threshold_angle` 30 and
+# `support_on_build_plate_only` 0 are the installed values, which all fifteen slices echoed
+# while nothing was written, so they stay usable as installed values and are not verified.
+# `normal(auto)` was echoed with support material too, but only in a run outside Hotend's
+# pipeline, and it changes the layer heights (more layers than the plan's): not measured.
 [[map]]
 field = "supports.enabled"
 role = "process"
@@ -405,7 +415,7 @@ form = "flag01"
 op = "set"
 absent = "refuse"
 verified = true
-verified_texts = ["0"]
+verified_texts = ["0", "1"]
 
 [[map]]
 field = "supports.kind"
@@ -438,7 +448,8 @@ shape = "scalar"
 form = "enum"
 op = "set"
 absent = "refuse"
-verified = false
+verified = true
+verified_texts = ["1"]
 tokens = { everywhere = "0", bed_only = "1" }
 
 [[map]]

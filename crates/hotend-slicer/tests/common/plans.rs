@@ -11,6 +11,12 @@ use hotend_settings::{Changes, PrintPlan, PrintSettings, RuleBook};
 /// A plan for one piece of PLA on the Textured PEI plate: one grey spool of `pla-generic` in
 /// AMS slot 1, the X2D as the core derives it, the standard preset installed.
 pub fn plan_for(piece: PieceFacts) -> PrintPlan {
+    plan_with(piece, Changes::none(), Capabilities::none())
+}
+
+/// As [`plan_for`], with `changes` asked for and `capabilities` verified beside the standard
+/// preset.
+pub fn plan_with(piece: PieceFacts, changes: Changes, capabilities: Capabilities) -> PrintPlan {
     let material = MaterialId::parse("pla-generic").unwrap();
     let feeds = vec![SlotFeed {
         slot: SpoolSlot::Ams(1),
@@ -38,8 +44,8 @@ pub fn plan_for(piece: PieceFacts) -> PrintPlan {
         gauge: false,
         intent: None,
         level: None,
-        changes: Changes::none(),
-        capabilities: Capabilities::none().with_preset(ProcessPreset::Standard020),
+        changes,
+        capabilities: capabilities.with_preset(ProcessPreset::Standard020),
         baseline: None,
     };
     RuleBook::builtin().unwrap().plan(&inputs).unwrap()
@@ -72,6 +78,37 @@ pub fn recipe_settings() -> PrintSettings {
     plan_for(piece_facts(400.0, 400.0, 60.0, 10.0))
         .settings
         .expect("the recipe plan is not blocked")
+}
+
+/// The recipe's piece with 30 mm2 of overhang that is not classified (it counts whole and
+/// forces nothing) and none of it above the piece: the plan switches supports on, standing on
+/// the bed only.
+pub fn supported_settings() -> PrintSettings {
+    let mut piece = piece_facts(400.0, 400.0, 60.0, 10.0);
+    piece.overhang_mm2 = 30.0;
+    piece.overhang_regions = None;
+    plan_for(piece)
+        .settings
+        .expect("the supported plan is not blocked")
+}
+
+/// [`supported_settings`] with one support value asked for by the person: a support kind
+/// (normal supports, which the plan offers only where they are verified) or an angle.
+pub fn supported_settings_asking(
+    field: hotend_settings::model::Field,
+    value: hotend_settings::model::Value,
+) -> PrintSettings {
+    use hotend_settings::inputs::Asker;
+    let mut piece = piece_facts(400.0, 400.0, 60.0, 10.0);
+    piece.overhang_mm2 = 30.0;
+    piece.overhang_regions = None;
+    let changes = Changes::none().with(field, value, Asker::Person).unwrap();
+    let capabilities = Capabilities::none()
+        .with_value(hotend_settings::model::Field::SupportsKind, "normal")
+        .unwrap();
+    plan_with(piece, changes, capabilities)
+        .settings
+        .expect("the supported plan is not blocked")
 }
 
 /// The recipe's piece in PETG (`petg-basic` in AMS slot 1) on the Textured PEI plate.

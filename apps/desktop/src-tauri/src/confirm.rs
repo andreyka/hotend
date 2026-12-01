@@ -1285,6 +1285,73 @@ mod tests {
         assert!(!text.body.contains("lint finding 7"), "{}", text.body);
     }
 
+    /// The plan's sentence on supports is in the native dialog before its yes, whole, as the
+    /// first warning even among many; the checked review text below it is unchanged.
+    #[test]
+    fn the_supports_sentence_is_in_the_dialog_before_the_yes() {
+        let mut real = review(serde_json::json!({"kind": "bambu_connect"}), false);
+        let lint = real.warnings[0].clone();
+        let mut supports = lint.clone();
+        supports.code = "supports_on".to_owned();
+        supports.message = "Supports are on because of 2 overhanging areas, the largest about 14 mm2. Bambu Studio decides the exact places. They add filament and print time, and must be removed after printing.".to_owned();
+        real.warnings = std::iter::once(supports)
+            .chain((0..8).map(|i| {
+                let mut other = lint.clone();
+                other.message = format!("lint finding {i}");
+                other
+            }))
+            .collect();
+        let text = confirmation_text("Phone dock", &real, false);
+        assert!(
+            text.body.contains("Warning: Supports are on because of 2 overhanging areas, the largest about 14 mm2. Bambu Studio decides the exact places. They add filament and print time, and must be removed after printing."),
+            "{}",
+            text.body
+        );
+        // The dialog shows the checked text below its own lines: the sentence comes first.
+        let shown = with_checked_text(&text.body, CHECKED);
+        assert!(
+            shown.find("Warning: Supports are on").unwrap() < shown.find(CHECKED).unwrap(),
+            "{shown}"
+        );
+    }
+
+    /// Support material at the edge of the reach: the warning is in the native dialog
+    /// before its yes, whole, right after the plan's sentence on supports, among many
+    /// warnings; the checked review text below them is unchanged.
+    #[test]
+    fn the_supports_at_edge_warning_is_in_the_dialog_next_to_supports_on() {
+        let mut real = review(serde_json::json!({"kind": "bambu_connect"}), false);
+        let lint = real.warnings[0].clone();
+        let mut supports = lint.clone();
+        supports.code = "supports_on".to_owned();
+        supports.message = "Supports are on because of 2 overhanging areas, the largest about 14 mm2. Bambu Studio decides the exact places. They add filament and print time, and must be removed after printing.".to_owned();
+        let mut edge = lint.clone();
+        edge.code = "supports_at_edge".to_owned();
+        edge.message = "support material reaches the front (low Y) edge (1.39 mm from it) of the printable area, nearer than 2 mm; the slicer may have cut supports off there without saying so. Check the overhang near that edge, or move or turn the part".to_owned();
+        real.warnings = [supports, edge]
+            .into_iter()
+            .chain((0..8).map(|i| {
+                let mut other = lint.clone();
+                other.message = format!("lint finding {i}");
+                other
+            }))
+            .collect();
+        let text = confirmation_text("Phone dock", &real, false);
+        let shown = with_checked_text(&text.body, CHECKED);
+        let supports_at = shown
+            .find("Warning: Supports are on because")
+            .unwrap_or_else(|| panic!("{shown}"));
+        let edge_at = shown
+            .find("Warning: support material reaches the front (low Y) edge (1.39 mm from it) of the printable area, nearer than 2 mm; the slicer may have cut supports off there without saying so. Check the overhang near that edge, or move or turn the part")
+            .unwrap_or_else(|| panic!("{shown}"));
+        assert!(supports_at < edge_at, "{shown}");
+        assert!(
+            !shown[supports_at..edge_at].contains("lint finding"),
+            "{shown}"
+        );
+        assert!(edge_at < shown.find(CHECKED).unwrap(), "{shown}");
+    }
+
     #[test]
     fn a_placeholder_of_the_stand_in_slicer_is_named_in_the_windows_words() {
         // The recorded example: a file from the stand-in slicer, which states no

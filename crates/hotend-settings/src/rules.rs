@@ -389,6 +389,23 @@ impl RuleBook {
         &self.catalogue
     }
 
+    /// For a plate whose layout could not keep the room supports need round its piece (a
+    /// supported piece laid out alone with its brim's room only, which the core reads from
+    /// the plate's layout): the plan's `supports_room` note becomes `supports_room_short`,
+    /// in the same place. A plan without supports is left as it is. Returns whether the
+    /// note was changed.
+    pub fn mark_supports_room_short(&self, plan: &mut PrintPlan) -> Result<bool, PlanError> {
+        let Some(at) = plan
+            .notes
+            .iter()
+            .position(|note| note.code == "supports_room")
+        else {
+            return Ok(false);
+        };
+        plan.notes[at] = self.catalogue.notice("supports_room_short", &[])?;
+        Ok(true)
+    }
+
     /// The revisions of the four data files.
     pub fn revisions(&self) -> Revisions {
         Revisions {
@@ -616,7 +633,7 @@ impl RuleBook {
         loop {
             let plan = self.compute(inputs, &reverted)?;
             let Err(violation) = self.verify(inputs, &plan) else {
-                return Ok(plan);
+                return self.within_measured_first_layer(inputs, plan);
             };
             // The change of the field that breaks the rule goes first; failing that, the
             // last change that is in effect. Each round takes one more change back, so the
@@ -643,6 +660,42 @@ impl RuleBook {
                 None => return Err(PlanError::Cross(violation)),
             };
         }
+    }
+
+    /// The plan, or the block when its first-layer bed is hotter than the printer data
+    /// measured the plate's start routine with (above it the routine sets a Z trim Hotend
+    /// has not measured, so the file would be refused after slicing).
+    fn within_measured_first_layer(
+        &self,
+        inputs: &PlanInputs,
+        plan: PrintPlan,
+    ) -> Result<PrintPlan, PlanError> {
+        let (Some(limit), Some(settings)) = (
+            inputs.printer.first_layer_bed_measured_max_c(),
+            plan.settings.as_ref(),
+        ) else {
+            return Ok(plan);
+        };
+        let Some(bed) = settings.get(Field::FirstLayerBed).whole() else {
+            return Ok(plan);
+        };
+        if bed <= limit {
+            return Ok(plan);
+        }
+        let Some(plate) = inputs.setup.plate_type() else {
+            return Ok(plan);
+        };
+        let filled = [
+            ("family", P::Word(inputs.facts.family().as_str())),
+            ("level", P::Whole(settings.level())),
+            ("bed", P::Whole(bed)),
+            (
+                "plate",
+                P::Word(self.catalogue.word("plate", plate.as_str())?),
+            ),
+            ("limit", P::Whole(limit)),
+        ];
+        self.blocked(Some(inputs), "first_layer_bed_unmeasured", &filled, None)
     }
 
     /// One pass of the rules over the inputs, without the changes in `reverted`.
@@ -1802,10 +1855,12 @@ impl RuleBook {
                         Basis::Judgment
                     },
                 ),
-                sentence: if support_kind == SupportKind::Tree {
-                    "supports.kind.tree"
-                } else {
-                    "supports.kind.normal"
+                // With supports off the sentence says what would apply if they were on.
+                sentence: match (support_kind, supports_on) {
+                    (SupportKind::Tree, true) => "supports.kind.tree",
+                    (SupportKind::Tree, false) => "supports.kind.tree.off",
+                    (_, true) => "supports.kind.normal",
+                    (_, false) => "supports.kind.normal.off",
                 },
                 filled: &[],
                 bounds: Some(choice(
@@ -1819,7 +1874,11 @@ impl RuleBook {
             Field::SupportsThreshold,
             Value::Whole(supports.threshold_deg),
             rule(RuleId::Sup2, Basis::Stock),
-            "supports.threshold",
+            if supports_on {
+                "supports.threshold"
+            } else {
+                "supports.threshold.off"
+            },
             &[("value", P::Whole(supports.threshold_deg))],
         )?;
         let place = if hang.over_part {
@@ -1832,10 +1891,11 @@ impl RuleBook {
             Entry {
                 value: Value::Token(place.as_str()),
                 why: rule(RuleId::Sup3, supports.mark),
-                sentence: if hang.over_part {
-                    "supports.where.everywhere"
-                } else {
-                    "supports.where.bed_only"
+                sentence: match (hang.over_part, supports_on) {
+                    (true, true) => "supports.where.everywhere",
+                    (true, false) => "supports.where.everywhere.off",
+                    (false, true) => "supports.where.bed_only",
+                    (false, false) => "supports.where.bed_only.off",
                 },
                 filled: &[],
                 bounds: Some(choice(
@@ -1996,6 +2056,16 @@ impl RuleBook {
             warnings.push(cat.notice("fit_signature_differs", &[])?);
         }
         notes.push(cat.notice("chamber_fan", &[])?);
+        if supports_on {
+            let reach = data.supports.reach_mm;
+            notes.push(cat.notice(
+                "supports_room",
+                &[
+                    ("reach", P::Number(reach)),
+                    ("between", P::Number(2.0 * reach)),
+                ],
+            )?);
+        }
         if level >= 3 {
             notes.push(cat.notice("level_3", &[])?);
         }
