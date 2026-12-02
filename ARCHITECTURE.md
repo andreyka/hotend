@@ -145,9 +145,11 @@ sequenceDiagram
     A->>C: tool.call write_model_code
     C->>C: schema check, policy check
     C->>E: build job in a fresh sandbox
-    E-->>C: result, geometry, mesh, views
+    E-->>C: result, geometry, mesh
     C->>C: audit log entry with the outcome
-    C-->>A: checks and views as tool result
+    C-->>A: checks as tool result
+    C->>E: views job from the stored geometry
+    C-->>A: views for the look review
     A-->>C: agent.event (text for you)
     C-->>U: new version with its checks
 ```
@@ -181,8 +183,9 @@ sequenceDiagram
    numbers: they are declared through feature cards (snap lid, peg and hole, screw boss),
    and the fit resolver takes clearances from the printer's calibration table.
 4. **Build.** The core starts a fresh engine process in the sandbox for this one job. The
-   engine runs the script and writes exact geometry (STEP and BREP), a mesh for the viewer
-   and PNG views.
+   engine runs the script and writes exact geometry (STEP and BREP) and a mesh for the
+   viewer. A build renders no picture: PNG views are rendered on request from the stored
+   geometry, in a job of their own (`render_views`, and the agent's look after a build).
 5. **Checks.** On the exact geometry: valid solid, one solid per part, watertight, inside
    the build volume, no colliding parts, and `fit_pairs`, which measures every declared
    fit. Wall thickness is sampled on the mesh. Overhangs, bed contact and small features are
@@ -252,7 +255,8 @@ printed, the exact sliced file is kept with it.
       model.parts.json       names and colours of the parts
       built_for.json         printer, material and calibration the version was built with
       mesh.json              tessellation for the viewer
-      views/                 renders for the model and for thumbnails
+      views/                 only in versions built before builds stopped rendering
+                             pictures; kept, never needed (views are rendered on request)
       prepare/               plates and the print plan
       slice/                 slicer inputs and outputs
       slicer-project/        editable slicer project and its test slice

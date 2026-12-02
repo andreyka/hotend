@@ -26,7 +26,10 @@ Every file path a child reports is relative to its job folder; the core rejects 
       built_for.json                {printer_id, material_id, calibration_sha256}: the settings
                                     the version was built and checked with
       mesh.json                     tessellation for the viewer
-      views/<name>.png              renders for the AI and for thumbnails
+      views/<name>.png              only in versions built before builds stopped rendering
+                                    pictures; kept and tolerated, never needed. A new version
+                                    has no views/: pictures are rendered on request from
+                                    model.brep (`views_render`, the assistant's look)
       prepare/                      the print preparation (section 3.5): prepare.json, the
                                     engine's prepare result and plates/<i>/plate.3mf with its
                                     views; replaced as a whole when the version is laid out again
@@ -322,6 +325,14 @@ the op that was asked for, or whose `protocol` is not 0, is malformed. With
   "limits": {"wall_seconds": 120, "max_triangles": 2000000}
 }
 ```
+
+The engine renders the `views` a build asks for, but the core's builds ask for none (a
+version's own build, a size set with `parameter_set` or `hotend param set`, `hotend build`):
+no caller reads a build's pictures. Pictures are rendered on request by the `views` op from
+the version's stored `model.brep` (`views_render`, the `render_views` tool and the
+assistant's look after a build). The views a build result reports must equal the views it
+was asked for: today a build result that names any view is malformed and never becomes a
+version, so a job cannot put a file nobody asked for into a version folder.
 
 Every field except `op` has a default. Unknown fields are rejected (exit code 2), except inside
 `context` and `limits`. `model_path` and `calibration_path` are relative to the job folder and may

@@ -54,6 +54,38 @@ describe("the Hotend store", () => {
     expect(state.meshes[2]).toBeNull();
   });
 
+  it("opens versions with and without a stored picture, and rebuilds into one without", async () => {
+    // v1 as built before builds stopped rendering pictures, v2 and every new one without.
+    const withoutViews = { ...v2.result.artifacts };
+    delete withoutViews.views;
+    const client = cableBoxClient();
+    const real = client.version_get;
+    client.version_get = vi.fn(async (project: string, number: number) => {
+      const detail = await real(project, number);
+      return number === 1 ? detail : { ...detail, result: { ...detail.result, artifacts: withoutViews } };
+    });
+    const parameter_set = client.parameter_set;
+    client.parameter_set = vi.fn(async (project: string, name: string, value: number) => {
+      const report = await parameter_set(project, name, value);
+      return { ...report, result: { ...report.result, artifacts: withoutViews } };
+    });
+    const store = createHotendStore(client);
+    await store.getState().openProject(PROJECT);
+    expect(Object.keys(store.getState().results)).toEqual(["1", "2"]);
+    expect(store.getState().results[1]?.artifacts.views).toEqual({ iso: "views/iso.png" });
+    expect(store.getState().results[2]?.artifacts.views).toBeUndefined();
+    expect(store.getState().results[2]?.parts).toEqual(v2.result.parts);
+
+    store.getState().setSize("height", 44);
+    await settled();
+    await settled();
+    await settled();
+    expect(store.getState().rebuild).toBeNull();
+    expect(store.getState().project?.project.current_version).toBe(3);
+    expect(store.getState().results[3]?.artifacts.views).toBeUndefined();
+    expect(store.getState().results[3]?.params?.height).toBe(44);
+  });
+
   it("rebuilds one size at a time and lets the latest value of a size win", async () => {
     let release: (report: BuildReport) => void = () => undefined;
     const client = cableBoxClient();

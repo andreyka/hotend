@@ -136,6 +136,75 @@ impl Checker<'_> {
     }
 }
 
+/// Writes a version's file, which the store keeps read-only, and keeps it read-only.
+fn put_read_only(path: &std::path::Path, bytes: &[u8]) {
+    if let Ok(metadata) = std::fs::metadata(path) {
+        let mut permissions = metadata.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(path, permissions).unwrap();
+    }
+    std::fs::write(path, bytes).unwrap();
+    let mut permissions = std::fs::metadata(path).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(path, permissions).unwrap();
+}
+
+/// Through the window's commands: the assistant's build and a size set leave a version with
+/// no picture and no `views/`; a picture is rendered on request; and a version built before,
+/// which kept its picture, still opens and shows as it did.
+async fn pictures_are_rendered_on_request(c: &Checker<'_>, id: &str, built: u64, rebuilt: &Value) {
+    let set = rebuilt["version"]["number"].as_u64().unwrap();
+    assert!(
+        rebuilt["result"]["artifacts"].get("views").is_none(),
+        "{rebuilt}"
+    );
+    for number in [built, set] {
+        let detail = c
+            .ok::<w::VersionDetail>("version_get", json!({"projectId": id, "number": number}))
+            .await;
+        assert!(
+            detail["result"]["artifacts"].get("views").is_none(),
+            "{number}"
+        );
+        let dir = PathBuf::from(detail["dir"].as_str().unwrap());
+        assert!(
+            !dir.join("views").exists(),
+            "version {number} has a views folder"
+        );
+    }
+    let rendered = c
+        .ok::<Vec<w::RenderedView>>(
+            "views_render",
+            json!({"projectId": id, "views": ["iso", "top"], "size": [320, 240], "section": null}),
+        )
+        .await;
+    assert_eq!(rendered.as_array().unwrap().len(), 2);
+
+    // The assistant's version as one built before: its picture stored and named.
+    let before = c
+        .ok::<w::VersionDetail>("version_get", json!({"projectId": id, "number": built}))
+        .await;
+    let dir = PathBuf::from(before["dir"].as_str().unwrap());
+    std::fs::create_dir(dir.join("views")).unwrap();
+    put_read_only(&dir.join("views/iso.png"), b"\x89PNG\r\n\x1a\n");
+    let mut result: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("result.json")).unwrap()).unwrap();
+    result["artifacts"]["views"] = json!({"iso": "views/iso.png"});
+    put_read_only(
+        &dir.join("result.json"),
+        &serde_json::to_vec(&result).unwrap(),
+    );
+    let old = c
+        .ok::<w::VersionDetail>("version_get", json!({"projectId": id, "number": built}))
+        .await;
+    assert_eq!(old["result"]["artifacts"]["views"]["iso"], "views/iso.png");
+    assert_eq!(old["print_rows"], before["print_rows"]);
+    assert_eq!(old["result"]["parts"], before["result"]["parts"]);
+    c.ok::<w::ProjectDetail>("project_get", json!({"projectId": id}))
+        .await;
+}
+
 /// An argument written from its mirror, as the generated TypeScript type would write it.
 fn arg<W: Serialize>(mirror: W) -> Value {
     serde_json::to_value(mirror).unwrap()
@@ -301,6 +370,7 @@ async fn the_typescript_types_describe_what_the_core_sends() {
         )
         .await;
     assert!(rebuilt["version"].is_object(), "{rebuilt}");
+    pictures_are_rendered_on_request(&c, id, current, &rebuilt).await;
     let broken = c
         .ok::<w::BuildReport>(
             "model_build",

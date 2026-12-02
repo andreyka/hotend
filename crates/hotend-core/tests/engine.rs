@@ -733,6 +733,12 @@ def build(p, ctx):
 const BOX_MODEL: &str =
     "from build123d import *\nPARAMS = {}\n\ndef build(p, ctx):\n    return Box(20, 20, 10)\n";
 
+/// A valid one-pixel PNG image, as hex, for a tampered result that names a real picture.
+#[cfg(unix)]
+const PNG_1X1: &str = "89504e470d0a1a0a0000000d4948445200000001000000010806000000\
+                       1f15c4890000000d49444154789c63f8cfc0f01f0005000201a5d4d1b4\
+                       0000000049454e44ae426082";
+
 /// An engine that has been taken over: an interpreter that runs the real worker and then
 /// rewrites the `result.json` it left, with Python statements acting on the parsed result
 /// `r` (or setting `text` to replace the file as a whole). What the engine does to keep a
@@ -768,7 +774,7 @@ impl TakenOverEngine {
     /// Sets what the engine does to its result from now on.
     fn tamper_with(&self, mutation: &str) {
         let code = format!(
-            "import json, os\n\ndef tamper():\n    with open('result.json') as f:\n        \
+            "import json, os\n\nPNG_1X1 = '{PNG_1X1}'\n\ndef tamper():\n    with open('result.json') as f:\n        \
              r = json.load(f)\n    text = None\n{mutation}\n    with open('result.json', 'w') as f:\n        \
              f.write(text if text is not None else json.dumps(r))\n\ntamper()\n"
         );
@@ -836,8 +842,13 @@ async fn a_hostile_result_never_becomes_a_version() {
             "malformed_result",
         ),
         (
-            "a view that is not an image",
-            "    open('views/iso.png', 'w').write('<svg onload=alert(1)>')",
+            // A build asks for no picture: a result that names one, even a real PNG, is
+            // refused, so a job never adds a file nobody asked for to a version. (A view
+            // that is not an image is refused where pictures are still read: views_render.)
+            "a view nobody asked for",
+            "    os.makedirs('views', exist_ok=True)\n    \
+             open('views/iso.png', 'wb').write(bytes.fromhex(PNG_1X1))\n    \
+             r['artifacts']['views'] = {'iso': 'views/iso.png'}",
             "malformed_result",
         ),
         (
@@ -897,4 +908,73 @@ async fn a_hostile_result_never_becomes_a_version() {
         .await
         .unwrap();
     assert_eq!(report.version.unwrap().number, 1);
+}
+
+/// Where pictures are still read, from a views job (`render_views`), a picture that is not
+/// an image, a view the job did not report and a view reported at another path are
+/// refused, and nothing reaches the version folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hostile_views_job_gives_no_picture() {
+    let test = "a_hostile_views_job_gives_no_picture";
+    let Some(runtime) = common::sandboxed_python(test).await else {
+        return;
+    };
+    let (engine, runtime) = TakenOverEngine::wrap(runtime);
+    let tmp = tempfile::tempdir().unwrap();
+    let data = DataDir::resolve(Some(tmp.path())).unwrap();
+    let store = Arc::new(Store::open(&data.db_path()).unwrap());
+    let runner = JobRunner::new(
+        data.clone(),
+        runtime,
+        Arc::clone(&store),
+        JobConfig::default(),
+    );
+    let modeler = Modeler::new(data.clone(), Arc::clone(&store), runner);
+    let project = store.create_project("hostile views").unwrap();
+    let scope = JobScope {
+        project_id: Some(project.id.clone()),
+        ..JobScope::default()
+    };
+    let version = modeler
+        .build_version(&scope, &project.id, BOX_MODEL, BTreeMap::new(), "test", "")
+        .await
+        .unwrap()
+        .version
+        .unwrap();
+    let render = || modeler.render_views(&scope, &project.id, vec!["iso".into()], None, [64, 64]);
+    let cases: [(&str, &str); 3] = [
+        (
+            "a view that is not an image",
+            "    open('views/iso.png', 'w').write('<svg onload=alert(1)>')",
+        ),
+        (
+            "a view the job did not report",
+            "    r['artifacts']['views'].pop('iso')",
+        ),
+        (
+            "a view reported at another path",
+            "    r['artifacts']['views']['iso'] = 'model.brep'",
+        ),
+    ];
+    for (what, mutation) in cases {
+        engine.tamper_with(mutation);
+        let error = render().await.expect_err(what);
+        let ModelingError::Job(error) = error else {
+            panic!("{what}: expected a job error, got {error:?}");
+        };
+        assert_eq!(error.code(), "malformed_result", "{what}: {error}");
+    }
+    let dir = data
+        .versions_dir(&project.id)
+        .unwrap()
+        .join(version.number.to_string());
+    assert!(dir.is_dir());
+    assert!(!dir.join("views").exists());
+    assert_eq!(std::fs::read_dir(data.jobs_dir()).unwrap().count(), 0);
+
+    // The same views job without tampering gives the picture.
+    engine.tamper_with("    pass");
+    let rendered = render().await.unwrap();
+    assert!(rendered[0].png.starts_with(b"\x89PNG\r\n\x1a\n"));
 }

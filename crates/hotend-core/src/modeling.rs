@@ -12,7 +12,7 @@
 //!   path for them is refused.
 //! - Builds of one project never overlap.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -567,14 +567,16 @@ impl Modeler {
         );
         let (context, mut files) = self.context()?;
         files.push(("model.py", JobFile::Bytes(code.as_bytes().to_vec())));
+        // No picture: no caller of a build reads one. Pictures are rendered on request
+        // from the stored geometry (`render_views`), for the assistant's look among
+        // others; a version keeps no `views/` of its own.
+        let outputs = Outputs::default();
+        let requested_views = outputs.views.clone();
         let request = EngineRequest::Build(BuildRequest {
             model_path: "model.py".to_owned(),
             params,
             context,
-            outputs: Outputs {
-                views: vec!["iso".to_owned()],
-                ..Outputs::default()
-            },
+            outputs,
             checks: CheckOptions::product(),
             orient: Some(BuildOrient {
                 margin: PRINT_MARGIN_MM,
@@ -617,6 +619,7 @@ impl Modeler {
                 &code_owned,
                 &built_for,
                 Some(&kept_verdict),
+                &requested_views,
             );
             if outcome.is_err() {
                 let _ = std::fs::remove_dir_all(&staged_dir);
@@ -1171,13 +1174,35 @@ fn read_verdict(dir: &Path) -> Option<Printability> {
 /// Copies a finished build into a staging folder laid out as a version folder and returns
 /// the result as it is stored (artefacts limited to what was copied). The print verdict, when
 /// there is one, is kept beside it.
+///
+/// The reported views must equal the requested views (`requested_views`, the build's
+/// `outputs.views`): a sandboxed job never puts a file nobody asked for into a version.
+/// No view is copied: a version keeps none, and pictures are rendered on request.
 fn stage_version(
     job: &FinishedJob,
     staging: &Path,
     code: &str,
     built_for: &BuiltFor,
     printability: Option<&Printability>,
+    requested_views: &[String],
 ) -> Result<EngineResult, ModelingError> {
+    let reported_views: BTreeSet<&str> = job
+        .result
+        .artifacts
+        .views
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let requested: BTreeSet<&str> = requested_views.iter().map(String::as_str).collect();
+    if reported_views != requested {
+        return Err(JobError::MalformedResult {
+            reason: format!(
+                "the build reported the views {reported_views:?}, not the views it was asked \
+                 for {requested:?}"
+            ),
+        }
+        .into());
+    }
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| ModelingError::Io { path, source }
@@ -1205,20 +1230,6 @@ fn stage_version(
     stored.brep = reported.brep.clone();
     stored.parts_index = reported.parts_index.clone();
     stored.mesh = reported.mesh.clone();
-    for (name, path) in &reported.views {
-        let expected = format!("views/{name}.png");
-        expect_path(Some(path), &expected, true)?;
-        let target = staging.join("views").join(format!("{name}.png"));
-        job.copy_artifact(&expected, &target, MAX_PNG_BYTES)?;
-        let head = std::fs::read(&target).map_err(io(&target))?;
-        if !head.starts_with(PNG_MAGIC) {
-            return Err(JobError::MalformedResult {
-                reason: format!("{expected} is not a PNG image"),
-            }
-            .into());
-        }
-        stored.views.insert(name.clone(), expected);
-    }
 
     let mut result = job.result.clone();
     result.artifacts = stored;

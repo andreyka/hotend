@@ -248,7 +248,6 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
         "model.brep",
         "model.parts.json",
         "mesh.json",
-        "views/iso.png",
     ] {
         let path = version.dir.join(file);
         assert!(path.is_file(), "{file} is missing from the version folder");
@@ -257,6 +256,40 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
             "{file} is writable"
         );
     }
+    // The exact contents of the version folder: a file that appears or vanishes fails here.
+    // No `views/`: a build renders no picture.
+    let mut stored = Vec::new();
+    let mut folders = vec![version.dir.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(&version.dir).unwrap();
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            if path.is_dir() {
+                // A folder is listed too, so an empty one that appears also fails.
+                stored.push(format!("{relative}/"));
+                folders.push(path);
+            } else {
+                stored.push(relative);
+            }
+        }
+    }
+    stored.sort();
+    assert_eq!(
+        stored,
+        [
+            "built_for.json",
+            "mesh.json",
+            "model.brep",
+            "model.parts.json",
+            "model.py",
+            "model.step",
+            "params.json",
+            "printability.json",
+            "result.json",
+        ],
+        "the version folder holds exactly these files"
+    );
     assert_eq!(
         std::fs::read_to_string(version.dir.join("model.py")).unwrap(),
         box_code
