@@ -2,8 +2,12 @@
 //! `hotend_sandbox::warm`), so that an edit does not pay for the engine's start and imports.
 //!
 //! What is decided here, in the core:
-//! - Off unless [`crate::jobs::JobConfig::warm_engine`] is set. With it off nothing here
-//!   runs and every job starts cold, as before.
+//! - Only when [`crate::jobs::JobConfig::warm_engine`] is set: in the long-lived cores of
+//!   the window and of `hotend chat` ([`crate::jobs::JobConfig::long_lived`]) unless
+//!   `HOTEND_SPARE_ENGINE=off`, never in a one-shot command. With it off nothing here runs
+//!   and every job starts cold.
+//! - [`crate::Core::project_closed`] discards the spare. The window does not tell the core
+//!   when it leaves a project (no command does), so there a spare waits out its idle limit.
 //! - No spare when a project opens. One is started after the first build (an edit is one)
 //!   and after every build that used one; never more than one.
 //! - None while less than [`crate::jobs::JobConfig::spare_min_available_mb`] of memory is

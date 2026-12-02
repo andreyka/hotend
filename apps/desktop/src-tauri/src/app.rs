@@ -193,6 +193,12 @@ fn packaged_python(
     resources.map(|folder| PythonRuntime::packaged_interpreter(&folder))
 }
 
+/// The job runner's configuration of the window's core: a long-lived one, so with the spare
+/// engine on unless `HOTEND_SPARE_ENGINE=off` ([`hotend_core::JobConfig::long_lived`]).
+pub fn window_jobs() -> hotend_core::JobConfig {
+    hotend_core::JobConfig::long_lived()
+}
+
 /// Opens the core with the product configuration and the installed slicers. `python` is
 /// the interpreter of [`packaged_python`].
 async fn open_core(python: Option<PathBuf>) -> Result<Core, ApiError> {
@@ -212,6 +218,7 @@ async fn open_core(python: Option<PathBuf>) -> Result<Core, ApiError> {
         secrets: SecretBackend::from_env(),
         runtime,
         verdict,
+        jobs: window_jobs(),
         ..CoreConfig::default()
     })
     .await?;

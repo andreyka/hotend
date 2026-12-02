@@ -187,18 +187,19 @@ sequenceDiagram
    viewer. A build renders no picture: PNG views are rendered on request from the stored
    geometry, in a job of their own (`render_views`, and the agent's look after a build).
 
-   **Spare engine.** With the spare engine on, the core keeps one engine process ready for
-   the next build. After a build it starts a spare: a worker that loads its libraries in the
-   sandbox, in a new, empty job folder that the launcher keeps closed (mode 000) until the
-   start signal. Until then it sees no project, no file of a job and no path but that
-   folder, and its arguments and environment are a cold worker's. The core sends the signal
-   over a channel only the launcher holds; the launcher opens the folder, the wall clock
-   starts there, and the core writes the job's files and tells the worker to go. Memory,
-   CPU, file, network and process limits are a cold job's from the spare's first
+   **Spare engine.** In the window and in `hotend chat` the core keeps one engine process
+   ready for the next build (`HOTEND_SPARE_ENGINE=off` turns this off; one-shot commands
+   start every build cold). After a build it starts a spare: a worker that loads its
+   libraries in the sandbox, in a new, empty job folder that the launcher keeps closed (mode
+   000) until the start signal. Until then it sees no project, no file of a job and no path
+   but that folder, and its arguments and environment are a cold worker's. The core sends
+   the signal over a channel only the launcher holds; the launcher opens the folder, the
+   wall clock starts there, and the core writes the job's files and tells the worker to go.
+   Memory, CPU, file, network and process limits are a cold job's from the spare's first
    instruction. A spare serves one build and is never reused; it dies after 3 minutes
-   without a job, when its project closes and with the core, and any doubt about its start
-   (an error from the signal) kills it and runs the build cold. Its results are the same as
-   a cold build's, and tests compare them file by file.
+   without a job and with the core, and any doubt about its start (an error from the signal)
+   kills it and runs the build cold. Its results are the same as a cold build's, and tests
+   compare them file by file.
 5. **Checks.** On the exact geometry: valid solid, one solid per part, watertight, inside
    the build volume, no colliding parts, and `fit_pairs`, which measures every declared
    fit. Wall thickness is sampled on the mesh. Overhangs, bed contact and small features are

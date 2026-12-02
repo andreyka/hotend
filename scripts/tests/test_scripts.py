@@ -346,10 +346,13 @@ def test_test_all_runs_every_cargo_step_with_the_committed_lock_file(tmp_path):
     assert run.returncode == 0, run.stdout
     assert re.search(r"RESULT: all \d+ steps passed", run.stdout), run.stdout
     _assert_cargo_locked(
-        run, ["build", "fmt", "clippy", "test", "clippy", "test", "test", "test", "run"])
-    assert run.calls("cargo")[6] == ["test", "--locked", "-p", "hotend-core", "--test",
+        run, ["build", "fmt", "clippy", "test", "test", "clippy", "test", "test", "test",
+              "run"])
+    # The core's tests once more with the spare engine on, right after the workspace's.
+    assert run.calls("cargo")[4] == ["test", "--locked", "-p", "hotend-core"], run.calls("cargo")
+    assert run.calls("cargo")[7] == ["test", "--locked", "-p", "hotend-core", "--test",
                                      "print_verdict", "--", "--ignored"], run.calls("cargo")
-    assert run.calls("cargo")[7] == ["test", "--locked", "-p", "hotend-slicer", "--test",
+    assert run.calls("cargo")[8] == ["test", "--locked", "-p", "hotend-slicer", "--test",
                                      "real_dry_run", "--", "--ignored", "--test-threads",
                                      "1"], run.calls("cargo")
     environment_calls = [call for call in run.calls("uv") if call[0] in ("sync", "run")]
@@ -375,8 +378,9 @@ def test_test_all_runs_the_real_prusaslicer_tests_when_one_is_installed(tmp_path
     run = _run_script(tmp_path, "test-all.sh", PLAIN, real_prusaslicer="stand-in")
     assert run.returncode == 0, run.stdout
     _assert_cargo_locked(
-        run, ["build", "fmt", "clippy", "test", "clippy", "test", "test", "test", "test", "run"])
-    real = run.calls("cargo")[6]
+        run, ["build", "fmt", "clippy", "test", "test", "clippy", "test", "test", "test", "test",
+              "run"])
+    real = run.calls("cargo")[7]
     assert real == ["test", "--locked", "-p", "hotend-slicer", "--test", "real_prusaslicer",
                     "--", "--ignored"], real
     summary = run.stdout[run.stdout.index("== Summary =="):]
@@ -524,7 +528,7 @@ def test_test_all_passes_on_a_checkout_without_local_reference_files(tmp_path):
     assert re.search(r"RESULT: all \d+ steps passed \(2 skipped", summary), summary
     # Nothing after pytest was left out, and the tests were run once.
     assert [call[0] for call in run.calls("cargo")] == [
-        "build", "fmt", "clippy", "test", "clippy", "test", "test", "test", "run"]
+        "build", "fmt", "clippy", "test", "test", "clippy", "test", "test", "test", "run"]
     assert _pytest_runs(run) == [["-q", "-rs", "--no-fold-skipped"]]
 
 
@@ -696,7 +700,7 @@ def test_test_all_runs_the_desktop_steps_when_the_checkout_has_the_desktop(tmp_p
     run = _run_script(tmp_path, "test-all.sh", PLAIN, desktop=True)
     assert run.returncode == 0, run.stdout
     _assert_cargo_locked(
-        run, ["build", "fmt", "clippy", "test", "clippy", "test", "test", "test", "run",
+        run, ["build", "fmt", "clippy", "test", "test", "clippy", "test", "test", "test", "run",
               "build"])
     assert run.calls("pnpm") == DESKTOP_PNPM_STEPS
     assert re.search(r"ok\s+desktop: end-to-end", run.stdout), run.stdout

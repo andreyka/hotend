@@ -4,7 +4,8 @@
 #   uv sync --frozen, the tests of these scripts and of the documents (scripts/tests),
 #   ruff, pytest, the Python tests that read local reference files (when
 #   HOTEND_REFS_DIR says where they are), cargo fmt --check, clippy -D warnings,
-#   cargo test --workspace, the same two
+#   cargo test --workspace, the core's tests once more with its spare engine on
+#   (HOTEND_TEST_WARM_ENGINE=1, as the window and `hotend chat` run), the same two
 #   for hotend-printer's `lan` feature (off by default; its tests talk to stand-in servers
 #   on loopback inside the test process), the tests that need a real PrusaSlicer when one is
 #   installed, then the offline end-to-end run (hotend demo) and the agent's long scripted
@@ -95,6 +96,7 @@ plan "pytest on local files"
 plan "cargo fmt --check"
 plan "cargo clippy -D warnings"
 plan "cargo test --workspace"
+plan "cargo test (hotend-core, spare engine on)"
 plan "cargo clippy -D warnings (hotend-printer, lan)"
 plan "cargo test (hotend-printer, lan)"
 plan "real PrusaSlicer tests"
@@ -330,6 +332,13 @@ run_real_prusaslicer_tests() {
   fi
 }
 
+# The core's tests with its spare engine on, as the window and `hotend chat` run it: every
+# build after the first runs on a warm worker. Its ignored tests are those of the workspace
+# run, already counted there.
+run_core_tests_warm() {
+  (cd "$REPO" && HOTEND_TEST_WARM_ENGINE=1 cargo test --locked -p hotend-core)
+}
+
 # The print verdict of a build against `plan show` on every sample model and recipe
 # (ignored by `cargo test`: slow). It needs only the engine, so it always runs; a test that
 # cannot run fails unless HOTEND_TEST_ALLOW_SKIP=1.
@@ -404,6 +413,7 @@ step run_local_file_tests
 step cargo_in_repo fmt --all -- --check
 step cargo_in_repo clippy --locked --workspace --all-targets -- -D warnings
 step cargo_test --locked --workspace
+step run_core_tests_warm
 step cargo_in_repo clippy --locked -p hotend-printer --all-targets --features lan -- -D warnings
 step cargo_test --locked -p hotend-printer --features lan
 step run_real_prusaslicer_tests

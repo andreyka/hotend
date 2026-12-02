@@ -428,8 +428,10 @@ pub struct JobConfig {
     pub max_log_bytes: usize,
     /// Engine jobs allowed to run at the same time.
     pub max_concurrent: usize,
-    /// Keep a spare engine for the next build ([`crate::spare`]). Off by default; a debug
-    /// build turns it on when `HOTEND_TEST_WARM_ENGINE=1`, to run the tests through it.
+    /// Keep a spare engine for the next build ([`crate::spare`]). Off in this default, which
+    /// one-shot commands use; on for the long-lived cores of the window and of `hotend chat`
+    /// ([`JobConfig::long_lived`]) unless `HOTEND_SPARE_ENGINE=off`. A debug build also turns
+    /// it on here when `HOTEND_TEST_WARM_ENGINE=1`, to run the tests through it.
     pub warm_engine: bool,
     /// Seconds a spare waits for its job before the launcher kills it (at most 180).
     pub spare_idle_seconds: u64,
@@ -455,6 +457,28 @@ impl Default for JobConfig {
 /// `HOTEND_TEST_WARM_ENGINE=1` turns [`JobConfig::warm_engine`] on by default in debug
 /// builds, so that whole test suites can run through the warm path.
 pub const WARM_ENGINE_TEST_ENV: &str = "HOTEND_TEST_WARM_ENGINE";
+
+/// `HOTEND_SPARE_ENGINE=off` turns the spare engine of a long-lived core off
+/// ([`JobConfig::long_lived`]). The one setting that does; there is no control for it in the
+/// window.
+pub const SPARE_ENGINE_ENV: &str = "HOTEND_SPARE_ENGINE";
+
+impl JobConfig {
+    /// The configuration of a core that lives through many builds (the window, `hotend
+    /// chat`): the defaults, with the spare engine on unless [`SPARE_ENGINE_ENV`] says `off`.
+    pub fn long_lived() -> Self {
+        Self {
+            warm_engine: spare_engine_wanted(std::env::var_os(SPARE_ENGINE_ENV).as_deref()),
+            ..Self::default()
+        }
+    }
+}
+
+/// Whether [`SPARE_ENGINE_ENV`] with this value leaves the spare engine on: anything but
+/// `off` (in any case, surrounding spaces ignored) does, and so does no value at all.
+fn spare_engine_wanted(value: Option<&std::ffi::OsStr>) -> bool {
+    !value.is_some_and(|value| value.to_string_lossy().trim().eq_ignore_ascii_case("off"))
+}
 
 /// A job whose worker exited normally and whose result passed validation.
 ///
@@ -1383,6 +1407,22 @@ fn record_job(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+
+    #[test]
+    fn only_off_turns_the_spare_engine_of_a_long_lived_core_off() {
+        use std::ffi::OsStr;
+        assert!(spare_engine_wanted(None));
+        for on in ["on", "1", "", "yes", "offline"] {
+            assert!(spare_engine_wanted(Some(OsStr::new(on))), "{on:?}");
+        }
+        for off in ["off", "OFF", " Off "] {
+            assert!(!spare_engine_wanted(Some(OsStr::new(off))), "{off:?}");
+        }
+        // One-shot commands keep the default: off, unless a debug build's test switch.
+        if std::env::var_os(WARM_ENGINE_TEST_ENV).is_none() {
+            assert!(!JobConfig::default().warm_engine);
+        }
+    }
 
     #[tokio::test]
     async fn only_the_end_of_a_long_log_is_kept() {

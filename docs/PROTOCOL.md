@@ -236,7 +236,8 @@ reads `<job-dir>/request.json`, writes artefacts into the job folder and writes
 malformed `result.json` as a crash. Stdout and stderr are logs only; the worker captures the model
 script's own prints into `result.json` (`stdout`, truncated to 16 kB; `stdout_truncated` says so).
 
-**Warm start (off by default).** With the core's `warm_engine` setting on, a spare worker is
+**Warm start.** In the window and in `hotend chat` (unless `HOTEND_SPARE_ENGINE=off`; never in
+a one-shot command), a spare worker is
 started before its build is known: `hotend-sandbox run ... --start-fd <fd> --idle-seconds 180 --
 <python> -I -m hotend_engine.warm <job-dir>`, in a new, empty job folder that the launcher keeps
 sealed (mode 000) until the start signal. It loads its libraries and starts its model process,

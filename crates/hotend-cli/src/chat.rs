@@ -23,9 +23,12 @@ const SCRIPT_PROVIDER: ProviderKind = ProviderKind::Ollama;
 
 pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliError> {
     let mut backend = app::secret_backend(args.secrets.secrets);
+    // A conversation lives through many builds: the spare engine is on, as in the window,
+    // unless HOTEND_SPARE_ENGINE=off. One-shot commands keep it off.
     let mut config = CoreConfig {
         data_dir,
         verdict: app::verdict_options()?,
+        jobs: hotend_core::JobConfig::long_lived(),
         ..CoreConfig::default()
     };
     if let Some(script) = &args.script {
