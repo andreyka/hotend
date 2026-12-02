@@ -34,6 +34,7 @@ mod baseline;
 mod plan;
 mod plates;
 mod printability;
+pub mod summary_text;
 pub mod verdict_text;
 
 pub use baseline::{
@@ -69,19 +70,26 @@ const SWEEP_BUDGET_SECONDS: f64 = 180.0;
 /// as failed (the reader's own sandbox limit is shorter).
 const SETTINGS_READ_SECONDS: u64 = 120;
 /// How the print verdict of a build is worked out (`CoreConfig::verdict`). Not a person's
-/// setting: the product uses the default; tests set what they need.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// setting: the product sets it when it builds the core; tests set what they need.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerdictOptions {
     /// How long a verdict waits for a reading of the installed slicer profiles it started
     /// before it says `not_checked` (the reading carries on for the next build). Default
     /// 300 ms; the reading of real profiles took 12 ms.
     pub settings_read_wait: std::time::Duration,
+    /// The revisions of the data the dry run decides with (`keymap`), as the product's slicer
+    /// integration gives them (`hotend_slicer::verdict_data_revisions`). They join what a
+    /// verdict or a slice was made for; fixed when the core is built and never taken from the
+    /// installed slice backend, so installing, replacing or removing one changes nothing.
+    /// Default: none.
+    pub data_revisions: BTreeMap<String, String>,
 }
 
 impl Default for VerdictOptions {
     fn default() -> Self {
         Self {
             settings_read_wait: std::time::Duration::from_millis(300),
+            data_revisions: BTreeMap::new(),
         }
     }
 }
@@ -232,6 +240,10 @@ pub struct BuildReport {
     /// The verdict as people read it ([`verdict_text::rows`]); empty without a verdict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdict_rows: Vec<VerdictRow>,
+    /// What the core shows of the new version ([`summary_text::PrintRows`]): the verdict's
+    /// rows, then the row that says it is not sliced yet; absent without a verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print_rows: Option<summary_text::PrintRows>,
 }
 
 /// A stored version with its engine result and folder.
@@ -248,6 +260,11 @@ pub struct VersionDetail {
     /// one row that says it was made for other settings. Empty without a verdict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdict_rows: Vec<VerdictRow>,
+    /// What the core shows of the version (`Core::version_get`,
+    /// [`summary_text::PrintRows`]): its print summary while a slice of it is current,
+    /// otherwise its verdict's rows and the one row about the slice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print_rows: Option<summary_text::PrintRows>,
     /// The version folder; artefact paths in `result.artifacts` are relative to it.
     pub dir: PathBuf,
 }
@@ -459,6 +476,7 @@ impl Modeler {
             result,
             printability,
             verdict_rows,
+            print_rows: None,
             dir,
         })
     }
@@ -476,7 +494,8 @@ impl Modeler {
 
     /// The revisions of every data file the plan and the dry run read: the plan's four
     /// (`print_rules`, `print_cards`, `intents`, `sentences`), the printer data
-    /// (`printer_data`), and the installed slicer's (`keymap`).
+    /// (`printer_data`), and the dry run's as configured (`keymap`,
+    /// [`VerdictOptions::data_revisions`]).
     fn data_revisions(&self) -> Result<BTreeMap<String, String>, ModelingError> {
         let fault = |error: &dyn std::fmt::Display| {
             ModelingError::Invalid(format!(
@@ -505,9 +524,9 @@ impl Modeler {
             ("sentences".to_owned(), plan.sentences),
             ("printer_data".to_owned(), printer_data),
         ]);
-        if let Some(backend) = self.slice_backend() {
-            revisions.extend(backend.data_revisions());
-        }
+        // The dry run's data (the keymap), as configured when the core was built: never the
+        // installed backend's, so that installing or replacing one changes nothing here.
+        revisions.extend(self.verdict.data_revisions.clone());
         Ok(revisions)
     }
 
@@ -571,6 +590,7 @@ impl Modeler {
                 result: job.result.clone(),
                 printability: None,
                 verdict_rows: Vec::new(),
+                print_rows: None,
             });
         }
         // The orient stage's fields feed the verdict and are not stored with the version:
@@ -657,10 +677,18 @@ impl Modeler {
             outcome: "ok".to_owned(),
             detail: json!({"version": version.number, "status": staged.status.as_str()}),
         });
+        let verdict_rows = verdict_text::rows(&printability).unwrap_or_default();
+        // A new version is not sliced yet: the verdict's rows, then the row that says so.
+        let print_rows = summary_text::PrintRows::compose(
+            Vec::new(),
+            &verdict_rows,
+            summary_text::no_slice_row(),
+        );
         Ok(BuildReport {
             version: Some(version),
             result: staged,
-            verdict_rows: verdict_text::rows(&printability).unwrap_or_default(),
+            verdict_rows,
+            print_rows,
             printability: Some(printability),
         })
     }

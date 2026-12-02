@@ -181,6 +181,10 @@ pub struct VersionDetail {
     /// settings, its rows; otherwise the one row that says it was made for other settings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdict_rows: Vec<VerdictRow>,
+    /// What the core shows of the version (PROTOCOL.md section 8, "Print summary"): the
+    /// window shows these rows as they come, under the title of their kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print_rows: Option<PrintRows>,
     pub dir: String,
 }
 
@@ -193,6 +197,23 @@ pub struct BuildReport {
     pub printability: Option<Printability>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdict_rows: Vec<VerdictRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print_rows: Option<PrintRows>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PrintRowsKind {
+    Verdict,
+    Summary,
+}
+
+/// What the core shows of a version in one place: its print summary while a slice of it is
+/// current (`summary`), otherwise its verdict and one row about the slice (`verdict`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct PrintRows {
+    pub kind: PrintRowsKind,
+    pub rows: Vec<VerdictRow>,
 }
 
 // ---- the print verdict (PROTOCOL.md section 8) -------------------------------------------
@@ -929,6 +950,10 @@ pub struct SliceJob {
     /// this was recorded.
     #[serde(default)]
     pub previews: Option<PreviewsMode>,
+    /// What the slice was made for (the print verdict's key); `null` in slices made before
+    /// this was recorded.
+    #[serde(default)]
+    pub made_for: Option<VerdictMadeFor>,
 }
 
 /// One nozzle of the printer a slice was made for.
@@ -1000,6 +1025,12 @@ pub struct SliceOutcome {
     pub summary: SliceSummary,
     pub preparation: Preparation,
     pub output_path: String,
+    /// The version's print summary alone, as people read it, while a slice of it is current.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub summary_rows: Vec<VerdictRow>,
+    /// What the core shows of the version (see `VersionDetail::print_rows`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print_rows: Option<PrintRows>,
 }
 
 // ---- printing ----------------------------------------------------------------------------

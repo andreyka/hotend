@@ -133,6 +133,7 @@ pub async fn run(
             time_scale: SIMULATED_TIME_SCALE,
             ..PrinterOptions::default()
         },
+        verdict: app::verdict_options()?,
         ..CoreConfig::default()
     })
     .await?;
@@ -425,7 +426,7 @@ impl<'a> Transcript<'a> {
             self.detail(&format!("prepared plate (real): {}", plate.display()));
         }
         // The first line repeats the tool summary above.
-        let text = report::slice_report(&outcome);
+        let text = report::slice_report(&outcome, None);
         let rest: Vec<&str> = text.lines().skip(1).collect();
         self.detail(&rest.join("\n"));
         Ok(())

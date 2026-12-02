@@ -110,8 +110,8 @@ pub struct MadeFor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<BaselineId>,
     /// The revisions of every data file the plan and the dry run read, by name:
-    /// `print_rules`, `print_cards`, `intents`, `sentences`, `printer_data`, and `keymap`
-    /// while a slicer is installed into the core.
+    /// `print_rules`, `print_cards`, `intents`, `sentences`, `printer_data`, and the dry run's
+    /// as the core is configured (`keymap`, `VerdictOptions::data_revisions`).
     #[serde(default)]
     pub revisions: std::collections::BTreeMap<String, String>,
 }
@@ -462,7 +462,7 @@ fn part_plan(
 }
 
 /// What a plan that is not blocked decides, read from its decisions.
-fn judged(plan: &PrintPlan, pieces: &[PieceFacts]) -> Option<Judged> {
+pub(crate) fn judged(plan: &PrintPlan, pieces: &[PieceFacts]) -> Option<Judged> {
     if plan.blocked.is_some() {
         return None;
     }

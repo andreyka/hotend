@@ -547,8 +547,9 @@ pub fn components_report(docs: &[DocEntry]) -> String {
     truncate(&out, MAX_RESULT_TEXT)
 }
 
-/// The result of `slice`.
-pub fn slice_report(outcome: &SliceOutcome) -> String {
+/// The result of `slice`, with the version's print summary block (at most 1,024 bytes; see
+/// `summary_text::block`) after the slicer's figures, when a slice of it is current.
+pub fn slice_report(outcome: &SliceOutcome, summary_block: Option<&str>) -> String {
     let (summary, preparation) = (&outcome.summary, &outcome.preparation);
     let plate = outcome
         .record
@@ -596,6 +597,9 @@ pub fn slice_report(outcome: &SliceOutcome) -> String {
             num(filament.grams),
             num(filament.metres)
         );
+    }
+    if let Some(block) = summary_block {
+        out.push_str(block);
     }
     out.push_str("orientation on the plate:\n");
     for orientation in preparation.orientations.iter().take(40) {
@@ -1097,6 +1101,7 @@ mod tests {
             ),
             printability: None,
             verdict_rows: Vec::new(),
+            print_rows: None,
         };
         let text = build_report(&report, Some(2));
         assert!(text.starts_with(
@@ -1126,6 +1131,7 @@ mod tests {
                                   "error": null, "stdout": "hello\n"})),
             printability: Some(verdict),
             verdict_rows: Vec::new(),
+            print_rows: None,
         };
         let text = build_report(&report, Some(2));
         let block = "print verdict:\nNot planned on the Cool Plate: plate_material_conflict. PLA \

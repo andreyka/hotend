@@ -1470,6 +1470,26 @@ fn a_model_file_is_built_checked_exported_rendered_and_sliced() {
     ]));
     assert_eq!(png_size(&files.join("front_section_xz.png")), (256, 256));
 
+    // Built and not sliced: `project show` gives the verdict's rows and the row that says no
+    // slice is current, never "made for other settings" (each command's core is configured
+    // the same way, whichever slicer it installs).
+    let built = ok(hotend(&["--data-dir", data, "project", "show"]));
+    assert!(
+        built.stdout.contains("print verdict:\n"),
+        "{}",
+        built.stdout
+    );
+    assert!(
+        built.stdout.contains("\n  Not sliced yet: "),
+        "{}",
+        built.stdout
+    );
+    assert!(
+        !built.stdout.contains("made for other settings"),
+        "{}",
+        built.stdout
+    );
+
     // slice: without an installed Bambu Studio the real path refuses and names the fix;
     // the stand-in slices and says what it is.
     let real = run(hotend(&["--data-dir", data, "slice"]));
@@ -1523,18 +1543,30 @@ fn a_model_file_is_built_checked_exported_rendered_and_sliced() {
         "{}",
         show.stdout
     );
-    // The print verdict as people read it: no code, slicer key or rule id.
-    let verdict = show
+    // Sliced (by the stand-in): the print summary as people read it, with the stand-in's
+    // figures said to be rough; no code, slicer key or rule id.
+    assert!(!show.stdout.contains("print verdict:"), "{}", show.stdout);
+    let summary = show
         .stdout
-        .split_once("print verdict:\n")
+        .split_once("print summary:\n")
         .map(|(_, rest)| rest.split("\n\n").next().unwrap_or(rest).to_owned())
-        .unwrap_or_else(|| panic!("no print verdict:\n{}", show.stdout));
-    assert!(verdict.contains("adhesion level"), "{verdict}");
+        .unwrap_or_else(|| panic!("no print summary:\n{}", show.stdout));
+    for words in [
+        "Plate 1 of 1: in Generic PLA, sliced with no plate chosen.",
+        "Print time ",
+        "a rough figure of Hotend's stand-in slicer",
+        "Filament from slot 1: ",
+        " layers in the sliced file.",
+        "Sliced by Hotend's stand-in slicer",
+    ] {
+        assert!(summary.contains(words), "{words}: {summary}");
+    }
     assert!(
-        !verdict.contains('_') && !verdict.contains("SUP-") && !verdict.contains("AD-"),
-        "{verdict}"
+        !summary.contains('_') && !summary.contains("SUP-") && !summary.contains("AD-"),
+        "{summary}"
     );
-    // Made for other settings once the material changes.
+    // Made for other settings once the material changes: the verdict and the slice each say
+    // so, and what to do.
     ok(hotend(&[
         "--data-dir",
         data,
@@ -1552,7 +1584,14 @@ fn a_model_file_is_built_checked_exported_rendered_and_sliced() {
         "{}",
         show.stdout
     );
-    assert!(!show.stdout.contains("adhesion level"), "{}", show.stdout);
+    assert!(
+        show.stdout
+            .contains("\n  The last slice was made for other settings."),
+        "{}",
+        show.stdout
+    );
+    assert!(!show.stdout.contains("print summary:"), "{}", show.stdout);
+    assert!(!show.stdout.contains("Print time"), "{}", show.stdout);
 
     assert_no_secret_in_files(tmp.path());
 }

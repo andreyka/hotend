@@ -18,6 +18,14 @@ high-temp = "High Temp Plate"
 engineering = "Engineering Plate"
 cool-supertack = "Cool Plate SuperTack"
 
+# Hotend's own short names of the materials it has slicer profiles for, by Hotend's id
+# (never a vendor preset name). A material without a word is named by its family.
+[word.material]
+pla-basic = "PLA Basic"
+pla-generic = "Generic PLA"
+petg-basic = "PETG Basic"
+tpu-generic = "Generic TPU"
+
 [word.intent]
 balanced = "balanced"
 strong = "strong"
@@ -257,6 +265,26 @@ more_parts = "And {count} more parts."
 "row.part" = "{part} alone: {supports}, {brim}, adhesion level {level}."
 "row.part_blocked" = "{part} alone is not planned. {reason}"
 "row.other_settings" = "This verdict was made for other settings. Build again to judge it for the current ones."
+# The state of the slice under the verdict's rows, while no current slice gives a summary.
+"row.no_slice" = "Not sliced yet: the print time, filament and layers come from the slicer once this version is sliced."
+"row.slice_other_settings" = "The last slice was made for other settings. Slice again for the current ones."
+# The print summary of a sliced version, per plate: the numbers are the sliced file's own,
+# the heights and adhesion the plan's, said as planned.
+"row.summary.what" = "Plate {index} of {count}: on the {plate}, in {material}."
+"row.summary.what_no_plate" = "Plate {index} of {count}: in {material}, sliced with no plate chosen."
+"row.summary.time" = "Print time {time}, the slicer's own figure for the sliced file."
+"row.summary.time_stand_in" = "Print time {time}, a rough figure of Hotend's stand-in slicer, not of a real slice."
+"row.summary.filament" = "Filament from slot {slot}: {metres} m, {grams} g, as the sliced file states."
+"row.summary.layers_planned" = "{count} layers in the sliced file. As planned, the first layer is {first} mm high and the others {height} mm."
+"row.summary.layers" = "{count} layers in the sliced file."
+"row.summary.adhesion" = "As planned: {supports}, {brim}, adhesion level {level}."
+"row.summary.proven" = "The proof passed: the sliced file states every print setting Hotend asked for, the first layer and the brim included."
+"row.summary.not_checked" = "Not checked: no proof held the sliced file to Hotend's settings, so the planned values are not known to be in it."
+"row.summary.stand_in" = "Sliced by Hotend's stand-in slicer: the file is not printable and its figures are rough."
+"row.summary.not_sliced" = "Plate {index} of {count} has no slice for the current layout and settings."
+# The assistant's codes for one sliced plate, after its rows.
+"summary.codes" = "Plate {index} codes: plate {plate}, material {material} ({family}), proof {proof}, rules {rules}."
+"summary.more_plates" = "And {count} more plates."
 "supports.off" = "supports off"
 "supports.offered" = "supports off, may be switched on"
 "supports.needed" = "supports on"

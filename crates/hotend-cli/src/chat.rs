@@ -25,6 +25,7 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
     let mut backend = app::secret_backend(args.secrets.secrets);
     let mut config = CoreConfig {
         data_dir,
+        verdict: app::verdict_options()?,
         ..CoreConfig::default()
     };
     if let Some(script) = &args.script {

@@ -53,6 +53,22 @@ mod unix {
         tree
     }
 
+    /// A core's configuration on `data` as the product's entry points make it (the dry run's
+    /// data revisions from [`hotend_slicer::verdict_data_revisions`]), with a wait long enough
+    /// that the sandboxed reading is in, whatever the machine's load.
+    fn product_config(data: &Path, runtime: hotend_core::PythonRuntime) -> CoreConfig {
+        CoreConfig {
+            data_dir: Some(data.to_path_buf()),
+            secrets: SecretBackend::Custom(Arc::new(MemorySecretStore::default())),
+            runtime: Some(runtime),
+            verdict: hotend_core::modeling::VerdictOptions {
+                settings_read_wait: Duration::from_secs(30),
+                data_revisions: hotend_slicer::verdict_data_revisions().unwrap(),
+            },
+            ..CoreConfig::default()
+        }
+    }
+
     /// A core with the engine, the backend made from `tree`'s configuration, and `program`
     /// chosen in the settings as the Bambu Studio to run.
     async fn opened(
@@ -75,18 +91,9 @@ mod unix {
             }
         };
         let tmp = tempfile::tempdir().unwrap();
-        let core = Core::open(CoreConfig {
-            data_dir: Some(tmp.path().join("data")),
-            secrets: SecretBackend::Custom(Arc::new(MemorySecretStore::default())),
-            runtime: Some(runtime),
-            // A wait long enough that the sandboxed reading is in, whatever the machine's load.
-            verdict: hotend_core::modeling::VerdictOptions {
-                settings_read_wait: Duration::from_secs(30),
-            },
-            ..CoreConfig::default()
-        })
-        .await
-        .unwrap();
+        let core = Core::open(product_config(&tmp.path().join("data"), runtime))
+            .await
+            .unwrap();
         core.set_slice_backend(Arc::new(CoreSliceBackend::from_config(tree.config())));
         let mut settings = core.settings_get().await.unwrap();
         settings.printer_id = "bambu-x2d".into();
@@ -208,5 +215,71 @@ mod unix {
             );
         }
         assert!(!marker(&program.installation.path).exists());
+    }
+
+    /// A version built by a core with the installed slicers' backend is read by another core on
+    /// the same data folder, configured as every product entry point is, with the stand-in in
+    /// place or no backend at all: it shows its verdict's rows and the one row that it is not
+    /// sliced, never "made for other settings". What it was made for holds the keymap's
+    /// revision, from the configuration, in every case.
+    #[tokio::test]
+    async fn a_version_reads_as_made_for_its_settings_whichever_backend_another_core_has() {
+        let test = "a_version_reads_as_made_for_its_settings_whichever_backend_another_core_has";
+        let tree = tree();
+        let program = Script::new(
+            SlicerKind::BambuStudio,
+            r#"if [ "$1" = --help ]; then echo "BambuStudio-02.09.01.70:"; else echo ran > "$(dirname "$0")/ran.txt"; fi"#,
+        );
+        let Some((tmp, core)) = opened(test, &tree, &program.installation.path).await else {
+            return;
+        };
+        let project = core.project_create("block").await.unwrap();
+        build_check(&core, &project.id).await;
+        let version = core
+            .project_get(&project.id)
+            .await
+            .unwrap()
+            .project
+            .current_version
+            .unwrap();
+        let first = core.version_get(&project.id, version).await.unwrap();
+        let made_for = first.printability.clone().unwrap().made_for.unwrap();
+        assert_eq!(
+            made_for.revisions.get("keymap"),
+            Some(&hotend_slicer::keymap::Keymap::builtin().unwrap().revision)
+        );
+        let verdict = first.verdict_rows.clone();
+        let mut expected = verdict.clone();
+        expected.push(hotend_core::modeling::summary_text::no_slice_row().unwrap());
+        assert_eq!(first.print_rows.as_ref().unwrap().rows, expected);
+        drop(core);
+
+        for backend in ["the stand-in", "none"] {
+            let runtime = hotend_core::PythonRuntime::discover().await.unwrap();
+            let other = Core::open(product_config(&tmp.path().join("data"), runtime))
+                .await
+                .unwrap();
+            if backend == "the stand-in" {
+                other.set_slice_backend(Arc::new(CoreSliceBackend::new(Arc::new(tree.slicer()))));
+            }
+            let shown = other.version_get(&project.id, version).await.unwrap();
+            assert_eq!(shown.verdict_rows, verdict, "{backend}");
+            let rows = shown.print_rows.unwrap();
+            assert_eq!(
+                rows.kind,
+                hotend_core::modeling::summary_text::PrintRowsKind::Verdict,
+                "{backend}"
+            );
+            assert_eq!(rows.rows, expected, "{backend}");
+            assert!(
+                !rows
+                    .rows
+                    .iter()
+                    .any(|row| row.key.ends_with("other_settings")),
+                "{backend}: {:?}",
+                rows.rows
+            );
+            drop(other);
+        }
     }
 }

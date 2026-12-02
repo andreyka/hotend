@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 
+use hotend_core::modeling::VerdictOptions;
 use hotend_core::{Core, CoreConfig, PrinterOptions, Project, ProviderKind, SecretBackend};
 use hotend_slicer::Programs;
 
@@ -39,17 +40,38 @@ pub fn secret_backend(choice: Option<SecretsArg>) -> SecretBackend {
     }
 }
 
+/// The configuration of a product core on `data_dir`: the defaults, with the print verdict's
+/// data revisions of this build's slicer integration ([`verdict_options`]).
+pub fn core_config(
+    data_dir: Option<PathBuf>,
+    secrets: SecretBackend,
+) -> Result<CoreConfig, CliError> {
+    Ok(CoreConfig {
+        data_dir,
+        secrets,
+        verdict: verdict_options()?,
+        ..CoreConfig::default()
+    })
+}
+
+/// The print verdict's options of a product core: the defaults, with the dry run's data
+/// revisions from the slicer integration ([`hotend_slicer::verdict_data_revisions`]), the one
+/// source every entry point uses, so that what a verdict or a slice was made for is the same
+/// whichever command or window made or shows it.
+pub fn verdict_options() -> Result<VerdictOptions, CliError> {
+    Ok(VerdictOptions {
+        data_revisions: hotend_slicer::verdict_data_revisions()
+            .map_err(|error| CliError::setup(error.to_string()))?,
+        ..VerdictOptions::default()
+    })
+}
+
 /// Opens the core on the data directory in use.
 pub async fn open_core(
     data_dir: Option<PathBuf>,
     secrets: SecretBackend,
 ) -> Result<Core, CliError> {
-    let config = CoreConfig {
-        data_dir,
-        secrets,
-        ..CoreConfig::default()
-    };
-    Ok(Core::open(config).await?)
+    Ok(Core::open(core_config(data_dir, secrets)?).await?)
 }
 
 /// Finds the project a command names: an id, the unique start of an id, or a name. Without
@@ -139,10 +161,8 @@ pub async fn open_core_with_printer(
     printer: PrinterOptions,
 ) -> Result<Core, CliError> {
     let config = CoreConfig {
-        data_dir,
-        secrets: SecretBackend::from_env(),
         printer,
-        ..CoreConfig::default()
+        ..core_config(data_dir, SecretBackend::from_env())?
     };
     Ok(Core::open(config).await?)
 }
@@ -159,6 +179,23 @@ mod tests {
             updated_at_ms: 0,
             current_version: None,
         }
+    }
+
+    /// Every core the command line opens carries the dry run's data revisions of the slicer
+    /// integration, the keymap's among them: the same map the window's core is built with
+    /// (its own test holds it to the same helper).
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn the_command_lines_core_has_the_slicer_integrations_data_revisions() {
+        let expected = hotend_slicer::verdict_data_revisions().unwrap();
+        assert!(expected.contains_key("keymap"));
+        let config = core_config(None, SecretBackend::Environment).unwrap();
+        assert_eq!(config.verdict.data_revisions, expected);
+        assert_eq!(verdict_options().unwrap().data_revisions, expected);
+        assert_eq!(
+            config.verdict.settings_read_wait,
+            VerdictOptions::default().settings_read_wait
+        );
     }
 
     #[test]

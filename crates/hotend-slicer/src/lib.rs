@@ -63,7 +63,9 @@ pub mod slicer;
 pub mod system;
 pub mod version;
 
-pub use crate::backend::{CoreSliceBackend, PROFILE_DIR, Programs, SYSTEM_PROFILES_ENV, install};
+pub use crate::backend::{
+    CoreSliceBackend, PROFILE_DIR, Programs, SYSTEM_PROFILES_ENV, install, verdict_data_revisions,
+};
 pub use crate::detect::{Found, Installation};
 pub use crate::error::SlicerError;
 pub use crate::job::{

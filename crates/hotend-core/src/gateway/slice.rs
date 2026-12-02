@@ -323,13 +323,6 @@ pub trait SliceBackend: Send + Sync {
     fn read_installed(&self, _request: SettingsCheck) -> BoxFuture<'_, Result<bool, SliceError>> {
         Box::pin(async { Err(SliceError::NotConfigured) })
     }
-
-    /// The revisions of the data files [`Self::check_settings`] decides with, by name (the
-    /// keymap's, `keymap`). A stored verdict is shown only while they are the same. The
-    /// default is none.
-    fn data_revisions(&self) -> BTreeMap<String, String> {
-        BTreeMap::new()
-    }
 }
 
 /// A backend asked for its installations with the programs the person chose in the
@@ -381,10 +374,6 @@ impl SliceBackend for ChosenPrograms {
 
     fn read_installed(&self, request: SettingsCheck) -> BoxFuture<'_, Result<bool, SliceError>> {
         self.backend.read_installed(request)
-    }
-
-    fn data_revisions(&self) -> BTreeMap<String, String> {
-        self.backend.data_revisions()
     }
 }
 

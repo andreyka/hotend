@@ -661,13 +661,21 @@ impl Core {
         })
     }
 
-    /// `version_get`: a version with its parameters, parts, checks and artefact paths.
+    /// `version_get`: a version with its parameters, parts, checks and artefact paths, its
+    /// print verdict, and what the core shows of it (`print_rows`): its print summary while a
+    /// slice of it is current, otherwise its verdict's rows and one row about the slice (none
+    /// current, or made for other settings).
     pub async fn version_get(
         &self,
         project_id: &str,
         number: u32,
     ) -> Result<VersionDetail, CoreError> {
-        Ok(self.inner.modeler.version_detail(project_id, number)?)
+        let mut detail = self.inner.modeler.version_detail(project_id, number)?;
+        detail.print_rows = self
+            .inner
+            .gateway
+            .print_rows(project_id, number, &detail.verdict_rows);
+        Ok(detail)
     }
 
     /// `version_mesh`: the bytes of the version's `mesh.json`, as three-cad-viewer loads it.

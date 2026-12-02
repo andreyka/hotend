@@ -1287,4 +1287,35 @@ mod tests {
         let explicit = root.join("chosen");
         assert_eq!(profile_folder(&fake, Some(&explicit)), Some(explicit));
     }
+
+    /// The print summary names a material by Hotend's short name: the catalogue has one for
+    /// exactly the materials of the table, by Hotend's id, and none is the vendor's preset
+    /// name.
+    #[test]
+    fn every_material_of_the_table_has_a_short_name_and_no_other_does() {
+        let table = SystemProfiles::builtin().unwrap();
+        let mut ids: Vec<&str> = table
+            .printers
+            .iter()
+            .flat_map(|printer| printer.material.iter().map(|material| material.id.as_str()))
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let book = hotend_settings::RuleBook::builtin().unwrap();
+        let catalogue = book.catalogue();
+        let mut named: Vec<&str> = catalogue.material_ids().collect();
+        named.sort_unstable();
+        assert_eq!(named, ids);
+        for printer in &table.printers {
+            for material in &printer.material {
+                let word = catalogue.material_word(&material.id).unwrap();
+                let preset = format!("{}{}", material.base, printer.filament_suffix);
+                assert_ne!(word, preset, "{}", material.id);
+                assert!(
+                    !word.contains(&printer.filament_suffix) && !word.contains('@'),
+                    "{word}"
+                );
+            }
+        }
+    }
 }

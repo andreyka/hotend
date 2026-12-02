@@ -1034,6 +1034,49 @@ impl Store {
         .transpose()
     }
 
+    /// The slices of a version, newest first, at most `limit` of them. A row that does not
+    /// parse is left out (the print summary counts it as no slice).
+    pub fn slices_of_version(
+        &self,
+        project_id: &str,
+        version: u32,
+        limit: u32,
+    ) -> Result<Vec<SliceRecord>, StoreError> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT profile_hash, profile, summary_json, created_at_ms, job_json FROM slices \
+             WHERE project_id = ?1 AND version = ?2 ORDER BY created_at_ms DESC LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![project_id, version, limit], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (profile_hash, profile, summary, created_at_ms, job) = row?;
+            let (Ok(summary), Ok(job)) =
+                (serde_json::from_str(&summary), serde_json::from_str(&job))
+            else {
+                continue;
+            };
+            out.push(SliceRecord {
+                project_id: project_id.to_owned(),
+                version,
+                profile_hash,
+                profile,
+                summary,
+                job,
+                created_at_ms,
+            });
+        }
+        Ok(out)
+    }
+
     /// Every slice of a version, newest first.
     pub fn slices_of(
         &self,

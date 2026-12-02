@@ -56,19 +56,33 @@ pub fn lines(verdict: &Printability) -> Option<Vec<String>> {
 /// holds at most [`MAX_BLOCK_BYTES`] bytes in every case; the parts that do not fit are counted
 /// in a last line.
 pub fn block(verdict: &Printability) -> Option<String> {
-    let catalogue = RuleBook::builtin().ok()?.catalogue().clone();
     let (plate_lines, part_lines) = assistant_lines(verdict)?;
+    fit(BLOCK_HEADING, plate_lines, part_lines, "more_parts")
+}
+
+/// A block for the assistant: `heading`, the `head` lines, then whole `groups` while they
+/// fit, the groups left out counted in a last line (the `[verdict]` sentence `more`, with its
+/// `count`). It holds at most [`MAX_BLOCK_BYTES`] bytes in every case: whole lines are
+/// dropped from the end until it fits, and as the last resort the first line is cut at a
+/// character boundary. `None` when the catalogue cannot be read.
+pub(super) fn fit(
+    heading: &str,
+    head: Vec<String>,
+    groups: Vec<Vec<String>>,
+    more: &str,
+) -> Option<String> {
+    let catalogue = RuleBook::builtin().ok()?.catalogue().clone();
     let size = |lines: &[String]| {
-        BLOCK_HEADING.len() + 1 + lines.iter().map(|line| line.len() + 1).sum::<usize>()
+        heading.len() + 1 + lines.iter().map(|line| line.len() + 1).sum::<usize>()
     };
-    // Room for the count line, in case a later part does not fit.
+    // Room for the count line, in case a later group does not fit.
     let reserve = catalogue
-        .verdict("more_parts", &[("count", V::Whole(9999))])
+        .verdict(more, &[("count", V::Whole(9999))])
         .map_or(0, |text| text.len() + 1);
-    let mut kept: Vec<String> = plate_lines;
-    let total = part_lines.len();
+    let mut kept: Vec<String> = head;
+    let total = groups.len();
     let mut dropped = 0usize;
-    for (index, group) in part_lines.into_iter().enumerate() {
+    for (index, group) in groups.into_iter().enumerate() {
         let mut with = kept.clone();
         with.extend(group);
         let tail = if index + 1 < total { reserve } else { 0 };
@@ -82,12 +96,12 @@ pub fn block(verdict: &Printability) -> Option<String> {
         let count = i64::try_from(dropped).unwrap_or(i64::MAX);
         kept.push(
             catalogue
-                .verdict("more_parts", &[("count", V::Whole(count))])
+                .verdict(more, &[("count", V::Whole(count))])
                 .ok()?,
         );
     }
-    // The plate's lines carry the plan's own block sentence: a whole line is dropped from the
-    // end until the block fits; as the last resort the plate's line itself is cut, at a
+    // The first lines carry the plan's own block sentence: a whole line is dropped from the
+    // end until the block fits; as the last resort the first line itself is cut, at a
     // character boundary, so that the block holds at most MAX_BLOCK_BYTES bytes whatever the
     // sentence.
     while size(&kept) > MAX_BLOCK_BYTES && kept.len() > 1 {
@@ -97,7 +111,7 @@ pub fn block(verdict: &Printability) -> Option<String> {
         && let Some(line) = kept.first_mut()
     {
         const CUT: &str = "…";
-        let room = MAX_BLOCK_BYTES - BLOCK_HEADING.len() - 2 - CUT.len();
+        let room = MAX_BLOCK_BYTES.saturating_sub(heading.len() + 2 + CUT.len());
         let mut end = room.min(line.len());
         while !line.is_char_boundary(end) {
             end -= 1;
@@ -105,7 +119,7 @@ pub fn block(verdict: &Printability) -> Option<String> {
         line.truncate(end);
         line.push_str(CUT);
     }
-    let mut out = String::from(BLOCK_HEADING);
+    let mut out = String::from(heading);
     out.push('\n');
     for line in kept {
         out.push_str(&line);
@@ -445,7 +459,7 @@ fn decided(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::gateway::SettingRefusal;

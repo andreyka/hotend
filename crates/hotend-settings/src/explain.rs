@@ -326,6 +326,25 @@ pub const VERDICT: &[(&str, &[&str])] = &[
     ("row.part", &["part", "supports", "brim", "level"]),
     ("row.part_blocked", &["part", "reason"]),
     ("row.other_settings", &[]),
+    ("row.no_slice", &[]),
+    ("row.slice_other_settings", &[]),
+    ("row.summary.what", &["index", "count", "plate", "material"]),
+    ("row.summary.what_no_plate", &["index", "count", "material"]),
+    ("row.summary.time", &["time"]),
+    ("row.summary.time_stand_in", &["time"]),
+    ("row.summary.filament", &["slot", "metres", "grams"]),
+    ("row.summary.layers_planned", &["count", "first", "height"]),
+    ("row.summary.layers", &["count"]),
+    ("row.summary.adhesion", &["supports", "brim", "level"]),
+    ("row.summary.proven", &[]),
+    ("row.summary.not_checked", &[]),
+    ("row.summary.stand_in", &[]),
+    ("row.summary.not_sliced", &["index", "count"]),
+    (
+        "summary.codes",
+        &["index", "plate", "material", "family", "proof", "rules"],
+    ),
+    ("summary.more_plates", &["count"]),
     ("supports.off", &[]),
     ("supports.offered", &[]),
     ("supports.needed", &[]),
@@ -552,7 +571,25 @@ impl Catalogue {
                 ));
             }
         }
-        if file.word.len() != tables.len() {
+        // The material words: Hotend's short names by material id. The ids are the slicer
+        // profiles' (a test of hotend-slicer holds the two equal), so here only their form.
+        let materials = file
+            .word
+            .get("material")
+            .ok_or_else(|| DataError::new(FILE, "the word table `material` is missing"))?;
+        let plain_materials = materials.iter().all(|(id, word)| {
+            crate::model::MaterialId::parse(id).is_some()
+                && !word.is_empty()
+                && word.len() <= 40
+                && !word.chars().any(|c| c.is_control() || c == '{' || c == '}')
+        });
+        if !plain_materials {
+            return Err(DataError::new(
+                FILE,
+                "the word table `material` holds an id or a word that is not plain",
+            ));
+        }
+        if file.word.len() != tables.len() + 1 {
             return Err(DataError::new(
                 FILE,
                 "there is a word table the code does not use",
@@ -592,6 +629,23 @@ impl Catalogue {
             })
             .collect();
         render(id, self.verdicts.get(id), &places)
+    }
+
+    /// Hotend's short name of a material, by Hotend's id; `None` for a material without one.
+    pub fn material_word(&self, id: &str) -> Option<&str> {
+        self.words
+            .get("material")
+            .and_then(|words| words.get(id))
+            .map(String::as_str)
+    }
+
+    /// The material ids that have a short name (for the test that holds them to the slicer
+    /// profiles' ids).
+    pub fn material_ids(&self) -> impl Iterator<Item = &str> {
+        self.words
+            .get("material")
+            .into_iter()
+            .flat_map(|words| words.keys().map(String::as_str))
     }
 
     /// Every sentence of the print verdict, by id, as the file has it (for tests).

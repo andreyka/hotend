@@ -31,6 +31,7 @@
 
 pub mod render;
 pub mod slice;
+pub mod summary;
 pub mod tools;
 
 use std::collections::{BTreeMap, HashMap};
@@ -862,7 +863,13 @@ impl Gateway {
                     .slice_current(&scope, project_id, &text("profile"), plate)
                     .await
                 {
-                    Ok(outcome) => Ok(ToolOutcome::text(render::slice_report(&outcome))),
+                    Ok(outcome) => {
+                        let summary = self.print_summary(project_id, outcome.record.version);
+                        Ok(ToolOutcome::text(render::slice_report(
+                            &outcome,
+                            summary.block.as_deref(),
+                        )))
+                    }
                     Err(error) => Ok(error.into()),
                 }
             }
@@ -1049,9 +1056,9 @@ impl Gateway {
     ) -> Result<SliceOutcome, SliceFailure> {
         let started = std::time::Instant::now();
         let mut known = SliceAuditFacts::default();
-        let result = self
-            .slice_plate(scope, project_id, profile, plate, false, &mut known)
-            .await;
+        // On the heap: the slice's state is large, and a caller's stack need not hold it.
+        let result =
+            Box::pin(self.slice_plate(scope, project_id, profile, plate, false, &mut known)).await;
         self.audit_slice(project_id, plate.unwrap_or(1), &known, &result);
         let store = self.modeler.store();
         let version = match &result {
@@ -1301,6 +1308,9 @@ impl Gateway {
             // Where the plate previews were asked to come from: a slice made before
             // Hotend-made previews were switched on is told apart from one made after.
             "previews": settings.previews,
+            // What the slice was made for, by the verdict's one function: its print
+            // summary is shown only while the settings still give the same.
+            "made_for": self.modeler.made_for(&settings).ok(),
         });
         let summary = backend
             .slice(SliceRequest {
@@ -1389,11 +1399,14 @@ impl Gateway {
             .store()
             .put_slice(&record)
             .map_err(ModelingError::from)?;
+        let (summary_rows, print_rows) = self.outcome_rows(project_id, version.number);
         Ok(SliceOutcome {
             record,
             summary,
             preparation,
             output_path,
+            summary_rows,
+            print_rows,
         })
     }
 
@@ -1441,11 +1454,14 @@ impl Gateway {
         else {
             return Ok(None);
         };
+        let (summary_rows, print_rows) = self.outcome_rows(project_id, version);
         Ok(Some(SliceOutcome {
             record,
             summary,
             preparation,
             output_path,
+            summary_rows,
+            print_rows,
         }))
     }
 
@@ -2009,6 +2025,13 @@ pub struct SliceOutcome {
     pub preparation: Preparation,
     /// The sliced file.
     pub output_path: PathBuf,
+    /// The print summary of the version alone, as people read it ([`Gateway::print_summary`]):
+    /// its rows while a slice of it is current, otherwise empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub summary_rows: Vec<crate::modeling::VerdictRow>,
+    /// What the core shows of the version ([`crate::modeling::summary_text::PrintRows`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print_rows: Option<crate::modeling::summary_text::PrintRows>,
 }
 
 /// Why a slice or a print proposal failed.

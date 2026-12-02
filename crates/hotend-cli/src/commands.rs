@@ -121,15 +121,22 @@ pub async fn project(command: ProjectCommand, data_dir: Option<PathBuf>) -> Resu
                     "{}",
                     render::versions_table(&detail.versions, detail.project.current_version)
                 );
-                // The print verdict of the current version as people read it, while it was
-                // made for the current settings; otherwise the one row that says so.
-                if let Some(number) = detail.project.current_version {
-                    let rows = core.version_get(&found.id, number).await?.verdict_rows;
-                    if !rows.is_empty() {
-                        println!("\nprint verdict:");
-                        for row in &rows {
-                            println!("{}", render::indented(&row.text, "  "));
+                // What the core gives for the current version: its print summary while a
+                // slice of it is current, otherwise its print verdict and where the slice
+                // stands.
+                if let Some(number) = detail.project.current_version
+                    && let Some(shown) = core.version_get(&found.id, number).await?.print_rows
+                {
+                    use hotend_core::modeling::summary_text::PrintRowsKind;
+                    println!(
+                        "\n{}",
+                        match shown.kind {
+                            PrintRowsKind::Summary => "print summary:",
+                            PrintRowsKind::Verdict => "print verdict:",
                         }
+                    );
+                    for row in &shown.rows {
+                        println!("{}", render::indented(&row.text, "  "));
                     }
                 }
             }
@@ -303,7 +310,9 @@ pub async fn slice(args: SliceArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
         return print_json(&outcome);
     }
     println!("project {}  {}", project.id, render::clean(&project.name));
-    print!("{}", render::clean(&report::slice_report(&outcome)));
+    // The slicer's report as the assistant reads it, without the summary block: `project
+    // show` prints the summary people read.
+    print!("{}", render::clean(&report::slice_report(&outcome, None)));
     for warning in &outcome.preparation.warnings {
         println!("warning: {}", render::clean(warning));
     }

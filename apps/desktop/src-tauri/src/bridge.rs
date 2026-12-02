@@ -93,6 +93,7 @@ pub async fn open_scripted_core(
             time_scale,
             ..PrinterOptions::default()
         },
+        verdict: crate::app::verdict_options()?,
         ..CoreConfig::default()
     })
     .await

@@ -76,6 +76,19 @@ pub enum Programs {
     StandIn,
 }
 
+/// The revisions of the data the dry run of a plan's settings decides with, for the core's
+/// configuration (`CoreConfig::verdict.data_revisions`): the built-in keymap's revision under
+/// `keymap`. Fixed by this build of Hotend, never read from an installed slicer, and the same
+/// in every process of the build; every entry point that builds a product core fills its
+/// configuration from here, so that what a verdict or a slice was made for does not depend
+/// on which slicer backend is installed, if any.
+pub fn verdict_data_revisions() -> Result<BTreeMap<String, String>, SlicerError> {
+    Ok(BTreeMap::from([(
+        "keymap".to_owned(),
+        crate::keymap::Keymap::builtin()?.revision.clone(),
+    )]))
+}
+
 /// Installs the slicer backend into the core.
 pub fn install(core: &Core, programs: Programs) -> Result<(), SlicerError> {
     let mut config = SlicerConfig::new()?;
@@ -425,13 +438,6 @@ impl SliceBackend for CoreSliceBackend {
                 },
             })
         })
-    }
-
-    /// The keymap's revision: the data the dry run decides with.
-    fn data_revisions(&self) -> BTreeMap<String, String> {
-        crate::keymap::Keymap::builtin()
-            .map(|keymap| BTreeMap::from([("keymap".to_owned(), keymap.revision.clone())]))
-            .unwrap_or_default()
     }
 
     /// [`Slicer::read_installed`]: the sandboxed profile reader, once per key.

@@ -245,6 +245,7 @@ export type BuildReport = {
 	result: EngineResult,
 	printability?: Printability | null,
 	verdict_rows?: VerdictRow[],
+	print_rows?: PrintRows | null,
 };
 
 export type Calibration = {
@@ -867,6 +868,17 @@ export type PrintReview = {
 	handoff?: HandOffTarget | null,
 };
 
+/**
+ *  What the core shows of a version in one place: its print summary while a slice of it is
+ *  current (`summary`), otherwise its verdict and one row about the slice (`verdict`).
+ */
+export type PrintRows = {
+	kind: PrintRowsKind,
+	rows: VerdictRow[],
+};
+
+export type PrintRowsKind = "verdict" | "summary";
+
 /**  The confirmation summary, computed from the sliced file only. */
 export type PrintSummary = {
 	file_name: string,
@@ -1275,6 +1287,11 @@ export type SliceJob = {
 	 *  this was recorded.
 	 */
 	previews?: PreviewsMode | null,
+	/**
+	 *  What the slice was made for (the print verdict's key); `null` in slices made before
+	 *  this was recorded.
+	 */
+	made_for?: VerdictMadeFor | null,
 };
 
 /**  The material a slice was made for. */
@@ -1295,6 +1312,10 @@ export type SliceOutcome = {
 	summary: SliceSummary,
 	preparation: Preparation,
 	output_path: string,
+	/**  The version's print summary alone, as people read it, while a slice of it is current. */
+	summary_rows?: VerdictRow[],
+	/**  What the core shows of the version (see `VersionDetail::print_rows`). */
+	print_rows?: PrintRows | null,
 };
 
 export type SliceRecord = {
@@ -1539,6 +1560,11 @@ export type VersionDetail = {
 	 *  settings, its rows; otherwise the one row that says it was made for other settings.
 	 */
 	verdict_rows?: VerdictRow[],
+	/**
+	 *  What the core shows of the version (PROTOCOL.md section 8, "Print summary"): the
+	 *  window shows these rows as they come, under the title of their kind.
+	 */
+	print_rows?: PrintRows | null,
 	dir: string,
 };
 

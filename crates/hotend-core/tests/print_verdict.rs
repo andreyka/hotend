@@ -186,6 +186,7 @@ async fn two_builds(
     let config = CoreConfig {
         verdict: hotend_core::modeling::VerdictOptions {
             settings_read_wait: std::time::Duration::from_millis(wait_ms),
+            ..Default::default()
         },
         ..CoreConfig::default()
     };
@@ -726,7 +727,18 @@ fn edit_json(path: &Path, edit: impl FnOnce(&mut Value)) {
 #[tokio::test]
 async fn a_stored_verdict_of_other_data_revisions_is_made_for_other_settings() {
     let test = "a_stored_verdict_of_other_data_revisions_is_made_for_other_settings";
-    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+    // The dry run's data revision as the product configures it.
+    let keymap = |revision: &str| CoreConfig {
+        verdict: hotend_core::modeling::VerdictOptions {
+            data_revisions: std::collections::BTreeMap::from([(
+                "keymap".to_owned(),
+                revision.to_owned(),
+            )]),
+            ..Default::default()
+        },
+        ..CoreConfig::default()
+    };
+    let Some(t) = common::open_core(test, keymap("k1")).await else {
         return;
     };
     let core = &t.core;
@@ -739,6 +751,7 @@ async fn a_stored_verdict_of_other_data_revisions_is_made_for_other_settings() {
         names,
         [
             "intents",
+            "keymap",
             "print_cards",
             "print_rules",
             "printer_data",
@@ -756,6 +769,32 @@ async fn a_stored_verdict_of_other_data_revisions_is_made_for_other_settings() {
         let shown = core.version_get(&project, number).await.unwrap();
         assert_eq!(shown.verdict_rows, rows, "{name}, as stored");
     }
+
+    // The configured keymap revision changes (another build of Hotend on the same data): the
+    // verdict was made for other settings. The same revision again gives its rows.
+    let common::TestCore { core, tmp, .. } = t;
+    drop(core);
+    let reopen = async |revision: &str| {
+        let runtime = common::sandboxed_python(test).await.unwrap();
+        hotend_core::Core::open(CoreConfig {
+            data_dir: Some(tmp.path().to_path_buf()),
+            agent: Some(common::fake_agent(&runtime)),
+            runtime: Some(runtime),
+            secrets: hotend_core::SecretBackend::Custom(std::sync::Arc::new(
+                hotend_core::MemorySecretStore::default(),
+            )),
+            ..keymap(revision)
+        })
+        .await
+        .unwrap()
+    };
+    let core = reopen("k2").await;
+    let shown = core.version_get(&project, number).await.unwrap();
+    assert_eq!(shown.verdict_rows, other, "another keymap revision");
+    drop(core);
+    let core = reopen("k1").await;
+    let shown = core.version_get(&project, number).await.unwrap();
+    assert_eq!(shown.verdict_rows, rows, "the same keymap revision");
 }
 
 /// A stored verdict is read back only within what a build writes: one field over a bound,

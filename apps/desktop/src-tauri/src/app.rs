@@ -204,9 +204,14 @@ async fn open_core(python: Option<PathBuf>) -> Result<Core, ApiError> {
         ),
         None => None,
     };
+    let verdict = verdict_options().map_err(|error| ApiError::Internal {
+        message: format!("the slicer integration could not start: {error}"),
+        next_step: "Run the doctor report; it lists the slicers and what is wrong.".to_owned(),
+    })?;
     let core = Core::open(CoreConfig {
         secrets: SecretBackend::from_env(),
         runtime,
+        verdict,
         ..CoreConfig::default()
     })
     .await?;
@@ -222,6 +227,17 @@ async fn open_core(python: Option<PathBuf>) -> Result<Core, ApiError> {
         }
     })?;
     Ok(core)
+}
+
+/// The print verdict's options of the window's core: the defaults, with the dry run's data
+/// revisions from the slicer integration ([`hotend_slicer::verdict_data_revisions`]), the one
+/// source the command line uses too.
+pub fn verdict_options() -> Result<hotend_core::modeling::VerdictOptions, String> {
+    Ok(hotend_core::modeling::VerdictOptions {
+        data_revisions: hotend_slicer::verdict_data_revisions()
+            .map_err(|error| error.to_string())?,
+        ..hotend_core::modeling::VerdictOptions::default()
+    })
 }
 
 /// Runs the application until its window is closed.
@@ -281,6 +297,21 @@ mod tests {
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
+    }
+
+    /// The window's core carries the dry run's data revisions of the slicer integration, the
+    /// keymap's among them: the same map the command line's cores are built with (its own test
+    /// holds it to the same helper), so a version made by either reads the same in both.
+    #[test]
+    fn the_windows_core_has_the_slicer_integrations_data_revisions() {
+        let expected = hotend_slicer::verdict_data_revisions().unwrap();
+        assert!(expected.contains_key("keymap"));
+        let options = verdict_options().unwrap();
+        assert_eq!(options.data_revisions, expected);
+        assert_eq!(
+            options.settings_read_wait,
+            hotend_core::modeling::VerdictOptions::default().settings_read_wait
+        );
     }
 
     /// The browser gets the link and none of the variables that may hold a secret (built,

@@ -2599,12 +2599,12 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `project_create` | `name` | `Project` |
 | `project_get` | `project_id` | `ProjectDetail {project, versions, transcript}`; a transcript line is `{id, run_id, role, text, at_ms, remembered}` (section 1) |
 | `versions_list` | `project_id` | `Vec<Version {project_id, number, created_at_ms, parent, origin, note, status, code_sha256, params}>`, oldest first |
-| `version_get` | `project_id`, `number` | `VersionDetail {version, dir, result, printability, verdict_rows}` (`result` is the engine result, section 3.3; `printability` the stored print verdict and `verdict_rows` the rows people read, below) |
+| `version_get` | `project_id`, `number` | `VersionDetail {version, dir, result, printability, verdict_rows, print_rows}` (`result` is the engine result, section 3.3; `printability` the stored print verdict, `verdict_rows` its rows people read and `print_rows` what the core shows of the version, below) |
 | `version_mesh` | `project_id`, `number` | the bytes of `mesh.json` |
 | `version_revert` | `project_id`, `number` | `Version`: that version is the current one again; nothing is changed or removed, the next build continues from it |
 | `questions_list` | `project_id`, `version: Option<u32>` (default: the current one) | `Vec<Question {requirement, text}>`: what the contract asks the user (section 4.1) |
 | `measure_run` | `project_id`, `queries: Vec<JSON object>` (section 3.2 `measure`) | `Vec<JSON object>`, one answer per query, in order |
-| `model_build` | `project_id`, `code`, `params`, `note` | `BuildReport {version: Option<Version>, result, printability, verdict_rows}`; the same path as the `write_model_code` tool. `printability` and `verdict_rows` (below) are absent when the model script failed |
+| `model_build` | `project_id`, `code`, `params`, `note` | `BuildReport {version: Option<Version>, result, printability, verdict_rows, print_rows}`; the same path as the `write_model_code` tool. `printability`, `verdict_rows` and `print_rows` (below) are absent when the model script failed |
 | `parameter_set` | `project_id`, `name`, `value` | `BuildReport`; a refused value is a report without a version |
 | `checks_run` | `project_id`, `checks: Option<Vec<String>>`, `sample_ranges` | the engine result of a check-only build of the current version |
 | `views_render` | `project_id`, `views`, `section: Option<Section>`, `size` | `Vec<RenderedView {name, png}>` of the current version; as JSON `png` is base64 |
@@ -2616,7 +2616,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `snapshot_export` | `project_id`, `name`, `folder` (an existing folder, as an absolute path, that the person chose) | `SnapshotExport {snapshot, folder, files: [{kind: "step" \| "3mf" \| "printed" \| "manifest", source: "copied" \| "exported" \| "written", path, bytes, sha256}], printed: Option<PrintedFile {job_id, delivery, status, file_name, sha256}>, printed_missing: Option<MissingPrinted {job_id, sha256, message}>}`: the files written into a new folder `<folder>/<project> - <snapshot> (v<n>)/` (below); refused (`invalid_input`) when that folder already exists |
 | `prepare_run` | `project_id`, `version: Option<u32>`, `PrepareOptions {copies: {part: n}, orientations: {part: "+x" \| "-x" \| "+y" \| "-y" \| "+z" \| "-z"}}` | `Preparation` (section 1): the version laid out for the printer and material in the settings; stored with the version, replacing an earlier one |
 | `preparation_get` | `project_id`, `version` | `Option<Preparation>` |
-| `slice_run` | `project_id`, `profile`, `plate: Option<u32>` | `SliceOutcome {record: SliceRecord, summary: SliceSummary, preparation: Preparation, output_path}` (`record.job` is `{plate, printer_id, material: {id, family}, pieces, prepared_at_ms}`: what was sliced, with the plate of the layout); prepares first when needed (section 6). Errors: `not_configured`, `failed_checks`, `no_plate`, the slicer's codes |
+| `slice_run` | `project_id`, `profile`, `plate: Option<u32>` | `SliceOutcome {record: SliceRecord, summary: SliceSummary, preparation: Preparation, output_path, summary_rows, print_rows}` (`record.job` is `{plate, printer_id, material: {id, family}, pieces, prepared_at_ms, made_for, ...}`: what was sliced, with the plate of the layout and what it was made for; `summary_rows` the version's print summary alone and `print_rows` what the core shows of it, below); prepares first when needed (section 6). Errors: `not_configured`, `failed_checks`, `no_plate`, the slicer's codes |
 | `slice_get` | `project_id`, `version: Option<u32>` | `Option<SliceOutcome>`: the newest slice of the version as it is laid out now |
 | `slicers_list` | | `Vec<SlicerInstallation>` (section 6): every slicer kind of the build, installed or not, with the printers it serves |
 | `slicer_choose` | `kind`, `executable: Option<path>` | `Settings`: stores the program for that kind (when given) and, when the printer in the settings is sliced by another slicer, switches to the first printer this one serves (`prusa-slicer` -> `prusa-mk4s`) |
@@ -2717,9 +2717,14 @@ sentence for a block; people read it as `verdict_rows`, never as these fields.
   baseline it used (`{printer_id, plate_type, material_id, printed_on, recorded_at_ms}`, absent
   without one), and `revisions`: the revision of every data file the plan and the dry run read,
   by name: `print_rules`, `print_cards`, `intents`, `sentences` (the plan's revisions),
-  `printer_data` (the printer data), and `keymap` (the slicer keymap, while a slicer is
-  installed into the core: `SliceBackend::data_revisions`). One function (`Modeler::made_for`)
-  gives it when the verdict is made and when it is shown. Absent for a verdict not judged.
+  `printer_data` (the printer data), and `keymap` (the built-in slicer keymap's revision). The
+  `keymap` entry comes from the core's configuration, `CoreConfig::verdict.data_revisions`,
+  which every product entry point (the command line, the window, the bridge) fills from the
+  one helper `hotend_slicer::verdict_data_revisions`: fixed when the core is built, the same in
+  every process of one build of Hotend, and never taken from the installed slice backend, so
+  installing, replacing or removing one (the stand-in included) changes nothing. One function
+  (`Modeler::made_for`) gives it when the verdict is made and when it is shown. Absent for a
+  verdict not judged.
 - A stored verdict is read back only within what a build writes: block sentences of at most
   1,000 bytes, plain codes, part names that are model names, known plate types, at most 64
   parts and 256 refusals, each refusal plain (`SettingRefusal::is_plain`). A file outside these
@@ -2734,14 +2739,64 @@ sentence for a block; people read it as `verdict_rows`, never as these fields.
   for `setting_unmeasured`, otherwise the installed slicer profile does not take it; then the
   plate that works), then one row per part. A blocked part's own row (and its line in the
   assistant's block) is given only when its sentence differs from the plate's block sentence:
-  the same sentence is said once. A row holds no code, slicer key or rule id. `version_get` gives the verdict's rows only while its
-  `made_for` equals what the current settings give; otherwise, or for a verdict stored without
-  `made_for`, the one row `other_settings` (`question`): made for other settings, build again
-  to judge it for the current ones. The assistant's block after a build (`print verdict:`)
-  keeps the codes, keys and rule ids and adds the block's sentence. It holds at most 1,024
-  bytes in every case: parts that do not fit are counted in a last line, whole lines are
-  dropped from the end, and as the last resort the plate's line is cut at a character boundary
-  (every block sentence of the catalogue fits whole with the line of the plate that works).
+  the same sentence is said once. A row holds no code, slicer key or rule id. `version_get`
+  gives the verdict's rows only while its `made_for` equals what the current settings give;
+  otherwise, or for a verdict stored without `made_for`, the one row `other_settings`
+  (`question`): made for other settings, build again to judge it for the current ones. The
+  assistant's block after a build (`print verdict:`) keeps the codes, keys and rule ids and
+  adds the block's sentence. It holds at most 1,024 bytes in every case: parts that do not fit
+  are counted in a last line, whole lines are dropped from the end, and as the last resort the
+  plate's line is cut at a character boundary (every block sentence of the catalogue fits
+  whole with the line of the plate that works).
+
+**Print summary and what is shown (`summary_rows`, `print_rows`).** Three fields carry the rows
+people read of a version:
+
+- `verdict_rows` (`BuildReport`, `VersionDetail`): the verdict alone, as above.
+- `summary_rows` (`SliceOutcome`): the print summary alone, what the sliced files of a version
+  hold, plate by plate, from the slices of it that are current; empty while none is.
+- `print_rows` (`VersionDetail` from `version_get`, `BuildReport`, `SliceOutcome`): what the
+  core shows of the version, `{kind, rows}`, made by the core. While a slice is current,
+  `kind: "summary"` with the summary's rows. Otherwise `kind: "verdict"`: the verdict's rows as
+  `version_get` gives them, then one row about the slice, `no_slice` (`note`) or
+  `slice_other_settings` (`question`). A build's `print_rows` is its verdict's rows then
+  `no_slice`. Absent while there is neither a summary nor a verdict. The window reads only
+  `print_rows`, shows the rows as they come and takes its title from the kind (`Print summary`,
+  `Print verdict`); `project show` prints them under `print summary:` or `print verdict:`.
+
+Nothing is stored for the summary beyond the slice record, nothing is estimated, and no store
+change.
+
+- A slice of a plate is current while the version is laid out as it was sliced
+  (`job.prepared_at_ms`), the settings give what it was made for (`job.made_for`, written at
+  slice time by the verdict's one function `Modeler::made_for`: settings the plan reads, the
+  proven baseline, the data revisions), and the plate's plan is the one it was sliced with
+  (`job.plan_sha256`). Only the newest slice of each plate counts.
+- While a slice of the version is current, `summary_rows`, per plate of the layout, with keys
+  `plate:<n>:<row>` (distinct over every plate): `what` (plate number and count, the plate
+  word, the material's short name from `[word.material]` of `sentences.toml`, or its family
+  word), `time` (the sliced file's print time in hours and minutes, rounded at the minute, said
+  to be the slicer's figure; a stand-in slice says its figure is rough), one `filament:<slot>`
+  per slot (metres and grams as the file states them, at two places), `layers` (the file's
+  layer count; the first-layer and layer heights of the plan, said as planned), `adhesion`
+  (supports, brim and adhesion level of the plan, said as planned), `proof` (passed:
+  `print_settings_proven`; otherwise not checked, or the stand-in's). A plate without a current
+  slice gives `plate:<n>:not_sliced` (no slice for the current layout and settings). No row
+  holds a code, slicer key, rule id, path, file hash or installed value.
+- The row about the slice while none is current: `slice_other_settings` (no number) when the
+  newest slice of a plate was made for other settings or does not say what for (the settings
+  moved on, the plan with them), each said with what to do, after the verdict's own
+  `other_settings` row when the verdict too was made for other settings; `no_slice` when there
+  is no slice, or the layout or the plan moved on under the same settings.
+- A slice record is read back only within the bounds a slice writes: a print time above 0 and
+  at most 30 days, 1 to 100,000 layers, 1 to 16 filament slots, each once and from 1 to 16,
+  metres and grams finite from 0 to 100,000, a plate of the layout (1 to 64), a known plate
+  type or none, a material id and family of their fixed forms, and `made_for` as the one
+  function writes it. Outside these bounds the record is no slice.
+- The slice tool's text for the assistant carries a `print summary:` block: the same rows, plus
+  one line of codes per plate (plate type and material tokens, family, the proof's code, the
+  plan's rule ids). It holds at most 1,024 bytes in every case, cut as the verdict's block is;
+  no path, no file hash and no installed value.
 
 **Errors.** Every command fails with `CoreError`; the interface receives `ApiError`
 (`From<CoreError>`), a tagged enum of plain data: `{"kind", "message", "next_step"}` with
