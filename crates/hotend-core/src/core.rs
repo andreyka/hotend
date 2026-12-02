@@ -651,6 +651,26 @@ impl Core {
         Ok(self.inner.store.create_project(name)?)
     }
 
+    /// A project was closed (the window left it). Discards the spare engine, if any: it
+    /// holds nothing of a project, but none waits for a project nobody works on. Nothing is
+    /// recorded, and the next build starts a new one.
+    pub fn project_closed(&self, project_id: &str) {
+        let _ = project_id;
+        self.inner.modeler.jobs().discard_spare();
+    }
+
+    /// The process id of the spare engine's launcher and its job folder, if there is one.
+    #[doc(hidden)]
+    pub fn spare_engine(&self) -> Option<(u32, std::path::PathBuf)> {
+        self.inner.modeler.jobs().spare_launcher()
+    }
+
+    /// Whether a spare engine refused to start warm in this data folder.
+    #[doc(hidden)]
+    pub fn warm_engine_refused(&self) -> bool {
+        self.inner.modeler.jobs().warm_refused()
+    }
+
     /// `project_get`: a project with its versions and conversation.
     pub async fn project_get(&self, project_id: &str) -> Result<ProjectDetail, CoreError> {
         let store = &self.inner.store;

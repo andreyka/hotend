@@ -236,6 +236,18 @@ reads `<job-dir>/request.json`, writes artefacts into the job folder and writes
 malformed `result.json` as a crash. Stdout and stderr are logs only; the worker captures the model
 script's own prints into `result.json` (`stdout`, truncated to 16 kB; `stdout_truncated` says so).
 
+**Warm start (off by default).** With the core's `warm_engine` setting on, a spare worker is
+started before its build is known: `hotend-sandbox run ... --start-fd <fd> --idle-seconds 180 --
+<python> -I -m hotend_engine.warm <job-dir>`, in a new, empty job folder that the launcher keeps
+sealed (mode 000) until the start signal. It loads its libraries and starts its model process,
+both sitting in `/` with HOME, XDG_CONFIG_HOME and XDG_CACHE_HOME at one missing path under the
+read-only runtime, and reads nothing of a job. The core gives the go on the start channel, writes
+the job's files once the launcher has answered that the folder is open, and then writes the line
+`go` on the worker's stdin; the worker puts back the working directory, those variables and
+Python's temporary folder, and runs the request exactly as `hotend_engine.worker` does. A first
+line that is not `go`, or one that comes while the folder is sealed, fails without starting work.
+Its result carries `timings.prestart_import_s`, the import done before the start.
+
 The worker points HOME, the temp directory and the XDG cache/config directories at
 `<job-dir>/.engine-scratch` while it runs (CAD libraries cache font lists under HOME) and removes
 that folder before it writes `result.json`. `hotend_engine` must be importable in isolated mode,

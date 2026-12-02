@@ -33,7 +33,11 @@ With `--in-process` every model's edits run in one process of the development pr
 `edit_timing` (crates/hotend-cli/examples/edit_timing.rs, beside the hotend program in
 `examples/`, or `--editor`), `--pause` seconds apart, so one core lives through them; each edit
 is timed inside that process (no command line start to take off) and its timeline rows are
-told apart by the last row each edit left. The first edit of each model is left out.
+told apart by the last row each edit left. The first edit of each model is left out: it is the
+one that starts a spare engine. With `--warm` as well, the spare engine is on and only the
+edits that ran on a spare are kept. The import such an edit did not pay is shown apart, as
+`import before start`: it was done while the spare waited, before the edit began, and is not
+part of the edit.
 
 Nothing here needs a key, a model request, a slicer or a printer. Every command runs under a
 timeout; a command that fails or times out stops the run with its output. Linux only (for
@@ -89,6 +93,9 @@ PHASES = (
     "orient",
 )
 NESTED = {"build": "model"}
+# The phase a job on a spare engine records for the import it did not pay: done before the
+# job began (crates/hotend-core/src/jobs.rs, PRESTART_PHASE), so not part of the edit.
+PRESTART = "import before start"
 # How far the parts may miss the edit before an edit is reported as not adding up.
 TOLERANCE_S = 0.005
 DEFAULT_MODELS = (
@@ -173,10 +180,27 @@ def summarise(edits: list[Edit]) -> dict[str, dict[str, float]]:
         out[part] = {"median": statistics.median(values), "max": max(values)}
     totals = [edit.seconds for edit in edits]
     out["edit (outside)"] = {"median": statistics.median(totals), "max": max(totals)}
+    before = [prestart_of(edit.rows) for edit in edits]
+    if any(value is not None for value in before):
+        values = [value or 0.0 for value in before]
+        out[f"{PRESTART} (not in the edit)"] = {
+            "median": statistics.median(values),
+            "max": max(values),
+        }
     rss = [edit.peak_rss_mb for edit in edits if edit.peak_rss_mb is not None]
     if rss:
         out["peak RSS (MB)"] = {"median": statistics.median(rss), "max": max(rss)}
     return out
+
+
+def prestart_of(rows: list[dict]) -> float | None:
+    """The import a job on a spare engine did before its start, or None for a cold job."""
+    values = [
+        row["duration_ms"] / 1000.0
+        for row in rows
+        if row["kind"] == "phase" and row["name"] == PRESTART
+    ]
+    return sum(values) if values else None
 
 
 def warm_saving(edits: list[Edit], handover_s: float) -> dict[str, float]:
@@ -439,13 +463,14 @@ def editor_of(args) -> Path:
 def timed_in_process(
     hotend: Hotend, model: str, name: str, values: tuple[float, float], args
 ) -> list[tuple[str, float, list[dict], float | None]]:
-    """`--edits` + 1 edits of `model` in one process; the first is left out."""
+    """`--edits` + 1 edits of `model` in one process; the first is left out, and with
+    `--warm` so is any edit that did not run on a spare."""
     before = max((row["seq"] for row in hotend.timeline(model)), default=0)
     edits = [values[(index + 1) % 2] for index in range(args.edits + 1)]
     sampler = RssSampler()
     out, _ = hotend.run(
         "--project", model, "--name", name, "--values", ",".join(repr(v) for v in edits),
-        "--pause", str(args.pause),
+        "--pause", str(args.pause), *(["--warm"] if args.warm else []),
         sampler=sampler, program=editor_of(args),
     )
     timings = [
@@ -461,7 +486,7 @@ def timed_in_process(
     for index, timing in enumerate(timings):
         mine = [row for row in rows if previous < row["seq"] <= timing["last_seq"]]
         previous = timing["last_seq"]
-        if index == 0:
+        if index == 0 or (args.warm and prestart_of(mine) is None):
             continue
         measured.append((model, timing["seconds"], mine, sampler.peak_mb))
     return measured
@@ -514,10 +539,16 @@ def main(argv: list[str] | None = None) -> int:
         help="seconds between edits with --in-process",
     )
     parser.add_argument(
+        "--warm", action="store_true",
+        help="with --in-process: the spare engine on; keep the edits that used it",
+    )
+    parser.add_argument(
         "--editor",
         help="the edit_timing program (default: examples/edit_timing beside --hotend)",
     )
     args = parser.parse_args(argv)
+    if args.warm and not args.in_process:
+        parser.error("--warm needs --in-process: a spare lives as long as its core")
     args.model = args.model or list(DEFAULT_MODELS)
     try:
         report = run(args)

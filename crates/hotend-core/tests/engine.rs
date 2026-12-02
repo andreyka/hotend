@@ -53,7 +53,7 @@ async fn bench(test: &str) -> Option<Bench> {
 
 impl Bench {
     fn jobs_left(&self) -> usize {
-        std::fs::read_dir(self.data.jobs_dir()).unwrap().count()
+        common::job_folders(&self.data.jobs_dir(), self.runner.spare_launcher())
     }
 }
 
@@ -886,7 +886,10 @@ async fn a_hostile_result_never_becomes_a_version() {
         "staging folders were left in {}",
         versions_dir.display()
     );
-    assert_eq!(std::fs::read_dir(data.jobs_dir()).unwrap().count(), 0);
+    assert_eq!(
+        common::job_folders(&data.jobs_dir(), modeler.jobs().spare_launcher()),
+        0
+    );
     // Each failure is in the audit log: five results were refused when they were read,
     // four when their files were imported.
     let audit = store.list_audit(Some(&project.id), 50).unwrap();
@@ -971,7 +974,10 @@ async fn a_hostile_views_job_gives_no_picture() {
         .join(version.number.to_string());
     assert!(dir.is_dir());
     assert!(!dir.join("views").exists());
-    assert_eq!(std::fs::read_dir(data.jobs_dir()).unwrap().count(), 0);
+    assert_eq!(
+        common::job_folders(&data.jobs_dir(), modeler.jobs().spare_launcher()),
+        0
+    );
 
     // The same views job without tampering gives the picture.
     engine.tamper_with("    pass");

@@ -101,6 +101,13 @@ fn close_interrupted_prints(store: &Store) {
 
 /// Removes every job folder and every staging folder below the data directory.
 fn sweep(data: &DataDir) -> Swept {
+    // A spare engine's launcher killed with SIGKILL left its folder sealed (mode 000);
+    // the core's own job folders get their owner's rights back first (`crate::spare`).
+    if let Ok(entries) = std::fs::read_dir(data.jobs_dir()) {
+        for entry in entries.flatten() {
+            crate::spare::unseal(&entry.path());
+        }
+    }
     let mut swept = Swept {
         jobs: remove_entries(&data.jobs_dir(), |_| true),
         staging: 0,
@@ -211,5 +218,33 @@ mod tests {
         drop(third);
         drop(lock_and_sweep(&data, &store).unwrap());
         assert_eq!(store.list_audit(None, 10).unwrap().len(), 2);
+    }
+
+    /// A spare engine's folder that its killed launcher left sealed (mode 000) is given its
+    /// owner's rights back and removed; a folder not named by a job id is not touched.
+    #[cfg(unix)]
+    #[test]
+    fn a_sealed_job_folder_left_by_a_killed_launcher_is_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let data = DataDir::resolve(Some(tmp.path())).unwrap();
+        let store = Store::open(&data.db_path()).unwrap();
+        let sealed = data.jobs_dir().join("0190aaaa-0000-7000-8000-000000000009");
+        std::fs::create_dir_all(sealed.join(".sandbox/home")).unwrap();
+        std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let other = data.jobs_dir().join("not-a-job");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        drop(lock_and_sweep(&data, &store).unwrap());
+        assert!(!sealed.exists(), "the sealed job folder was left");
+        // Left as it was: not one of the core's job folders, so its mode stays.
+        let mode = std::fs::symlink_metadata(&other)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0);
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 }

@@ -4,7 +4,7 @@
 //! ```text
 //! cargo build -p hotend-cli --examples
 //! target/debug/examples/edit_timing --data-dir DIR --project NAME --name SIZE \
-//!     --values 81,80,81 [--pause SECONDS]
+//!     --values 81,80,81 [--pause SECONDS] [--warm]
 //! ```
 //!
 //! It opens the core on DIR with the configuration the `hotend` command uses (the data
@@ -12,7 +12,8 @@
 //! then sets the size to each value in turn through `Core::parameter_set`, `--pause` seconds
 //! apart, and prints one line of JSON per edit: the value, how long the edit took, whether
 //! it made a version and the last timeline row it left, so the script can tell each edit's
-//! rows apart. One process keeps one core through all the edits.
+//! rows apart. One process keeps one core, so a spare engine (`--warm`) started by one edit
+//! can serve the next.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -27,6 +28,7 @@ struct Args {
     name: String,
     values: Vec<f64>,
     pause: f64,
+    warm: bool,
 }
 
 fn args() -> Result<Args, String> {
@@ -35,6 +37,7 @@ fn args() -> Result<Args, String> {
     let mut name = None;
     let mut values = None;
     let mut pause = 0.0;
+    let mut warm = false;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or(format!("{flag} needs a value"));
@@ -51,6 +54,7 @@ fn args() -> Result<Args, String> {
                 );
             }
             "--pause" => pause = value()?.parse().map_err(|e| format!("--pause: {e}"))?,
+            "--warm" => warm = true,
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
@@ -60,11 +64,12 @@ fn args() -> Result<Args, String> {
         name: name.ok_or("--name is required")?,
         values: values.ok_or("--values is required")?,
         pause,
+        warm,
     })
 }
 
 async fn run(args: Args) -> Result<bool, String> {
-    let config = CoreConfig {
+    let mut config = CoreConfig {
         data_dir: Some(args.data_dir),
         secrets: SecretBackend::from_env(),
         verdict: VerdictOptions {
@@ -73,6 +78,7 @@ async fn run(args: Args) -> Result<bool, String> {
         },
         ..CoreConfig::default()
     };
+    config.jobs.warm_engine = args.warm;
     let core = Core::open(config).await.map_err(|e| e.to_string())?;
     let project = core
         .projects_list()

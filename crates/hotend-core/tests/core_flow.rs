@@ -327,9 +327,7 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
             .any(|a| a.kind == "version" && a.outcome == "ok")
     );
     assert_eq!(
-        std::fs::read_dir(t.tmp.path().join("jobs"))
-            .unwrap()
-            .count(),
+        common::job_folders(&t.tmp.path().join("jobs"), core.spare_engine()),
         0
     );
 

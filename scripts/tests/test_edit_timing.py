@@ -291,12 +291,34 @@ def test_no_key_reaches_the_command_line(tmp_path, monkeypatch):
     assert hotend.env["HOTEND_SECRETS"] == "env"
 
 
+def test_the_import_before_a_warm_start_is_shown_apart_and_not_in_the_edit():
+    rows = [
+        {"kind": "phase", "name": "import before start", "duration_ms": 1300, "seq": 1},
+        {"kind": "phase", "name": "import", "duration_ms": 0, "seq": 2},
+        {"kind": "phase", "name": "model", "duration_ms": 400, "seq": 3},
+        {"kind": "job", "name": "build", "duration_ms": 900, "seq": 4},
+        {"kind": "plan", "name": "verdict", "duration_ms": 100, "seq": 5},
+    ]
+    parts = timing.split_edit(rows, 1.1, 0.0)
+    # The import before the start is not taken off the job: it lies before it.
+    assert parts["engine start + imports"] == pytest.approx(0.5)
+    assert timing.adds_up(parts)
+    assert timing.prestart_of(rows) == pytest.approx(1.3)
+    assert timing.prestart_of(rows[1:]) is None
+    edit = timing.Edit("m", 1.1, parts, None, rows)
+    summary = timing.summarise([edit])
+    assert summary["import before start (not in the edit)"]["median"] == pytest.approx(1.3)
+    assert "import before start (not in the edit)" not in timing.summarise(
+        [timing.Edit("m", 1.1, parts, None, rows[1:])])
+
+
 class FakeHotend:
     """Answers the one call of the edit_timing program and the timeline of an in-process
     run; remembers the program and arguments it was called with."""
 
-    def __init__(self) -> None:
+    def __init__(self, warm_from: int) -> None:
         self.rows: list[dict] = []
+        self.warm_from = warm_from
         self.env: dict[str, str] = {}
         self.calls: list[tuple] = []
 
@@ -307,7 +329,10 @@ class FakeHotend:
         self.calls.append((program, args))
         values = args[args.index("--values") + 1].split(",")
         lines = []
-        for value in values:
+        for index, value in enumerate(values):
+            if index >= self.warm_from:
+                self.rows.append({"kind": "phase", "name": "import before start",
+                                  "duration_ms": 1000, "seq": len(self.rows) + 1})
             self.rows.append({"kind": "job", "name": "build", "duration_ms": 800,
                               "seq": len(self.rows) + 1})
             lines.append(json.dumps({"timing": {"value": float(value), "seconds": 1.0,
@@ -317,14 +342,21 @@ class FakeHotend:
 
 def test_in_process_edits_are_told_apart_and_the_first_is_left_out():
     class Args:
-        edits, pause, editor = 4, 0.0, None
+        edits, pause, warm, editor = 4, 0.0, False, None
         hotend = "/build/debug/hotend"
 
-    hotend = FakeHotend()
+    hotend = FakeHotend(warm_from=1)
     measured = timing.timed_in_process(hotend, "m", "side", (1.0, 2.0), Args)
     assert len(measured) == 4
     assert all(len([r for r in rows if r["kind"] == "job"]) == 1 for _, _, rows, _ in measured)
     # The development program beside the hotend program, never `hotend` itself.
     program, args = hotend.calls[0]
     assert program == Path("/build/debug/examples/edit_timing")
-    assert args[args.index("--name") + 1] == "side"
+    assert "--warm" not in args and args[args.index("--name") + 1] == "side"
+    # With --warm only the edits that ran on a spare are kept.
+    Args.warm = True
+    hotend = FakeHotend(warm_from=3)
+    measured = timing.timed_in_process(hotend, "m", "side", (1.0, 2.0), Args)
+    assert len(measured) == 2
+    assert all(timing.prestart_of(rows) == pytest.approx(1.0) for _, _, rows, _ in measured)
+    assert "--warm" in hotend.calls[0][1]

@@ -76,9 +76,14 @@ impl Fixture {
             .map(|(_, history)| history)
     }
 
+    /// Job folders in use, not counting the spare engine's: with the warm engine on, one
+    /// waits for the next build by design (`crate::spare`). With it off there is none.
     fn jobs_left(&self) -> usize {
+        let spare = self.core.spare_engine().map(|(_, dir)| dir);
         std::fs::read_dir(self.tmp.path().join("jobs"))
             .unwrap()
+            .flatten()
+            .filter(|entry| Some(entry.path()) != spare)
             .count()
     }
 }
@@ -545,11 +550,19 @@ impl Fixture {
     async fn assert_the_build_was_stopped_and_recorded(&self, run_id: &str) {
         assert_eq!(self.jobs_left(), 0, "a job folder outlived the run");
         #[cfg(target_os = "linux")]
-        assert_eq!(
-            launchers_for(&self.tmp.path().canonicalize().unwrap().join("jobs")),
-            0,
-            "a job outlived the run"
-        );
+        {
+            // The spare engine's processes, when the warm engine is on, wait by design.
+            let spare = self
+                .core
+                .spare_engine()
+                .map(|(_, dir)| launchers_for(&dir))
+                .unwrap_or(0);
+            assert_eq!(
+                launchers_for(&self.tmp.path().canonicalize().unwrap().join("jobs")) - spare,
+                0,
+                "a job outlived the run"
+            );
+        }
         let audit = self
             .core
             .audit_log(Some(&self.project_id), 100)

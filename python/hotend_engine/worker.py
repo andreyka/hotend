@@ -288,6 +288,11 @@ def _read_record(job_dir: Path):
         return None
 
 
+# A model process started before the job, by a warm start (`hotend_engine.warm`); taken by
+# the first build that needs one. Always None in a cold start.
+_prestarted_model = None
+
+
 def _run_model_process(job_dir: Path, timings: dict):
     """Run the model script in its own process and return its record.
 
@@ -309,10 +314,18 @@ def _run_model_process(job_dir: Path, timings: dict):
             "this system cannot make the worker a child subreaper, so a model script's "
             "processes could not be accounted for"
         )
-    process = subprocess.Popen(
-        [sys.executable, "-I", "-m", "hotend_engine.model_run", str(job_dir)],
-        stdin=subprocess.PIPE, stdout=sys.stderr, cwd=job_dir,
-    )
+    global _prestarted_model
+    if _prestarted_model is not None:
+        # A warm start: the model process loaded its libraries before the job existed and
+        # now goes the way a cold one does (`hotend_engine.warm`). The worker's own import
+        # was done before the start too; reported apart, not as no work.
+        timings["prestart_import_s"] = _prestarted_model.import_s
+        process, _prestarted_model = _prestarted_model.open(), None
+    else:
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-m", "hotend_engine.model_run", str(job_dir)],
+            stdin=subprocess.PIPE, stdout=sys.stderr, cwd=job_dir,
+        )
     try:
         started = time.perf_counter()
         _load_libraries()

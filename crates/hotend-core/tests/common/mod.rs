@@ -66,6 +66,18 @@ pub async fn sandboxed_python(test: &str) -> Option<PythonRuntime> {
     panic!("{test} cannot run: {problem} (set HOTEND_TEST_ALLOW_SKIP=1 to skip instead)");
 }
 
+/// Folders in a jobs folder, not counting the spare engine's (`spare`, as
+/// `JobRunner::spare_launcher` names it): with the warm engine on, one waits for the next
+/// build by design. With it off there is none and every folder counts.
+pub fn job_folders(jobs: &Path, spare: Option<(u32, PathBuf)>) -> usize {
+    let spare = spare.map(|(_, dir)| dir);
+    std::fs::read_dir(jobs)
+        .unwrap()
+        .flatten()
+        .filter(|entry| Some(entry.path()) != spare)
+        .count()
+}
+
 pub fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")

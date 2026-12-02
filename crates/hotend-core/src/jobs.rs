@@ -160,6 +160,8 @@ struct RunFacts {
     peak_tree_rss_kb: Option<u64>,
     peak_process_rss_kb: Option<u64>,
     wall_seconds: u64,
+    /// The job ran on a spare engine, which had waited this long for it.
+    warm: Option<Duration>,
 }
 
 /// Why an engine job produced no usable result. None of these ever becomes a version.
@@ -375,6 +377,28 @@ fn terminate(child: &Child) {
     let _ = child;
 }
 
+/// The sandbox policy of an engine worker in `dir`: the engine profile with the job's
+/// wall-clock limit, the runner's memory cap and the runtime's read-only paths. The one
+/// place it is built, for a cold start and for a spare engine alike (`crate::spare`), so the
+/// two cannot drift apart.
+pub(crate) fn engine_policy(
+    dir: &Path,
+    wall_seconds: u64,
+    memory_mb: u64,
+    read_only: &[PathBuf],
+) -> Policy {
+    let mut policy = Policy::new(Profile::Engine, dir);
+    policy.limits = Limits {
+        wall_seconds,
+        memory_mb,
+        ..Profile::Engine.default_limits()
+    };
+    for path in read_only {
+        policy = policy.read_only(path);
+    }
+    policy
+}
+
 /// What the audit log says about how a job was confined.
 pub(crate) fn sandbox_detail() -> serde_json::Value {
     match hotend_sandbox::confinement() {
@@ -404,6 +428,13 @@ pub struct JobConfig {
     pub max_log_bytes: usize,
     /// Engine jobs allowed to run at the same time.
     pub max_concurrent: usize,
+    /// Keep a spare engine for the next build ([`crate::spare`]). Off by default; a debug
+    /// build turns it on when `HOTEND_TEST_WARM_ENGINE=1`, to run the tests through it.
+    pub warm_engine: bool,
+    /// Seconds a spare waits for its job before the launcher kills it (at most 180).
+    pub spare_idle_seconds: u64,
+    /// No spare is started while less memory than this is available, in megabytes.
+    pub spare_min_available_mb: u64,
 }
 
 impl Default for JobConfig {
@@ -413,9 +444,17 @@ impl Default for JobConfig {
             grace_seconds: 10,
             max_log_bytes: 32 * 1024,
             max_concurrent: 2,
+            warm_engine: cfg!(debug_assertions)
+                && std::env::var_os(WARM_ENGINE_TEST_ENV).is_some_and(|value| value == "1"),
+            spare_idle_seconds: hotend_sandbox::warm::MAX_IDLE_SECONDS,
+            spare_min_available_mb: 6 * 1024,
         }
     }
 }
+
+/// `HOTEND_TEST_WARM_ENGINE=1` turns [`JobConfig::warm_engine`] on by default in debug
+/// builds, so that whole test suites can run through the warm path.
+pub const WARM_ENGINE_TEST_ENV: &str = "HOTEND_TEST_WARM_ENGINE";
 
 /// A job whose worker exited normally and whose result passed validation.
 ///
@@ -470,6 +509,8 @@ pub struct JobRunner {
     config: JobConfig,
     slots: Semaphore,
     notices: broadcast::Sender<JobNotice>,
+    /// The spare engine, when [`JobConfig::warm_engine`] is on.
+    spares: crate::spare::SparePool,
 }
 
 impl JobRunner {
@@ -488,7 +529,42 @@ impl JobRunner {
             config,
             slots,
             notices: broadcast::channel(64).0,
+            spares: crate::spare::SparePool::default(),
         }
+    }
+
+    /// What a spare engine for builds would be started for now.
+    fn spare_key(&self, wall_seconds: u64) -> crate::spare::SpareKey {
+        crate::spare::SpareKey {
+            python: self.runtime.python.clone(),
+            read_only: self.runtime.read_only.clone(),
+            memory_mb: self.config.memory_mb,
+            wall_seconds,
+        }
+    }
+
+    /// The wall-clock limit of a build with default limits, the one a spare is started for.
+    fn spare_wall_seconds() -> u64 {
+        crate::engine::EngineLimits::default()
+            .wall_seconds
+            .clamp(1, 3600)
+    }
+
+    /// Discards the spare engine, if any: a project closed. Nothing is recorded.
+    pub fn discard_spare(&self) {
+        self.spares.discard();
+    }
+
+    /// The process id of the spare engine's launcher and its job folder, if there is one.
+    #[doc(hidden)]
+    pub fn spare_launcher(&self) -> Option<(u32, PathBuf)> {
+        self.spares.launcher()
+    }
+
+    /// Whether a spare refused to start warm here, so that every job starts cold.
+    #[doc(hidden)]
+    pub fn warm_refused(&self) -> bool {
+        self.spares.is_refused()
     }
 
     /// The Python runtime jobs run in.
@@ -596,7 +672,15 @@ impl JobRunner {
         files: &[(&str, JobFile)],
         restart_of: Option<&CrashReport>,
     ) -> Result<FinishedJob, (JobError, Option<CrashReport>)> {
-        let id = new_id();
+        // A build may use the spare engine, if there is one that fits (`crate::spare`).
+        let builds_warm = self.config.warm_engine && matches!(request, EngineRequest::Build(_));
+        let spare = (builds_warm && restart_of.is_none())
+            .then(|| {
+                self.spares
+                    .take(&self.spare_key(request.wall_seconds().clamp(1, 3600)))
+            })
+            .flatten();
+        let id = spare.as_ref().map_or_else(new_id, |spare| spare.id.clone());
         let dir = self
             .data
             .job_dir(&id)
@@ -620,9 +704,25 @@ impl JobRunner {
         let mut guard = JobGuard::new(dir.clone());
         let mut facts = RunFacts::default();
         let outcome = self
-            .run_in(&mut guard, scope, request, files, restart_of, &mut facts)
+            .run_in(
+                &mut guard, scope, request, files, restart_of, &mut facts, spare,
+            )
             .await;
         let duration = started.elapsed();
+        if builds_warm {
+            // One spare for the next build: after the first build, and after each that used
+            // one. Started now, so its imports overlap with what follows this build.
+            self.spares.replenish(
+                &self.data,
+                &self.runtime,
+                &self.spare_key(Self::spare_wall_seconds()),
+                self.config.spare_idle_seconds,
+                self.config.spare_min_available_mb,
+            );
+        }
+        if let Some(waited) = facts.warm {
+            audit.detail()["warm"] = json!({"waited_ms": waited.as_millis() as u64});
+        }
         let crash = match &outcome {
             Err(JobError::Crashed { exit, stderr_tail }) => {
                 let mut report = self.crash_report(
@@ -735,6 +835,7 @@ impl JobRunner {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_in(
         &self,
         guard: &mut JobGuard,
@@ -743,6 +844,7 @@ impl JobRunner {
         files: &[(&str, JobFile)],
         restart_of: Option<&CrashReport>,
         facts: &mut RunFacts,
+        spare: Option<crate::spare::Spare>,
     ) -> Result<EngineResult, JobError> {
         let dir = guard.dir.clone().unwrap_or_default();
         let dir = dir.as_path();
@@ -750,7 +852,25 @@ impl JobRunner {
             let path = path.to_path_buf();
             move |source| JobError::Io { path, source }
         };
-        std::fs::create_dir(dir).map_err(io(dir))?;
+        // A spare engine gets its go while its folder is still empty, with a slot of its
+        // own. If the go fails the spare is gone, and the job starts cold below.
+        let mut warm_slot = None;
+        let mut warm = None;
+        if let Some(spare) = spare {
+            let slot = tokio::select! {
+                slot = self.slots.acquire() => slot,
+                () = scope.cancelled() => return Err(JobError::Cancelled),
+            };
+            if let Ok(slot) = slot
+                && let Some(started) = spare.start().await
+            {
+                warm_slot = Some(slot);
+                warm = Some(started);
+            }
+        }
+        if warm.is_none() {
+            std::fs::create_dir(dir).map_err(io(dir))?;
+        }
         for &(name, ref file) in files {
             let plain = Path::new(name).file_name().is_some_and(|f| f == name);
             if !plain || name == RESTART_FILE {
@@ -788,40 +908,61 @@ impl JobRunner {
         let request_path = dir.join("request.json");
         std::fs::write(&request_path, request_json.to_string()).map_err(io(&request_path))?;
 
-        let slot = tokio::select! {
-            slot = self.slots.acquire() => slot,
-            () = scope.cancelled() => return Err(JobError::Cancelled),
+        let _slot = match warm_slot {
+            Some(slot) => slot,
+            None => {
+                let slot = tokio::select! {
+                    slot = self.slots.acquire() => slot,
+                    () = scope.cancelled() => return Err(JobError::Cancelled),
+                };
+                slot.map_err(|_| JobError::Io {
+                    path: dir.to_path_buf(),
+                    source: std::io::Error::other("the job runner is shut down"),
+                })?
+            }
         };
-        let _slot = slot.map_err(|_| JobError::Io {
-            path: dir.to_path_buf(),
-            source: std::io::Error::other("the job runner is shut down"),
-        })?;
         let wall_seconds = request.wall_seconds().clamp(1, 3600);
         facts.wall_seconds = wall_seconds;
-        let mut policy = Policy::new(Profile::Engine, dir);
-        policy.limits = Limits {
-            wall_seconds,
-            memory_mb: self.config.memory_mb,
-            ..Profile::Engine.default_limits()
+        let child = if let Some(started) = warm {
+            // The spare's folder now holds the job; its worker starts on this line.
+            facts.warm = Some(started.waited);
+            let child = guard.attach(started.child);
+            if let Err(error) = crate::spare::write_go_line(child).await {
+                // The worker went away between the go and its line. Reported as a crash, so
+                // the existing restart runs the job once more, and a restart never takes a
+                // spare: the job then runs cold, as after any crash.
+                guard.stop().await;
+                return Err(JobError::Crashed {
+                    exit: format!("the spare engine could not be told to start: {error}"),
+                    stderr_tail: String::new(),
+                });
+            }
+            guard
+                .child()
+                .ok_or_else(|| JobError::Spawn(std::io::Error::other("the spare engine is gone")))?
+        } else {
+            let policy = engine_policy(
+                dir,
+                wall_seconds,
+                self.config.memory_mb,
+                &self.runtime.read_only,
+            );
+            let mut command = tokio::process::Command::from(hotend_sandbox::command(
+                &policy,
+                &self.runtime.python,
+                [
+                    "-I".as_ref(),
+                    "-m".as_ref(),
+                    "hotend_engine.worker".as_ref(),
+                    dir.as_os_str(),
+                ],
+            )?);
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            guard.attach(command.spawn().map_err(JobError::Spawn)?)
         };
-        for path in &self.runtime.read_only {
-            policy = policy.read_only(path);
-        }
-        let mut command = tokio::process::Command::from(hotend_sandbox::command(
-            &policy,
-            &self.runtime.python,
-            [
-                "-I".as_ref(),
-                "-m".as_ref(),
-                "hotend_engine.worker".as_ref(),
-                dir.as_os_str(),
-            ],
-        )?);
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let child = guard.attach(command.spawn().map_err(JobError::Spawn)?);
         let cap = self.config.max_log_bytes;
         let stdout = tokio::spawn(read_tail(child.stdout.take(), cap));
         let stderr = tokio::spawn(read_tail(child.stderr.take(), cap));
@@ -1195,6 +1336,11 @@ pub const PHASES: [(&str, &str); 10] = [
     ("orient_s", "orient"),
 ];
 
+/// The worker's import that a job on a spare engine did not pay: done before the job began,
+/// while the spare waited. Recorded as a phase that ends where its job starts, so it is
+/// neither part of the job's time nor shown as no work. Only a warm job has it.
+pub const PRESTART_PHASE: (&str, &str) = ("prestart_import_s", "import before start");
+
 /// Records a finished (or failed) worker job and its timed phases in the timeline.
 fn record_job(
     store: &crate::store::Store,
@@ -1216,6 +1362,15 @@ fn record_job(
             let step = Step::new(project_id, StepKind::Phase, name, phase).run(run_id);
             store.timeline_record_at(step, duration);
         }
+    }
+    let (key, name) = PRESTART_PHASE;
+    if let Some(seconds) = timings
+        .and_then(|timings| timings.get(key))
+        .filter(|seconds| seconds.is_finite() && **seconds >= 0.0 && **seconds < 3600.0)
+    {
+        let phase = Duration::from_secs_f64(*seconds);
+        let step = Step::new(project_id, StepKind::Phase, name, phase).run(run_id);
+        store.timeline_record_at(step, duration + phase);
     }
     store.timeline_record(
         Step::new(project_id, StepKind::Job, op, duration)
