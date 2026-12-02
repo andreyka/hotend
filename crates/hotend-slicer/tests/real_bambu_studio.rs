@@ -1884,3 +1884,177 @@ async fn a_slender_generic_tpu_block_at_level_2_is_sliced_and_proven() {
     );
     assert!(core.simulated_printer_wire_log().is_empty());
 }
+
+/// The print summary of a real slice, through the core as the window reads it (`version_get`):
+/// the plain block in Generic PLA on Textured PEI, sliced by the real program with Hotend's
+/// settings and proven. The rows carry the sliced file's own figures (print time in hours and
+/// minutes, filament per slot, the layer count its header states), the plan's heights and
+/// adhesion as planned, and the proof as passed; no row names a slicer key of the keymap or a
+/// preset. Nothing is proposed or sent.
+#[tokio::test]
+#[ignore = "needs an installed Bambu Studio and Hotend's Python environment; run with `-- --ignored`"]
+async fn the_print_summary_of_a_real_slice_carries_the_files_own_figures() {
+    use hotend_core::{Core, CoreConfig, MemorySecretStore, SecretBackend, Settings};
+    let test = "the_print_summary_of_a_real_slice_carries_the_files_own_figures";
+    let Some(installation) = real_bambu_studio(test, &slicer()) else {
+        return;
+    };
+    let runtime = match hotend_core::PythonRuntime::discover().await {
+        Ok(runtime) => runtime,
+        Err(error) => panic!("{test} cannot run: no Python environment ({error})"),
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let core = Core::open(CoreConfig {
+        data_dir: Some(tmp.path().join("data")),
+        secrets: SecretBackend::Custom(std::sync::Arc::new(MemorySecretStore::default())),
+        runtime: Some(runtime),
+        ..CoreConfig::default()
+    })
+    .await
+    .unwrap();
+    hotend_slicer::install(&core, hotend_slicer::Programs::Installed).unwrap();
+    let mut settings = Settings {
+        printer_id: "bambu-x2d".into(),
+        plate_type: Some("textured-pei".into()),
+        ..Settings::default()
+    };
+    settings
+        .slicer_executables
+        .insert("bambu-studio".into(), installation.path.clone());
+    settings.material.id = "pla-generic".into();
+    settings.material.family = "PLA".into();
+    settings.spool.slot = "1".into();
+    core.settings_set(settings).await.unwrap();
+    let model = include_str!("../../../python/tests/models/plain_block.py");
+    let project = core.project_create("summary block").await.unwrap().id;
+    let built = core
+        .model_build(&project, model, Default::default(), "")
+        .await
+        .unwrap();
+    let version = built.version.unwrap().number;
+    // Not sliced yet: the verdict, then the row that says so.
+    let before = core
+        .version_get(&project, version)
+        .await
+        .unwrap()
+        .print_rows
+        .unwrap();
+    assert_eq!(
+        before.kind,
+        hotend_core::modeling::summary_text::PrintRowsKind::Verdict
+    );
+    assert_eq!(before.rows.last().unwrap().key, "no_slice");
+
+    let slice = core
+        .slice_run(&project, "demo-0.20mm", None)
+        .await
+        .unwrap_or_else(|error| panic!("the block was not sliced: {error}"));
+    let summary = &slice.summary;
+    assert!(
+        summary
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "print_settings_proven")
+    );
+    let shown = core
+        .version_get(&project, version)
+        .await
+        .unwrap()
+        .print_rows
+        .unwrap();
+    assert_eq!(
+        shown.kind,
+        hotend_core::modeling::summary_text::PrintRowsKind::Summary
+    );
+    let rows = shown.rows;
+    assert_eq!(rows, slice.summary_rows);
+    let text = |key: &str| {
+        rows.iter()
+            .find(|row| row.key == key)
+            .map(|row| row.text.clone())
+            .unwrap_or_else(|| panic!("no row {key}: {rows:?}"))
+    };
+    println!(
+        "{}",
+        rows.iter()
+            .map(|row| row.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+
+    // The file's own figures: the layer count of its header, and the time and filament the
+    // parser read from it.
+    let gcode = plate_gcode(&slice.output_path);
+    let header_layers: u32 = gcode
+        .lines()
+        .find_map(|line| line.strip_prefix("; total layer number: "))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(header_layers, summary.layers);
+    assert_eq!(
+        text("plate:1:what"),
+        "Plate 1 of 1: on the Textured PEI plate, in Generic PLA."
+    );
+    assert_eq!(
+        text("plate:1:time"),
+        format!(
+            "Print time {}, the slicer's own figure for the sliced file.",
+            hotend_core::modeling::summary_text::duration_words(summary.time_s)
+        )
+    );
+    let two = |value: f64| {
+        let text = format!("{value:.2}");
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    for use_ in &summary.filament {
+        assert_eq!(
+            text(&format!("plate:1:filament:{}", use_.slot)),
+            format!(
+                "Filament from slot {}: {} m, {} g, as the sliced file states.",
+                use_.slot,
+                two(use_.metres),
+                two(use_.grams)
+            )
+        );
+    }
+    // The heights of the plan, which the proof held the file to: the plan's first layer, or
+    // the rule data's baseline where the plan leaves it to the baseline.
+    let plan = core.print_plan_get(&project, None, None).await.unwrap();
+    let first = plan
+        .decisions
+        .iter()
+        .find(|decision| decision.field == "first_layer.height_mm")
+        .and_then(|decision| decision.value.as_f64())
+        .unwrap_or(
+            hotend_settings::RuleBook::builtin()
+                .unwrap()
+                .data()
+                .baseline
+                .first_layer_height_mm,
+        );
+    let layers = text("plate:1:layers");
+    assert!(
+        layers.starts_with(&format!(
+            "{header_layers} layers in the sliced file. As planned, the first layer is "
+        )),
+        "{layers}"
+    );
+    assert!(
+        layers.contains(&format!("first layer is {} mm", two(first))),
+        "{layers}"
+    );
+    assert!(layers.ends_with("and the others 0.2 mm."), "{layers}");
+    assert!(text("plate:1:adhesion").starts_with("As planned: "));
+    assert!(text("plate:1:proof").starts_with("The proof passed"));
+    // No slicer key of the keymap and no preset name in what people read.
+    let keymap = hotend_slicer::keymap::Keymap::builtin().unwrap();
+    for row in &rows {
+        assert!(!row.text.contains('@'), "{row:?}");
+        for key in keymap.keys() {
+            assert!(!row.text.contains(key), "{key} in {row:?}");
+        }
+    }
+    assert!(core.simulated_printer_wire_log().is_empty());
+}
