@@ -9,7 +9,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useHost } from "@/host/core-context";
 import { canTalk } from "@/host/store";
 import { H } from "@/host/strings";
-import type { EngineResult, VerdictRow } from "@/lib/core";
+import type { EngineResult, PrintRows } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { Flash, SectionLabel, StatusIcon } from "../bits";
@@ -278,14 +278,16 @@ function Group({
   );
 }
 
-/** The print verdict of the version: the core's rows, one status row each, in the strip's
- *  own layout. */
-function VerdictRows({ rows }: { rows: VerdictRow[] }) {
-  if (rows.length === 0) return null;
+/** What the core shows of the version (`print_rows`): its rows as they come, one status row
+ *  each, in the strip's own layout, under the title of their kind. */
+function VerdictRows({ shown }: { shown: PrintRows | null | undefined }) {
+  if (!shown || shown.rows.length === 0) return null;
   return (
     <div className="pb-2" data-testid="proof-verdict">
-      <p className="t-caption flex h-7 items-center text-app-text-2">{S.printVerdict.title}</p>
-      {rows.map((row) => (
+      <p className="t-caption flex h-7 items-center text-app-text-2" data-testid="proof-verdict-title">
+        {shown.kind === "summary" ? S.printVerdict.summaryTitle : S.printVerdict.title}
+      </p>
+      {shown.rows.map((row) => (
         <p key={row.key} className="t-ui flex items-start gap-2 py-[5px] text-app-text-2" data-testid={`verdict-${row.key}`}>
           <StatusIcon kind={row.kind} label={S.printVerdict.status[row.kind]} className="mt-px" />
           <span className="min-w-0 flex-1">{row.text}</span>
@@ -295,7 +297,7 @@ function VerdictRows({ rows }: { rows: VerdictRow[] }) {
   );
 }
 
-export function Proof({ result, verdict = [] }: { result: EngineResult | undefined; verdict?: VerdictRow[] }) {
+export function Proof({ result, rows }: { result: EngineResult | undefined; rows?: PrintRows | null }) {
   const busy = useHotend((state) => state.rebuild !== null);
   const reading = useHotend((state) => state.look !== null);
   const fillComposer = useStudioUi((state) => state.fillComposer);
@@ -342,7 +344,7 @@ export function Proof({ result, verdict = [] }: { result: EngineResult | undefin
           <Group key={group.id} group={group} busy={busy} specs={result?.param_specs} firstProblem={proof.firstProblem?.key ?? null} />
         ),
       )}
-      <VerdictRows rows={verdict} />
+      <VerdictRows shown={rows} />
     </section>
   );
 }

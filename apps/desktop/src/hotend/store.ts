@@ -19,8 +19,8 @@ import {
   type Project,
   type ProjectDetail,
   type ShellEvent,
+  type PrintRows,
   type SliceOutcome,
-  type VerdictRow,
   type Version,
 } from "@/lib/core";
 
@@ -78,10 +78,10 @@ export type HotendState = {
   project: ProjectDetail | null;
   /** The engine's result per version of the open project. */
   results: Record<number, EngineResult>;
-  /** The print verdict per version as people read it, rendered by the core: its rows while
-   *  it was made for the current settings, else the one row that says it was not; empty
-   *  when it has none. Read again each time the project is opened. */
-  verdicts: Record<number, VerdictRow[]>;
+  /** What the core shows of each version (`print_rows`): its print summary while a slice of
+   *  it is current, otherwise its verdict and one row about the slice; `null` when it has
+   *  none. Read again each time the project is opened, laid out or sliced. */
+  printRows: Record<number, PrintRows | null>;
   /** The text of mesh.json per version. `null` when it could not be read. */
   meshes: Record<number, string | null>;
   /** An older version on the stage, or null for the current one. */
@@ -203,7 +203,7 @@ export type HotendStore = StoreApi<HotendState>;
 const EMPTY_PROJECT = {
   project: null,
   results: {},
-  verdicts: {},
+  printRows: {},
   meshes: {},
   look: null,
   redo: [],
@@ -369,8 +369,15 @@ export function createHotendStore(client: CoreClient): HotendStore {
       if (isOpen(projectId))
         set((state) => ({
           results: { ...state.results, [number]: detail.result },
-          verdicts: { ...state.verdicts, [number]: detail.verdict_rows ?? [] },
+          printRows: { ...state.printRows, [number]: detail.print_rows ?? null },
         }));
+    };
+    // The rows the core gives for a version now: after a slice or a new layout, what it shows
+    // may have changed. A failure leaves the rows as they were.
+    const readRows = async (projectId: string, number: number) => {
+      const detail = await client.version_get(projectId, number).catch(() => null);
+      if (detail && isOpen(projectId))
+        set((state) => ({ printRows: { ...state.printRows, [number]: detail.print_rows ?? null } }));
     };
     const readMesh = async (projectId: string, number: number) => {
       if (get().meshes[number] !== undefined) return;
@@ -402,6 +409,9 @@ export function createHotendStore(client: CoreClient): HotendStore {
         sliceStale: slice === null && state.slice?.record.version === version,
         quality: slice?.record.profile ?? state.quality,
       }));
+      // What the core shows of the version follows its layout and slices: read again with
+      // them, after the person's step or the assistant's (a slice, a new layout, a run's end).
+      await readRows(projectId, version);
     };
 
     // The mesh and the layout of the version the newest print is of (see `jobPreparation`).
@@ -527,7 +537,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         if (report.version) {
           set((s) => ({
             results: { ...s.results, [report.version?.number ?? 0]: report.result },
-            verdicts: { ...s.verdicts, [report.version?.number ?? 0]: report.verdict_rows ?? [] },
+            printRows: { ...s.printRows, [report.version?.number ?? 0]: report.print_rows ?? null },
             look: null,
           }));
           await refresh(projectId);
@@ -878,6 +888,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
               sliceStale: state.slice !== null,
               review: null,
             }));
+            await readRows(projectId, preparation.version);
           }
         } catch (thrown) {
           if (isOpen(projectId)) set({ prepareError: toApiError(thrown) });
@@ -902,6 +913,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
           const slice = await client.slice_run(projectId, get().quality, get().plate);
           if (isOpen(projectId)) {
             set({ slice, sliceStale: false, preparation: slice.preparation, review: null, wantReview: true });
+            await readRows(projectId, slice.record.version);
           }
         } catch (thrown) {
           if (isOpen(projectId)) set({ sliceError: toApiError(thrown) });

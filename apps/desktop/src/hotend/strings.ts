@@ -405,10 +405,12 @@ export const S = {
       `I measured ${label}: ${value}. Use this value and mark it as measured.`,
     none: "This model has no sizes to change.",
   },
-  // The print verdict of the version's build (PROTOCOL.md section 8): its rows come rendered
-  // from the core (`verdict_rows`); the window keeps only the title and the status labels.
+  // The print verdict of the version's build, or its print summary once a slice of it is
+  // current (PROTOCOL.md section 8): the rows come rendered from the core (`verdict_rows`,
+  // `summary_rows`); the window keeps only the titles and the status labels.
   printVerdict: {
     title: "Print verdict",
+    summaryTitle: "Print summary",
     status: { note: "Note", problem: "Problem", question: "Not checked" } as Record<string, string>,
   },
   proof: {
