@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use crate::backend::platform_backend;
 use crate::error::{EXIT_SANDBOX_FAILED, SandboxError, report};
 use crate::policy::{Policy, Profile};
+use crate::warm::{MAX_IDLE_SECONDS, WarmOptions};
 
 pub const USAGE: &str = "\
 usage: hotend-sandbox run --profile <engine|agent|slicer> --job <dir>
@@ -25,6 +26,9 @@ pub struct RunCommand {
     pub policy: Policy,
     pub program: OsString,
     pub args: Vec<OsString>,
+    /// A warm launch (`--start-fd`, `--idle-seconds`; see [`crate::warm`]). These options
+    /// are not part of the usage text: only [`crate::warm_command`] writes them.
+    pub warm: Option<WarmOptions>,
 }
 
 /// Parses the arguments that follow `run`.
@@ -36,6 +40,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<RunCommand, San
     let mut env_allowlist = Vec::new();
     let mut limits: Vec<(String, u64)> = Vec::new();
     let mut namespaces = true;
+    let mut start_fd: Option<u64> = None;
+    let mut idle_seconds: Option<u64> = None;
     let mut rest: Option<Vec<OsString>> = None;
 
     while let Some(arg) = args.next() {
@@ -59,6 +65,20 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<RunCommand, San
                     .parse::<u64>()
                     .map_err(|_| invalid(&format!("{flag} needs a whole number, got `{text}`")))?;
                 limits.push((flag.clone(), number));
+            }
+            "--start-fd" | "--idle-seconds" => {
+                let text = utf8(value("a number")?)?;
+                let number = text
+                    .parse::<u64>()
+                    .map_err(|_| invalid(&format!("{flag} needs a whole number, got `{text}`")))?;
+                let slot = if flag == "--start-fd" {
+                    &mut start_fd
+                } else {
+                    &mut idle_seconds
+                };
+                if slot.replace(number).is_some() {
+                    return Err(invalid(&format!("{flag} may be given once")));
+                }
             }
             "--no-namespaces" => namespaces = false,
             "--" => {
@@ -98,7 +118,37 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<RunCommand, San
         policy,
         program,
         args: rest.collect(),
+        warm: warm_options(start_fd, idle_seconds)?,
     })
+}
+
+/// The warm launch the options ask for, if any. The start channel must be an inherited
+/// descriptor, not one of the standard three, and the idle limit at most
+/// [`MAX_IDLE_SECONDS`] (the default).
+fn warm_options(
+    start_fd: Option<u64>,
+    idle_seconds: Option<u64>,
+) -> Result<Option<WarmOptions>, SandboxError> {
+    let Some(start_fd) = start_fd else {
+        return match idle_seconds {
+            Some(_) => Err(invalid("--idle-seconds needs --start-fd")),
+            None => Ok(None),
+        };
+    };
+    let start_fd = i32::try_from(start_fd)
+        .ok()
+        .filter(|fd| *fd > 2)
+        .ok_or_else(|| invalid("--start-fd must name an inherited descriptor above 2"))?;
+    let idle_seconds = idle_seconds.unwrap_or(MAX_IDLE_SECONDS);
+    if idle_seconds == 0 || idle_seconds > MAX_IDLE_SECONDS {
+        return Err(invalid(&format!(
+            "--idle-seconds must be between 1 and {MAX_IDLE_SECONDS}, got {idle_seconds}"
+        )));
+    }
+    Ok(Some(WarmOptions {
+        start_fd,
+        idle_seconds,
+    }))
 }
 
 fn invalid(message: &str) -> SandboxError {
@@ -130,8 +180,14 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> i32 {
             }
         }
         Some("run") => {
-            let result = parse(args).and_then(|command| {
-                platform_backend().run(&command.policy, &command.program, &command.args)
+            let result = parse(args).and_then(|command| match &command.warm {
+                None => platform_backend().run(&command.policy, &command.program, &command.args),
+                Some(warm) => platform_backend().run_warm(
+                    &command.policy,
+                    &command.program,
+                    &command.args,
+                    warm,
+                ),
             });
             match result {
                 Ok(code) => code,
@@ -170,6 +226,43 @@ mod tests {
         assert_eq!(command.policy.limits, Profile::Engine.default_limits());
         assert!(command.policy.namespaces);
         assert_eq!(command.program, OsString::from("p"));
+        assert_eq!(command.warm, None);
+    }
+
+    #[test]
+    fn warm_options_are_checked() {
+        let warm = |extra: &[&str]| {
+            let mut args = vec!["--profile", "engine", "--job", "/j"];
+            args.extend_from_slice(extra);
+            args.extend_from_slice(&["--", "p"]);
+            parse_strs(&args).map(|command| command.warm)
+        };
+        assert_eq!(
+            warm(&["--start-fd", "7"]).unwrap(),
+            Some(WarmOptions {
+                start_fd: 7,
+                idle_seconds: MAX_IDLE_SECONDS
+            })
+        );
+        assert_eq!(
+            warm(&["--start-fd", "7", "--idle-seconds", "30"]).unwrap(),
+            Some(WarmOptions {
+                start_fd: 7,
+                idle_seconds: 30
+            })
+        );
+        let over = (MAX_IDLE_SECONDS + 1).to_string();
+        for refused in [
+            &["--idle-seconds", "30"][..],
+            &["--start-fd", "7", "--idle-seconds", over.as_str()],
+            &["--start-fd", "7", "--idle-seconds", "0"],
+            &["--start-fd", "2"],
+            &["--start-fd", "-1"],
+            &["--start-fd", "99999999999"],
+            &["--start-fd", "7", "--start-fd", "8"],
+        ] {
+            assert!(warm(refused).is_err(), "{refused:?} must be refused");
+        }
     }
 
     #[test]

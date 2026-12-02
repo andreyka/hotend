@@ -124,6 +124,9 @@ fn enter(context: &Context<'_>, gate: OwnedFd) -> Result<Infallible, ChildFailur
 fn confine(context: &Context<'_>, is_program: bool) -> Result<Option<OwnedFd>, ChildFailure> {
     let prepared = context.prepared;
     std::env::set_current_dir(&prepared.job).map_err(|e| ChildFailure::setup("chdir", e))?;
+    if context.seal && is_program {
+        seal_job_folder()?;
+    }
     // SAFETY: umask cannot fail.
     unsafe { libc::umask(0o022) };
     unix::reset_signals_for_exec();
@@ -223,6 +226,40 @@ fn confine(context: &Context<'_>, is_program: bool) -> Result<Option<OwnedFd>, C
             .map_err(|message| ChildFailure::other("seccomp signal guard", message))?;
     }
     Ok(proc_self)
+}
+
+/// A warm start: closes the job folder, the working directory, to everyone but root until
+/// the launcher opens it at the go ([`super::warm::Seal`]). Runs before the program's
+/// confinement, while a mode change is still possible; the seccomp filter neutralises any
+/// later one. A file system that does not keep the mode refuses the warm start.
+fn seal_job_folder() -> Result<(), ChildFailure> {
+    let step = "close the job folder until the start signal";
+    // SAFETY: opens the working directory with a valid C string; the result is checked.
+    let fd = cvt(unsafe {
+        libc::open(
+            c".".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    })
+    .map_err(|e| ChildFailure::setup(step, e))?;
+    // SAFETY: `fd` was just opened and is owned by nothing else.
+    let folder = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: changes the mode of the folder behind a descriptor this process owns.
+    cvt(unsafe { libc::fchmod(folder.as_raw_fd(), super::warm::SEALED_MODE) })
+        .map_err(|e| ChildFailure::setup(step, e))?;
+    // SAFETY: fstat fills a zeroed plain-data struct from a descriptor this process owns.
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: as above.
+    cvt(unsafe { libc::fstat(folder.as_raw_fd(), &mut stat) })
+        .map_err(|e| ChildFailure::setup(step, e))?;
+    if stat.st_mode & 0o7777 != super::warm::SEALED_MODE {
+        return Err(ChildFailure::other(
+            step,
+            "the file system of the job folder does not keep permissions (a Windows drive, \
+             for one), so it cannot be closed until the start signal; start the job cold",
+        ));
+    }
+    Ok(())
 }
 
 /// [`PENDING_SIGNALS`], or seven eighths of the limit the launcher runs under where that

@@ -55,12 +55,15 @@ mod probe;
 pub mod seatbelt;
 #[cfg(unix)]
 mod unix;
+pub mod warm;
 
 pub use backend::{Backend, platform_backend};
 pub use command::{
     CREATE_NO_WINDOW, Confinement, LAUNCHER_ENV, MACOS_OPT_IN_ENV, UNSAFE_ENV, command,
     confinement, no_console_window, on_9p, probe,
 };
+#[cfg(unix)]
+pub use command::{StartSignal, WarmLaunch, warm_command};
 pub use error::SandboxError;
 pub use policy::{Limits, Policy, Profile, SANDBOX_DIR};
 pub use probe::{ProbeReport, ProcessCapMode, ProcessCapReport};

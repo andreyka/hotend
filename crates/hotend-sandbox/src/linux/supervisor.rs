@@ -23,16 +23,28 @@
 
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::time::{Duration, Instant};
 
 use super::cgroup::JobCgroup;
+use super::warm::{Received, Warm};
 use super::watchdog::Watchdog;
 use super::{disk, nproc};
-use crate::error::{EXIT_LIMIT, EXIT_WALL_CLOCK, report};
+use crate::error::{EXIT_LIMIT, EXIT_SANDBOX_FAILED, EXIT_WALL_CLOCK, report};
 use crate::policy::Limits;
 use crate::unix::{self, cvt};
+use crate::warm::{GO, MAX_IDLE_SECONDS, REFUSED, STARTED, idle_limit};
+
+/// Where a warm start stands, inside [`Supervisor::watch_warm`].
+struct WarmState {
+    /// When the go came. Accepted once.
+    go: Option<Instant>,
+    /// The parent has not closed its end of the start channel.
+    channel_open: bool,
+    /// Start signals refused so far.
+    refused: u64,
+}
 
 /// How often the tree-wide limits are checked when nothing calls for more.
 const CHECK_INTERVAL: Duration = Duration::from_millis(100);
@@ -231,25 +243,110 @@ impl Supervisor {
         }
     }
 
-    /// Waits up to `timeout` for the first process to exit, without reaping it.
-    fn exited_within(&self, timeout: Duration) -> bool {
-        let mut poll = libc::pollfd {
-            fd: self.pidfd.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
+    /// Waits up to `timeout` for the first process to exit, without reaping it. With
+    /// `also`, the wait also ends when that descriptor becomes readable (a warm start's
+    /// channel); only the exit makes the answer true.
+    fn exited_within(&self, timeout: Duration, also: Option<BorrowedFd<'_>>) -> bool {
+        let mut polls = [
+            libc::pollfd {
+                fd: self.pidfd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: also.map_or(-1, |fd| fd.as_raw_fd()),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        let count: libc::nfds_t = if also.is_some() { 2 } else { 1 };
         // Rounded up, so that a wait for less than a millisecond does not turn into a spin.
         let millis = timeout.as_micros().div_ceil(1000).min(i32::MAX as u128) as libc::c_int;
-        // SAFETY: polls one valid descriptor. A signal interrupts the wait, which is wanted.
-        unsafe { libc::poll(&mut poll, 1, millis) > 0 }
+        // SAFETY: polls the first `count` entries, valid descriptors. A signal interrupts the
+        // wait, which is wanted.
+        unsafe { libc::poll(polls.as_mut_ptr(), count, millis) > 0 && polls[0].revents != 0 }
     }
 
     /// Watches the program until it ends or a limit is hit. Returns the launcher's exit code.
     /// The whole tree is gone when this returns.
     pub fn watch(self, limits: &Limits) -> i32 {
-        let code = self.watch_tree(limits);
+        let code = self.watch_tree(limits, None);
         self.finish();
         code
+    }
+
+    /// [`Supervisor::watch`] for a warm start ([`crate::warm`]): the same limits from the
+    /// start, the idle limit until the go, the wall clock from the go. The job folder has its
+    /// permissions back when this returns, whatever happened.
+    pub fn watch_warm(self, limits: &Limits, mut warm: Warm) -> i32 {
+        let code = self.watch_tree(limits, Some(&mut warm));
+        if let Err(e) = warm.seal.open() {
+            report(format_args!(
+                "the job folder could not be given its permissions back: {e}"
+            ));
+        }
+        self.finish();
+        code
+    }
+
+    /// Reads what the parent sent on the start channel. The first go opens the job folder,
+    /// starts the wall clock (`deadline`) and is answered; every other byte is refused,
+    /// answered and reported. Returns the exit code when the job must end: the parent
+    /// withdrew the spare, or the folder could not be opened.
+    fn take_start_signals(
+        &self,
+        warm: &mut Warm,
+        state: &mut WarmState,
+        deadline: &mut Instant,
+        limits: &Limits,
+    ) -> Option<i32> {
+        let bytes = match warm.channel.receive() {
+            Received::Nothing => return None,
+            Received::Bytes(bytes) => bytes,
+            Received::Closed => {
+                state.channel_open = false;
+                if state.go.is_some() {
+                    return None;
+                }
+                self.kill_and_reap();
+                report(format_args!(
+                    "the start channel was closed before the start signal; the spare was \
+                     withdrawn and its process tree killed"
+                ));
+                return Some(128 + libc::SIGHUP);
+            }
+        };
+        for byte in bytes {
+            if state.go.is_none() && byte == GO {
+                if let Err(e) = warm.seal.open() {
+                    self.kill_and_reap();
+                    report(format_args!(
+                        "the job folder could not be opened at the start signal ({e}); the \
+                         process tree was killed"
+                    ));
+                    return Some(EXIT_SANDBOX_FAILED);
+                }
+                let now = Instant::now();
+                state.go = Some(now);
+                *deadline = now + Duration::from_secs(limits.wall_seconds);
+                warm.channel.answer(STARTED);
+            } else {
+                state.refused += 1;
+                if state.go.is_some() {
+                    report(format_args!(
+                        "a start signal after the first was refused (refusal {}); the job runs \
+                         on the clock of the first",
+                        state.refused
+                    ));
+                } else {
+                    report(format_args!(
+                        "a byte that is not the start signal was refused on the start channel"
+                    ));
+                }
+                warm.channel.answer(REFUSED);
+            }
+        }
+        None
     }
 
     /// Reads the cap the job's first process gave itself and what `/proc` shows of the
@@ -270,9 +367,20 @@ impl Supervisor {
         })
     }
 
-    fn watch_tree(&self, limits: &Limits) -> i32 {
+    /// `warm` is `None` for a cold start. For a warm one the deadline is the idle limit
+    /// until the go, and the go plus the wall-clock limit after it.
+    fn watch_tree(&self, limits: &Limits, mut warm: Option<&mut Warm>) -> i32 {
         let started = Instant::now();
-        let deadline = started + Duration::from_secs(limits.wall_seconds);
+        let mut deadline = match &warm {
+            None => started + Duration::from_secs(limits.wall_seconds),
+            // Clamped once more here: no launch waits longer than the hard maximum.
+            Some(warm) => started + warm.idle.min(idle_limit(MAX_IDLE_SECONDS)),
+        };
+        let mut warm_state = WarmState {
+            go: None,
+            channel_open: true,
+            refused: 0,
+        };
         let memory_cap = limits.memory_mb.saturating_mul(1024 * 1024);
         let disk_cap = limits.max_disk_mb.saturating_mul(1024 * 1024);
         let mut next_disk_check = started;
@@ -295,7 +403,11 @@ impl Supervisor {
                 .saturating_duration_since(now)
                 .min(next_walk.saturating_duration_since(now))
                 .min(tick);
-            if self.exited_within(wait) {
+            let channel = warm
+                .as_ref()
+                .filter(|_| warm_state.channel_open)
+                .map(|warm| warm.channel.as_fd());
+            if self.exited_within(wait, channel) {
                 // Stragglers are killed while the zombie still reserves the group's id.
                 kill_tree(self.pid, self.cgroup.as_ref());
                 return unix::exit_code(self.reap());
@@ -309,13 +421,28 @@ impl Supervisor {
                 self.kill_and_reap();
                 return 128 + libc::SIGHUP;
             }
+            if let Some(warm) = warm.as_deref_mut()
+                && warm_state.channel_open
+                && let Some(code) =
+                    self.take_start_signals(warm, &mut warm_state, &mut deadline, limits)
+            {
+                return code;
+            }
             let now = Instant::now();
             if now >= deadline {
                 self.kill_and_reap();
-                report(format_args!(
-                    "wall-clock limit of {} s reached; the process tree was killed",
-                    limits.wall_seconds
-                ));
+                if let (Some(warm), None) = (&warm, warm_state.go) {
+                    report(format_args!(
+                        "no start signal within the idle limit of {} s; the spare's process \
+                         tree was killed",
+                        warm.idle.as_secs()
+                    ));
+                } else {
+                    report(format_args!(
+                        "wall-clock limit of {} s reached; the process tree was killed",
+                        limits.wall_seconds
+                    ));
+                }
                 return EXIT_WALL_CLOCK;
             }
 

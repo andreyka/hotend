@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 use crate::error::SandboxError;
 use crate::policy::Policy;
 use crate::probe::ProbeReport;
+use crate::warm::WarmOptions;
 
 /// One operating system's way of confining a child.
 ///
@@ -21,6 +22,23 @@ pub trait Backend {
     /// report. An error means the program was not started.
     fn run(&self, policy: &Policy, program: &OsStr, args: &[OsString])
     -> Result<i32, SandboxError>;
+
+    /// Starts `program` as [`Backend::run`] does, but lets it wait, confined, for its start
+    /// signal ([`crate::warm`]). Only the Linux backend can; every other one refuses and
+    /// starts nothing. [`crate::warm_command`] never asks those for it.
+    fn run_warm(
+        &self,
+        policy: &Policy,
+        program: &OsStr,
+        args: &[OsString],
+        warm: &WarmOptions,
+    ) -> Result<i32, SandboxError> {
+        let _ = (policy, program, args, warm);
+        Err(SandboxError::Unavailable(format!(
+            "a warm start is carried out by the Linux launcher only, not by `{}`",
+            self.name()
+        )))
+    }
 }
 
 /// The backend for the operating system this binary was built for.

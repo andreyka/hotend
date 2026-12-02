@@ -35,6 +35,7 @@ mod namespaces;
 mod nproc;
 mod seccomp;
 mod supervisor;
+mod warm;
 mod watchdog;
 
 use std::collections::BTreeMap;
@@ -47,6 +48,7 @@ use crate::error::SandboxError;
 use crate::policy::{Limits, Policy};
 use crate::probe::{ProbeReport, ProcessCapMode, ProcessCapReport};
 use crate::unix::{self, Prepared};
+use crate::warm::WarmOptions;
 
 pub(crate) struct LinuxBackend;
 
@@ -163,6 +165,8 @@ pub(crate) struct Context<'a> {
     pub uid: libc::uid_t,
     pub gid: libc::gid_t,
     pub launcher_pid: libc::pid_t,
+    /// A warm start: the child closes the job folder until the go.
+    pub seal: bool,
 }
 
 impl Backend for LinuxBackend {
@@ -403,164 +407,202 @@ impl Backend for LinuxBackend {
         program: &OsStr,
         args: &[OsString],
     ) -> Result<i32, SandboxError> {
-        let prepared = unix::prepare(policy, program, args)?;
-        let abi = match landlock_abi() {
-            Ok(abi) if abi >= fs::MIN_ABI => abi,
-            Ok(abi) => {
-                return Err(SandboxError::Unavailable(format!(
-                    "Landlock ABI {abi} is too old (ABI {} from Linux 6.2 is required); update \
-                     the kernel (`wsl --update` on WSL2)",
-                    fs::MIN_ABI
-                )));
-            }
-            Err(e) => {
-                return Err(SandboxError::Unavailable(format!(
-                    "Landlock is not available ({e}); a kernel 6.2 or newer with Landlock \
-                     enabled is required (`wsl --update` on WSL2)"
-                )));
-            }
-        };
-        if !seccomp_available() {
-            return Err(SandboxError::Unavailable(
-                "seccomp filters are not supported by this kernel".into(),
-            ));
-        }
-        let filters = seccomp::build(policy.profile.allows_socketpair()).map_err(|message| {
-            SandboxError::Setup {
-                step: "compile seccomp filters".into(),
-                message,
-            }
-        })?;
-        let namespaces = policy.namespaces && namespaces::probe().is_ok();
-        // SAFETY: these calls cannot fail.
-        let (uid, gid, launcher_pid, launcher_parent) = unsafe {
-            (
-                libc::getuid(),
-                libc::getgid(),
-                libc::getpid(),
-                libc::getppid(),
-            )
-        };
-
-        unix::watch_termination_signals();
-        let setup = |step: &str, e: io::Error| SandboxError::Setup {
-            step: step.into(),
-            message: e.to_string(),
-        };
-        // Held until the tree is gone; see `fs::pin`.
-        let (job, pins) = fs::pin(&prepared.job, &prepared.read_only)
-            .map_err(|e| setup("open the job folder and the read-only paths", e))?;
-        let (read_end, write_end) = unix::pipe().map_err(|e| setup("pipe", e))?;
-        let (gate_read, gate_write) = unix::pipe().map_err(|e| setup("pipe", e))?;
-
-        // The process cap. Last of the preparations: a cgroup exists from here on and
-        // every way out has to remove it.
-        let mut job_cgroup = None;
-        let mut no_cgroup = String::new();
-        let enforcement = nproc::enforced();
-        let rlimit_enforced = enforcement == nproc::Enforcement::Applies;
-        let process_cap = ProcessCap::choose(namespaces, rlimit_enforced, || {
-            match cgroup::create(policy.limits.max_processes) {
-                Ok(cgroup) => job_cgroup = Some(cgroup),
-                Err(reason) => no_cgroup = reason,
-            }
-            job_cgroup.is_some()
-        })
-        .ok_or_else(|| SandboxError::Unavailable(no_process_cap(&enforcement, &no_cgroup)))?;
-        let context = Context {
-            prepared: &prepared,
-            limits: policy.limits,
-            filters: &filters,
-            namespaces,
-            signal_guard: !namespaces && abi < fs::SIGNAL_SCOPE_ABI,
-            process_cap,
-            uid,
-            gid,
-            launcher_pid,
-        };
-        let discard = |cgroup: Option<cgroup::JobCgroup>| {
-            if let Some(cgroup) = cgroup {
-                let _ = cgroup.remove();
-            }
-        };
-
-        let pid = match if namespaces {
-            namespaces::clone_into_namespaces()
-        } else {
-            // SAFETY: the launcher is single-threaded, so the child may run ordinary code.
-            unix::cvt(unsafe { libc::fork() })
-        } {
-            Ok(pid) => pid,
-            Err(e) => {
-                discard(job_cgroup);
-                return Err(setup("fork", e));
-            }
-        };
-        if pid == 0 {
-            drop(read_end);
-            drop(gate_write);
-            child::run(&context, write_end, gate_read);
-        }
-        drop(write_end);
-        drop(gate_read);
-
-        // The child waits at its gate. It is let through only once it is in its cgroup
-        // and the watchdog stands, so no process of the job ever runs uncounted or
-        // unwatched.
-        if let Some(cgroup) = &job_cgroup
-            && let Err(e) = cgroup.add(pid)
-        {
-            supervisor::kill_tree(pid, None);
-            discard(job_cgroup);
-            return Err(setup("move the job into its cgroup", e));
-        }
-        let pidfd = match supervisor::pidfd_open(pid) {
-            Ok(pidfd) => pidfd,
-            Err(e) => {
-                supervisor::kill_tree(pid, job_cgroup.as_ref());
-                discard(job_cgroup);
-                return Err(setup("pidfd_open", e));
-            }
-        };
-        // Forked after the job's first process, so the job never holds the watchdog's pipe.
-        let watchdog = match watchdog::Watchdog::start(pid, job_cgroup.as_ref()) {
-            Ok(watchdog) => watchdog,
-            Err(e) => {
-                supervisor::kill_tree(pid, job_cgroup.as_ref());
-                discard(job_cgroup);
-                return Err(setup("start the watchdog", e));
-            }
-        };
-        let supervisor = supervisor::Supervisor::new(
-            pid,
-            pidfd,
-            launcher_parent,
-            job,
-            pins,
-            watchdog,
-            job_cgroup,
-        );
-        let supervisor = match process_cap {
-            ProcessCap::UserTotal => supervisor.following_the_user(uid),
-            ProcessCap::UserNamespace | ProcessCap::Cgroup => supervisor,
-        };
-        // SAFETY: writes one byte from a valid buffer to a pipe this process owns. A child
-        // that is already gone makes it fail, and the report below says why it went.
-        unsafe {
-            libc::write(
-                std::os::fd::AsRawFd::as_raw_fd(&gate_write),
-                [1u8].as_ptr().cast(),
-                1,
-            );
-        }
-        drop(gate_write);
-        if let Err(error) = unix::read_child_report(read_end, program) {
-            supervisor.abandon();
-            return Err(error);
-        }
-        unix::release_stdio();
-        Ok(supervisor.watch(&policy.limits))
+        launch(policy, program, args, None)
     }
+
+    fn run_warm(
+        &self,
+        policy: &Policy,
+        program: &OsStr,
+        args: &[OsString],
+        warm: &WarmOptions,
+    ) -> Result<i32, SandboxError> {
+        launch(policy, program, args, Some(warm))
+    }
+}
+
+/// Starts `program` confined by `policy` and watches it to its end. `warm` is `None` for
+/// the cold launch, which is what `run` always did; with it, the program waits for its
+/// start signal ([`crate::warm`]).
+fn launch(
+    policy: &Policy,
+    program: &OsStr,
+    args: &[OsString],
+    warm: Option<&WarmOptions>,
+) -> Result<i32, SandboxError> {
+    let prepared = unix::prepare(policy, program, args)?;
+    let abi = match landlock_abi() {
+        Ok(abi) if abi >= fs::MIN_ABI => abi,
+        Ok(abi) => {
+            return Err(SandboxError::Unavailable(format!(
+                "Landlock ABI {abi} is too old (ABI {} from Linux 6.2 is required); update \
+                     the kernel (`wsl --update` on WSL2)",
+                fs::MIN_ABI
+            )));
+        }
+        Err(e) => {
+            return Err(SandboxError::Unavailable(format!(
+                "Landlock is not available ({e}); a kernel 6.2 or newer with Landlock \
+                     enabled is required (`wsl --update` on WSL2)"
+            )));
+        }
+    };
+    if !seccomp_available() {
+        return Err(SandboxError::Unavailable(
+            "seccomp filters are not supported by this kernel".into(),
+        ));
+    }
+    let filters = seccomp::build(policy.profile.allows_socketpair()).map_err(|message| {
+        SandboxError::Setup {
+            step: "compile seccomp filters".into(),
+            message,
+        }
+    })?;
+    let namespaces = policy.namespaces && namespaces::probe().is_ok();
+    // SAFETY: these calls cannot fail.
+    let (uid, gid, launcher_pid, launcher_parent) = unsafe {
+        (
+            libc::getuid(),
+            libc::getgid(),
+            libc::getpid(),
+            libc::getppid(),
+        )
+    };
+
+    unix::watch_termination_signals();
+    let setup = |step: &str, e: io::Error| SandboxError::Setup {
+        step: step.into(),
+        message: e.to_string(),
+    };
+    // Held until the tree is gone; see `fs::pin`.
+    let (job, pins) = fs::pin(&prepared.job, &prepared.read_only)
+        .map_err(|e| setup("open the job folder and the read-only paths", e))?;
+    // A warm start: the parent's start channel, and the seal the go lifts. The seal
+    // puts the folder's mode back on every way out, from here on.
+    let warm = match warm {
+        None => None,
+        Some(options) => {
+            let channel = warm::StartChannel::take(options.start_fd)
+                .map_err(|e| setup("take the start channel", e))?;
+            let seal = warm::Seal::record(std::os::fd::AsFd::as_fd(&job))
+                .map_err(|e| setup("read the job folder's permissions", e))?;
+            Some((channel, seal, crate::warm::idle_limit(options.idle_seconds)))
+        }
+    };
+    let (read_end, write_end) = unix::pipe().map_err(|e| setup("pipe", e))?;
+    let (gate_read, gate_write) = unix::pipe().map_err(|e| setup("pipe", e))?;
+
+    // The process cap. Last of the preparations: a cgroup exists from here on and
+    // every way out has to remove it.
+    let mut job_cgroup = None;
+    let mut no_cgroup = String::new();
+    let enforcement = nproc::enforced();
+    let rlimit_enforced = enforcement == nproc::Enforcement::Applies;
+    let process_cap = ProcessCap::choose(namespaces, rlimit_enforced, || {
+        match cgroup::create(policy.limits.max_processes) {
+            Ok(cgroup) => job_cgroup = Some(cgroup),
+            Err(reason) => no_cgroup = reason,
+        }
+        job_cgroup.is_some()
+    })
+    .ok_or_else(|| SandboxError::Unavailable(no_process_cap(&enforcement, &no_cgroup)))?;
+    let context = Context {
+        prepared: &prepared,
+        limits: policy.limits,
+        filters: &filters,
+        namespaces,
+        signal_guard: !namespaces && abi < fs::SIGNAL_SCOPE_ABI,
+        process_cap,
+        uid,
+        gid,
+        launcher_pid,
+        seal: warm.is_some(),
+    };
+    let discard = |cgroup: Option<cgroup::JobCgroup>| {
+        if let Some(cgroup) = cgroup {
+            let _ = cgroup.remove();
+        }
+    };
+
+    let pid = match if namespaces {
+        namespaces::clone_into_namespaces()
+    } else {
+        // SAFETY: the launcher is single-threaded, so the child may run ordinary code.
+        unix::cvt(unsafe { libc::fork() })
+    } {
+        Ok(pid) => pid,
+        Err(e) => {
+            discard(job_cgroup);
+            return Err(setup("fork", e));
+        }
+    };
+    if pid == 0 {
+        drop(read_end);
+        drop(gate_write);
+        child::run(&context, write_end, gate_read);
+    }
+    drop(write_end);
+    drop(gate_read);
+
+    // The child waits at its gate. It is let through only once it is in its cgroup
+    // and the watchdog stands, so no process of the job ever runs uncounted or
+    // unwatched.
+    if let Some(cgroup) = &job_cgroup
+        && let Err(e) = cgroup.add(pid)
+    {
+        supervisor::kill_tree(pid, None);
+        discard(job_cgroup);
+        return Err(setup("move the job into its cgroup", e));
+    }
+    let pidfd = match supervisor::pidfd_open(pid) {
+        Ok(pidfd) => pidfd,
+        Err(e) => {
+            supervisor::kill_tree(pid, job_cgroup.as_ref());
+            discard(job_cgroup);
+            return Err(setup("pidfd_open", e));
+        }
+    };
+    // Forked after the job's first process, so the job never holds the watchdog's pipe.
+    let watchdog = match watchdog::Watchdog::start(pid, job_cgroup.as_ref()) {
+        Ok(watchdog) => watchdog,
+        Err(e) => {
+            supervisor::kill_tree(pid, job_cgroup.as_ref());
+            discard(job_cgroup);
+            return Err(setup("start the watchdog", e));
+        }
+    };
+    let supervisor =
+        supervisor::Supervisor::new(pid, pidfd, launcher_parent, job, pins, watchdog, job_cgroup);
+    let supervisor = match process_cap {
+        ProcessCap::UserTotal => supervisor.following_the_user(uid),
+        ProcessCap::UserNamespace | ProcessCap::Cgroup => supervisor,
+    };
+    // SAFETY: writes one byte from a valid buffer to a pipe this process owns. A child
+    // that is already gone makes it fail, and the report below says why it went.
+    unsafe {
+        libc::write(
+            std::os::fd::AsRawFd::as_raw_fd(&gate_write),
+            [1u8].as_ptr().cast(),
+            1,
+        );
+    }
+    drop(gate_write);
+    if let Err(error) = unix::read_child_report(read_end, program) {
+        supervisor.abandon();
+        return Err(error);
+    }
+    unix::release_stdio();
+    Ok(match warm {
+        None => supervisor.watch(&policy.limits),
+        Some((channel, seal, idle)) => supervisor.watch_warm(
+            &policy.limits,
+            warm::Warm {
+                channel,
+                idle,
+                seal,
+            },
+        ),
+    })
 }
 
 /// The Landlock ABI of the running kernel, or why there is none.
