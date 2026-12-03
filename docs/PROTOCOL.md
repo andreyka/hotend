@@ -1536,6 +1536,10 @@ header. The
 doctor report has a row `devices`: "2 used, 1 left out (bad_box.json: <path>: <rule>)", or
 "none: no device files in this computer's device folder".
 
+What a device file says (its name, sizes, sources, questions and notes) is read by the
+assistant and so reaches the AI provider the person chose, like the rest of a conversation;
+the file itself stays on this computer.
+
 A file of the checkout is local too: `<id>.json` in `python/hotend_fit/components/`. Git
 ignores every file there except the shipped sample; the loader validates it the same way (with
 the three source kinds) and `list_components` names it as a file of this installation that is

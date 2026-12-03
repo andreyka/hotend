@@ -288,7 +288,10 @@ command could not run.
   family, Hotend's rule numbers with their marks, the nozzle size, whether fits are
   calibrated and when, whether a proven print is recorded and when; nothing else, and
   nothing you typed; `hotend brief` prints it exactly); and Hotend's own instructions, tool list, documentation and
-  component data, including component files you put beside the sample. Error text can name
+  component data, including component files you put beside the sample. What a device file
+  says (its name, sizes, sources, questions and notes) is read by the assistant and so
+  reaches the AI provider you chose, like the rest of a conversation; the file itself stays
+  on this computer. Error text can name
   folders on this computer (for example the data folder, a job folder, the Python runtime,
   the slicer, the folder Hotend runs from), and a path can contain your account name; when
   slicing fails, the end of the slicer's own output is sent too. The code is the model's
