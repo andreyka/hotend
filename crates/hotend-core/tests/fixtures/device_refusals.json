@@ -1,0 +1,34 @@
+{
+ "about": [
+  "Synthetic bad device files (tests/fixtures/devices), each with one fault, and the",
+  "refusal each must get. Read by crates/hotend-core/src/devices.rs and by",
+  "python/tests/fit/test_fit_devices.py, so the core's check and the engine's cannot",
+  "drift apart. No file here describes a real device."
+ ],
+ "refusals": {
+  "id_not_file_name.json": "id: must be the file's name",
+  "label_bidi.json": "features.0.label: the text has a hidden character",
+  "label_line_separator.json": "features.0.label: the text has a line break or a control character",
+  "label_newline.json": "features.0.label: the text has a line break or a control character",
+  "label_tag.json": "features.0.label: the text has a hidden character",
+  "label_zero_width.json": "features.0.label: the text has a hidden character",
+  "maker_not_https.json": "sources.maker.url: must start with https://",
+  "name_too_long.json": "name: the text is longer than 60 characters",
+  "note_tab.json": "envelope.width.note: the text has a line break or a control character",
+  "number_nan.json": "file: the file is not valid JSON",
+  "number_too_large.json": "file: the file is not valid JSON",
+  "person_no_instrument.json": "sources.measured: a number you measured has exactly the keys instrument, kind, note, retrieved, title",
+  "person_with_url.json": "sources.measured: a number you measured has exactly the keys instrument, kind, note, retrieved, title",
+  "polygon_crossing.json": "features.0.no_edge.points: the outline crosses itself",
+  "polygon_far_point.json": "features.0.no_edge.points: a point of the outline is farther from the centre than the component's largest size (130 mm)",
+  "polygon_repeated_point.json": "features.0.no_edge.points: two points in a row of the outline are the same",
+  "polygon_too_many_points.json": "features.0.no_edge.points: a list of 2 to 16 points",
+  "question_too_long.json": "features.0.question: the text is longer than 300 characters",
+  "sample_kind.json": "sources.maker.kind: must be one of maker_stated, maker_drawing_scaled, person_measured",
+  "title_bom.json": "sources.maker.title: the text has a hidden character",
+  "too_deep.json": "file: the data is nested deeper than 8 levels",
+  "too_many_features.json": "features: at most 64 features",
+  "unknown_key.json": "file: a device file has exactly the keys defaults, envelope, features, frame, id, kind, name, rules, schema, sources, units",
+  "zone_not_flat.json": "features.0.clear_zone.shape: must be one of box, bar, cylinder, polygon"
+ }
+}

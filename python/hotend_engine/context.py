@@ -226,6 +226,11 @@ def make_context(context: Context, job_dir: Path, *, references: bool = True,
             if context.calibration_path
             else None
         )
+        raw["devices_path"] = (
+            str(resolve_inside(job_dir, context.devices_path, "context.devices_path"))
+            if context.devices_path
+            else None
+        )
         raw.pop("references", None)
         fit = resolver_for(raw)
         if references and context.references:

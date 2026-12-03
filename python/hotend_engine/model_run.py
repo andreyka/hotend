@@ -169,6 +169,9 @@ def run_sweep(job_dir: Path, request) -> int:
         if request.context.calibration_path:
             context["calibration_path"] = str(resolve_inside(
                 job_dir, request.context.calibration_path, "calibration_path"))
+        if request.context.devices_path:
+            context["devices_path"] = str(resolve_inside(
+                job_dir, request.context.devices_path, "devices_path"))
         started = time.perf_counter()
         import build123d  # noqa: F401 - loaded before the go signal
 

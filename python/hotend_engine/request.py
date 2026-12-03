@@ -109,6 +109,8 @@ class Context(_Open):
     printer: Printer | None = None
     material: Material | None = None
     calibration_path: str | None = None
+    # The device files the core checked, as one JSON object in the job folder.
+    devices_path: str | None = None
     references: tuple[ReferenceSpec, ...] = Field(default=(), max_length=8)
 
     @model_validator(mode="after")
@@ -206,6 +208,8 @@ class DocsRequest(_Request):
     query: str = Field(min_length=1, max_length=400)
     limit: int = Field(default=5, ge=1, le=20)
     limits: Limits = Limits()
+    # The device files the core checked (the catalogue of list_components lists them).
+    devices_path: str | None = None
 
 
 Copies = Annotated[int, Field(ge=1, le=64)]

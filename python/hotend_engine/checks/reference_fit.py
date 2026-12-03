@@ -17,6 +17,11 @@ Per component the model used (`hotend_fit.components`), placed where its pocket 
 - no part collides with a feature that stands proud of the body (a button, the camera);
 - the maker's keep-out of every feature the model asked for is free of material (fail),
   and a keep-out of a feature it never asked for that is covered is a warning;
+- an area of even thickness (a feature's `no_edge`, whether the model asked for the
+  feature or not) is covered whole or left whole open by every part: a part that covers
+  more than 1 % and less than 99 % of it fails when the area's numbers are proven; when
+  they are a guess the feature's question joins the warning below (and the result's
+  questions), a question, not a failure;
 - when the model relied on a number that is not verified, a warning names it: such a
   model is not fully proven, and the questions in the result say what to check.
 """
@@ -43,6 +48,44 @@ def _loose_reference_fits(resolver: Any) -> list[str]:
     return [name for name in classes if name in REFERENCE_CLASSES]
 
 
+def _crossing(component: Any, feature: Any, name: str, covered: float) -> str:
+    percent = max(1, min(99, round(100 * covered)))
+    return (f"The edge of an opening crosses the {feature.said_label}, an area of even "
+            f"thickness of the {component.said_name}: '{name}' covers {percent} % of it. "
+            "Open it whole or cover it whole.")
+
+
+def _no_edge_results(component: Any, pocket: Any, parts: list,
+                     reach: float) -> tuple[list[CheckResult], list[dict]]:
+    """The areas of even thickness of the component (a feature's `no_edge`) that the edge
+    of an opening crosses: a part covers more than NO_EDGE_OPEN and less than
+    NO_EDGE_COVERED of one (design choices; at most or at least passes). Where the area's
+    numbers are proven, one failing row per part. Where they are a guess, which proves
+    nothing either way, no row: the crossing (returned second) puts the feature's question
+    into the component's provenance row and the result's questions."""
+    from hotend_fit.components import NO_EDGE_COVERED, NO_EDGE_OPEN
+
+    results: list[CheckResult] = []
+    guessed: list[dict] = []
+    for feature in component.features.values():
+        if feature.no_edge is None:
+            continue
+        proven = all(datum.proven for datum in feature.no_edge.numbers())
+        for name, shape in parts:
+            covered = feature.no_edge_cover(pocket.at, shape, reach)
+            if covered <= NO_EDGE_OPEN or covered >= NO_EDGE_COVERED:
+                continue
+            entry = {"feature": feature.id, "pocket": pocket.name, "part": name,
+                     "covered": round(covered, 4)}
+            if proven:
+                results.append(CheckResult(
+                    ID, FAIL, ERROR, _crossing(component, feature, name, covered), None,
+                    {"kind": "no_edge", "component": component.id, **entry, "proven": True}))
+            else:
+                guessed.append(entry)
+    return results, guessed
+
+
 def _component_results(component: Any, pockets: list, parts: list, reach: float) -> list[CheckResult]:
     from hotend_fit.components import PROOF_TOLERANCE_MM
     from hotend_fit.reference import OVERLAP_TOLERANCE_MM3, _shared
@@ -55,10 +98,11 @@ def _component_results(component: Any, pockets: list, parts: list, reach: float)
     if not placed:
         results.append(CheckResult(
             ID, WARN, ERROR,
-            f"The {component.name} was used but never placed with a pocket, so nothing "
+            f"The {component.said_name} was used but never placed with a pocket, so nothing "
             "checks the parts against its buttons, ports and camera. Make a pocket for "
             "`component.reference` and cut or place it.",
             None, {**data, "placed": False}))
+    crossed: list[dict] = []
     for pocket in placed:
         collisions, covered_used, covered_other = [], [], []
         for feature in component.features.values():
@@ -85,49 +129,61 @@ def _component_results(component: Any, pockets: list, parts: list, reach: float)
         problems, cautions = [], []
         if collisions:
             worst = max(collisions, key=lambda c: c["volume"])
-            label = component.features[worst["feature"]].label
+            label = component.features[worst["feature"]].said_label
             problems.append(
                 f"'{worst['part']}' collides with the {label} ({worst['volume']:.1f} mm3), "
                 "which stands out of the body; cut `feature.opening(ctx)` or "
                 "`feature.keep_out()` for it"
                 + (f" (and {len(collisions) - 1} more collision(s))" if len(collisions) > 1 else ""))
         if covered_used:
-            names = sorted({component.features[c["feature"]].label for c in covered_used})
+            names = sorted({component.features[c["feature"]].said_label for c in covered_used})
             problems.append(
                 f"material is left inside the maker's keep-out of: {', '.join(names)}. "
                 "Subtract `feature.keep_out()` from the part there")
         if covered_other:
-            names = sorted({component.features[c["feature"]].label for c in covered_other})
+            names = sorted({component.features[c["feature"]].said_label for c in covered_other})
             cautions.append(
                 f"the part covers the maker's keep-out of: {', '.join(names)}, which the "
                 "model never asked for; open them or decide that they may be covered")
         if problems:
-            status, message = FAIL, f"The parts do not clear the {component.name}: " + "; ".join(
+            status, message = FAIL, f"The parts do not clear the {component.said_name}: " + "; ".join(
                 problems + cautions) + "."
         elif cautions:
-            status, message = WARN, f"Around the {component.name} " + "; ".join(cautions) + "."
+            status, message = WARN, f"Around the {component.said_name} " + "; ".join(cautions) + "."
         else:
             status = PASS
             message = (f"No part collides with a button, port or camera of the "
-                       f"{component.name}, and the keep-outs of the features the model "
+                       f"{component.said_name}, and the keep-outs of the features the model "
                        "asked for are free.")
         results.append(CheckResult(ID, status, ERROR, message, None, entry))
-    unverified = component.unverified(used)
+        rows, guessed = _no_edge_results(component, pocket, parts, reach)
+        results += rows
+        crossed += guessed
+    # A guessed area an opening's edge crosses is asked about like a feature the model
+    # relies on: its question joins the others.
+    relied = sorted(set(used) | {crossing["feature"] for crossing in crossed})
+    unverified = component.unverified(relied)
     if unverified:
-        questions = component.questions(used)
+        questions = component.questions(relied)
+        crossings = "".join(
+            " " + _crossing(component, component.features[c["feature"]], c["part"],
+                            c["covered"])[:-len("Open it whole or cover it whole.")]
+            + "Its place is a guess, so this is a question, not a failure."
+            for c in crossed[:4])
         results.append(CheckResult(
             ID, WARN, ERROR,
             f"Not fully proven: the model relies on {len(unverified)} number(s) of the "
-            f"{component.name} that are not verified ("
+            f"{component.said_name} that are not verified ("
             + ", ".join(sorted({datum.path.split('.')[1] for datum in unverified})[:8])
-            + f"). {len(questions)} question(s) for the user say what to check.",
+            + f"). {len(questions)} question(s) for the user say what to check.{crossings}",
             None, {**data, "kind": "provenance", "proven": False,
                    "unverified": [datum.to_json() for datum in unverified[:64]],
-                   "questions": questions}))
+                   "questions": questions,
+                   **({"no_edge": crossed[:16]} if crossed else {})}))
     else:
         results.append(CheckResult(
             ID, PASS, ERROR,
-            f"Every number of the {component.name} the model relies on is the maker's own "
+            f"Every number of the {component.said_name} the model relies on is the maker's own "
             "and verified.",
             None, {**data, "kind": "provenance", "proven": True}))
     return results

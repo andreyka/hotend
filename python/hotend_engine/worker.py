@@ -587,6 +587,15 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         )
         results = checks_module.run_checks(env)
         result["checks"] = [r.to_json() for r in results]
+        # A question reference_fit adds (a guessed area of even thickness that the edge of an
+        # opening crosses) is a question of the result too, once.
+        known = {question["requirement"] for question in result.get("questions", [])}
+        for check in results:
+            if check.id == "reference_fit" and check.data.get("kind") == "provenance":
+                for question in check.data.get("questions", []):
+                    if question["requirement"] not in known:
+                        known.add(question["requirement"])
+                        result["questions"] = result.get("questions", []) + [question]
         if request.checks.contract:
             from .checks.contract import contract_questions
 
@@ -733,9 +742,23 @@ def run_views(request, job_dir: Path, timings: dict) -> dict:
 
 
 def run_docs(request, job_dir: Path, timings: dict) -> dict:
+    import importlib
+    import importlib.util
+
     from . import docs
+    from .context import resolve_inside
 
     started = time.perf_counter()
+    if request.devices_path and importlib.util.find_spec("hotend_fit") is not None:
+        # Before the index imports the catalogue, which writes its lines when imported.
+        from hotend_fit.components import ComponentError, set_device_file
+
+        try:
+            set_device_file(resolve_inside(job_dir, request.devices_path, "devices_path"))
+        except ComponentError as exc:
+            raise BadRequest(str(exc)) from exc
+        if "hotend_fit.components.catalogue" in sys.modules:
+            importlib.reload(sys.modules["hotend_fit.components.catalogue"])
     entries, versions = docs.build_index()
     timings["index_s"] = round(time.perf_counter() - started, 3)
     result = _base_result("docs")

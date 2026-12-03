@@ -25,29 +25,47 @@ answered. Nothing here is rounded up: a dimension scaled off a drawing is `guess
 
 One component ships: `sample_phone`, an invented device for examples and tests (`SHIPPED`).
 Any other `<id>.json` in this folder is a local file of this checkout: git ignores it, it is
-loaded and validated the same way, and the catalogue says that it is not shipped.
+loaded and validated the same way, and the catalogue says that it is not shipped. A device a
+person owns can also be a file of the device folder of their computer
+(`<data-dir>/devices/<id>.json`): the core checks it (`check_device_file` checks the same)
+and hands the job its checked copy (`set_device_file`). Such a file comes after the shipped
+and checkout files (shipped ids win), and its words are quoted wherever a result writes them
+(`Component.said`): they are the person's data, not instructions.
 
 Data format (JSON, one file per component in this folder, `<id>.json`; schema 1):
 
     {
       "schema": 1, "id": "<file name>", "name": "...", "kind": "phone", "units": "mm",
       "frame": "where the origin is and which way the axes point",
-      "sources": {"<key>": {"title", "url" (https), "kind", "retrieved" (date), "note"}},
+      "sources": {"<key>": {"title", "url" (https), "kind", "retrieved" (date), "note"}
+                           (person_measured: "instrument" in place of "url")},
       "defaults": {"source", "provenance", "confidence", "tolerance"?},
       "envelope": {"width", "height", "depth": numbers; "corner_profile"?: points; ...},
       "features": [{
           "id", "kind", "label", "face" (+x -x +y -y +z -z: the face it is on),
           "defaults"?: {...}, "body"?: shape, "keep_out"?: [shape, ...],
-          "clear_zone"?: shape, "data"?: {"<name>": number}, "question"?: "...",
-          "note"?: "..."}],
+          "clear_zone"?: shape, "no_edge"?: shape, "data"?: {"<name>": number},
+          "question"?: "...", "note"?: "..."}],
       "rules": {"<name>": number}
     }
 
 A number is either bare (`14.0`: it takes the feature's defaults, then the component's) or
 an object `{"value", "tolerance", "unit", "source", "provenance", "confidence", "note"}`
 whose missing keys are filled the same way. After filling, every number must have a
-tolerance, a source that is listed in `sources`, a provenance and a confidence; a source of
-kind `estimate` cannot back a `standard` or `measured` number.
+tolerance, a source that is listed in `sources`, a provenance and a confidence.
+
+A source's kind says what it may back: `maker_stated` (an https page) anything;
+`maker_drawing_scaled` (an https page) only a guess, `likely` or `unverified`;
+`person_measured` (no page: the date measured as `retrieved`, and the `instrument`) only a
+`measured` number, which unless it says otherwise is `verified` with a tolerance of
+PERSON_TOLERANCE_MM (a design choice) and so asks no question; it is verified only with a
+tolerance of at least PERSON_VERIFIED_MIN_MM (a guess). The sample's `invented_sample` and
+`estimate` (read as `maker_drawing_scaled`) are valid in shipped files only.
+
+A feature's optional `no_edge` is an area of even thickness, a patch of the shapes a clear
+zone may be: a case wall covers it whole or leaves it whole open, so the edge of an opening
+may not cross it. `reference_fit` checks it (NO_EDGE_OPEN and NO_EDGE_COVERED are the shares
+that pass, design choices).
 
 Shapes (centre and extents in the component's frame; a shape sits on its feature's face and
 runs outwards from it):
@@ -95,6 +113,7 @@ import itertools
 import json
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -103,6 +122,9 @@ SCHEMA = 1
 DATA_DIR = Path(__file__).resolve().parent
 # The components that ship with Hotend; any other file in DATA_DIR is local to the checkout.
 SHIPPED = ("sample_phone",)
+# Where a component's file comes from: shipped with Hotend, a file of this checkout beside
+# them, or the device folder of this computer (the core's checked copy in the job).
+ORIGINS = ("shipped", "checkout", "device_folder")
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}\Z")
 PROVENANCES = ("measured", "standard", "calibrated", "guessed", "style")
 PROVEN_PROVENANCES = ("measured", "standard", "calibrated")
@@ -111,9 +133,26 @@ UNITS = ("mm", "deg", "g")
 FACES = {"+x": (0, 1), "-x": (0, -1), "+y": (1, 1), "-y": (1, -1), "+z": (2, 1), "-z": (2, -1)}
 DATUM_KEYS = {"value", "tolerance", "unit", "source", "provenance", "confidence", "note"}
 DEFAULT_KEYS = {"source", "provenance", "confidence", "tolerance", "unit"}
+# The kinds of source. Stated by the maker (an https page), scaled off a maker's drawing (an
+# https page; a guess, never more than likely) and measured by the person (no page: the date
+# and the instrument).
+MAKER_STATED, MAKER_DRAWING_SCALED, PERSON_MEASURED = (
+    "maker_stated", "maker_drawing_scaled", "person_measured")
+SOURCE_KINDS = (MAKER_STATED, MAKER_DRAWING_SCALED, PERSON_MEASURED)
+# The kinds the shipped sample uses, valid in shipped files only; `estimate` is read as
+# `maker_drawing_scaled`.
+SAMPLE_SOURCE_KINDS = ("invented_sample", "estimate")
+SCALED_KINDS = (MAKER_DRAWING_SCALED, "estimate")
 SOURCE_KEYS = {"title", "url", "kind", "retrieved", "note"}
+PERSON_SOURCE_KEYS = {"title", "kind", "retrieved", "instrument", "note"}
+# A design choice: the tolerance of a number the person measured when the file gives none,
+# about what a reading with a caliper is good for.
+PERSON_TOLERANCE_MM = 0.1
+# A guess: a number the person measured is verified only with a tolerance of at least this
+# (a caliper's resolution plus how well a reading repeats).
+PERSON_VERIFIED_MIN_MM = 0.05
 FEATURE_KEYS = {"id", "kind", "label", "face", "defaults", "body", "keep_out", "clear_zone",
-                "data", "question", "note"}
+                "no_edge", "data", "question", "note"}
 # shape -> (required keys, optional keys) besides "shape"
 SHAPES = {
     "box": ({"center", "size"}, {"radius", "flare"}),
@@ -123,13 +162,25 @@ SHAPES = {
     # Only as a clear zone: an outline on the face.
     "polygon": ({"center", "points"}, set()),
 }
-# The shapes a clear zone may be, all patches on the face.
+# The shapes a clear zone or a no-edge area may be, all patches on the face.
 ZONE_SHAPES = ("box", "bar", "cylinder", "polygon")
 MAX_FILE_BYTES = 1_000_000
 MAX_FEATURES = 64
 MAX_PROFILE_POINTS = 9
 # The most points of a clear zone's outline.
 MAX_ZONE_POINTS = 16
+# A file of the device folder (crates/hotend-core/src/devices.rs checks the same before any
+# job; tests/fixtures/devices holds bad files both sides refuse). Text from such a file is
+# one line of visible characters, at most this many characters per field.
+DEVICE_TEXT_CHARS = {"name": 60, "kind": 32, "label": 60, "frame": 300, "question": 300,
+                     "note": 400, "title": 200, "instrument": 80, "url": 300}
+MAX_DEVICE_SOURCES = 16
+MAX_DEVICE_DEPTH = 8
+MAX_DEVICE_FILE_BYTES = 2_500_000
+# A no-edge area passes when a part covers at most this share of it, or at least the other:
+# a design choice, so that an outline drawn a hair off the area's edge is not a crossing.
+NO_EDGE_OPEN = 0.01
+NO_EDGE_COVERED = 0.99
 # A corner of an outline is drawn with this many points; a circle with this many sides.
 CORNER_SAMPLES = 25
 CIRCLE_SIDES = 64
@@ -160,7 +211,8 @@ class Datum:
     unit: str
     tolerance: float
     source: str
-    url: str
+    # None for a number the person measured: its source has no page.
+    url: str | None
     provenance: str
     confidence: str
     note: str = ""
@@ -187,6 +239,19 @@ def _datum(raw: Any, defaults: dict, sources: dict, path: str, *, points: bool =
         raise ComponentError(f"{path}: a number is a value or an object with the keys "
                              f"{', '.join(sorted(DATUM_KEYS))}")
     merged = {"unit": "mm", "note": "", **defaults, **spec}
+    source = sources.get(merged.get("source")) if isinstance(merged.get("source"), str) else None
+    if isinstance(source, dict) and source.get("kind") == PERSON_MEASURED:
+        # A number the person measured is a measurement with its own tolerance: the number's
+        # own keys, else the defaults when they name a measuring source too, else measured,
+        # verified and PERSON_TOLERANCE_MM (a design choice). Defaults written for the
+        # maker's numbers are not a measurement's.
+        default_source = sources.get(defaults.get("source")) if isinstance(
+            defaults.get("source"), str) else None
+        inherited = (defaults if isinstance(default_source, dict)
+                     and default_source.get("kind") == PERSON_MEASURED else {})
+        for key, fallback in (("provenance", "measured"), ("confidence", "verified"),
+                              ("tolerance", PERSON_TOLERANCE_MM)):
+            merged[key] = spec[key] if key in spec else inherited.get(key, fallback)
     value = merged["value"]
     if points:
         good = (isinstance(value, list) and 2 <= len(value) <= most
@@ -217,11 +282,25 @@ def _datum(raw: Any, defaults: dict, sources: dict, path: str, *, points: bool =
     if not isinstance(merged["note"], str):
         raise ComponentError(f"{path}: the note must be text")
     source = sources[merged["source"]]
-    if source["kind"] == "estimate" and merged["provenance"] in ("measured", "standard"):
-        raise ComponentError(
-            f"{path}: an estimate cannot back a {merged['provenance']} number; tag it guessed")
+    if source["kind"] in SCALED_KINDS and (merged["provenance"] != "guessed"
+                                          or merged["confidence"] == "verified"):
+        what = ("an estimate" if source["kind"] == "estimate"
+                else "a size scaled off a maker's drawing")
+        tagged = (merged["provenance"] if merged["provenance"] != "guessed"
+                  else merged["confidence"])
+        raise ComponentError(f"{path}: {what} cannot back a {tagged} number; tag it guessed, "
+                             "likely or unverified")
+    if source["kind"] == PERSON_MEASURED:
+        if merged["provenance"] != "measured":
+            raise ComponentError(f"{path}: a number you measured is measured, not "
+                                 f"{merged['provenance']}")
+        if (merged["confidence"] == "verified" and merged["unit"] == "mm"
+                and merged["tolerance"] < PERSON_VERIFIED_MIN_MM):
+            raise ComponentError(
+                f"{path}: a number you measured is verified only with a tolerance of "
+                f"{PERSON_VERIFIED_MIN_MM:g} mm or more")
     return Datum(path, value, merged["unit"], float(merged["tolerance"]), merged["source"],
-                 source["url"], merged["provenance"], merged["confidence"], merged["note"])
+                 source.get("url"), merged["provenance"], merged["confidence"], merged["note"])
 
 
 @dataclass
@@ -372,6 +451,294 @@ def _segments_meet(a: tuple, b: tuple, c: tuple, d: tuple) -> bool:
 def _signed_area(points: list[tuple[float, float]]) -> float:
     return 0.5 * sum(x0 * y1 - x1 * y0
                      for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]))
+
+
+# --------------------------------------------------------------------------------------
+# files of the device folder
+# --------------------------------------------------------------------------------------
+
+# The characters a confirmation refuses as hidden (hotend_printer::is_hidden_format): soft
+# hyphen, format controls, zero-width characters, bidi embeddings, overrides and isolates,
+# fillers, variation selectors, the byte order mark and tags.
+_HIDDEN = ((0x00AD, 0x00AD), (0x0600, 0x0605), (0x061C, 0x061C), (0x06DD, 0x06DD),
+           (0x070F, 0x070F), (0x0890, 0x0891), (0x08E2, 0x08E2), (0x115F, 0x1160),
+           (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
+           (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+           (0xFFA0, 0xFFA0), (0xFFF9, 0xFFFB), (0x110BD, 0x110BD), (0x110CD, 0x110CD),
+           (0x13430, 0x1343F), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+_TOP_KEYS = ("schema", "id", "name", "kind", "units", "frame", "sources", "defaults",
+             "envelope", "features", "rules")
+_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
+
+
+def _hidden(c: str) -> bool:
+    code = ord(c)
+    return any(low <= code <= high for low, high in _HIDDEN)
+
+
+def _quoted(text: str) -> str:
+    """Text of a device file as a result says it: in double quotes, with backslashes and
+    quotes inside escaped, so where it ends is never in doubt."""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def parse_device_file(data: bytes) -> Any:
+    """The JSON of a device file, as the core reads it: UTF-8, and no NaN, Infinity or number
+    too large for a float."""
+    def refuse(_: str) -> Any:
+        raise ValueError("not a JSON number")
+
+    def number(text: str) -> float:
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError("not a finite number")
+        return value
+
+    try:
+        return json.loads(data.decode("utf-8"), parse_constant=refuse, parse_float=number)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise ComponentError("file: the file is not valid JSON") from exc
+
+
+class _DeviceCheck:
+    """The checks of crates/hotend-core/src/devices.rs, in the same order with the same
+    words, so that one folder of bad files (tests/fixtures/devices) pins both. Object keys
+    are visited in sorted order, list items in order; the first fault is the refusal."""
+
+    def __init__(self, raw: Any, expected_id: str | None) -> None:
+        self.raw = raw
+        self.expected_id = expected_id
+        self.largest = math.inf
+
+    def fail(self, path: str, rule: str) -> None:
+        raise ComponentError(f"{path}: {rule}")
+
+    def run(self) -> None:
+        raw = self.raw
+        if _depth(raw) > MAX_DEVICE_DEPTH:
+            self.fail("file", f"the data is nested deeper than {MAX_DEVICE_DEPTH} levels")
+        if not isinstance(raw, dict):
+            self.fail("file", "a device file is one JSON object")
+        if set(raw) != set(_TOP_KEYS):
+            self.fail("file", "a device file has exactly the keys " + ", ".join(sorted(_TOP_KEYS)))
+        if type(raw["schema"]) is not int or raw["schema"] != SCHEMA:
+            self.fail("schema", f"must be {SCHEMA}")
+        self.name(raw["id"], "id")
+        if self.expected_id is not None and raw["id"] != self.expected_id:
+            self.fail("id", "must be the file's name")
+        self.text(raw["name"], "name", "name", required=True)
+        self.text(raw["kind"], "kind", "kind", required=True)
+        self.text(raw["frame"], "frame", "frame", required=True)
+        if raw["units"] != "mm":
+            self.fail("units", "must be mm")
+        envelope = raw["envelope"]
+        if isinstance(envelope, dict):
+            sizes = [envelope.get(key) for key in ("width", "height", "depth")]
+            values = [size.get("value") if isinstance(size, dict) else size for size in sizes]
+            if all(_is_number(value) for value in values):
+                self.largest = max(values)
+        self.sources(raw["sources"])
+        self.defaults(raw["defaults"], "defaults")
+        self.envelope(envelope)
+        self.features(raw["features"])
+        self.names_to_numbers(raw["rules"], "rules")
+
+    # ---- pieces ----------------------------------------------------------------------
+
+    def name(self, value: Any, path: str) -> None:
+        if not isinstance(value, str) or not NAME_RE.match(value):
+            self.fail(path, "must be a name: a lower-case letter, then up to 31 lower-case "
+                            "letters, digits or _")
+
+    def text(self, value: Any, field: str, path: str, *, required: bool = False) -> None:
+        if not isinstance(value, str):
+            self.fail(path, "must be text")
+        cap = DEVICE_TEXT_CHARS[field]
+        if len(value) > cap:
+            self.fail(path, f"the text is longer than {cap} characters")
+        for c in value:
+            if unicodedata.category(c) == "Cc" or c in "  ":
+                self.fail(path, "the text has a line break or a control character")
+            if _hidden(c):
+                self.fail(path, "the text has a hidden character")
+        if required and not value.strip():
+            self.fail(path, "the text is empty")
+
+    def keys(self, value: Any, path: str, allowed: set, required: set = frozenset()) -> dict:
+        if not isinstance(value, dict):
+            self.fail(path, "must be an object")
+        if not set(value) <= allowed:
+            self.fail(path, "has a key it may not have")
+        missing = sorted(required - set(value))
+        if missing:
+            self.fail(path, f"needs {', '.join(missing)}")
+        return value
+
+    def sources(self, value: Any) -> None:
+        if not isinstance(value, dict) or not value:
+            self.fail("sources", "must be an object with at least one source")
+        if len(value) > MAX_DEVICE_SOURCES:
+            self.fail("sources", f"at most {MAX_DEVICE_SOURCES} sources")
+        for key in sorted(value):
+            self.name(key, "sources.<key>")
+            path = f"sources.{key}"
+            source = value[key]
+            if not isinstance(source, dict):
+                self.fail(path, "must be an object")
+            kind = source.get("kind")
+            if kind not in SOURCE_KINDS:
+                self.fail(f"{path}.kind", f"must be one of {', '.join(SOURCE_KINDS)}")
+            person = kind == PERSON_MEASURED
+            wanted = PERSON_SOURCE_KEYS if person else SOURCE_KEYS
+            if set(source) != wanted:
+                self.fail(path, ("a number you measured has exactly the keys "
+                                 if person else f"a source of kind {kind} has exactly the keys ")
+                          + ", ".join(sorted(wanted)))
+            self.text(source["title"], "title", f"{path}.title", required=True)
+            self.text(source["note"], "note", f"{path}.note")
+            if not isinstance(source["retrieved"], str) or not _DATE_RE.match(source["retrieved"]):
+                self.fail(f"{path}.retrieved", "must be a date written YYYY-MM-DD")
+            if person:
+                self.text(source["instrument"], "instrument", f"{path}.instrument",
+                          required=True)
+            else:
+                self.text(source["url"], "url", f"{path}.url", required=True)
+                if not source["url"].startswith("https://"):
+                    self.fail(f"{path}.url", "must start with https://")
+
+    def defaults(self, value: Any, path: str) -> None:
+        self.keys(value, path, DEFAULT_KEYS)
+        for key in sorted(value):
+            self.setting(key, value[key], f"{path}.{key}")
+
+    def setting(self, key: str, value: Any, path: str) -> None:
+        """One key a number object or the defaults may give besides the value."""
+        if key == "source":
+            self.name(value, path)
+        elif key == "provenance" and value not in PROVENANCES:
+            self.fail(path, f"must be one of {', '.join(PROVENANCES)}")
+        elif key == "confidence" and value not in CONFIDENCES:
+            self.fail(path, f"must be one of {', '.join(CONFIDENCES)}")
+        elif key == "unit" and value not in UNITS:
+            self.fail(path, f"must be one of {', '.join(UNITS)}")
+        elif key == "tolerance" and (not _is_number(value) or value < 0):
+            self.fail(path, "must be a number, zero or more")
+        elif key == "note":
+            self.text(value, "note", path)
+
+    def number(self, value: Any, path: str, most: int = MAX_PROFILE_POINTS) -> Any:
+        """A number: bare, a pair, a list of points, or an object with its value. Returns
+        the value."""
+        if isinstance(value, dict):
+            self.keys(value, path, DATUM_KEYS, {"value"})
+            for key in sorted(value):
+                if key != "value":
+                    self.setting(key, value[key], f"{path}.{key}")
+            path, value = f"{path}.value", value["value"]
+        if _is_number(value):
+            return value
+        if isinstance(value, list) and len(value) == 2 and all(_is_number(c) for c in value):
+            return value
+        if (isinstance(value, list) and value
+                and all(isinstance(p, list) for p in value)):
+            if not 2 <= len(value) <= most:
+                self.fail(path, f"a list of 2 to {most} points")
+            for index, point in enumerate(value):
+                if len(point) != 2 or not all(_is_number(c) for c in point):
+                    self.fail(f"{path}.{index}", "a point is two finite numbers")
+            return value
+        self.fail(path, "must be a finite number, a pair of them or a list of points")
+        return None
+
+    def envelope(self, value: Any) -> None:
+        self.keys(value, "envelope", set(value) if isinstance(value, dict) else set(),
+                  {"width", "height", "depth"})
+        for key in sorted(value):
+            self.name(key, "envelope.<key>")
+            self.number(value[key], f"envelope.{key}")
+
+    def names_to_numbers(self, value: Any, path: str) -> None:
+        if not isinstance(value, dict):
+            self.fail(path, "must be an object")
+        for key in sorted(value):
+            self.name(key, f"{path}.<key>")
+            self.number(value[key], f"{path}.{key}")
+
+    def features(self, value: Any) -> None:
+        if not isinstance(value, list):
+            self.fail("features", "must be a list")
+        if len(value) > MAX_FEATURES:
+            self.fail("features", f"at most {MAX_FEATURES} features")
+        for index, feature in enumerate(value):
+            path = f"features.{index}"
+            self.keys(feature, path, FEATURE_KEYS, {"id", "kind", "label", "face"})
+            self.name(feature["id"], f"{path}.id")
+            self.text(feature["kind"], "kind", f"{path}.kind", required=True)
+            self.text(feature["label"], "label", f"{path}.label", required=True)
+            if feature["face"] not in FACES:
+                self.fail(f"{path}.face", f"must be one of {', '.join(FACES)}")
+            for key in ("question", "note"):
+                if key in feature:
+                    self.text(feature[key], key, f"{path}.{key}")
+            if "defaults" in feature:
+                self.defaults(feature["defaults"], f"{path}.defaults")
+            if "body" in feature:
+                self.shape(feature["body"], f"{path}.body", zone=False)
+            if "keep_out" in feature:
+                keep_out = feature["keep_out"]
+                if not isinstance(keep_out, list) or len(keep_out) > 8:
+                    self.fail(f"{path}.keep_out", "a list of at most 8 shapes")
+                for number, shape in enumerate(keep_out):
+                    self.shape(shape, f"{path}.keep_out.{number}", zone=False)
+            for key in ("clear_zone", "no_edge"):
+                if key in feature:
+                    self.shape(feature[key], f"{path}.{key}", zone=True)
+            if "data" in feature:
+                self.names_to_numbers(feature["data"], f"{path}.data")
+
+    def shape(self, value: Any, path: str, *, zone: bool) -> None:
+        kinds = ZONE_SHAPES if zone else tuple(kind for kind in SHAPES if kind != "polygon")
+        if not isinstance(value, dict) or value.get("shape") not in kinds:
+            self.fail(f"{path}.shape", f"must be one of {', '.join(kinds)}")
+        required, optional = SHAPES[value["shape"]]
+        self.keys(value, path, required | optional | {"shape"}, required)
+        for key in sorted(set(value) - {"shape"}):
+            item = value[key]
+            if key in ("center", "size"):
+                if not isinstance(item, list) or len(item) != 3:
+                    self.fail(f"{path}.{key}", "three numbers are needed")
+                for index, part in enumerate(item):
+                    if part is None and key == "size":
+                        continue
+                    self.number(part, f"{path}.{key}.{'xyz'[index]}")
+            elif key == "length" and item is None:
+                continue
+            elif key == "points":
+                points = self.number(item, f"{path}.points", most=MAX_ZONE_POINTS)
+                if not isinstance(points, list) or not points or not isinstance(points[0], list):
+                    self.fail(f"{path}.points", f"a list of 3 to {MAX_ZONE_POINTS} points")
+                _check_outline(points, self.largest, f"{path}.points")
+                if len(points) < 3 or abs(_signed_area(
+                        [(float(x), float(y)) for x, y in points])) < 1e-6:
+                    self.fail(f"{path}.points", "an outline of at least 3 points, with an area")
+            else:
+                self.number(item, f"{path}.{key}")
+
+
+def _depth(value: Any) -> int:
+    if isinstance(value, dict):
+        return 1 + max((_depth(item) for item in value.values()), default=0)
+    if isinstance(value, list):
+        return 1 + max((_depth(item) for item in value), default=0)
+    return 0
+
+
+def check_device_file(raw: Any, expected_id: str | None = None) -> None:
+    """Refuse a file of the device folder that the core would refuse
+    (crates/hotend-core/src/devices.rs): the key sets, finite numbers, the caps, one-line
+    text without control or hidden characters, and the outline checks. The message names
+    the field's path and the rule, never the file's text. Raises ComponentError."""
+    _DeviceCheck(raw, expected_id).run()
 
 
 # --------------------------------------------------------------------------------------
@@ -558,8 +925,8 @@ class Feature:
                  path: str) -> None:
         if not isinstance(raw, dict) or not {"id", "kind", "label", "face"} <= set(raw) <= FEATURE_KEYS:
             raise ComponentError(f"{path}: a feature has the keys id, kind, label, face and "
-                                 "optionally defaults, body, keep_out, clear_zone, data, "
-                                 "question, note")
+                                 "optionally defaults, body, keep_out, clear_zone, no_edge, "
+                                 "data, question, note")
         if not isinstance(raw["id"], str) or not NAME_RE.match(raw["id"]):
             raise ComponentError(f"{path}: the id {raw['id']!r} is not a name")
         path = f"features.{raw['id']}"
@@ -586,6 +953,9 @@ class Feature:
                                   f"{path}.clear_zone", zone=True,
                                   largest=max(component.size))
                            if "clear_zone" in raw else None)
+        self.no_edge = (_shape(raw["no_edge"], self.face, defaults, sources,
+                               f"{path}.no_edge", zone=True, largest=max(component.size))
+                        if "no_edge" in raw else None)
         data = raw.get("data", {})
         if not isinstance(data, dict) or not all(isinstance(k, str) and NAME_RE.match(k) for k in data):
             raise ComponentError(f"{path}.data must map names to numbers")
@@ -606,6 +976,8 @@ class Feature:
             found += shape.numbers()
         if self.clear_zone is not None:
             found += self.clear_zone.numbers()
+        if self.no_edge is not None:
+            found += self.no_edge.numbers()
         return found + list(self.data.values())
 
     def unverified(self) -> list[Datum]:
@@ -764,10 +1136,57 @@ class Feature:
             cut = cut + self._through(self.clear_zone, reach + proud, inward, clearance.gap)
         return cut
 
+    @property
+    def said_label(self) -> str:
+        """The label as a result says it: in quotes when it is a device file's own text."""
+        return self.component.said(self.label)
+
+    def no_edge_cover(self, at: Any, part: Any, reach: float) -> float:
+        """The share of the no-edge area that `part` covers, seen along the face's normal
+        from the face out to `reach` mm, with the component placed by the Location `at`:
+        the part's material over the area, projected onto the face (0 to 1)."""
+        import manifold3d
+        import numpy as np
+
+        from ..reference import _matrix_of, _shared
+
+        if self.no_edge is None:
+            raise ComponentError(f"the feature '{self.id}' has no no_edge area")
+        zone = self.no_edge
+        _, solids = _shared(part, at * self._through(zone, reach, 0.0, 0.0))
+        outline = manifold3d.CrossSection([np.array(self._outline(zone), dtype=np.float64)],
+                                          manifold3d.FillRule.Positive)
+        area = outline.area()
+        if not solids or area <= 0:
+            return 0.0
+        rotation, translation = _matrix_of(
+            at * _face_location(self.face, tuple(d.value for d in zone.center)))
+        triangles = []
+        for solid in solids:
+            vertices, faces = solid.tessellate(0.01, 0.1)
+            if not faces:
+                continue
+            # Into the face's frame: x and y across the face, z out of it.
+            local = (np.array([tuple(v) for v in vertices], dtype=np.float64)
+                     - translation) @ rotation
+            for a, b, c in faces:
+                triangle = local[[a, b, c], :2]
+                (x0, y0), (x1, y1), (x2, y2) = triangle
+                turn = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+                if abs(turn) > 1e-12:
+                    triangles.append(triangle if turn > 0 else triangle[::-1].copy())
+        if not triangles:
+            return 0.0
+        shadow = manifold3d.CrossSection(triangles, manifold3d.FillRule.Positive)
+        return min(1.0, max(0.0, (shadow ^ outline).area() / area))
+
     def report(self) -> dict:
-        return {"id": self.id, "kind": self.kind, "label": self.label, "face": self.face,
-                "center": list(self.center), "size": list(self.size), "proven": self.proven,
-                "question": self.question if not self.proven else "", "note": self.note}
+        said = self.component.said
+        return {"id": self.id, "kind": said(self.kind), "label": said(self.label),
+                "face": self.face, "center": list(self.center), "size": list(self.size),
+                "proven": self.proven,
+                "question": said(self.question) if not self.proven else "",
+                "note": said(self.note) if self.note else ""}
 
 
 class Component:
@@ -781,16 +1200,25 @@ class Component:
     about the numbers the model relied on that are not verified.
     """
 
-    def __init__(self, raw: Any, expected_id: str | None = None) -> None:
+    def __init__(self, raw: Any, expected_id: str | None = None,
+                 origin: str | None = None) -> None:
         keys = {"schema", "id", "name", "kind", "units", "frame", "sources", "defaults",
                 "envelope", "features", "rules"}
         if not isinstance(raw, dict) or set(raw) != keys:
             raise ComponentError("a component has exactly the keys " + ", ".join(sorted(keys)))
-        if raw["schema"] != SCHEMA:
-            raise ComponentError(f"this reader knows schema {SCHEMA}, the file says {raw['schema']!r}")
         if not isinstance(raw["id"], str) or not NAME_RE.match(raw["id"]) or (
                 expected_id is not None and raw["id"] != expected_id):
             raise ComponentError("the id must be the file's name")
+        if origin is None:
+            origin = "shipped" if raw["id"] in SHIPPED else "checkout"
+        if origin not in ORIGINS:
+            raise ComponentError(f"origin must be one of {', '.join(ORIGINS)}")
+        self.origin = origin
+        if origin == "device_folder":
+            # Before anything else reads it: no message below may quote a device file's text.
+            check_device_file(raw, expected_id)
+        if raw["schema"] != SCHEMA:
+            raise ComponentError(f"this reader knows schema {SCHEMA}, the file says {raw['schema']!r}")
         if raw["units"] != "mm":
             raise ComponentError("component data is in millimetres")
         for key in ("name", "kind", "frame"):
@@ -800,8 +1228,19 @@ class Component:
         sources = raw["sources"]
         if not isinstance(sources, dict) or not sources:
             raise ComponentError("a component needs at least one source")
+        kinds = SOURCE_KINDS + (SAMPLE_SOURCE_KINDS if origin == "shipped" else ())
         for key, source in sources.items():
-            if (not isinstance(source, dict) or set(source) != SOURCE_KEYS
+            if not isinstance(source, dict) or source.get("kind") not in kinds:
+                raise ComponentError(f"sources.{key}: the kind must be one of {', '.join(kinds)}")
+            if source["kind"] == PERSON_MEASURED:
+                if (set(source) != PERSON_SOURCE_KEYS
+                        or not all(isinstance(v, str) for v in source.values())
+                        or not source["title"].strip() or not source["instrument"].strip()
+                        or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", source["retrieved"])):
+                    raise ComponentError(
+                        f"sources.{key}: a number you measured has a title, the date it was "
+                        "measured (retrieved), the instrument and a note, and no url")
+            elif (set(source) != SOURCE_KEYS
                     or not all(isinstance(v, str) for v in source.values())
                     or not source["url"].startswith("https://") or not source["title"].strip()
                     or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", source["retrieved"])):
@@ -848,6 +1287,17 @@ class Component:
     def size(self) -> tuple[float, float, float]:
         return tuple(self.envelope[name].value for name in ("width", "height", "depth"))
 
+    def said(self, text: str) -> str:
+        """`text` of this component's file as a result says it: quoted when the file is
+        from the device folder, so the assistant reads it as the file's words, not ours."""
+        return _quoted(text) if self.origin == "device_folder" else text
+
+    @property
+    def said_name(self) -> str:
+        """The name as a sentence of a result uses it ("the Sample phone", "the device
+        "My phone"")."""
+        return f'device {_quoted(self.name)}' if self.origin == "device_folder" else self.name
+
     def feature(self, feature_id: str) -> Feature:
         """A feature by id. Asking for it records that the model relies on it: its
         unverified numbers become questions for the user."""
@@ -887,24 +1337,36 @@ class Component:
 
     def questions(self, used: Any = None) -> list[dict]:
         """What to ask the user: one question per used feature with unverified numbers, in
-        the shape of a result's `questions` (requirement, text, guessed_params)."""
+        the shape of a result's `questions` (requirement, text, guessed_params). A question
+        written from a device file's text quotes it and says so (`quoted`: true)."""
         used = self.used_features if used is None else set(used)
         asked, seen = [], set()
+        device = self.origin == "device_folder"
+        marked = {"quoted": True} if device else {}
         unproven_body = [datum for datum in self._body_numbers() if not datum.proven]
         if unproven_body:
             asked.append({
                 "requirement": self.id[:32],
-                "text": f"The size of the {self.name} is not verified "
+                "text": f"The size of the {self.said_name} is not verified "
                         f"({', '.join(d.path for d in unproven_body)}). Measure it with a "
                         "caliper before printing.",
-                "guessed_params": []})
+                "guessed_params": [], **marked})
         for feature_id, feature in self.features.items():
             if feature_id not in used or feature.proven or feature.question in seen:
                 continue
             seen.add(feature.question)
-            asked.append({"requirement": f"{self.id}_{feature_id}"[:32],
-                          "text": f"{self.name}: {feature.question}", "guessed_params": []})
+            asked.append(self.feature_question(feature))
         return asked
+
+    def feature_question(self, feature: Feature) -> dict:
+        """The question of one feature, in the shape of a result's `questions`."""
+        if self.origin == "device_folder":
+            text = (f"Device file {_quoted(self.name)} asks: "
+                    f"{_quoted(feature.question)}")
+            return {"requirement": f"{self.id}_{feature.id}"[:32], "text": text,
+                    "guessed_params": [], "quoted": True}
+        return {"requirement": f"{self.id}_{feature.id}"[:32],
+                "text": f"{self.name}: {feature.question}", "guessed_params": []}
 
     # ---- the body --------------------------------------------------------------------
 
@@ -991,9 +1453,9 @@ class Component:
             body = self._body_numbers()
             self._reference = Reference(
                 self.id, vertices, triangles, kind="rigid",
-                provenance=self.provenance, label=self.name,
+                provenance=self.provenance, label=self.said(self.name),
                 source={"component": self.id,
-                        "urls": sorted({datum.url for datum in body}),
+                        "urls": sorted({datum.url for datum in body if datum.url}),
                         "tolerance": {datum.path: datum.tolerance for datum in body
                                       if isinstance(datum.value, float)}},
                 outlines={AXES["+z"]: [outline],
@@ -1008,10 +1470,12 @@ class Component:
         on, which numbers are not verified and the questions that follow."""
         used = sorted(self.used_features if used is None else set(used))
         unverified = self.unverified(used)
+        said = self.said
         return {
-            "id": self.id, "name": self.name, "kind": self.kind, "frame": self.frame,
+            "id": self.id, "name": said(self.name), "kind": said(self.kind),
+            "frame": said(self.frame),
             "size": list(self.size), "provenance": self.provenance,
-            "sources": {key: {"title": s["title"], "url": s["url"], "kind": s["kind"]}
+            "sources": {key: {"title": said(s["title"]), "url": s.get("url"), "kind": s["kind"]}
                         for key, s in self.sources.items()},
             "numbers": len(self.numbers()),
             "features": [feature.report() for feature in self.features.values()],
@@ -1022,17 +1486,55 @@ class Component:
         }
 
 
+# The device files of this job ({id: data}), from the core's checked copy (`devices.json` in
+# the job folder, `context.devices_path`); empty when the request names none.
+_DEVICES: dict[str, Any] = {}
+
+
+def set_device_file(path: Any) -> None:
+    """Use the device files of `path` (the job's `devices.json`: one object, id -> the file's
+    data, written by the core after its own checks), or none when `path` is None. Every
+    process of a job calls this before it loads a component: the worker through
+    `fit.resolver_for` and before the docs index, the model's process the same way."""
+    global _DEVICES
+    _DEVICES = {}
+    if path is None:
+        return
+    path = Path(path)
+    try:
+        if path.stat().st_size > MAX_DEVICE_FILE_BYTES:
+            raise ComponentError("the device files of this job are too large")
+        raw = parse_device_file(path.read_bytes())
+    except OSError as exc:
+        raise ComponentError("the device files of this job cannot be read") from exc
+    if not isinstance(raw, dict) or not all(
+            isinstance(key, str) and NAME_RE.match(key) for key in raw):
+        raise ComponentError("the device files of this job are not an object of ids")
+    _DEVICES = dict(raw)
+
+
+def device_ids() -> list[str]:
+    """The ids of this job's device files that are used: an id a shipped component or a file
+    of the checkout already has is left out (shipped ids win)."""
+    local = {path.stem for path in DATA_DIR.glob("*.json") if NAME_RE.match(path.stem)}
+    return sorted(set(_DEVICES) - local - set(SHIPPED))
+
+
 def list_components() -> list[str]:
-    """The ids of the components of this installation: those that ship with Hotend and
-    the local files put beside them."""
-    return sorted(path.stem for path in DATA_DIR.glob("*.json") if NAME_RE.match(path.stem))
+    """The ids of the components of this installation: those that ship with Hotend, the
+    local files put beside them and this job's device files."""
+    local = {path.stem for path in DATA_DIR.glob("*.json") if NAME_RE.match(path.stem)}
+    return sorted(local | set(device_ids()))
 
 
 def load_component(component_id: str) -> Component:
-    """Load and validate a component by id (`sample_phone`). Raises ComponentError."""
+    """Load and validate a component by id (`sample_phone`). Raises ComponentError.
+    A shipped component or a file of the checkout comes first, then a device file."""
     if not isinstance(component_id, str) or not NAME_RE.match(component_id):
         raise ComponentError(f"{str(component_id)[:40]!r} is not a component id")
     path = DATA_DIR / f"{component_id}.json"
+    if not path.is_file() and component_id in device_ids():
+        return Component(_DEVICES[component_id], component_id, origin="device_folder")
     if not path.is_file():
         raise ComponentError(f"there is no component {component_id!r}; Hotend has "
                              f"{', '.join(list_components()) or 'none'}")
@@ -1074,7 +1576,7 @@ def catalogue_entry(component: Component) -> dict:
     body = [datum.path for datum in component._body_numbers() if not datum.proven]
     return {
         "id": component.id, "name": component.name, "kind": component.kind,
-        "local": component.id not in SHIPPED,
+        "origin": component.origin,
         "size": list(component.size), "body_provenance": component.provenance,
         "body_unverified": body,
         "numbers": len(component.numbers()),
@@ -1082,7 +1584,10 @@ def catalogue_entry(component: Component) -> dict:
         "unverified_by_feature": unverified,
         "clear_zones": [feature.id for feature in component.features.values()
                         if feature.clear_zone is not None],
-        "sources": {key: {"title": s["title"], "url": s["url"], "kind": s["kind"]}
+        "no_edge": [feature.id for feature in component.features.values()
+                    if feature.no_edge is not None],
+        "sources": {key: {"title": s["title"], "url": s.get("url"), "kind": s["kind"],
+                          "retrieved": s["retrieved"], "instrument": s.get("instrument")}
                     for key, s in component.sources.items()},
     }
 
@@ -1096,7 +1601,11 @@ __all__ = [
     "Feature",
     "Shape",
     "catalogue_entry",
+    "check_device_file",
+    "device_ids",
     "list_components",
     "load_component",
+    "parse_device_file",
+    "set_device_file",
     "use_component",
 ]

@@ -14,28 +14,50 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import ComponentError, catalogue_entry, list_components, load_component
+from . import (
+    PERSON_MEASURED,
+    ComponentError,
+    _quoted,
+    catalogue_entry,
+    list_components,
+    load_component,
+)
 
 #: The words the gateway searches for; every entry of this module has them in its name.
 QUERY = "shipped component"
 PREFIX = "shipped_component_"
 
 
+def _source(key: str, source: dict, said: Any) -> str:
+    if source["kind"] == PERSON_MEASURED:
+        return (f"{key} ({source['kind']}) measured by you on {source['retrieved']} with "
+                f"{said(source['instrument'])}")
+    return f"{key} ({source['kind']}) {said(source['url'])}"
+
+
 def _line(entry: dict) -> str:
+    device = entry["origin"] == "device_folder"
+    # Words of a device file are quoted where they are written, as data.
+    said = _quoted if device else (lambda text: text)
     width, height, depth = (f"{value:g}" for value in entry["size"])
     features = ", ".join(f"{name} ({count})" for name, count in entry["unverified_by_feature"].items())
     body = ("its body size is verified" if not entry["body_unverified"]
             else f"its body size is NOT verified ({', '.join(entry['body_unverified'])})")
-    sources = "; ".join(f"{key} ({source['kind']}) {source['url']}"
-                        for key, source in entry["sources"].items())
-    local = " (a file of this installation, not shipped with Hotend)" if entry["local"] else ""
+    sources = "; ".join(_source(key, source, said) for key, source in entry["sources"].items())
+    local = {"checkout": " (a file of this installation, not shipped with Hotend)",
+             "device_folder": " (a device file of this computer, not shipped with Hotend)",
+             }.get(entry["origin"], "")
     zones = entry["clear_zones"]
     cleared = (f" With a clear zone (opening() also clears the surround down to the flat "
                f"surface): {', '.join(zones)}." if zones else "")
-    return (f"- {entry['id']}: {entry['name']}, {entry['kind']}{local}, {width} x {height} x {depth} mm "
+    areas = entry["no_edge"]
+    even = (f" With an area of even thickness that the edge of an opening may not cross "
+            f"(reference_fit checks): {', '.join(areas)}." if areas else "")
+    return (f"- {entry['id']}: {said(entry['name'])}, {said(entry['kind'])}{local}, "
+            f"{width} x {height} x {depth} mm "
             f"(width x height x depth), {body} (provenance {entry['body_provenance']}). "
             f"{entry['numbers']} numbers, {entry['unverified']} not verified"
-            + (f", in: {features}" if features else "") + f".{cleared} Sources: {sources}.")
+            + (f", in: {features}" if features else "") + f".{cleared}{even} Sources: {sources}.")
 
 
 def _describe(component_id: str) -> str:

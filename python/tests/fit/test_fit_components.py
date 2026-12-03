@@ -47,7 +47,7 @@ def test_what_ships_is_listed_and_a_local_file_beside_it_is_marked():
     and is called local. Only the invented sample ships."""
     assert SHIPPED == ("sample_phone",)
     assert set(SHIPPED) <= set(list_components())
-    assert catalogue_entry(load_component("sample_phone"))["local"] is False
+    assert catalogue_entry(load_component("sample_phone"))["origin"] == "shipped"
 
 
 def test_a_local_component_file_is_listed_loaded_and_called_local(tmp_path, monkeypatch):
@@ -57,13 +57,16 @@ def test_a_local_component_file_is_listed_loaded_and_called_local(tmp_path, monk
     raw = raw_phone()
     (tmp_path / "sample_phone.json").write_text(json.dumps(raw), encoding="utf-8")
     raw["id"], raw["name"] = "my_phone", "My phone"
+    # The sample's own kinds of source are valid in shipped files only.
+    raw["sources"]["sample"]["kind"] = "maker_stated"
+    raw["sources"]["sample_estimate"]["kind"] = "maker_drawing_scaled"
     (tmp_path / "my_phone.json").write_text(json.dumps(raw), encoding="utf-8")
     monkeypatch.setattr(components, "DATA_DIR", tmp_path)
     assert list_components() == ["my_phone", "sample_phone"]
     ctx = fit.resolver_for(context(material=TPU))
     assert use_component(ctx, "my_phone").reference.size == pytest.approx((80.0, 130.0, 10.0))
     entry = catalogue_entry(load_component("my_phone"))
-    assert entry["local"] is True
+    assert entry["origin"] == "checkout"
     assert "- my_phone: My phone, phone (a file of this installation, not shipped" in (
         catalogue._describe("my_phone"))
     assert "not shipped" not in catalogue._describe("sample_phone")
@@ -267,9 +270,8 @@ def test_the_camera_plateau_opening_clears_its_surround_down_to_the_flat_back():
 
 
 def _no_opening_edge(phone) -> list:
-    """The areas the data marks as places no edge of an opening may cross (by their note)."""
-    return [feature for feature in phone.features.values()
-            if feature.kind == "area" and "no edge of an opening" in feature.note]
+    """The areas the data marks as places no edge of an opening may cross (`no_edge`)."""
+    return [feature for feature in phone.features.values() if feature.no_edge is not None]
 
 
 def test_the_plateau_opening_with_its_zone_stays_clear_of_every_area_no_opening_may_cross():

@@ -391,7 +391,7 @@ def _standoff(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
         corners = np.array([[x, y, z] for x in (box.min.X, box.max.X)
                             for y in (box.min.Y, box.max.Y) for z in (box.min.Z, box.max.Z)])
         face_level = float((corners @ direction).max())
-        thing = f"the {feature.label} of {thing}"
+        thing = f"the {feature.said_label} of {thing}"
     body = reference._solid()
     if body is None:
         return None, f"the mesh of '{requirement.reference}' is not closed", {}

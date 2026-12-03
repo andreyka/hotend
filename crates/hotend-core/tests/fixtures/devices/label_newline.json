@@ -1,0 +1,89 @@
+{
+ "schema": 1,
+ "id": "label_newline",
+ "name": "Box device (synthetic)",
+ "kind": "box",
+ "units": "mm",
+ "frame": "Origin at the centre of the back, +z to the front.",
+ "sources": {
+  "maker": {
+   "title": "Synthetic maker page",
+   "url": "https://example.com/box",
+   "kind": "maker_stated",
+   "retrieved": "2026-01-01",
+   "note": ""
+  },
+  "measured": {
+   "title": "Synthetic reading",
+   "kind": "person_measured",
+   "retrieved": "2026-01-02",
+   "instrument": "Caliper",
+   "note": ""
+  }
+ },
+ "defaults": {
+  "source": "maker",
+  "provenance": "standard",
+  "confidence": "verified",
+  "tolerance": 0.1
+ },
+ "envelope": {
+  "width": 80.0,
+  "height": 130.0,
+  "depth": 10.0
+ },
+ "features": [
+  {
+   "id": "flat",
+   "kind": "area",
+   "label": "Flat\narea",
+   "face": "-z",
+   "body": {
+    "shape": "box",
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size": [
+     20.0,
+     20.0,
+     0.0
+    ]
+   },
+   "no_edge": {
+    "shape": "polygon",
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "points": [
+     [
+      -10.0,
+      -10.0
+     ],
+     [
+      10.0,
+      -10.0
+     ],
+     [
+      10.0,
+      10.0
+     ],
+     [
+      -10.0,
+      10.0
+     ]
+    ]
+   }
+  }
+ ],
+ "rules": {
+  "max_back": {
+   "value": 2.0,
+   "source": "measured",
+   "provenance": "measured"
+  }
+ }
+}

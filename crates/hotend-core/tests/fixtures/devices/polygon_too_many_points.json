@@ -1,0 +1,141 @@
+{
+ "schema": 1,
+ "id": "polygon_too_many_points",
+ "name": "Box device (synthetic)",
+ "kind": "box",
+ "units": "mm",
+ "frame": "Origin at the centre of the back, +z to the front.",
+ "sources": {
+  "maker": {
+   "title": "Synthetic maker page",
+   "url": "https://example.com/box",
+   "kind": "maker_stated",
+   "retrieved": "2026-01-01",
+   "note": ""
+  },
+  "measured": {
+   "title": "Synthetic reading",
+   "kind": "person_measured",
+   "retrieved": "2026-01-02",
+   "instrument": "Caliper",
+   "note": ""
+  }
+ },
+ "defaults": {
+  "source": "maker",
+  "provenance": "standard",
+  "confidence": "verified",
+  "tolerance": 0.1
+ },
+ "envelope": {
+  "width": 80.0,
+  "height": 130.0,
+  "depth": 10.0
+ },
+ "features": [
+  {
+   "id": "flat",
+   "kind": "area",
+   "label": "Flat area",
+   "face": "-z",
+   "body": {
+    "shape": "box",
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size": [
+     20.0,
+     20.0,
+     0.0
+    ]
+   },
+   "no_edge": {
+    "shape": "polygon",
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "points": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0
+     ],
+     [
+      2.0,
+      4.0
+     ],
+     [
+      3.0,
+      2.0
+     ],
+     [
+      4.0,
+      2.0
+     ],
+     [
+      5.0,
+      4.0
+     ],
+     [
+      6.0,
+      1.0
+     ],
+     [
+      7.0,
+      0.0
+     ],
+     [
+      8.0,
+      1.0
+     ],
+     [
+      9.0,
+      4.0
+     ],
+     [
+      10.0,
+      2.0
+     ],
+     [
+      11.0,
+      2.0
+     ],
+     [
+      12.0,
+      4.0
+     ],
+     [
+      13.0,
+      1.0
+     ],
+     [
+      14.0,
+      0.0
+     ],
+     [
+      15.0,
+      1.0
+     ],
+     [
+      16.0,
+      4.0
+     ]
+    ]
+   }
+  }
+ ],
+ "rules": {
+  "max_back": {
+   "value": 2.0,
+   "source": "measured",
+   "provenance": "measured"
+  }
+ }
+}
