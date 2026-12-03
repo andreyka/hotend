@@ -3,14 +3,15 @@
 `ctx.printer` and `ctx.material` are the request's printer and material (attribute access,
 unknown extra fields kept). `ctx.fit` is the Proven Fit resolver.
 
-Contract with hotend_fit (the engine never imports anything else from it):
+Contract with hotend_fit for making `ctx.fit`:
 
+    hotend_fit.components.set_device_file(path or None)   (raises ComponentError)
     hotend_fit.fit.resolver_for(context: dict) -> resolver
 
 `context` is the request's `context` object as a plain dict, with `calibration_path` replaced
 by an absolute path inside the job folder, or None when the request names none. The job's
 device files (`devices_path`, made absolute the same way) are read before it, once per
-process, by `hotend_fit.components.set_device_file(path)`. The resolver
+process, by `set_device_file`. The resolver
 has `clearance(fit_class, nominal)` and a list attribute `declared_fits` that feature cards
 append to; the `fit_pairs` check reads that list after the build.
 

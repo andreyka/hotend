@@ -127,8 +127,16 @@ def test_ctx_fit_uses_the_hotend_fit_resolver_when_present(tmp_path, monkeypatch
     package.__path__ = []
     fit = types.ModuleType("hotend_fit.fit")
     fit.resolver_for = resolver_for
+    # The device files are read before the resolver is made (`set_device_file`): the stand-in
+    # records the path, so the test passes whether or not another test imported the real
+    # module first.
+    device_files = []
+    components = types.ModuleType("hotend_fit.components")
+    components.ComponentError = type("ComponentError", (Exception,), {})
+    components.set_device_file = device_files.append
     monkeypatch.setitem(sys.modules, "hotend_fit", package)
     monkeypatch.setitem(sys.modules, "hotend_fit.fit", fit)
+    monkeypatch.setitem(sys.modules, "hotend_fit.components", components)
 
     (tmp_path / "calibration.json").write_text("{}", encoding="utf-8")
     request = parse_request(build_request(
@@ -139,6 +147,8 @@ def test_ctx_fit_uses_the_hotend_fit_resolver_when_present(tmp_path, monkeypatch
     assert seen["calibration_path"] == str(tmp_path / "calibration.json")
     assert seen["printer"]["nozzles"][0]["reach"]["x"] == [0.0, 256.0]
     assert seen["material"]["family"] == "PLA"
+    # No device file in the request: none is read.
+    assert device_files == [None]
     ctx.fit.declared_fits.append({"between": ["box", "lid"]})
     assert ctx.declared_fits == [{"between": ["box", "lid"]}]
     # a fresh resolver per build: declared fits never leak between builds
