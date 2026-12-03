@@ -523,7 +523,7 @@ pub async fn print(command: PrintCommand, data_dir: Option<PathBuf>) -> Result<(
             // The core proposes only where slicing is set up. No slicer runs here: the job
             // refers to the file a slice already made.
             app::install_slicer(&core, false)?;
-            let job = core.print_propose(&project.id, &note).await?;
+            let job = core.print_propose(&project.id, &note, None).await?;
             if json {
                 return print_json(&job);
             }

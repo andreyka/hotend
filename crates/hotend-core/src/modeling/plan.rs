@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::baseline::{BaselineStore, ProvenBaseline};
-use super::{Modeler, ModelingError, Preparation};
+use super::{Modeler, ModelingError, Preparation, PrepareOptions};
 use crate::engine::Keepout;
 use crate::jobs::JobScope;
 use crate::profiles::DEFAULT_NOZZLE_DIAMETER;
@@ -716,17 +716,26 @@ impl Modeler {
     /// one when it was made for the printer, the material and the keep-out zones in the
     /// settings, in two passes; otherwise the version is laid out again with the options
     /// of the earlier preparation.
+    ///
+    /// With `test_piece` the same, for the preparation of that test piece of the version.
     pub async fn prepared_for_print(
         &self,
         scope: &JobScope,
         project_id: &str,
         number: u32,
+        test_piece: Option<&str>,
     ) -> Result<Preparation, ModelingError> {
         let settings = self.settings()?;
-        match self.preparation(project_id, number)? {
+        match self.preparation_of(project_id, number, test_piece)? {
             Some(found) if found.is_current_for(&settings) => Ok(found),
             stale => {
-                let options = stale.map(|found| found.options).unwrap_or_default();
+                let options = stale.map_or_else(
+                    || PrepareOptions {
+                        test_piece: test_piece.map(str::to_owned),
+                        ..PrepareOptions::default()
+                    },
+                    |found| found.options,
+                );
                 self.prepare(scope, project_id, Some(number), options).await
             }
         }
@@ -814,7 +823,9 @@ impl Modeler {
             None => self.current_version(project_id)?.number,
         };
         let plate = plate.unwrap_or(1);
-        let mut preparation = self.prepared_for_print(scope, project_id, number).await?;
+        let mut preparation = self
+            .prepared_for_print(scope, project_id, number, None)
+            .await?;
         let mut laid_out_again = false;
         loop {
             if !preparation

@@ -35,6 +35,7 @@ mod plan;
 mod plates;
 mod printability;
 pub mod summary_text;
+pub mod test_pieces;
 pub mod verdict_text;
 
 pub use baseline::{
@@ -53,6 +54,10 @@ pub use plates::{
 pub use printability::{
     BaselineId, Blocked, Brim, Judged, MadeFor, PartBlocked, PartLine, Printability, SlicerCheck,
     Supports, Verdict, VerdictStatus, judge,
+};
+pub use test_pieces::{
+    OFFER_SHARE, REVIEW_SHARE, TEST_PIECES_BREP, TEST_PIECES_INDEX, TestPieceFacts, TestPieceOffer,
+    TestPieceRef,
 };
 pub use verdict_text::{RowKind, VerdictRow};
 
@@ -1264,15 +1269,37 @@ fn stage_version(
             true,
         ),
         ("mesh.json", &reported.mesh, MAX_GEOMETRY_BYTES, false),
+        // The regions the script declared to print alone first, when one passed its checks.
+        (
+            TEST_PIECES_BREP,
+            &reported.test_pieces,
+            MAX_GEOMETRY_BYTES,
+            false,
+        ),
+        (
+            TEST_PIECES_INDEX,
+            &reported.test_pieces_index,
+            MAX_INDEX_BYTES,
+            false,
+        ),
     ] {
         if expect_path(slot.as_ref(), path, required)? {
             job.copy_artifact(path, &staging.join(path), max)?;
         }
     }
+    // Both test piece files or neither.
+    if reported.test_pieces.is_some() != reported.test_pieces_index.is_some() {
+        return Err(JobError::MalformedResult {
+            reason: "the build reported one of the two test piece files".to_owned(),
+        }
+        .into());
+    }
     stored.step = reported.step.clone();
     stored.brep = reported.brep.clone();
     stored.parts_index = reported.parts_index.clone();
     stored.mesh = reported.mesh.clone();
+    stored.test_pieces = reported.test_pieces.clone();
+    stored.test_pieces_index = reported.test_pieces_index.clone();
 
     let mut result = job.result.clone();
     result.artifacts = stored;

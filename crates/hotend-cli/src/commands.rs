@@ -304,7 +304,7 @@ pub async fn slice(args: SliceArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
     app::install_slicer(&core, args.fake)?;
     let outcome = core
-        .slice_run(&project.id, &args.profile, args.plate)
+        .slice_run(&project.id, &args.profile, args.plate, None)
         .await?;
     if args.json {
         return print_json(&outcome);

@@ -107,7 +107,7 @@ pub async fn phone_case(core: &Core) -> PhoneCase {
     }
 
     let slice = core
-        .slice_run(&project, "demo-0.20mm", None)
+        .slice_run(&project, "demo-0.20mm", None, None)
         .await
         .unwrap_or_else(|error| panic!("the case was not sliced: {error}"));
     // Sliced with that plan, for that plate, with one filament on the main nozzle.

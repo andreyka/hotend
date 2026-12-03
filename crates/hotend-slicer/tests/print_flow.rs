@@ -17,6 +17,8 @@ use hotend_core::{
 use hotend_slicer::Programs;
 
 const MODEL: &str = include_str!("../../../python/tests/models/cable_box.py");
+/// A synthetic case with an opening whose width is a guess (TEST_PIECES written in).
+const REGION_CASE: &str = include_str!("../../../python/tests/models/region_case.py");
 
 /// The process's only confirmation authority, shared by the tests of this file.
 fn authority() -> &'static ConfirmationAuthority {
@@ -69,7 +71,7 @@ async fn sliced_for(test: &str, printer: PrinterOptions, plate: Option<&str>) ->
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
     let outcome = core
-        .slice_run(&project.id, "demo-0.20mm", None)
+        .slice_run(&project.id, "demo-0.20mm", None, None)
         .await
         .unwrap();
     // The slice is recorded with the plate the settings name and with the nozzle sizes of
@@ -245,7 +247,7 @@ async fn a_confirmed_job_runs_on_the_simulated_printer_to_the_end() {
     }
 
     let job = core
-        .print_propose(&fixture.project, "first print")
+        .print_propose(&fixture.project, "first print", None)
         .await
         .unwrap();
     // The stand-in slicer's file passes the linter, and the summary is read from the file.
@@ -438,7 +440,10 @@ async fn a_printer_that_accepts_the_start_and_stays_idle_is_reported_as_not_star
         return;
     };
     let core = &fixture.core;
-    let job = core.print_propose(&fixture.project, "").await.unwrap();
+    let job = core
+        .print_propose(&fixture.project, "", None)
+        .await
+        .unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
         .await
@@ -473,7 +478,7 @@ async fn a_job_left_running_by_a_core_that_closed_is_reported_as_failed() {
         core,
         project,
     } = fixture;
-    let job = core.print_propose(&project, "").await.unwrap();
+    let job = core.print_propose(&project, "", None).await.unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
         .await
@@ -525,7 +530,7 @@ async fn a_job_can_be_handed_to_bambu_connect_or_exported_instead() {
     let core = &fixture.core;
 
     let job = core
-        .print_propose(&fixture.project, "hand off")
+        .print_propose(&fixture.project, "hand off", None)
         .await
         .unwrap();
     let review = core
@@ -545,7 +550,7 @@ async fn a_job_can_be_handed_to_bambu_connect_or_exported_instead() {
 
     let out = tempfile::tempdir().unwrap();
     let job = core
-        .print_propose(&fixture.project, "export")
+        .print_propose(&fixture.project, "export", None)
         .await
         .unwrap();
     let delivery = DeliveryChoice::ExportToFolder {
@@ -565,7 +570,7 @@ async fn a_job_can_be_handed_to_bambu_connect_or_exported_instead() {
 
     // A folder that does not exist fails the delivery and leaves the job pending.
     let job = core
-        .print_propose(&fixture.project, "nowhere")
+        .print_propose(&fixture.project, "nowhere", None)
         .await
         .unwrap();
     let delivery = DeliveryChoice::ExportToFolder {
@@ -589,7 +594,10 @@ async fn a_print_is_checked_for_the_plate_the_person_chose_and_for_no_other() {
         return;
     };
     let core = &fixture.core;
-    let job = core.print_propose(&fixture.project, "").await.unwrap();
+    let job = core
+        .print_propose(&fixture.project, "", None)
+        .await
+        .unwrap();
     let refused = core
         .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
         .await
@@ -621,10 +629,13 @@ async fn a_print_is_checked_for_the_plate_the_person_chose_and_for_no_other() {
 
     // Sliced again for the Cool Plate: the file says Cool Plate, the job declares the
     // Cool Plate, and the review says so.
-    core.slice_run(&fixture.project, "demo-0.20mm", None)
+    core.slice_run(&fixture.project, "demo-0.20mm", None, None)
         .await
         .unwrap();
-    let job = core.print_propose(&fixture.project, "").await.unwrap();
+    let job = core
+        .print_propose(&fixture.project, "", None)
+        .await
+        .unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
         .await
@@ -687,10 +698,13 @@ async fn a_print_is_checked_for_the_plate_the_person_chose_and_for_no_other() {
     // Engineering plates from PETG slices, 30 November 2026): a job for one of them is not
     // refused as a plate the check knows nothing about.
     choose("high-temp").await;
-    core.slice_run(&fixture.project, "demo-0.20mm", None)
+    core.slice_run(&fixture.project, "demo-0.20mm", None, None)
         .await
         .unwrap();
-    let job = core.print_propose(&fixture.project, "").await.unwrap();
+    let job = core
+        .print_propose(&fixture.project, "", None)
+        .await
+        .unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
         .await;
@@ -718,7 +732,10 @@ async fn a_cancel_that_races_a_confirmation_never_leaves_a_started_job_unwatched
     let core = &fixture.core;
     let (mut withdrawn, mut started) = (0, 0);
     for round in 0..24u64 {
-        let job = core.print_propose(&fixture.project, "race").await.unwrap();
+        let job = core
+            .print_propose(&fixture.project, "race", None)
+            .await
+            .unwrap();
         let review = core
             .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
             .await
@@ -799,7 +816,10 @@ async fn a_job_proposed_before_the_version_was_laid_out_again_is_not_reviewed() 
         return;
     };
     let core = &fixture.core;
-    let job = core.print_propose(&fixture.project, "old").await.unwrap();
+    let job = core
+        .print_propose(&fixture.project, "old", None)
+        .await
+        .unwrap();
     // The job can be reviewed as long as the layout is the one that was sliced; the review
     // names the plate of the layout and its pieces.
     let review = core
@@ -834,10 +854,13 @@ async fn a_job_proposed_before_the_version_was_laid_out_again_is_not_reviewed() 
     // A review that was on the screen while the version was laid out again cannot be
     // confirmed either.
     let sliced = core
-        .slice_run(&fixture.project, "demo-0.20mm", None)
+        .slice_run(&fixture.project, "demo-0.20mm", None, None)
         .await
         .unwrap();
-    let job = core.print_propose(&fixture.project, "new").await.unwrap();
+    let job = core
+        .print_propose(&fixture.project, "new", None)
+        .await
+        .unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
         .await
@@ -875,12 +898,12 @@ async fn the_review_names_the_plate_of_the_layout_not_the_plate_inside_the_file(
         .unwrap();
     assert!(layout.plates.len() >= 2, "{} plate(s)", layout.plates.len());
     let sliced = core
-        .slice_run(&fixture.project, "demo-0.20mm", Some(2))
+        .slice_run(&fixture.project, "demo-0.20mm", Some(2), None)
         .await
         .unwrap();
     assert_eq!(sliced.record.job["plate"], 2);
     let job = core
-        .print_propose(&fixture.project, "plate 2")
+        .print_propose(&fixture.project, "plate 2", None)
         .await
         .unwrap();
     let review = core
@@ -945,7 +968,7 @@ async fn a_layout_in_which_nothing_fits_is_stored_and_says_why() {
         .unwrap();
     assert_eq!(stored.unplaced, layout.unplaced);
     let refused = shown(
-        core.slice_run(&project.id, "demo-0.20mm", None)
+        core.slice_run(&project.id, "demo-0.20mm", None, None)
             .await
             .unwrap_err(),
     );
@@ -969,7 +992,7 @@ async fn a_layout_in_which_nothing_fits_is_stored_and_says_why() {
     settings.printer_id = "prusa-mk4s".to_owned();
     core.settings_set(settings).await.unwrap();
     let refused = shown(
-        core.slice_run(&project.id, "demo-0.20mm", None)
+        core.slice_run(&project.id, "demo-0.20mm", None, None)
             .await
             .unwrap_err(),
     );
@@ -1014,7 +1037,7 @@ async fn a_version_built_for_another_material_says_so_when_it_is_prepared() {
     settings.material.family = "TPU".to_owned();
     core.settings_set(settings).await.unwrap();
     let again = core
-        .slice_run(&fixture.project, "demo-0.20mm", None)
+        .slice_run(&fixture.project, "demo-0.20mm", None, None)
         .await
         .unwrap();
     assert_eq!(again.preparation.material_id, "tpu-generic");
@@ -1032,7 +1055,10 @@ async fn a_version_built_for_another_material_says_so_when_it_is_prepared() {
     );
     // The person who confirms the print sees it too: the review, which
     // the window, the CLI and the native confirmation show, carries it as a warning.
-    let job = core.print_propose(&fixture.project, "").await.unwrap();
+    let job = core
+        .print_propose(&fixture.project, "", None)
+        .await
+        .unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::BambuConnect)
         .await
@@ -1255,7 +1281,7 @@ async fn a_job_whose_print_plan_changed_is_not_reviewed_or_confirmed() {
             .plan_is_current(project, version, 1, &plan)
             .unwrap()
     );
-    let job = core.print_propose(project, "before").await.unwrap();
+    let job = core.print_propose(project, "before", None).await.unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
         .await
@@ -1303,7 +1329,10 @@ async fn a_job_whose_print_plan_changed_is_not_reviewed_or_confirmed() {
     assert_eq!(code_of(&refused), "plan_changed", "{refused}");
 
     // Sliced again with the baseline: that plan is current, and its job is reviewed.
-    let second = core.slice_run(project, "demo-0.20mm", None).await.unwrap();
+    let second = core
+        .slice_run(project, "demo-0.20mm", None, None)
+        .await
+        .unwrap();
     let with_baseline = second.record.job["plan_sha256"]
         .as_str()
         .unwrap()
@@ -1315,7 +1344,7 @@ async fn a_job_whose_print_plan_changed_is_not_reviewed_or_confirmed() {
             .unwrap()
     );
     let job = core
-        .print_propose(project, "with the baseline")
+        .print_propose(project, "with the baseline", None)
         .await
         .unwrap();
     let review = core
@@ -1352,7 +1381,10 @@ async fn an_editable_project_whose_plan_changed_is_not_handed_over() {
     core.baseline_set(print_baseline(&settings, 5))
         .await
         .unwrap();
-    let sliced = core.slice_run(project, "demo-0.20mm", None).await.unwrap();
+    let sliced = core
+        .slice_run(project, "demo-0.20mm", None, None)
+        .await
+        .unwrap();
     let plan = sliced.record.job["plan_sha256"]
         .as_str()
         .unwrap()
@@ -1471,7 +1503,7 @@ async fn the_phone_case_in_tpu_is_planned_for_the_outside_holder_and_its_review_
     assert!(codes.contains(&"fake_slicer"), "{codes:?}");
     assert!(!codes.contains(&"print_settings_proven"), "{codes:?}");
 
-    let job = core.print_propose(&case.project, "").await.unwrap();
+    let job = core.print_propose(&case.project, "", None).await.unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::BambuConnect)
         .await
@@ -1657,7 +1689,7 @@ async fn a_plate_that_needs_supports_reaches_the_program_with_supports_on() {
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
     let error = core
-        .slice_run(&project.id, "demo-0.20mm", None)
+        .slice_run(&project.id, "demo-0.20mm", None, None)
         .await
         .unwrap_err();
     // The program ran and sliced nothing; the profiles it was given hold supports on.
@@ -1741,10 +1773,10 @@ async fn the_review_says_when_supports_are_on_and_what_they_cost() {
             .find(|decision| decision.field == "supports.enabled")
             .unwrap();
         assert_eq!(decision.value == serde_json::json!(true), supported);
-        core.slice_run(&project.id, "demo-0.20mm", None)
+        core.slice_run(&project.id, "demo-0.20mm", None, None)
             .await
             .unwrap();
-        let job = core.print_propose(&project.id, "").await.unwrap();
+        let job = core.print_propose(&project.id, "", None).await.unwrap();
         let review = core
             .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
             .await
@@ -1812,7 +1844,7 @@ async fn the_long_supported_beam_laid_out_alone_slices_and_reviews_without_a_new
         "{:?}",
         plan.notes
     );
-    core.slice_run(&project.id, "demo-0.20mm", None)
+    core.slice_run(&project.id, "demo-0.20mm", None, None)
         .await
         .unwrap();
     // Not laid out again: the stored preparation is the same one, with the same room.
@@ -1827,7 +1859,7 @@ async fn the_long_supported_beam_laid_out_alone_slices_and_reviews_without_a_new
         .await
         .unwrap();
     assert_eq!(replanned.sha256, plan.sha256);
-    let job = core.print_propose(&project.id, "").await.unwrap();
+    let job = core.print_propose(&project.id, "", None).await.unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
         .await
@@ -1841,4 +1873,94 @@ async fn the_long_supported_beam_laid_out_alone_slices_and_reviews_without_a_new
     // The beam's sizes are all choices: no guess to name.
     assert!(review.guesses.is_empty(), "{:?}", review.guesses);
     core.print_cancel(&job.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_test_piece_goes_through_the_same_review_and_confirmation_as_the_whole_part() {
+    let test = "a_test_piece_goes_through_the_same_review_and_confirmation_as_the_whole_part";
+    let Some((_tmp, core)) = opened(test, fast()).await else {
+        return;
+    };
+    core.settings_set(Settings {
+        plate_type: Some(PLATE.to_owned()),
+        previews: hotend_core::PreviewsMode::HotendMade,
+        ..Settings::default()
+    })
+    .await
+    .unwrap();
+    let project = core.project_create("Region case").await.unwrap();
+    let code = REGION_CASE.replace(
+        "# TEST_PIECES",
+        r#"TEST_PIECES = {"camera": {"part": "case", "box": {"center": [0, 0, 1],
+    "size": [70, 30, 4]}, "tests": ["cam_w"], "label": "Camera opening"}}"#,
+    );
+    let built = core
+        .model_build(&project.id, &code, Default::default(), "")
+        .await
+        .unwrap();
+    assert!(built.version.is_some(), "{:?}", built.result.error);
+    let whole = core
+        .slice_run(&project.id, "demo-0.20mm", None, None)
+        .await
+        .unwrap();
+    let offer = whole.test_piece_offer.expect("offered");
+    let piece = core
+        .slice_run(&project.id, "demo-0.20mm", None, Some(&offer.piece.name))
+        .await
+        .unwrap();
+    assert!(piece.preparation.dir.join("plates/1/plate.3mf").is_file());
+
+    // The piece's job: the same check of the file, the same guesses, and the piece named.
+    let job = core
+        .print_propose(&project.id, "", Some("camera"))
+        .await
+        .unwrap();
+    assert_eq!(job.slice_sha256, piece.summary.sha256);
+    let review = core
+        .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
+        .await
+        .unwrap();
+    assert_eq!(review.pieces, ["case_camera"]);
+    let facts = review.test_piece.clone().expect("a test piece");
+    assert_eq!(
+        (
+            facts.piece.name.as_str(),
+            facts.piece.label.as_str(),
+            facts.piece.part.as_str()
+        ),
+        ("camera", "Camera opening", "case")
+    );
+    assert!(facts.share_of_full_time.is_some());
+    assert!(
+        review
+            .guesses
+            .iter()
+            .any(|guess| guess.label == "Camera width")
+    );
+    let mut events = core.events();
+    let started = core
+        .print_confirm(authority(), &job.id, &dialog(&review))
+        .await
+        .unwrap();
+    assert_eq!(started.status, "starting");
+    // Delivered as any job is: one start sent to the simulated printer, after the yes.
+    follow(&mut events, &job.id).await;
+    let wire = core.simulated_printer_wire_log();
+    assert_eq!(
+        wire.iter()
+            .filter(|line| line.contains("project_file"))
+            .count(),
+        1,
+        "{wire:?}"
+    );
+
+    // The whole part's job is reviewed as always, with no test piece.
+    let job = core.print_propose(&project.id, "", None).await.unwrap();
+    assert_eq!(job.slice_sha256, whole.summary.sha256);
+    let review = core
+        .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
+        .await
+        .unwrap();
+    assert_eq!(review.test_piece, None);
+    assert_eq!(review.pieces, ["case"]);
 }

@@ -5,7 +5,9 @@
 //! - None of these runs model code; the jobs read the stored B-rep of a version, feature
 //!   cards as data, or numbers.
 //! - A preparation is stored with its version under `prepare/`, at paths the core chooses;
-//!   it replaces the earlier preparation of that version as a whole or not at all.
+//!   it replaces the earlier preparation of that version as a whole or not at all. A test
+//!   piece's preparation is stored apart, under `prepare-test/<region>/`, so that laying
+//!   a piece out never replaces the layout of the whole version, nor the other way round.
 //! - The date of a measurement is the core's clock, never the caller's or the engine's.
 //! - The calibration table is replaced atomically and only by a table for the printer in
 //!   the settings.
@@ -33,6 +35,8 @@ use crate::util::{is_model_name, now_ms, now_rfc3339};
 /// Most copies of one part on a preparation (the engine's limit).
 pub const MAX_COPIES: u32 = 64;
 const PREPARE_FILE: &str = "prepare.json";
+/// The folder of a version that holds the preparations of its test pieces, one per region.
+const TEST_PREPARE_DIR: &str = "prepare-test";
 const MAX_PREPARE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// What the user chose for a preparation. Empty means the engine's choices.
@@ -44,6 +48,10 @@ pub struct PrepareOptions {
     /// The direction of a part, as modelled, that should point up: `+x`, `-x`, `+y`, `-y`,
     /// `+z` or `-z`.
     pub orientations: BTreeMap<String, String>,
+    /// Lay out this test piece of the version (a region of its `TEST_PIECES`) instead of
+    /// the version's parts. It is laid out the way the build judged it, one copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_piece: Option<String>,
 }
 
 /// A version laid out on plates, as stored in `versions/<n>/prepare/prepare.json`.
@@ -220,8 +228,35 @@ impl Modeler {
         project_id: &str,
         number: u32,
     ) -> Result<Option<Preparation>, ModelingError> {
+        self.preparation_of(project_id, number, None)
+    }
+
+    /// The folder of the preparation of a version, or of one of its test pieces.
+    fn prepare_dir(
+        &self,
+        project_id: &str,
+        number: u32,
+        test_piece: Option<&str>,
+    ) -> Result<PathBuf, ModelingError> {
+        let version_dir = self.data.version_dir(project_id, number)?;
+        Ok(match test_piece {
+            None => version_dir.join("prepare"),
+            Some(name) if is_model_name(name) => version_dir.join(TEST_PREPARE_DIR).join(name),
+            Some(_) => return Err(invalid("a test piece is named like a part")),
+        })
+    }
+
+    /// The stored preparation of a version (`test_piece` `None`) or of one of its test
+    /// pieces, if there is one. A preparation is found only where it belongs: one made for
+    /// another piece, or for the whole version, is none.
+    pub fn preparation_of(
+        &self,
+        project_id: &str,
+        number: u32,
+        test_piece: Option<&str>,
+    ) -> Result<Option<Preparation>, ModelingError> {
         self.store.version(project_id, number)?;
-        let dir = self.data.version_dir(project_id, number)?.join("prepare");
+        let dir = self.prepare_dir(project_id, number, test_piece)?;
         let path = dir.join(PREPARE_FILE);
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_PREPARE_BYTES => {}
@@ -230,6 +265,9 @@ impl Modeler {
         let bytes = std::fs::read(&path).map_err(io_error(&path))?;
         let mut preparation: Preparation = serde_json::from_slice(&bytes)
             .map_err(|e| io_error(&path)(std::io::Error::other(e)))?;
+        if preparation.options.test_piece.as_deref() != test_piece {
+            return Ok(None);
+        }
         preparation.dir = dir;
         Ok(Some(preparation))
     }
@@ -331,14 +369,40 @@ impl Modeler {
             Some(number) => self.store.version(project_id, number)?.number,
             None => self.current_version(project_id)?.number,
         };
+        let result = self.version_detail(project_id, number)?.result;
+        // A test piece is laid out one copy, the way the build judged it: a choice of copies
+        // or orientations is the caller's slip, and so is a piece the version does not offer.
+        if let Some(name) = &options.test_piece {
+            if !options.copies.is_empty() || !options.orientations.is_empty() {
+                return Err(invalid(
+                    "a test piece is laid out one copy, the way the build judged it; it takes \
+                     no copies or orientations",
+                ));
+            }
+            let offered: Vec<&str> = result
+                .test_pieces
+                .iter()
+                .filter(|piece| piece.ok)
+                .map(|piece| piece.name.as_str())
+                .collect();
+            if !offered.contains(&name.as_str()) || result.artifacts.test_pieces.is_none() {
+                return Err(invalid(format!(
+                    "version {number} offers no test piece `{}`; {}",
+                    crate::util::truncate(name, 40),
+                    if offered.is_empty() {
+                        "it offers none".to_owned()
+                    } else {
+                        format!("it offers {}", offered.join(", "))
+                    }
+                )));
+            }
+        }
+        // The piece's name in the test piece file (`<part>_<region>`).
+        let result_piece = options.test_piece.as_deref().and_then(|name| {
+            super::test_pieces::offered_piece(&result, name).map(|piece| piece.piece.clone())
+        });
         // A part the version does not have is the caller's slip, not the engine's failure.
-        let parts: Vec<String> = self
-            .version_detail(project_id, number)?
-            .result
-            .parts
-            .into_iter()
-            .map(|part| part.name)
-            .collect();
+        let parts: Vec<String> = result.parts.into_iter().map(|part| part.name).collect();
         for part in options.copies.keys().chain(options.orientations.keys()) {
             if !parts.is_empty() && !parts.contains(part) {
                 return Err(invalid(format!(
@@ -358,13 +422,31 @@ impl Modeler {
             )));
         }
         let built_for_other = self.built_for_other(project_id, number, &settings);
-        files.extend(self.geometry_files(project_id, number)?);
+        match &options.test_piece {
+            None => files.extend(self.geometry_files(project_id, number)?),
+            // The pieces in the form of a build's files, so the engine's op is the same.
+            Some(_) => {
+                let dir = self.data.version_dir(project_id, number)?;
+                files.extend([
+                    (
+                        "model.brep",
+                        crate::jobs::JobFile::Copy(dir.join(super::TEST_PIECES_BREP)),
+                    ),
+                    (
+                        "model.parts.json",
+                        crate::jobs::JobFile::Copy(dir.join(super::TEST_PIECES_INDEX)),
+                    ),
+                ]);
+            }
+        }
         // Two passes. The first chooses the orientations and measures
         // the facts; the brim rules then say how much room each piece needs; the second
         // lays the same orientations out with that room, mid-bed, off the keep-out zones.
         let keepouts = plan::keepouts(&settings.printer_id);
         let base = PrepareRequest {
             context,
+            // A test piece is the one piece of that name in the version's test piece file.
+            parts: result_piece.map(|piece| vec![piece]),
             copies: options.copies.clone(),
             margin: plan::PRINT_MARGIN_MM,
             anchor: Some(Anchor::Centre),
@@ -415,7 +497,7 @@ impl Modeler {
         prepared_or_refused(&job)?;
 
         let version_dir = self.data.version_dir(project_id, number)?;
-        let dir = version_dir.join("prepare");
+        let dir = self.prepare_dir(project_id, number, options.test_piece.as_deref())?;
         let staging = version_dir.join(format!(".prepare-{}", job.id));
         // The orientations as the first pass chose them (with the reasons and any request
         // that was not followed); the second pass took them as they were.
@@ -507,6 +589,9 @@ impl Modeler {
                     if target.exists() {
                         std::fs::remove_dir_all(&target).map_err(io_error(&target))?;
                     }
+                    if let Some(parent) = target.parent() {
+                        std::fs::create_dir_all(parent).map_err(io_error(parent))?;
+                    }
                     std::fs::rename(&staged, &target).map_err(io_error(&target))
                 });
             if outcome.is_err() {
@@ -529,6 +614,7 @@ impl Modeler {
             },
             detail: json!({
                 "version": number,
+                "test_piece": preparation.options.test_piece,
                 "plates": preparation.plates.len(),
                 "unplaced": preparation.unplaced.len(),
                 "clearance_mm": preparation.clearance_mm,

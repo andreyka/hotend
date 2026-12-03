@@ -1418,16 +1418,26 @@ impl Core {
     /// `slice_run`: prepares the current version if it is not (plates for the printer and
     /// material in the settings) and slices one plate. Fails with the code `not_configured`
     /// until a slicer backend is installed with [`Core::set_slice_backend`].
+    ///
+    /// With `test_piece`, the version's test piece of that name instead, laid out and sliced
+    /// apart from the whole version ([`crate::modeling::test_pieces`]).
     pub async fn slice_run(
         &self,
         project_id: &str,
         profile: &str,
         plate: Option<u32>,
+        test_piece: Option<&str>,
     ) -> Result<SliceOutcome, CoreError> {
         Ok(self
             .inner
             .gateway
-            .slice_current(&Self::scope(project_id), project_id, profile, plate)
+            .slice_current(
+                &Self::scope(project_id),
+                project_id,
+                profile,
+                plate,
+                test_piece,
+            )
             .await?)
     }
 
@@ -1452,14 +1462,25 @@ impl Core {
     }
 
     /// `print_propose`: creates a pending print job from the newest slice of the current
-    /// version. It only writes a record; a person confirms it with [`Core::print_confirm`].
-    pub async fn print_propose(&self, project_id: &str, note: &str) -> Result<PrintJob, CoreError> {
+    /// version: of the whole version, or with `test_piece` of that test piece. A slice of
+    /// the other kind is never taken. It only writes a record; a person confirms it with
+    /// [`Core::print_confirm`].
+    pub async fn print_propose(
+        &self,
+        project_id: &str,
+        note: &str,
+        test_piece: Option<&str>,
+    ) -> Result<PrintJob, CoreError> {
         if note.len() > 500 {
             return Err(CoreError::InvalidInput(
                 "the note is longer than 500 bytes".to_owned(),
             ));
         }
-        Ok(self.inner.gateway.propose_print(project_id, note)?.into())
+        Ok(self
+            .inner
+            .gateway
+            .propose_print(project_id, note, test_piece)?
+            .into())
     }
 
     /// `print_jobs`: the print jobs of a project, newest first, pending or not.
@@ -1519,6 +1540,8 @@ impl Core {
             }
             review.guesses = crate::guesses::guesses(&detail.result);
         }
+        // A test piece: which one, and its share of the whole version's print time.
+        review.test_piece = self.review_test_piece(&review);
         Ok(review)
     }
 
@@ -1556,6 +1579,32 @@ impl Core {
         Ok(self.inner.prints.confirm(authority, job_id, shown).await?)
     }
 
+    /// What the review of a job says of the test piece it was sliced from; `None` for a job
+    /// of the whole version. The piece is the one its slice record names.
+    fn review_test_piece(&self, review: &PrintReview) -> Option<crate::modeling::TestPieceFacts> {
+        let job = self.inner.store.print_job(&review.job.id).ok()?;
+        let record = self
+            .inner
+            .store
+            .slice(&job.project_id, job.version, &job.profile_hash)
+            .ok()??;
+        let piece: crate::modeling::TestPieceRef =
+            serde_json::from_value(record.job.get("test_piece")?.clone()).ok()?;
+        let time_s = record.summary.get("time_s")?.as_f64()?;
+        let full_time_s = self
+            .inner
+            .gateway
+            .stored_slice(&job.project_id, job.version)
+            .ok()
+            .flatten()
+            .map(|full| full.summary.time_s);
+        Some(crate::modeling::test_pieces::facts(
+            piece,
+            time_s,
+            full_time_s,
+        ))
+    }
+
     /// `Ok` unless the print job's file was sliced with Hotend's print settings for its
     /// plate and those are no longer the plate's plan (`plan_changed`). A job whose slice
     /// is gone is left to the review, which refuses it on its own.
@@ -1588,10 +1637,11 @@ impl Core {
             .and_then(serde_json::Value::as_u64)
             .and_then(|plate| u32::try_from(plate).ok())
             .unwrap_or(1);
+        let test_piece = crate::modeling::test_pieces::sliced_piece(&record.job);
         match self
             .inner
             .gateway
-            .plan_state(&job.project_id, job.version, plate)?
+            .plan_state(&job.project_id, job.version, plate, test_piece)?
         {
             Some((sha256, shown)) if sha256 == plan_sha256 => Ok(shown),
             _ => Err(PrintError::PlanChanged.into()),

@@ -392,6 +392,7 @@ async fn the_typescript_types_describe_what_the_core_sends() {
             "options": arg(w::PrepareOptions {
                 copies: BTreeMap::from([("lid".to_owned(), 2)]),
                 orientations: BTreeMap::new(),
+                test_piece: None,
             }),
         }),
     )

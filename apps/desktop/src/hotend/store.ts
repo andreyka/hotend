@@ -186,6 +186,9 @@ export type HotendState = {
   setPlate(plate: number): void;
   setQuality(profile: string): void;
   sliceNow(): Promise<void>;
+  /** Slices the version's test piece `name` (a region of a part, laid out on its own) and
+   *  puts it in view; true when it was sliced. */
+  sliceTestPiece(name: string): Promise<boolean>;
 
   enterPrint(): Promise<void>;
   setDelivery(kind: DeliveryKind): Promise<void>;
@@ -262,6 +265,12 @@ export function slicedBeforePreviews(slice: SliceOutcome | null, previews: Previ
   if (!slice || previews !== "hotend_made") return false;
   if (slice.record.job.previews === "hotend_made") return false;
   return !slice.summary.warnings.some((warning) => warning.code === "hotend_made_previews");
+}
+
+/** The test piece a slice is of (`job.test_piece`), by name; null for a slice of the whole
+ *  version. */
+export function testPieceOf(slice: SliceOutcome | null): string | null {
+  return slice?.record.job.test_piece?.name ?? null;
 }
 
 /**
@@ -617,7 +626,8 @@ export function createHotendStore(client: CoreClient): HotendStore {
         for (const old of pending) {
           if (old.id !== job?.id) await client.print_cancel(old.id);
         }
-        job ??= await client.print_propose(projectId, "");
+        // The job is of the slice in view: of the whole version, or of its test piece.
+        job ??= await client.print_propose(projectId, "", testPieceOf(slice));
         const delivery = deliveryChoice() ?? { kind: "simulated_printer" };
         const answer = await client.print_review(job.id, delivery);
         await readJobs(projectId);
@@ -910,13 +920,30 @@ export function createHotendStore(client: CoreClient): HotendStore {
         if (projectId === undefined || get().slicing) return;
         set({ slicing: true, sliceError: null });
         try {
-          const slice = await client.slice_run(projectId, get().quality, get().plate);
+          const slice = await client.slice_run(projectId, get().quality, get().plate, null);
           if (isOpen(projectId)) {
             set({ slice, sliceStale: false, preparation: slice.preparation, review: null, wantReview: true });
             await readRows(projectId, slice.record.version);
           }
         } catch (thrown) {
           if (isOpen(projectId)) set({ sliceError: toApiError(thrown) });
+        } finally {
+          if (isOpen(projectId)) set({ slicing: false });
+        }
+      },
+
+      async sliceTestPiece(name) {
+        const projectId = openId();
+        if (projectId === undefined || get().slicing) return false;
+        set({ slicing: true, sliceError: null });
+        try {
+          // The piece has a layout of its own; the version's layout stays in view.
+          const slice = await client.slice_run(projectId, get().quality, 1, name);
+          if (isOpen(projectId)) set({ slice, sliceStale: false, review: null, wantReview: true });
+          return true;
+        } catch (thrown) {
+          if (isOpen(projectId)) set({ sliceError: toApiError(thrown) });
+          return false;
         } finally {
           if (isOpen(projectId)) set({ slicing: false });
         }

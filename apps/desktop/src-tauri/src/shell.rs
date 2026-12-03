@@ -333,8 +333,12 @@ impl Shell {
         project_id: String,
         profile: String,
         plate: Option<u32>,
+        test_piece: Option<String>,
     ) -> Outcome<SliceOutcome> {
-        Ok(self.core()?.slice_run(&project_id, &profile, plate).await?)
+        Ok(self
+            .core()?
+            .slice_run(&project_id, &profile, plate, test_piece.as_deref())
+            .await?)
     }
 
     pub async fn slice_get(
@@ -369,8 +373,16 @@ impl Shell {
         Ok(self.core()?.printers_list().await?)
     }
 
-    pub async fn print_propose(&self, project_id: String, note: String) -> Outcome<PrintJob> {
-        Ok(self.core()?.print_propose(&project_id, &note).await?)
+    pub async fn print_propose(
+        &self,
+        project_id: String,
+        note: String,
+        test_piece: Option<String>,
+    ) -> Outcome<PrintJob> {
+        Ok(self
+            .core()?
+            .print_propose(&project_id, &note, test_piece.as_deref())
+            .await?)
     }
 
     pub async fn print_jobs(&self, project_id: String) -> Outcome<Vec<PrintJob>> {

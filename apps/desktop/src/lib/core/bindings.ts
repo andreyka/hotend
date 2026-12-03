@@ -62,8 +62,11 @@ export const commands = {
 	calibration_get: (options?: InvokeOptions) => __TAURI_INVOKE<Calibration>("calibration_get", undefined, options),
 	/**  Records caliper readings of a printed gauge. The core dates them. */
 	calibration_record: (readings: GaugeReading[], nozzleId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<CalibrationUpdate>("calibration_record", { readings, nozzleId }, options),
-	/**  Prepares the current version if needed and slices one plate. */
-	slice_run: (projectId: string, profile: string, plate: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SliceOutcome>("slice_run", { projectId, profile, plate }, options),
+	/**
+	 *  Prepares the current version if needed and slices one plate.
+	 *  With `test_piece`, that test piece of the version, laid out and sliced on its own.
+	 */
+	slice_run: (projectId: string, profile: string, plate: number | null, testPiece: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SliceOutcome>("slice_run", { projectId, profile, plate, testPiece }, options),
 	/**  The newest slice of a version as it is laid out now. */
 	slice_get: (projectId: string, version: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SliceOutcome | null>("slice_get", { projectId, version }, options),
 	/**  Every slicer kind of the build, installed or not. */
@@ -72,8 +75,12 @@ export const commands = {
 	slicer_choose: (kind: string, executable: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Settings>("slicer_choose", { kind, executable }, options),
 	/**  The printers (one, simulated) and the ways a confirmed job can be delivered. */
 	printers_list: (options?: InvokeOptions) => __TAURI_INVOKE<PrinterInfo[]>("printers_list", undefined, options),
-	/**  Proposes the sliced file of the current version as a pending print job. */
-	print_propose: (projectId: string, note: string, options?: InvokeOptions) => __TAURI_INVOKE<PrintJob>("print_propose", { projectId, note }, options),
+	/**
+	 *  Proposes the sliced file of the current version as a pending print job.
+	 *  With `test_piece`, from the newest slice of that test piece; without, of the whole
+	 *  version. A slice of the other kind is never taken.
+	 */
+	print_propose: (projectId: string, note: string, testPiece: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PrintJob>("print_propose", { projectId, note, testPiece }, options),
 	/**  The print jobs of a project, newest first. */
 	print_jobs: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<PrintJob[]>("print_jobs", { projectId }, options),
 	/**  One print job as it is now. */
@@ -220,6 +227,8 @@ export type Artifacts = {
 	views?: { [key in string]: string },
 	threemf?: string | null,
 	stl?: { [key in string]: string },
+	test_pieces?: string | null,
+	test_pieces_index?: string | null,
 };
 
 export type AuditEntry = {
@@ -455,6 +464,7 @@ export type EngineResult = {
 	table?: Value | null,
 	changes?: CalibrationChange[],
 	entry_provenance?: string | null,
+	test_pieces?: TestPiece[],
 };
 
 export type EngineStatus = "ok" | "model_error" | "check_error" | "timeout" | "internal_error";
@@ -791,6 +801,8 @@ export type PrepareOptions = {
 	copies: { [key in string]: number },
 	/**  Which side of a part points up: `+x`, `-x`, `+y`, `-y`, `+z` or `-z`, per part name. */
 	orientations: { [key in string]: string },
+	/**  Lay out this test piece of the version instead of its parts. */
+	test_piece?: string | null,
 };
 
 /**  The settings' `previews`. */
@@ -886,6 +898,8 @@ export type PrintReview = {
 	 *  rests on first. Shown above the confirmation; they do not stop the print.
 	 */
 	guesses?: Guess[],
+	/**  The test piece the job was sliced from; `null` for a job of the whole version. */
+	test_piece?: TestPieceFacts | null,
 	/**
 	 *  Where a hand-off to Bambu Connect would place the file, and what opens the link;
 	 *  `null` for the other deliveries.
@@ -1319,6 +1333,8 @@ export type SliceJob = {
 	 *  this was recorded.
 	 */
 	made_for?: VerdictMadeFor | null,
+	/**  The test piece that was sliced; absent for a slice of the whole version. */
+	test_piece?: TestPieceRef | null,
 };
 
 /**  The material a slice was made for. */
@@ -1343,6 +1359,8 @@ export type SliceOutcome = {
 	summary_rows?: VerdictRow[],
 	/**  What the core shows of the version (see `VersionDetail::print_rows`). */
 	print_rows?: PrintRows | null,
+	/**  A test piece offered next to the review of a slice of the whole version. */
+	test_piece_offer?: TestPieceOffer | null,
 };
 
 export type SliceRecord = {
@@ -1462,6 +1480,57 @@ export type StopReason = "done" | "budget" | "cancelled" | "error";
 export type TemperatureReading = {
 	current_c: number | null,
 	target_c: number | null,
+};
+
+/**
+ *  A region of a part the script declared to print alone first, as the build cut it
+ *  (`hotend_core::engine::TestPiece`).
+ */
+export type TestPiece = {
+	name: string,
+	piece: string,
+	label: string,
+	part: string,
+	tests: string[],
+	volume: number,
+	contact_mm2: number,
+	same_orientation: boolean,
+	up: [number, number, number] | null,
+	ok: boolean,
+	reason: string,
+};
+
+/**  What the review of a test piece's job says of it (`hotend_core::modeling::TestPieceFacts`). */
+export type TestPieceFacts = {
+	piece: TestPieceRef,
+	/**  Its sliced time over the time of the current slice of the whole version. */
+	share_of_full_time?: number | null,
+	/**  The sentence to show when that share is large. */
+	note?: string | null,
+};
+
+/**
+ *  The test piece offered next to the review of a slice of the whole version
+ *  (`hotend_core::modeling::TestPieceOffer`).
+ */
+export type TestPieceOffer = {
+	piece: TestPieceRef,
+	/**  Its volume over the sliced plate's. */
+	share: number,
+	/**  That share of the slice's time, seconds. */
+	time_s: number,
+	/**  That share of the slice's filament, grams. */
+	grams: number,
+	/**  The other pieces that would be offered. */
+	others?: TestPieceRef[],
+};
+
+/**  A test piece by name, as a person reads it (`hotend_core::modeling::TestPieceRef`). */
+export type TestPieceRef = {
+	name: string,
+	/**  The script's label, or the name in words. */
+	label: string,
+	part: string,
 };
 
 /**  One line of the stored conversation. */

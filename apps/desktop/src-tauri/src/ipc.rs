@@ -187,7 +187,8 @@ shell_commands! {
 
     // ---- slicing ----
     /// Prepares the current version if needed and slices one plate.
-    fn slice_run(project_id: String, profile: String, plate: Option<u32>) -> Wire<SliceOutcome, w::SliceOutcome>;
+    /// With `test_piece`, that test piece of the version, laid out and sliced on its own.
+    fn slice_run(project_id: String, profile: String, plate: Option<u32>, test_piece: Option<String>) -> Wire<SliceOutcome, w::SliceOutcome>;
     /// The newest slice of a version as it is laid out now.
     fn slice_get(project_id: String, version: Option<u32>) -> Wire<Option<SliceOutcome>, Option<w::SliceOutcome>>;
     /// Every slicer kind of the build, installed or not.
@@ -199,7 +200,9 @@ shell_commands! {
     /// The printers (one, simulated) and the ways a confirmed job can be delivered.
     fn printers_list() -> Wire<Vec<PrinterInfo>, Vec<w::PrinterInfo>>;
     /// Proposes the sliced file of the current version as a pending print job.
-    fn print_propose(project_id: String, note: String) -> Wire<PrintJob, w::PrintJob>;
+    /// With `test_piece`, from the newest slice of that test piece; without, of the whole
+    /// version. A slice of the other kind is never taken.
+    fn print_propose(project_id: String, note: String, test_piece: Option<String>) -> Wire<PrintJob, w::PrintJob>;
     /// The print jobs of a project, newest first.
     fn print_jobs(project_id: String) -> Wire<Vec<PrintJob>, Vec<w::PrintJob>>;
     /// One print job as it is now.

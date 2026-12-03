@@ -862,7 +862,7 @@ impl Gateway {
             "slice" => {
                 let plate = args.get("plate").and_then(Value::as_u64).map(|p| p as u32);
                 match self
-                    .slice_current(&scope, project_id, &text("profile"), plate)
+                    .slice_current(&scope, project_id, &text("profile"), plate, None)
                     .await
                 {
                     Ok(outcome) => {
@@ -875,7 +875,7 @@ impl Gateway {
                     Err(error) => Ok(error.into()),
                 }
             }
-            "propose_print" => match self.propose_print(project_id, &text("note")) {
+            "propose_print" => match self.propose_print(project_id, &text("note"), None) {
                 Ok(job) => {
                     detail["pending_print_job"] = json!(job.id);
                     Ok(ToolOutcome::text(render::proposal_report(&job)))
@@ -1049,18 +1049,25 @@ impl Gateway {
     /// slice's folder name and record. A blocked plan is refused with its code and sentence,
     /// except by the stand-in slicer, which slices with its own profiles and whose file can
     /// never become a print.
+    ///
+    /// With `test_piece` the version's test piece of that name is laid out on its own
+    /// (`prepare-test/<name>/`) and sliced into a folder of its own; its record names the
+    /// piece (`job.test_piece`). The layout and the slices of the whole version stay.
     pub async fn slice_current(
         &self,
         scope: &JobScope,
         project_id: &str,
         profile: &str,
         plate: Option<u32>,
+        test_piece: Option<&str>,
     ) -> Result<SliceOutcome, SliceFailure> {
         let started = std::time::Instant::now();
         let mut known = SliceAuditFacts::default();
         // On the heap: the slice's state is large, and a caller's stack need not hold it.
-        let result =
-            Box::pin(self.slice_plate(scope, project_id, profile, plate, false, &mut known)).await;
+        let result = Box::pin(self.slice_plate(
+            scope, project_id, profile, plate, test_piece, false, &mut known,
+        ))
+        .await;
         self.audit_slice(project_id, plate.unwrap_or(1), &known, &result);
         let store = self.modeler.store();
         let version = match &result {
@@ -1146,12 +1153,14 @@ impl Gateway {
 
     /// [`Gateway::slice_current`]; `relaid` after the version was laid out again for a
     /// wider brim. `known` collects what the audit entry names, as it becomes known.
+    #[allow(clippy::too_many_arguments)]
     async fn slice_plate(
         &self,
         scope: &JobScope,
         project_id: &str,
         profile: &str,
         plate: Option<u32>,
+        test_piece: Option<&str>,
         relaid: bool,
         known: &mut SliceAuditFacts,
     ) -> Result<SliceOutcome, SliceFailure> {
@@ -1160,9 +1169,27 @@ impl Gateway {
         known.version = Some(version.number);
         printable(&version)?;
         let settings = self.modeler.settings().map_err(ModelingError::from)?;
+        let result = self
+            .modeler
+            .version_detail(project_id, version.number)?
+            .result;
+        let piece = match test_piece {
+            None => None,
+            Some(name) => Some(
+                crate::modeling::test_pieces::offered_piece(&result, name)
+                    .map(crate::modeling::test_pieces::piece_ref)
+                    .ok_or_else(|| {
+                        ModelingError::Invalid(format!(
+                            "version {} offers no test piece `{}`",
+                            version.number,
+                            truncate(name, 40)
+                        ))
+                    })?,
+            ),
+        };
         let preparation = self
             .modeler
-            .prepared_for_print(scope, project_id, version.number)
+            .prepared_for_print(scope, project_id, version.number, test_piece)
             .await?;
         let plate = plate.unwrap_or(1);
         let no_plate = || SliceFailure::NoPlate {
@@ -1209,6 +1236,7 @@ impl Gateway {
                 project_id,
                 profile,
                 Some(plate),
+                test_piece,
                 true,
                 known,
             ))
@@ -1265,6 +1293,11 @@ impl Gateway {
         if plate_previews.is_some() {
             identity["previews"] = json!("hotend_made");
         }
+        // A test piece is another slice, in a folder of its own; a slice of the whole version
+        // keeps the hash it always had.
+        if let Some(piece) = &piece {
+            identity["test_piece"] = json!(piece.name);
+        }
         let profile_hash = json_hash(&identity)[..16].to_owned();
         known.slice_id = Some(profile_hash.clone());
         known.plan_sha256.clone_from(&plan_sha256);
@@ -1314,6 +1347,11 @@ impl Gateway {
             // summary is shown only while the settings still give the same.
             "made_for": self.modeler.made_for(&settings).ok(),
         });
+        // Which test piece was sliced, when it is one: the record says so, and so the job
+        // proposed from it and its review.
+        if let Some(piece) = &piece {
+            job["test_piece"] = json!(piece);
+        }
         let summary = backend
             .slice(SliceRequest {
                 project_id: project_id.to_owned(),
@@ -1402,6 +1440,10 @@ impl Gateway {
             .put_slice(&record)
             .map_err(ModelingError::from)?;
         let (summary_rows, print_rows) = self.outcome_rows(project_id, version.number);
+        let test_piece_offer = match test_piece {
+            None => offer_of(&result, &preparation, plate, &summary),
+            Some(_) => None,
+        };
         Ok(SliceOutcome {
             record,
             summary,
@@ -1409,6 +1451,7 @@ impl Gateway {
             output_path,
             summary_rows,
             print_rows,
+            test_piece_offer,
         })
     }
 
@@ -1433,14 +1476,16 @@ impl Gateway {
         }
     }
 
-    /// The newest stored slice of a version, with the preparation it was made from; `None`
-    /// when the version was not sliced or its files are gone.
+    /// The newest stored slice of the whole version, with the preparation it was made from;
+    /// `None` when the version was not sliced or its files are gone. A test piece's slice is
+    /// never this one.
     pub fn stored_slice(
         &self,
         project_id: &str,
         version: u32,
     ) -> Result<Option<SliceOutcome>, ModelingError> {
-        let Some((record, preparation)) = self.slice_of_the_layout(project_id, version)? else {
+        let Some((record, preparation)) = self.slice_of_the_layout(project_id, version, None)?
+        else {
             return Ok(None);
         };
         let Ok(summary) = serde_json::from_value::<SliceSummary>(record.summary.clone()) else {
@@ -1457,6 +1502,15 @@ impl Gateway {
             return Ok(None);
         };
         let (summary_rows, print_rows) = self.outcome_rows(project_id, version);
+        let plate = record.job["plate"]
+            .as_u64()
+            .and_then(|plate| u32::try_from(plate).ok())
+            .unwrap_or(1);
+        let test_piece_offer = self
+            .modeler
+            .version_detail(project_id, version)
+            .ok()
+            .and_then(|detail| offer_of(&detail.result, &preparation, plate, &summary));
         Ok(Some(SliceOutcome {
             record,
             summary,
@@ -1464,21 +1518,36 @@ impl Gateway {
             output_path,
             summary_rows,
             print_rows,
+            test_piece_offer,
         }))
     }
 
-    /// The newest slice of a version together with the layout it was sliced from. A slice
-    /// of an earlier layout (the version was prepared again since) does not count: what
-    /// would be printed is no longer what the preparation shows.
+    /// The newest slice of a version of one kind, together with the layout it was sliced
+    /// from: of the whole version when `test_piece` is `None`, else of that test piece. This
+    /// is the one rule for which slice is proposed and shown: a slice of the other kind is
+    /// never taken, however new (`job.test_piece` of the record says which kind it is), and
+    /// a slice is held to the preparation of its own kind. A slice of an earlier layout (the
+    /// version or the piece was prepared again since) does not count: what would be printed
+    /// is no longer what the preparation shows.
     fn slice_of_the_layout(
         &self,
         project_id: &str,
         version: u32,
+        test_piece: Option<&str>,
     ) -> Result<Option<(SliceRecord, Preparation)>, ModelingError> {
-        let Some(record) = self.modeler.store().latest_slice(project_id, version)? else {
+        let Some(record) = self
+            .modeler
+            .store()
+            .slices_of(project_id, version)?
+            .into_iter()
+            .find(|record| crate::modeling::test_pieces::sliced_piece(&record.job) == test_piece)
+        else {
             return Ok(None);
         };
-        let Some(preparation) = self.modeler.preparation(project_id, version)? else {
+        let Some(preparation) = self
+            .modeler
+            .preparation_of(project_id, version, test_piece)?
+        else {
             return Ok(None);
         };
         if record.job["prepared_at_ms"].as_i64() != Some(preparation.created_at_ms) {
@@ -1499,19 +1568,21 @@ impl Gateway {
         Ok(Some((record, preparation)))
     }
 
-    /// Creates a pending print job from the newest slice of the current version. This only
-    /// writes a record for the user to review.
+    /// Creates a pending print job from the newest slice of the current version: of the
+    /// whole version, or of the test piece `test_piece` ([`Self::slice_of_the_layout`]).
+    /// This only writes a record for the user to review.
     pub fn propose_print(
         &self,
         project_id: &str,
         note: &str,
+        test_piece: Option<&str>,
     ) -> Result<PendingPrintJob, SliceFailure> {
         self.slice_backend()?;
         let version = self.modeler.current_version(project_id)?;
         printable(&version)?;
         let store = self.modeler.store();
         let (record, _) = self
-            .slice_of_the_layout(project_id, version.number)?
+            .slice_of_the_layout(project_id, version.number, test_piece)?
             .ok_or(SliceFailure::NoSlice {
                 version: version.number,
             })?;
@@ -1634,6 +1705,7 @@ impl Gateway {
             .slices_of(project_id, version.number)
             .map_err(ModelingError::from)?
             .into_iter()
+            .filter(|record| crate::modeling::test_pieces::sliced_piece(&record.job).is_none())
             .find(|record| {
                 let stand_in = record
                     .summary
@@ -1777,13 +1849,19 @@ impl Gateway {
     /// The plate's current plan as a job is held to it: its hash, and its sentence on
     /// supports when it switches them on (why, and that they add filament and time and are
     /// removed after printing). `None` without a preparation or for a blocked plan.
+    /// `test_piece` names the test piece the job was sliced from, whose own layout it is
+    /// held to.
     pub fn plan_state(
         &self,
         project_id: &str,
         version: u32,
         plate: u32,
+        test_piece: Option<&str>,
     ) -> Result<Option<(String, Vec<ReviewSentence>)>, ModelingError> {
-        let Some(preparation) = self.modeler.preparation(project_id, version)? else {
+        let Some(preparation) = self
+            .modeler
+            .preparation_of(project_id, version, test_piece)?
+        else {
             return Ok(None);
         };
         let current = self.modeler.current_plate_plan(&preparation, plate)?;
@@ -1815,7 +1893,7 @@ impl Gateway {
     ) -> Result<bool, ModelingError> {
         // With the proven baseline, as every other plan of the plate is computed.
         Ok(self
-            .plan_state(project_id, version, plate)?
+            .plan_state(project_id, version, plate, None)?
             .is_some_and(|(sha256, _)| sha256 == plan_sha256))
     }
 }
@@ -2000,6 +2078,22 @@ impl SliceOutcome {
 }
 
 /// A version goes towards the printer only if every error-severity check passed.
+/// The test piece offered next to the review of a slice of the whole version: from the
+/// slice's own figures and the sliced plate of its layout.
+fn offer_of(
+    result: &crate::engine::EngineResult,
+    preparation: &Preparation,
+    plate: u32,
+    summary: &SliceSummary,
+) -> Option<crate::modeling::TestPieceOffer> {
+    let layout = preparation
+        .plates
+        .iter()
+        .find(|layout| layout.index == plate)?;
+    let grams = summary.filament.iter().map(|use_| use_.grams).sum();
+    crate::modeling::test_pieces::offer(result, layout, summary.time_s, grams)
+}
+
 fn printable(version: &crate::store::Version) -> Result<(), SliceFailure> {
     match version.status {
         VersionStatus::Ok => Ok(()),
@@ -2027,6 +2121,11 @@ pub struct SliceOutcome {
     pub preparation: Preparation,
     /// The sliced file.
     pub output_path: PathBuf,
+    /// A test piece offered next to the review of this slice of the whole version
+    /// ([`crate::modeling::test_pieces`]); `None` for a test piece's own slice, and when none
+    /// is offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_piece_offer: Option<crate::modeling::TestPieceOffer>,
     /// The print summary of the version alone, as people read it ([`Gateway::print_summary`]):
     /// its rows while a slice of it is current, otherwise empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -301,7 +301,7 @@ impl PrintService {
             .version_dir(&slice.project_id, slice.version)
             .map_err(|_| PrintError::ProjectStale)?;
         let sliced_layout = slice.job.get("prepared_at_ms").and_then(Value::as_i64);
-        if sliced_layout.is_none() || sliced_layout != layout_time(&version_dir) {
+        if sliced_layout.is_none() || sliced_layout != layout_time(&version_dir, None) {
             return Err(PrintError::LayoutChanged);
         }
         let SliceDeclaration { declared, .. } = self.declaration(slice, &summary)?;
@@ -599,7 +599,7 @@ impl PrintService {
             return Err(PrintError::ProjectChanged);
         }
         self.plate_still_chosen(&review.test.declared().plate_type)?;
-        if layout_time(&review.version_dir) != review.layout {
+        if layout_time(&review.version_dir, None) != review.layout {
             return Err(PrintError::LayoutChanged);
         }
         let request =

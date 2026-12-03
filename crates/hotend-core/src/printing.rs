@@ -302,6 +302,11 @@ pub struct PrintReview {
     /// confirmation; they do not stop the print.
     #[serde(default)]
     pub guesses: Vec<crate::guesses::Guess>,
+    /// The test piece the job was sliced from (a region of the version, not the whole
+    /// part), with its share of the whole version's print time; `None` for a job of the
+    /// whole version. Show it with the title of the confirmation.
+    #[serde(default)]
+    pub test_piece: Option<crate::modeling::TestPieceFacts>,
     /// Where a hand-off to Bambu Connect would place the file, and what opens the link;
     /// `None` for the other deliveries.
     #[serde(default)]
@@ -857,9 +862,11 @@ struct Review {
     /// stand-in slicer's file states none (it prints nothing) while its estimate is in the
     /// record.
     estimate: Option<Duration>,
-    /// The version's folder and the layout the reviewed file was sliced from.
+    /// The version's folder and the layout the reviewed file was sliced from: of the whole
+    /// version, or of the test piece `test_piece`.
     version_dir: PathBuf,
     layout: Option<i64>,
+    test_piece: Option<String>,
     /// For a hand-off: the folder the review named.
     handoff: Option<HandOffFolder>,
 }
@@ -1212,7 +1219,7 @@ impl PrintService {
     /// would say it, when the reason is one of its own: no review, another plate in the
     /// settings, another layout. `None` otherwise. Nothing is consumed.
     pub(crate) fn held_review_problem(&self, id: &str) -> Option<PrintError> {
-        let (plate, version_dir, layout) = {
+        let (plate, version_dir, layout, test_piece) = {
             let reviews = self.reviews();
             let Some(review) = reviews.get(id) else {
                 return Some(PrintError::NotReviewed);
@@ -1221,12 +1228,14 @@ impl PrintService {
                 review.job.declared().plate_type.clone(),
                 review.version_dir.clone(),
                 review.layout,
+                review.test_piece.clone(),
             )
         };
         if let Err(error) = self.plate_still_chosen(&plate) {
             return Some(error);
         }
-        (layout_time(&version_dir) != layout).then_some(PrintError::LayoutChanged)
+        (layout_time(&version_dir, test_piece.as_deref()) != layout)
+            .then_some(PrintError::LayoutChanged)
     }
 
     /// Drops the last review of an editable project.
@@ -1397,7 +1406,11 @@ impl PrintService {
             .version_dir(&job.project_id, job.version)
             .map_err(|_| PrintError::SliceChanged)?;
         let sliced_layout = record.job.get("prepared_at_ms").and_then(Value::as_i64);
-        if sliced_layout.is_none() || sliced_layout != layout_time(&version_dir) {
+        // A test piece's slice is held to the layout of that piece.
+        let test_piece = crate::modeling::test_pieces::sliced_piece(&record.job).map(str::to_owned);
+        if sliced_layout.is_none()
+            || sliced_layout != layout_time(&version_dir, test_piece.as_deref())
+        {
             return Err(PrintError::LayoutChanged);
         }
         let SliceDeclaration {
@@ -1506,6 +1519,7 @@ impl PrintService {
             delivery: delivery.clone(),
             web_numbers: Vec::new(),
             guesses: Vec::new(),
+            test_piece: None,
             handoff: handoff_target,
         };
         self.reviews().insert(
@@ -1519,6 +1533,7 @@ impl PrintService {
                     .map(|seconds| Duration::from_secs_f64(seconds.min(1.0e7))),
                 version_dir,
                 layout: sliced_layout,
+                test_piece,
                 handoff,
             },
         );
@@ -1733,7 +1748,7 @@ impl PrintService {
         // The plate on the printer may have been changed in the settings since the review.
         self.plate_still_chosen(&review.job.declared().plate_type)?;
         // The version may have been laid out again while the review was on the screen.
-        if layout_time(&review.version_dir) != review.layout {
+        if layout_time(&review.version_dir, review.test_piece.as_deref()) != review.layout {
             return Err(PrintError::LayoutChanged);
         }
         let checked = Arc::clone(&review.job);
@@ -2010,16 +2025,31 @@ impl PrintService {
     }
 }
 
-/// When the stored layout of a version was made (`created_at_ms` of its `prepare.json`);
-/// `None` when the version has no readable preparation.
-fn layout_time(version_dir: &std::path::Path) -> Option<i64> {
+/// When the stored layout of a version, or of its test piece `test_piece`, was made
+/// (`created_at_ms` of its `prepare.json`); `None` when there is no readable preparation of
+/// that kind.
+pub(crate) fn layout_time(version_dir: &std::path::Path, test_piece: Option<&str>) -> Option<i64> {
     const MAX_PREPARE_BYTES: u64 = 8 * 1024 * 1024;
-    let path = version_dir.join("prepare").join("prepare.json");
+    let dir = match test_piece {
+        None => version_dir.join("prepare"),
+        Some(name) if crate::util::is_model_name(name) => {
+            version_dir.join("prepare-test").join(name)
+        }
+        Some(_) => return None,
+    };
+    let path = dir.join("prepare.json");
     let metadata = std::fs::symlink_metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_PREPARE_BYTES {
         return None;
     }
     let preparation: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    if preparation["options"]
+        .get("test_piece")
+        .and_then(Value::as_str)
+        != test_piece
+    {
+        return None;
+    }
     preparation.get("created_at_ms").and_then(Value::as_i64)
 }
 

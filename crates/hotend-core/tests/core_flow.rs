@@ -685,7 +685,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
         "{built:?}"
     );
     let error = core
-        .slice_run(&project.id, "0.20mm", None)
+        .slice_run(&project.id, "0.20mm", None, None)
         .await
         .unwrap_err();
     assert!(
@@ -716,7 +716,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
     // Until the person says which plate is on the bed, the plan is blocked and so is the
     // slice, with the plan's code and sentence.
     let blocked = core
-        .slice_run(&project.id, "0.20mm", None)
+        .slice_run(&project.id, "0.20mm", None, None)
         .await
         .unwrap_err();
     assert!(
@@ -828,7 +828,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
         ]
     );
     let summary = core
-        .slice_run(&project.id, "0.20mm", Some(1))
+        .slice_run(&project.id, "0.20mm", Some(1), None)
         .await
         .unwrap();
     assert_eq!(summary.summary.layers, 175);
@@ -930,7 +930,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
         assert!(error.message.contains("failed its checks"), "{name}");
     }
     let error = core
-        .slice_run(&failing.id, "0.20mm", None)
+        .slice_run(&failing.id, "0.20mm", None, None)
         .await
         .unwrap_err();
     assert!(
@@ -1182,9 +1182,11 @@ async fn no_tool_of_the_gateway_can_start_or_confirm_a_print() {
     core.set_slice_backend(Arc::new(FakeSlicer {
         lie_about_hash: false,
     }));
-    core.slice_run(&project.id, "0.20mm", None).await.unwrap();
+    core.slice_run(&project.id, "0.20mm", None, None)
+        .await
+        .unwrap();
     let job = core
-        .print_propose(&project.id, "from the user")
+        .print_propose(&project.id, "from the user", None)
         .await
         .unwrap();
     assert_eq!(job.status, "pending");
@@ -2082,4 +2084,230 @@ async fn a_tall_plate_is_blocked_and_the_same_part_turned_down_is_planned() {
             assert!(item.bbox.max[2] - item.bbox.min[2] <= 143.8, "{item:?}");
         }
     }
+}
+
+/// A slicer double whose file names the pieces it sliced, so the whole version and a test
+/// piece give two files; a piece's slice states a tenth of the time.
+struct PieceSlicer;
+
+impl SliceBackend for PieceSlicer {
+    fn slice(&self, request: SliceRequest) -> BoxFuture<'_, Result<SliceSummary, SliceError>> {
+        Box::pin(async move {
+            let names: Vec<&str> = request.pieces.iter().map(|p| p.name.as_str()).collect();
+            let bytes = format!("; sliced v{} {}\n", request.version, names.join(" "));
+            std::fs::write(request.output_dir.join("plate_1.gcode.3mf"), &bytes).unwrap();
+            let piece = names.iter().all(|name| name.starts_with("case_"));
+            Ok(SliceSummary {
+                status: "ok".into(),
+                output: "plate_1.gcode.3mf".into(),
+                sha256: hex(&Sha256::digest(bytes.as_bytes())),
+                time_s: if piece { 540.0 } else { 5400.0 },
+                filament: vec![FilamentUse {
+                    slot: 1,
+                    grams: 51.2,
+                    metres: 17.1,
+                    nozzle_id: 1,
+                }],
+                layers: 175,
+                bed: None,
+                warnings: vec![],
+                slicer: SlicerInfo {
+                    name: "fake".into(),
+                    version: "1".into(),
+                },
+                proof_ms: None,
+            })
+        })
+    }
+}
+
+/// The synthetic case with a declared TEST_PIECES (python/tests/models/region_case.py).
+fn region_case(pieces: &str) -> String {
+    common::model("region_case.py").replace("# TEST_PIECES", &format!("TEST_PIECES = {pieces}"))
+}
+
+/// A piece 70 x 30 round the floor's opening (1800 of the case's 14 592 mm3, r = 0.12) and
+/// the whole floor (r = 0.70), each trying `tests`.
+fn two_pieces(tests: &str) -> String {
+    region_case(&format!(
+        r#"{{"camera": {{"part": "case", "box": {{"center": [0, 0, 1], "size": [70, 30, 4]}},
+             "tests": {tests}, "label": "Camera opening"}},
+            "floor": {{"part": "case", "box": {{"center": [0, 0, 1], "size": [100, 60, 4]}},
+             "tests": {tests}}}}}"#
+    ))
+}
+
+#[tokio::test]
+async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the_whole_part() {
+    let test = "a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the_whole_part";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let mut settings = core.settings_get().await.unwrap();
+    settings.plate_type = Some("textured-pei".into());
+    core.settings_set(settings).await.unwrap();
+    core.set_slice_backend(Arc::new(PieceSlicer));
+    let project = core.project_create("test piece").await.unwrap();
+    let built = core
+        .model_build(
+            &project.id,
+            &two_pieces(r#"["cam_w"]"#),
+            Default::default(),
+            "",
+        )
+        .await
+        .unwrap();
+    let version = built.version.expect("built").number;
+
+    // The offer comes with a slice of the whole version, from its own figures.
+    let full = core
+        .slice_run(&project.id, "0.20mm", None, None)
+        .await
+        .unwrap();
+    let offer = full
+        .test_piece_offer
+        .clone()
+        .expect("the camera piece is offered");
+    assert_eq!(offer.piece.name, "camera");
+    assert_eq!(offer.piece.label, "Camera opening");
+    assert_eq!(offer.piece.part, "case");
+    let share = 1800.0 / 14592.0;
+    assert!((offer.share - share).abs() < 1e-6, "{}", offer.share);
+    assert!((offer.time_s - share * 5400.0).abs() < 1e-3);
+    assert!((offer.grams - share * 51.2).abs() < 1e-6);
+    // The whole floor is 0.70 of the case: not offered, not listed.
+    assert!(offer.others.is_empty());
+    assert!(full.record.job.get("test_piece").is_none());
+
+    // The piece: laid out and sliced on its own, the whole version's layout untouched.
+    let piece = core
+        .slice_run(&project.id, "0.20mm", None, Some("camera"))
+        .await
+        .unwrap();
+    assert_eq!(
+        piece.record.job["test_piece"],
+        json!({"name": "camera", "label": "Camera opening", "part": "case"})
+    );
+    assert_ne!(piece.record.profile_hash, full.record.profile_hash);
+    assert_ne!(piece.summary.sha256, full.summary.sha256);
+    assert!(piece.test_piece_offer.is_none());
+    assert_eq!(
+        piece.preparation.options.test_piece.as_deref(),
+        Some("camera")
+    );
+    assert!(piece.preparation.dir.ends_with("prepare-test/camera"));
+    let items: Vec<&str> = piece.preparation.plates[0]
+        .items
+        .iter()
+        .map(|item| item.part.as_str())
+        .collect();
+    assert_eq!(items, ["case_camera"]);
+    let whole = core
+        .preparation_get(&project.id, version)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(whole.created_at_ms, full.preparation.created_at_ms);
+    assert_eq!(whole.options.test_piece, None);
+
+    // The window's slice of the version is the whole version's, though the piece's is newer.
+    let shown = core.slice_get(&project.id, None).await.unwrap().unwrap();
+    assert_eq!(shown.record.profile_hash, full.record.profile_hash);
+    assert_eq!(shown.test_piece_offer.as_ref(), Some(&offer));
+
+    // One rule for proposing, by kind: never the piece for the whole part, nor the reverse.
+    let whole_job = core.print_propose(&project.id, "", None).await.unwrap();
+    assert_eq!(whole_job.slice_sha256, full.summary.sha256);
+    let piece_job = core
+        .print_propose(&project.id, "", Some("camera"))
+        .await
+        .unwrap();
+    assert_eq!(piece_job.slice_sha256, piece.summary.sha256);
+    // Slicing the whole version again leaves the piece's slice the one its proposal takes.
+    let again = core
+        .slice_run(&project.id, "0.20mm", None, None)
+        .await
+        .unwrap();
+    let piece_job = core
+        .print_propose(&project.id, "", Some("camera"))
+        .await
+        .unwrap();
+    assert_eq!(piece_job.slice_sha256, piece.summary.sha256);
+    let whole_job = core.print_propose(&project.id, "", None).await.unwrap();
+    assert_eq!(whole_job.slice_sha256, again.summary.sha256);
+    // A piece the version does not offer is the caller's slip.
+    let error = core
+        .slice_run(&project.id, "0.20mm", None, Some("lid"))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("offers no test piece `lid`"),
+        "{error}"
+    );
+    let error = core
+        .prepare_run(
+            &project.id,
+            None,
+            hotend_core::PrepareOptions {
+                copies: [("case_camera".to_owned(), 2)].into(),
+                test_piece: Some("camera".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("one copy"), "{error}");
+
+    // A new version sliced only as a test piece: nothing to propose as the whole part.
+    let built = core
+        .model_build(
+            &project.id,
+            &two_pieces(r#"["cam_w"]"#),
+            [("cam_w".to_owned(), 58.0)].into(),
+            "",
+        )
+        .await
+        .unwrap();
+    assert!(built.version.is_some(), "{:?}", built.result.error);
+    core.slice_run(&project.id, "0.20mm", None, Some("camera"))
+        .await
+        .unwrap();
+    let error = core.print_propose(&project.id, "", None).await.unwrap_err();
+    assert!(error.to_string().contains("has not been sliced"), "{error}");
+    assert!(core.slice_get(&project.id, None).await.unwrap().is_none());
+    // And sliced only whole: no test piece to propose.
+    let built = core
+        .model_build(
+            &project.id,
+            &two_pieces(r#"["cam_w"]"#),
+            [("cam_w".to_owned(), 59.0)].into(),
+            "",
+        )
+        .await
+        .unwrap();
+    assert!(built.version.is_some(), "{:?}", built.result.error);
+    core.slice_run(&project.id, "0.20mm", None, None)
+        .await
+        .unwrap();
+    let error = core
+        .print_propose(&project.id, "", Some("camera"))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("has not been sliced"), "{error}");
+
+    // A piece that tries no guess (the floor is measured) is not offered.
+    core.model_build(
+        &project.id,
+        &two_pieces(r#"["floor"]"#),
+        Default::default(),
+        "",
+    )
+    .await
+    .unwrap();
+    let full = core
+        .slice_run(&project.id, "0.20mm", None, None)
+        .await
+        .unwrap();
+    assert!(full.test_piece_offer.is_none());
 }

@@ -455,6 +455,64 @@ pub struct Artifacts {
     pub threemf: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stl: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_pieces: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_pieces_index: Option<String>,
+}
+
+/// A region of a part the script declared to print alone first, as the build cut it
+/// (`hotend_core::engine::TestPiece`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct TestPiece {
+    pub name: String,
+    pub piece: String,
+    pub label: String,
+    pub part: String,
+    pub tests: Vec<String>,
+    pub volume: Num,
+    pub contact_mm2: Num,
+    pub same_orientation: bool,
+    pub up: Option<[Num; 3]>,
+    pub ok: bool,
+    pub reason: String,
+}
+
+/// A test piece by name, as a person reads it (`hotend_core::modeling::TestPieceRef`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct TestPieceRef {
+    pub name: String,
+    /// The script's label, or the name in words.
+    pub label: String,
+    pub part: String,
+}
+
+/// The test piece offered next to the review of a slice of the whole version
+/// (`hotend_core::modeling::TestPieceOffer`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct TestPieceOffer {
+    pub piece: TestPieceRef,
+    /// Its volume over the sliced plate's.
+    pub share: Num,
+    /// That share of the slice's time, seconds.
+    pub time_s: Num,
+    /// That share of the slice's filament, grams.
+    pub grams: Num,
+    /// The other pieces that would be offered.
+    #[serde(default)]
+    pub others: Vec<TestPieceRef>,
+}
+
+/// What the review of a test piece's job says of it (`hotend_core::modeling::TestPieceFacts`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct TestPieceFacts {
+    pub piece: TestPieceRef,
+    /// Its sliced time over the time of the current slice of the whole version.
+    #[serde(default)]
+    pub share_of_full_time: Option<Num>,
+    /// The sentence to show when that share is large.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]
@@ -666,6 +724,8 @@ pub struct EngineResult {
     pub changes: Vec<CalibrationChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_provenance: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub test_pieces: Vec<TestPiece>,
 }
 
 // ---- views, export, preparation, gauges, calibration -------------------------------------
@@ -783,6 +843,9 @@ pub struct PrepareOptions {
     pub copies: BTreeMap<String, u32>,
     /// Which side of a part points up: `+x`, `-x`, `+y`, `-y`, `+z` or `-z`, per part name.
     pub orientations: BTreeMap<String, String>,
+    /// Lay out this test piece of the version instead of its parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_piece: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]
@@ -958,6 +1021,9 @@ pub struct SliceJob {
     /// this was recorded.
     #[serde(default)]
     pub made_for: Option<VerdictMadeFor>,
+    /// The test piece that was sliced; absent for a slice of the whole version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_piece: Option<TestPieceRef>,
 }
 
 /// One nozzle of the printer a slice was made for.
@@ -1035,6 +1101,9 @@ pub struct SliceOutcome {
     /// What the core shows of the version (see `VersionDetail::print_rows`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub print_rows: Option<PrintRows>,
+    /// A test piece offered next to the review of a slice of the whole version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_piece_offer: Option<TestPieceOffer>,
 }
 
 // ---- printing ----------------------------------------------------------------------------
@@ -1240,6 +1309,9 @@ pub struct PrintReview {
     /// rests on first. Shown above the confirmation; they do not stop the print.
     #[serde(default)]
     pub guesses: Vec<Guess>,
+    /// The test piece the job was sliced from; `null` for a job of the whole version.
+    #[serde(default)]
+    pub test_piece: Option<TestPieceFacts>,
     /// Where a hand-off to Bambu Connect would place the file, and what opens the link;
     /// `null` for the other deliveries.
     #[serde(default)]
