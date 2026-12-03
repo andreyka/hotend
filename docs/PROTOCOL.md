@@ -1043,9 +1043,10 @@ TEST_PIECES = {
 - At most 4 regions, named `[a-z][a-z0-9_]{0,31}`, with `<part>_<name>` at most 32
   characters. `part` is a part `build` returns.
 - Exactly one of `around` and `box`. `around` is `<component>.<feature>`, a feature the build
-  used (`ctx.component(id).feature(name)`); otherwise the build is a `model_error`
-  (`TestPiecesError`). `box` is `center` and `size` in mm in the part's model frame, each size
-  1 to 300.
+  used (`ctx.component(id).feature(name)`); a region around a device the build did not use, a
+  feature the device does not have or a feature the build did not use is a piece that is not
+  offered, with that reason, never a `model_error`. `box` is `center` and `size` in mm in the
+  part's model frame, each size 1 to 300.
 - `margin`, 2 to 30 mm, default 5: the wall kept round the opening. The 5 mm is a design
   choice (room for a clean edge round an opening).
 - `tests`: 1 to 16 names, each a size of `PARAMS`, a requirement of `CONTRACT` or, with

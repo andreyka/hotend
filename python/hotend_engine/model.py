@@ -384,25 +384,6 @@ def check_declared_parts(model: LoadedModel, part_names: list[str]) -> None:
             )
 
 
-def check_test_pieces_around(model: LoadedModel, used: dict[str, set[str]]) -> None:
-    """Raise ModelError when a TEST_PIECES entry is `around` a device feature the build did
-    not use (`used`: component id -> the features the build asked for)."""
-    if model.test_pieces is None:
-        return
-    for name, piece in model.test_pieces.pieces.items():
-        if piece.around is None:
-            continue
-        component, feature = piece.around.split(".", 1)
-        if feature not in used.get(component, set()):
-            raise _rule_error(
-                model, "TestPiecesError",
-                f"TEST_PIECES {name!r} is around {piece.around!r}, but the build did not use "
-                f"that feature: take it with ctx.component({component!r}).feature("
-                f"{feature!r}) and cut its opening",
-                model.declaration_lines.get("TEST_PIECES"),
-            )
-
-
 def _script_error(model: LoadedModel, exc: BaseException) -> ModelError:
     """ModelError for an exception raised while running the script, trimmed to its frames."""
     frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename == model.filename]

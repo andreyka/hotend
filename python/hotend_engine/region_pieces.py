@@ -6,7 +6,7 @@ the build and its checks, the worker cuts each piece here from the solids it has
 itself; no script code runs.
 
 **The region.** A `box` is taken as declared, in the part's model frame. For `around`
-(`<component>.<feature>`, a feature the build used) it is the bounding box of the feature's
+(`<component>.<feature>`) it is the bounding box of the feature's
 opening, with its clear zone, in the component's frame where its pocket is placed, grown by
 the `margin` across the feature's face and running along the face's normal through the
 whole part. The opening's own outline grown by the margin is therefore inside the region by
@@ -14,7 +14,9 @@ construction.
 
 **The piece** is the part inside the region. It is offered only when it passes three checks;
 a piece that fails one is kept out of the files and carries the reason, and the build gets a
-`test_piece` row of severity `warning`, a note. A test piece never holds the model back.
+`test_piece` row of severity `warning`, a note. A test piece never holds the model back: a
+region `around` a device the build did not use, a feature the device does not have or a
+feature the build did not use is such a piece too, with that reason.
 
 - One solid: the region cuts the part into exactly one piece.
 - It stands flat: first the way the whole part prints (its `PRINT` up, else the orientation
@@ -145,6 +147,12 @@ def _region(declared: Any, part: Any, ctx: Any) -> tuple[Any, np.ndarray, np.nda
     if isinstance(ctx.fit, MissingFit) or component_id not in ctx.fit.components:
         raise Refused(f"the build did not use the device '{component_id}'")
     component = ctx.fit.components[component_id]
+    if feature_id not in component.features:
+        raise Refused(f"the device '{component_id}' has no feature '{feature_id}'")
+    if feature_id not in component.used_features:
+        raise Refused(f"the build did not use the feature '{feature_id}' of '{component_id}'; "
+                      f"take it with ctx.component('{component_id}').feature('{feature_id}') "
+                      "and cut its opening")
     feature = component.features[feature_id]
     placed = [pocket for pocket in ctx.fit.pockets
               if pocket.reference is component.reference and pocket.at is not None]

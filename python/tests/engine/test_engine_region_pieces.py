@@ -23,7 +23,6 @@ from conftest import (
 from hotend_engine.errors import ModelError
 from hotend_engine.model import (
     check_declared_parts,
-    check_test_pieces_around,
     load_model,
 )
 
@@ -47,6 +46,14 @@ PIECES_A = {
     "sliver": box([49, 0, 6], [1, 4, 4]),
 }
 PIECES_B = {"side": box([49, 0, 6.5], [6, 8, 7])}
+# Around the plateau the build used; a feature it did not use; one the phone does not have; a
+# device it did not use.
+UNUSED = {
+    "camera": {"part": "back", "around": "sample_phone.camera_plateau"},
+    "flash": {"part": "back", "around": "sample_phone.flash"},
+    "nothing": {"part": "back", "around": "sample_phone.no_such_feature"},
+    "other": {"part": "back", "around": "other_phone.camera"},
+}
 
 
 @pytest.fixture(scope="module")
@@ -64,6 +71,14 @@ def pieces(tmp_path_factory):
     for name, shift in (("phone", 0.0), ("phone_moved", 5.0)):
         job = prepare_job(root / name, build_request(params={"shift": shift}), "region_phone.py")
         specs[name] = (job, False)
+    # Regions around what the build did not use: never a model error, a note each.
+    job = prepare_job(root / "phone_unused", build_request(), "region_phone.py")
+    phone = (job / "model.py").read_text(encoding="utf-8")
+    start = phone.index("TEST_PIECES = ")
+    end = phone.index("\n\n", start)
+    (job / "model.py").write_text(
+        phone[:start] + f"TEST_PIECES = {json.dumps(UNUSED)}" + phone[end:], encoding="utf-8")
+    specs["phone_unused"] = (job, False)
     return run_all(specs)
 
 
@@ -255,11 +270,32 @@ def test_a_piece_of_a_part_build_did_not_return_fails(tmp_path):
     assert caught.value.message == "TEST_PIECES names part(s) 'lid', but build returned 'case'"
 
 
-def test_a_piece_around_a_feature_the_build_did_not_use_fails(tmp_path):
-    model = load(tmp_path, declared({"camera": {"part": "case", "around": AROUND}}))
-    check_test_pieces_around(model, {"sample_phone": {"camera_plateau"}})
-    for used in ({}, {"sample_phone": {"rear_camera"}}):
-        with pytest.raises(ModelError) as caught:
-            check_test_pieces_around(model, used)
-        assert caught.value.type == "TestPiecesError" and caught.value.line == 6
-        assert "did not use that feature" in caught.value.message
+@pytest.mark.parametrize(("name", "reason"), [
+    ("flash", ("the build did not use the feature 'flash' of 'sample_phone'; take it with "
+               "ctx.component('sample_phone').feature('flash') and cut its opening")),
+    ("nothing", "the device 'sample_phone' has no feature 'no_such_feature'"),
+    ("other", "the build did not use the device 'other_phone'"),
+])
+def test_a_piece_around_what_the_build_did_not_use_is_a_note_never_a_model_error(
+        pieces, name, reason):
+    job = pieces["phone_unused"]
+    assert job.result["status"] == "ok", job.result.get("error")
+    piece = by_name(job)[name]
+    assert not piece["ok"] and piece["reason"] == reason
+    assert "could not cut it" not in piece["reason"]
+    [row] = [row for row in job.result["checks"]
+             if row["id"] == "test_piece" and row["data"]["piece"] == name]
+    assert row["message"] == f"The test piece '{name}' of 'back' is not offered: {reason}."
+    # The piece round what the build used is offered beside them.
+    assert by_name(job)["camera"]["ok"]
+    index = json.loads((job.dir / "test_pieces.json").read_text(encoding="utf-8"))
+    assert [entry["name"] for entry in index["parts"]] == ["back_camera"]
+
+
+def test_a_test_naming_neither_a_size_nor_a_requirement_stays_a_declaration_error(tmp_path):
+    # Around a feature, its question is a known name; anything else is not.
+    with pytest.raises(ModelError) as caught:
+        load(tmp_path, declared({"camera": {"part": "case", "around": AROUND,
+                                            "tests": ["sample_phone_flash"]}}))
+    assert caught.value.type == "TestPiecesError" and caught.value.line == 6
+    assert "neither a size in PARAMS nor a requirement" in caught.value.message

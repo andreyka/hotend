@@ -445,7 +445,6 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
     from .model import (
         STDOUT_LIMIT,
         check_declared_parts,
-        check_test_pieces_around,
         load_model,
         merge_params,
         rule_error,
@@ -523,13 +522,6 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
 
     if record.fits is not None and not isinstance(ctx.fit, MissingFit):
         ctx.fit.restore(record.fits)
-    try:
-        check_test_pieces_around(model, {} if isinstance(ctx.fit, MissingFit) else {
-            name: set(component.used_features)
-            for name, component in ctx.fit.components.items()})
-    except ModelError as exc:
-        result["status"], result["error"] = "model_error", exc.to_json()
-        return result
     result["parts"] = [summarize(part, request.context.material) for part in parts]
     # Present only when the request lists references or the model used a component, so a
     # build without them answers exactly as before.
