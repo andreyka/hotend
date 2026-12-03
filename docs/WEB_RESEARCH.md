@@ -330,7 +330,7 @@ The PDF line names the site only (at most five sites), never the address.
   Hotend's list of open questions, a number the maker gives is `measured`, the fit gauge.
   The provenance `web` and the spec key `source` are named only in this section, so a run
   without research is not told about them, nor about example searches. `PROMPT_VERSION` is
-  `2026-12-03.1`.
+  `2026-12-03.2`.
 - The markers are `NativeTool(WebSearchTool)` and `NativeTool(WebFetchTool)` of the agent
   library, with the setting `anthropic_web_tools_allowed_callers=["direct"]`.
 - The three cache settings (tool definitions, instructions, messages) are set for every run

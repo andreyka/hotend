@@ -257,7 +257,7 @@ async fn a_confirmed_job_runs_on_the_simulated_printer_to_the_end() {
     assert_eq!(review.summary.sha256, job.slice_sha256);
     // The cable box's guessed sizes, each with what to measure: the power strip's room (one
     // requirement) first, then the cable slot. Nothing stops the print for them.
-    let guessed: Vec<(String, Option<&str>)> = review
+    let guessed: Vec<(Option<String>, Option<&str>)> = review
         .guesses
         .iter()
         .map(|g| (g.words(), g.requirement.as_deref()))
@@ -265,14 +265,19 @@ async fn a_confirmed_job_runs_on_the_simulated_printer_to_the_end() {
     assert_eq!(
         guessed,
         [
-            ("Inside width 120 mm".to_owned(), Some("holds_power_strip")),
-            ("Inside depth 60 mm".to_owned(), Some("holds_power_strip")),
-            ("Cable slot 12 mm".to_owned(), Some("cables_pass")),
+            (
+                Some("Inside width 120 mm".to_owned()),
+                Some("holds_power_strip")
+            ),
+            (
+                Some("Inside depth 60 mm".to_owned()),
+                Some("holds_power_strip")
+            ),
+            (Some("Cable slot 12 mm".to_owned()), Some("cables_pass")),
         ],
         "{:?}",
         review.guesses
     );
-    assert!(review.guesses.iter().all(|g| !g.question.is_empty()));
     assert_eq!(review.summary.plate, 1);
     assert_eq!(review.summary.filaments.len(), 1);
     assert_eq!(review.summary.filaments[0].nozzle_id, Some(1));
@@ -1482,6 +1487,58 @@ async fn the_phone_case_in_tpu_is_planned_for_the_outside_holder_and_its_review_
         );
     }
     assert_eq!(review.pieces, ["case"]);
+    // The sample phone's own questions are guesses with no size behind them: they reach the
+    // review (whose lines the confirmation and the CLI show) and the print verdict's rows,
+    // after the guesses the contract rests on. On this model those fill the six lines, so the
+    // phone's questions are counted in the last line and the last row, never dropped
+    // silently. (`hotend-core/tests/fixtures/guesses.json` pins a phone question on a line
+    // and a row of their own.)
+    use hotend_core::guesses::{GUESS_LINES, lines};
+    use hotend_core::modeling::verdict_text::RowKind;
+    let device: Vec<usize> = review
+        .guesses
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| {
+            g.requirement
+                .as_deref()
+                .is_some_and(|r| r.starts_with("sample_phone_"))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    assert!(!device.is_empty(), "{:?}", review.guesses);
+    for &index in &device {
+        let guess = &review.guesses[index];
+        assert!(guess.value.is_none(), "{guess:?}");
+        assert!(
+            guess.label.starts_with("Sample phone (invented): "),
+            "{guess:?}"
+        );
+    }
+    let shown = lines(&review.guesses);
+    let detail = core.version_get(&case.project, job.version).await.unwrap();
+    let questions: Vec<&str> = detail
+        .verdict_rows
+        .iter()
+        .filter(|row| row.kind == RowKind::Question)
+        .map(|row| row.text.as_str())
+        .collect();
+    let resting = review
+        .guesses
+        .iter()
+        .filter(|g| g.requirement.is_some())
+        .count();
+    if device[0] < GUESS_LINES {
+        let text = &review.guesses[device[0]].label;
+        assert!(shown.contains(&format!("To measure: {text}")), "{shown:#?}");
+        assert!(questions.contains(&text.as_str()), "{questions:#?}");
+    } else {
+        let more = review.guesses.len() - GUESS_LINES;
+        assert_eq!(shown.last().unwrap(), &format!("Guess: and {more} more"));
+        assert!(resting > GUESS_LINES, "{resting}");
+        let counted = format!("And {} more guesses.", resting - GUESS_LINES);
+        assert!(questions.contains(&counted.as_str()), "{questions:#?}");
+    }
     // A hand-off leaves the spool to the person: the review claims none, the list says which.
     assert!(review.spools.is_empty(), "{:?}", review.spools);
     assert!(

@@ -526,15 +526,23 @@ export type GaugeReading = {
 	measured: number,
 };
 
-/**  A guessed size of a version (`hotend_core::guesses::Guess`). */
+/**
+ *  A guess of a version (`hotend_core::guesses::Guess`): a guessed size, or an open question
+ *  with no size behind it.
+ */
 export type Guess = {
+	/**  A guessed size: its label. A question with no size behind it: the question's text. */
 	label: string,
-	value: number,
-	/**  `mm`, `deg`, `count` or `ratio`. */
-	unit: string,
-	/**  What to measure, in plain words, with no full stop. */
-	question: string,
-	/**  The requirement of the contract it rests on; `null` for a size no requirement lists. */
+	/**  The value the version was built with; `null` for a question with no size behind it. */
+	value?: number | null,
+	/**  `mm`, `deg`, `count` or `ratio`; empty without a value. */
+	unit?: string,
+	/**  The note of the requirement the size rests on, when the model wrote one. */
+	note?: string | null,
+	/**
+	 *  The engine's question it comes from (a requirement, a device's number); `null` for a
+	 *  guessed size no requirement lists.
+	 */
 	requirement?: string | null,
 };
 

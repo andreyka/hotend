@@ -927,11 +927,12 @@ by a requirement must be listed in `parts`.
 `open_questions(contract, param_specs, params)` returns what to ask the user: every requirement
 tagged `guessed`, and every requirement that names a parameter whose PARAMS provenance is
 `guessed` (or that the model does not define), in the contract's order; a requirement's `note`
-ends its text as "To measure: <note>". Then every guessed parameter that no requirement lists,
-in the order of PARAMS, with the id `param_<name>` and the text "<label> <value> <unit> is
-Hotend's guess. Measure the real thing it stands for, or change it in Sizes." (the value the
-version was built with; no unit word for a `count` or a `ratio`). Each question has
-`requirement`, `text` and `guessed_params`.
+is the assistant's free text and ends the question as "Note: <note>" (never as what to
+measure). Then every guessed parameter that no requirement lists, in the order of PARAMS, with
+the id `param_<name>` and the text "<label> <value> <unit> is Hotend's guess. Measure the real
+thing it stands for, or change it in Sizes." (the value the version was built with; degrees
+as "°", no unit word for a `count` or a `ratio`; `deg` is only the stored unit's name). Each
+question has `requirement`, `text` and `guessed_params`.
 
 The engine reads `CONTRACT` from the script and validates it before the script runs (section
 2). With `checks.contract` every requirement becomes one result of the check `contract`
@@ -2813,13 +2814,16 @@ sentence for a block; people read it as `verdict_rows`, never as these fields.
   gives the verdict's rows only while its `made_for` equals what the current settings give;
   otherwise, or for a verdict stored without `made_for`, the one row `other_settings`
   (`question`): made for other settings, build again to judge it for the current ones. Either
-  way, and in the print summary's rows (`summary_rows`), each guessed size a requirement of the
-  contract rests on is one `question` row (`guess:<n>`, `verdict_text::with_guesses`, in the
-  contract's order, `hotend_core::guesses`): "<label> <value> <unit> is a guess: <what to
-  measure>." (the requirement's note, else "measure the real thing it stands for"), six at
-  most, then `guess:more` "And N more guesses."; they come after the rows that open with a
-  problem and before every other row, so neither opens with a plain fact while a guess is
-  open. Guessed sizes no requirement lists have no row there. Nothing is blocked by them. The
+  way, and in the print summary's rows (`summary_rows`), each guess a requirement or a
+  device's data rests on is one `question` row (`guess:<n>`, `verdict_text::with_guesses`, in
+  the engine's order, `hotend_core::guesses`): for a guessed size "<label> <value> <unit> is
+  Hotend's guess. Measure the real thing it stands for.", then " Note: <note>." when the
+  requirement has a note; for a question with no size behind it (a requirement that is itself
+  a guess, a fit not yet tried that cannot be checked, a bought device's number) the
+  question's own text. Six at most, then `guess:more` "And N more guesses."; they come after
+  the rows that open with a problem and before every other row, so neither opens with a plain
+  fact while a guess is open. Guessed sizes no requirement lists have no row there. Nothing is
+  blocked by them. The
   assistant's block after a build (`print verdict:`) keeps the codes, keys and rule ids and
   adds the block's sentence. It holds at most 1,024 bytes in every case: parts that do not fit
   are counted in a last line, whole lines are dropped from the end, and as the last resort the
@@ -3557,11 +3561,15 @@ and afterwards shows where it was saved and whether Bambu Studio was asked to op
 simulated printer, a folder or USB drive. It names the hand-off
 folder before the confirmation, lists the numbers from the web that nobody confirmed as the
 dialog does ("From the web: <label> <value> <unit> (from <host>, not confirmed)", six lines
-at most, the rest counted), lists the version's guessed sizes as the dialog does
-(`PrintReview.guesses`, `hotend_core::guesses`: "Guess: <label> <value> <unit>, <what to
-measure>", those a requirement rests on first in the contract's order, then those no
-requirement lists; what to measure is the requirement's note, else a fixed sentence; six lines
-at most, then "Guess: and N more", cut from the end; nothing blocks the print), and after a hand-off says whether Bambu Connect was asked to
+at most, the rest counted), lists the version's guesses as the dialog and `hotend print
+review` do (`PrintReview.guesses`, `hotend_core::guesses`, the window's own list of guesses
+entry for entry): "Guess: <label> <value> <unit>, measure the real thing it stands for, or
+change it in Sizes", then ". Note: <note>" when the requirement has a note, for a guessed
+size; "To measure: <question>" for an open question with no size behind it (its `value` is
+`null`). The engine's questions in its order, those a requirement or a device rests on first,
+then the guessed sizes no requirement lists; six lines at most, then "Guess: and N more", cut
+from the end; nothing blocks the print. The review's "?" mark counts every entry a
+requirement or a device rests on, with a size or without. Then, after a hand-off, it says whether Bambu Connect was asked to
 import the file (`detail.opened`), the file's path (its Windows form where it has one) and
 what to do in Bambu Connect. The settings' printer page has the "Bambu Connect hand-off
 folder": picked with `folder_pick`, stored with `settings_set` (`handoff_folder`), shown with

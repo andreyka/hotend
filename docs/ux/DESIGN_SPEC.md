@@ -1182,8 +1182,9 @@ link ("Inside width") that opens its row in Sizes.
 **A bought device's numbers to measure.** A `reference_fit` result of `data.kind` provenance
 that warns gives one `(?)` line per question in its `data.questions`, titled with the
 question, each counted as one number to measure, never a note. "To measure" counts every guess
-once: the guesses a requirement rests on in the contract's order, then the guessed sizes no
-requirement lists, then the device's questions.
+once: the guesses a requirement rests on in the contract's order, then the device's
+questions, then the guessed sizes no requirement lists: the core's order
+(`hotend_core::guesses`), which the Print review, the confirmation and the CLI keep.
 
 **The recorded example.** The cable box of `example_open`, as the core builds it today, gives
 these fifteen lines (38 results: 32 pass, 5 warn, 1 skipped), so "PROOF 10 of 15", no
@@ -1277,7 +1278,9 @@ group of Sizes, and one row is open at a time:
 - Nothing here locks anything. A part whose numbers are still guesses can be prepared and
   printed; the verdict bar offers "Prepare anyway", and the Review section of 4.5 repeats,
   above its button, one line per guess as the confirmation dialog writes it: "Guess: Inside
-  width 120 mm, measure the real thing it stands for" (six at most, then "Guess: and N
+  width 120 mm, measure the real thing it stands for, or change it in Sizes", with ". Note:
+  <note>" after it when the requirement has one, and "To measure: <question>" for a question
+  with no size behind it, such as a bought device's number (six at most, then "Guess: and N
   more").
   It is the maker's product and their filament.
 
@@ -1946,7 +1949,7 @@ first line, so that translation is possible later.
 | 26 | Prepare | "PLATE 1 of 1" · `Turn…` · "How should the lid lie on the plate?" · "no support" · "support under 7 630 mm²" · "288 mm² on the bed" · "10.4 mm tall" · "Does not fit" · "Change in Settings" · "Standard · 0.20 mm" · "Fine · 0.12 mm" · "Not sliced yet." · "Changed since this slice." · "Sliced before Hotend drew plate previews. Slice again to hand it to Bambu Connect." · "not stated by the slicer" |
 | 27 | Verdict, Prepare | "Laying out the plate" · "Fits on one plate." · "Fits on 2 plates. Showing plate 1." · "The lid does not fit on a plate. Turn it, or make it smaller." · "Slicing plate 1" · "Sliced: 59 min · 28 g" · "Changed since the last slice." · "Sliced before Hotend drew plate previews." · "No slicer is set up, so there is no time or weight yet." · "Fix 1 problem in Design first." · "Nothing to prepare yet." |
 | 28 | Slice tags | "Stand-in slicer: rough numbers, no printable file" · "Generic profile, not tuned for this printer" · "This slicer version has not been tested with Hotend" · "The slicer did not confirm the nozzle's reach" · "X2D limits not confirmed on a real printer" |
-| 29 | Review | "Read from the sliced file." · "not stated" · "A simulated print. Nothing is made." · "Hotend saves the file. You open it there and start it; Hotend does not control the print." · `Choose a folder…` · `Start print…` · `Save for Bambu Connect…` · `Save file…` · "The stand-in slicer makes no printable file." · "Guess: Inside width 120 mm, measure the real thing it stands for" · "Guess: and 2 more" |
+| 29 | Review | "Read from the sliced file." · "not stated" · "A simulated print. Nothing is made." · "Hotend saves the file. You open it there and start it; Hotend does not control the print." · `Choose a folder…` · `Start print…` · `Save for Bambu Connect…` · `Save file…` · "The stand-in slicer makes no printable file." · "Guess: Inside width 120 mm, measure the real thing it stands for, or change it in Sizes" · "To measure: <question>" · "Guess: and 2 more" |
 | 30 | Review, blocked | "Hotend stopped this file before it reached the printer." · "The job needs PLA on the main nozzle. No loaded spool matches." · "The sliced file has changed since it was made. Slice it again." · `Back to Prepare` |
 | 31 | Confirmation (drawn by the shell) | "Start this print?" · "SIMULATED PRINTER. Nothing will be printed." · "These numbers were read from the sliced file." · `Cancel` · `Start print` · "Save this file for Bambu Connect?" · `Save` · "Save this file?" · `Save` |
 | 32 | After the dialog | "Waiting for your answer in the Hotend dialog" · "That took longer than two minutes, so nothing was started. Review it again." |

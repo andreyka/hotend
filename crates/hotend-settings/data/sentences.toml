@@ -265,9 +265,13 @@ more_parts = "And {count} more parts."
 "row.part" = "{part} alone: {supports}, {brim}, adhesion level {level}."
 "row.part_blocked" = "{part} alone is not planned. {reason}"
 "row.other_settings" = "This verdict was made for other settings. Build again to judge it for the current ones."
-# A guessed size a requirement of the model rests on, with what to measure; then the count of
-# those left out (the same bound as the confirmation's "Guess:" lines).
-"row.guess" = "{guess} is a guess: {measure}."
+# A guessed size a requirement of the model rests on, with the requirement's note when it has
+# one; a question with no size behind it (a requirement that is itself a guess, a device's
+# number), in its own words; then the count of those left out (the same bound as the
+# confirmation's "Guess:" lines).
+"row.guess" = "{guess} is Hotend's guess. Measure the real thing it stands for."
+"row.guess_note" = "{guess} is Hotend's guess. Measure the real thing it stands for. Note: {note}."
+"row.guess_asked" = "{question}"
 "row.guess_more" = "And {count} more guesses."
 
 # The state of the slice under the verdict's rows, while no current slice gives a summary.

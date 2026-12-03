@@ -507,9 +507,9 @@ async fn the_guesses_a_requirement_rests_on_are_question_rows_of_the_verdict_and
     let core = &t.core;
     let (project, version) = built(core, "cable_box.py", BTreeMap::new()).await;
     let asked = [
-        "Inside width 120 mm is a guess: measure the real thing it stands for.",
-        "Inside depth 60 mm is a guess: measure the real thing it stands for.",
-        "Cable slot 12 mm is a guess: measure the real thing it stands for.",
+        "Inside width 120 mm is Hotend's guess. Measure the real thing it stands for.",
+        "Inside depth 60 mm is Hotend's guess. Measure the real thing it stands for.",
+        "Cable slot 12 mm is Hotend's guess. Measure the real thing it stands for.",
     ];
     let head = |rows: &[VerdictRow]| -> Vec<(RowKind, String)> {
         rows.iter()

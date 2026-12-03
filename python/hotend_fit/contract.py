@@ -355,12 +355,15 @@ def describe_errors(exc: Any, limit: int = 4) -> str:
 
 def guess_words(name: str, spec: dict, value: Any = None) -> str:
     """A guessed parameter as the person reads it: its label, its value and its unit
-    ("Camera width 60 mm"). A count or a ratio has no unit word."""
+    ("Camera width 60 mm", "Tilt 15°"). A count or a ratio has no unit word; "deg" is only
+    the stored unit's name."""
     number = spec.get("default") if value is None else value
     unit = spec.get("unit", "mm")
     shown = f"{number:g}" if isinstance(number, (int, float)) else str(number)
     words = f"{spec.get('label', name)} {shown}"
-    return f"{words} {unit}" if unit in ("mm", "deg") else words
+    if unit == "deg":
+        return f"{words}\N{DEGREE SIGN}"
+    return f"{words} {unit}" if unit == "mm" else words
 
 
 def unlisted_questions(contract: Contract | None, param_specs: dict[str, dict] | None,
@@ -393,7 +396,7 @@ def open_questions(contract: Contract, param_specs: dict[str, dict] | None = Non
     names a guessed parameter is a question even when its own tag is not `guessed`. A
     requirement naming a parameter the model does not define is reported too, because its
     number cannot be traced. A requirement's `note` says what to measure: it ends the
-    question as "To measure: <note>".
+    question as "Note: <note>", the assistant's own words after Hotend's sentence.
     """
     specs = param_specs or {}
     questions = []
@@ -428,7 +431,7 @@ def open_questions(contract: Contract, param_specs: dict[str, dict] | None = Non
         else:
             text = f"{_capital(requirement.subject())} was guessed. Please measure it."
         if requirement.note.strip():
-            text = f"{text} To measure: {requirement.note.strip()}"
+            text = f"{text} Note: {requirement.note.strip()}"
         questions.append(
             Question(requirement=requirement.id, text=text, guessed_params=guessed + unknown)
         )

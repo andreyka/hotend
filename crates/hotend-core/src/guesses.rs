@@ -1,58 +1,128 @@
-//! The guessed sizes a version rests on, as a person reads them before a print: each with
-//! its label, its value, its unit and what to measure.
+//! The guesses a version rests on, as a person reads them before a print: each guessed size
+//! with its label, its value and its unit, and each open question with no size behind it
+//! with the question's own text.
 //!
 //! Guarantees:
-//! - The order is the one every list of guesses keeps (the design verdict, the proof, the
-//!   Print review, the native confirmation, the print verdict and summary): first the
-//!   guesses a requirement of the contract rests on, in the contract's order, then the
-//!   guessed sizes no requirement lists, in the order the engine asks about them, then any
-//!   other guessed size. Each guess is listed once.
-//! - Read from the engine's typed result: the parameters' specs and values, and the
-//!   questions (whose order is the contract's). What to measure is the requirement's own
-//!   `note` where the model wrote one (the contract check's `data.note`), as one line of
-//!   visible characters of at most [`MEASURE_CHARS`]; otherwise a fixed sentence.
+//! - The list is the window's (`proof.ts` `guessesOf`), entry for entry and in the same
+//!   order; one fixture read by both sides pins it (`tests/fixtures/guesses.json`). It is
+//!   built from the engine's questions, in the engine's order, every open question once:
+//!   - a question with guessed sizes gives one entry per size (each size once);
+//!   - a question with no size behind it (a requirement that is itself a guess, a fit not
+//!     yet tried on this printer that cannot be checked, a bought device's number) gives
+//!     one entry with the question's text and no value;
+//!   - then the guessed sizes no requirement lists, in the order the engine asks about them,
+//!     then any other guessed size.
+//!
+//!   As in the window, a question whose requirement is shown as not met is a problem, not a
+//!   guess (its sizes come with the unlisted ones), and a checkable fit with no guessed size
+//!   (drawn with the printer's guessed clearances) is a note.
+//! - Text from outside is one line of visible characters, clipped: a label to
+//!   [`LABEL_CHARS`], a requirement's note to [`NOTE_CHARS`], a question to
+//!   [`QUESTION_CHARS`]. A question is made readable as in the window (`readable`): ids in
+//!   quotes or backticks become words.
+//! - A value is written with at most three decimals; degrees as "°", a count or a ratio with
+//!   no unit word ([`Guess::words`]). "deg" is only the stored unit's name.
+//! - The line of an entry is the same in the native confirmation, the Print review and the
+//!   CLI ([`Guess::line_with`]): "Guess: <label> <value> <unit>, measure the real thing it
+//!   stands for, or change it in Sizes", then ". Note: <note>" when the requirement has one;
+//!   "To measure: <question>" for an entry with no size.
 //! - A list that is shown is bounded: at most [`GUESS_LINES`] lines, then one line that
 //!   counts the rest; the cut is from the end, so the guesses a requirement rests on are the
 //!   last to go.
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::EngineResult;
+use crate::engine::{CheckStatus, EngineResult};
 
 /// How many guesses get a line each before the rest are counted in one line.
 pub const GUESS_LINES: usize = 6;
-/// The longest note, in characters, that says what to measure.
-pub const MEASURE_CHARS: usize = 200;
-/// What to measure for a guess a requirement rests on that has no note.
-pub const MEASURE_RESTING: &str = "measure the real thing it stands for";
-/// What to measure for a guessed size no requirement lists.
-pub const MEASURE_UNLISTED: &str = "measure the real thing it stands for, or change it in Sizes";
+/// The longest label of a guessed size, in characters.
+pub const LABEL_CHARS: usize = 80;
+/// The longest note of a requirement, in characters.
+pub const NOTE_CHARS: usize = 200;
+/// The longest question with no size behind it, in characters.
+pub const QUESTION_CHARS: usize = 300;
+/// What to do about a guessed size: the fixed sentence's ask, after the size.
+pub const MEASURE: &str = "measure the real thing it stands for, or change it in Sizes";
+/// The label of a line of a guessed size, and of the line that counts the rest.
+pub const GUESS_LABEL: &str = "Guess";
+/// The label of a line of a question with no size behind it.
+pub const ASKED_LABEL: &str = "To measure";
 
-/// One guessed size of a version.
+/// One guess of a version: a guessed size, or an open question with no size behind it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Guess {
-    /// The size's label.
+    /// A guessed size: its label. A question with no size behind it: the question's text.
     pub label: String,
-    /// The value the version was built with.
-    pub value: f64,
-    /// `mm`, `deg`, `count` or `ratio`.
+    /// The value the version was built with; `None` for a question with no size behind it.
+    #[serde(default)]
+    pub value: Option<f64>,
+    /// `mm`, `deg`, `count` or `ratio`; empty without a value.
+    #[serde(default)]
     pub unit: String,
-    /// What to measure, in plain words, with no full stop.
-    pub question: String,
-    /// The requirement of the contract it rests on; `None` for a size no requirement lists.
+    /// The note of the requirement the size rests on, when the model wrote one.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// The engine's question it comes from (a requirement, a device's number); `None` for a
+    /// guessed size no requirement lists.
     #[serde(default)]
     pub requirement: Option<String>,
 }
 
 impl Guess {
-    /// "Camera width 60 mm": the label, the value and the unit (none for a count or a ratio).
-    pub fn words(&self) -> String {
-        let value = number(self.value);
-        match self.unit.as_str() {
-            "mm" | "deg" => format!("{} {value} {}", self.label, self.unit),
-            _ => format!("{} {value}", self.label),
+    /// "Camera width 60 mm", "Angle 30°", "Slots 4": the label, the value and the unit (none
+    /// for a count or a ratio). `None` for a question with no size behind it.
+    pub fn words(&self) -> Option<String> {
+        self.words_with(&|text: &str, _| text.to_owned())
+    }
+
+    fn words_with(&self, clean: &dyn Fn(&str, usize) -> String) -> Option<String> {
+        let value = number(self.value?);
+        let label = clean(&self.label, LABEL_CHARS);
+        Some(match self.unit.as_str() {
+            "mm" => format!("{label} {value} mm"),
+            "deg" | "°" => format!("{label} {value}°"),
+            _ => format!("{label} {value}"),
+        })
+    }
+
+    /// The line of the entry, as its label and its text, with every piece of outside text
+    /// passed through `clean` (the text, the most characters): the native confirmation's
+    /// own cleaning, or [`crate::research::plain`].
+    pub fn line_with(&self, clean: impl Fn(&str, usize) -> String) -> (&'static str, String) {
+        match self.words_with(&clean) {
+            Some(words) => {
+                let note = self
+                    .note
+                    .as_deref()
+                    .map(|note| clean(note, NOTE_CHARS))
+                    .filter(|note| !note.is_empty());
+                let text = match note {
+                    Some(note) => format!("{words}, {MEASURE}. Note: {note}"),
+                    None => format!("{words}, {MEASURE}"),
+                };
+                (GUESS_LABEL, text)
+            }
+            None => (ASKED_LABEL, clean(&self.label, QUESTION_CHARS)),
         }
     }
+}
+
+/// The line that counts the guesses a shown list leaves out.
+pub fn more_line(more: usize) -> (&'static str, String) {
+    (GUESS_LABEL, format!("and {more} more"))
+}
+
+/// The lines of `guesses` as "<label>: <text>", bounded as every shown list is: the CLI's
+/// and the tests' form of what the confirmation and the Print review show.
+pub fn lines(guesses: &[Guess]) -> Vec<String> {
+    let (shown, more) = shown(guesses);
+    shown
+        .iter()
+        .map(|guess| guess.line_with(crate::research::plain))
+        .chain((more > 0).then(|| more_line(more)))
+        .map(|(label, text)| format!("{label}: {text}"))
+        .collect()
 }
 
 /// A value as a person writes it: no trailing zeros, at most three decimals.
@@ -66,7 +136,7 @@ fn number(value: f64) -> String {
     }
 }
 
-/// The guessed sizes of `result`, in the order of the module's guarantees.
+/// The guesses of `result`, in the order of the module's guarantees.
 pub fn guesses(result: &EngineResult) -> Vec<Guess> {
     let questions = result.questions.as_deref().unwrap_or_default();
     let unlisted_id = |requirement: &str, params: &[String]| {
@@ -74,54 +144,95 @@ pub fn guesses(result: &EngineResult) -> Vec<Guess> {
             .strip_prefix("param_")
             .is_some_and(|name| params == [name])
     };
-    let mut out: Vec<Guess> = Vec::new();
-    let mut add = |name: &str, requirement: Option<&str>| {
-        let Some(spec) = result.param_specs.get(name) else {
-            return;
-        };
-        if spec.provenance != "guessed" {
-            return;
-        }
-        let question = match requirement {
-            Some(id) => note_of(result, id).unwrap_or_else(|| MEASURE_RESTING.to_owned()),
-            None => MEASURE_UNLISTED.to_owned(),
-        };
-        out.push(Guess {
-            label: crate::research::plain(&spec.label, 80),
-            value: result.params.get(name).copied().unwrap_or(spec.default),
-            unit: spec.unit.clone(),
-            question,
-            requirement: requirement.map(str::to_owned),
-        });
+    let guessed = |name: &str| {
+        result
+            .param_specs
+            .get(name)
+            .is_some_and(|spec| spec.provenance == "guessed")
     };
+    let size = |name: &str, requirement: Option<&str>| {
+        let spec = &result.param_specs[name];
+        Guess {
+            label: crate::research::plain(&spec.label, LABEL_CHARS),
+            value: Some(result.params.get(name).copied().unwrap_or(spec.default)),
+            unit: spec.unit.clone(),
+            note: requirement.and_then(|id| note_of(result, id)),
+            requirement: requirement.map(str::to_owned),
+        }
+    };
+    let mut out: Vec<Guess> = Vec::new();
     let mut names: Vec<&str> = Vec::new();
-    // Those a requirement rests on, in the contract's order.
+    // The questions a requirement or a device asks, in the engine's order.
     for question in questions {
-        if unlisted_id(&question.requirement, &question.guessed_params) {
+        if unlisted_id(&question.requirement, &question.guessed_params)
+            || !open(result, &question.requirement, &question.guessed_params)
+        {
             continue;
         }
-        for name in &question.guessed_params {
-            if !names.contains(&name.as_str()) {
+        let sized: Vec<&str> = question
+            .guessed_params
+            .iter()
+            .map(String::as_str)
+            .filter(|name| guessed(name))
+            .collect();
+        if sized.is_empty() {
+            let text = readable(&crate::research::plain(&question.text, QUESTION_CHARS));
+            out.push(Guess {
+                label: if text.is_empty() {
+                    question.requirement.replace('_', " ")
+                } else {
+                    text
+                },
+                value: None,
+                unit: String::new(),
+                note: None,
+                requirement: Some(question.requirement.clone()),
+            });
+            continue;
+        }
+        for name in sized {
+            if !names.contains(&name) {
                 names.push(name);
-                add(name, Some(&question.requirement));
+                out.push(size(name, Some(&question.requirement)));
             }
         }
     }
-    // Then those no requirement lists, as the engine asks about them, then any other.
-    let asked = questions
+    // Then the guessed sizes no requirement lists (or whose requirement is not met), as the
+    // engine asks about them, then any other.
+    let rest: Vec<&str> = questions
         .iter()
-        .filter(|q| unlisted_id(&q.requirement, &q.guessed_params))
-        .flat_map(|q| q.guessed_params.iter().map(String::as_str));
-    let rest: Vec<&str> = asked
+        .flat_map(|q| q.guessed_params.iter().map(String::as_str))
         .chain(result.param_specs.keys().map(String::as_str))
         .collect();
     for name in rest {
-        if !names.contains(&name) {
+        if guessed(name) && !names.contains(&name) {
             names.push(name);
-            add(name, None);
+            out.push(size(name, None));
         }
     }
     out
+}
+
+/// Whether the question of `requirement` is open to the person, as the window shows it: not
+/// when its contract row is no warning, is not met (a problem), or is a checkable fit with no
+/// guessed size (a note). A question with no contract row (a device's) is open.
+fn open(result: &EngineResult, requirement: &str, params: &[String]) -> bool {
+    let Some(row) = result
+        .checks
+        .iter()
+        .filter(|check| check.id == "contract")
+        .find(|check| check.data["requirement"].as_str() == Some(requirement))
+    else {
+        return true;
+    };
+    let data = &row.data;
+    let named = params
+        .iter()
+        .any(|name| result.param_specs.contains_key(name));
+    let note = !named
+        && data["requirement_kind"].as_str() == Some("fit")
+        && data["not_checkable"].as_bool() != Some(true);
+    row.status == CheckStatus::Warn && data["met"].as_bool() != Some(false) && !note
 }
 
 /// The note of the contract requirement `id`, as one line, when the model wrote one.
@@ -132,7 +243,7 @@ fn note_of(result: &EngineResult, id: &str) -> Option<String> {
         .filter(|check| check.id == "contract")
         .find(|check| check.data["requirement"].as_str() == Some(id))
         .and_then(|check| check.data["note"].as_str())
-        .map(|note| crate::research::plain(note, MEASURE_CHARS))
+        .map(|note| crate::research::plain(note, NOTE_CHARS))
         .map(|note| note.trim_end_matches(['.', ' ']).to_owned())
         .filter(|note| !note.is_empty())
 }
@@ -145,6 +256,105 @@ pub fn shown(guesses: &[Guess]) -> (&[Guess], usize) {
     } else {
         (&guesses[..GUESS_LINES], guesses.len() - GUESS_LINES)
     }
+}
+
+fn is_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// The engine's sentence made readable as the window makes it (`proof.ts` `readable`):
+/// `a_name` and 'a_name' become "a name", mm2 and mm3 "mm²" and "mm³", "2 x 3" "2 × 3",
+/// "part(s)" "parts", and NOT "not".
+pub fn readable(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    // `name`: the name, its underscores spaces.
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '`'
+            && let Some(end) = chars[i + 1..].iter().position(|&c| c == '`')
+        {
+            out.extend(
+                chars[i + 1..i + 1 + end]
+                    .iter()
+                    .map(|&c| if c == '_' { ' ' } else { c }),
+            );
+            i += end + 2;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    // 'name' of letters, digits, underscores and dots: the name, each run of underscores and
+    // dots one space, trimmed.
+    let chars = out;
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\'' {
+            let run = chars[i + 1..]
+                .iter()
+                .take_while(|&&c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+                .count();
+            if run > 0 && chars.get(i + 1 + run) == Some(&'\'') {
+                let mut name = String::new();
+                for &c in &chars[i + 1..i + 1 + run] {
+                    if c == '_' || c == '.' {
+                        if !name.ends_with(' ') {
+                            name.push(' ');
+                        }
+                    } else {
+                        name.push(c);
+                    }
+                }
+                out.extend(name.trim().chars());
+                i += run + 2;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    // Whole words: mm2, mm3, NOT; then "<digit> x <digit>" and "word(s)".
+    let chars = out;
+    let mut out = String::with_capacity(chars.len());
+    let mut i = 0;
+    let boundary_before = |i: usize| i == 0 || !is_word(chars[i - 1]);
+    let boundary_after = |end: usize| end >= chars.len() || !is_word(chars[end]);
+    while i < chars.len() {
+        let rest: String = chars[i..chars.len().min(i + 4)].iter().collect();
+        if boundary_before(i) {
+            let mut swapped = false;
+            for (word, with) in [("mm2", "mm²"), ("mm3", "mm³"), ("NOT", "not")] {
+                if rest.starts_with(word) && boundary_after(i + word.len()) {
+                    out.push_str(with);
+                    i += word.len();
+                    swapped = true;
+                    break;
+                }
+            }
+            if swapped {
+                continue;
+            }
+        }
+        if i > 0
+            && chars[i - 1].is_ascii_digit()
+            && rest.starts_with(" x ")
+            && chars.get(i + 3).is_some_and(char::is_ascii_digit)
+        {
+            out.push_str(" × ");
+            i += 3;
+            continue;
+        }
+        if i > 0 && is_word(chars[i - 1]) && rest.starts_with("(s)") {
+            out.push('s');
+            i += 3;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -183,8 +393,7 @@ mod tests {
             "questions": [question("camera_height", &["cam_h"]),
                           question("camera_width", &["cam_w", "cam_h"]),
                           question("param_slots", &["slots"]),
-                          question("param_lip", &["lip"]),
-                          question("sample_phone_usb_c", &[])],
+                          question("param_lip", &["lip"])],
         }))
         .unwrap()
     }
@@ -192,7 +401,7 @@ mod tests {
     #[test]
     fn the_guesses_a_requirement_rests_on_come_first_and_each_once() {
         let found = guesses(&case());
-        let words: Vec<String> = found.iter().map(Guess::words).collect();
+        let words: Vec<String> = found.iter().filter_map(Guess::words).collect();
         assert_eq!(
             words,
             [
@@ -203,13 +412,24 @@ mod tests {
             ]
         );
         assert_eq!(
-            found[0].question,
-            "the bump, to where the back is flat. Then"
+            found[0].note.as_deref(),
+            Some("the bump, to where the back is flat. Then")
         );
         assert_eq!(found[0].requirement.as_deref(), Some("camera_height"));
-        assert_eq!(found[1].question, MEASURE_RESTING);
-        assert_eq!(found[2].question, MEASURE_UNLISTED);
+        assert_eq!(found[1].note, None);
         assert_eq!(found[2].requirement, None);
+        // The lines: the fixed ask after the size, the note after it, never "To measure:".
+        assert_eq!(
+            lines(&found),
+            [
+                "Guess: Camera height 21.5 mm, measure the real thing it stands for, or change \
+                 it in Sizes. Note: the bump, to where the back is flat. Then",
+                "Guess: Camera width 60 mm, measure the real thing it stands for, or change it \
+                 in Sizes",
+                "Guess: Slots 4, measure the real thing it stands for, or change it in Sizes",
+                "Guess: Lip 2 mm, measure the real thing it stands for, or change it in Sizes",
+            ]
+        );
     }
 
     #[test]
@@ -236,11 +456,67 @@ mod tests {
         }
         let all = guesses(&result);
         assert_eq!(all.len(), 12);
-        let (lines, more) = shown(&all);
+        let (shown_now, more) = shown(&all);
         assert_eq!(more, 6);
         // The guesses a requirement rests on are never the ones cut.
-        assert_eq!(lines[0].requirement.as_deref(), Some("camera_height"));
-        assert_eq!(lines[1].requirement.as_deref(), Some("camera_width"));
-        assert_eq!(lines.len(), GUESS_LINES);
+        assert_eq!(shown_now[0].requirement.as_deref(), Some("camera_height"));
+        assert_eq!(shown_now[1].requirement.as_deref(), Some("camera_width"));
+        assert_eq!(shown_now.len(), GUESS_LINES);
+        assert_eq!(lines(&all).last().unwrap(), "Guess: and 6 more");
+    }
+
+    /// The fixture the window's test reads too (`apps/desktop/tests/guesses-shared.test.ts`):
+    /// the same entries in the same order, the same lines, the same bound.
+    #[test]
+    fn the_shared_fixture_gives_the_entries_the_window_gives() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/guesses.json")).unwrap();
+        assert_eq!(fixture["guess_lines"], json!(GUESS_LINES));
+        let result: EngineResult = serde_json::from_value(fixture["result"].clone()).unwrap();
+        let found = guesses(&result);
+        let expected: Vec<Guess> = serde_json::from_value(fixture["entries"].clone()).unwrap();
+        assert_eq!(found, expected);
+        let shown_lines: Vec<String> = serde_json::from_value(fixture["lines"].clone()).unwrap();
+        assert_eq!(lines(&found), shown_lines);
+    }
+
+    #[test]
+    fn a_question_is_made_readable_as_the_window_makes_it() {
+        for (raw, read) in [
+            (
+                "Strap slot of 'case' was guessed",
+                "Strap slot of case was guessed",
+            ),
+            (
+                "the `camera_plateau` of 'phone_case.v2'",
+                "the camera plateau of phone case v2",
+            ),
+            (
+                "a 60 x 20 mm face, 3 mm2, 2 hole(s)",
+                "a 60 × 20 mm face, 3 mm², 2 holes",
+            ),
+            (
+                "NOT a NOTE; the case's opening",
+                "not a NOTE; the case's opening",
+            ),
+            ("an open 'quote and `tick", "an open 'quote and `tick"),
+        ] {
+            assert_eq!(readable(raw), read, "{raw}");
+        }
+    }
+
+    #[test]
+    fn degrees_are_written_with_the_degree_sign_and_counts_without_a_unit() {
+        let guess = |unit: &str, value: f64| Guess {
+            label: "Angle".into(),
+            value: Some(value),
+            unit: unit.into(),
+            note: None,
+            requirement: None,
+        };
+        assert_eq!(guess("deg", 30.0).words().unwrap(), "Angle 30°");
+        assert_eq!(guess("count", 4.0).words().unwrap(), "Angle 4");
+        assert_eq!(guess("ratio", 0.25).words().unwrap(), "Angle 0.25");
+        assert_eq!(guess("mm", 1.5).words().unwrap(), "Angle 1.5 mm");
     }
 }

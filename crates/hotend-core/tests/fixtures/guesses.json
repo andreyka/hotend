@@ -1,0 +1,113 @@
+{
+  "about": "One engine result read by the core (src/guesses.rs) and the window (apps/desktop/tests/guesses-shared.test.ts): both must list these entries in this order, show these lines and keep this bound. A synthetic case of 100 x 60 x 10 mm around the sample phone: a guessed size whose requirement has a note, a requirement not met (its size comes with the unlisted ones), a requirement that is itself a guess, a fit not yet tried that cannot be checked, a checkable fit (a note, no entry), two questions of the sample phone's data word for word, and two guessed sizes no requirement lists.",
+  "guess_lines": 6,
+  "result": {
+    "protocol": 0,
+    "op": "build",
+    "status": "ok",
+    "error": null,
+    "params": {"angle": 30.0, "cam_h": 20.0, "cam_w": 60.0, "lip": 2.0, "wall": 2.0},
+    "param_specs": {
+      "angle": {"default": 30.0, "min": 0.0, "max": 60.0, "unit": "deg", "label": "Angle", "provenance": "guessed"},
+      "cam_h": {"default": 20.0, "min": 10.0, "max": 40.0, "unit": "mm", "label": "Camera height", "provenance": "guessed"},
+      "cam_w": {"default": 60.0, "min": 40.0, "max": 80.0, "unit": "mm", "label": "Camera width", "provenance": "guessed"},
+      "lip": {"default": 2.0, "min": 0.0, "max": 5.0, "unit": "mm", "label": "Lip", "provenance": "guessed"},
+      "wall": {"default": 2.0, "min": 1.2, "max": 4.0, "unit": "mm", "label": "Wall", "provenance": "style"}
+    },
+    "checks": [
+      {
+        "id": "contract", "status": "warn", "severity": "error", "part": "case",
+        "message": "Camera opening width of 'case' (60 mm) depends on a value that was guessed (Camera width). Please measure it. Note: width of the bump, to where the back is flat Not checkable: Requirement 'camera_opening' (guessed) is not checkable: a dimension named in words has no place on the solid.",
+        "data": {
+          "kind": "requirement", "requirement": "camera_opening", "requirement_kind": "dimension", "provenance": "guessed",
+          "params": ["cam_w"], "parts": ["case"], "met": null,
+          "question": {"requirement": "camera_opening", "text": "Camera opening width of 'case' (60 mm) depends on a value that was guessed (Camera width). Please measure it. Note: width of the bump, to where the back is flat", "guessed_params": ["cam_w"]},
+          "note": "width of the bump, to where the back is flat", "not_checkable": true,
+          "reason": "a dimension named in words has no place on the solid"
+        }
+      },
+      {
+        "id": "contract", "status": "warn", "severity": "error", "part": "case",
+        "message": "Requirement 'camera_room' (standard) is not met: the outside is 104 x 60 x 10 mm. It rests on a guess: The outside of 'case' of at most 100 x 60 x 10 mm depends on a value that was guessed (Camera height). Please measure it.",
+        "data": {
+          "kind": "requirement", "requirement": "camera_room", "requirement_kind": "outer_max", "provenance": "standard",
+          "params": ["cam_h"], "parts": ["case"], "met": false,
+          "question": {"requirement": "camera_room", "text": "The outside of 'case' of at most 100 x 60 x 10 mm depends on a value that was guessed (Camera height). Please measure it.", "guessed_params": ["cam_h"]},
+          "note": "", "size": [100.0, 60.0, 10.0], "bounding_box": [104.0, 60.0, 10.0]
+        }
+      },
+      {
+        "id": "contract", "status": "warn", "severity": "error", "part": "case",
+        "message": "Strap slot of 'case' (12 mm) was guessed. Please measure it. Not checkable: Requirement 'strap_slot' (guessed) is not checkable: a dimension named in words has no place on the solid.",
+        "data": {
+          "kind": "requirement", "requirement": "strap_slot", "requirement_kind": "dimension", "provenance": "guessed",
+          "params": [], "parts": ["case"], "met": null,
+          "question": {"requirement": "strap_slot", "text": "Strap slot of 'case' (12 mm) was guessed. Please measure it.", "guessed_params": []},
+          "note": "", "not_checkable": true,
+          "reason": "a dimension named in words has no place on the solid"
+        }
+      },
+      {
+        "id": "contract", "status": "warn", "severity": "error", "part": "case",
+        "message": "Nobody has measured the snug fit (snap lid) between 'case' and 'lid' on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose. Not checkable: Requirement 'lid_snap' (guessed) is not checkable: the lid is not modelled yet.",
+        "data": {
+          "kind": "requirement", "requirement": "lid_snap", "requirement_kind": "fit", "provenance": "guessed",
+          "params": [], "parts": ["case", "lid"], "met": null,
+          "question": {"requirement": "lid_snap", "text": "Nobody has measured the snug fit (snap lid) between 'case' and 'lid' on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.", "guessed_params": []},
+          "note": "", "not_checkable": true, "reason": "the lid is not modelled yet"
+        }
+      },
+      {
+        "id": "contract", "status": "warn", "severity": "error", "part": "case",
+        "message": "Requirement 'hinge_fit' (standard) is met. It rests on a guess: Nobody has measured the loose fit (peg hole) between 'case' and 'hinge' on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.",
+        "data": {
+          "kind": "requirement", "requirement": "hinge_fit", "requirement_kind": "fit", "provenance": "standard",
+          "params": [], "parts": ["case", "hinge"], "met": true,
+          "question": {"requirement": "hinge_fit", "text": "Nobody has measured the loose fit (peg hole) between 'case' and 'hinge' on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.", "guessed_params": []},
+          "note": ""
+        }
+      },
+      {
+        "id": "reference_fit", "status": "warn", "severity": "error", "part": null,
+        "message": "Not fully proven: the model relies on 4 number(s) of the Sample phone (invented) that are not verified (camera_plateau, usb_c). 2 question(s) for the user say what to check.",
+        "data": {
+          "kind": "provenance", "proven": false, "unverified": [],
+          "questions": [
+            {"requirement": "sample_phone_camera_plateau", "text": "Sample phone (invented): Does the camera plateau fit the case's opening? Its 60 x 20 mm top face, the shape of its ends and the blend around it are estimates; its height (2.5 mm) and what is on it are stated. Print the opening alone first, or measure the plateau with a caliper.", "guessed_params": []},
+            {"requirement": "sample_phone_usb_c", "text": "Sample phone (invented): Does a plug go into the USB-C receptacle with the case on? Its centreline is taken as 4.6 mm from the back; the sample gives the 4.6 mm without naming the face. Look at the phone before you print the bottom wall.", "guessed_params": []}
+          ]
+        }
+      }
+    ],
+    "questions": [
+      {"requirement": "camera_opening", "text": "Camera opening width of 'case' (60 mm) depends on a value that was guessed (Camera width). Please measure it. Note: width of the bump, to where the back is flat", "guessed_params": ["cam_w"]},
+      {"requirement": "camera_room", "text": "The outside of 'case' of at most 100 x 60 x 10 mm depends on a value that was guessed (Camera height). Please measure it.", "guessed_params": ["cam_h"]},
+      {"requirement": "strap_slot", "text": "Strap slot of 'case' (12 mm) was guessed. Please measure it.", "guessed_params": []},
+      {"requirement": "lid_snap", "text": "Nobody has measured the snug fit (snap lid) between 'case' and 'lid' on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.", "guessed_params": []},
+      {"requirement": "hinge_fit", "text": "Nobody has measured the loose fit (peg hole) between 'case' and 'hinge' on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.", "guessed_params": []},
+      {"requirement": "param_angle", "text": "Angle 30° is Hotend's guess. Measure the real thing it stands for, or change it in Sizes.", "guessed_params": ["angle"]},
+      {"requirement": "param_lip", "text": "Lip 2 mm is Hotend's guess. Measure the real thing it stands for, or change it in Sizes.", "guessed_params": ["lip"]},
+      {"requirement": "sample_phone_camera_plateau", "text": "Sample phone (invented): Does the camera plateau fit the case's opening? Its 60 x 20 mm top face, the shape of its ends and the blend around it are estimates; its height (2.5 mm) and what is on it are stated. Print the opening alone first, or measure the plateau with a caliper.", "guessed_params": []},
+      {"requirement": "sample_phone_usb_c", "text": "Sample phone (invented): Does a plug go into the USB-C receptacle with the case on? Its centreline is taken as 4.6 mm from the back; the sample gives the 4.6 mm without naming the face. Look at the phone before you print the bottom wall.", "guessed_params": []}
+    ]
+  },
+  "entries": [
+    {"label": "Camera width", "value": 60.0, "unit": "mm", "note": "width of the bump, to where the back is flat", "requirement": "camera_opening"},
+    {"label": "Strap slot of case (12 mm) was guessed. Please measure it.", "value": null, "unit": "", "note": null, "requirement": "strap_slot"},
+    {"label": "Nobody has measured the snug fit (snap lid) between case and lid on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.", "value": null, "unit": "", "note": null, "requirement": "lid_snap"},
+    {"label": "Sample phone (invented): Does the camera plateau fit the case's opening? Its 60 × 20 mm top face, the shape of its ends and the blend around it are estimates; its height (2.5 mm) and what is on it are stated. Print the opening alone first, or measure the plateau with a caliper.", "value": null, "unit": "", "note": null, "requirement": "sample_phone_camera_plateau"},
+    {"label": "Sample phone (invented): Does a plug go into the USB-C receptacle with the case on? Its centreline is taken as 4.6 mm from the back; the sample gives the 4.6 mm without naming the face. Look at the phone before you print the bottom wall.", "value": null, "unit": "", "note": null, "requirement": "sample_phone_usb_c"},
+    {"label": "Camera height", "value": 20.0, "unit": "mm", "note": null, "requirement": null},
+    {"label": "Angle", "value": 30.0, "unit": "deg", "note": null, "requirement": null},
+    {"label": "Lip", "value": 2.0, "unit": "mm", "note": null, "requirement": null}
+  ],
+  "lines": [
+    "Guess: Camera width 60 mm, measure the real thing it stands for, or change it in Sizes. Note: width of the bump, to where the back is flat",
+    "To measure: Strap slot of case (12 mm) was guessed. Please measure it.",
+    "To measure: Nobody has measured the snug fit (snap lid) between case and lid on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.",
+    "To measure: Sample phone (invented): Does the camera plateau fit the case's opening? Its 60 × 20 mm top face, the shape of its ends and the blend around it are estimates; its height (2.5 mm) and what is on it are stated. Print the opening alone first, or measure the plateau with a caliper.",
+    "To measure: Sample phone (invented): Does a plug go into the USB-C receptacle with the case on? Its centreline is taken as 4.6 mm from the back; the sample gives the 4.6 mm without naming the face. Look at the phone before you print the bottom wall.",
+    "Guess: Camera height 20 mm, measure the real thing it stands for, or change it in Sizes",
+    "Guess: and 2 more"
+  ]
+}

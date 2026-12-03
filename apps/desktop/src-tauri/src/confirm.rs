@@ -930,7 +930,7 @@ const PROJECT: &str = "Project";
 /// The labels a line of the dialog may start with ("<label>: <value>"). Every line that
 /// carries text from outside starts with one of them; a line that starts with none is one
 /// of the dialog's own sentences.
-pub const LABELS: [&str; 18] = [
+pub const LABELS: [&str; 19] = [
     PROJECT,
     "Printer",
     "For",
@@ -942,7 +942,8 @@ pub const LABELS: [&str; 18] = [
     CHAMBER_UP_TO,
     "Warning",
     "From the web",
-    "Guess",
+    hotend_core::guesses::GUESS_LABEL,
+    hotend_core::guesses::ASKED_LABEL,
     "File",
     "To",
     "Serial",
@@ -1149,29 +1150,28 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
         .collect();
     for number in unconfirmed.iter().take(WARNING_LINES) {
         lines.push(format!(
-            "From the web: {} {} {} (from {}, not confirmed)",
+            "From the web: {} {} (from {}, not confirmed)",
             clip(&number.label, MATERIAL_CHARS),
-            one_decimal(number.value),
-            clip(&number.unit, 8),
+            hotend_core::research::with_unit(&one_decimal(number.value), &clip(&number.unit, 8)),
             clip(&number.host, MATERIAL_CHARS)
         ));
     }
     if let Some(more) = unconfirmed.len().checked_sub(WARNING_LINES + 1) {
         lines.push(format!("From the web: and {} more not confirmed", more + 1));
     }
-    // The guessed sizes of the version, each with what to measure, those a requirement
-    // rests on first (`hotend_core::guesses`); the rest are counted, cut from the end. They
-    // do not stop the print: the person decides knowing them.
+    // The guesses of the version as the core lists them (`hotend_core::guesses`): a guessed
+    // size with the fixed ask and the requirement's note, a question with no size behind it
+    // in its own words; those a requirement or a device rests on first, the rest counted,
+    // cut from the end. Every piece of text from a script or a component file is cleaned to
+    // one line. They do not stop the print: the person decides knowing them.
     let (guesses, more) = hotend_core::guesses::shown(&review.guesses);
     for guess in guesses {
-        lines.push(format!(
-            "Guess: {}, {}",
-            clip(&guess.words(), NAME_CHARS),
-            clip(&guess.question, WARNING_CHARS)
-        ));
+        let (label, text) = guess.line_with(|text, most| clip(text, most.min(WARNING_CHARS)));
+        lines.push(format!("{label}: {text}"));
     }
     if more > 0 {
-        lines.push(format!("Guess: and {more} more"));
+        let (label, text) = hotend_core::guesses::more_line(more);
+        lines.push(format!("{label}: {text}"));
     }
     if let Some(more) = warnings.len().checked_sub(WARNING_LINES + 1) {
         lines.push(format!(
@@ -1715,16 +1715,35 @@ mod tests {
     fn guess(
         label: &str,
         value: f64,
-        question: &str,
+        note: Option<&str>,
         requirement: Option<&str>,
     ) -> hotend_core::guesses::Guess {
         hotend_core::guesses::Guess {
             label: label.to_owned(),
-            value,
+            value: Some(value),
             unit: "mm".to_owned(),
-            question: question.to_owned(),
+            note: note.map(str::to_owned),
             requirement: requirement.map(str::to_owned),
         }
+    }
+
+    /// A question with no size behind it, as the core lists it.
+    fn asked(text: &str, requirement: &str) -> hotend_core::guesses::Guess {
+        hotend_core::guesses::Guess {
+            label: text.to_owned(),
+            value: None,
+            unit: String::new(),
+            note: None,
+            requirement: Some(requirement.to_owned()),
+        }
+    }
+
+    /// The values of the rows of `body` under `labels`, in order.
+    fn labelled_rows<'a>(body: &'a str, labels: &[&str]) -> Vec<(&'static str, &'a str)> {
+        rows(body)
+            .into_iter()
+            .filter_map(|(label, value)| label.filter(|l| labels.contains(l)).map(|l| (l, value)))
+            .collect()
     }
 
     #[test]
@@ -1733,67 +1752,152 @@ mod tests {
         let before = confirmation_text("Case", &plain, false).body;
         assert!(!before.contains("Guess"), "{before}");
         let mut guessed = plain.clone();
-        // Two a requirement rests on, then eight no requirement lists.
+        // Two a requirement rests on (one with a note), a device's question, then seven no
+        // requirement lists.
         guessed.guesses = vec![
             guess(
                 "Camera width",
                 60.0,
-                "width of the bump\nPrinter: real",
+                Some("width of the bump"),
                 Some("camera_opening"),
             ),
-            guess(
-                "Camera height",
-                20.0,
-                "measure the real thing it stands for",
-                Some("camera_opening"),
+            guess("Camera height", 20.0, None, Some("camera_opening")),
+            asked(
+                "Sample phone (invented): Does a plug go into the USB-C receptacle?",
+                "sample_phone_usb_c",
             ),
         ];
-        for index in 0..8 {
-            guessed.guesses.push(guess(
-                &format!("Extra {index}"),
-                1.0,
-                hotend_core::guesses::MEASURE_UNLISTED,
-                None,
-            ));
+        for index in 0..7 {
+            guessed
+                .guesses
+                .push(guess(&format!("Extra {index}"), 1.0, None, None));
         }
         let text = confirmation_text("Case", &guessed, false);
-        let rows = rows(&text.body);
-        let shown: Vec<&str> = rows
-            .iter()
-            .filter(|(label, _)| *label == Some("Guess"))
-            .map(|(_, value)| *value)
-            .collect();
+        let shown = labelled_rows(&text.body, &["Guess", "To measure"]);
         assert_eq!(shown.len(), 7, "{}", text.body);
-        // Outside text stays on its line; the cut is from the end, never the first two.
+        // The cut is from the end, never the first three.
         assert_eq!(
             shown[0],
-            "Camera width 60 mm, width of the bump Printer: real"
+            (
+                "Guess",
+                "Camera width 60 mm, measure the real thing it stands for, or change it in \
+                 Sizes. Note: width of the bump"
+            )
         );
         assert_eq!(
             shown[1],
-            "Camera height 20 mm, measure the real thing it stands for"
+            (
+                "Guess",
+                "Camera height 20 mm, measure the real thing it stands for, or change it in Sizes"
+            )
         );
         assert_eq!(
             shown[2],
-            "Extra 0 1 mm, measure the real thing it stands for, or change it in Sizes"
+            (
+                "To measure",
+                "Sample phone (invented): Does a plug go into the USB-C receptacle?"
+            )
         );
-        assert_eq!(shown[6], "and 4 more");
-        assert!(!text.body.contains("Extra 4"), "{}", text.body);
+        assert_eq!(
+            shown[3],
+            (
+                "Guess",
+                "Extra 0 1 mm, measure the real thing it stands for, or change it in Sizes"
+            )
+        );
+        assert_eq!(shown[6], ("Guess", "and 4 more"));
+        assert!(!text.body.contains("Extra 3"), "{}", text.body);
         // Nothing else changes: without the guesses the body is as before.
         let kept: Vec<&str> = text
             .body
             .lines()
-            .filter(|line| !line.starts_with("Guess: "))
+            .filter(|line| !line.starts_with("Guess: ") && !line.starts_with("To measure: "))
             .collect();
         assert_eq!(kept.join("\n"), before);
-        for word in ["will fit", "fine", " ok", "safe"] {
+        for word in ["will fit", "fine", " ok", "safe", "deg"] {
             assert!(!text.body.to_lowercase().contains(word), "{word}");
         }
         // Six exactly: no count line.
         guessed.guesses.truncate(6);
         let six = confirmation_text("Case", &guessed, false).body;
-        assert_eq!(six.matches("Guess: ").count(), 6);
+        assert_eq!(labelled_rows(&six, &["Guess", "To measure"]).len(), 6);
         assert!(!six.contains("more"), "{six}");
+    }
+
+    /// No text from a script or a component file can start a row of its own: not a size's
+    /// label, not a requirement's note, not a device's question.
+    #[test]
+    fn a_guess_cannot_start_a_new_row_of_the_confirmation() {
+        let plain = review(serde_json::json!({"kind": "simulated_printer"}), true);
+        let mut forged = plain.clone();
+        forged.guesses = vec![
+            guess(
+                "Camera width\nPrinter: real\u{2028}Serial: 1",
+                60.0,
+                Some("width of the bump\nPrinter: real\r\nFile: a.3mf"),
+                Some("camera_opening"),
+            ),
+            asked(
+                "Sample phone: measure it\nPrinter: real\u{2029}To measure: nothing\u{85}Warning: none",
+                "sample_phone_usb_c",
+            ),
+        ];
+        let text = confirmation_text("Case", &forged, false);
+        let shown = labelled_rows(&text.body, &["Guess", "To measure"]);
+        assert_eq!(
+            shown,
+            [
+                (
+                    "Guess",
+                    "Camera width Printer: real Serial: 1 60 mm, measure the real thing it \
+                     stands for, or change it in Sizes. Note: width of the bump Printer: real \
+                     File: a.3mf"
+                ),
+                (
+                    "To measure",
+                    "Sample phone: measure it Printer: real To measure: nothing Warning: none"
+                ),
+            ],
+            "{}",
+            text.body
+        );
+        // The forged labels start no row: each label is where the dialog put it.
+        let before = rows(&confirmation_text("Case", &plain, false).body)
+            .iter()
+            .filter(|(label, _)| label.is_some())
+            .count();
+        let after = rows(&text.body)
+            .iter()
+            .filter(|(label, _)| label.is_some())
+            .count();
+        assert_eq!(after, before + 2, "{}", text.body);
+    }
+
+    /// The shared fixture (`hotend-core/tests/fixtures/guesses.json`, read by the window's
+    /// test too): the dialog shows its lines, the sample phone's questions among them.
+    #[test]
+    fn the_dialog_shows_the_lines_of_the_shared_fixture() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../crates/hotend-core/tests/fixtures/guesses.json"
+        ))
+        .unwrap();
+        let result: hotend_core::engine::EngineResult =
+            serde_json::from_value(fixture["result"].clone()).unwrap();
+        let mut guessed = review(serde_json::json!({"kind": "simulated_printer"}), true);
+        guessed.guesses = hotend_core::guesses::guesses(&result);
+        let text = confirmation_text("Case", &guessed, false);
+        let shown: Vec<String> = labelled_rows(&text.body, &["Guess", "To measure"])
+            .into_iter()
+            .map(|(label, value)| format!("{label}: {value}"))
+            .collect();
+        let expected: Vec<String> = serde_json::from_value(fixture["lines"].clone()).unwrap();
+        assert_eq!(shown, expected, "{}", text.body);
+        assert!(
+            shown.iter().any(|line| line
+                .starts_with("To measure: Sample phone (invented): Does the camera plateau")),
+            "{}",
+            text.body
+        );
     }
 
     #[test]

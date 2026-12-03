@@ -281,11 +281,13 @@ fn says_more(verdict: &Printability, blocked: &PartBlocked) -> bool {
         .is_none_or(|plate| plate.sentence != blocked.sentence)
 }
 
-/// One `question` row per guessed size a requirement of the model rests on
-/// ([`crate::guesses`], in the contract's order), "<label> <value> <unit> is a guess: <what to
-/// measure>.", at most [`crate::guesses::GUESS_LINES`], then one row that counts the rest:
-/// the cut is from the end. Guessed sizes no requirement lists have no row here (the proof
-/// and the Print review name them). `None` when the catalogue cannot be read.
+/// One `question` row per guess a requirement of the model or a device's data rests on
+/// ([`crate::guesses`], in the engine's order): for a guessed size "<label> <value> <unit> is
+/// Hotend's guess. Measure the real thing it stands for.", then " Note: <note>." when the
+/// requirement has one; for a question with no size behind it, the question's text. At most
+/// [`crate::guesses::GUESS_LINES`], then one row that counts the rest: the cut is from the
+/// end. Guessed sizes no requirement lists have no row here (the proof and the Print review
+/// name them). `None` when the catalogue cannot be read.
 pub fn guess_rows(guesses: &[crate::guesses::Guess]) -> Option<Vec<VerdictRow>> {
     let book = RuleBook::builtin().ok()?;
     let catalogue = book.catalogue();
@@ -297,19 +299,21 @@ pub fn guess_rows(guesses: &[crate::guesses::Guess]) -> Option<Vec<VerdictRow>> 
     let (shown, more) = crate::guesses::shown(&resting);
     let mut out = Vec::new();
     for (index, guess) in shown.iter().enumerate() {
-        let words = guess.words();
+        let note = guess.note.as_deref().filter(|note| !note.is_empty());
+        let text = match (guess.words(), note) {
+            (Some(words), Some(note)) => catalogue.verdict(
+                "row.guess_note",
+                &[("guess", V::Text(&words)), ("note", V::Text(note))],
+            ),
+            (Some(words), None) => catalogue.verdict("row.guess", &[("guess", V::Text(&words))]),
+            (None, _) => {
+                catalogue.verdict("row.guess_asked", &[("question", V::Text(&guess.label))])
+            }
+        };
         out.push(VerdictRow {
             key: format!("guess:{index}"),
             kind: RowKind::Question,
-            text: catalogue
-                .verdict(
-                    "row.guess",
-                    &[
-                        ("guess", V::Text(&words)),
-                        ("measure", V::Text(&guess.question)),
-                    ],
-                )
-                .ok()?,
+            text: text.ok()?,
         });
     }
     if more > 0 {
@@ -952,14 +956,14 @@ pub(crate) mod tests {
     fn guess(
         label: &str,
         value: f64,
-        question: &str,
+        note: Option<&str>,
         requirement: Option<&str>,
     ) -> crate::guesses::Guess {
         crate::guesses::Guess {
             label: label.into(),
-            value,
+            value: Some(value),
             unit: "mm".into(),
-            question: question.into(),
+            note: note.map(Into::into),
             requirement: requirement.map(Into::into),
         }
     }
@@ -973,16 +977,11 @@ pub(crate) mod tests {
             guess(
                 "Camera width",
                 60.0,
-                "width of the bump, to where the back is flat",
+                Some("width of the bump, to where the back is flat"),
                 Some("camera_opening"),
             ),
-            guess("Lip", 2.0, crate::guesses::MEASURE_UNLISTED, None),
-            guess(
-                "Camera height",
-                20.5,
-                crate::guesses::MEASURE_RESTING,
-                Some("camera_opening"),
-            ),
+            guess("Lip", 2.0, None, None),
+            guess("Camera height", 20.5, None, Some("camera_opening")),
         ];
         let all = verdicts();
         // Planned: the guesses come first, as questions; the plan's rows follow unchanged.
@@ -998,12 +997,14 @@ pub(crate) mod tests {
                 (
                     "guess:0",
                     RowKind::Question,
-                    "Camera width 60 mm is a guess: width of the bump, to where the back is flat."
+                    "Camera width 60 mm is Hotend's guess. Measure the real thing it stands for. \
+                     Note: width of the bump, to where the back is flat."
                 ),
                 (
                     "guess:1",
                     RowKind::Question,
-                    "Camera height 20.5 mm is a guess: measure the real thing it stands for."
+                    "Camera height 20.5 mm is Hotend's guess. Measure the real thing it stands \
+                     for."
                 ),
                 (
                     "plate",
@@ -1041,16 +1042,31 @@ pub(crate) mod tests {
             guesses.push(guess(
                 &format!("Extra {index}"),
                 1.0,
-                "the hole",
+                Some("the hole"),
                 Some("holes"),
             ));
         }
+        // A question with no size behind it is a row of its own text.
+        guesses.insert(
+            3,
+            crate::guesses::Guess {
+                label: "Sample phone (invented): Does a plug go into the USB-C receptacle?".into(),
+                value: None,
+                unit: String::new(),
+                note: None,
+                requirement: Some("sample_phone_usb_c".into()),
+            },
+        );
         let asked = guess_rows(&guesses).unwrap();
         assert_eq!(asked.len(), 7);
         assert!(asked[0].text.starts_with("Camera width 60 mm"));
         assert!(asked[1].text.starts_with("Camera height 20.5 mm"));
+        assert_eq!(
+            asked[2].text,
+            "Sample phone (invented): Does a plug go into the USB-C receptacle?"
+        );
         assert_eq!(asked[6].key, "guess:more");
-        assert_eq!(asked[6].text, "And 3 more guesses.");
+        assert_eq!(asked[6].text, "And 4 more guesses.");
         for row in &asked {
             assert_eq!(row.kind, RowKind::Question);
             assert_eq!(says_never(&row.text), None, "{row:?}");

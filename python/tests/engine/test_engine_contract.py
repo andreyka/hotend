@@ -343,7 +343,9 @@ def test_a_guessed_dimension_says_what_to_measure_before_it_says_not_checkable()
     env.params = {"cam_w": 60.0, "cam_h": 20.0}
     (row,) = run_checks(env)
     question = row.data["question"]
-    assert question["text"].endswith(" To measure: width of the bump")
+    # The note is the assistant's own words, after Hotend's sentence: never "To measure:".
+    assert question["text"].endswith(". Please measure it. Note: width of the bump")
+    assert "To measure" not in question["text"]
     assert question["guessed_params"] == ["cam_w"]
     assert row.status == "warn" and row.data["not_checkable"] is True
     assert row.data["note"] == "width of the bump"

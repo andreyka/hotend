@@ -32,6 +32,8 @@ export type ProofLine = {
   guessed: string[];
   /** A guess with no size behind it: the line asks the maker to tell what they measured. */
   asksMeasurement: boolean;
+  /** The question the line asks, readable; absent for a line that asks none. */
+  asked?: string;
   /** "Fits not proven on this printer": the window adds what that means for now. */
   uncalibrated: boolean;
   /** How many clearances the engine is not sure of, on a line that says fits are not proven. */
@@ -54,7 +56,7 @@ export type ProofSpot = { part: string; at: [number, number, number]; label: str
 /**
  * One guess to measure: a guessed size (`param`, its label and its value with the unit), or
  * a requirement or a device's number with no size behind it (`param` and `value` null, the
- * label is the line's title).
+ * label is the question's text).
  */
 export type ProofGuess = { param: string | null; label: string; value: string | null; line: string | null };
 
@@ -388,6 +390,7 @@ function contractLine(result: CheckResult, specs: Record<string, ParamSpec>): Pr
     entries: [{ part: null, message: result.message, status: result.status }],
     guessed,
     asksMeasurement,
+    ...(asked ? { asked } : {}),
     uncalibrated: false,
     parts,
     unmet,
@@ -520,10 +523,11 @@ function group(id: ProofGroupId, title: string, lines: ProofLine[]): ProofGroup 
 }
 
 /**
- * The guesses of a result, each once, in the order they are asked about: the requirements
- * in the contract's order, each with the guessed sizes it rests on (or, resting on no size,
- * the requirement itself); then the guessed sizes no requirement lists, in the order of
- * Hotend's questions (`sizesOf`); then the device's numbers to measure.
+ * The guesses of a result, each once, in the order they are asked about, the core's order
+ * (`hotend_core::guesses`, pinned by `tests/guesses-shared.test.ts`): the requirements in
+ * the contract's order, each with the guessed sizes it rests on (or, resting on no size, the
+ * requirement's question); then the device's numbers to measure; then the guessed sizes no
+ * requirement lists, in the order of Hotend's questions (`sizesOf`).
  */
 function guessesOf(result: EngineResult | null | undefined, must: readonly ProofLine[], devices: readonly ProofLine[]): ProofGuess[] {
   const sizes = new Map(sizesOf(result).filter((size) => size.group === "measure").map((size) => [size.name, size]));
@@ -538,10 +542,12 @@ function guessesOf(result: EngineResult | null | undefined, must: readonly Proof
   for (const line of must) {
     if (line.unmet || line.status !== "warn" || line.icon !== "question") continue;
     if (line.guessed.length > 0) line.guessed.forEach((name) => size(name, line.key));
-    else if (line.asksMeasurement) out.push({ param: null, label: line.title, value: null, line: line.key });
+    else if (line.asksMeasurement) out.push({ param: null, label: line.asked || line.title, value: null, line: line.key });
   }
-  for (const name of sizes.keys()) size(name, null);
+  // The device's numbers rest on its data as a requirement rests on a guess: before the
+  // sizes no requirement lists, as the engine and the core order them.
   for (const line of devices) out.push({ param: null, label: line.title, value: null, line: line.key });
+  for (const name of sizes.keys()) size(name, null);
   return out;
 }
 

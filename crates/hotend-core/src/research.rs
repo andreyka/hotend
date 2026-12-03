@@ -1280,6 +1280,16 @@ pub fn number_text(value: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
+/// A number and its stored unit as a person reads them: "60 mm", "30°", "12 g"; a count or a
+/// ratio has no unit word. "deg" is only the stored unit's name.
+pub fn with_unit(number: &str, unit: &str) -> String {
+    match unit {
+        "deg" | "°" => format!("{number}°"),
+        "count" | "ratio" | "" => number.to_owned(),
+        unit => format!("{number} {unit}"),
+    }
+}
+
 fn evidence_words(evidence: &str) -> &'static str {
     match evidence {
         "page_text" => "quote checked against the page",
@@ -1920,11 +1930,10 @@ pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNum
                 .get(&params[0])
                 .map_or("", |spec| spec.provenance.as_str());
             let mut text = format!(
-                "{what} (`{}`) is {} {} and tagged `{provenance}`. It was set while the \
+                "{what} (`{}`) is {} and tagged `{provenance}`. It was set while the \
                  assistant was reading the web, and there is no page recorded for it.",
                 params[0],
-                number_text(note.value),
-                note.unit
+                with_unit(&number_text(note.value), &note.unit)
             );
             text.push_str(if note.state == "unconfirmed" {
                 " If the number is yours or you have checked it against the real thing, \
@@ -1964,32 +1973,27 @@ pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNum
         };
         let mut text = match (built, tagged.is_empty(), params.is_empty()) {
             (_, _, true) => format!(
-                "{what}: {} {} was found on the web ({host}). No parameter of this version \
+                "{what}: {} was found on the web ({host}). No parameter of this version \
                  names it, so Hotend cannot tell whether the model uses it as a fixed size \
                  in its code.",
-                number_text(note.value),
-                note.unit
+                with_unit(&number_text(note.value), &note.unit)
             ),
             (Some(built), false, _) if !same_number(built, note.value) => format!(
-                "{what} (`{}`) was changed from the web value {} {} ({host}) to {} {}.",
+                "{what} (`{}`) was changed from the web value {} ({host}) to {}.",
                 params[0],
-                number_text(note.value),
-                note.unit,
-                number_text(built),
-                note.unit
+                with_unit(&number_text(note.value), &note.unit),
+                with_unit(&number_text(built), &note.unit)
             ),
             (_, true, _) => format!(
-                "{what} (`{}`) is {} {}, the value found on the web ({host}), although the \
+                "{what} (`{}`) is {}, the value found on the web ({host}), although the \
                  model does not say so.",
                 params[0],
-                number_text(note.value),
-                note.unit
+                with_unit(&number_text(note.value), &note.unit)
             ),
             _ => format!(
-                "{what} (`{}`) is {} {}, taken from the web ({host}).",
+                "{what} (`{}`) is {}, taken from the web ({host}).",
                 params[0],
-                number_text(note.value),
-                note.unit
+                with_unit(&number_text(note.value), &note.unit)
             ),
         };
         let _ = write!(text, " The page says: \"{}\". {checked}", note.quote);

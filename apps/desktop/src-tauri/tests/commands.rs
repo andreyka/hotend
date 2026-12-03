@@ -371,9 +371,11 @@ async fn only_the_native_prompt_confirms_a_print() {
             "Warning: Hotend assumes a 0.4 mm nozzle: the nozzle size was not set in the \
              settings. Check that the printer has a 0.4 mm nozzle before you confirm",
             // The cable box's guessed sizes, the power strip's room first.
-            "Guess: Inside width 120 mm, measure the real thing it stands for",
-            "Guess: Inside depth 60 mm, measure the real thing it stands for",
-            "Guess: Cable slot 12 mm, measure the real thing it stands for",
+            "Guess: Inside width 120 mm, measure the real thing it stands for, or change it in \
+             Sizes",
+            "Guess: Inside depth 60 mm, measure the real thing it stands for, or change it in \
+             Sizes",
+            "Guess: Cable slot 12 mm, measure the real thing it stands for, or change it in Sizes",
             "",
             "These numbers are rough estimates from the stand-in slicer.",
             lines[own_end - 1],

@@ -1498,16 +1498,23 @@ pub struct WebNumber {
     pub text: String,
 }
 
-/// A guessed size of a version (`hotend_core::guesses::Guess`).
+/// A guess of a version (`hotend_core::guesses::Guess`): a guessed size, or an open question
+/// with no size behind it.
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct Guess {
+    /// A guessed size: its label. A question with no size behind it: the question's text.
     pub label: String,
-    pub value: Num,
-    /// `mm`, `deg`, `count` or `ratio`.
+    /// The value the version was built with; `null` for a question with no size behind it.
+    #[serde(default)]
+    pub value: Option<Num>,
+    /// `mm`, `deg`, `count` or `ratio`; empty without a value.
+    #[serde(default)]
     pub unit: String,
-    /// What to measure, in plain words, with no full stop.
-    pub question: String,
-    /// The requirement of the contract it rests on; `null` for a size no requirement lists.
+    /// The note of the requirement the size rests on, when the model wrote one.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// The engine's question it comes from (a requirement, a device's number); `null` for a
+    /// guessed size no requirement lists.
     #[serde(default)]
     pub requirement: Option<String>,
 }

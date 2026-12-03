@@ -760,7 +760,9 @@ export const S = {
     // confirmation dialog lists them ("From the web: ... (from host, not confirmed)").
     web: {
       title: "Numbers from the web, not confirmed",
-      line: (label: string, value: string, unit: string, host: string) => `${label} ${value} ${unit} (from ${host}, not confirmed)`,
+      // The unit as people write it: "°" for degrees, no word for a count or a ratio.
+      line: (label: string, value: string, unit: string, host: string) =>
+        `${label} ${unit === "deg" || unit === "°" ? `${value}°` : unit === "count" || unit === "ratio" || unit === "" ? value : `${value} ${unit}`} (from ${host}, not confirmed)`,
       more: (n: number) => `and ${n} more not confirmed`,
     },
     folder: {
@@ -790,9 +792,12 @@ export const S = {
       if (layer !== null) return `You stopped ${what} at layer ${layer}.`;
       return percent !== null ? `You stopped ${what} at ${percent}\u00a0%.` : `You stopped ${what}.`;
     },
-    // The guessed sizes as the confirmation dialog lists them ("Guess: ...").
+    // The guesses as the confirmation dialog lists them (`hotend_core::guesses`): a guessed
+    // size with the fixed ask and the requirement's note; a question with no size behind it.
     guess: {
-      line: (words: string, question: string) => `Guess: ${words}, ${question}`,
+      sized: (words: string, note: string | null) =>
+        note ? `Guess: ${words}, measure the real thing it stands for, or change it in Sizes. Note: ${note}` : `Guess: ${words}, measure the real thing it stands for, or change it in Sizes`,
+      asked: (question: string) => `To measure: ${question}`,
       more: (n: number) => `Guess: and ${n} more`,
     },
     aiNote: "Hotend's note",

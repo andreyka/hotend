@@ -610,7 +610,13 @@ describe("a slice made before Hotend-made plate previews were switched on", () =
 });
 
 describe("the guesses before a print (the review said only how many numbers were guesses)", () => {
-  const guess = (label: string, value: number, question: string, requirement: string | null) => ({ label, value, unit: "mm", question, requirement });
+  const guess = (label: string, value: number | null, note: string | null, requirement: string | null, unit = "mm") => ({
+    label,
+    value,
+    unit: value === null ? "" : unit,
+    note,
+    requirement,
+  });
   const review = (guesses: ReturnType<typeof guess>[]): PrintReview =>
     ({
       job: job("pending"),
@@ -628,18 +634,20 @@ describe("the guesses before a print (the review said only how many numbers were
   it("names each guess with what to measure, as the dialog does: six at most, cut from the end", async () => {
     const guesses = [
       guess("Camera width", 60, "width of the bump, to where the back is flat", "camera_opening"),
-      guess("Camera height", 20.5, "measure the real thing it stands for", "camera_opening"),
-      ...Array.from({ length: 6 }, (_, index) => guess(`Extra ${String(index)}`, 1, "measure the real thing it stands for, or change it in Sizes", null)),
+      guess("Camera height", 20.5, null, "camera_opening"),
+      guess("Sample phone (invented): Does a plug go into the USB-C receptacle?", null, null, "sample_phone_usb_c"),
+      guess("Tilt", 15, null, null, "deg"),
+      ...Array.from({ length: 4 }, (_, index) => guess(`Extra ${String(index)}`, 1, null, null)),
     ];
     await open({}, <PrintPanel />, { slice: slice(1), preparation: plates(1), review: review(guesses), wantReview: true });
     const lines = [...screen.getByTestId("review-guesses").querySelectorAll("li")].map((line) => line.textContent);
     expect(lines).toEqual([
-      "Guess: Camera width 60 mm, width of the bump, to where the back is flat",
-      "Guess: Camera height 20.5 mm, measure the real thing it stands for",
+      "Guess: Camera width 60 mm, measure the real thing it stands for, or change it in Sizes. Note: width of the bump, to where the back is flat",
+      "Guess: Camera height 20.5 mm, measure the real thing it stands for, or change it in Sizes",
+      "To measure: Sample phone (invented): Does a plug go into the USB-C receptacle?",
+      "Guess: Tilt 15°, measure the real thing it stands for, or change it in Sizes",
       "Guess: Extra 0 1 mm, measure the real thing it stands for, or change it in Sizes",
       "Guess: Extra 1 1 mm, measure the real thing it stands for, or change it in Sizes",
-      "Guess: Extra 2 1 mm, measure the real thing it stands for, or change it in Sizes",
-      "Guess: Extra 3 1 mm, measure the real thing it stands for, or change it in Sizes",
       "Guess: and 2 more",
     ]);
     // Nothing blocks: the button that starts the print is there as before.
@@ -662,7 +670,11 @@ describe("the guesses before a print (the review said only how many numbers were
     const resting = await at([guess("Camera width", 60, "width of the bump", "camera_opening")])();
     expect(resting).toMatchObject({ icon: "question", sentence: S.verdict.checkNumbers });
     cleanup();
-    const unlisted = await at([guess("Lip", 2, "measure the real thing it stands for, or change it in Sizes", null)])();
+    // A question with no size behind it (a device's number) counts as much as a size.
+    const device = await at([guess("Sample phone (invented): Does a plug go into the USB-C receptacle?", null, null, "sample_phone_usb_c")])();
+    expect(device).toMatchObject({ icon: "question", sentence: S.verdict.checkNumbers });
+    cleanup();
+    const unlisted = await at([guess("Lip", 2, null, null)])();
     expect(unlisted?.icon).not.toBe("question");
   });
 });

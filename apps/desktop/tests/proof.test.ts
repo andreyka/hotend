@@ -152,7 +152,7 @@ function guessed(checks: unknown[], questions: unknown[] = [], extra: Record<str
 
 const CAM_Q = {
   requirement: "camera_opening",
-  text: "Camera opening width of 'case' (60 mm) depends on a value that was guessed (Camera width). Please measure it. To measure: width of the bump",
+  text: "Camera opening width of 'case' (60 mm) depends on a value that was guessed (Camera width). Please measure it. Note: width of the bump",
   guessed_params: ["cam_w"],
 };
 

@@ -74,9 +74,12 @@ def test_the_prompt_stays_short() -> None:
     # four cards added that day took 75 characters (14259), the pointer to the recipes 148
     # (14407); on 2026-11-28 "builds at its defaults in PLA and PETG" 19 more (14426). 12000
     # until 2026-11-22; the rules on facts the harness gets itself and the components
-    # section added about 2100 characters. On 2026-12-03 the rule on openings for a bought
-    # thing's features took about 390, paid for by shorter examples elsewhere (14491).
-    assert 4000 < len(SYSTEM_PROMPT) < 14500, len(SYSTEM_PROMPT)
+    # section added about 2100 characters. 15000 since 2026-12-03 (the value accepted on
+    # another branch): room for the rule that every opening for a bought thing's feature is
+    # critical, like its body (about 390), without trimming the examples that teach what the
+    # rules alone do not say (a camera opening that may need widening, a snap printed across
+    # its layers).
+    assert 4000 < len(SYSTEM_PROMPT) < 15000, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
 

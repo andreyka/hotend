@@ -402,28 +402,42 @@ function WebNumbers({ review }: { review: PrintReview }) {
   );
 }
 
+/** How many guesses get a line each before the rest are counted: the core's `GUESS_LINES`. */
+export const GUESS_LINES = 6;
+
 /** A guessed size as the dialog writes it (`hotend_core::guesses::Guess::words`): the label,
- *  the value with at most three decimals, and the unit (none for a count or a ratio). */
-export function guessWords(guess: Pick<Guess, "label" | "value" | "unit">): string {
+ *  the value with at most three decimals, and the unit ("°" for degrees, none for a count or
+ *  a ratio). Null for a question with no size behind it. */
+export function guessWords(guess: Pick<Guess, "label" | "value" | "unit">): string | null {
+  if (guess.value === null || guess.value === undefined) return null;
   const value = String(Number(guess.value.toFixed(3)));
-  return guess.unit === "mm" || guess.unit === "deg" ? `${guess.label} ${value} ${guess.unit}` : `${guess.label} ${value}`;
+  if (guess.unit === "mm") return `${guess.label} ${value} mm`;
+  return guess.unit === "deg" || guess.unit === "°" ? `${guess.label} ${value}°` : `${guess.label} ${value}`;
+}
+
+/** The line of a guess, word for word the line of the confirmation dialog and of the CLI
+ *  (`hotend_core::guesses::Guess::line_with`). */
+export function guessLine(guess: Guess): string {
+  const words = guessWords(guess);
+  return words === null ? S.print.guess.asked(guess.label) : S.print.guess.sized(words, guess.note ?? null);
 }
 
 /**
- * The guessed sizes of the version, as the confirmation dialog lists them (`confirm.rs`):
- * one line each with what to measure, those a requirement rests on first, at most six, the
- * rest counted. They do not stop the print; the person decides knowing them.
+ * The guesses of the version, as the confirmation dialog lists them (`confirm.rs`): a
+ * guessed size with what to do and the requirement's note, a question with no size behind
+ * it in its own words; those a requirement or a device rests on first, at most six, the rest
+ * counted. They do not stop the print; the person decides knowing them.
  */
 function Guesses({ review }: { review: PrintReview }) {
   const guesses = review.guesses ?? [];
   if (guesses.length === 0) return null;
-  const more = guesses.length - WEB_LINES;
+  const more = guesses.length - GUESS_LINES;
   return (
     <ul className="t-ui space-y-0.5 text-app-text-2" data-testid="review-guesses">
-      {guesses.slice(0, more > 0 ? WEB_LINES : guesses.length).map((guess, index) => (
+      {guesses.slice(0, more > 0 ? GUESS_LINES : guesses.length).map((guess, index) => (
         <li key={`${guess.label}:${String(index)}`} className="flex gap-2">
           <StatusIcon kind="question" className="mt-px" />
-          <span className="min-w-0 flex-1">{S.print.guess.line(guessWords(guess), guess.question)}</span>
+          <span className="min-w-0 flex-1">{guessLine(guess)}</span>
         </li>
       ))}
       {more > 0 ? <li className="pl-6">{S.print.guess.more(more)}</li> : null}

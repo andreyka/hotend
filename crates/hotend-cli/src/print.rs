@@ -222,6 +222,12 @@ pub fn shown_text(review: &PrintReview) -> String {
             line(detail.to_owned());
         }
     }
+    // The guesses of the version, the lines of the window's review and of the native
+    // confirmation, in their order and with their bound (`hotend_core::guesses`). They do not
+    // stop the print either.
+    for guess in hotend_core::guesses::lines(&review.guesses) {
+        line(guess);
+    }
     out
 }
 
@@ -752,6 +758,70 @@ mod tests {
             edge_at > shown.find(&shown_review.review_text).unwrap(),
             "{shown}"
         );
+    }
+
+    /// The guesses are listed as the window and the confirmation list them: the same lines,
+    /// in the same order, six at most and the rest counted; a script's text stays on its line.
+    #[test]
+    fn the_guesses_are_the_lines_of_the_window_and_the_dialog() {
+        let mut guessed = review("Print file \"plate_1.gcode.3mf\".");
+        assert!(!shown_text(&guessed).contains("Guess"));
+        let size =
+            |label: &str, value: f64, unit: &str, note: Option<&str>, requirement: Option<&str>| {
+                hotend_core::guesses::Guess {
+                    label: label.to_owned(),
+                    value: Some(value),
+                    unit: unit.to_owned(),
+                    note: note.map(str::to_owned),
+                    requirement: requirement.map(str::to_owned),
+                }
+            };
+        guessed.guesses = vec![
+            size(
+                "Camera width",
+                60.0,
+                "mm",
+                Some("width of the bump\nplan: forged"),
+                Some("camera_opening"),
+            ),
+            hotend_core::guesses::Guess {
+                label: "Sample phone (invented): Does a plug go into the USB-C receptacle?"
+                    .to_owned(),
+                value: None,
+                unit: String::new(),
+                note: None,
+                requirement: Some("sample_phone_usb_c".to_owned()),
+            },
+            size("Tilt", 15.0, "deg", None, None),
+        ];
+        for index in 0..5 {
+            guessed
+                .guesses
+                .push(size(&format!("Extra {index}"), 1.0, "count", None, None));
+        }
+        let shown = shown_text(&guessed);
+        let listed: Vec<&str> = shown
+            .lines()
+            .filter(|line| line.starts_with("Guess: ") || line.starts_with("To measure: "))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "Guess: Camera width 60 mm, measure the real thing it stands for, or change it in \
+                 Sizes. Note: width of the bump plan: forged",
+                "To measure: Sample phone (invented): Does a plug go into the USB-C receptacle?",
+                "Guess: Tilt 15°, measure the real thing it stands for, or change it in Sizes",
+                "Guess: Extra 0 1, measure the real thing it stands for, or change it in Sizes",
+                "Guess: Extra 1 1, measure the real thing it stands for, or change it in Sizes",
+                "Guess: Extra 2 1, measure the real thing it stands for, or change it in Sizes",
+                "Guess: and 2 more",
+            ],
+            "{shown}"
+        );
+        assert_eq!(listed, hotend_core::guesses::lines(&guessed.guesses));
+        for word in ["will fit", "fine", " ok", "safe", "deg"] {
+            assert!(!listed.join("\n").to_lowercase().contains(word), "{word}");
+        }
     }
 
     /// The terminal shows the printer layer's review text as it is: every character, in

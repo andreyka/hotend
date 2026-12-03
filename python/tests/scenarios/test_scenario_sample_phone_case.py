@@ -212,10 +212,10 @@ def test_what_cannot_be_measured_is_asked_not_claimed(jobs):
     plateau = next(q for q in result["questions"]
                    if q["requirement"] == "sample_phone_camera_plateau")
     assert stated("camera_plateau")["question"] in plateau["text"]
-    # A requirement's note ends its question as what to measure.
+    # A requirement's note ends its question as a note, after Hotend's sentence.
     window = next(q for q in result["questions"] if q["requirement"] == "camera_window")
     assert window["text"].endswith(
-        "To measure: " + requirement(result, "camera_window")["data"]["note"].strip())
+        "Note: " + requirement(result, "camera_window")["data"]["note"].strip())
     assert "is not protected" in result["stdout"]
 
 
