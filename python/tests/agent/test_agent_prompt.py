@@ -74,7 +74,8 @@ def test_the_prompt_stays_short() -> None:
     # four cards added that day took 75 characters (14259), the pointer to the recipes 148
     # (14407); on 2026-11-28 "builds at its defaults in PLA and PETG" 19 more (14426). 12000
     # until 2026-11-22; the rules on facts the harness gets itself and the components
-    # section added about 2100 characters.
+    # section added about 2100 characters. On 2026-12-03 the rule on openings for a bought
+    # thing's features took about 390, paid for by shorter examples elsewhere (14491).
     assert 4000 < len(SYSTEM_PROMPT) < 14500, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
@@ -294,6 +295,14 @@ def test_the_prompt_tells_the_agent_that_components_exist() -> None:
         "Tell the maker where the numbers come from",
         "name the features whose numbers are not verified and what that means for the fit",
         "offer research or a test print of that area instead of a measurement",
+        # An opening for a bought thing's feature is critical, like its body, and never an
+        # unsourced number in silence: a source, or a guess that says what to measure.
+        ("every opening, cut-out, slot or pocket that must match a feature of a bought thing "
+         "(like its body)"),
+        ("Each number of an opening for a device feature comes from a component, the maker's "
+         "accessory drawing or a recorded source; otherwise it is a `guessed` parameter in a "
+         "requirement whose `note` says what to measure and from where (for a raised feature, "
+         "out to where the surface is flat, not only its top)"),
     ):
         assert rule in text, rule
     # No device is promised by name: what is there is what `list_components` answers.
