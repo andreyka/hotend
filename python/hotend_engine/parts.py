@@ -183,9 +183,11 @@ def summarize(part: NamedPart, material: Material | None = None) -> dict:
     }
 
 
-def save_parts(parts: list[NamedPart], job_dir: Path, notes: dict | None = None) -> bool:
-    """Write model.brep and model.parts.json. The B-rep file is written without any
-    triangulation the shapes may carry, so tessellation settings never leak into it.
+def save_parts(parts: list[NamedPart], job_dir: Path, notes: dict | None = None, *,
+               brep_name: str = BREP_NAME, index_name: str = INDEX_NAME) -> bool:
+    """Write model.brep and model.parts.json (or the same pair under other names: the test
+    pieces of a build). The B-rep file is written without any triangulation the shapes may
+    carry, so tessellation settings never leak into it.
 
     `notes` is the `print` object (`orientations`, `fits`). Returns False when the declared
     cards had to be left out because the file would have grown too large."""
@@ -195,13 +197,13 @@ def save_parts(parts: list[NamedPart], job_dir: Path, notes: dict | None = None)
 
     written = BRepTools.Write_s(
         Compound([part.shape for part in parts]).wrapped,
-        str(job_dir / BREP_NAME),
+        str(job_dir / brep_name),
         False,
         False,
         TopTools_FormatVersion.TopTools_FormatVersion_CURRENT,
     )
     if not written:
-        raise OSError(f"could not write {BREP_NAME}")
+        raise OSError(f"could not write {brep_name}")
     index = {
         "protocol": PROTOCOL_VERSION,
         "parts": [{"name": part.name, "color": part.color} for part in parts],
@@ -213,7 +215,7 @@ def save_parts(parts: list[NamedPart], job_dir: Path, notes: dict | None = None)
         if len(json.dumps(index, indent=1).encode("utf-8")) > MAX_NOTES_BYTES:
             index["print"] = {**notes, "fits": None, "fits_left_out": True}
             complete = False
-    (job_dir / INDEX_NAME).write_text(json.dumps(index, indent=1) + "\n", encoding="utf-8")
+    (job_dir / index_name).write_text(json.dumps(index, indent=1) + "\n", encoding="utf-8")
     return complete
 
 

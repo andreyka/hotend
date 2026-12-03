@@ -22,7 +22,8 @@ pub use result::{
     Artifacts, BBox, CalibrationChange, CheckResult, CheckSeverity, CheckStatus, ComponentUse,
     DocEntry, EngineError, EngineResult, EngineStatus, Gauge, GaugeClearance, GaugeDimension,
     InvalidResult, Orientation, ParamSpec, PartSummary, Plate, PlateItem, PlateLayout, Question,
-    SweepFailure, SweepReport, SweepRequirement, SweepSample, Unplaced,
+    SweepFailure, SweepReport, SweepRequirement, SweepSample, TEST_PIECE_LABEL_CHARS, TestPiece,
+    Unplaced,
 };
 
 /// The protocol version this build speaks.

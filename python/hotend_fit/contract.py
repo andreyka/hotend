@@ -20,14 +20,17 @@ Guarantees:
 This module is data and validation only. The engine's `contract` check
 (`hotend_engine.checks.contract`) measures the requirements on the built solids.
 
-Two smaller declarations of a model script are validated here as well, because they name the
-same parts: `ASSEMBLY` (which part mates with which; data only, no check reads it yet) and
-`PRINT` (the orientation a part prefers on the bed, read by the engine's print preparation).
+Three smaller declarations of a model script are validated here as well, because they name
+the same parts: `ASSEMBLY` (which part mates with which; data only, no check reads it yet),
+`PRINT` (the orientation a part prefers on the bed, read by the engine's print preparation)
+and `TEST_PIECES` (regions of a part to print alone first, to try an opening that rests on a
+guess; the engine cuts them at build, `hotend_engine.region_pieces`).
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -333,11 +336,76 @@ def parse_print(raw: Any) -> PrintHints:
     return PrintHints.model_validate({"parts": raw})
 
 
+# TEST_PIECES (docs/PROTOCOL.md section 4.1). The margin is a design choice: room for a clean
+# edge round an opening, so that the piece shows the whole opening and some wall around it.
+MAX_TEST_PIECES = 4
+DEFAULT_TEST_PIECE_MARGIN_MM = 5.0
+MAX_TEST_PIECE_LABEL = 60
+_AROUND = r"^[a-z][a-z0-9_]{0,31}\.[a-z][a-z0-9_]{0,31}$"
+Size = Annotated[float, Field(ge=1, le=300)]
+
+
+def _plain_line(text: str) -> bool:
+    """True for text of one line with nothing that changes how it is laid out: no control,
+    format, separator or private character, and no white space but the plain space."""
+    return all(c == " " or not (c.isspace() or unicodedata.category(c)[0] in "CZ")
+               for c in text)
+
+
+class PieceBox(_Strict):
+    """A box in the part's model frame: its centre and its size along x, y and z, mm."""
+
+    center: tuple[float, float, float]
+    size: tuple[Size, Size, Size]
+
+
+class RegionPiece(_Strict):
+    """One entry of TEST_PIECES: the region of `part` to print alone, either `around` a
+    feature of a bought device the build used (`<component>.<feature>`) or a `box`."""
+
+    part: Name
+    around: Annotated[str, Field(pattern=_AROUND)] | None = None
+    box: PieceBox | None = None
+    margin: Annotated[float, Field(ge=2, le=30)] = DEFAULT_TEST_PIECE_MARGIN_MM
+    tests: tuple[Name, ...] | None = Field(default=None, min_length=1, max_length=16)
+    label: str = Field(default="", max_length=MAX_TEST_PIECE_LABEL)
+
+    @model_validator(mode="after")
+    def _one_region(self) -> RegionPiece:
+        if (self.around is None) == (self.box is None):
+            raise ValueError("give exactly one of around or box")
+        if self.box is not None and self.tests is None:
+            raise ValueError("a box needs tests: the sizes or requirements it tries")
+        if not _plain_line(self.label):
+            raise ValueError("label must be plain text on one line")
+        return self
+
+
+class RegionPieces(_Strict):
+    """TEST_PIECES of a model script: region name -> the piece."""
+
+    pieces: dict[Name, RegionPiece] = Field(max_length=MAX_TEST_PIECES)
+
+    @model_validator(mode="after")
+    def _short_names(self) -> RegionPieces:
+        for name, piece in self.pieces.items():
+            if len(piece.part) + 1 + len(name) > 32:
+                raise ValueError(f"the piece {piece.part}_{name} has a name longer than 32 "
+                                 "characters; use a shorter region name")
+        return self
+
+
+def parse_test_pieces(raw: Any) -> RegionPieces:
+    """Validate a TEST_PIECES value (`{"camera": {"part": "case", "around": ...}}`). Raises
+    pydantic.ValidationError; the error locations start with `pieces`."""
+    return RegionPieces.model_validate({"pieces": raw})
+
+
 def describe_errors(exc: Any, limit: int = 4) -> str:
     """A pydantic ValidationError as one sentence that names each bad field."""
-    # ASSEMBLY and PRINT are written as bare dicts and validated inside a wrapper field
+    # ASSEMBLY, PRINT and TEST_PIECES are written as bare dicts and validated inside a wrapper field
     # that the script never typed; it is not part of the field's name.
-    wrapper = {"Assembly": "mates", "PrintHints": "parts"}.get(getattr(exc, "title", ""))
+    wrapper = {"Assembly": "mates", "PrintHints": "parts", "RegionPieces": "pieces"}.get(getattr(exc, "title", ""))
     problems: dict[str, list[str]] = {}
     for error in exc.errors():
         steps = list(error["loc"])

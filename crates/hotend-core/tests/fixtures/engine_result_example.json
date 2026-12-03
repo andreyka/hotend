@@ -7,6 +7,8 @@
     "stl": {
       "lid": "model.step"
     },
+    "test_pieces": "model.step",
+    "test_pieces_index": "model.step",
     "threemf": "model.step",
     "views": {
       "top": "model.step"
@@ -510,6 +512,27 @@
       "two"
     ]
   },
+  "test_pieces": [
+    {
+      "contact_mm2": 1.5,
+      "label": "lid",
+      "name": "lid",
+      "ok": true,
+      "part": "lid",
+      "piece": "lid_lid",
+      "reason": "lid",
+      "same_orientation": true,
+      "tests": [
+        "lid"
+      ],
+      "up": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "volume": 1.5
+    }
+  ],
   "timings": {
     "key": 1.5
   },

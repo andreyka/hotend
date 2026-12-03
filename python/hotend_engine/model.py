@@ -70,6 +70,7 @@ class LoadedModel:
     contract: Any = None
     assembly: Any = None
     print_hints: Any = None
+    test_pieces: Any = None
     declaration_lines: dict[str, int] = field(default_factory=dict)
 
 
@@ -284,11 +285,13 @@ _DECLARATIONS = {
     "CONTRACT": ("contract", "ContractError", "parse_contract"),
     "ASSEMBLY": ("assembly", "AssemblyError", "parse_assembly"),
     "PRINT": ("print_hints", "PrintError", "parse_print"),
+    "TEST_PIECES": ("test_pieces", "TestPiecesError", "parse_test_pieces"),
 }
 
 
 def _load_declarations(model: LoadedModel, tree: ast.Module) -> None:
-    """Read CONTRACT, ASSEMBLY and PRINT from the source as literals and validate them."""
+    """Read CONTRACT, ASSEMBLY, PRINT and TEST_PIECES from the source as literals and
+    validate them."""
     for name, (attribute, error_type, parser) in _DECLARATIONS.items():
         nodes = [
             node for node in tree.body
@@ -331,15 +334,44 @@ def _load_declarations(model: LoadedModel, tree: ast.Module) -> None:
             ) from None
         setattr(model, attribute, parsed)
         model.declaration_lines[name] = node.lineno
+    if model.test_pieces is not None:
+        _check_tests_named(model)
+
+
+def piece_question_id(around: str) -> str:
+    """The id of the question a device feature asks (`<component>_<feature>`, at most 32
+    characters, as `hotend_fit.components.Component.questions` writes it)."""
+    return around.replace(".", "_", 1)[:32]
+
+
+def _check_tests_named(model: LoadedModel) -> None:
+    """Every name in a TEST_PIECES entry's `tests` is a size of PARAMS, a requirement of
+    CONTRACT or, for a piece `around` a device feature, that feature's question."""
+    requirements = {r.id for r in model.contract.requirements} if model.contract else set()
+    for name, piece in model.test_pieces.pieces.items():
+        known = set(model.param_specs) | requirements
+        if piece.around is not None:
+            known.add(piece_question_id(piece.around))
+        unknown = [entry for entry in piece.tests or () if entry not in known]
+        if unknown:
+            raise _rule_error(
+                model, "TestPiecesError",
+                f"TEST_PIECES {name!r} tests {', '.join(map(repr, unknown))}, which is neither "
+                "a size in PARAMS nor a requirement of CONTRACT",
+                model.declaration_lines.get("TEST_PIECES"),
+            )
 
 
 def check_declared_parts(model: LoadedModel, part_names: list[str]) -> None:
-    """Raise ModelError when CONTRACT, ASSEMBLY or PRINT names a part `build` did not
-    return."""
+    """Raise ModelError when CONTRACT, ASSEMBLY, PRINT or TEST_PIECES names a part `build`
+    did not return."""
     declared = (
         ("CONTRACT", "ContractError", model.contract.parts if model.contract else ()),
         ("ASSEMBLY", "AssemblyError", model.assembly.parts_named() if model.assembly else ()),
         ("PRINT", "PrintError", tuple(model.print_hints.parts) if model.print_hints else ()),
+        ("TEST_PIECES", "TestPiecesError",
+         tuple(piece.part for piece in model.test_pieces.pieces.values())
+         if model.test_pieces else ()),
     )
     for name, error_type, named in declared:
         missing = [part for part in named if part not in part_names]
@@ -349,6 +381,25 @@ def check_declared_parts(model: LoadedModel, part_names: list[str]) -> None:
                 f"{name} names part(s) {', '.join(map(repr, missing))}, but build returned "
                 f"{', '.join(map(repr, part_names))}",
                 model.declaration_lines.get(name),
+            )
+
+
+def check_test_pieces_around(model: LoadedModel, used: dict[str, set[str]]) -> None:
+    """Raise ModelError when a TEST_PIECES entry is `around` a device feature the build did
+    not use (`used`: component id -> the features the build asked for)."""
+    if model.test_pieces is None:
+        return
+    for name, piece in model.test_pieces.pieces.items():
+        if piece.around is None:
+            continue
+        component, feature = piece.around.split(".", 1)
+        if feature not in used.get(component, set()):
+            raise _rule_error(
+                model, "TestPiecesError",
+                f"TEST_PIECES {name!r} is around {piece.around!r}, but the build did not use "
+                f"that feature: take it with ctx.component({component!r}).feature("
+                f"{feature!r}) and cut its opening",
+                model.declaration_lines.get("TEST_PIECES"),
             )
 
 

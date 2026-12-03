@@ -34,6 +34,14 @@ const MAX_REFERENCES: usize = 8;
 const MAX_PLATES: usize = 64;
 const MAX_PIECES: usize = 256;
 const MAX_GAUGES: usize = 32;
+/// Test pieces of one build: a script declares at most four (`TEST_PIECES`).
+pub(crate) const MAX_TEST_PIECES: usize = 4;
+/// Names a test piece tries.
+const MAX_PIECE_TESTS: usize = 16;
+/// The longest label of a test piece, in characters (the engine's limit).
+pub const TEST_PIECE_LABEL_CHARS: usize = 60;
+/// The longest reason a test piece is not offered, in characters.
+const TEST_PIECE_REASON_CHARS: usize = 300;
 /// Largest calibration table accepted from a `calibrate` result, as JSON text.
 const MAX_TABLE_BYTES: usize = 256 * 1024;
 /// Largest `components` list and largest `references` list, each as JSON text. A phone with
@@ -188,8 +196,50 @@ pub struct Artifacts {
     pub threemf: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stl: BTreeMap<String, String>,
+    /// The test pieces that are offered, in the form of `brep` (`test_pieces.brep`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_pieces: Option<String>,
+    /// Their index, in the form of `parts_index` (`test_pieces.json`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_pieces_index: Option<String>,
 }
 
+/// A key that must be present and may be `null` (a plain `Option` would also accept a
+/// missing key).
+fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Option::<T>::deserialize(deserializer)
+}
+
+/// One region of a part that the script declared to be printed alone first (`TEST_PIECES`,
+/// docs/PROTOCOL.md section 4.1), as the build cut and checked it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestPiece {
+    /// The region's name in `TEST_PIECES`.
+    pub name: String,
+    /// The piece's name in `test_pieces.json`: `<part>_<name>`.
+    pub piece: String,
+    /// The script's label, one plain line; may be empty.
+    pub label: String,
+    pub part: String,
+    /// The sizes, requirements or device questions the piece tries.
+    pub tests: Vec<String>,
+    /// mm3.
+    pub volume: f64,
+    /// The area that lies flat on the bed in `up`, mm2.
+    pub contact_mm2: f64,
+    /// Whether it prints the same way up as the whole part.
+    pub same_orientation: bool,
+    /// The direction of the piece, as modelled, that points up; `None` when not offered.
+    #[serde(deserialize_with = "required_nullable")]
+    pub up: Option<[f64; 3]>,
+    /// Whether it passed the checks and is in `test_pieces.brep`.
+    pub ok: bool,
+    /// Why it is not offered; empty when it is.
+    pub reason: String,
+}
 /// One documentation excerpt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -505,6 +555,10 @@ pub struct EngineResult {
     /// advice for the agent and never a check outcome of a version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sweep: Option<SweepReport>,
+
+    // build of a script with `TEST_PIECES`
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub test_pieces: Vec<TestPiece>,
 }
 
 /// The answer to a `sweep` request (PROTOCOL.md section 3.2).
@@ -685,6 +739,8 @@ impl EngineResult {
             &artifacts.parts_index,
             &artifacts.mesh,
             &artifacts.threemf,
+            &artifacts.test_pieces,
+            &artifacts.test_pieces_index,
         ];
         let paths = single
             .into_iter()
@@ -722,6 +778,7 @@ impl EngineResult {
             doc.doc = truncate(&doc.doc, MAX_DOC_TEXT);
         }
         self.sanitize_sweep()?;
+        self.sanitize_test_pieces()?;
         self.sanitize_device_fields()?;
         self.sanitize_plate_fields()?;
         Ok(self)
@@ -775,6 +832,32 @@ impl EngineResult {
             for requirement in &mut sample.requirements {
                 requirement.message = truncate(&requirement.message, 300);
             }
+        }
+        Ok(())
+    }
+
+    /// The test pieces of a build: names, counts and numbers in bounds, the piece named after
+    /// its part and region, the label and the reason one plain line each.
+    fn sanitize_test_pieces(&mut self) -> Result<(), InvalidResult> {
+        if self.test_pieces.len() > MAX_TEST_PIECES {
+            return invalid("too many test pieces");
+        }
+        for piece in &mut self.test_pieces {
+            let named = is_model_name(&piece.name)
+                && is_model_name(&piece.part)
+                && piece.piece == format!("{}_{}", piece.part, piece.name)
+                && is_model_name(&piece.piece);
+            let tests = piece.tests.len() <= MAX_PIECE_TESTS
+                && piece.tests.iter().all(|name| is_model_name(name));
+            let numbers = [piece.volume, piece.contact_mm2]
+                .iter()
+                .all(|v| v.is_finite() && *v >= 0.0)
+                && piece.up.is_none_or(|up| up.iter().all(|v| v.is_finite()));
+            if !named || !tests || !numbers || piece.ok == piece.up.is_none() {
+                return invalid("a test piece is out of bounds");
+            }
+            piece.label = crate::research::plain(&piece.label, TEST_PIECE_LABEL_CHARS);
+            piece.reason = crate::research::plain(&piece.reason, TEST_PIECE_REASON_CHARS);
         }
         Ok(())
     }

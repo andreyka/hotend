@@ -389,6 +389,7 @@ def scanned() -> dict[str, set[str]]:
         "sweep_requirement": set(engine_request.SweepRequirement.model_fields),
         "plate_facts": returned(one(printfacts, "plate_facts")),
         "piece_facts": returned(one(printfacts, "piece_facts")),
+        "test_piece": returned(one(ENGINE / "region_pieces.py", "TestPiece.to_json")),
     }
 
 

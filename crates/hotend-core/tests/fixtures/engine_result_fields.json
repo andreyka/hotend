@@ -47,7 +47,8 @@
       "table": "object|null?",
       "changes": "[@change]?",
       "entry_provenance": "one_of:measured,standard,calibrated,guessed,style|null?",
-      "sweep": "@sweep|null?"
+      "sweep": "@sweep|null?",
+      "test_pieces": "[@test_piece]?"
     },
     "error": {
       "type": "text",
@@ -95,7 +96,22 @@
       "mesh": "path|null?",
       "views": "{view:path}?",
       "threemf": "path|null?",
-      "stl": "{name:path}?"
+      "stl": "{name:path}?",
+      "test_pieces": "path|null?",
+      "test_pieces_index": "path|null?"
+    },
+    "test_piece": {
+      "name": "name",
+      "piece": "name",
+      "label": "text",
+      "part": "name",
+      "tests": "[name]",
+      "volume": "number",
+      "contact_mm2": "number",
+      "same_orientation": "bool",
+      "up": "[number;3]|null",
+      "ok": "bool",
+      "reason": "text"
     },
     "doc": {
       "name": "text",
@@ -289,6 +305,8 @@
     "result.gauges": 32,
     "result.changes": 16,
     "artifacts.stl": 64,
+    "result.test_pieces": 4,
+    "test_piece.tests": 16,
     "question.guessed_params": 64,
     "component.features": 64,
     "component.used_features": 64,
@@ -324,6 +342,7 @@
     "piece_facts.fit_at_bed": "the size of all facts"
   },
   "examples": {
+    "test_piece.piece": "lid_lid",
     "result.protocol": 0,
     "result.op": "build",
     "result.error": null,

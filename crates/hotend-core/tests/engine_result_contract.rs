@@ -22,7 +22,7 @@ use hotend_core::engine::{
     Artifacts, BBox, CalibrationChange, CheckResult, ComponentUse, DocEntry, EngineError,
     EngineRequest, EngineResult, Gauge, GaugeClearance, GaugeDimension, Orientation, ParamSpec,
     PartSummary, Plate, PlateItem, PlateLayout, Question, SweepFailure, SweepReport,
-    SweepRequirement, SweepSample, Unplaced,
+    SweepRequirement, SweepSample, TestPiece, Unplaced,
 };
 use hotend_settings::facts::{FitAtBed, InnerLoop, OverhangRegion, PieceFacts, PlateFacts};
 use serde::de::DeserializeOwned;
@@ -211,6 +211,7 @@ fn readers() -> Vec<(&'static str, Reader)> {
         ("overhang_region", reads::<OverhangRegion>),
         ("inner_loop", reads::<InnerLoop>),
         ("fit_at_bed", reads::<FitAtBed>),
+        ("test_piece", reads::<TestPiece>),
     ]
 }
 

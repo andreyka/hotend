@@ -303,8 +303,12 @@ def _run_model_process(job_dir: Path, timings: dict):
     from .model_run import RECORD_NAME
     from .model_run import SCRATCH_NAME as MODEL_SCRATCH_NAME
     from .parts import BREP_NAME, INDEX_NAME
+    from .region_pieces import BREP_NAME as PIECES_BREP
+    from .region_pieces import INDEX_NAME as PIECES_INDEX
 
-    for name in (RECORD_NAME, RECORD_NAME + ".tmp", BREP_NAME, INDEX_NAME):
+    # The test pieces are written by this process alone, after the script's process is gone.
+    for name in (RECORD_NAME, RECORD_NAME + ".tmp", BREP_NAME, INDEX_NAME, PIECES_BREP,
+                 PIECES_INDEX):
         _remove(job_dir / name)
     handed_over = (RECORD_NAME, BREP_NAME, INDEX_NAME)
     before = {entry.name for entry in job_dir.iterdir()}
@@ -441,6 +445,7 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
     from .model import (
         STDOUT_LIMIT,
         check_declared_parts,
+        check_test_pieces_around,
         load_model,
         merge_params,
         rule_error,
@@ -518,6 +523,13 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
 
     if record.fits is not None and not isinstance(ctx.fit, MissingFit):
         ctx.fit.restore(record.fits)
+    try:
+        check_test_pieces_around(model, {} if isinstance(ctx.fit, MissingFit) else {
+            name: set(component.used_features)
+            for name, component in ctx.fit.components.items()})
+    except ModelError as exc:
+        result["status"], result["error"] = "model_error", exc.to_json()
+        return result
     result["parts"] = [summarize(part, request.context.material) for part in parts]
     # Present only when the request lists references or the model used a component, so a
     # build without them answers exactly as before.
@@ -619,6 +631,21 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
             result["warnings"].append(
                 f"The parts were not judged for printing: {str(exc)[:200]}.")
         timings["orient_s"] = round(time.perf_counter() - started, 3)
+
+    if model.test_pieces is not None:
+        # The regions to print alone first (region_pieces): cut from this process's own
+        # solids; a piece that is not offered is a note, never a hold on the model.
+        from . import region_pieces
+
+        started = time.perf_counter()
+        pieces = region_pieces.cut_pieces(model, parts, ctx, tessellation)
+        result["test_pieces"] = [piece.to_json() for piece in pieces]
+        if request.checks.enabled and request.checks.only is None:
+            result["checks"] += [piece.note() for piece in pieces if not piece.ok]
+        if outputs.brep and region_pieces.save_pieces(pieces, job_dir):
+            artifacts["test_pieces"] = region_pieces.BREP_NAME
+            artifacts["test_pieces_index"] = region_pieces.INDEX_NAME
+        timings["test_pieces_s"] = round(time.perf_counter() - started, 3)
 
     if tessellation is not None:
         ghosts = []
