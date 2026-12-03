@@ -369,8 +369,13 @@ def test_the_component_listing_names_the_sample_phone_with_its_sources() -> None
     assert "sample_estimate (estimate) https://example.com/" in line
     assert "not shipped" not in line
     data = catalogue.shipped_component_sample_phone()
-    assert data["unverified"] == 29 and f"{data['numbers']} numbers, 29 not verified" in line
-    assert data["unverified_by_feature"]["camera_plateau"] == 7 and "camera_plateau (7)" in line
+    # 31 since the camera plateau's clear zone (its centre and its outline, both guessed).
+    assert data["unverified"] == 31 and f"{data['numbers']} numbers, 31 not verified" in line
+    assert data["unverified_by_feature"]["camera_plateau"] == 9 and "camera_plateau (9)" in line
+    # The line says which features have a clear zone, and only those.
+    assert data["clear_zones"] == ["camera_plateau"]
+    assert ("With a clear zone (opening() also clears the surround down to the flat surface): "
+            "camera_plateau.") in line
     # One entry per component stays below the index's cut, however many ship.
     assert len(line) < docs.MAX_DOC_CHARS - 300
 

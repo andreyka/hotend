@@ -180,6 +180,12 @@
         "blend_straight_x": {"value": 14.0, "source": "sample_estimate", "provenance": "guessed", "confidence": "likely", "tolerance": 0.15,
                              "note": "Half the width over which the blend's lower edge is straight."}
       },
+      "clear_zone": {"shape": "polygon",
+                     "center": [0.0, {"value": 45.0, "source": "sample_estimate", "provenance": "guessed", "confidence": "likely", "tolerance": 0.15, "note": "The plateau's centre."}, 0.0],
+                     "points": {"value": [[-37.0, -12.0], [-30.0, -12.0], [-14.0, -17.0], [14.0, -17.0], [30.0, -12.0], [37.0, -12.0],
+                                          [37.0, 12.0], [30.0, 12.0], [14.0, 17.0], [-14.0, 17.0], [-30.0, 12.0], [-37.0, 12.0]],
+                                "source": "sample_estimate", "provenance": "guessed", "confidence": "likely", "tolerance": 0.15,
+                                "note": "Where the back is flat again around the plateau, as (x, y) from the centre, built from the blend numbers: straight 17 below the centre within 14 of the middle (blend_limit_y 28, blend_straight_x 14), 12 below it at the lines 3 in from each side (blend_side_y 33, x 37), level from there in to x 30 above back_area_corner. Mirrored above the centre, which the drawing does not give."}},
       "question": "Does the camera plateau fit the case's opening? Its 60 x 20 mm top face, the shape of its ends and the blend around it are estimates; its height (2.5 mm) and what is on it are stated. Print the opening alone first, or measure the plateau with a caliper.",
       "note": "The phone is 12.5 thick there."
     },

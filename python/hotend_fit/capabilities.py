@@ -63,6 +63,10 @@ def bought_components() -> dict:
     part that collides with a proud feature or leaves material in a keep-out the model
     asked for. `sample_phone` is an invented device, only for examples and tests. Returns
     the ids of the components.
+
+    Design choice: an opening around a raised feature clears its surround down to the flat
+    surface plus clearance, not only its top face. A feature's `clear_zone` is that
+    surround; `opening()` cuts it too.
     """
     from .components import list_components
 

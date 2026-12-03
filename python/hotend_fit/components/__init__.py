@@ -38,7 +38,8 @@ Data format (JSON, one file per component in this folder, `<id>.json`; schema 1)
       "features": [{
           "id", "kind", "label", "face" (+x -x +y -y +z -z: the face it is on),
           "defaults"?: {...}, "body"?: shape, "keep_out"?: [shape, ...],
-          "data"?: {"<name>": number}, "question"?: "...", "note"?: "..."}],
+          "clear_zone"?: shape, "data"?: {"<name>": number}, "question"?: "...",
+          "note"?: "..."}],
       "rules": {"<name>": number}
     }
 
@@ -60,6 +61,17 @@ runs outwards from it):
   from its centre line) that give the shape of both ends.
 - `cone`: `center` (the apex, or the centre of the starting circle when `diameter` is
   given), `angle` (full opening angle in degrees), `length` (`null`: as far as it goes).
+
+A feature's optional `clear_zone` is the area on its face that an opening must leave free
+down to where the surface is flat: the surround of a raised feature (a camera plateau's blend
+into the back), which can reach well past its top face. It is a patch on the face: a `box` or
+`bar` whose size along the normal is 0, a `cylinder` of length 0, or a `polygon`: `center`
+and `points`, the outline as 3 to 16 points (offsets from the centre along the two axes across
+the face, in the order after the normal: x then y on a z face, y then z on an x face, z then
+x on a y face). Its numbers carry a source, a provenance and a confidence like every other,
+and count for the feature's question. `opening()` cuts the body outline and the clear zone
+together, each grown by the clearance; a feature without one is cut exactly as before.
+`keep_out()` and `solid` do not use it.
 
 `envelope.corner_profile` gives one corner of the outline as points (distance from the side
 edge, distance from the end edge). Between the stated points the outline is drawn as the
@@ -99,18 +111,24 @@ FACES = {"+x": (0, 1), "-x": (0, -1), "+y": (1, 1), "-y": (1, -1), "+z": (2, 1),
 DATUM_KEYS = {"value", "tolerance", "unit", "source", "provenance", "confidence", "note"}
 DEFAULT_KEYS = {"source", "provenance", "confidence", "tolerance", "unit"}
 SOURCE_KEYS = {"title", "url", "kind", "retrieved", "note"}
-FEATURE_KEYS = {"id", "kind", "label", "face", "defaults", "body", "keep_out", "data",
-                "question", "note"}
+FEATURE_KEYS = {"id", "kind", "label", "face", "defaults", "body", "keep_out", "clear_zone",
+                "data", "question", "note"}
 # shape -> (required keys, optional keys) besides "shape"
 SHAPES = {
     "box": ({"center", "size"}, {"radius", "flare"}),
     "cylinder": ({"center", "diameter", "length"}, set()),
     "bar": ({"center", "size", "end_profile"}, set()),
     "cone": ({"center", "angle", "length"}, {"diameter"}),
+    # Only as a clear zone: an outline on the face.
+    "polygon": ({"center", "points"}, set()),
 }
+# The shapes a clear zone may be, all patches on the face.
+ZONE_SHAPES = ("box", "bar", "cylinder", "polygon")
 MAX_FILE_BYTES = 1_000_000
 MAX_FEATURES = 64
 MAX_PROFILE_POINTS = 9
+# The most points of a clear zone's outline.
+MAX_ZONE_POINTS = 16
 # A corner of an outline is drawn with this many points; a circle with this many sides.
 CORNER_SAMPLES = 25
 CIRCLE_SIDES = 64
@@ -162,7 +180,7 @@ def _is_number(value: Any) -> bool:
 
 
 def _datum(raw: Any, defaults: dict, sources: dict, path: str, *, points: bool = False,
-           pair: bool = False) -> Datum:
+           pair: bool = False, most: int = MAX_PROFILE_POINTS) -> Datum:
     spec = dict(raw) if isinstance(raw, dict) else {"value": raw}
     if not set(spec) <= DATUM_KEYS or "value" not in spec:
         raise ComponentError(f"{path}: a number is a value or an object with the keys "
@@ -170,7 +188,7 @@ def _datum(raw: Any, defaults: dict, sources: dict, path: str, *, points: bool =
     merged = {"unit": "mm", "note": "", **defaults, **spec}
     value = merged["value"]
     if points:
-        good = (isinstance(value, list) and 2 <= len(value) <= MAX_PROFILE_POINTS
+        good = (isinstance(value, list) and 2 <= len(value) <= most
                 and all(isinstance(p, list) and len(p) == 2 and all(_is_number(c) for c in p)
                         for p in value))
         value = [(float(p[0]), float(p[1])) for p in value] if good else None
@@ -218,17 +236,20 @@ class Shape:
     angle: Datum | None = None
     end_profile: Datum | None = None
     flare: Datum | None = None
+    points: Datum | None = None
 
     def numbers(self) -> list[Datum]:
         found = list(self.center) + [d for d in (self.size or ()) if d is not None]
         found += [d for d in (self.diameter, self.length, self.radius, self.angle,
-                              self.end_profile, self.flare) if d is not None]
+                              self.end_profile, self.flare, self.points) if d is not None]
         return found
 
 
-def _shape(raw: Any, face: str, defaults: dict, sources: dict, path: str) -> Shape:
-    if not isinstance(raw, dict) or raw.get("shape") not in SHAPES:
-        raise ComponentError(f"{path}: shape must be one of {', '.join(SHAPES)}")
+def _shape(raw: Any, face: str, defaults: dict, sources: dict, path: str,
+           zone: bool = False) -> Shape:
+    kinds = ZONE_SHAPES if zone else tuple(kind for kind in SHAPES if kind != "polygon")
+    if not isinstance(raw, dict) or raw.get("shape") not in kinds:
+        raise ComponentError(f"{path}: shape must be one of {', '.join(kinds)}")
     kind = raw["shape"]
     required, optional = SHAPES[kind]
     keys = set(raw) - {"shape"}
@@ -282,7 +303,25 @@ def _shape(raw: Any, face: str, defaults: dict, sources: dict, path: str) -> Sha
         shape.angle = scalar("angle")
         if shape.angle.unit != "deg" or not 0 < shape.angle.value < 180:
             raise ComponentError(f"{path}.angle: an opening angle in degrees is needed")
+    if kind == "polygon":
+        shape.points = _datum(raw["points"], defaults, sources, f"{path}.points", points=True,
+                              most=MAX_ZONE_POINTS)
+        if len(shape.points.value) < 3 or abs(_signed_area(shape.points.value)) < 1e-6:
+            raise ComponentError(f"{path}.points: an outline of at least 3 points, with an area")
+    if zone:
+        flat = (shape.size[normal] is not None and shape.size[normal].value == 0
+                if shape.size is not None else
+                kind == "polygon" or (shape.length is not None and shape.length.value == 0))
+        if not flat:
+            raise ComponentError(
+                f"{path}: a clear zone is an area on the face: its size along the face's "
+                "normal (or its length) is 0")
     return shape
+
+
+def _signed_area(points: list[tuple[float, float]]) -> float:
+    return 0.5 * sum(x0 * y1 - x1 * y0
+                     for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]))
 
 
 # --------------------------------------------------------------------------------------
@@ -456,17 +495,21 @@ class Feature:
     - `keep_out(reach=10, inward=1)`: the room the maker asks to keep free around it (when
       the maker gives none: the feature's own outline), from `inward` mm inside the surface
       to `reach` mm outside it where the maker gives no length. Subtract it from the part.
-    - `opening(ctx, fit="loose", reach=10, inward=1)`: the feature's outline grown by the
-      clearance `ctx.fit` resolves for that fit class, as a cut through a wall, to `reach`
-      mm beyond the feature. With a small `reach` it is a relief that stays covered (a
-      button under a flexible skin).
+    - `opening(ctx, fit="loose", reach=10, inward=1, clear_zone=True)`: the feature's
+      outline grown by the clearance `ctx.fit` resolves for that fit class, as a cut through
+      a wall, to `reach` mm beyond the feature. With a small `reach` it is a relief that
+      stays covered (a button under a flexible skin). A feature with a `clear_zone` (the
+      area to leave free down to the flat surface) is cut over that zone as well, grown by
+      the same clearance; `clear_zone=False` cuts the outline alone, for a model that draws
+      the surround itself.
     """
 
     def __init__(self, component: Component, raw: dict, defaults: dict, sources: dict,
                  path: str) -> None:
         if not isinstance(raw, dict) or not {"id", "kind", "label", "face"} <= set(raw) <= FEATURE_KEYS:
             raise ComponentError(f"{path}: a feature has the keys id, kind, label, face and "
-                                 "optionally defaults, body, keep_out, data, question, note")
+                                 "optionally defaults, body, keep_out, clear_zone, data, "
+                                 "question, note")
         if not isinstance(raw["id"], str) or not NAME_RE.match(raw["id"]):
             raise ComponentError(f"{path}: the id {raw['id']!r} is not a name")
         path = f"features.{raw['id']}"
@@ -489,6 +532,9 @@ class Feature:
             raise ComponentError(f"{path}.keep_out must be a short list of shapes")
         self.keep_outs = [_shape(item, self.face, defaults, sources, f"{path}.keep_out.{index}")
                           for index, item in enumerate(keep_out)]
+        self.clear_zone = (_shape(raw["clear_zone"], self.face, defaults, sources,
+                                  f"{path}.clear_zone", zone=True)
+                           if "clear_zone" in raw else None)
         data = raw.get("data", {})
         if not isinstance(data, dict) or not all(isinstance(k, str) and NAME_RE.match(k) for k in data):
             raise ComponentError(f"{path}.data must map names to numbers")
@@ -507,6 +553,8 @@ class Feature:
         found = self.body.numbers() if self.body else []
         for shape in self.keep_outs:
             found += shape.numbers()
+        if self.clear_zone is not None:
+            found += self.clear_zone.numbers()
         return found + list(self.data.values())
 
     def unverified(self) -> list[Datum]:
@@ -550,6 +598,11 @@ class Feature:
 
     def _outline(self, shape: Shape) -> list[tuple[float, float]]:
         axis = FACES[self.face][0]
+        if shape.kind == "polygon":
+            # Offsets along the face's two axes into the face's local frame, counterclockwise.
+            sign = FACES[self.face][1]
+            points = [(x, y * sign) for x, y in shape.points.value]
+            return points if _signed_area(points) > 0 else points[::-1]
         if shape.kind == "cylinder":
             return _circle(shape.diameter.value / 2)
         width, height = shape.size[(axis + 1) % 3].value, shape.size[(axis + 2) % 3].value
@@ -634,11 +687,13 @@ class Feature:
         return place * _prism(polygons, -inward, reach)
 
     def opening(self, ctx: Any, fit: str = "loose", *, reach: float = 10.0,
-                inward: float = 1.0) -> Any:
+                inward: float = 1.0, clear_zone: bool = True) -> Any:
         """The feature's outline grown by the clearance `ctx.fit` resolves for `fit` (a
         clearance class: `loose`, `slide`, `snug` or `cradle`), from `inward` mm inside the
         surface to `reach` mm beyond the feature, as a build123d Solid in the component's
-        frame."""
+        frame. With a clear zone (and `clear_zone` true) the zone is cut too, grown by the
+        same clearance over the same depth: the larger of the two wherever they differ. The
+        clearance is the one for the feature's own size either way."""
         from ..fit import FitError, resolver_of
 
         if fit not in ("loose", "slide", "snug", "cradle"):
@@ -653,7 +708,10 @@ class Feature:
         self.component.clearances.append(clearance)
         self.component.used_features.add(self.id)
         proud = (self._stands_out(shape) or 0.0) if shape is self.body else 0.0
-        return self._through(shape, reach + proud, inward, clearance.gap)
+        cut = self._through(shape, reach + proud, inward, clearance.gap)
+        if clear_zone and self.clear_zone is not None:
+            cut = cut + self._through(self.clear_zone, reach + proud, inward, clearance.gap)
+        return cut
 
     def report(self) -> dict:
         return {"id": self.id, "kind": self.kind, "label": self.label, "face": self.face,
@@ -956,8 +1014,8 @@ def use_component(ctx: Any, component_id: str) -> Component:
 
 
 def catalogue_entry(component: Component) -> dict:
-    """What the agent is told of one component before it uses it: id, name, size, sources
-    and which of its numbers are not verified, by feature."""
+    """What the agent is told of one component before it uses it: id, name, size, sources,
+    which of its numbers are not verified, by feature, and which features have a clear zone."""
     unverified: dict[str, int] = {}
     for feature in component.features.values():
         if count := len(feature.unverified()):
@@ -971,6 +1029,8 @@ def catalogue_entry(component: Component) -> dict:
         "numbers": len(component.numbers()),
         "unverified": len(body) + sum(unverified.values()),
         "unverified_by_feature": unverified,
+        "clear_zones": [feature.id for feature in component.features.values()
+                        if feature.clear_zone is not None],
         "sources": {key: {"title": s["title"], "url": s["url"], "kind": s["kind"]}
                     for key, s in component.sources.items()},
     }

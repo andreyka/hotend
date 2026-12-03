@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -197,6 +198,78 @@ def test_unverified_numbers_become_questions_only_for_what_the_model_relies_on()
         {"id": "sample_phone", "features": ["camera_plateau", "side_button", "volume_down", "volume_up"]}]
 
 
+BEFORE_ZONES = json.loads(
+    (Path(__file__).parent / "openings_before_clear_zone.json").read_text(encoding="utf-8"))["openings"]
+
+
+def _opened(feature, ctx, key: str, **options) -> list:
+    fit_class, reach, inward = {"loose": ("loose", 4.0, 1.0), "snug": ("snug", 2.5, 0.0)}[key]
+    solid = feature.opening(ctx, fit_class, reach=reach, inward=inward, **options)
+    box = solid.bounding_box()
+    return [round(solid.volume, 6), [round(v, 6) for v in (box.min.X, box.min.Y, box.min.Z,
+                                                          box.max.X, box.max.Y, box.max.Z)]]
+
+
+def test_a_feature_without_a_clear_zone_opens_exactly_as_before():
+    """Clear zones changed nothing for a feature without one: every such opening of the
+    sample phone has the volume and the bounds it had before (recorded at 761dd3e), and the
+    camera plateau with `clear_zone=False` is its old opening too."""
+    ctx = fit.resolver_for(context(material=TPU))
+    phone = use_component(ctx, "sample_phone")
+    zoned = [f.id for f in phone.features.values() if f.clear_zone is not None]
+    assert zoned == ["camera_plateau"]
+    assert len(BEFORE_ZONES) == 2 * len(phone.features)
+    for key, before in BEFORE_ZONES.items():
+        feature_id, fit_class = key.split(":")
+        feature = phone.features[feature_id]
+        if feature.clear_zone is None:
+            assert _opened(feature, ctx, fit_class) == before, key
+            # The switch is a no-op without a zone.
+            assert _opened(feature, ctx, fit_class, clear_zone=False) == before, key
+        else:
+            assert _opened(feature, ctx, fit_class, clear_zone=False) == before, key
+
+
+def test_the_camera_plateau_opening_clears_its_surround_down_to_the_flat_back():
+    """The plateau's clear zone, built from its blend numbers, makes its opening reach where
+    the back is flat again: 17 below its centre across the middle (y 28), 12 below at the
+    lines 3 in from each side (x 37), each grown by the same clearance as the plateau's own
+    outline. Its numbers stay guessed, and so the plateau still needs its question."""
+    ctx = fit.resolver_for(context(material=TPU))
+    phone = use_component(ctx, "sample_phone")
+    plateau = phone.feature("camera_plateau")
+    zone = plateau.clear_zone
+    assert zone is not None and zone.kind == "polygon"
+    assert zone.points.provenance == zone.center[1].provenance == "guessed"
+    unverified = {d.path for d in plateau.unverified()}
+    assert {"features.camera_plateau.clear_zone.points",
+            "features.camera_plateau.clear_zone.center.y"} <= unverified
+    # The blend numbers the zone is built from are still there, guessed.
+    for name in ("blend_limit_y", "blend_side_y", "blend_straight_x"):
+        assert plateau.data[name].provenance == "guessed"
+    points = zone.points.value
+    centre_y = zone.center[1].value
+    straight = plateau.value("blend_straight_x")
+    assert centre_y + min(y for x, y in points if abs(x) <= straight) == plateau.value("blend_limit_y")
+    assert {centre_y + y for x, y in points if abs(x) == 37.0 and y < 0} == {plateau.value("blend_side_y")}
+    gap = fit.resolver_for(context(material=TPU)).clearance("loose", 60.0, printed_peg=False).gap
+    volume, (x0, y0, z0, x1, y1, z1) = _opened(plateau, ctx, "loose")
+    old_volume, (ox0, oy0, oz0, ox1, oy1, oz1) = BEFORE_ZONES["camera_plateau:loose"]
+    assert (x0, x1) == pytest.approx((-37.0 - gap, 37.0 + gap), abs=0.01)
+    assert (y0, y1) == pytest.approx((28.0 - gap, 62.0 + gap), abs=0.01)
+    # As deep as before, and never smaller than the plateau's own opening.
+    assert (z0, z1) == (oz0, oz1)
+    assert volume > old_volume and x0 < ox0 and y0 < oy0 and x1 > ox1 and y1 > oy1
+    # The loader still asks: without its question the plateau's data is refused.
+    raw = _broken(lambda r: _feature(r, "camera_plateau").pop("question"))
+    with pytest.raises(ComponentError, match="needs a question"):
+        Component(raw, "sample_phone")
+
+
+def _zone(raw: dict) -> dict:
+    return _feature(raw, "camera_plateau")["clear_zone"]
+
+
 def _broken(change) -> dict:
     raw = copy.deepcopy(raw_phone())
     change(raw)
@@ -222,6 +295,19 @@ def _feature(raw: dict, feature_id: str) -> dict:
     (lambda r: _feature(r, "side_button")["body"].update(shape="blob"), "shape must be one of"),
     (lambda r: r["envelope"]["depth"].update(value="10.0"), "not a number"),
     (lambda r: r.update(extra=1), "exactly the keys"),
+    # A clear zone is an area on the face, with points that make an outline; a polygon is
+    # a clear zone's shape only.
+    (lambda r: _zone(r)["points"].update(value=[[0.0, 0.0], [1.0, 1.0]]), "at least 3 points"),
+    (lambda r: _zone(r)["points"].update(value=[[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]]),
+     "with an area"),
+    (lambda r: _feature(r, "camera_plateau").update(
+        clear_zone={"shape": "box", "center": [0.0, 45.0, 0.0], "size": [70.0, 30.0, 1.0]}),
+     "a clear zone is an area on the face"),
+    (lambda r: _feature(r, "camera_plateau").update(
+        clear_zone={"shape": "cone", "center": [0.0, 45.0, 0.0],
+                    "angle": {"value": 80.0, "unit": "deg"}, "length": 0.0}),
+     "shape must be one of box, bar, cylinder, polygon"),
+    (lambda r: _feature(r, "side_button")["body"].update(shape="polygon"), "shape must be one of"),
 ])
 def test_component_data_that_breaks_the_schema_is_refused(change, message):
     with pytest.raises(ComponentError, match=message):

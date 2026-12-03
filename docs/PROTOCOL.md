@@ -1419,11 +1419,24 @@ on all four sides from the surface outwards; inside the body it stays straight),
 optional `diameter`, `length`). Along the face's normal, 0 means a patch on the surface and
 `null` means as far as it goes.
 
+A feature may have a `clear_zone`: the area on its face that an opening must leave free down
+to where the surface is flat again, such as the blend of a raised camera plateau into the
+back, which reaches past the plateau's top face. It is a patch: a `box` or `bar` with size 0
+along the normal, a `cylinder` of `length` 0, or a `polygon` (`center` and `points`: 3 to 16
+points, offsets from the centre along the two axes across the face in the order after the
+normal: x then y on a z face, y then z on an x face, z then x on a y face). A polygon is a
+clear zone's shape only. Its numbers carry a source, a provenance and a confidence like any
+other and count for the feature's `question`. A feature without a clear zone behaves exactly
+as before.
+
 In a model: `component.size`, `component.reference` (the body: the outline through the
 maker's corner points over the full depth, with the edges rounded as `edge_profile` states), `component.feature(id)` (records that the model
 relies on it) with `center`, `size`, `solid` (the feature where it stands proud),
-`keep_out(reach, inward)` (the maker's keep-out volume, flared where the maker asks for it), `opening(ctx, fit, reach, inward)`
-(the feature's outline grown by a resolver clearance) and `value(name)`; `component.rule(name)`
+`keep_out(reach, inward)` (the maker's keep-out volume, flared where the maker asks for it), `opening(ctx, fit, reach, inward, clear_zone=True)`
+(the feature's outline grown by a resolver clearance; with a clear zone, the zone is cut too,
+grown by the same clearance over the same depth, so the opening is the larger of the two
+wherever they differ; `clear_zone=False` cuts the outline alone, for a model that draws the
+surround itself; the clearance is the one for the feature's own size) and `value(name)`; `component.rule(name)`
 is a design rule of the maker as a number. For a component placed by a pocket, `reference_fit`
 adds: a `fail` when a part collides with a proud feature or leaves material in the keep-out
 of a feature the model asked for, a `warn` when it covers a keep-out it never asked for
@@ -1434,6 +1447,11 @@ Shipped: `sample_phone` (Sample phone, invented). It is no real device: every nu
 invented, its sources say so, and it exists for the examples and the tests. Some of its
 numbers play sizes that were only scaled off a drawing (the camera plateau's outline) or are
 not certain (the height of the USB-C opening); they are tagged as such and become questions.
+The camera plateau has a clear zone built from its blend numbers (`blend_limit_y`,
+`blend_side_y`, `blend_straight_x`): x from -37 to 37, y down to 28 across the middle and 33
+at the sides, level above `back_area_corner`, mirrored above the plateau's centre; guessed,
+like the blend numbers, which stay in its `data`. The catalogue line of a component names the
+features that have a clear zone.
 
 A real device is a local file: put `<id>.json` into `python/hotend_fit/components/` of the
 checkout. Git ignores every file there except the shipped sample; the loader validates it the

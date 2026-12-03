@@ -29,10 +29,13 @@ def _line(entry: dict) -> str:
     sources = "; ".join(f"{key} ({source['kind']}) {source['url']}"
                         for key, source in entry["sources"].items())
     local = " (a file of this installation, not shipped with Hotend)" if entry["local"] else ""
+    zones = entry["clear_zones"]
+    cleared = (f" With a clear zone (opening() also clears the surround down to the flat "
+               f"surface): {', '.join(zones)}." if zones else "")
     return (f"- {entry['id']}: {entry['name']}, {entry['kind']}{local}, {width} x {height} x {depth} mm "
             f"(width x height x depth), {body} (provenance {entry['body_provenance']}). "
             f"{entry['numbers']} numbers, {entry['unverified']} not verified"
-            + (f", in: {features}" if features else "") + f". Sources: {sources}.")
+            + (f", in: {features}" if features else "") + f".{cleared} Sources: {sources}.")
 
 
 def _describe(component_id: str) -> str:

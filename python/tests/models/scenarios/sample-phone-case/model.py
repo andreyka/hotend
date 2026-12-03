@@ -222,7 +222,9 @@ def build(p, ctx):
     # ---- camera window: the whole raised area of the back, to the top wall -------------
     plateau = phone.feature("camera_plateau")
     low = -back - 1
-    plateau_open = plateau.opening(ctx, "loose", reach=back + 2)
+    # The plateau's own outline: this window draws the surround itself (its clear zone,
+    # kept off the area of uniform thickness below it), so the zone is not cut here.
+    plateau_open = plateau.opening(ctx, "loose", reach=back + 2, clear_zone=False)
     gap = (plateau_open.bounding_box().size.X - plateau.size[0]) / 2   # the resolver's
     window_y = half_h - p.window_end - gap          # lower edge of the camera window
     window_x = half_w - p.window_side + gap         # its side edges

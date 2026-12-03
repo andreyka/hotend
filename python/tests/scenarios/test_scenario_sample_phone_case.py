@@ -229,7 +229,10 @@ def test_every_unverified_number_of_the_phone_carries_its_source_and_becomes_a_q
     assert component["size"] == pytest.approx(PHONE)
     assert all(source["url"].startswith("https://") for source in component["sources"].values())
     unverified = component["unverified"]
-    assert len(unverified) == 29
+    # 31 since the camera plateau has a clear zone (its centre and outline, guessed): the
+    # case relies on the feature, so on all of its numbers, though it draws the surround
+    # itself and cuts the plateau with clear_zone=False.
+    assert len(unverified) == 31
     listed = {source["url"] for source in RAW["sources"].values()}
     texts = [question["text"] for question in result["questions"]]
     for datum in unverified:
@@ -241,7 +244,7 @@ def test_every_unverified_number_of_the_phone_carries_its_source_and_becomes_a_q
         assert any(question in text for text in texts), feature_id
     # And the result does not call the model proven while they are open.
     (provenance,) = checks(result, "reference_fit", kind="provenance")
-    assert provenance["status"] == "warn" and "29 number(s)" in provenance["message"]
+    assert provenance["status"] == "warn" and "31 number(s)" in provenance["message"]
 
 
 def test_every_slider_end_and_every_moved_check_value_still_builds_sound(jobs):
