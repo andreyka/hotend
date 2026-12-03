@@ -653,4 +653,16 @@ describe("the guesses before a print (the review said only how many numbers were
     await open({}, <PrintPanel />, { slice: slice(1), preparation: plates(1), review: review([]), wantReview: true });
     expect(screen.queryByTestId("review-guesses")).toBeNull();
   });
+
+  it("marks the review's verdict with the question mark while a guess a requirement rests on is open", async () => {
+    const at = (guesses: ReturnType<typeof guess>[]) => async () => {
+      const store = await open({}, null, { slice: slice(1), preparation: plates(1), review: review(guesses), wantReview: true });
+      return printVerdict({ ...store.getState(), canTalk: true, now: 0 } as VerdictInput);
+    };
+    const resting = await at([guess("Camera width", 60, "width of the bump", "camera_opening")])();
+    expect(resting).toMatchObject({ icon: "question", sentence: S.verdict.checkNumbers });
+    cleanup();
+    const unlisted = await at([guess("Lip", 2, "measure the real thing it stands for, or change it in Sizes", null)])();
+    expect(unlisted?.icon).not.toBe("question");
+  });
 });

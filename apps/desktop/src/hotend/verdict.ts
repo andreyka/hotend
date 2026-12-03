@@ -388,8 +388,10 @@ export function printVerdict(input: VerdictInput): Verdict | null {
   }
   if (input.reviewing || !input.review) return { icon: "busy", sentence: S.verdict.checking };
   // No button on purpose: the button that starts a print is under the numbers. The "?" is
-  // for numbers that are guesses; a review is a step, marked only where it is a stand-in.
-  return { icon: standInSlice(currentSlice(input)) ? "sim" : "none", sentence: S.verdict.checkNumbers };
+  // for numbers that are guesses: a review of a version with a guess a requirement rests on
+  // carries it; otherwise a review is a step, marked only where it is a stand-in.
+  const guessed = (input.review.guesses ?? []).some((guess) => guess.requirement);
+  return { icon: standInSlice(currentSlice(input)) ? "sim" : guessed ? "question" : "none", sentence: S.verdict.checkNumbers };
 }
 
 export function verdictFor(stage: Stage, input: VerdictInput): Verdict | null {
@@ -421,7 +423,8 @@ export function stageMarks(input: VerdictInput): Record<Stage, Mark> {
   if (newest) {
     if (ACTIVE_JOB.has(newest.status)) print = "busy";
     // The same mark as the verdict of the review (see printVerdict).
-    else if (newest.status === "pending") print = sliceNow && standInSlice(sliceNow) ? "sim" : "none";
+    else if (newest.status === "pending")
+      print = sliceNow && standInSlice(sliceNow) ? "sim" : (input.review?.guesses ?? []).some((guess) => guess.requirement) ? "measure" : "none";
     else if (["rejected", "not_started", "failed"].includes(newest.status)) print = "problem";
     else if (newest.status === "finished" && newest.detail.simulated) print = newest.version === number ? "sim" : "none";
     else if (["finished", "exported", "handed_off"].includes(newest.status) && newest.version === number) print = "done";
