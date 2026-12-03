@@ -9,7 +9,7 @@ A transitive dependency has a line when its licence needs a note. Hotend is Apac
 | cadquery-ocp-novtk | 8.0.1.1.0 | Apache-2.0 (OCCT: LGPL-2.1 with exception) | OpenCascade kernel bindings, no VTK |
 | ocp-tessellate | 3.6.3 | Apache-2.0 | Tessellation in the format three-cad-viewer loads |
 | bd-warehouse | 0.4.0 | Apache-2.0 | Standard parts: fasteners, threads, bearings |
-| manifold3d | 3.5.5 | Apache-2.0 | The closed-manifold check on each part's tessellation, the ray casts of the wall-thickness check, and the free space of a `cavity_min` contract requirement (bounding box minus the part, eroded by the required cuboid with `minkowski_difference`) (`hotend_engine`) |
+| manifold3d | 3.5.5 | Apache-2.0 | The closed-manifold check on each part's tessellation, the ray casts of the wall-thickness check, and the free space of a `cavity_min` contract requirement (a placement of the required cuboid that does not intersect the part, else the bounding box minus the part eroded by the cuboid with `minkowski_difference`) (`hotend_engine`) |
 | lib3mf | 2.5.0 | BSD-3-Clause | Writes `export/model.3mf` and the plate files `plates/<n>/plate.3mf` of the `prepare` and `gauge` ops; called through build123d's `Mesher`, not imported by Hotend code. The engine tests import it to read the plate files back |
 | pillow | 13.0.0 | MIT-CMU (HPND) | PNG encoding and caption text of the engine's rendered views |
 | pydantic | 2.x | MIT | Schemas for contracts, requests and results |

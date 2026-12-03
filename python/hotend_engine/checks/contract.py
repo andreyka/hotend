@@ -6,9 +6,12 @@ requirement becomes one result with the id `contract` and `data.kind` = `require
 
 - `cavity_min`: a cuboid of the required size, axis-aligned as the part is modelled, fits in
   the free space inside the part's bounding box without touching the part. Decided on the
-  tessellation with manifold3d: the free space eroded by the cuboid is not empty. A boss in
-  a corner therefore counts; "inside the bounding box" also counts space under a part that
-  stands on feet, so the requirement is for containers.
+  tessellation with manifold3d. A fit is proven by a placement where one is found: the
+  cuboid, inside the bounding box, touching nothing of the part (`_fits_at_a_witness`, which
+  pushes a placement that hits the part out of the way). Otherwise the free space eroded by
+  the cuboid decides, and says what does fit when it does not. A boss in a corner therefore
+  counts; "inside the bounding box" also counts space under a part that stands on feet, so
+  the requirement is for containers.
 - `outer_max`: the part's bounding box is no larger than the size, axis by axis.
 - `wall_min`: the `min_wall` measurement of the part with the requirement's value.
 - `fit`: a feature card of the named kind joins the two named parts, one of its pairs has
@@ -61,6 +64,107 @@ def _part(env: CheckEnv, name: str):
     return next(part for part in env.parts if part.name == name)
 
 
+# Where a witness placement puts the cuboid along each axis of the bounding box.
+WITNESS_POSITIONS = ("centre", "low", "high")
+# A witness is tried this much smaller than asked (mm): half the tolerance, while the erosion
+# keeps the whole of it. A free witness then leaves the erosion's smaller cuboid room to move
+# a quarter of the tolerance each way, so the eroded free space is never empty where a
+# witness is found, even for a cavity drawn exactly to the erosion's size.
+WITNESS_TOLERANCE_MM = CAVITY_TOLERANCE_MM / 2
+# A start placement is tried, and pushed out of the way, at most this many times.
+WITNESS_STEPS = 8
+# The whole search, all starts and pushes, intersects the part at most this many times. One
+# intersection that hits a part of about 7000 triangles costs about 8 to 9 ms, so a search
+# that finds nothing stays under about 0.15 s before the erosion decides.
+WITNESS_INTERSECTIONS = 16
+
+
+def _witness_placements(low: np.ndarray, high: np.ndarray, probe: np.ndarray) -> list:
+    """The low corners of the cuboid `probe` at its witness start placements inside the box
+    from `low` to `high`: centred, flush with the low face or flush with the high face along
+    each axis, the centred placement first, then those that differ from it along one axis,
+    then two, then three. None when the cuboid is larger than the box along an axis."""
+    import itertools
+
+    span = high - low
+    if np.any(probe > span):
+        return []
+    at = {"centre": low + (span - probe) / 2, "low": low, "high": high - probe}
+    choices = sorted(itertools.product(WITNESS_POSITIONS, repeat=3),
+                     key=lambda choice: sum(position != "centre" for position in choice))
+    return [np.array([at[position][axis] for axis, position in enumerate(choice)])
+            for choice in choices]
+
+
+def _push_out(corner: np.ndarray, probe: np.ndarray, hit_low: np.ndarray,
+              hit_high: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray | None:
+    """The cuboid `probe` at `corner` overlaps the part within the box from `hit_low` to
+    `hit_high`. Of the six moves along one axis that clear that box (the cuboid's low face
+    to its high side, or the cuboid's high face to its low side), the shortest that keeps the
+    cuboid inside the box from `low` to `high` gives the next corner; None when none does."""
+    moves = []
+    for axis in range(3):
+        moves.append(hit_high[axis] - corner[axis])
+        moves.append(hit_low[axis] - (corner[axis] + probe[axis]))
+    best = None
+    for index, move in enumerate(moves):
+        axis = index // 2
+        to = corner[axis] + move
+        if to < low[axis] - 1e-9 or to + probe[axis] > high[axis] + 1e-9:
+            continue
+        if best is None or abs(move) < abs(moves[best]):
+            best = index
+    if best is None:
+        return None
+    nxt = corner.copy()
+    axis = best // 2
+    nxt[axis] = min(max(corner[axis] + moves[best], low[axis]), high[axis] - probe[axis])
+    return nxt
+
+
+def _fits_at_a_witness(solid, low: np.ndarray, high: np.ndarray, probe: np.ndarray) -> bool:
+    """Whether the cuboid `probe` has a placement inside the box from `low` to `high` that
+    touches nothing of `solid`. From each start placement in turn, a placement that hits the
+    part is moved by the shortest move along one axis that clears the box around what it hit
+    (`_push_out`), WITNESS_STEPS placements at most, until one is free, it cannot move, or it
+    comes to a placement already tried (from any start); at most WITNESS_INTERSECTIONS
+    placements are tried in all. The moves only propose: only a placement whose intersection
+    with the part is empty counts, and it lies in the free space, so it proves that the cuboid
+    fits without eroding the free space. Finding none proves nothing. A cuboid with a side
+    that is not positive, or that manifold3d builds empty, is no witness, since nothing can
+    touch it; the erosion decides. An empty intersection counts only when manifold3d reports
+    no error for it, since it also returns an empty manifold when an operation fails; an
+    intersection with an error ends the search, and the erosion decides. `_cavity_min` asks
+    for a witness only when every side of the erosion's cuboid is positive, so a side between
+    the two tolerances gets the erosion's answer alone."""
+    import manifold3d
+
+    if not np.all(probe > 0):
+        return False
+    tried: set[tuple] = set()
+    for corner in _witness_placements(low, high, probe):
+        for _ in range(WITNESS_STEPS):
+            key = tuple(np.round(corner, 6))
+            if key in tried or len(tried) >= WITNESS_INTERSECTIONS:
+                break
+            tried.add(key)
+            placed = manifold3d.Manifold.cube(tuple(probe)).translate(tuple(corner))
+            if placed.is_empty():
+                return False
+            hit = placed ^ solid
+            if hit.status() != manifold3d.Error.NoError:
+                return False
+            if hit.is_empty():
+                return True
+            box = hit.bounding_box()
+            corner = _push_out(corner, probe, np.array(box[:3]), np.array(box[3:]), low, high)
+            if corner is None:
+                break
+        if len(tried) >= WITNESS_INTERSECTIONS:
+            break
+    return False
+
+
 def _cavity_min(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     import manifold3d
 
@@ -87,7 +191,12 @@ def _cavity_min(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
         # (manifold3d erodes nothing to the probe itself, so this is asked first.)
         return False, (f"no {wanted} cuboid fits inside '{part.name}': the part fills its "
                        "bounding box, there is no free space inside it"), data
-    if not room(size - CAVITY_TOLERANCE_MM).is_empty():
+    # A placement that touches nothing proves the fit; the erosion is only needed to say
+    # what does fit when the cuboid does not, or when no placement tried is free. A witness
+    # is tried only when every side of the erosion's cuboid is positive.
+    measurable = bool(np.all(size - CAVITY_TOLERANCE_MM > 0))
+    if ((measurable and _fits_at_a_witness(solid, low, high, size - WITNESS_TOLERANCE_MM))
+            or not room(size - CAVITY_TOLERANCE_MM).is_empty()):
         return True, f"a {wanted} cuboid fits inside '{part.name}'", data
     # What does fit: each size in turn let go, the other two kept.
     at_most = {}

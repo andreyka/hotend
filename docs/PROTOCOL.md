@@ -934,7 +934,16 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   the free space eroded by the cuboid, tried 0.01 mm smaller than asked, is not empty). A boss
   in a corner therefore counts. Space under a part that stands on feet counts too: the
   requirement is meant for containers. When it does not fit, `data.fits_at_most` says how much
-  does along each axis with the other two sizes kept.
+  does along each axis with the other two sizes kept. A fit is proven by a placement where one
+  is found: the cuboid, 0.005 mm smaller than asked, inside the bounding box, touching nothing
+  of the part. The search starts from 27 placements (centred or flush with the low or the high
+  face along each axis, the centred one first); a placement that hits the part is moved along
+  one axis by the shortest move that clears what it hit and keeps it inside the bounding box,
+  up to 8 placements from each start and 16 intersections in all. The moves only propose a
+  placement; only one that touches nothing counts. Only when none is found does the erosion
+  decide; it alone says what does fit. The answer, its message and its data are the same
+  either way: the erosion's cuboid is 0.005 mm smaller again, so where a free placement is
+  found it can move 0.0025 mm each way inside it, and the eroded free space is not empty.
 - `outer_max`: the bounding box is no larger than the size, axis by axis (`data.actual`).
 - `wall_min`: the `min_wall` measurement with the requirement's value.
 - `fit`: a card of the named kind joins the two parts, one of its pairs has the named fit class,
