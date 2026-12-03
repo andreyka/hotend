@@ -1341,8 +1341,6 @@ class Component:
         written from a device file's text quotes it and says so (`quoted`: true)."""
         used = self.used_features if used is None else set(used)
         asked, seen = [], set()
-        device = self.origin == "device_folder"
-        marked = {"quoted": True} if device else {}
         unproven_body = [datum for datum in self._body_numbers() if not datum.proven]
         if unproven_body:
             asked.append({
@@ -1350,7 +1348,9 @@ class Component:
                 "text": f"The size of the {self.said_name} is not verified "
                         f"({', '.join(d.path for d in unproven_body)}). Measure it with a "
                         "caliper before printing.",
-                "guessed_params": [], **marked})
+                "guessed_params": []})
+            if self.origin == "device_folder":
+                asked[-1]["quoted"] = True
         for feature_id, feature in self.features.items():
             if feature_id not in used or feature.proven or feature.question in seen:
                 continue

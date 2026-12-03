@@ -959,6 +959,37 @@ fn chat_streams_the_agents_text_and_tool_activity() {
     assert_no_secret_in_files(tmp.path());
 }
 
+/// The device folder of the data directory is a row of its own: a file left out is named
+/// with the rule it breaks. A temporary data directory, with one badly named file.
+#[test]
+fn doctor_names_what_the_device_folder_leaves_out() {
+    if !ready("doctor_names_what_the_device_folder_leaves_out") {
+        return;
+    }
+    let data = tempfile::tempdir().unwrap();
+    std::fs::create_dir(data.path().join("devices")).unwrap();
+    std::fs::write(data.path().join("devices").join("Bad Name.json"), "{}").unwrap();
+    let ran = ok(hotend(&[
+        "--data-dir",
+        data.path().to_str().unwrap(),
+        "doctor",
+        "--json",
+    ]));
+    let report: Value = serde_json::from_str(&ran.stdout).unwrap();
+    let row = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "devices")
+        .unwrap_or_else(|| panic!("no devices row in {report}"));
+    assert_eq!(row["status"], "warn");
+    assert_eq!(
+        row["detail"],
+        "0 used, 1 left out (Bad Name.json: the name is not <id>.json, with an id of a-z, 0-9 \
+         and _)"
+    );
+}
+
 #[test]
 fn doctor_reports_the_machine_and_fails_on_a_missing_requirement() {
     if !ready("doctor_reports_the_machine_and_fails_on_a_missing_requirement") {
