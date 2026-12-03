@@ -496,18 +496,22 @@ time.sleep(30)
         );
         assert!(spawned.elapsed() < Duration::from_secs(20));
 
-        // Processes: the supervisor kills a tree that reaches its process limit.
+        // Processes: the job holds what its process cap promises in this mode, and the
+        // supervisor kills a tree that reaches its process limit. The program says its
+        // own `RLIMIT_NPROC` and each thread it started.
         let job = tempfile::tempdir().unwrap();
         let mut policy = common::policy(Profile::Engine, job.path(), namespaces);
         policy.limits.max_processes = 8;
         let script = r#"
-import threading
+import resource, threading
+print("nproc=%d,%d" % resource.getrlimit(resource.RLIMIT_NPROC), flush=True)
 threads = []
 try:
     for _ in range(64):
         thread = threading.Thread(target=time.sleep, args=(30,))
         thread.start()
         threads.append(thread)
+        print("thread=ALLOWED", flush=True)
     print("threads=ALLOWED", flush=True)
 except RuntimeError:
     print("threads=DENIED", flush=True)
@@ -516,12 +520,40 @@ time.sleep(30)
         let spare = Spare::start(&policy, script, 30);
         let spawned = spare.spawned;
         let (code, lines, stderr) = spare.finish();
+        // Killed, and reported as the process limit in the launcher's words and code.
         assert_eq!(code, Some(EXIT_LIMIT), "{lines:?}\n{stderr}");
-        assert!(stderr.contains("process limit of 8"), "{stderr}");
         assert!(
-            !lines.iter().any(|line| line == "threads=ALLOWED"),
-            "{lines:?}"
+            stderr.contains("process limit of 8 reached")
+                && stderr.contains("the process tree was killed"),
+            "{stderr}"
         );
         assert!(spawned.elapsed() < Duration::from_secs(20));
+        let cap = process_cap(namespaces, None);
+        let name = format!("namespaces {namespaces}, {}", cap.enforcement);
+        let limits = || {
+            let line = lines.iter().find_map(|line| line.strip_prefix("nproc="))?;
+            let (soft, hard) = line.split_once(',')?;
+            Some((soft.parse().ok()?, hard.parse().ok()?))
+        };
+        let bound = process_bound(&cap, 8, None, limits, &name);
+        if cap.enforcement == "kernel-exact" {
+            // The kernel stops the job at its limit: it never gets all its threads.
+            assert!(
+                !lines.iter().any(|line| line == "threads=ALLOWED"),
+                "{name}: {lines:?}"
+            );
+        } else {
+            // The job may pass its limit until the supervisor's count kills it, but never
+            // what the kernel allows in this mode: the program and the threads it started,
+            // one task more than the threads.
+            let started = lines
+                .iter()
+                .filter(|line| *line == "thread=ALLOWED")
+                .count() as u64;
+            assert!(
+                started < bound,
+                "{name}: {started} threads started, the kernel allows {bound} tasks: {lines:?}"
+            );
+        }
     }
 }

@@ -46,9 +46,6 @@ fn job_marker(policy: &Policy) -> String {
 
 /// The process limit of the bombs.
 const BOMB_LIMIT: u64 = 64;
-/// What `nproc::OTHER_PROGRAMS_ALLOWANCE` is: how far past its limit the kernel lets a job
-/// get where the cap is the user's total.
-const ALLOWANCE: u64 = 1024;
 /// A killed bomb is gone, with every process it made, within this time.
 const GONE_WITHIN: Duration = Duration::from_secs(5);
 
@@ -102,12 +99,7 @@ impl Mode {
 
     /// The mechanism the probe promises for this mode.
     fn cap(self) -> hotend_sandbox::ProcessCapMode {
-        let report = probe_as(self.uid);
-        if self.namespaces && report.namespaces {
-            report.process_cap.default
-        } else {
-            report.process_cap.without_namespaces
-        }
+        process_cap(self.namespaces, self.uid)
     }
 
     fn name(self) -> String {
@@ -260,38 +252,16 @@ fn reported_tasks(stderr: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// The most live tasks the bomb `bomb` with [`BOMB_LIMIT`] may ever have under `cap`.
-///
-/// Where the cap is on the user's total, what the kernel guarantees for the job's own
-/// tasks depends on what else the user runs:
-///
-/// - A user of the test's own (`mode.uid`), who runs nothing but the launcher, its
-///   watchdog and the sibling: the limit plus the allowance. The sibling's short-lived
-///   child may have been in the count the cap was last set from and gone a moment
-///   later, which is the one task more.
-/// - The user the tests themselves run as, when that is an ordinary user: other tests
-///   and other programs start and end tasks of that user all the time, and each task
-///   that ends leaves its place to the bomb. What holds for the job then is the
-///   ceiling the launcher gave it (its hard limit), which keeps it out of the part of
-///   the user's own limit that is reserved for the user's other programs.
+/// The most live tasks the bomb `bomb` with [`BOMB_LIMIT`] may ever have under `cap`
+/// ([`process_bound`]).
 fn bound(cap: &hotend_sandbox::ProcessCapMode, mode: Mode, bomb: &Bomb) -> u64 {
-    match (cap.enforcement.as_str(), mode.uid) {
-        ("kernel-exact", _) => BOMB_LIMIT,
-        ("kernel-approximate", Some(_)) => BOMB_LIMIT + ALLOWANCE + 1,
-        ("kernel-approximate", None) => {
-            let (soft, ceiling) = process_limit(bomb.group).expect("the bomb has no limits");
-            let own = own_process_limit();
-            assert!(soft <= ceiling, "{}: {soft} > {ceiling}", mode.name());
-            assert!(
-                ceiling < own || own == u64::MAX,
-                "{}: the job's ceiling of {ceiling} tasks leaves nothing of the user's \
-                 own limit of {own}",
-                mode.name()
-            );
-            ceiling
-        }
-        (other, _) => panic!("a job ran although its process cap is `{other}`"),
-    }
+    process_bound(
+        cap,
+        BOMB_LIMIT,
+        mode.uid,
+        || process_limit(bomb.group),
+        &mode.name(),
+    )
 }
 
 #[test]

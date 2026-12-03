@@ -392,6 +392,62 @@ pub fn user_tasks(uid: u32) -> u64 {
         .sum()
 }
 
+/// What `nproc::OTHER_PROGRAMS_ALLOWANCE` is: how far past its limit the kernel lets a job
+/// get where the cap is the user's total.
+pub const ALLOWANCE: u64 = 1024;
+
+/// The process cap the probe promises for a job run with or without the namespace layer,
+/// as the unprivileged user `uid` or, for `None`, as the tests' own user.
+pub fn process_cap(namespaces: bool, uid: Option<u32>) -> hotend_sandbox::ProcessCapMode {
+    let report = probe_as(uid);
+    if namespaces && report.namespaces {
+        report.process_cap.default
+    } else {
+        report.process_cap.without_namespaces
+    }
+}
+
+/// The most live tasks a job with `max_processes` may ever have under `cap`. `limits`
+/// gives the job's soft and hard `RLIMIT_NPROC`; it is asked only where the bound is the
+/// job's ceiling. `name` names the case in a failure.
+///
+/// Where the cap is on the user's total, what the kernel guarantees for the job's own
+/// tasks depends on what else the user runs:
+///
+/// - A user of the test's own (`uid`), who runs nothing but the launcher, its watchdog
+///   and the sibling: the limit plus the allowance. The sibling's short-lived child may
+///   have been in the count the cap was last set from and gone a moment later, which is
+///   the one task more.
+/// - The user the tests themselves run as, when that is an ordinary user: other tests
+///   and other programs start and end tasks of that user all the time, and each task
+///   that ends leaves its place to the job. What holds for the job then is the ceiling
+///   the launcher gave it (its hard limit), which keeps it out of the part of the user's
+///   own limit that is reserved for the user's other programs.
+pub fn process_bound(
+    cap: &hotend_sandbox::ProcessCapMode,
+    max_processes: u64,
+    uid: Option<u32>,
+    limits: impl FnOnce() -> Option<(u64, u64)>,
+    name: &str,
+) -> u64 {
+    match (cap.enforcement.as_str(), uid) {
+        ("kernel-exact", _) => max_processes,
+        ("kernel-approximate", Some(_)) => max_processes + ALLOWANCE + 1,
+        ("kernel-approximate", None) => {
+            let (soft, ceiling) = limits().expect("the job has no process limits");
+            let own = own_process_limit();
+            assert!(soft <= ceiling, "{name}: {soft} > {ceiling}");
+            assert!(
+                ceiling < own || own == u64::MAX,
+                "{name}: the job's ceiling of {ceiling} tasks leaves nothing of the user's \
+                 own limit of {own}"
+            );
+            ceiling
+        }
+        (other, _) => panic!("{name}: a job ran although its process cap is `{other}`"),
+    }
+}
+
 /// The soft and hard process limit (`RLIMIT_NPROC`) of the process `pid`, from
 /// `/proc/<pid>/limits`; `u64::MAX` stands for "unlimited".
 pub fn process_limit(pid: i32) -> Option<(u64, u64)> {
