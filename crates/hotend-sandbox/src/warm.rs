@@ -106,8 +106,19 @@ pub fn idle_limit(requested_seconds: u64) -> std::time::Duration {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Held by every unit test of the crate that forks, and by the start-channel test of
+    /// `linux::warm` while its socket pair exists. A forked child holds a copy of every
+    /// descriptor of the test process until it execs or exits, and a copy of the parent's
+    /// end keeps the launcher's end from reading as closed.
+    pub(crate) fn forks() -> std::sync::MutexGuard<'static, ()> {
+        static FORKS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        FORKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 
     #[test]
     fn idle_limits_never_pass_the_hard_maximum() {

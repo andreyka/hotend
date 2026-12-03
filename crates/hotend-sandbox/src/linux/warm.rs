@@ -189,8 +189,12 @@ mod tests {
     use std::os::fd::IntoRawFd;
     use std::os::unix::fs::PermissionsExt;
 
+    /// No unit test forks while this one's socket pair exists ([`crate::warm::tests::forks`]),
+    /// and it waits a moment for the closed state rather than reading once: a copy of the
+    /// parent's end held by a forked child delays `Closed` until that child execs or exits.
     #[test]
     fn only_a_unix_stream_socket_is_taken_as_the_start_channel() {
+        let _forks = crate::warm::tests::forks();
         let (read, write) = crate::unix::pipe().unwrap();
         assert!(StartChannel::take(read.as_raw_fd()).is_err());
         assert!(StartChannel::take(write.as_raw_fd()).is_err());
@@ -210,7 +214,16 @@ mod tests {
         parent.read_exact(&mut answer).unwrap();
         assert_eq!(&answer, b"s");
         drop(parent);
-        assert_eq!(channel.receive(), Received::Closed);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match channel.receive() {
+                Received::Closed => break,
+                Received::Nothing if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                other => panic!("the closed channel read {other:?}"),
+            }
+        }
         // An answer to a parent that has gone neither fails nor raises SIGPIPE.
         channel.answer(b'r');
     }

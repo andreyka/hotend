@@ -346,6 +346,7 @@ mod tests {
     /// never for root of the initial user namespace, always for anyone else.
     #[test]
     fn enforcement_is_detected() {
+        let _forks = crate::warm::tests::forks();
         // SAFETY: getuid cannot fail.
         let uid = unsafe { libc::getuid() };
         let initial_namespace = std::fs::read_to_string("/proc/self/uid_map")

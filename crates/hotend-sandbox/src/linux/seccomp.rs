@@ -532,6 +532,7 @@ mod tests {
     /// Runs `attempts` in a forked child that has installed the signal guard for itself and
     /// returns the bit mask of the attempts the kernel refused with `EPERM`.
     fn refused_under_signal_guard(attempts: &[&dyn Fn() -> libc::c_long]) -> i32 {
+        let _forks = crate::warm::tests::forks();
         // SAFETY: the forked child only makes system calls and exits; it never returns into
         // the test harness. The parent waits for exactly that child.
         unsafe {
@@ -599,6 +600,7 @@ mod tests {
     /// `RLIMIT_NPROC`, by either system call.
     #[test]
     fn the_process_limit_guard_refuses_only_changes_to_the_process_limit() {
+        let _forks = crate::warm::tests::forks();
         // SAFETY: the forked child only makes system calls and exits; the parent waits
         // for exactly that child.
         let code = unsafe {

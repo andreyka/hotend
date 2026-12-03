@@ -655,6 +655,7 @@ mod tests {
     /// at exactly the number given, and an emptied cgroup can be removed.
     #[test]
     fn a_job_cgroup_caps_the_tasks_of_the_processes_moved_into_it() {
+        let _forks = crate::warm::tests::forks();
         let cgroup = match create(4) {
             Ok(cgroup) => cgroup,
             Err(reason) => {

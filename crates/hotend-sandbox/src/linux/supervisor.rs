@@ -1150,6 +1150,7 @@ mod tests {
 
     #[test]
     fn the_last_process_id_moves_when_something_forks() {
+        let _forks = crate::warm::tests::forks();
         let loadavg = File::open("/proc/loadavg").unwrap();
         let first = last_pid(&loadavg).unwrap();
         assert!(first > 0);
@@ -1169,6 +1170,7 @@ mod tests {
 
     #[test]
     fn the_users_tasks_outside_a_group_are_counted() {
+        let _forks = crate::warm::tests::forks();
         // A child in a process group of its own: it is the group, the test is outside.
         // SAFETY: the child only makes system calls; the parent kills and collects it.
         unsafe {

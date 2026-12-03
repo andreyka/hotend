@@ -752,6 +752,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_start_channel_on_a_standard_stream_is_moved_above_them() {
+        let _forks = crate::warm::tests::forks();
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         let (_parent, high) = std::os::unix::net::UnixStream::pair().unwrap();
         let number = high.as_raw_fd();
