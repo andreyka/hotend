@@ -57,8 +57,8 @@ def bought_components() -> dict:
     Frame of a phone: origin at the centre of the outline on the back, +Z to the screen,
     +Y to the top edge. Features (buttons, ports, camera, magnets) have `center`, `size`,
     `solid`, `keep_out()`, `opening(ctx)` and `value(name)`. Every number carries
-    provenance, tolerance and a source (a URL, or the person's own measurement). An opening's
-    edge must not cross a feature's `no_edge` area. A feature with a number that is not verified
+    provenance, tolerance and a source. No opening edge may cross a `no_edge` area.
+    A feature with a number that is not verified
     has a `question`; using it puts the question in the result and a warning in
     `reference_fit`, so the model is not reported as fully proven. The check also fails a
     part that collides with a proud feature or leaves material in a keep-out the model

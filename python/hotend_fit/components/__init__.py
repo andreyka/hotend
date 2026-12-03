@@ -1340,33 +1340,33 @@ class Component:
         the shape of a result's `questions` (requirement, text, guessed_params). A question
         written from a device file's text quotes it and says so (`quoted`: true)."""
         used = self.used_features if used is None else set(used)
+        device = self.origin == "device_folder"
         asked, seen = [], set()
         unproven_body = [datum for datum in self._body_numbers() if not datum.proven]
         if unproven_body:
-            asked.append({
-                "requirement": self.id[:32],
-                "text": f"The size of the {self.said_name} is not verified "
-                        f"({', '.join(d.path for d in unproven_body)}). Measure it with a "
-                        "caliper before printing.",
-                "guessed_params": []})
-            if self.origin == "device_folder":
-                asked[-1]["quoted"] = True
+            requirement = self.id[:32]
+            text = (f"The size of the {self.said_name} is not verified "
+                    f"({', '.join(d.path for d in unproven_body)}). Measure it with a "
+                    "caliper before printing.")
+            if device:
+                asked.append({"requirement": requirement, "text": text, "guessed_params": [],
+                              "quoted": True})
+            else:
+                asked.append({"requirement": requirement, "text": text, "guessed_params": []})
         for feature_id, feature in self.features.items():
             if feature_id not in used or feature.proven or feature.question in seen:
                 continue
             seen.add(feature.question)
-            asked.append(self.feature_question(feature))
+            requirement = f"{self.id}_{feature_id}"[:32]
+            if device:
+                text = f"Device file {_quoted(self.name)} asks: {_quoted(feature.question)}"
+                asked.append({"requirement": requirement, "text": text, "guessed_params": [],
+                              "quoted": True})
+            else:
+                asked.append({"requirement": requirement,
+                              "text": f"{self.name}: {feature.question}",
+                              "guessed_params": []})
         return asked
-
-    def feature_question(self, feature: Feature) -> dict:
-        """The question of one feature, in the shape of a result's `questions`."""
-        if self.origin == "device_folder":
-            text = (f"Device file {_quoted(self.name)} asks: "
-                    f"{_quoted(feature.question)}")
-            return {"requirement": f"{self.id}_{feature.id}"[:32], "text": text,
-                    "guessed_params": [], "quoted": True}
-        return {"requirement": f"{self.id}_{feature.id}"[:32],
-                "text": f"{self.name}: {feature.question}", "guessed_params": []}
 
     # ---- the body --------------------------------------------------------------------
 
