@@ -5,6 +5,9 @@ import { count, duration } from "./format";
 
 const problems = (n: number) => count(n, "problem", "problems");
 const notes = (n: number) => count(n, "note", "notes");
+/** The end of a range with its unit as people write it: "200 mm", "45°" (no space before the
+ *  degree sign), "5" without a unit. */
+const rangeEnd = (max: string, unit: string) => (unit === "°" ? `${max}°` : unit ? `${max} ${unit}` : max);
 
 export const S = {
   app: "Hotend",
@@ -412,11 +415,12 @@ export const S = {
     sendAgain: "Send again",
     dismiss: "Dismiss",
     outOfRange: (label: string, min: string, max: string, unit: string) =>
-      `${label} goes from ${min} to ${max}${unit ? ` ${unit}` : ""}. Ask Hotend if you need more.`,
-    /** A guessed size: its range is Hotend's choice, not a limit of the real thing (the core's
-     *  `hotend_core::guesses::range_refusal`, which `param set` shows). */
-    outOfRangeGuess: (label: string, min: string, max: string, unit: string) =>
-      `${label} goes from ${min} to ${max}${unit ? ` ${unit}` : ""}. That range is Hotend's own choice for a guess: ask Hotend to widen it.`,
+      `${label} goes from ${min} to ${rangeEnd(max, unit)}. Ask Hotend if you need more.`,
+    /** A typed measurement of a guessed size outside the range Hotend chose for it: a hint,
+     *  not a refusal; "Use my measurement" is the way through. (`param set` says the core's
+     *  `hotend_core::guesses::range_refusal`.) */
+    beyondGuess: (min: string, max: string, unit: string) =>
+      `Outside the range Hotend chose for this guess (${min} to ${rangeEnd(max, unit)}). Use my measurement asks Hotend to apply it and widen the range.`,
     rebuildFailed: (label: string, value: string, still: string) => `${label} ${value} was not built. Still at ${still}.`,
     openComputer: "Open This computer",
     working: "Hotend is working on this",

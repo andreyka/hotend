@@ -55,14 +55,15 @@ pub const GUESS_LABEL: &str = "Guess";
 /// The label of a line of a question with no size behind it.
 pub const ASKED_LABEL: &str = "To measure";
 /// What follows the range of a guessed size a person set outside it: the range is Hotend's
-/// choice, not a limit of the real thing (the window's `S.sizes.outOfRangeGuess` says the
-/// same).
+/// choice, not a limit of the real thing (the window's measure row gives a hint of its own,
+/// `S.sizes.beyondGuess`, since there "Use my measurement" is the way through).
 pub const WIDEN: &str = "That range is Hotend's own choice for a guess: ask Hotend to widen it.";
 
 /// The refusal a person reads when `value` for the guessed size `name` of `result` is
 /// outside its declared range: "<label> goes from <min> to <max> <unit>. That range is
 /// Hotend's own choice for a guess: ask Hotend to widen it." (the unit as the window writes
-/// it: "°" for degrees, none for a count or a ratio). `None` when the size is not guessed,
+/// it: "°" right after the number for degrees, none for a count or a ratio). `None` when
+/// the size is not guessed,
 /// has no range on both sides, or `value` is inside it: the engine's own words stand then.
 /// Nothing here loosens the range; the engine still refuses the value.
 pub fn range_refusal(result: &EngineResult, name: &str, value: f64) -> Option<String> {
@@ -79,10 +80,10 @@ pub fn range_refusal(result: &EngineResult, name: &str, value: f64) -> Option<St
         "count" | "ratio" => "",
         other => other,
     };
-    let unit = if unit.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", crate::research::plain(unit, 8))
+    let unit = match unit {
+        "" => String::new(),
+        "°" => "°".to_owned(),
+        other => format!(" {}", crate::research::plain(other, 8)),
     };
     Some(format!(
         "{} goes from {} to {}{unit}. {WIDEN}",
@@ -646,7 +647,7 @@ mod tests {
         angle.max = Some(45.0);
         assert_eq!(
             range_refusal(&result, "lip", 50.0).unwrap(),
-            "Tilt goes from 12.5 to 45 °. That range is Hotend's own choice for a guess: ask \
+            "Tilt goes from 12.5 to 45°. That range is Hotend's own choice for a guess: ask \
              Hotend to widen it."
         );
         for word in ["will fit", "fine", " ok", "safe"] {

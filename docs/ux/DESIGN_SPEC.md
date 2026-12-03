@@ -1997,10 +1997,13 @@ Facts about the data that the design relies on:
   size outside its range, that sentence is the core's: "<label> goes from <min> to <max>
   <unit>. That range is Hotend's own choice for a guess: ask Hotend to widen it." In Sizes, a
   slider's typed value outside its range is refused before any build with "<label> goes from
-  <min> to <max> <unit>. Ask Hotend if you need more."; the open row of a guessed size says the
-  core's sentence under a typed measurement outside the range, builds nothing, and leaves
-  `Use my measurement` enabled (sending it is asking Hotend). The range itself is never
-  loosened: nothing outside it is built.
+  <min> to <max> <unit>. Ask Hotend if you need more."; the open row of a guessed size, under
+  a typed measurement outside the range, shows a hint in the caption style of its ask (no
+  alert): "Outside the range Hotend chose for this guess (<min> to <max> <unit>). Use my
+  measurement asks Hotend to apply it and widen the range." It builds nothing and leaves
+  `Use my measurement` enabled, the way through. Degrees are written with no space before
+  the sign ("12.5 to 45°"). The range itself is never loosened: nothing outside it is
+  built.
 - The stored conversation is text only (`role`, `text`, `at_ms`, `remembered`). Tool steps
   are not stored, which is why they are session-only (4.3.1).
 - The material in the settings is `{id, family, density_g_cm3}`: `pla-generic`, PLA, 1.24

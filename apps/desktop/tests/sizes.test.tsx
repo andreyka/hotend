@@ -10,6 +10,7 @@ import type { ApiError, BuildReport, ShellEvent } from "@/lib/core";
 import { HotendProvider, useHotend, useHotendStore } from "@/hotend/context";
 import { Sizes } from "@/hotend/inspector/Sizes";
 import type { HotendStore } from "@/hotend/store";
+import { S } from "@/hotend/strings";
 
 import { cableBoxClient, PROJECT, settled, v2 } from "./cable-box";
 import type { FakeClient } from "./fake-client";
@@ -138,7 +139,7 @@ describe("a size the maker chooses", () => {
     expect(client.parameter_set).toHaveBeenCalledWith(PROJECT, "wall", 2.4);
   });
 
-  it("says a guessed size's range is Hotend's own choice, builds nothing, and can still ask Hotend", async () => {
+  it("hints that a measurement outside a guessed size's range is Hotend's choice, builds nothing, and can still ask Hotend", async () => {
     const message_send = vi.fn().mockResolvedValue({ run_id: "r1" });
     const client = cableBoxClient({ message_send });
     await open(client);
@@ -149,10 +150,17 @@ describe("a size the maker chooses", () => {
       fireEvent.blur(input);
       await settled();
     });
-    const said = screen.getByTestId("size-beyond").textContent;
-    expect(said).toBe("Inside width goes from 60 to 200 mm. That range is Hotend's own choice for a guess: ask Hotend to widen it.");
+    const hint = screen.getByTestId("measure-beyond-width");
+    expect(hint.textContent).toBe(
+      "Outside the range Hotend chose for this guess (60 to 200 mm). Use my measurement asks Hotend to apply it and widen the range.",
+    );
+    // A hint, not a refusal: the ask's caption style, no alert.
+    expect(hint.getAttribute("role")).toBeNull();
+    expect(hint.className).toContain("text-app-text-2");
+    expect(hint.className).not.toContain("text-app-fail");
+    expect(screen.queryByTestId("size-beyond")).toBeNull();
     for (const word of [/will fit/i, /\bfine\b/i, /\bok\b/i, /\bsafe\b/i]) {
-      expect(said).not.toMatch(word);
+      expect(hint.textContent).not.toMatch(word);
     }
     // Nothing is built from the window; the measurement can still go to Hotend.
     expect(client.parameter_set).not.toHaveBeenCalled();
@@ -165,7 +173,15 @@ describe("a size the maker chooses", () => {
       fireEvent.blur(input);
       await settled();
     });
-    expect(screen.queryByTestId("size-beyond")).toBeNull();
+    expect(screen.queryByTestId("measure-beyond-width")).toBeNull();
+  });
+
+  it("writes a range in degrees with no space before the sign", () => {
+    expect(S.sizes.beyondGuess("12.5", "45", "°")).toBe(
+      "Outside the range Hotend chose for this guess (12.5 to 45°). Use my measurement asks Hotend to apply it and widen the range.",
+    );
+    expect(S.sizes.outOfRange("Angle", "0", "60", "°")).toBe("Angle goes from 0 to 60°. Ask Hotend if you need more.");
+    expect(S.sizes.outOfRange("Slots", "1", "5", "")).toBe("Slots goes from 1 to 5. Ask Hotend if you need more.");
   });
 
   it("says that the computer failed, not the size, when the rebuild could not run", async () => {
