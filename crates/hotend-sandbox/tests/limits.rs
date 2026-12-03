@@ -1634,6 +1634,27 @@ sys.exit(5)
     }
 }
 
+/// Waits until `count` files named `alive-*` in `dir` each hold at least one byte.
+fn wait_for_alive(dir: &std::path::Path, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let written = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("alive-"))
+            .filter(|e| e.metadata().is_ok_and(|meta| meta.len() > 0))
+            .count();
+        if written >= count {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "only {written} of {count} descendants wrote within 20 s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn terminating_or_killing_the_launcher_takes_the_tree_down() {
     if !sandbox_available("terminating_or_killing_the_launcher_takes_the_tree_down") {
@@ -1661,7 +1682,10 @@ time.sleep(300)
 "#,
             );
             let mut launcher = command.stdout(Stdio::null()).spawn().unwrap();
-            wait_for(&job.path().join("started"));
+            // Every descendant has run: each of the three children and three grandchildren
+            // has written its first byte. ("started" alone says only that the forks
+            // returned in the program.)
+            wait_for_alive(job.path(), 6);
             let killed = Command::new("kill")
                 .args([signal, &launcher.id().to_string()])
                 .status()
