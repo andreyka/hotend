@@ -203,6 +203,66 @@ async fn spares_die_with_the_core_at_the_idle_limit_and_on_project_close() {
     assert!(jobs[0].detail.get("warm").is_none(), "{:#?}", jobs[0]);
 }
 
+/// A build that uses a device file runs on the spare as it does cold. The spare's processes
+/// load their libraries before the job exists; the component loader (with its own imports,
+/// `unicodedata` among them) and the job's `devices.json` are read after the go, when the
+/// job folder is open, so the folder's seal is never opened for them. A synthetic device in
+/// a temporary data directory.
+#[tokio::test]
+async fn a_build_with_a_device_file_runs_on_the_spare_as_it_does_cold() {
+    let test = "a_build_with_a_device_file_runs_on_the_spare_as_it_does_cold";
+    let Some(t) = common::open_core(test, warm_config()).await else {
+        return;
+    };
+    let core = &t.core;
+    common::put_device(core, &common::synthetic_device("my_box"));
+    let project = core.project_create("plate under a device").await.unwrap();
+    let script = "from build123d import Box, Pos\n\
+                  PARAMS = {'back': {'default': 2.0, 'min': 1.0, 'max': 3.0, 'unit': 'mm', \
+                  'label': 'Back', 'provenance': 'style'}}\n\n\
+                  def build(p, ctx):\n    \
+                  box = ctx.component('my_box')\n    \
+                  box.feature('flat')\n    \
+                  pocket = box.reference.pocket('loose', ctx=ctx)\n    \
+                  plate = Pos(0, 0, -pocket.gap - p.back / 2) * Box(100, 150, p.back)\n    \
+                  pocket.place(Pos(0, 0, 0))\n    \
+                  return {'plate': plate}\n";
+    let first = core
+        .model_build(&project.id, script, BTreeMap::new(), "")
+        .await
+        .unwrap();
+    assert!(first.version.is_some(), "{:?}", first.result.error);
+    let (_, spare_dir) = spare_ready(core).await;
+    let second = core.parameter_set(&project.id, "back", 2.5).await.unwrap();
+    assert!(second.version.is_some(), "{:?}", second.result.error);
+
+    let jobs = job_entries(core, &project.id).await;
+    let builds: Vec<&hotend_core::store::AuditEntry> =
+        jobs.iter().filter(|entry| entry.name == "build").collect();
+    assert_eq!(builds.len(), 2, "{jobs:#?}");
+    assert!(builds[0].detail.get("warm").is_some(), "{:#?}", builds[0]);
+    assert_eq!(
+        builds[0].detail["job_id"].as_str(),
+        spare_dir.file_name().and_then(|n| n.to_str())
+    );
+    let question = "Device file \"Synthetic box\" asks: \"Is the flat area 20 mm square? \
+                    Measure it.\"";
+    for report in [&first, &second] {
+        let [device_use] = report.result.components.as_slice() else {
+            panic!("one component: {:?}", report.result.components);
+        };
+        assert_eq!(device_use.id, "my_box");
+        assert_eq!(device_use.name, "\"Synthetic box\"");
+        let asked = report.result.questions.as_deref().unwrap_or_default();
+        assert!(
+            asked
+                .iter()
+                .any(|q| q.requirement == "my_box_flat" && q.quoted && q.text == question),
+            "{asked:?}"
+        );
+    }
+}
+
 /// Same results warm as cold, file by file (condition b, 4).
 #[tokio::test]
 async fn every_sample_model_gives_the_same_result_warm_as_cold() {
