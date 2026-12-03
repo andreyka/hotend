@@ -2064,3 +2064,151 @@ async fn the_print_summary_of_a_real_slice_carries_the_files_own_figures() {
     }
     assert!(core.simulated_printer_wire_log().is_empty());
 }
+
+/// A region test piece with the real program, through the core as the app does it: the
+/// synthetic case of the engine's tests (a floor with an opening whose width is a guess) is
+/// built with one region round the opening, sliced whole, then its test piece alone. The
+/// piece's file passes the same proof as any file, its record names the piece, a proposal
+/// with the piece takes the piece's file and one without takes the whole part's, and the
+/// review says it is a test piece. Nothing is confirmed or sent: both jobs are cancelled and
+/// the simulated printer's log stays empty. It prints the whole part's sliced time, the
+/// piece's, and the piece's share of the volume.
+#[tokio::test]
+#[ignore = "needs an installed Bambu Studio and Hotend's Python environment; run with `-- --ignored`"]
+async fn a_test_piece_is_sliced_by_the_real_bambu_studio_and_reviewed_apart_from_the_whole_part() {
+    use hotend_core::{
+        Core, CoreConfig, DeliveryChoice, MemorySecretStore, PreviewsMode, SecretBackend, Settings,
+    };
+    let test =
+        "a_test_piece_is_sliced_by_the_real_bambu_studio_and_reviewed_apart_from_the_whole_part";
+    let Some(installation) = real_bambu_studio(test, &slicer()) else {
+        return;
+    };
+    let runtime = match hotend_core::PythonRuntime::discover().await {
+        Ok(runtime) => runtime,
+        Err(error) => panic!("{test} cannot run: no Python environment ({error})"),
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let core = Core::open(CoreConfig {
+        data_dir: Some(tmp.path().join("data")),
+        secrets: SecretBackend::Custom(std::sync::Arc::new(MemorySecretStore::default())),
+        runtime: Some(runtime),
+        ..CoreConfig::default()
+    })
+    .await
+    .unwrap();
+    hotend_slicer::install(&core, hotend_slicer::Programs::Installed).unwrap();
+    let mut settings = Settings {
+        printer_id: "bambu-x2d".into(),
+        plate_type: Some("textured-pei".into()),
+        // Bambu Connect takes only a file with plate previews.
+        previews: PreviewsMode::HotendMade,
+        ..Settings::default()
+    };
+    settings
+        .slicer_executables
+        .insert("bambu-studio".into(), installation.path.clone());
+    settings.material.id = "pla-generic".into();
+    settings.material.family = "PLA".into();
+    core.settings_set(settings).await.unwrap();
+    let model = include_str!("../../../python/tests/models/region_case.py").replace(
+        "# TEST_PIECES",
+        r#"TEST_PIECES = {"camera": {"part": "case", "box": {"center": [0, 0, 1],
+    "size": [70, 30, 4]}, "tests": ["cam_w"], "label": "Camera opening"}}"#,
+    );
+    let project = core.project_create("Region case").await.unwrap().id;
+    let built = core
+        .model_build(&project, &model, Default::default(), "")
+        .await
+        .unwrap();
+    assert!(built.version.is_some(), "{:?}", built.result.error);
+
+    // The whole part, then its test piece, each sliced by the real program and proven.
+    let proven = |slice: &hotend_core::SliceOutcome| {
+        slice
+            .summary
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "print_settings_proven")
+    };
+    let whole = core
+        .slice_run(&project, "demo-0.20mm", None, None)
+        .await
+        .unwrap_or_else(|error| panic!("the whole part was not sliced: {error}"));
+    assert!(proven(&whole), "{:?}", whole.summary.warnings);
+    let offer = whole
+        .test_piece_offer
+        .clone()
+        .expect("the camera piece is offered");
+    assert_eq!(offer.piece.name, "camera");
+    let piece = core
+        .slice_run(&project, "demo-0.20mm", None, Some("camera"))
+        .await
+        .unwrap_or_else(|error| panic!("the test piece was not sliced: {error}"));
+    assert!(proven(&piece), "{:?}", piece.summary.warnings);
+    assert_eq!(
+        piece.record.job["test_piece"],
+        serde_json::json!({"name": "camera", "label": "Camera opening", "part": "case"})
+    );
+    assert_ne!(piece.summary.sha256, whole.summary.sha256);
+    // The file is the real program's: its own layer count, a plate of its own.
+    let gcode = plate_gcode(&piece.output_path);
+    let header_layers: u32 = gcode
+        .lines()
+        .find_map(|line| line.strip_prefix("; total layer number: "))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(header_layers, piece.summary.layers);
+
+    // Proposals by kind: with the piece its file, without it the whole part's.
+    let piece_job = core
+        .print_propose(&project, "", Some("camera"))
+        .await
+        .unwrap();
+    assert_eq!(piece_job.slice_sha256, piece.summary.sha256);
+    let review = core
+        .print_review(&piece_job.id, DeliveryChoice::BambuConnect)
+        .await
+        .unwrap_or_else(|error| panic!("the check refused the piece's file: {error}"));
+    let facts = review
+        .test_piece
+        .clone()
+        .expect("the review names a test piece");
+    assert_eq!(facts.piece.name, "camera");
+    assert_eq!(facts.piece.label, "Camera opening");
+    assert_eq!(review.pieces, ["case_camera"]);
+    core.print_cancel(&piece_job.id).await.unwrap();
+    let whole_job = core.print_propose(&project, "", None).await.unwrap();
+    assert_eq!(whole_job.slice_sha256, whole.summary.sha256);
+    let review = core
+        .print_review(&whole_job.id, DeliveryChoice::BambuConnect)
+        .await
+        .unwrap_or_else(|error| panic!("the check refused the whole part's file: {error}"));
+    assert_eq!(review.test_piece, None);
+    assert_eq!(review.pieces, ["case"]);
+    core.print_cancel(&whole_job.id).await.unwrap();
+    assert!(core.simulated_printer_wire_log().is_empty());
+
+    println!(
+        "whole part sliced: {:.0} s; test piece sliced: {:.0} s ({:.3} of the whole part's \
+         time); piece volume share: {:.4}; filament {:.2} g and {:.2} g; nothing sent",
+        whole.summary.time_s,
+        piece.summary.time_s,
+        piece.summary.time_s / whole.summary.time_s,
+        offer.share,
+        whole
+            .summary
+            .filament
+            .iter()
+            .map(|use_| use_.grams)
+            .sum::<f64>(),
+        piece
+            .summary
+            .filament
+            .iter()
+            .map(|use_| use_.grams)
+            .sum::<f64>(),
+    );
+}
