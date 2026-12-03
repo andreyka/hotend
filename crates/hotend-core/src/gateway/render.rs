@@ -1219,7 +1219,7 @@ mod tests {
             )
         );
         // None came back: the header, then the line; at most 8 ids are named.
-        let text = components_report(&[shipped.clone()], &ids(12));
+        let text = components_report(std::slice::from_ref(&shipped), &ids(12));
         assert_eq!(
             text,
             format!(
