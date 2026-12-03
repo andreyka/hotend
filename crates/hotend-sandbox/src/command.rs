@@ -31,9 +31,15 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 fn launcher_switches(os: &str) -> &'static [&'static str] {
     match os {
         "macos" => &[MACOS_OPT_IN_ENV],
+        // The user's runtime folder, where the launcher holds its job's CPU lease.
+        "linux" => &[RUNTIME_DIR_ENV],
         _ => &[],
     }
 }
+
+/// The user's runtime folder (the XDG base directory specification): on Linux the launcher
+/// keeps its CPU leases there.
+const RUNTIME_DIR_ENV: &str = "XDG_RUNTIME_DIR";
 
 /// A command that starts the launcher at `launcher` with nothing in its environment but
 /// its own switches for `os`, and without a console window of its own on Windows.
@@ -503,6 +509,7 @@ mod tests {
     fn the_macos_opt_in_reaches_the_launcher_and_nothing_else_does() {
         let environment = |name: &str| match name {
             MACOS_OPT_IN_ENV => Some(std::ffi::OsString::from("1")),
+            RUNTIME_DIR_ENV => Some(std::ffi::OsString::from("/run/user/1000")),
             "ANTHROPIC_API_KEY" | "HOME" | "PATH" => Some(std::ffi::OsString::from("secret")),
             _ => None,
         };
@@ -525,11 +532,18 @@ mod tests {
         // Not set: not invented.
         let unset = launcher_command(PathBuf::from("/x/hotend-sandbox"), "macos", |_| None);
         assert!(envs(&unset).is_empty());
+        // On Linux the runtime folder, for the CPU leases, and nothing else.
+        let linux = launcher_command(PathBuf::from("/x/hotend-sandbox"), "linux", environment);
+        assert_eq!(
+            envs(&linux),
+            [(
+                RUNTIME_DIR_ENV.to_owned(),
+                Some("/run/user/1000".to_owned())
+            )]
+        );
         // On the systems whose launcher has no such switch, nothing is passed at all.
-        for os in ["linux", "windows"] {
-            let other = launcher_command(PathBuf::from("/x/hotend-sandbox"), os, environment);
-            assert!(envs(&other).is_empty(), "{os}");
-        }
+        let other = launcher_command(PathBuf::from("/x/hotend-sandbox"), "windows", environment);
+        assert!(envs(&other).is_empty());
         // The sandboxed program's environment comes from the policy alone.
         let job = tempfile::tempdir().unwrap();
         let policy = Policy::new(Profile::Engine, job.path());

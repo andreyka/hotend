@@ -93,7 +93,7 @@ pub(crate) const SYSTEM_READ_ONLY: [&str; 15] = [
 
 /// Global `/proc` files that runtimes read to size thread pools and allocators. The rest of
 /// `/proc`, and with it every other process, stays out of reach.
-const PROC_READ_ONLY: [&str; 5] = [
+pub(crate) const PROC_READ_ONLY: [&str; 5] = [
     "/proc/cpuinfo",
     "/proc/meminfo",
     "/proc/stat",
@@ -101,7 +101,7 @@ const PROC_READ_ONLY: [&str; 5] = [
     "/proc/sys/vm/overcommit_memory",
 ];
 
-const DEVICES_READ_ONLY: [&str; 3] = ["/dev/zero", "/dev/urandom", "/dev/random"];
+pub(crate) const DEVICES_READ_ONLY: [&str; 3] = ["/dev/zero", "/dev/urandom", "/dev/random"];
 
 /// Applies the ruleset to the calling thread and sets `no_new_privs`.
 ///

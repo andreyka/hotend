@@ -66,4 +66,4 @@ pub use command::{
 pub use command::{StartSignal, WarmLaunch, warm_command};
 pub use error::SandboxError;
 pub use policy::{Limits, Policy, Profile, SANDBOX_DIR};
-pub use probe::{ProbeReport, ProcessCapMode, ProcessCapReport};
+pub use probe::{CpuLeases, ProbeReport, ProcessCapMode, ProcessCapReport};

@@ -82,7 +82,8 @@ fn watch(group: libc::pid_t, cgroup: Option<&JobCgroup>, alive: OwnedFd) -> ! {
         }
         libc::prctl(libc::PR_SET_NAME, c"hotend-sbx-wd".as_ptr(), 0, 0, 0);
         // Every descriptor but the pipe: the launcher's stdio belongs to the core, which
-        // must see end-of-file when the job ends.
+        // must see end-of-file when the job ends, and the launcher's CPU lease must end
+        // with the launcher, not with the watchdog.
         if fd > 0 {
             libc::syscall(
                 libc::SYS_close_range,

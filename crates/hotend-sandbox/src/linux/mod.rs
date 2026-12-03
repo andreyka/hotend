@@ -32,8 +32,6 @@ mod cgroup;
 mod child;
 mod disk;
 mod fs;
-// Wired into the launch in the next change; until then only its tests use it.
-#[allow(dead_code)]
 mod lease;
 mod namespaces;
 mod nproc;
@@ -50,7 +48,7 @@ pub(crate) use self::fs::on_9p;
 use crate::backend::Backend;
 use crate::error::SandboxError;
 use crate::policy::{Limits, Policy};
-use crate::probe::{ProbeReport, ProcessCapMode, ProcessCapReport};
+use crate::probe::{CpuLeases, ProbeReport, ProcessCapMode, ProcessCapReport};
 use crate::unix::{self, Prepared};
 use crate::warm::WarmOptions;
 
@@ -172,7 +170,7 @@ pub(crate) struct Context<'a> {
     /// A warm start: the child closes the job folder until the go.
     pub seal: bool,
     /// The CPUs the job starts on ([`Limits::cpus`]), chosen by the launcher
-    /// ([`affinity::choose`]); `None` leaves the launcher's own mask.
+    /// ([`affinity::job_cpus`]); `None` leaves the launcher's own mask.
     pub cpus: Option<libc::cpu_set_t>,
 }
 
@@ -352,6 +350,17 @@ impl Backend for LinuxBackend {
              new pipes small, for the other programs of its user while it runs"
                 .to_owned(),
         ];
+        // SAFETY: getuid cannot fail.
+        let uid = unsafe { libc::getuid() };
+        let leases = lease::state(
+            &lease::candidates(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), uid),
+            uid,
+        );
+        if let Err(off) = &leases {
+            limitations.push(format!(
+                "CPU leases are off ({off}): jobs started together are offered the same CPUs"
+            ));
+        }
         if cap_without_namespaces == Some(ProcessCap::UserTotal) {
             limitations.push(format!(
                 "{}the process cap is approximate: {}",
@@ -413,6 +422,10 @@ impl Backend for LinuxBackend {
             },
             guarantees,
             limitations,
+            cpu_leases: CpuLeases {
+                on: leases.is_ok(),
+                reason: leases.err().map(|off| off.to_string()),
+            },
         }
     }
 
@@ -521,6 +534,14 @@ fn launch(
         job_cgroup.is_some()
     })
     .ok_or_else(|| SandboxError::Unavailable(no_process_cap(&enforcement, &no_cgroup)))?;
+    // The CPUs, and the lease that holds them until this function returns, which is after
+    // the tree is gone; a cold job and a spare alike. The lease file is close-on-exec, the
+    // child sets every inherited descriptor so, the namespace init closes all of them and
+    // the watchdog all but its pipe: only this process holds it once the program runs.
+    let reach: Vec<&std::path::Path> = std::iter::once(prepared.job.as_path())
+        .chain(prepared.read_only.iter().map(std::path::PathBuf::as_path))
+        .collect();
+    let (cpus, _lease) = affinity::job_cpus(policy.limits.cpus, &reach);
     let context = Context {
         prepared: &prepared,
         limits: policy.limits,
@@ -532,7 +553,7 @@ fn launch(
         gid,
         launcher_pid,
         seal: warm.is_some(),
-        cpus: affinity::job_mask(policy.limits.cpus),
+        cpus,
     };
     let discard = |cgroup: Option<cgroup::JobCgroup>| {
         if let Some(cgroup) = cgroup {

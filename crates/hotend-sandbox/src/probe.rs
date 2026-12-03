@@ -35,6 +35,20 @@ pub struct ProbeReport {
     pub guarantees: BTreeMap<String, Vec<String>>,
     /// Things a child can still do on this machine that a stricter kernel would stop.
     pub limitations: Vec<String>,
+    /// Whether jobs started together are offered different CPUs.
+    #[serde(default)]
+    pub cpu_leases: CpuLeases,
+}
+
+/// Leases on CPUs (Linux): a job started while others run is offered the best CPUs no
+/// other job holds, instead of the same ones as every other job.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CpuLeases {
+    /// The runtime folder can hold the leases. A policy that lets its job open that folder
+    /// still gets none.
+    pub on: bool,
+    /// Why not, in fixed words, when off.
+    pub reason: Option<String>,
 }
 
 /// How the process cap (`max_processes`) is enforced on this machine.
@@ -103,6 +117,10 @@ impl ProbeReport {
             process_cap: ProcessCapReport::default(),
             guarantees: BTreeMap::new(),
             limitations: Vec::new(),
+            cpu_leases: CpuLeases {
+                on: false,
+                reason: Some("no leases on this platform".to_owned()),
+            },
         }
     }
 }

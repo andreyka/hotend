@@ -46,6 +46,11 @@ struct Spare {
 
 impl Spare {
     fn start(policy: &Policy, script: &str, idle_seconds: u64) -> Self {
+        Self::start_in(policy, script, idle_seconds, None)
+    }
+
+    /// [`Spare::start`], with the launcher's `XDG_RUNTIME_DIR` set to `runtime`.
+    fn start_in(policy: &Policy, script: &str, idle_seconds: u64, runtime: Option<&Path>) -> Self {
         let code = format!("{PRELUDE}\n{script}");
         let launch = hotend_sandbox::warm_command(
             policy,
@@ -61,6 +66,9 @@ impl Spare {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(runtime) = runtime {
+            command.env("XDG_RUNTIME_DIR", runtime);
+        }
         let spawned = Instant::now();
         let mut child = command.spawn().unwrap();
         // The command holds the launcher's end of the start channel.
@@ -556,4 +564,65 @@ time.sleep(30)
             );
         }
     }
+}
+
+/// A spare takes its CPU lease when it is launched and holds it while it waits for its go:
+/// a cold job started meanwhile is offered other CPUs.
+#[test]
+fn a_spare_holds_its_lease_from_launch() {
+    if !sandbox_available("a_spare_holds_its_lease_from_launch") {
+        return;
+    }
+    // SAFETY: a zeroed cpu_set_t is a valid empty set; the kernel fills it.
+    let mut own: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+    // SAFETY: as above.
+    unsafe { libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut own) };
+    // SAFETY: reads bits within the set size.
+    if (0..libc::CPU_SETSIZE as usize)
+        .filter(|cpu| unsafe { libc::CPU_ISSET(*cpu, &own) })
+        .count()
+        < 8
+    {
+        eprintln!("SKIPPED: fewer than eight CPUs");
+        return;
+    }
+    let runtime = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let print_mask = "print(\"mask=\" + \",\".join(str(c) for c in sorted(os.sched_getaffinity(0))), flush=True)\n";
+    let mask = |line: &str| -> Vec<usize> {
+        line.trim_start_matches("mask=")
+            .split(',')
+            .map(|cpu| cpu.parse().unwrap())
+            .collect()
+    };
+    let job = tempfile::tempdir().unwrap();
+    let mut policy = policy(Profile::Engine, job.path(), true);
+    policy.limits.cpus = 4;
+    let mut spare = Spare::start_in(
+        &policy,
+        &format!("{print_mask}{WAIT_FOR_THE_GO}"),
+        30,
+        Some(runtime.path()),
+    );
+    spare.until("waiting");
+    let spare_mask = mask(spare.line_with("mask=").unwrap());
+    let cold = tempfile::tempdir().unwrap();
+    let mut cold_policy = common::policy(Profile::Engine, cold.path(), true);
+    cold_policy.limits.cpus = 4;
+    let mut command = python_command(&cold_policy, print_mask);
+    command.env("XDG_RUNTIME_DIR", runtime.path());
+    let run = run(command);
+    assert_eq!(run.code, Some(0), "{run}");
+    let cold_mask = mask(
+        run.stdout
+            .lines()
+            .find(|line| line.starts_with("mask="))
+            .unwrap(),
+    );
+    assert_eq!((spare_mask.len(), cold_mask.len()), (4, 4));
+    assert!(
+        spare_mask.iter().all(|cpu| !cold_mask.contains(cpu)),
+        "spare {spare_mask:?}, cold {cold_mask:?}"
+    );
+    spare.stop();
 }

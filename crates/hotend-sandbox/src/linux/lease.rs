@@ -71,9 +71,10 @@ pub(crate) enum Off {
 impl fmt::Display for Off {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoRuntimeFolder => {
-                f.write_str("no runtime folder (XDG_RUNTIME_DIR unset and no /run/user/<uid>)")
-            }
+            Self::NoRuntimeFolder => f.write_str(
+                "no runtime folder: XDG_RUNTIME_DIR is unset or names no folder, and \
+                 /run/user/<uid> does not exist",
+            ),
             Self::NotOwned => f.write_str("the lease folder belongs to another user"),
             Self::OpenToOthers => f.write_str("the lease folder is open to other users"),
             Self::Link => f.write_str("the lease folder or its file is a symbolic link"),
@@ -113,7 +114,8 @@ pub(crate) struct Lease {
 /// Opens the lease file in the first of `runtime_dirs` that passes every check, as the
 /// user `uid`. `reach` are the paths the job may open (its folder and the read-only paths
 /// of its policy, canonical); a lease folder within or around one of them, or around a
-/// system path the job may read, is refused. The error is that of the first folder tried.
+/// fixed path every job may read, is refused, and then no other folder is tried: the
+/// policy is what stands in the way. Otherwise the error is that of the first folder tried.
 pub(crate) fn open(
     runtime_dirs: &[PathBuf],
     uid: libc::uid_t,
@@ -123,6 +125,7 @@ pub(crate) fn open(
     for dir in runtime_dirs {
         match open_in(dir, uid, reach) {
             Ok(slots) => return Ok(slots),
+            Err(Off::WithinReach) => return Err(Off::WithinReach),
             Err(off) => {
                 first.get_or_insert(off);
             }
@@ -131,7 +134,64 @@ pub(crate) fn open(
     Err(first.unwrap_or(Off::NoRuntimeFolder))
 }
 
-fn open_in(runtime_dir: &Path, uid: libc::uid_t, reach: &[&Path]) -> Result<Slots, Off> {
+/// Whether leases can be had on this machine, as far as can be told without a policy and
+/// without creating or claiming anything: the state of the first runtime folder that
+/// passes the checks, with its lease folder and file where they exist already.
+pub(crate) fn state(runtime_dirs: &[PathBuf], uid: libc::uid_t) -> Result<(), Off> {
+    let mut first = None;
+    for dir in runtime_dirs {
+        match state_in(dir, uid) {
+            Ok(()) => return Ok(()),
+            Err(off) => {
+                first.get_or_insert(off);
+            }
+        }
+    }
+    Err(first.unwrap_or(Off::NoRuntimeFolder))
+}
+
+fn state_in(runtime_dir: &Path, uid: libc::uid_t) -> Result<(), Off> {
+    let runtime = open_runtime(runtime_dir, uid)?;
+    let folder = match open_entry(&runtime, FOLDER, libc::O_RDONLY, Off::NotAFolder) {
+        Ok(folder) => folder,
+        Err(None) => return Ok(()),
+        Err(Some(off)) => return Err(off),
+    };
+    check_folder(&folder, uid)?;
+    match open_entry(&folder, SLOTS, libc::O_RDONLY, Off::NotAFile) {
+        Ok(slots) => check_file(&slots, uid),
+        Err(None) => Ok(()),
+        Err(Some(off)) => Err(off),
+    }
+}
+
+/// Opens `name` under `dir` without following a link and without blocking: `Err(None)`
+/// when it does not exist.
+fn open_entry(
+    dir: &OwnedFd,
+    name: &str,
+    access: libc::c_int,
+    wrong: Off,
+) -> Result<OwnedFd, Option<Off>> {
+    let name = CString::new(name).map_err(|_| Some(Off::Failed("name the lease file")))?;
+    // SAFETY: opens a valid C string under a descriptor this process owns.
+    let fd = cvt(unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            access | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC,
+        )
+    })
+    .map_err(|e| match e.raw_os_error() {
+        Some(libc::ENOENT) => None,
+        _ => Some(link_or(e, wrong, "open the lease folder")),
+    })?;
+    // SAFETY: `fd` was just opened and is owned by nothing else.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Opens the runtime folder and checks it.
+fn open_runtime(runtime_dir: &Path, uid: libc::uid_t) -> Result<OwnedFd, Off> {
     let path =
         CString::new(runtime_dir.as_os_str().as_bytes()).map_err(|_| Off::NoRuntimeFolder)?;
     // SAFETY: opens a valid C string; the result is checked.
@@ -148,6 +208,44 @@ fn open_in(runtime_dir: &Path, uid: libc::uid_t, reach: &[&Path]) -> Result<Slot
     // SAFETY: `runtime` was just opened and is owned by nothing else.
     let runtime = unsafe { OwnedFd::from_raw_fd(runtime) };
     check_folder(&runtime, uid)?;
+    Ok(runtime)
+}
+
+/// The lease file: a regular file of the user `uid` with one name.
+fn check_file(slots: &OwnedFd, uid: libc::uid_t) -> Result<(), Off> {
+    let stat = fstat(slots)?;
+    if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
+        return Err(Off::NotAFile);
+    }
+    if stat.st_uid != uid {
+        return Err(Off::NotOwned);
+    }
+    if stat.st_nlink != 1 {
+        return Err(Off::MoreThanOneName);
+    }
+    Ok(())
+}
+
+/// The paths every job may open whatever its policy (`super::fs`).
+fn fixed_reach() -> Vec<&'static Path> {
+    super::fs::SYSTEM_READ_ONLY
+        .iter()
+        .chain(&super::fs::PROC_READ_ONLY)
+        .chain(&super::fs::DEVICES_READ_ONLY)
+        .chain(&["/dev/null"])
+        .map(Path::new)
+        .collect()
+}
+
+fn open_in(runtime_dir: &Path, uid: libc::uid_t, reach: &[&Path]) -> Result<Slots, Off> {
+    let runtime = open_runtime(runtime_dir, uid)?;
+    // Before anything is created: the lease folder would be within the job's reach.
+    let real = std::fs::read_link(format!("/proc/self/fd/{}", runtime.as_raw_fd()))
+        .map_err(|_| Off::Failed("find the runtime folder"))?
+        .join(FOLDER);
+    if reaches(&real, reach) || reaches(&real, &fixed_reach()) {
+        return Err(Off::WithinReach);
+    }
 
     let name = CString::new(FOLDER).map_err(|_| Off::Failed("name the lease folder"))?;
     // SAFETY: creates a folder by a valid C string under a descriptor this process owns.
@@ -169,12 +267,6 @@ fn open_in(runtime_dir: &Path, uid: libc::uid_t, reach: &[&Path]) -> Result<Slot
     // SAFETY: `folder` was just opened and is owned by nothing else.
     let folder = unsafe { OwnedFd::from_raw_fd(folder) };
     check_folder(&folder, uid)?;
-    let real = std::fs::read_link(format!("/proc/self/fd/{}", folder.as_raw_fd()))
-        .map_err(|_| Off::Failed("find the lease folder"))?;
-    let system: Vec<&Path> = super::fs::SYSTEM_READ_ONLY.iter().map(Path::new).collect();
-    if reaches(&real, reach) || reaches(&real, &system) {
-        return Err(Off::WithinReach);
-    }
 
     let name = CString::new(SLOTS).map_err(|_| Off::Failed("name the lease file"))?;
     // SAFETY: as above; the result is checked. O_NONBLOCK keeps a planted FIFO from
@@ -195,16 +287,7 @@ fn open_in(runtime_dir: &Path, uid: libc::uid_t, reach: &[&Path]) -> Result<Slot
     .map_err(|e| link_or(e, Off::NotAFile, "open the lease file"))?;
     // SAFETY: `slots` was just opened and is owned by nothing else.
     let slots = unsafe { OwnedFd::from_raw_fd(slots) };
-    let stat = fstat(&slots)?;
-    if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
-        return Err(Off::NotAFile);
-    }
-    if stat.st_uid != uid {
-        return Err(Off::NotOwned);
-    }
-    if stat.st_nlink != 1 {
-        return Err(Off::MoreThanOneName);
-    }
+    check_file(&slots, uid)?;
     Ok(Slots(slots))
 }
 
@@ -253,7 +336,18 @@ pub(crate) fn reaches(folder: &Path, paths: &[&Path]) -> bool {
 impl Slots {
     /// Claims `cap` CPUs of `ranked` (best first): the lease, or `None` when every layer
     /// is taken. The claims of a lease that came out short are dropped with the file.
+    #[cfg(test)]
     pub(crate) fn lease(self, ranked: &[usize], cap: usize) -> io::Result<Option<Lease>> {
+        self.lease_by(ranked, cap, claim)
+    }
+
+    /// [`Slots::lease`] with the claim of one slot given: `claim(fd, layer, cpu)`.
+    pub(crate) fn lease_by(
+        self,
+        ranked: &[usize],
+        cap: usize,
+        mut claim: impl FnMut(libc::c_int, u64, usize) -> io::Result<bool>,
+    ) -> io::Result<Option<Lease>> {
         let fd = self.0.as_raw_fd();
         let cpus = pick(ranked, cap, |layer, cpu| claim(fd, layer, cpu))?;
         Ok(cpus.map(|cpus| Lease {
@@ -265,7 +359,7 @@ impl Slots {
 
 /// Claims byte `layer × 1024 + cpu` of the file behind `fd`: true when this description
 /// now holds it, false when another one does. Never waits.
-fn claim(fd: libc::c_int, layer: u64, cpu: usize) -> io::Result<bool> {
+pub(crate) fn claim(fd: libc::c_int, layer: u64, cpu: usize) -> io::Result<bool> {
     // SAFETY: a zeroed flock is valid; l_pid must be 0 for an open file description lock.
     let mut lock: libc::flock = unsafe { std::mem::zeroed() };
     lock.l_type = libc::F_WRLCK as libc::c_short;
@@ -599,12 +693,48 @@ pub(crate) mod tests {
             open(std::slice::from_ref(&real), uid(), &[real.as_path()]).err(),
             Some(Off::WithinReach)
         );
+        // Refused before anything was made.
+        assert!(!real.join(FOLDER).exists());
         let slots = real.join(FOLDER).join(SLOTS);
         assert_eq!(
             open(std::slice::from_ref(&real), uid(), &[slots.as_path()]).err(),
             Some(Off::WithinReach)
         );
+        assert!(!real.join(FOLDER).exists());
+        // No other folder is tried then: the policy stands in the way, not the folder.
+        let other = runtime_folder();
+        assert_eq!(
+            open(
+                &[real.clone(), other.path().to_path_buf()],
+                uid(),
+                &[real.as_path()]
+            )
+            .err(),
+            Some(Off::WithinReach)
+        );
+        assert!(!other.path().join(FOLDER).exists());
         let elsewhere = real.join("elsewhere");
         assert!(open(std::slice::from_ref(&real), uid(), &[elsewhere.as_path()]).is_ok());
+    }
+
+    #[test]
+    fn the_state_creates_nothing_and_names_a_bad_folder() {
+        let runtime = runtime_folder();
+        assert_eq!(state(&[runtime.path().to_path_buf()], uid()), Ok(()));
+        assert!(!runtime.path().join(FOLDER).exists());
+        // With the folder and the file as a lease leaves them.
+        let lease = open_one(runtime.path())
+            .unwrap()
+            .lease(&wsl_ranked(), 2)
+            .unwrap()
+            .unwrap();
+        assert_eq!(state(&[runtime.path().to_path_buf()], uid()), Ok(()));
+        drop(lease);
+        let linked = runtime_folder();
+        let target = runtime_folder();
+        std::os::unix::fs::symlink(target.path(), linked.path().join(FOLDER)).unwrap();
+        assert_eq!(state(&[linked.path().to_path_buf()], uid()), Err(Off::Link));
+        let missing = runtime.path().join("missing");
+        assert_eq!(state(&[missing], uid()), Err(Off::NoRuntimeFolder));
     }
 }

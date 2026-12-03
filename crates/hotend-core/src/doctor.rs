@@ -167,6 +167,30 @@ pub async fn report(options: DoctorOptions) -> DoctorReport {
 
 // ---- sandbox ---------------------------------------------------------------------------
 
+/// Whether jobs that run at the same time are offered different CPUs. Off is no fault:
+/// every job then starts on the same best CPUs, as a hint, and still runs.
+fn cpu_leases_check(leases: &hotend_sandbox::CpuLeases) -> DoctorCheck {
+    if leases.on {
+        DoctorCheck::new(
+            "sandbox.cpu_leases",
+            "  CPU leases",
+            DoctorStatus::Ok,
+            "on: jobs that run at the same time are offered different CPUs",
+        )
+    } else {
+        let reason = leases.reason.as_deref().unwrap_or("unknown");
+        DoctorCheck::new(
+            "sandbox.cpu_leases",
+            "  CPU leases",
+            DoctorStatus::Info,
+            format!(
+                "off ({}): jobs that run at the same time are offered the same CPUs",
+                clean(reason)
+            ),
+        )
+    }
+}
+
 async fn sandbox(checks: &mut Vec<DoctorCheck>) -> Option<hotend_sandbox::ProbeReport> {
     let probed = tokio::task::spawn_blocking(hotend_sandbox::probe).await;
     let report = match probed {
@@ -224,6 +248,9 @@ async fn sandbox(checks: &mut Vec<DoctorCheck>) -> Option<hotend_sandbox::ProbeR
                 DoctorStatus::Ok,
                 mechanisms.join("; "),
             ));
+        }
+        if report.platform == "linux" {
+            checks.push(cpu_leases_check(&report.cpu_leases));
         }
     } else {
         let reason = report
@@ -1006,6 +1033,31 @@ mod tests {
         assert!(installed.contains("install Hotend again"), "{installed}");
         assert!(!installed.contains("setup-wsl") && !installed.contains("uv sync"));
         assert!(python_fix(true).contains("scripts/setup-wsl.sh"));
+    }
+
+    #[test]
+    fn the_cpu_leases_row_says_on_or_off_with_the_reason() {
+        let on = cpu_leases_check(&hotend_sandbox::CpuLeases {
+            on: true,
+            reason: None,
+        });
+        assert_eq!(
+            (on.id.as_str(), on.status),
+            ("sandbox.cpu_leases", DoctorStatus::Ok)
+        );
+        assert!(on.detail.starts_with("on:"), "{}", on.detail);
+        let off = cpu_leases_check(&hotend_sandbox::CpuLeases {
+            on: false,
+            reason: Some("the lease folder is open to other users".to_owned()),
+        });
+        assert_eq!(off.status, DoctorStatus::Info);
+        assert!(!off.required);
+        assert!(
+            off.detail
+                .starts_with("off (the lease folder is open to other users)"),
+            "{}",
+            off.detail
+        );
     }
 
     #[test]

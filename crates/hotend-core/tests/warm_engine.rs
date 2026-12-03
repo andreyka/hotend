@@ -572,8 +572,22 @@ async fn a_spare_holds_no_secret_and_nothing_of_a_project() {
         .unwrap();
     let (pid, dir) = spare_ready(&t.core).await;
     let read = |path: String| std::fs::read(path).unwrap_or_default();
-    // The launcher: no environment of its own, as for a cold job.
-    assert!(read(format!("/proc/{pid}/environ")).is_empty());
+    // The launcher: no environment of its own, as for a cold job, but the user's runtime
+    // folder, where it keeps its CPU lease (the launcher reads it; the program never
+    // gets it).
+    let environ = read(format!("/proc/{pid}/environ"));
+    let expected = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|dir| {
+            let mut entry = b"XDG_RUNTIME_DIR=".to_vec();
+            entry.extend_from_slice(std::os::unix::ffi::OsStrExt::as_bytes(dir.as_os_str()));
+            entry.push(0);
+            entry
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        String::from_utf8_lossy(&environ),
+        String::from_utf8_lossy(&expected)
+    );
     let cmdline = String::from_utf8_lossy(&read(format!("/proc/{pid}/cmdline"))).into_owned();
     let args: Vec<&str> = cmdline.split('\0').filter(|a| !a.is_empty()).collect();
     assert!(!cmdline.contains(&project.id), "{args:?}");
@@ -590,8 +604,9 @@ async fn a_spare_holds_no_secret_and_nothing_of_a_project() {
     assert_eq!(dir.parent(), Some(t.tmp.path().join("jobs").as_path()));
     // The launcher's arguments are those of a cold build of the same folder, with the start
     // channel and the idle limit added and the warm module in place of the worker module.
-    // The launcher builds the program's environment from those arguments alone (its own is
-    // empty, above), so the spare gets exactly the environment a cold worker gets.
+    // The launcher builds the program's environment from those arguments alone (its own
+    // holds only the runtime folder, above), so the spare gets exactly the environment a
+    // cold worker gets.
     let runtime = common::sandboxed_python(test).await.unwrap();
     let mut policy = hotend_sandbox::Policy::new(hotend_sandbox::Profile::Engine, &dir);
     policy.limits = hotend_sandbox::Limits {

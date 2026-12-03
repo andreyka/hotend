@@ -9,7 +9,9 @@
 //!
 //! The choice is made in the launcher, before the fork, by the pure function [`choose`];
 //! the child only applies it. The order is: one thread per core before any second thread
-//! of a core; then the highest maximum frequency; then the lowest CPU number.
+//! of a core; then the highest maximum frequency; then the lowest CPU number. Where the
+//! launcher can hold a lease ([`super::lease`]), it takes the best-ranked CPUs no other
+//! job holds instead, so jobs started together are offered different CPUs ([`job_cpus`]).
 
 /// What `/sys` says about one CPU, as far as it can be read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -103,20 +105,70 @@ pub(crate) fn allowed() -> Option<Vec<usize>> {
     (!cpus.is_empty()).then_some(cpus)
 }
 
-/// The mask for a job with the cap `cap`, from this machine's `/sys`: `None` leaves the
-/// launcher's own mask to the job.
-pub(crate) fn job_mask(cap: u64) -> Option<libc::cpu_set_t> {
-    if cap == 0 {
-        return None;
+/// The mask for a job with the cap `cap`, from this machine's `/sys`, and the lease that
+/// holds its CPUs for as long as it lives (`super::lease`). `reach` are the paths the job
+/// may open. `None` for the mask leaves the launcher's own mask to the job. Without a lease
+/// (no usable lease folder, every layer taken, or any error on the way) the job gets the
+/// mask it would get without leases; nothing here fails a job or waits.
+pub(crate) fn job_cpus(
+    cap: u64,
+    reach: &[&std::path::Path],
+) -> (Option<libc::cpu_set_t>, Option<super::lease::Lease>) {
+    let Some(allowed) = allowed() else {
+        return (None, None);
+    };
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR");
+    let decided = decide(
+        &allowed,
+        cap,
+        read_facts,
+        || {
+            super::lease::open(
+                &super::lease::candidates(runtime.as_deref(), uid),
+                uid,
+                reach,
+            )
+        },
+        super::lease::claim,
+    );
+    match decided {
+        None => (None, None),
+        Some((cpus, lease)) => (Some(set_of(&cpus)), lease),
     }
-    let chosen = choose(&allowed()?, cap, read_facts)?;
+}
+
+/// The CPUs for a job and its lease: those of a lease when one can be had from the file
+/// `open` gives (claiming each slot with `claim`), else those of [`choose`] with no lease.
+/// `None` where [`choose`] leaves the mask alone.
+fn decide(
+    allowed: &[usize],
+    cap: u64,
+    facts: impl Fn(usize) -> CpuFacts + Copy,
+    open: impl FnOnce() -> Result<super::lease::Slots, super::lease::Off>,
+    claim: impl FnMut(libc::c_int, u64, usize) -> std::io::Result<bool>,
+) -> Option<(Vec<usize>, Option<super::lease::Lease>)> {
+    let chosen = choose(allowed, cap, facts)?;
+    let wanted = chosen.len();
+    let lease = open()
+        .ok()
+        .and_then(|slots| slots.lease_by(&ranked(allowed, facts), wanted, claim).ok())
+        .flatten();
+    Some(match lease {
+        Some(lease) => (lease.cpus.clone(), Some(lease)),
+        None => (chosen, None),
+    })
+}
+
+fn set_of(cpus: &[usize]) -> libc::cpu_set_t {
     // SAFETY: a zeroed cpu_set_t is a valid empty set.
     let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
-    for cpu in chosen {
+    for cpu in cpus {
         // SAFETY: `cpu` came from a set of this size.
-        unsafe { libc::CPU_SET(cpu, &mut set) };
+        unsafe { libc::CPU_SET(*cpu, &mut set) };
     }
-    Some(set)
+    set
 }
 
 /// Starts the calling process (and what it starts) on `set`. A courtesy: when the kernel
@@ -210,6 +262,56 @@ mod tests {
             choose(&all(16), 10, plain_8_core),
             Some(vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
         );
+    }
+
+    /// Any error on the way to a lease, from opening the lease file or from a claim, gives
+    /// the job the CPUs it would get without leases, and no lease.
+    #[test]
+    fn an_error_on_the_way_to_a_lease_gives_the_choice_without_leases() {
+        use super::super::lease::{self, Off};
+        let runtime = lease::tests::runtime_folder();
+        // SAFETY: getuid cannot fail.
+        let uid = unsafe { libc::getuid() };
+        let dirs = [runtime.path().to_path_buf()];
+        let open = || lease::open(&dirs, uid, &[]);
+        let failed =
+            || -> std::io::Result<bool> { Err(std::io::Error::from_raw_os_error(libc::EIO)) };
+        let without = Some(vec![0, 2, 4, 6]);
+        let cpus = |decided: Option<(Vec<usize>, Option<lease::Lease>)>| {
+            decided.map(|(cpus, lease)| (cpus, lease.is_some()))
+        };
+        assert_eq!(
+            cpus(decide(
+                &all(32),
+                4,
+                wsl,
+                || Err(Off::Failed("open")),
+                lease::claim
+            )),
+            without.clone().map(|cpus| (cpus, false))
+        );
+        assert_eq!(
+            cpus(decide(&all(32), 4, wsl, open, |_, _, _| failed())),
+            without.clone().map(|cpus| (cpus, false))
+        );
+        // An error after some claims were taken: those are dropped with the file.
+        let mut taken = 0;
+        let decided = decide(&all(32), 4, wsl, open, |fd, layer, cpu| {
+            taken += 1;
+            if taken > 2 {
+                failed()
+            } else {
+                lease::claim(fd, layer, cpu)
+            }
+        });
+        assert_eq!(cpus(decided), without.clone().map(|cpus| (cpus, false)));
+        // Without errors: a lease, the next free CPUs beside one already held.
+        let held = decide(&all(32), 4, wsl, open, lease::claim).unwrap();
+        assert_eq!((held.0.clone(), held.1.is_some()), (vec![0, 2, 4, 6], true));
+        let next = decide(&all(32), 4, wsl, open, lease::claim).unwrap();
+        assert_eq!((next.0, next.1.is_some()), (vec![8, 10, 12, 14], true));
+        // Where the mask is left alone, it stays alone.
+        assert!(decide(&all(4), 4, wsl, open, lease::claim).is_none());
     }
 
     /// With no claim held, a lease takes exactly the CPUs the choice without leases takes.
