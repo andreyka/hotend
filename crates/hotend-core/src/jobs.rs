@@ -377,10 +377,22 @@ fn terminate(child: &Child) {
     let _ = child;
 }
 
+/// The CPU seconds one process of an engine job may use: its wall-clock limit times the CPUs
+/// it is offered (`Limits::cpus`), so that the kernel's CPU-time limit never fires before the
+/// wall clock the engine's own graceful stops (a sweep's budget and deadline) are built
+/// around. With no CPU count (the whole machine) the profile's own allowance stands.
+pub(crate) fn engine_cpu_seconds(wall_seconds: u64, cpus: u64) -> u64 {
+    if cpus == 0 {
+        Profile::Engine.default_limits().cpu_seconds
+    } else {
+        wall_seconds.saturating_mul(cpus)
+    }
+}
+
 /// The sandbox policy of an engine worker in `dir`: the engine profile with the job's
-/// wall-clock limit, the runner's memory cap and the runtime's read-only paths. The one
-/// place it is built, for a cold start and for a spare engine alike (`crate::spare`), so the
-/// two cannot drift apart.
+/// wall-clock limit, the CPU time that follows from it ([`engine_cpu_seconds`]), the
+/// runner's memory cap and the runtime's read-only paths. The one place it is built, for a
+/// cold start and for a spare engine alike (`crate::spare`), so the two cannot drift apart.
 pub(crate) fn engine_policy(
     dir: &Path,
     wall_seconds: u64,
@@ -388,10 +400,12 @@ pub(crate) fn engine_policy(
     read_only: &[PathBuf],
 ) -> Policy {
     let mut policy = Policy::new(Profile::Engine, dir);
+    let defaults = Profile::Engine.default_limits();
     policy.limits = Limits {
         wall_seconds,
+        cpu_seconds: engine_cpu_seconds(wall_seconds, defaults.cpus),
         memory_mb,
-        ..Profile::Engine.default_limits()
+        ..defaults
     };
     for path in read_only {
         policy = policy.read_only(path);
@@ -1422,6 +1436,47 @@ mod tests {
         if std::env::var_os(WARM_ENGINE_TEST_ENV).is_none() {
             assert!(!JobConfig::default().warm_engine);
         }
+    }
+
+    /// The CPU time of one engine process follows its wall clock: four CPUs' worth of it, for
+    /// a build, a sweep and the spare engine (which takes its policy from `engine_policy`
+    /// with a build's wall clock).
+    #[test]
+    fn the_cpu_allowance_follows_the_wall_limit() {
+        let dir = Path::new("/job");
+        let build = crate::engine::EngineLimits::default().wall_seconds;
+        let sweep = crate::modeling::SWEEP_WALL_SECONDS;
+        assert_eq!((build, sweep), (120, 240));
+        for (wall, cpu) in [(build, 480), (sweep, 960)] {
+            let policy = engine_policy(dir, wall, 4096, &[]);
+            assert_eq!(policy.limits.wall_seconds, wall);
+            assert_eq!(policy.limits.cpus, 4);
+            assert_eq!(policy.limits.cpu_seconds, cpu, "wall {wall}");
+            // Everything else is the profile's.
+            let defaults = Profile::Engine.default_limits();
+            assert_eq!(
+                Limits {
+                    wall_seconds: defaults.wall_seconds,
+                    cpu_seconds: defaults.cpu_seconds,
+                    memory_mb: defaults.memory_mb,
+                    ..policy.limits
+                },
+                defaults
+            );
+        }
+        // The spare's key carries the build's wall clock, so the spare gets what a cold
+        // build gets.
+        let key = crate::spare::SpareKey {
+            python: PathBuf::from("/py"),
+            read_only: Vec::new(),
+            memory_mb: 4096,
+            wall_seconds: build,
+        };
+        let spare = engine_policy(dir, key.wall_seconds, key.memory_mb, &key.read_only);
+        assert_eq!(spare, engine_policy(dir, build, 4096, &[]));
+        assert_eq!(spare.limits.cpu_seconds, 480);
+        assert_eq!(engine_cpu_seconds(240, 0), 480);
+        assert_eq!(engine_cpu_seconds(u64::MAX, 4), u64::MAX);
     }
 
     #[tokio::test]

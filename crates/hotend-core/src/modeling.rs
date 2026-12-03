@@ -64,7 +64,7 @@ const MAX_PNG_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_CALIBRATION_BYTES: u64 = 1024 * 1024;
 /// Wall-clock limit of a `sweep` job, and the time after which it starts no further setting
 /// (those left are reported as not run).
-const SWEEP_WALL_SECONDS: u64 = 240;
+pub(crate) const SWEEP_WALL_SECONDS: u64 = 240;
 const SWEEP_BUDGET_SECONDS: f64 = 180.0;
 /// How long a verdict's reading of the installed slicer profiles may take before it counts
 /// as failed (the reader's own sandbox limit is shorter).

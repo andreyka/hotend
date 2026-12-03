@@ -2505,7 +2505,11 @@ names above and any name containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSW
 
 `--memory-mb` limits both the address space of each process and the resident memory of the whole
 tree. `--max-processes` counts tasks, so threads count; a tree that reaches it is killed (exit
-123). `--cpu-seconds` is per process, summed over its threads.
+123). `--cpu-seconds` is per process, summed over its threads. The core gives an engine job
+CPU seconds equal to its wall-clock limit times its CPUs (`jobs::engine_cpu_seconds`): 120 × 4 =
+480 for a build, 240 × 4 = 960 for a sweep, the same for a spare engine, so that the kernel's
+CPU-time limit never fires before the wall clock a sweep's own budget and deadline are built
+around.
 
 `--cpus N` (Linux): when the launcher may run on more than N CPUs, the program starts with a CPU
 affinity mask of N of them, chosen by the launcher: one thread per core before any second thread
