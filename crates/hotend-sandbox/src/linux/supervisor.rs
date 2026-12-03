@@ -563,6 +563,10 @@ impl Supervisor {
     /// missed falls back to the exit as it is. One case is reported as the limit on purpose
     /// although the process was not killed by it: a process seen near the limit that ended on
     /// its own within a walk of reaching it, before a job that failed for another reason.
+    ///
+    /// Every CPU time here is the one on the clock the kernel compares with the limit
+    /// ([`limit_ticks`]), so the margins can stay a second and a tenth of a second whatever
+    /// else runs on the job's CPUs.
     fn cpu_limit_reached(&self, watch: &CpuWatch) -> bool {
         let Some(ended) = peek_exit(self.pid) else {
             return false;
@@ -571,8 +575,9 @@ impl Supervisor {
         match ended {
             Ended::Exited(0) => false,
             Ended::Killed(signal) if signal == libc::SIGKILL || signal == libc::SIGXCPU => {
-                let own = process_stat(self.pid)
-                    .is_some_and(|stat| watch.seconds(stat.cpu_ticks) + 1.0 >= watch.cpu_seconds);
+                let own = process_stat(self.pid).is_some_and(|stat| {
+                    watch.seconds(limit_ticks(self.pid, &stat)) + 1.0 >= watch.cpu_seconds
+                });
                 own || watch.sighted_and_ended_at_the_limit(now)
             }
             Ended::Exited(_) | Ended::Killed(_) => watch.sighted_and_ended_at_the_limit(now),
@@ -768,7 +773,7 @@ impl CpuWatch {
             .any(|seen| match process_stat(seen.pid) {
                 Some(stat) if stat.start == seen.start && stat.state != b'Z' => false,
                 Some(stat) if stat.start == seen.start => {
-                    at_the_limit(self.seconds(stat.cpu_ticks))
+                    at_the_limit(self.seconds(limit_ticks(seen.pid, &stat)))
                 }
                 _ => {
                     let until = seen.missing_at.map_or(now, |missing| missing.min(now));
@@ -792,6 +797,50 @@ struct ProcessCpu {
 
 fn process_stat(pid: libc::pid_t) -> Option<Stat> {
     parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The CPU time of the process `pid`, in clock ticks, on the clock the kernel compares with
+/// `RLIMIT_CPU`: its PROF clock, user plus system time as charged tick by tick to whichever
+/// process runs at the tick. `/proc` gives the exact time instead, and beside a process that
+/// wakes every 2 ms on the same CPU the two part: measured on WSL, the PROF clock read 60.0 s
+/// at the kill of a 60 s limit while the exact time was 56.9 s. The clock of a zombie that
+/// is not reaped can still be read; no permission is needed.
+///
+/// `stat` is what `/proc` said of `pid` just before. The clock counts only when `/proc`
+/// still names the same process (its start time) after it was read; otherwise, or when the
+/// clock cannot be read, the time of `stat`.
+fn limit_ticks(pid: libc::pid_t, stat: &Stat) -> u64 {
+    let Some(nanos) = prof_clock_nanos(pid) else {
+        return stat.cpu_ticks;
+    };
+    if process_stat(pid).is_none_or(|after| after.start != stat.start) {
+        return stat.cpu_ticks;
+    }
+    // SAFETY: sysconf has no preconditions.
+    let per_second = u128::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
+        .ok()
+        .filter(|ticks| *ticks > 0)
+        .unwrap_or(100);
+    u64::try_from(nanos * per_second / 1_000_000_000).unwrap_or(u64::MAX)
+}
+
+/// The PROF CPU-time clock of the process `pid`, in nanoseconds: the clock id the kernel
+/// builds from a process id (`(~pid) << 3`, low bits 0 for PROF; `clock_getcpuclockid`
+/// hands out the same id with the bits for SCHED, the exact time).
+fn prof_clock_nanos(pid: libc::pid_t) -> Option<u128> {
+    const CPUCLOCK_PROF: libc::clockid_t = 0;
+    let clock = (!pid << 3) | CPUCLOCK_PROF;
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: passes a valid timespec for the kernel to fill.
+    if unsafe { libc::clock_gettime(clock, &mut time) } != 0 {
+        return None;
+    }
+    let seconds = u128::try_from(time.tv_sec).ok()?;
+    let nanos = u128::try_from(time.tv_nsec).ok()?;
+    Some(seconds * 1_000_000_000 + nanos)
 }
 
 fn process_limit(limits: &Limits, tasks: u64) -> String {
@@ -922,7 +971,7 @@ fn tree_usage(pgid: libc::pid_t, others_of: Option<libc::uid_t>) -> TreeUsage {
                 usage.cpu.push(ProcessCpu {
                     pid,
                     start: stat.start,
-                    ticks: stat.cpu_ticks,
+                    ticks: limit_ticks(pid, &stat),
                 });
                 if others_of.is_some() {
                     usage.members.push(pid);
@@ -993,6 +1042,71 @@ mod tests {
         );
         assert_eq!(parse_stat("garbage"), None);
         assert_eq!(parse_stat("1 (x) S 1"), None);
+    }
+
+    /// The limit's clock is read for a process and for a zombie not yet reaped, and only for
+    /// the process `/proc` named; otherwise `/proc`'s time stands.
+    #[test]
+    fn the_limit_clock_is_read_for_the_process_proc_named_and_for_a_zombie() {
+        let _forks = crate::warm::tests::forks();
+        // SAFETY: getpid cannot fail.
+        let own = unsafe { libc::getpid() };
+        assert!(prof_clock_nanos(own).is_some());
+        // SAFETY: the child only spins and exits; the parent collects exactly that child.
+        let child = unsafe {
+            let pid = libc::fork();
+            assert!(pid >= 0);
+            if pid == 0 {
+                let mut time = libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: 0,
+                };
+                loop {
+                    libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut time);
+                    if time.tv_sec >= 1 || time.tv_nsec >= 300_000_000 {
+                        libc::_exit(0);
+                    }
+                }
+            }
+            pid
+        };
+        // Wait for it without reaping it.
+        // SAFETY: a zeroed siginfo_t is valid for the kernel to fill; waits for the child.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            assert_eq!(
+                libc::waitid(
+                    libc::P_PID,
+                    child as libc::id_t,
+                    &mut info,
+                    libc::WEXITED | libc::WNOWAIT
+                ),
+                0
+            );
+        }
+        let stat = process_stat(child).unwrap();
+        assert_eq!(stat.state, b'Z');
+        // The clock of a zombie stands still. It may read more or less than the exact time
+        // /proc gives (the ticks went to whoever ran at them), so the two are not compared.
+        let prof = prof_clock_nanos(child).unwrap();
+        assert!(prof > 0);
+        assert_eq!(prof_clock_nanos(child), Some(prof));
+        // SAFETY: sysconf has no preconditions.
+        let per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u128;
+        let ticks = limit_ticks(child, &stat);
+        assert_eq!(u128::from(ticks), prof * per_second / 1_000_000_000);
+        // A stat of another process (another start time) under the same id: /proc's time.
+        let other = Stat {
+            start: stat.start + 1,
+            cpu_ticks: 123_456,
+            ..stat
+        };
+        assert_eq!(limit_ticks(child, &other), 123_456);
+        // SAFETY: reaps the child waited for above.
+        unsafe { libc::waitpid(child, std::ptr::null_mut(), 0) };
+        // A process that is gone: /proc's time.
+        assert_eq!(prof_clock_nanos(child), None);
+        assert_eq!(limit_ticks(child, &other), 123_456);
     }
 
     #[test]

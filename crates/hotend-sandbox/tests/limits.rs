@@ -1484,14 +1484,17 @@ fn cpu_policy(job: &std::path::Path, namespaces: bool) -> Policy {
     policy
 }
 
-/// A child of the first process spins until it has used `seconds` of CPU time, then does
-/// `then`; the first process waits for it and ends with `exit`.
+/// A child of the first process spins until it has used `seconds` of CPU time on the clock
+/// the kernel checks the limit on (its own PROF clock, `(~pid) << 3`), then does `then`; the
+/// first process waits for it and ends with `exit`. On that clock a child that stops at 4.97
+/// s ends on its own before the limit whatever runs beside it; the exact time
+/// (`time.process_time`) can lag it by more than that beside a busy neighbour.
 fn child_spins(seconds: f64, then: &str, exit: &str) -> String {
     format!(
         r#"
 child = os.fork()
 if child == 0:
-    while time.process_time() < {seconds}:
+    while time.clock_gettime((~os.getpid()) << 3) < {seconds}:
         pass
 {then}
     os._exit(0)
@@ -1578,11 +1581,12 @@ fn a_process_seen_at_the_limit_still_alive_when_the_job_fails_is_not_the_limit()
     for namespaces in namespace_modes() {
         let job = tempfile::tempdir().unwrap();
         // The child passes the line at which it is seen (4.5 s) and sleeps; the first
-        // process fails while the child lives.
+        // process fails while the child lives. 4.7 s on the clock the limit is checked on,
+        // the child's own PROF clock.
         let script = r#"
 child = os.fork()
 if child == 0:
-    while time.process_time() < 4.7:
+    while time.clock_gettime((~os.getpid()) << 3) < 4.7:
         pass
     open("crossed", "w").close()
     time.sleep(60)
@@ -1650,6 +1654,65 @@ fn an_exit_0_is_passed_on_even_after_a_process_was_seen_at_the_limit() {
         assert_eq!(run.code, Some(0), "{run}");
         assert!(!run.stderr.contains("CPU time limit"), "{run}");
     }
+}
+
+/// The share of its 2 ms cycle the waker of
+/// [`a_spinner_beside_a_busy_waker_is_named_at_its_cpu_limit`] is busy.
+const WAKER_BUSY: f64 = 0.10;
+
+/// Beside a process that wakes every 2 ms on the same CPU and is busy for a tenth of that,
+/// the kernel's clock for the CPU-time limit (the PROF clock, charged a whole tick at a
+/// time) runs ahead of the exact CPU time: measured on WSL, the kill of a 60 s limit came at
+/// 56.9 exact seconds. A spinner pinned there with a limit of 10 s is killed short of 10
+/// exact seconds, and is still named the limit, through the walk's rule (the first process
+/// exits 137, as the worker does), because the launcher reads the same clock as the kernel.
+/// On the exact time it would be called a crash. The program prints both clocks of the dead
+/// spinner before it reaps it.
+#[test]
+fn a_spinner_beside_a_busy_waker_is_named_at_its_cpu_limit() {
+    let _cpus = cpus_alone();
+    if !sandbox_available("a_spinner_beside_a_busy_waker") {
+        return;
+    }
+    let namespaces = namespace_modes()[0];
+    let job = tempfile::tempdir().unwrap();
+    let mut policy = policy(Profile::Engine, job.path(), namespaces);
+    policy.limits.cpu_seconds = 10;
+    policy.limits.wall_seconds = 60;
+    let script = format!(
+        r#"
+os.sched_setaffinity(0, {{min(os.sched_getaffinity(0))}})
+if os.fork() == 0:
+    busy = {WAKER_BUSY} * 0.002
+    while True:
+        time.sleep(0.002 - busy)
+        end = time.perf_counter() + busy
+        while time.perf_counter() < end:
+            pass
+spinner = os.fork()
+if spinner == 0:
+    while True:
+        pass
+info = os.waitid(os.P_PID, spinner, os.WEXITED | os.WNOWAIT)
+prof = time.clock_gettime((~spinner) << 3)
+exact = time.clock_gettime(((~spinner) << 3) | 2)
+print("spinner", info.si_status, "prof", round(prof, 3), "exact", round(exact, 3), flush=True)
+os.waitpid(spinner, 0)
+os._exit(137)
+"#
+    );
+    let run = run_python(&policy, &script);
+    // The measurement, printed once: the failures below show the rest of the run only.
+    let measured = run.stdout.lines().find(|line| line.starts_with("spinner "));
+    eprintln!("MEASURED {}", measured.unwrap_or("nothing"));
+    let rest = format!("exit code {:?}; stderr: {}", run.code, run.stderr);
+    assert!(run.stdout.contains("spinner 9 "), "{rest}");
+    assert_eq!(run.code, Some(EXIT_LIMIT), "{rest}");
+    assert!(
+        run.stderr
+            .contains("CPU time limit of 10 s reached by one process"),
+        "{rest}"
+    );
 }
 
 #[test]
