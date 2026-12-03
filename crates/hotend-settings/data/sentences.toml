@@ -265,6 +265,11 @@ more_parts = "And {count} more parts."
 "row.part" = "{part} alone: {supports}, {brim}, adhesion level {level}."
 "row.part_blocked" = "{part} alone is not planned. {reason}"
 "row.other_settings" = "This verdict was made for other settings. Build again to judge it for the current ones."
+# A guessed size a requirement of the model rests on, with what to measure; then the count of
+# those left out (the same bound as the confirmation's "Guess:" lines).
+"row.guess" = "{guess} is a guess: {measure}."
+"row.guess_more" = "And {count} more guesses."
+
 # The state of the slice under the verdict's rows, while no current slice gives a summary.
 "row.no_slice" = "Not sliced yet: the print time, filament and layers come from the slicer once this version is sliced."
 "row.slice_other_settings" = "The last slice was made for other settings. Slice again for the current ones."

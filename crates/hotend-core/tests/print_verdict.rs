@@ -588,13 +588,31 @@ fn machine_token(text: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The rows a build carries are the core's rendering of its verdict, and none names a code,
-/// a slicer key or a rule id (a part's own name aside, which the person gave).
-fn rows_people_read(name: &str, report: &BuildReport) {
+/// The rows a build carries are the core's rendering of its verdict, with a `question` row
+/// for each guess a requirement of the model rests on (`with_guesses`), and none names a
+/// code, a slicer key or a rule id (a part's own name aside, which the person gave).
+/// Returns how many guess rows the build carries.
+fn rows_people_read(name: &str, report: &BuildReport) -> usize {
+    use hotend_core::modeling::verdict_text::{rows, with_guesses};
     let verdict = report.printability.as_ref().unwrap();
+    let guesses = hotend_core::guesses::guesses(&report.result);
     assert_eq!(
-        Some(&report.verdict_rows),
-        hotend_core::modeling::verdict_text::rows(verdict).as_ref(),
+        report.verdict_rows,
+        with_guesses(rows(verdict).unwrap(), &guesses),
+        "{name}"
+    );
+    let asked = report
+        .verdict_rows
+        .iter()
+        .filter(|row| row.key.starts_with("guess:"))
+        .count();
+    assert_eq!(
+        asked,
+        guesses
+            .iter()
+            .filter(|guess| guess.requirement.is_some())
+            .count()
+            .min(7),
         "{name}"
     );
     assert!(!report.verdict_rows.is_empty(), "{name}");
@@ -605,6 +623,7 @@ fn rows_people_read(name: &str, report: &BuildReport) {
         }
         assert_eq!(machine_token(&text), None, "{name}: {row:?}");
     }
+    asked
 }
 
 /// A stored verdict is shown while the settings still give what it was made for; a change of
@@ -954,7 +973,10 @@ async fn the_build_verdict_is_the_plan_of_plan_show() {
         assert_ne!(unset_verdict.status, VerdictStatus::NotJudged, "{name}");
         assert!(unset_verdict.assumed, "{name}");
         part_lines_within_the_plate(&name, &unset_verdict);
-        rows_people_read(&name, &unset);
+        let asked = rows_people_read(&name, &unset);
+        if asked > 0 {
+            eprintln!("{name}: {asked} guess row(s) in the verdict");
+        }
 
         // The plate type chosen: the one the unset verdict assumed.
         settings.plate_type = unset_verdict.plate_type.clone();

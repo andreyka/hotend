@@ -11,6 +11,9 @@
 //!   its plate (`plate:<n>:...`), so the keys of every plate differ. The assistant's block
 //!   ([`block`]) holds the same rows plus one line of codes per plate, at most
 //!   [`super::verdict_text::MAX_BLOCK_BYTES`] bytes.
+//! - What people read of a version also has the rows of the guesses a requirement rests on
+//!   ([`super::verdict_text::with_guesses`], added where the version's result is at hand);
+//!   the assistant's block leaves them out, since its build result lists the questions.
 
 use hotend_settings::PrintPlan;
 use hotend_settings::RuleBook;

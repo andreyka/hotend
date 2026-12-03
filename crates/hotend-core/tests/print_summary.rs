@@ -493,3 +493,57 @@ async fn the_keys_of_a_two_plate_version_differ_and_an_unsliced_plate_is_said() 
         "Plate 1 of 2: on the Textured PEI plate, in Generic PLA."
     );
 }
+
+/// The cable box rests on three guessed sizes that requirements name: the print verdict and,
+/// once sliced, the print summary carry one `question` row each, first, with what to
+/// measure; neither opens with a plain fact while they are open, and nothing else changes.
+#[tokio::test]
+async fn the_guesses_a_requirement_rests_on_are_question_rows_of_the_verdict_and_the_summary() {
+    let test =
+        "the_guesses_a_requirement_rests_on_are_question_rows_of_the_verdict_and_the_summary";
+    let Some((t, _slicer)) = opened(test, "print_settings_proven").await else {
+        return;
+    };
+    let core = &t.core;
+    let (project, version) = built(core, "cable_box.py", BTreeMap::new()).await;
+    let asked = [
+        "Inside width 120 mm is a guess: measure the real thing it stands for.",
+        "Inside depth 60 mm is a guess: measure the real thing it stands for.",
+        "Cable slot 12 mm is a guess: measure the real thing it stands for.",
+    ];
+    let head = |rows: &[VerdictRow]| -> Vec<(RowKind, String)> {
+        rows.iter()
+            .take(asked.len() + 1)
+            .map(|row| (row.kind, row.text.clone()))
+            .collect()
+    };
+    let detail = core.version_get(&project, version).await.unwrap();
+    let verdict = detail.verdict_rows.clone();
+    let opened_with = head(&verdict);
+    for (index, text) in asked.iter().enumerate() {
+        assert_eq!(opened_with[index], (RowKind::Question, (*text).to_owned()));
+    }
+    // After them, the verdict's own rows as before.
+    let plain =
+        hotend_core::modeling::verdict_text::rows(detail.printability.as_ref().unwrap()).unwrap();
+    assert_eq!(verdict[asked.len()..], plain[..]);
+    assert_eq!(
+        print_rows(core, &project, version).await,
+        verdict_then(&verdict, no_slice_row())
+    );
+    // Sliced: the summary opens with the same rows, then the plate's own.
+    core.slice_run(&project, "standard", None).await.unwrap();
+    let summary = print_rows(core, &project, version).await;
+    assert_eq!(summary.kind, PrintRowsKind::Summary);
+    assert_eq!(
+        head(&summary.rows)[..asked.len()],
+        opened_with[..asked.len()]
+    );
+    assert_eq!(summary.rows[asked.len()].key, "plate:1:what");
+    for row in summary.rows.iter().chain(&verdict) {
+        assert_eq!(machine_token(&row.text), None, "{row:?}");
+        for word in ["will fit", " fine", " ok ", " safe"] {
+            assert!(!row.text.to_lowercase().contains(word), "{row:?}");
+        }
+    }
+}

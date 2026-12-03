@@ -88,7 +88,15 @@ impl Gateway {
     pub fn print_summary(&self, project_id: &str, version: u32) -> PrintSummary {
         match self.slice_state(project_id, version) {
             SliceState::Current { plates, count } => PrintSummary {
-                rows: summary_text::rows(&plates, count).unwrap_or_default(),
+                // The guesses a requirement rests on, as in the verdict.
+                rows: crate::modeling::verdict_text::with_guesses(
+                    summary_text::rows(&plates, count).unwrap_or_default(),
+                    &self
+                        .modeler
+                        .version_detail(project_id, version)
+                        .map(|detail| crate::guesses::guesses(&detail.result))
+                        .unwrap_or_default(),
+                ),
                 slice_row: None,
                 block: summary_text::block(&plates, count),
             },

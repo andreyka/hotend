@@ -464,11 +464,13 @@ impl Modeler {
                     .settings()
                     .ok()
                     .and_then(|settings| self.made_for(&settings).ok());
-                if verdict.made_for.is_some() && verdict.made_for == current {
+                let rows = if verdict.made_for.is_some() && verdict.made_for == current {
                     verdict_text::rows(verdict).unwrap_or_default()
                 } else {
                     verdict_text::other_settings_rows().unwrap_or_default()
-                }
+                };
+                // The guesses a requirement rests on hold whatever the settings.
+                verdict_text::with_guesses(rows, &crate::guesses::guesses(&result))
             }
         };
         Ok(VersionDetail {
@@ -680,7 +682,10 @@ impl Modeler {
             outcome: "ok".to_owned(),
             detail: json!({"version": version.number, "status": staged.status.as_str()}),
         });
-        let verdict_rows = verdict_text::rows(&printability).unwrap_or_default();
+        let verdict_rows = verdict_text::with_guesses(
+            verdict_text::rows(&printability).unwrap_or_default(),
+            &crate::guesses::guesses(&staged),
+        );
         // A new version is not sliced yet: the verdict's rows, then the row that says so.
         let print_rows = summary_text::PrintRows::compose(
             Vec::new(),

@@ -2812,7 +2812,14 @@ sentence for a block; people read it as `verdict_rows`, never as these fields.
   the same sentence is said once. A row holds no code, slicer key or rule id. `version_get`
   gives the verdict's rows only while its `made_for` equals what the current settings give;
   otherwise, or for a verdict stored without `made_for`, the one row `other_settings`
-  (`question`): made for other settings, build again to judge it for the current ones. The
+  (`question`): made for other settings, build again to judge it for the current ones. Either
+  way, and in the print summary's rows (`summary_rows`), each guessed size a requirement of the
+  contract rests on is one `question` row (`guess:<n>`, `verdict_text::with_guesses`, in the
+  contract's order, `hotend_core::guesses`): "<label> <value> <unit> is a guess: <what to
+  measure>." (the requirement's note, else "measure the real thing it stands for"), six at
+  most, then `guess:more` "And N more guesses."; they come after the rows that open with a
+  problem and before every other row, so neither opens with a plain fact while a guess is
+  open. Guessed sizes no requirement lists have no row there. Nothing is blocked by them. The
   assistant's block after a build (`print verdict:`) keeps the codes, keys and rule ids and
   adds the block's sentence. It holds at most 1,024 bytes in every case: parts that do not fit
   are counted in a last line, whole lines are dropped from the end, and as the last resort the

@@ -281,6 +281,70 @@ fn says_more(verdict: &Printability, blocked: &PartBlocked) -> bool {
         .is_none_or(|plate| plate.sentence != blocked.sentence)
 }
 
+/// One `question` row per guessed size a requirement of the model rests on
+/// ([`crate::guesses`], in the contract's order), "<label> <value> <unit> is a guess: <what to
+/// measure>.", at most [`crate::guesses::GUESS_LINES`], then one row that counts the rest:
+/// the cut is from the end. Guessed sizes no requirement lists have no row here (the proof
+/// and the Print review name them). `None` when the catalogue cannot be read.
+pub fn guess_rows(guesses: &[crate::guesses::Guess]) -> Option<Vec<VerdictRow>> {
+    let book = RuleBook::builtin().ok()?;
+    let catalogue = book.catalogue();
+    let resting: Vec<crate::guesses::Guess> = guesses
+        .iter()
+        .filter(|guess| guess.requirement.is_some())
+        .cloned()
+        .collect();
+    let (shown, more) = crate::guesses::shown(&resting);
+    let mut out = Vec::new();
+    for (index, guess) in shown.iter().enumerate() {
+        let words = guess.words();
+        out.push(VerdictRow {
+            key: format!("guess:{index}"),
+            kind: RowKind::Question,
+            text: catalogue
+                .verdict(
+                    "row.guess",
+                    &[
+                        ("guess", V::Text(&words)),
+                        ("measure", V::Text(&guess.question)),
+                    ],
+                )
+                .ok()?,
+        });
+    }
+    if more > 0 {
+        out.push(VerdictRow {
+            key: "guess:more".to_owned(),
+            kind: RowKind::Question,
+            text: catalogue
+                .verdict(
+                    "row.guess_more",
+                    &[("count", V::Whole(i64::try_from(more).unwrap_or(i64::MAX)))],
+                )
+                .ok()?,
+        });
+    }
+    Some(out)
+}
+
+/// `rows` (a verdict's or a summary's) with the rows of the guesses a requirement rests on
+/// ([`guess_rows`]): after the rows that open with a problem, before everything else, so a
+/// verdict or a summary never opens with a plain fact while a guess is open. Rows that are
+/// empty stay empty (nothing is shown without a verdict or a summary).
+pub fn with_guesses(rows: Vec<VerdictRow>, guesses: &[crate::guesses::Guess]) -> Vec<VerdictRow> {
+    if rows.is_empty() {
+        return rows;
+    }
+    let asked = guess_rows(guesses).unwrap_or_default();
+    let at = rows
+        .iter()
+        .take_while(|row| row.kind == RowKind::Problem)
+        .count();
+    let mut out = rows;
+    out.splice(at..at, asked);
+    out
+}
+
 /// The one row of a stored verdict made for other settings than the current ones.
 pub fn other_settings_rows() -> Option<Vec<VerdictRow>> {
     let book = RuleBook::builtin().ok()?;
@@ -883,6 +947,116 @@ pub(crate) mod tests {
             tall.last().unwrap(),
             &format!("sleeve alone: not planned (plate_material_conflict). {CONFLICT}")
         );
+    }
+
+    fn guess(
+        label: &str,
+        value: f64,
+        question: &str,
+        requirement: Option<&str>,
+    ) -> crate::guesses::Guess {
+        crate::guesses::Guess {
+            label: label.into(),
+            value,
+            unit: "mm".into(),
+            question: question.into(),
+            requirement: requirement.map(Into::into),
+        }
+    }
+
+    /// A guess a requirement rests on is a `question` row of the verdict and of the summary,
+    /// in the contract's order, six at most and the rest counted; a verdict or a summary
+    /// never opens with a plain fact while one is open, and a problem keeps its place first.
+    #[test]
+    fn a_guess_a_requirement_rests_on_is_a_question_row_before_any_fact() {
+        let mut guesses = vec![
+            guess(
+                "Camera width",
+                60.0,
+                "width of the bump, to where the back is flat",
+                Some("camera_opening"),
+            ),
+            guess("Lip", 2.0, crate::guesses::MEASURE_UNLISTED, None),
+            guess(
+                "Camera height",
+                20.5,
+                crate::guesses::MEASURE_RESTING,
+                Some("camera_opening"),
+            ),
+        ];
+        let all = verdicts();
+        // Planned: the guesses come first, as questions; the plan's rows follow unchanged.
+        let planned = with_guesses(rows(&all[1]).unwrap(), &guesses);
+        let head: Vec<(&str, RowKind, &str)> = planned
+            .iter()
+            .take(3)
+            .map(|row| (row.key.as_str(), row.kind, row.text.as_str()))
+            .collect();
+        assert_eq!(
+            head,
+            [
+                (
+                    "guess:0",
+                    RowKind::Question,
+                    "Camera width 60 mm is a guess: width of the bump, to where the back is flat."
+                ),
+                (
+                    "guess:1",
+                    RowKind::Question,
+                    "Camera height 20.5 mm is a guess: measure the real thing it stands for."
+                ),
+                (
+                    "plate",
+                    RowKind::Fact,
+                    rows(&all[1]).unwrap()[0].text.as_str()
+                ),
+            ]
+        );
+        assert_eq!(planned[2..], rows(&all[1]).unwrap()[..]);
+        // The guess no requirement lists has no row here.
+        assert!(planned.iter().all(|row| !row.text.starts_with("Lip")));
+        // Blocked: the problem stays first, the guesses come right after it.
+        let blocked = with_guesses(rows(&all[6]).unwrap(), &guesses);
+        let kinds: Vec<(&str, RowKind)> = blocked
+            .iter()
+            .map(|row| (row.key.as_str(), row.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("plate", RowKind::Problem),
+                ("guess:0", RowKind::Question),
+                ("guess:1", RowKind::Question),
+                ("works", RowKind::Note)
+            ]
+        );
+        // Without guesses, or without rows, nothing changes.
+        assert_eq!(
+            with_guesses(rows(&all[1]).unwrap(), &[]),
+            rows(&all[1]).unwrap()
+        );
+        assert!(with_guesses(Vec::new(), &guesses).is_empty());
+        // Six at most, then one row that counts the rest; the cut is from the end.
+        for index in 0..7 {
+            guesses.push(guess(
+                &format!("Extra {index}"),
+                1.0,
+                "the hole",
+                Some("holes"),
+            ));
+        }
+        let asked = guess_rows(&guesses).unwrap();
+        assert_eq!(asked.len(), 7);
+        assert!(asked[0].text.starts_with("Camera width 60 mm"));
+        assert!(asked[1].text.starts_with("Camera height 20.5 mm"));
+        assert_eq!(asked[6].key, "guess:more");
+        assert_eq!(asked[6].text, "And 3 more guesses.");
+        for row in &asked {
+            assert_eq!(row.kind, RowKind::Question);
+            assert_eq!(says_never(&row.text), None, "{row:?}");
+            assert_eq!(machine_token(&row.text, &[]), None, "{row:?}");
+            assert!(!row.text.to_lowercase().contains("will fit"), "{row:?}");
+        }
     }
 
     /// A blocked verdict on the Cool Plate with `sentence`, named for a part of the longest

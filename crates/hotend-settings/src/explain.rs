@@ -326,6 +326,8 @@ pub const VERDICT: &[(&str, &[&str])] = &[
     ("row.part", &["part", "supports", "brim", "level"]),
     ("row.part_blocked", &["part", "reason"]),
     ("row.other_settings", &[]),
+    ("row.guess", &["guess", "measure"]),
+    ("row.guess_more", &["count"]),
     ("row.no_slice", &[]),
     ("row.slice_other_settings", &[]),
     ("row.summary.what", &["index", "count", "plate", "material"]),
