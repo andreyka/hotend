@@ -57,9 +57,9 @@ tolerance, a source that is listed in `sources`, a provenance and a confidence.
 A source's kind says what it may back: `maker_stated` (an https page) anything;
 `maker_drawing_scaled` (an https page) only a guess, `likely` or `unverified`;
 `person_measured` (no page: the date measured as `retrieved`, and the `instrument`) only a
-`measured` number, which unless it says otherwise is `verified` with a tolerance of
-PERSON_TOLERANCE_MM (a design choice) and so asks no question; it is verified only with a
-tolerance of at least PERSON_VERIFIED_MIN_MM (a guess). The sample's `invented_sample` and
+`measured` number, which unless it says otherwise is `verified` with its own tolerance (zero
+or more), or PERSON_TOLERANCE_MM when it gives none (a design choice), and so asks no
+question. The sample's `invented_sample` and
 `estimate` (read as `maker_drawing_scaled`) are valid in shipped files only.
 
 A feature's optional `no_edge` is an area of even thickness, a patch of the shapes a clear
@@ -148,9 +148,6 @@ PERSON_SOURCE_KEYS = {"title", "kind", "retrieved", "instrument", "note"}
 # A design choice: the tolerance of a number the person measured when the file gives none,
 # about what a reading with a caliper is good for.
 PERSON_TOLERANCE_MM = 0.1
-# A guess: a number the person measured is verified only with a tolerance of at least this
-# (a caliper's resolution plus how well a reading repeats).
-PERSON_VERIFIED_MIN_MM = 0.05
 FEATURE_KEYS = {"id", "kind", "label", "face", "defaults", "body", "keep_out", "clear_zone",
                 "no_edge", "data", "question", "note"}
 # shape -> (required keys, optional keys) besides "shape"
@@ -290,15 +287,9 @@ def _datum(raw: Any, defaults: dict, sources: dict, path: str, *, points: bool =
                   else merged["confidence"])
         raise ComponentError(f"{path}: {what} cannot back a {tagged} number; tag it guessed, "
                              "likely or unverified")
-    if source["kind"] == PERSON_MEASURED:
-        if merged["provenance"] != "measured":
-            raise ComponentError(f"{path}: a number you measured is measured, not "
-                                 f"{merged['provenance']}")
-        if (merged["confidence"] == "verified" and merged["unit"] == "mm"
-                and merged["tolerance"] < PERSON_VERIFIED_MIN_MM):
-            raise ComponentError(
-                f"{path}: a number you measured is verified only with a tolerance of "
-                f"{PERSON_VERIFIED_MIN_MM:g} mm or more")
+    if source["kind"] == PERSON_MEASURED and merged["provenance"] != "measured":
+        raise ComponentError(f"{path}: a number you measured is measured, not "
+                             f"{merged['provenance']}")
     return Datum(path, value, merged["unit"], float(merged["tolerance"]), merged["source"],
                  source.get("url"), merged["provenance"], merged["confidence"], merged["note"])
 

@@ -1420,10 +1420,9 @@ A source has a `kind`, which says what it may back:
 | `person_measured` | `title`, `kind`, `retrieved` (the date measured), `instrument`, `note`; no `url` | `measured` only |
 
 A number backed by `person_measured` is a measurement: its provenance is `measured` and, unless
-the number says otherwise, its confidence `verified` and its tolerance its own or, when the file
-gives none, 0.1 mm (a design choice: what a caliper reading is good for); defaults written for
-another source do not apply to it. It is verified only with a tolerance of 0.05 mm or more (a
-guess: a caliper's resolution plus how well a reading repeats). Being proven, it asks no
+the number says otherwise, its confidence `verified` and its tolerance its own (per number,
+zero or more) or, when the file gives none, 0.1 mm (a design choice: what a caliper reading is
+good for); defaults written for another source do not apply to it. Being proven, it asks no
 question. Its `source` in a result is null, and the catalogue line says "measured by you on
 <date> with <instrument>". Only the maker kinds need an https URL. The kinds the shipped
 sample uses, `invented_sample` and `estimate` (read as `maker_drawing_scaled`), are valid in

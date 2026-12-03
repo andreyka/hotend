@@ -132,6 +132,8 @@ def test_a_number_the_person_measured_is_measured_with_its_own_tolerance(devices
     raw = box_device()
     raw["envelope"]["width"] = {"value": 80.0, "source": "mine"}
     raw["envelope"]["height"] = {"value": 130.0, "source": "mine", "tolerance": 0.3}
+    # Each number carries its own tolerance, zero or more: no smallest one is imposed.
+    raw["rules"]["max_back"] = {"value": 2.0, "source": "mine", "tolerance": 0.0}
     devices({"my_box": raw})
     box = load_component("my_box")
     width, height = box.envelope["width"], box.envelope["height"]
@@ -140,19 +142,17 @@ def test_a_number_the_person_measured_is_measured_with_its_own_tolerance(devices
     assert (width.tolerance, width.provenance, width.confidence) == (0.1, "measured", "verified")
     assert width.proven and width.url is None and width.to_json()["source"] is None
     assert height.tolerance == 0.3
-    assert box.rules["max_back"].proven
+    assert box.rules["max_back"].tolerance == 0.0 and box.rules["max_back"].proven
     # Proven, so nothing about it is asked.
     assert box.questions() == []
     assert box.reference.source["urls"] == ["https://example.com/box"]
 
 
 @pytest.mark.parametrize(("change", "message"), [
-    # A number you measured is a measurement, and is verified only above a caliper's reach.
+    # A number you measured is a measurement.
     (lambda r: r["rules"].update(max_back={"value": 2.0, "source": "mine",
                                            "provenance": "standard"}),
      "a number you measured is measured, not standard"),
-    (lambda r: r["rules"].update(max_back={"value": 2.0, "source": "mine", "tolerance": 0.01}),
-     "verified only with a tolerance of 0.05 mm or more"),
     # Scaled off a drawing: a guess, never more than likely.
     (lambda r: r["rules"].update(max_back={"value": 2.0, "source": "drawing",
                                            "provenance": "standard"}),
