@@ -92,6 +92,7 @@ export function useVerdictInput(): VerdictInput {
       quality: s.quality,
       slice: s.slice,
       sliceStale: s.sliceStale,
+      wholeSlice: s.wholeSlice,
       slicing: s.slicing,
       sliceError: s.sliceError,
       jobs: s.jobs,

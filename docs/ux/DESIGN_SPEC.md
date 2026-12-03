@@ -283,7 +283,7 @@ Prepare stage (row 3 of the Design table applies here too, first):
 | 8a | Sliced without plate previews while Hotend-made previews are on in Settings (a slice made before they were switched on) | `triangle-alert` | Sliced before Hotend drew plate previews. | Slice again (quiet: Review print) |
 | 9 | Not sliced | `circle-check` | Fits on one plate. (or "Fits on 2 plates. Showing plate 1.") | Slice |
 | 10 | Sliced | `circle-check` | Sliced: 59 min · 28 g | Review print (quiet, when the core offers a test piece: Test the camera opening first (about 4 g)) |
-| 10a | A test piece is sliced | `circle-check` | Test piece of the camera opening sliced: 12 min · 4 g | Review print (quiet: Slice the whole part) |
+| 10a | A test piece is sliced | `circle-check` | Test piece of the camera opening sliced: 12 min · 4 g | Review print (quiet: Back to the whole part, when the core holds a current slice of it; otherwise Slice the whole part) |
 
 "Review print" goes to the Print stage. The quiet button of row 10 is there only when the
 core offers a test piece of a region whose opening rests on a guess and which is much cheaper
@@ -293,7 +293,9 @@ but no time: the piece's share of the whole print's time would be too low, since
 print has its start routine and heating; its real time shows once it is sliced. Ignoring it prints as
 always: no click is added to the way of the whole print. When the core would offer more than
 one piece, the first is the quiet button and the Prepare inspector lists the others under
-"Other test pieces", each with `Test first`. The Prepare inspector's slice section names a
+"Other test pieces", each with `Test first`. The quiet button of row 10a never slices the
+whole part again when the core holds a current slice of it (`slice_get`): `Back to the whole
+part` shows that slice; only without one does it read `Slice the whole part` and slice. The Prepare inspector's slice section names a
 test piece in view: "Test piece: only the camera opening region of 'case', not the whole
 part."
 
@@ -1968,7 +1970,7 @@ first line, so that translation is possible later.
 | 24 | Stop | `Stop` · "Stopping…" · "Stopped. v2 is still here." · "Stopped. Nothing was made." · "Hotend will not remember this part of the conversation." |
 | 25 | Run errors | The table of 4.3.5 |
 | 26 | Prepare | "PLATE 1 of 1" · `Turn…` · "How should the lid lie on the plate?" · "no support" · "support under 7 630 mm²" · "288 mm² on the bed" · "10.4 mm tall" · "Does not fit" · "Change in Settings" · "Standard · 0.20 mm" · "Fine · 0.12 mm" · "Not sliced yet." · "Changed since this slice." · "Sliced before Hotend drew plate previews. Slice again to hand it to Bambu Connect." · "not stated by the slicer" |
-| 27 | Verdict, Prepare | "Laying out the plate" · "Fits on one plate." · "Fits on 2 plates. Showing plate 1." · "The lid does not fit on a plate. Turn it, or make it smaller." · "Slicing plate 1" · "Sliced: 59 min · 28 g" · "Changed since the last slice." · "Sliced before Hotend drew plate previews." · "No slicer is set up, so there is no time or weight yet." · "Fix 1 problem in Design first." · "Nothing to prepare yet." · `Test the camera opening first (about 4 g)` · "Test piece of the camera opening sliced: 12 min · 4 g" · `Slice the whole part` |
+| 27 | Verdict, Prepare | "Laying out the plate" · "Fits on one plate." · "Fits on 2 plates. Showing plate 1." · "The lid does not fit on a plate. Turn it, or make it smaller." · "Slicing plate 1" · "Sliced: 59 min · 28 g" · "Changed since the last slice." · "Sliced before Hotend drew plate previews." · "No slicer is set up, so there is no time or weight yet." · "Fix 1 problem in Design first." · "Nothing to prepare yet." · `Test the camera opening first (about 4 g)` · "Test piece of the camera opening sliced: 12 min · 4 g" · `Back to the whole part` · `Slice the whole part` |
 | 28 | Slice tags | "Stand-in slicer: rough numbers, no printable file" · "Generic profile, not tuned for this printer" · "This slicer version has not been tested with Hotend" · "The slicer did not confirm the nozzle's reach" · "X2D limits not confirmed on a real printer" |
 | 29 | Review | "Read from the sliced file." · "not stated" · "A simulated print. Nothing is made." · "Hotend saves the file. You open it there and start it; Hotend does not control the print." · `Choose a folder…` · `Start print…` · `Save for Bambu Connect…` · `Save file…` · "The stand-in slicer makes no printable file." · "Guess: Inside width 120 mm, measure the real thing it stands for, or change it in Sizes" · "To measure: <question>" · "Guess: and 2 more" |
 | 30 | Review, blocked | "Hotend stopped this file before it reached the printer." · "The job needs PLA on the main nozzle. No loaded spool matches." · "The sliced file has changed since it was made. Slice it again." · `Back to Prepare` |

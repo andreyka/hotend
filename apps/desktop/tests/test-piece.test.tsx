@@ -93,7 +93,7 @@ describe("the post-slice verdict", () => {
   });
 
   it("says a test piece is in view, with its own review and the way back to the whole part", async () => {
-    const verdict = prepareVerdict(await input({ slice: slice({ piece: true }) }));
+    const verdict = prepareVerdict(await input({ slice: slice({ piece: true }), wholeSlice: null }));
     expect(verdict?.sentence).toBe("Test piece of the camera opening sliced: 15 min · 5 g");
     expect(verdict?.primary?.action).toEqual({ do: "go", stage: "print" });
     expect(verdict?.quiet).toEqual({ label: "Slice the whole part", action: { do: "slice" } });
@@ -148,6 +148,44 @@ describe("slicing and proposing a test piece", () => {
     await store.getState().reviewAgain();
     await settled();
     expect(print_propose).toHaveBeenLastCalledWith(PROJECT, "", null);
+  });
+});
+
+describe("back from a test piece to the whole part", () => {
+  async function pieceInView(whole: SliceOutcome | null) {
+    const slice_run = vi.fn((_project: string, _profile: string, _plate: number | null, piece: string | null) =>
+      Promise.resolve(piece === null ? slice({ offer: OFFER, sha: "sha-sliced-again" }) : slice({ piece: true })),
+    );
+    const slice_get = vi.fn(() => Promise.resolve(whole));
+    const store = createHotendStore(cableBoxClient({ slice_run: slice_run as never, slice_get: slice_get as never }));
+    await store.getState().openProject(PROJECT);
+    store.setState({ quality: "demo-0.20mm", preparation: plates() });
+    expect(await store.getState().sliceTestPiece("camera")).toBe(true);
+    const verdict = prepareVerdict({ ...store.getState(), canTalk: true, now: 1_000_000 });
+    return { store, slice_run, verdict };
+  }
+
+  it("shows the whole part's current slice the core holds, without slicing it again", async () => {
+    const { store, slice_run, verdict } = await pieceInView(slice({ offer: OFFER }));
+    expect(verdict?.quiet).toEqual({ label: "Back to the whole part", action: { do: "whole-part" } });
+    expect(slice_run).toHaveBeenCalledTimes(1);
+    await store.getState().showWholePart();
+    expect(slice_run).toHaveBeenCalledTimes(1);
+    expect(testPieceOf(store.getState().slice)).toBeNull();
+    expect(store.getState().slice?.summary.sha256).toBe("sha-of-the-whole");
+    // In view again: the whole part's verdict, with its offer.
+    const back = prepareVerdict({ ...store.getState(), canTalk: true, now: 1_000_000 });
+    expect(back?.sentence).toBe("Sliced: 3 h 3 min · 96 g");
+    expect(back?.quiet?.label).toBe("Test the camera opening first (about 4 g)");
+  });
+
+  it("slices the whole part when the core holds no current slice of it", async () => {
+    const { store, slice_run, verdict } = await pieceInView(null);
+    expect(verdict?.quiet).toEqual({ label: "Slice the whole part", action: { do: "slice" } });
+    await store.getState().showWholePart();
+    expect(slice_run).toHaveBeenCalledTimes(2);
+    expect(slice_run).toHaveBeenLastCalledWith(PROJECT, "demo-0.20mm", 1, null);
+    expect(store.getState().slice?.summary.sha256).toBe("sha-sliced-again");
   });
 });
 

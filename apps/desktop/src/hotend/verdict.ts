@@ -31,6 +31,7 @@ export type VerdictAction =
   | { do: "go"; stage: Stage }
   | { do: "slice" }
   | { do: "test-piece"; name: string }
+  | { do: "whole-part" }
   | { do: "plate"; plate: number }
   | { do: "review-again" };
 
@@ -60,6 +61,7 @@ export type VerdictInput = Pick<
   | "quality"
   | "slice"
   | "sliceStale"
+  | "wholeSlice"
   | "slicing"
   | "sliceError"
   | "jobs"
@@ -297,12 +299,15 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
   const rough = standInSlice(sliceNow);
   const piece = sliceNow.record.job.test_piece;
   if (piece) {
-    // A test piece is in view: its review, and the way back to the whole part.
+    // A test piece is in view: its review, and the way back to the whole part: its current
+    // slice when the core holds one (shown, not sliced again), else a slice of it.
     return {
       icon: rough ? "sim" : "ok",
       sentence: S.verdict.slicedTestPiece(piece.label, totals?.time ?? "", totals?.grams ?? "", rough),
       primary: { label: S.verdict.review, action: { do: "go", stage: "print" } },
-      quiet: { label: S.verdict.sliceWhole, action: { do: "slice" } },
+      quiet: input.wholeSlice
+        ? { label: S.verdict.backToWhole, action: { do: "whole-part" } }
+        : { label: S.verdict.sliceWhole, action: { do: "slice" } },
     };
   }
   // The secondary slot offers a test piece of a region that rests on a guess, when the core

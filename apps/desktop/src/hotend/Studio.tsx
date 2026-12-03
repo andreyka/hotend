@@ -293,6 +293,9 @@ export function Studio() {
             if (sliced) void navigate(`/hotend/p/${projectId}/print`);
           });
           break;
+        case "whole-part":
+          void state.showWholePart();
+          break;
         case "plate":
           // The next plate of a job of several: it is shown in Prepare, where it is sliced.
           state.setPlate(action.plate);

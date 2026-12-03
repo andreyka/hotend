@@ -224,6 +224,7 @@ export const S = {
     slicedTestPiece: (label: string, time: string, grams: string, rough: boolean) =>
       rough ? `Test piece of the ${lowerFirst(label)} sliced (rough): about ${time} · about ${grams}` : `Test piece of the ${lowerFirst(label)} sliced: ${time} · ${grams}`,
     sliceWhole: "Slice the whole part",
+    backToWhole: "Back to the whole part",
     // Print
     sliceFirst: "Slice this version first.",
     goPrepare: "Go to Prepare",

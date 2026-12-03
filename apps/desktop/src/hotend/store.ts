@@ -116,6 +116,9 @@ export type HotendState = {
   slice: SliceOutcome | null;
   /** The layout changed after `slice` was made. */
   sliceStale: boolean;
+  /** While a test piece's slice is in view: the current slice of the whole version the core
+   *  holds (`slice_get`), to go back to without slicing; null when it holds none. */
+  wholeSlice: SliceOutcome | null;
   slicing: boolean;
   sliceError: ApiError | null;
 
@@ -189,6 +192,9 @@ export type HotendState = {
   /** Slices the version's test piece `name` (a region of a part, laid out on its own) and
    *  puts it in view; true when it was sliced. */
   sliceTestPiece(name: string): Promise<boolean>;
+  /** From a test piece back to the whole part: its current slice when the core holds one,
+   *  shown without slicing; otherwise the whole part is sliced. */
+  showWholePart(): Promise<void>;
 
   enterPrint(): Promise<void>;
   setDelivery(kind: DeliveryKind): Promise<void>;
@@ -225,6 +231,7 @@ const EMPTY_PROJECT = {
   plate: 1,
   slice: null,
   sliceStale: false,
+  wholeSlice: null,
   slicing: false,
   sliceError: null,
   jobs: [],
@@ -402,7 +409,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
     const readLayout = async (projectId: string) => {
       const version = get().project?.project.current_version ?? null;
       if (version === null) {
-        set({ preparation: null, slice: null, sliceStale: false });
+        set({ preparation: null, slice: null, sliceStale: false, wholeSlice: null });
         return;
       }
       const [preparation, slice] = await Promise.all([
@@ -416,6 +423,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         // layout moved on; the core no longer counts it.
         slice: slice ?? (state.slice?.record.version === version ? state.slice : null),
         sliceStale: slice === null && state.slice?.record.version === version,
+        wholeSlice: null,
         quality: slice?.record.profile ?? state.quality,
       }));
       // What the core shows of the version follows its layout and slices: read again with
@@ -922,7 +930,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         try {
           const slice = await client.slice_run(projectId, get().quality, get().plate, null);
           if (isOpen(projectId)) {
-            set({ slice, sliceStale: false, preparation: slice.preparation, review: null, wantReview: true });
+            set({ slice, sliceStale: false, wholeSlice: null, preparation: slice.preparation, review: null, wantReview: true });
             await readRows(projectId, slice.record.version);
           }
         } catch (thrown) {
@@ -939,7 +947,9 @@ export function createHotendStore(client: CoreClient): HotendStore {
         try {
           // The piece has a layout of its own; the version's layout stays in view.
           const slice = await client.slice_run(projectId, get().quality, 1, name);
-          if (isOpen(projectId)) set({ slice, sliceStale: false, review: null, wantReview: true });
+          // The whole part's current slice, if the core holds one: the way back needs no slice.
+          const wholeSlice = await client.slice_get(projectId, null).catch(() => null);
+          if (isOpen(projectId)) set({ slice, sliceStale: false, wholeSlice, review: null, wantReview: true });
           return true;
         } catch (thrown) {
           if (isOpen(projectId)) set({ sliceError: toApiError(thrown) });
@@ -947,6 +957,21 @@ export function createHotendStore(client: CoreClient): HotendStore {
         } finally {
           if (isOpen(projectId)) set({ slicing: false });
         }
+      },
+
+      async showWholePart() {
+        const projectId = openId();
+        if (projectId === undefined || get().slicing) return;
+        // Asked again: the slice the button named may have gone since (a new layout).
+        const whole = await client.slice_get(projectId, null).catch(() => null);
+        if (!isOpen(projectId)) return;
+        if (whole === null) {
+          await get().sliceNow();
+          return;
+        }
+        // The version's own layout never left the view (a test piece has its own).
+        set({ slice: whole, sliceStale: false, wholeSlice: null, review: null, wantReview: true });
+        await readRows(projectId, whole.record.version);
       },
 
       async enterPrint() {
