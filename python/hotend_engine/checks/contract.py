@@ -33,7 +33,9 @@ and in the message, which starts with "Not checkable:". A requirement that rests
 guessed number (its own tag, or a parameter it names: `hotend_fit.contract.open_questions`)
 is never more than a `warn`, met or not: a guess proves nothing either way, so it carries the
 question for the user in `data.question` instead, and the message says whether the geometry
-meets the guess (or that it is not checkable, with the reason).
+meets the guess. One that is also not checkable has the same flag and reason, and its
+message starts with the question, then "Not checkable:" and the reason. `data.note` is the
+requirement's note (what to measure, when the model says so).
 """
 
 from __future__ import annotations
@@ -499,12 +501,14 @@ _MEASURES = {"cavity_min": _cavity_min, "outer_max": _outer_max, "wall_min": _wa
 
 def contract_questions(env: CheckEnv) -> list[dict]:
     """The questions for the user that the contract leaves open (result `questions`)."""
-    if env.contract is None:
-        return []
-    from hotend_fit.contract import open_questions
+    from hotend_fit.contract import open_questions, unlisted_questions
 
+    if env.contract is None:
+        return [question.model_dump(mode="json")
+                for question in unlisted_questions(None, env.param_specs, env.params)]
     questions = [question.model_dump(mode="json")
-                 for question in open_questions(env.contract, env.param_specs)]
+                 for question in open_questions(env.contract, env.param_specs, env.params,
+                                                unlisted=False)]
     asked = {question["requirement"] for question in questions}
     # A fit is only as sure as the clearances it was drawn with. On a printer that was
     # never calibrated the resolver hands out guessed ones, so the requirement rests on a
@@ -527,6 +531,11 @@ def contract_questions(env: CheckEnv) -> list[dict]:
                     "Print the ring gauge and say whether the thing goes in the way you "
                     "want, is too tight or too loose.")
         questions.append({"requirement": requirement.id, "text": text, "guessed_params": []})
+    # The guesses no requirement lists come last, so a list of guesses says first those a
+    # requirement rests on, in the contract's order.
+    for question in unlisted_questions(env.contract, env.param_specs, env.params):
+        questions.append({"requirement": question.requirement, "text": question.text,
+                          "guessed_params": list(question.guessed_params)})
     return questions
 
 
@@ -583,7 +592,7 @@ def contract(env: CheckEnv) -> list[CheckResult]:
             "kind": "requirement", "requirement": requirement.id,
             "requirement_kind": requirement.kind, "provenance": requirement.provenance,
             "params": list(requirement.params), "parts": list(parts), "met": met,
-            "question": question, **data,
+            "question": question, "note": requirement.note, **data,
         })
         label = f"Requirement '{requirement.id}' ({requirement.provenance})"
         if met is None and crashed is None:
@@ -596,7 +605,9 @@ def contract(env: CheckEnv) -> list[CheckResult]:
             status = WARN
             message = f"{label} {verdict}: {text}. It rests on a guess: {question['text']}"
             if met is None and crashed is None:
-                message = f"Not checkable: {message}"
+                # What to measure comes first: a guess Hotend cannot check is the person's to
+                # measure, and "not checkable" alone reads like nothing to do.
+                message = (f"{question['text']} Not checkable: {label} {verdict}: {text}.")
         elif crashed is not None:
             # Not measured because Hotend failed is not proven.
             status = FAIL

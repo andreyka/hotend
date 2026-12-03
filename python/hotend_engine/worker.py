@@ -582,7 +582,8 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         env = checks_module.CheckEnv(
             parts, ctx, request.checks, tessellation, tessellation_error,
             contract=model.contract, print_hints=model.print_hints,
-            param_specs=model.param_specs, tessellation_crash=tessellation_crash,
+            param_specs=model.param_specs, params=dict(params),
+            tessellation_crash=tessellation_crash,
         )
         results = checks_module.run_checks(env)
         result["checks"] = [r.to_json() for r in results]

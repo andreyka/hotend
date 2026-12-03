@@ -74,7 +74,8 @@ KNOWN_USES: dict[tuple[str, str], str] = {
     ("run_gauge", "dimension['what'].endswith"): "a text",
     ("contract_questions",
      ("questions = [question.model_dump(mode='json') for question in "
-      "open_questions(env.contract, env.param_specs)]")): "question: fit_contract.Question's fields",
+      "open_questions(env.contract, env.param_specs, env.params, unlisted=False)]")):
+        "question: fit_contract.Question's fields",
 }
 # A value that is no display and is returned, appended or put under a key where a display is
 # looked for: the function, the exact text, and why.

@@ -64,6 +64,8 @@ class CheckEnv:
     contract: Any = None
     print_hints: Any = None
     param_specs: dict = field(default_factory=dict)
+    # The values the version was built with (PARAMS merged with the request's), by name.
+    params: dict = field(default_factory=dict)
     tessellation_crash: BaseException | None = field(default=None, repr=False)
     _prepared: dict = field(default_factory=dict, repr=False)
     _geometry: dict = field(default_factory=dict, repr=False)

@@ -534,7 +534,9 @@ end); `build_s` is the model process's own figure and is informative only.
 
 Only when the request sets `checks.contract`, a build result also has `questions`: the questions
 for the user that the contract leaves open, a list of `{requirement, text, guessed_params}`
-(empty when the model declares no contract or nothing in it is a guess; section 4.1). The check
+(section 4.1): those a requirement rests on first, then one `param_<name>` per guessed
+parameter no requirement lists, also when the model declares no contract; empty when nothing
+is a guess. The check
 id `contract` (severity `error`) appears only with `checks.contract` or when `checks.only`
 names it. The results of the `prepare`, `gauge` and `calibrate` ops are in section 3.5.
 
@@ -922,9 +924,14 @@ Every requirement has `id` (unique, `[a-z][a-z0-9_]{0,31}`), `provenance`, and
 optionally `params` (names of the model's PARAMS its numbers come from) and `note`. Parts named
 by a requirement must be listed in `parts`.
 
-`open_questions(contract, param_specs)` returns what to ask the user: every requirement tagged
-`guessed`, and every requirement that names a parameter whose PARAMS provenance is `guessed` (or
-that the model does not define). Each question has `requirement`, `text` and `guessed_params`.
+`open_questions(contract, param_specs, params)` returns what to ask the user: every requirement
+tagged `guessed`, and every requirement that names a parameter whose PARAMS provenance is
+`guessed` (or that the model does not define), in the contract's order; a requirement's `note`
+ends its text as "To measure: <note>". Then every guessed parameter that no requirement lists,
+in the order of PARAMS, with the id `param_<name>` and the text "<label> <value> <unit> is
+Hotend's guess. Measure the real thing it stands for, or change it in Sizes." (the value the
+version was built with; no unit word for a `count` or a `ratio`). Each question has
+`requirement`, `text` and `guessed_params`.
 
 The engine reads `CONTRACT` from the script and validates it before the script runs (section
 2). With `checks.contract` every requirement becomes one result of the check `contract`
@@ -971,12 +978,13 @@ The engine reads `CONTRACT` from the script and validates it before the script r
 - `dimension`: not measured (a dimension named in words has no location on the solid): always
   not checkable.
 `data` also has `requirement` (the id), `requirement_kind`, `provenance`, `params`, `parts`,
-`met` (true, false, or null when not measured) and `question`. Status: `pass` when met, `fail`
+`met` (true, false, or null when not measured), `question` and `note` (the requirement's). Status: `pass` when met, `fail`
 when not. A requirement the check cannot evaluate (a `dimension`, a kind it has no measurement
 for, a part without a usable mesh, too many triangles for the free space) is never left out
 and never passed: it is reported as not checkable, status `skipped` with `data.not_checkable`
 true, the reason in `data.reason`, and a message that starts with "Not checkable:" and gives
-the reason (resting on a guess, a `warn` with the same flag, reason and prefix). The gateway
+the reason. Resting on a guess it is a `warn` with the same flag and reason whose message starts
+with the question (what to measure), then "Not checkable:" and the reason. The gateway
 counts and lists these apart from other skipped checks (`N not checkable`, `- NOT CHECKABLE`
 lines, section 5.1). A requirement that rests on a guess (one of
 the `open_questions`) is never more than a `warn`, met or not: a guess proves nothing either

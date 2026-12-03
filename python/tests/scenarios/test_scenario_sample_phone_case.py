@@ -203,9 +203,19 @@ def test_what_cannot_be_measured_is_asked_not_claimed(jobs):
         assert check["status"] == "warn" and check["data"]["met"] is None, name
         assert "is not checkable" in check["message"], name
         assert check["data"]["not_checkable"] is True and check["data"]["reason"], name
+        # What to measure comes first, never "not checkable" alone.
+        assert check["message"].startswith(check["data"]["question"]["text"]), name
     asked = {question["requirement"] for question in result["questions"]}
     assert ASKED | {"phone_fit", "sample_phone_touch_strip", "sample_phone_mode_button",
                     "sample_phone_usb_c", "sample_phone_camera_plateau"} <= asked
+    # The camera plateau's own question reaches the person, word for word from the data.
+    plateau = next(q for q in result["questions"]
+                   if q["requirement"] == "sample_phone_camera_plateau")
+    assert stated("camera_plateau")["question"] in plateau["text"]
+    # A requirement's note ends its question as what to measure.
+    window = next(q for q in result["questions"] if q["requirement"] == "camera_window")
+    assert window["text"].endswith(
+        "To measure: " + requirement(result, "camera_window")["data"]["note"].strip())
     assert "is not protected" in result["stdout"]
 
 

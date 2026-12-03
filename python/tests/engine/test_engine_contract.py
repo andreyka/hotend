@@ -236,7 +236,13 @@ def test_nothing_changes_for_a_request_that_does_not_ask(builds):
     (row,) = [c for c in asked["checks"] if c["id"] == "contract"]
     assert row["status"] == "skipped" and row["message"] == (
         "Skipped: the model declares no CONTRACT.")
-    assert asked["questions"] == []
+    # Its guessed sizes are still guesses: each is asked about by its own name.
+    guessed = [name for name, spec in asked["param_specs"].items()
+               if spec["provenance"] == "guessed"]
+    assert guessed and [q["requirement"] for q in asked["questions"]] == [
+        f"param_{name}" for name in guessed]
+    assert all(q["text"].endswith("is Hotend's guess. Measure the real thing it stands for, "
+                                  "or change it in Sizes.") for q in asked["questions"])
 
 
 def env_for(shapes: dict, requirements: list[dict], specs: dict | None = None, **options):
@@ -303,6 +309,52 @@ def test_a_guessed_requirement_is_never_more_than_a_warning():
     assert [result.id for result in run_checks(named)] == ["contract"] * 3
 
 
+CAM_W = {"default": 60.0, "min": 40.0, "max": 80.0, "unit": "mm", "label": "Camera width",
+         "provenance": "guessed"}
+SLAB = Box(100, 60, 10, align=BOTTOM) - Pos(0, 10, 0) * Box(60, 20, 10, align=BOTTOM)
+
+
+def test_a_guessed_size_no_requirement_lists_is_asked_by_its_own_name():
+    """A guess the part rests on is asked about even when no requirement names it."""
+    specs = {"cam_w": CAM_W, "wall": {"default": 2.0, "unit": "mm", "label": "Wall",
+                                      "provenance": "style"}}
+    env = env_for({"case": SLAB}, [], specs, contract=True, only=("contract",))
+    env.params = {"cam_w": 60.0, "wall": 2.0}
+    assert contract_questions(env) == [{
+        "requirement": "param_cam_w", "guessed_params": ["cam_w"],
+        "text": "Camera width 60 mm is Hotend's guess. Measure the real thing it stands for, "
+                "or change it in Sizes."}]
+    # The value is the one the version was built with, not the default.
+    env.params = {"cam_w": 67.5, "wall": 2.0}
+    (question,) = contract_questions(env)
+    assert question["text"].startswith("Camera width 67.5 mm is Hotend's guess.")
+    # Without a contract the guess is still asked about.
+    env.contract = None
+    assert [q["requirement"] for q in contract_questions(env)] == ["param_cam_w"]
+
+
+def test_a_guessed_dimension_says_what_to_measure_before_it_says_not_checkable():
+    specs = {"cam_w": CAM_W,
+             "cam_h": {**CAM_W, "default": 20.0, "label": "Camera height"}}
+    requirements = [{"id": "camera_opening", "kind": "dimension", "part": "case",
+                     "name": "camera opening width", "value": 60.0, "provenance": "guessed",
+                     "params": ["cam_w"], "note": "width of the bump"}]
+    env = env_for({"case": SLAB}, requirements, specs, contract=True, only=("contract",))
+    env.params = {"cam_w": 60.0, "cam_h": 20.0}
+    (row,) = run_checks(env)
+    question = row.data["question"]
+    assert question["text"].endswith(" To measure: width of the bump")
+    assert question["guessed_params"] == ["cam_w"]
+    assert row.status == "warn" and row.data["not_checkable"] is True
+    assert row.data["note"] == "width of the bump"
+    # The message leads with the question; "not checkable" and the reason come after.
+    assert row.message.startswith(question["text"] + " Not checkable: ")
+    assert row.data["reason"] in row.message
+    # The guess a requirement rests on comes first, then the one no requirement lists.
+    assert [(q["requirement"], q["guessed_params"]) for q in contract_questions(env)] == [
+        ("camera_opening", ["cam_w"]), ("param_cam_h", ["cam_h"])]
+
+
 def test_a_requirement_whose_measurement_crashes_holds_the_version_back(monkeypatch):
     """A measurement that raises must not leave a measured requirement `skipped`."""
     import importlib
@@ -354,8 +406,12 @@ def test_a_requirement_that_cannot_be_checked_is_reported_with_its_reason(monkey
     for result in (opening, seat, holds):
         assert result.data["not_checkable"] is True and result.data["met"] is None
         assert result.data["reason"] and result.data["reason"] in result.message
-        assert result.message.startswith("Not checkable: ")
+        assert "Not checkable: " in result.message
         assert result.status != "pass"
+    assert opening.message.startswith("Not checkable: ")
+    assert holds.message.startswith("Not checkable: ")
+    # Resting on a guess, what to measure comes first.
+    assert seat.message.startswith(seat.data["question"]["text"] + " Not checkable: ")
     assert opening.status == "skipped"
     assert "('inside diameter') has no place on the solid" in opening.data["reason"]
     # Resting on a guess it is a warning with the question, and still not checkable.

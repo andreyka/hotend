@@ -13,8 +13,9 @@ Guarantees:
 - Validation is strict: unknown keys, repeated ids, a part that is not in `parts`, or a fit
   between a part and itself are rejected, so a contract that validates is internally whole.
 - `open_questions` lists every requirement that rests on a guessed number, either because the
-  requirement itself is tagged `guessed` or because it names a model parameter that is. Those
-  are what the user is asked before the first print. Nothing else is ever asked.
+  requirement itself is tagged `guessed` or because it names a model parameter that is, and
+  then every guessed model parameter that no requirement lists (`param_<name>`). Those are
+  what the user is asked before the first print. Nothing else is ever asked.
 
 This module is data and validation only. The engine's `contract` check
 (`hotend_engine.checks.contract`) measures the requirements on the built solids.
@@ -352,13 +353,47 @@ def describe_errors(exc: Any, limit: int = 4) -> str:
     return "; ".join(shown) + (f" (and {more} more)" if more > 0 else "")
 
 
-def open_questions(contract: Contract, param_specs: dict[str, dict] | None = None) -> list[Question]:
-    """What must be asked of the user: every requirement resting on a guessed number.
+def guess_words(name: str, spec: dict, value: Any = None) -> str:
+    """A guessed parameter as the person reads it: its label, its value and its unit
+    ("Camera width 60 mm"). A count or a ratio has no unit word."""
+    number = spec.get("default") if value is None else value
+    unit = spec.get("unit", "mm")
+    shown = f"{number:g}" if isinstance(number, (int, float)) else str(number)
+    words = f"{spec.get('label', name)} {shown}"
+    return f"{words} {unit}" if unit in ("mm", "deg") else words
+
+
+def unlisted_questions(contract: Contract | None, param_specs: dict[str, dict] | None,
+                       params: dict[str, Any] | None = None) -> list[Question]:
+    """One question per guessed parameter that no requirement of the contract lists, in the
+    order of PARAMS: its id is `param_<name>`, its text names the label, the value the
+    version was built with (`params`, else the default) and the unit, and says what to do.
+    A guess that no requirement names is still a guess the part rests on."""
+    listed = {name for requirement in (contract.requirements if contract else ())
+              for name in requirement.params}
+    values = params or {}
+    return [
+        Question(requirement=f"param_{name}",
+                 text=(f"{guess_words(name, spec, values.get(name))} is Hotend's guess. "
+                       "Measure the real thing it stands for, or change it in Sizes."),
+                 guessed_params=(name,))
+        for name, spec in (param_specs or {}).items()
+        if spec.get("provenance") == "guessed" and name not in listed
+    ]
+
+
+def open_questions(contract: Contract, param_specs: dict[str, dict] | None = None,
+                   params: dict[str, Any] | None = None, *,
+                   unlisted: bool = True) -> list[Question]:
+    """What must be asked of the user: every requirement resting on a guessed number, in the
+    contract's order, then (with `unlisted`) every guessed parameter no requirement lists
+    (`unlisted_questions`).
 
     `param_specs` is the model's PARAMS (name -> spec with `provenance`); a requirement that
     names a guessed parameter is a question even when its own tag is not `guessed`. A
     requirement naming a parameter the model does not define is reported too, because its
-    number cannot be traced.
+    number cannot be traced. A requirement's `note` says what to measure: it ends the
+    question as "To measure: <note>".
     """
     specs = param_specs or {}
     questions = []
@@ -392,9 +427,13 @@ def open_questions(contract: Contract, param_specs: dict[str, dict] | None = Non
             )
         else:
             text = f"{_capital(requirement.subject())} was guessed. Please measure it."
+        if requirement.note.strip():
+            text = f"{text} To measure: {requirement.note.strip()}"
         questions.append(
             Question(requirement=requirement.id, text=text, guessed_params=guessed + unknown)
         )
+    if unlisted and param_specs is not None:
+        questions += unlisted_questions(contract, param_specs, params)
     return questions
 
 
