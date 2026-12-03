@@ -364,9 +364,12 @@ def _run_model_process(job_dir: Path, timings: dict):
         passed_on = 128 - code if code < 0 else code
         if passed_on in RESERVED_EXIT_CODES or not 0 < passed_on < 256:
             passed_on = EXIT_MODEL_PROCESS
+        # SIGKILL and SIGXCPU are also how the kernel ends a process at its CPU time limit;
+        # the launcher, which reads the kernel's own accounting, says whether it was that.
+        cpu_limit = ", or it reached its CPU time limit" if code in (-9, -24) else ""
         raise ModelProcessFailed(
             f"the model process ended with {how} before it reported a result (the script "
-            "ended the interpreter, or the geometry kernel crashed)",
+            f"ended the interpreter, or the geometry kernel crashed{cpu_limit})",
             passed_on,
         )
     if code != 0:

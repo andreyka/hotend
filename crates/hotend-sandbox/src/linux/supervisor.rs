@@ -392,6 +392,7 @@ impl Supervisor {
         let mut seen_tasks = None;
         let mut last_fork = started;
         let mut recentring = self.user_total.and_then(|uid| self.recentring(uid, limits));
+        let mut cpu_watch = CpuWatch::new(limits);
         loop {
             let now = Instant::now();
             let tick = if now.duration_since(last_fork) < IDLE_AFTER {
@@ -408,9 +409,20 @@ impl Supervisor {
                 .filter(|_| warm_state.channel_open)
                 .map(|warm| warm.channel.as_fd());
             if self.exited_within(wait, channel) {
+                // Asked while the first process is a zombie and the tree still stands, so the
+                // kernel's own accounting of both can be read.
+                let cpu_limit = self.cpu_limit_reached(&cpu_watch);
                 // Stragglers are killed while the zombie still reserves the group's id.
                 kill_tree(self.pid, self.cgroup.as_ref());
-                return unix::exit_code(self.reap());
+                let code = unix::exit_code(self.reap());
+                if cpu_limit {
+                    report(format_args!(
+                        "{}; the process tree was killed",
+                        cpu_limit_reason(limits)
+                    ));
+                    return EXIT_LIMIT;
+                }
+                return code;
             }
             if let Some(signal) = unix::termination_signal() {
                 self.kill_and_reap();
@@ -472,6 +484,7 @@ impl Supervisor {
                 let recentre = recentring.as_mut().filter(|state| walk >= state.next);
                 let usage = tree_usage(self.pid, recentre.as_ref().map(|state| state.uid));
                 let took = walk.elapsed();
+                cpu_watch.walked(&usage.cpu, walk);
                 // Without a cgroup this is the count. With one, the cgroup's own count,
                 // read above, is never smaller: every process of the group is in it.
                 if usage.tasks >= limits.max_processes {
@@ -530,6 +543,255 @@ impl Supervisor {
             }
         }
     }
+}
+
+impl Supervisor {
+    /// Whether the job ended at its CPU-time limit (`RLIMIT_CPU`), by the kernel's own
+    /// accounting and never by a process's word. Asked once the first process has exited and
+    /// before it is reaped. An exit 0 is never a limit. Otherwise it is one when
+    /// 1. the first process was killed by SIGKILL or SIGXCPU and its own CPU time, read from
+    ///    its zombie, is within a second of the limit; or
+    /// 2. a process of the tree was seen at the limit by the regular walk ([`CpuWatch`]), is
+    ///    gone or a zombie now, and ended at the limit: a zombie by its own CPU time, a
+    ///    process that is gone by its CPU time at the last walk that found it plus what it
+    ///    burnt per second then (taken over at least 100 ms), until the first walk that no
+    ///    longer found it, with a tenth more for the error of that rate. The job failed
+    ///    after it.
+    ///
+    /// A process that is still alive, or that ended below the limit (as every process of a
+    /// PID namespace does when its first process exits), is no limit. A sighting the walk
+    /// missed falls back to the exit as it is. One case is reported as the limit on purpose
+    /// although the process was not killed by it: a process seen near the limit that ended on
+    /// its own within a walk of reaching it, before a job that failed for another reason.
+    fn cpu_limit_reached(&self, watch: &CpuWatch) -> bool {
+        let Some(ended) = peek_exit(self.pid) else {
+            return false;
+        };
+        let now = Instant::now();
+        match ended {
+            Ended::Exited(0) => false,
+            Ended::Killed(signal) if signal == libc::SIGKILL || signal == libc::SIGXCPU => {
+                let own = process_stat(self.pid)
+                    .is_some_and(|stat| watch.seconds(stat.cpu_ticks) + 1.0 >= watch.cpu_seconds);
+                own || watch.sighted_and_ended_at_the_limit(now)
+            }
+            Ended::Exited(_) | Ended::Killed(_) => watch.sighted_and_ended_at_the_limit(now),
+        }
+    }
+}
+
+/// The launcher's line for a job that ended at its CPU-time limit (without the tail that
+/// says the tree was killed).
+fn cpu_limit_reason(limits: &Limits) -> String {
+    format!(
+        "CPU time limit of {} s reached by one process",
+        limits.cpu_seconds
+    )
+}
+
+/// How the first process ended, as `waitid` tells it without reaping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    Exited(i32),
+    Killed(i32),
+}
+
+/// How the exited process `pid`, a child of the launcher, ended; it stays a zombie.
+fn peek_exit(pid: libc::pid_t) -> Option<Ended> {
+    // SAFETY: a zeroed siginfo_t is valid for the kernel to fill.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: waits for the launcher's own child without reaping it (WNOWAIT, WNOHANG).
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+        )
+    };
+    // SAFETY: si_pid and si_status are set for a child that changed state.
+    if result != 0 || unsafe { info.si_pid() } != pid {
+        return None;
+    }
+    // SAFETY: as above.
+    let status = unsafe { info.si_status() };
+    match info.si_code {
+        libc::CLD_EXITED => Some(Ended::Exited(status)),
+        libc::CLD_KILLED | libc::CLD_DUMPED => Some(Ended::Killed(status)),
+        _ => None,
+    }
+}
+
+/// The share of a second, of one CPU, a process may still use between two walks: a
+/// process is seen at its limit when its CPU time reaches the limit less this many seconds
+/// for every CPU it burns (the job's CPUs, or more where it widened its mask), plus one.
+const SIGHTING_WINDOW_SECONDS: f64 = 0.25;
+
+/// The CPU time at which a process counts as seen at its limit: the limit less a margin of
+/// `max(cpus, rate) × 0.25 s + 1 s`, where `rate` is the CPUs it burnt over the last walk,
+/// and never below nine tenths of the limit (a small limit is not all margin).
+fn sighting_threshold(cpu_seconds: f64, cpus: f64, rate: f64) -> f64 {
+    let margin = cpus.max(rate) * SIGHTING_WINDOW_SECONDS + 1.0;
+    (cpu_seconds - margin).max(0.9 * cpu_seconds)
+}
+
+/// How close to its limit a process that ended must have come to have ended at it: the
+/// kernel kills it on the clock tick (10 ms) that takes it past the limit.
+const ENDED_AT_THE_LIMIT_SECONDS: f64 = 0.1;
+/// The share of what a process that is gone is reckoned to have burnt since it was last seen
+/// that is allowed for the error of its rate.
+const RATE_ERROR: f64 = 0.1;
+/// The shortest time a rate is taken over: walks come every 10 ms near the memory or process
+/// limit, and over one clock tick a rate reads 0 or double.
+const RATE_WINDOW: Duration = Duration::from_millis(100);
+
+/// What a walk last saw of one process seen at the limit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Sighting {
+    pid: libc::pid_t,
+    start: u64,
+    ticks: u64,
+    at: Instant,
+    /// CPUs it burnt over at least [`RATE_WINDOW`] before.
+    rate: f64,
+    /// The first walk that no longer found it.
+    missing_at: Option<Instant>,
+}
+
+/// The rate of one process: its CPU ticks at the start of the window it is taken over, and
+/// the last rate taken.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Track {
+    base_ticks: u64,
+    base_at: Instant,
+    rate: f64,
+}
+
+/// What the regular walk of `/proc` sees of the CPU time of each process of the tree.
+struct CpuWatch {
+    ticks_per_second: f64,
+    cpu_seconds: f64,
+    cpus: f64,
+    /// Each process (pid, start time) the last walk found, and its rate.
+    tracks: std::collections::HashMap<(libc::pid_t, u64), Track>,
+    /// The processes seen at the limit, in the order seen, as the last walk that found each
+    /// one saw it.
+    sighted: Vec<Sighting>,
+}
+
+impl CpuWatch {
+    fn new(limits: &Limits) -> Self {
+        // SAFETY: sysconf has no preconditions.
+        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        Self {
+            ticks_per_second: if ticks > 0 { ticks as f64 } else { 100.0 },
+            cpu_seconds: limits.cpu_seconds as f64,
+            cpus: limits.cpus as f64,
+            tracks: std::collections::HashMap::new(),
+            sighted: Vec::new(),
+        }
+    }
+
+    fn seconds(&self, ticks: u64) -> f64 {
+        ticks as f64 / self.ticks_per_second
+    }
+
+    /// Takes the CPU time of every process of the tree as one walk found it at `at`.
+    fn walked(&mut self, cpu: &[ProcessCpu], at: Instant) {
+        let mut next = std::collections::HashMap::with_capacity(cpu.len());
+        for process in cpu {
+            let key = (process.pid, process.start);
+            // The rate is taken over at least RATE_WINDOW: the baseline stays until it is
+            // that old, and the last rate is carried meanwhile.
+            let track = match self.tracks.get(&key) {
+                None => Track {
+                    base_ticks: process.ticks,
+                    base_at: at,
+                    rate: 0.0,
+                },
+                Some(track) => {
+                    let elapsed = at.saturating_duration_since(track.base_at);
+                    if elapsed >= RATE_WINDOW {
+                        Track {
+                            base_ticks: process.ticks,
+                            base_at: at,
+                            rate: self.seconds(process.ticks.saturating_sub(track.base_ticks))
+                                / elapsed.as_secs_f64(),
+                        }
+                    } else {
+                        *track
+                    }
+                }
+            };
+            let sighting = Sighting {
+                pid: process.pid,
+                start: process.start,
+                ticks: process.ticks,
+                at,
+                rate: track.rate,
+                missing_at: None,
+            };
+            if let Some(seen) = self
+                .sighted
+                .iter_mut()
+                .find(|seen| (seen.pid, seen.start) == key)
+            {
+                *seen = sighting;
+            } else if self.seconds(process.ticks)
+                >= sighting_threshold(self.cpu_seconds, self.cpus, track.rate)
+            {
+                self.sighted.push(sighting);
+            }
+            next.insert(key, track);
+        }
+        self.tracks = next;
+        // A process seen at the limit that this walk no longer found: when, once.
+        for seen in &mut self.sighted {
+            if seen.missing_at.is_none()
+                && !cpu
+                    .iter()
+                    .any(|process| (process.pid, process.start) == (seen.pid, seen.start))
+            {
+                seen.missing_at = Some(at);
+            }
+        }
+    }
+
+    /// Whether a process seen at the limit has ended at it by `now`: a zombie whose own CPU
+    /// time reached it, or a process that is gone and would have reached it at the rate it
+    /// burnt when last seen, over at most the time until the first walk that missed it,
+    /// allowing a tenth of that for the error of the rate. A process still alive has not.
+    fn sighted_and_ended_at_the_limit(&self, now: Instant) -> bool {
+        let at_the_limit = |seconds: f64| seconds + ENDED_AT_THE_LIMIT_SECONDS >= self.cpu_seconds;
+        self.sighted
+            .iter()
+            .any(|seen| match process_stat(seen.pid) {
+                Some(stat) if stat.start == seen.start && stat.state != b'Z' => false,
+                Some(stat) if stat.start == seen.start => {
+                    at_the_limit(self.seconds(stat.cpu_ticks))
+                }
+                _ => {
+                    let until = seen.missing_at.map_or(now, |missing| missing.min(now));
+                    let window = until.saturating_duration_since(seen.at).as_secs_f64();
+                    let burnt = seen.rate * window;
+                    at_the_limit(self.seconds(seen.ticks) + burnt * (1.0 + RATE_ERROR))
+                }
+            })
+    }
+}
+
+/// One process of the tree as a walk found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProcessCpu {
+    pid: libc::pid_t,
+    /// Its start time, in clock ticks after boot: with the pid, it names the process.
+    start: u64,
+    /// User and system time, in clock ticks.
+    ticks: u64,
+}
+
+fn process_stat(pid: libc::pid_t) -> Option<Stat> {
+    parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
 fn process_limit(limits: &Limits, tasks: u64) -> String {
@@ -628,6 +890,8 @@ struct TreeUsage {
     members: Vec<libc::pid_t>,
     /// Tasks of the user asked for that are not in the group.
     others: u64,
+    /// The CPU time of every process of the group.
+    cpu: Vec<ProcessCpu>,
 }
 
 /// Adds up every process whose process group is `pgid`. With `others_of`, also lists
@@ -648,37 +912,63 @@ fn tree_usage(pgid: libc::pid_t, others_of: Option<libc::uid_t>) -> TreeUsage {
         let Ok(stat) = std::fs::read_to_string(format!("/proc/{name}/stat")) else {
             continue;
         };
-        let Some((group, threads, resident_pages)) = parse_stat(&stat) else {
+        let Some(stat) = parse_stat(&stat) else {
             continue;
         };
-        if group == pgid {
-            usage.tasks += threads;
-            usage.resident_bytes += resident_pages * page_size;
-            if let (Some(_), Ok(member)) = (others_of, name.parse()) {
-                usage.members.push(member);
+        if stat.group == pgid {
+            usage.tasks += stat.threads;
+            usage.resident_bytes += stat.resident_pages * page_size;
+            if let Ok(pid) = name.parse() {
+                usage.cpu.push(ProcessCpu {
+                    pid,
+                    start: stat.start,
+                    ticks: stat.cpu_ticks,
+                });
+                if others_of.is_some() {
+                    usage.members.push(pid);
+                }
             }
         } else if let Some(uid) = others_of
             && entry.metadata().is_ok_and(|meta| meta.uid() == uid)
         {
-            usage.others += threads;
+            usage.others += stat.threads;
         }
     }
     usage
 }
 
-/// Extracts (process group, thread count, resident pages) from `/proc/<pid>/stat`.
-fn parse_stat(stat: &str) -> Option<(libc::pid_t, u64, u64)> {
+/// What the supervisor reads of one `/proc/<pid>/stat`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stat {
+    /// One letter: `R`, `S`, `Z` and so on.
+    state: u8,
+    group: libc::pid_t,
+    /// User plus system time, in clock ticks.
+    cpu_ticks: u64,
+    threads: u64,
+    /// Start time after boot, in clock ticks.
+    start: u64,
+    resident_pages: u64,
+}
+
+/// Reads `/proc/<pid>/stat`.
+fn parse_stat(stat: &str) -> Option<Stat> {
     // The command name may contain spaces and parentheses; fields are counted after the
-    // last closing one. See proc_pid_stat(5): pgrp is field 5, num_threads 20, rss 24.
+    // last closing one. See proc_pid_stat(5): state is field 3, pgrp 5, utime 14, stime 15,
+    // num_threads 20, starttime 22, rss 24.
     let fields: Vec<&str> = stat[stat.rfind(')')? + 1..]
         .split_ascii_whitespace()
         .collect();
     let field = |number: usize| fields.get(number - 3).copied();
-    Some((
-        field(5)?.parse().ok()?,
-        field(20)?.parse().ok()?,
-        field(24)?.parse().ok()?,
-    ))
+    let number = |n: usize| field(n)?.parse::<u64>().ok();
+    Some(Stat {
+        state: *field(3)?.as_bytes().first()?,
+        group: field(5)?.parse().ok()?,
+        cpu_ticks: number(14)?.saturating_add(number(15)?),
+        threads: number(20)?,
+        start: number(22)?,
+        resident_pages: number(24)?,
+    })
 }
 
 #[cfg(test)]
@@ -690,9 +980,172 @@ mod tests {
     fn stat_lines_with_awkward_command_names_are_parsed() {
         let line = "4242 (a) b) c) S 1 777 777 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 9 0 12345 \
                     1000000 250 18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 1 0 0 0 0 0";
-        assert_eq!(parse_stat(line), Some((777, 9, 250)));
+        assert_eq!(
+            parse_stat(line),
+            Some(Stat {
+                state: b'S',
+                group: 777,
+                cpu_ticks: 8,
+                threads: 9,
+                start: 12345,
+                resident_pages: 250,
+            })
+        );
         assert_eq!(parse_stat("garbage"), None);
         assert_eq!(parse_stat("1 (x) S 1"), None);
+    }
+
+    #[test]
+    fn a_process_is_seen_at_its_limit_within_a_margin_with_a_floor() {
+        // Four CPUs at 480 s: 2 s of margin.
+        assert_eq!(sighting_threshold(480.0, 4.0, 0.0), 478.0);
+        // A process that widened its mask to 32 CPUs: 9 s.
+        assert_eq!(sighting_threshold(480.0, 4.0, 32.0), 471.0);
+        // A small limit is not all margin: never below nine tenths of it.
+        assert_eq!(sighting_threshold(5.0, 4.0, 1.0), 4.5);
+        assert_eq!(sighting_threshold(1.0, 0.0, 0.0), 0.9);
+    }
+
+    #[test]
+    fn the_walk_sights_a_process_once_and_by_its_start_time() {
+        let limits = Limits {
+            cpu_seconds: 5,
+            cpus: 1,
+            ..crate::Profile::Engine.default_limits()
+        };
+        let mut watch = CpuWatch::new(&limits);
+        let tick = watch.ticks_per_second as u64;
+        let at = Instant::now();
+        let process = |pid, start, seconds: u64| ProcessCpu {
+            pid,
+            start,
+            ticks: seconds * tick,
+        };
+        // Ids no process of this machine has with these start times: they are gone.
+        let (spinner, sleeper, other) = (i32::MAX - 1, i32::MAX - 2, i32::MAX - 3);
+        let sighted = |watch: &CpuWatch| -> Vec<libc::pid_t> {
+            watch.sighted.iter().map(|seen| seen.pid).collect()
+        };
+        watch.walked(&[process(spinner, 1, 3), process(other, 1, 1)], at);
+        assert!(watch.sighted.is_empty());
+        // One CPU-second per second; the line at which it is seen is 4.5 s.
+        watch.walked(
+            &[process(spinner, 1, 4), process(other, 1, 1)],
+            at + Duration::from_secs(1),
+        );
+        assert!(watch.sighted.is_empty());
+        let half = |seconds: f64| ProcessCpu {
+            pid: spinner,
+            start: 1,
+            ticks: (seconds * tick as f64) as u64,
+        };
+        watch.walked(&[half(4.9)], at + Duration::from_millis(1900));
+        assert_eq!(sighted(&watch), [spinner]);
+        // Seen once, kept up to date.
+        watch.walked(&[half(4.95)], at + Duration::from_millis(1950));
+        assert_eq!(sighted(&watch), [spinner]);
+        // Gone 50 ms after the last walk at one CPU-second per second: it reached 5 s.
+        assert!(watch.sighted_and_ended_at_the_limit(at + Duration::from_millis(2000)));
+        // A process seen at 4.7 s that then slept (no CPU over its last walk) and is gone
+        // ended below the limit, as one killed with the rest of a PID namespace does.
+        let mut watch = CpuWatch::new(&limits);
+        let sleeper_at = |seconds: f64| ProcessCpu {
+            pid: sleeper,
+            start: 1,
+            ticks: (seconds * tick as f64) as u64,
+        };
+        watch.walked(&[sleeper_at(4.7)], at);
+        watch.walked(&[sleeper_at(4.7)], at + Duration::from_millis(100));
+        assert_eq!(sighted(&watch), [sleeper]);
+        assert!(!watch.sighted_and_ended_at_the_limit(at + Duration::from_secs(5)));
+        // A process still alive (this one) has not ended at the limit, whatever it used.
+        // SAFETY: getpid cannot fail.
+        let own = unsafe { libc::getpid() };
+        let start = process_stat(own).unwrap().start;
+        let mut watch = CpuWatch::new(&limits);
+        watch.walked(
+            &[ProcessCpu {
+                pid: own,
+                start,
+                ticks: 9 * tick,
+            }],
+            at,
+        );
+        assert_eq!(sighted(&watch), [own]);
+        assert!(!watch.sighted_and_ended_at_the_limit(at + Duration::from_secs(5)));
+    }
+
+    /// A process walked at `seconds` of CPU time at each of `times` (ms after `at`).
+    fn walk_one(watch: &mut CpuWatch, at: Instant, pid: libc::pid_t, steps: &[(u64, f64)]) {
+        let tick = watch.ticks_per_second;
+        for (ms, seconds) in steps {
+            watch.walked(
+                &[ProcessCpu {
+                    pid,
+                    start: 1,
+                    ticks: (seconds * tick).round() as u64,
+                }],
+                at + Duration::from_millis(*ms),
+            );
+        }
+    }
+
+    fn five_seconds() -> Limits {
+        Limits {
+            cpu_seconds: 5,
+            cpus: 1,
+            ..crate::Profile::Engine.default_limits()
+        }
+    }
+
+    #[test]
+    fn a_process_gone_is_reckoned_only_until_the_walk_that_missed_it() {
+        let at = Instant::now();
+        let gone = i32::MAX - 5;
+        // Seen at 4.6 s of 5 burning one CPU, missing at the next walk 100 ms later, asked
+        // 3 s later: it ended at 4.7 s at most, not at the limit.
+        let mut watch = CpuWatch::new(&five_seconds());
+        walk_one(&mut watch, at, gone, &[(0, 4.4), (100, 4.5), (200, 4.6)]);
+        watch.walked(&[], at + Duration::from_millis(300));
+        assert!(!watch.sighted_and_ended_at_the_limit(at + Duration::from_millis(3300)));
+        // Last seen at 4.95 s burning one CPU, missing at the next walk: the limit.
+        let mut watch = CpuWatch::new(&five_seconds());
+        walk_one(&mut watch, at, gone, &[(0, 4.75), (100, 4.85), (200, 4.95)]);
+        watch.walked(&[], at + Duration::from_millis(300));
+        assert!(watch.sighted_and_ended_at_the_limit(at + Duration::from_millis(3300)));
+    }
+
+    #[test]
+    fn the_rate_is_the_same_whether_the_walk_comes_every_10_or_every_100_ms() {
+        let at = Instant::now();
+        let pid = i32::MAX - 6;
+        // One CPU from 4.0 s, walked every 10 ms and every 100 ms: up to 4.4 s neither is
+        // seen, at 4.5 s both are, with the same rate.
+        let often_steps = |last: u64| -> Vec<(u64, f64)> {
+            (0..=last)
+                .map(|i| (i * 10, 4.0 + i as f64 * 0.01))
+                .collect()
+        };
+        let seldom_steps = |last: u64| -> Vec<(u64, f64)> {
+            (0..=last)
+                .map(|i| (i * 100, 4.0 + i as f64 * 0.1))
+                .collect()
+        };
+        let mut often = CpuWatch::new(&five_seconds());
+        walk_one(&mut often, at, pid, &often_steps(40));
+        let mut seldom = CpuWatch::new(&five_seconds());
+        walk_one(&mut seldom, at, pid, &seldom_steps(4));
+        assert!(often.sighted.is_empty() && seldom.sighted.is_empty());
+        let mut often = CpuWatch::new(&five_seconds());
+        walk_one(&mut often, at, pid, &often_steps(50));
+        let mut seldom = CpuWatch::new(&five_seconds());
+        walk_one(&mut seldom, at, pid, &seldom_steps(5));
+        let rate = |watch: &CpuWatch| watch.tracks[&(pid, 1)].rate;
+        assert!((rate(&often) - 1.0).abs() < 0.02, "{}", rate(&often));
+        assert!((rate(&seldom) - 1.0).abs() < 0.02, "{}", rate(&seldom));
+        let seen = |watch: &CpuWatch| watch.sighted.iter().map(|s| s.pid).collect::<Vec<_>>();
+        assert_eq!(seen(&often), [pid]);
+        assert_eq!(seen(&seldom), [pid]);
     }
 
     #[test]

@@ -481,14 +481,19 @@ time.sleep(30)
         assert_eq!(spare.stop(), Some(128 + libc::SIGTERM));
         assert_eq!(mode(job.path()) & 0o700, 0o700);
 
-        // CPU time: the kernel kills a busy loop that never got its go.
+        // CPU time: the kernel kills a busy loop that never got its go, and the launcher
+        // reports the limit. 5 s leaves the regular walk half a second to see it there.
         let job = tempfile::tempdir().unwrap();
         let mut policy = common::policy(Profile::Engine, job.path(), namespaces);
-        policy.limits.cpu_seconds = 1;
+        policy.limits.cpu_seconds = 5;
         let spare = Spare::start(&policy, "while True:\n    pass\n", 30);
         let spawned = spare.spawned;
         let (code, lines, stderr) = spare.finish();
-        assert_eq!(code, Some(128 + 9), "{lines:?}\n{stderr}");
+        assert_eq!(code, Some(EXIT_LIMIT), "{lines:?}\n{stderr}");
+        assert!(
+            stderr.contains("CPU time limit of 5 s reached by one process"),
+            "{stderr}"
+        );
         assert!(spawned.elapsed() < Duration::from_secs(20));
 
         // Processes: the supervisor kills a tree that reaches its process limit.

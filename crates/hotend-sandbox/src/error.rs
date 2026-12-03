@@ -7,7 +7,8 @@ pub const EXIT_SANDBOX_FAILED: i32 = 125;
 /// Exit code of the launcher when it killed the process tree at the wall-clock limit.
 pub const EXIT_WALL_CLOCK: i32 = 124;
 /// Exit code of the launcher when it killed the process tree at its process, memory or disk
-/// limit; the reason is on stderr (`hotend-sandbox: ... limit ...`).
+/// limit, or the job ended at the CPU-time limit of one of its processes; the reason is on
+/// stderr (`hotend-sandbox: ... limit ...`).
 pub const EXIT_LIMIT: i32 = 123;
 /// Exit code of the launcher when the program exists but could not be executed.
 pub const EXIT_NOT_EXECUTABLE: i32 = 126;

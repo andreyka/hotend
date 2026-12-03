@@ -1382,20 +1382,184 @@ fn a_mask_no_larger_than_the_cpus_is_left_alone() {
     assert_eq!(printed_mask(&run), small, "{run}");
 }
 
+// ---- The CPU-time limit -----------------------------------------------------------------
+//
+// The kernel kills a process at its CPU-time limit (RLIMIT_CPU, soft = hard). The launcher
+// reports that as a limit (exit 123 and its line) only by the kernel's own accounting: the
+// first process's CPU time read from its zombie, or a process of the tree seen at the limit
+// by the regular walk of /proc (every 100 ms) and gone when the job failed. A limit of 5 s
+// puts the line at which a single-threaded spinner is seen (nine tenths of it) half a second
+// before the limit: five walks.
+
+/// The CPU-time limit of these tests, in seconds.
+const CPU_LIMIT: u64 = 5;
+/// What the launcher says of a job that ended at it.
+const CPU_LINE: &str = "CPU time limit of 5 s reached by one process";
+
+fn cpu_policy(job: &std::path::Path, namespaces: bool) -> Policy {
+    let mut policy = policy(Profile::Engine, job, namespaces);
+    policy.limits.cpu_seconds = CPU_LIMIT;
+    policy.limits.wall_seconds = 60;
+    policy
+}
+
+/// A child of the first process spins until it has used `seconds` of CPU time, then does
+/// `then`; the first process waits for it and ends with `exit`.
+fn child_spins(seconds: f64, then: &str, exit: &str) -> String {
+    format!(
+        r#"
+child = os.fork()
+if child == 0:
+    while time.process_time() < {seconds}:
+        pass
+{then}
+    os._exit(0)
+_, status = os.waitpid(child, 0)
+print("child", status, flush=True)
+{exit}
+"#
+    )
+}
+
 #[test]
-fn busy_loop_is_stopped() {
-    if !sandbox_available("busy_loop_is_stopped") {
+fn a_first_process_that_spins_past_its_cpu_limit_is_reported_at_the_limit() {
+    if !sandbox_available("a_first_process_that_spins_past_its_cpu_limit") {
         return;
     }
     for namespaces in namespace_modes() {
         let job = tempfile::tempdir().unwrap();
-        let mut policy = policy(Profile::Engine, job.path(), namespaces);
-        policy.limits.cpu_seconds = 1;
-        policy.limits.wall_seconds = 60;
-        let run = run_python(&policy, "while True:\n    pass\n");
-        // The kernel kills the process when its CPU time is used up.
-        assert_eq!(run.code, Some(128 + 9), "{run}");
+        let run = run_python(
+            &cpu_policy(job.path(), namespaces),
+            "while True:\n    pass\n",
+        );
+        assert_eq!(run.code, Some(EXIT_LIMIT), "{run}");
+        assert!(run.stderr.contains(CPU_LINE), "{run}");
         assert!(run.elapsed < Duration::from_secs(20), "{run}");
+    }
+}
+
+#[test]
+fn a_process_ignoring_sigxcpu_still_ends_at_the_limit_as_soft_equals_hard() {
+    if !sandbox_available("a_process_ignoring_sigxcpu") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        let script = "signal.signal(signal.SIGXCPU, signal.SIG_IGN)\nwhile True:\n    pass\n";
+        let run = run_python(&cpu_policy(job.path(), namespaces), script);
+        assert_eq!(run.code, Some(EXIT_LIMIT), "{run}");
+        assert!(run.stderr.contains(CPU_LINE), "{run}");
+    }
+}
+
+#[test]
+fn a_child_killed_at_its_cpu_limit_then_a_failing_first_process_is_the_limit() {
+    if !sandbox_available("a_child_killed_at_its_cpu_limit") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        // As the worker does: the model process died by a signal, the worker exits 137.
+        let script = child_spins(1e9, "", "os._exit(137)");
+        let run = run_python(&cpu_policy(job.path(), namespaces), &script);
+        assert_eq!(run.code, Some(EXIT_LIMIT), "{run}");
+        assert!(run.stderr.contains(CPU_LINE), "{run}");
+        assert!(run.stdout.contains("child 9"), "{run}");
+    }
+}
+
+#[test]
+fn a_sigkill_with_little_cpu_time_is_not_the_limit() {
+    if !sandbox_available("a_sigkill_with_little_cpu_time") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        let run = run_python(
+            &cpu_policy(job.path(), namespaces),
+            "os.kill(os.getpid(), signal.SIGKILL)\n",
+        );
+        assert_eq!(run.code, Some(128 + 9), "{run}");
+        assert!(!run.stderr.contains("CPU time limit"), "{run}");
+    }
+}
+
+#[test]
+fn a_process_seen_at_the_limit_still_alive_when_the_job_fails_is_not_the_limit() {
+    if !sandbox_available("a_process_seen_at_the_limit_still_alive") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        // The child passes the line at which it is seen (4.5 s) and sleeps; the first
+        // process fails while the child lives.
+        let script = r#"
+child = os.fork()
+if child == 0:
+    while time.process_time() < 4.7:
+        pass
+    open("crossed", "w").close()
+    time.sleep(60)
+    os._exit(0)
+while not os.path.exists("crossed"):
+    time.sleep(0.05)
+time.sleep(0.5)
+sys.exit(1)
+"#;
+        let run = run_python(&cpu_policy(job.path(), namespaces), script);
+        assert_eq!(run.code, Some(1), "{run}");
+        assert!(!run.stderr.contains("CPU time limit"), "{run}");
+    }
+}
+
+/// The residual case, kept on purpose: a process seen near the limit that ends on its own
+/// while still spinning, within a walk of the limit, before a first process that fails for
+/// another reason, is reported as the limit. The launcher cannot tell it from a kill at the
+/// limit, and the job really was out of computing time. (One that stopped burning CPU before
+/// it ended is not: the next test.)
+#[test]
+fn the_residual_a_process_seen_at_the_limit_that_ended_on_its_own_is_called_the_limit() {
+    if !sandbox_available("the_residual_a_process_seen_at_the_limit") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        let script = child_spins(4.97, "", "sys.exit(1)");
+        let run = run_python(&cpu_policy(job.path(), namespaces), &script);
+        assert!(run.stdout.contains("child 0"), "{run}");
+        assert_eq!(run.code, Some(EXIT_LIMIT), "{run}");
+        assert!(run.stderr.contains(CPU_LINE), "{run}");
+    }
+}
+
+#[test]
+fn a_process_seen_near_the_limit_that_stopped_and_ended_on_its_own_is_not_the_limit() {
+    if !sandbox_available("a_process_seen_near_the_limit_that_stopped") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        let script = child_spins(4.7, "    time.sleep(0.5)", "sys.exit(1)");
+        let run = run_python(&cpu_policy(job.path(), namespaces), &script);
+        assert!(run.stdout.contains("child 0"), "{run}");
+        assert_eq!(run.code, Some(1), "{run}");
+        assert!(!run.stderr.contains("CPU time limit"), "{run}");
+    }
+}
+
+#[test]
+fn an_exit_0_is_passed_on_even_after_a_process_was_seen_at_the_limit() {
+    if !sandbox_available("an_exit_0_is_passed_on") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        // The child is killed at the limit; the first process handles it and ends well.
+        let script = child_spins(1e9, "", "sys.exit(0)");
+        let run = run_python(&cpu_policy(job.path(), namespaces), &script);
+        assert!(run.stdout.contains("child 9"), "{run}");
+        assert_eq!(run.code, Some(0), "{run}");
+        assert!(!run.stderr.contains("CPU time limit"), "{run}");
     }
 }
 

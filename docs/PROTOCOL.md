@@ -2509,7 +2509,17 @@ tree. `--max-processes` counts tasks, so threads count; a tree that reaches it i
 CPU seconds equal to its wall-clock limit times its CPUs (`jobs::engine_cpu_seconds`): 120 × 4 =
 480 for a build, 240 × 4 = 960 for a sweep, the same for a spare engine, so that the kernel's
 CPU-time limit never fires before the wall clock a sweep's own budget and deadline are built
-around.
+around. A job that ends at its CPU-time limit exits 123 with the line `CPU time limit of N s
+reached by one process; the process tree was killed`, judged by the kernel's accounting, never
+by a process's word: the first process was killed by SIGKILL or SIGXCPU with its own CPU time,
+read from its zombie, within a second of the limit; or a process of the tree was seen at the
+limit by the launcher's regular walk of `/proc` (its CPU time at least the limit less
+`max(CPUs, the CPUs it burnt over the last walk) × 0.25 s + 1 s`, and at least nine tenths of
+the limit) and, when the first process exits non-zero, has ended at the limit: a zombie by its
+own CPU time (within 0.1 s), a process that is gone by its CPU time at the last walk that found
+it plus the rate it burnt then (taken over at least 100 ms) until the first walk that no longer
+found it, with 0.1 s and a tenth of that reckoning to spare. A process still alive, or one that ended below the limit (as every process of a PID
+namespace does when its first process exits), is no limit. An exit 0 is always passed on.
 
 `--cpus N` (Linux): when the launcher may run on more than N CPUs, the program starts with a CPU
 affinity mask of N of them, chosen by the launcher: one thread per core before any second thread

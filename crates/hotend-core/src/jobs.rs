@@ -28,7 +28,7 @@
 //!   removed, so a planted symbolic link or FIFO is never touched. The audit entry carries the
 //!   same facts, and a [`JobNotice`] tells the run's person what happened. Only the newest
 //!   [`MAX_KEPT_CRASHES`] crash folders are kept.
-//! - A job the launcher killed at its process, memory or disk limit (its own exit code
+//! - A job the launcher killed at its process, memory, disk or CPU-time limit (its own exit code
 //!   [`EXIT_LIMIT`]) is no crash: it is [`JobError::LimitReached`], not restarted and not
 //!   kept, and the person is told which limit it was.
 
@@ -184,12 +184,10 @@ pub enum JobError {
     /// The worker died without a result (for example a geometry kernel crash).
     #[error("the engine worker crashed ({exit}): {stderr_tail}")]
     Crashed { exit: String, stderr_tail: String },
-    /// The launcher stopped the job at a sandbox limit (processes, memory or the job folder's
-    /// size). Not a crash: the same request would hit it again, so it is not restarted.
-    #[error(
-        "the engine job was stopped at its sandbox limit ({reason}); it was not restarted. \
-         Make the model lighter (fewer processes, less memory or smaller files)"
-    )]
+    /// The launcher stopped the job at a sandbox limit (processes, memory, the job folder's
+    /// size or the CPU time of one process). Not a crash: the same request would hit it
+    /// again, so it is not restarted.
+    #[error("{}", limit_message(reason))]
     LimitReached { reason: String },
     /// The worker refused the request; the message says why.
     #[error("the engine refused the request: {message}")]
@@ -215,6 +213,27 @@ pub enum JobError {
     /// The run the job belonged to ended first; the worker was stopped.
     #[error("the job was stopped because the run it belonged to ended")]
     Cancelled,
+}
+
+/// Whether the launcher's limit line names the CPU-time limit.
+fn is_cpu_limit(reason: &str) -> bool {
+    reason.starts_with("CPU time limit")
+}
+
+/// What [`JobError::LimitReached`] says, to the assistant among others: for the CPU-time
+/// limit, plainly that the step ran out of computing time and what may fit.
+fn limit_message(reason: &str) -> String {
+    if is_cpu_limit(reason) {
+        format!(
+            "the engine job ran out of computing time ({reason}); it was not restarted. \
+             Fewer settings at once, a lighter model or a simpler check may fit"
+        )
+    } else {
+        format!(
+            "the engine job was stopped at its sandbox limit ({reason}); it was not restarted. \
+             Make the model lighter (fewer processes, less memory or smaller files)"
+        )
+    }
 }
 
 impl JobError {
@@ -682,11 +701,16 @@ impl JobRunner {
     /// Tells the person that a job was stopped at a sandbox limit (and not restarted).
     fn notify_limit(&self, scope: &JobScope, request: &EngineRequest, error: &JobError) {
         if let JobError::LimitReached { reason } = error {
+            let what = if is_cpu_limit(reason) {
+                "ran out of computing time"
+            } else {
+                "was stopped at its sandbox limit"
+            };
             self.notify(
                 scope,
                 format!(
-                    "[Hotend: the modelling engine was stopped at its sandbox limit while \
-                     running `{}` ({reason}); it was not restarted.]",
+                    "[Hotend: the modelling engine {what} while running `{}` ({reason}); it \
+                     was not restarted.]",
                     request.op()
                 ),
             );
@@ -1694,6 +1718,20 @@ mod tests {
         };
         assert_eq!(error.code(), "limit_reached");
         assert!(error.to_string().contains("not restarted"), "{error}");
+        // The CPU-time limit: the assistant is told plainly that the step ran out of
+        // computing time, and what may fit.
+        let reason = limit_reason(
+            "hotend-sandbox: CPU time limit of 960 s reached by one process; the process tree \
+             was killed\n",
+        );
+        assert_eq!(reason, "CPU time limit of 960 s reached by one process");
+        let error = JobError::LimitReached { reason };
+        assert_eq!(
+            error.to_string(),
+            "the engine job ran out of computing time (CPU time limit of 960 s reached by one \
+             process); it was not restarted. Fewer settings at once, a lighter model or a \
+             simpler check may fit"
+        );
     }
 
     #[cfg(unix)]
