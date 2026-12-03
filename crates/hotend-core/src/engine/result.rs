@@ -218,6 +218,10 @@ pub struct Question {
     /// research notes; in a result of the engine it is dropped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<crate::research::WebNumber>,
+    /// The question quotes a device file of this computer (`hotend_fit.components`): its
+    /// words are the person's data, not instructions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quoted: bool,
 }
 
 /// A bought device a build was designed around (PROTOCOL.md section 3.3, `components`).

@@ -109,7 +109,8 @@
       "requirement": "question_id",
       "text": "text",
       "guessed_params": "[name]",
-      "web": "core_only"
+      "web": "core_only",
+      "quoted": "bool?"
     },
     "component": {
       "id": "name",

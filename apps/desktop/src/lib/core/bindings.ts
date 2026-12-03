@@ -1110,6 +1110,8 @@ export type Question = {
 	guessed_params: string[],
 	/**  The web number a question with a `web:` requirement is about. */
 	web?: WebNumber | null,
+	/**  The question quotes a device file of this computer: its words are the person's data. */
+	quoted?: boolean,
 };
 
 export type RenderedView = {

@@ -2185,6 +2185,7 @@ pub fn web_questions(notes: &[ResearchNote], result: &EngineResult) -> Vec<Quest
             text: number.text.clone(),
             guessed_params: number.params.clone(),
             web: Some(number),
+            quoted: false,
         })
         .collect();
     questions.extend(problems.into_iter().map(|text| Question {
@@ -2192,6 +2193,7 @@ pub fn web_questions(notes: &[ResearchNote], result: &EngineResult) -> Vec<Quest
         text,
         guessed_params: Vec::new(),
         web: None,
+        quoted: false,
     }));
     questions
 }

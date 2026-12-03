@@ -476,6 +476,9 @@ pub struct Question {
     /// The web number a question with a `web:` requirement is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<WebNumber>,
+    /// The question quotes a device file of this computer: its words are the person's data.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quoted: bool,
 }
 
 /// A bought device the version was designed around. Shown as text; nothing is decided by it.
