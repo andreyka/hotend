@@ -1530,7 +1530,7 @@ export type VerdictRow = {
 	text: string,
 };
 
-export type VerdictRowKind = "note" | "problem" | "question";
+export type VerdictRowKind = "fact" | "note" | "problem" | "question";
 
 export type VerdictStatus = "planned" | "blocked" | "not_judged";
 

@@ -1684,7 +1684,7 @@ with a tooltip and an accessible name. No emoji, no filled icons, no illustratio
 
 | Use | Names |
 | --- | --- |
-| Status | `circle-check`, `triangle-alert`, `circle-x`, `circle-question-mark`, `loader-circle` (busy), `circle-dashed` (skipped) |
+| Status | `circle-check`, `triangle-alert`, `circle-x`, `circle-question-mark`, `loader-circle` (busy), `circle-dashed` (skipped), `info` (a plain fact of the print verdict or summary, in `--app-text-2`, never the green tick) |
 | Where a number comes from | `circle-question-mark` (guess), `ruler` (measured), `book-marked` (standard), `gauge` (from your printer) |
 | Simulated and stand-in | `flask-conical` |
 | Title bar | `house`, `panel-left`, `panel-right`, `settings`, `arrow-left`, `printer` |

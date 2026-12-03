@@ -317,6 +317,7 @@ pub struct VerdictMadeFor {
 #[derive(Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum VerdictRowKind {
+    Fact,
     Note,
     Problem,
     Question,

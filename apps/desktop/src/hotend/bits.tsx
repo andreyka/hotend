@@ -10,6 +10,7 @@ import {
   CircleX,
   FlaskConical,
   History,
+  Info,
   TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
@@ -24,10 +25,12 @@ import { cn } from "@/lib/utils";
 
 import { S } from "./strings";
 
-export type StatusKind = "ok" | "note" | "problem" | "question" | "skipped" | "busy" | "history" | "sim" | "none";
+export type StatusKind = "ok" | "fact" | "note" | "problem" | "question" | "skipped" | "busy" | "history" | "sim" | "none";
 
 const ICONS: Record<Exclude<StatusKind, "busy" | "none">, { icon: LucideIcon; tone: string }> = {
   ok: { icon: CircleCheck, tone: "text-app-ok" },
+  // A plain statement of the plan or of a slice's own figures: neutral, never the green tick.
+  fact: { icon: Info, tone: "text-app-text-2" },
   note: { icon: TriangleAlert, tone: "text-app-warn" },
   problem: { icon: CircleX, tone: "text-app-fail" },
   question: { icon: CircleQuestionMark, tone: "text-app-warn" },

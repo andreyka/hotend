@@ -239,7 +239,7 @@ pub fn no_slice_row() -> Option<VerdictRow> {
     let book = RuleBook::builtin().ok()?;
     Some(VerdictRow {
         key: "no_slice".to_owned(),
-        kind: RowKind::Note,
+        kind: RowKind::Fact,
         text: book.catalogue().verdict("row.no_slice", &[]).ok()?,
     })
 }
@@ -295,7 +295,9 @@ fn plate_rows(catalogue: &Catalogue, plate: &SlicedPlate, count: u32) -> Option<
             ],
         )?,
     };
-    out.push(row("what", RowKind::Note, what));
+    // What the plate holds and the slicer's own figures are plain facts; what was stood in
+    // for or not checked stays a question.
+    out.push(row("what", RowKind::Fact, what));
     let time = duration_words(plate.time_s);
     out.push(if plate.proof == Proof::StandIn {
         row(
@@ -306,14 +308,14 @@ fn plate_rows(catalogue: &Catalogue, plate: &SlicedPlate, count: u32) -> Option<
     } else {
         row(
             "time",
-            RowKind::Note,
+            RowKind::Fact,
             say("row.summary.time", &[("time", V::Text(&time))])?,
         )
     });
     for slot in &plate.filament {
         out.push(row(
             &format!("filament:{}", slot.slot),
-            RowKind::Note,
+            RowKind::Fact,
             say(
                 "row.summary.filament",
                 &[
@@ -338,7 +340,7 @@ fn plate_rows(catalogue: &Catalogue, plate: &SlicedPlate, count: u32) -> Option<
             )?,
             None => say("row.summary.layers", &[("count", layers)])?,
         };
-    out.push(row("layers", RowKind::Note, layers_text));
+    out.push(row("layers", RowKind::Fact, layers_text));
     if let Some(planned) = planned {
         let judged = &planned.judged;
         let supports = say(
@@ -358,7 +360,7 @@ fn plate_rows(catalogue: &Catalogue, plate: &SlicedPlate, count: u32) -> Option<
         };
         out.push(row(
             "adhesion",
-            RowKind::Note,
+            RowKind::Fact,
             say(
                 "row.summary.adhesion",
                 &[
@@ -370,7 +372,7 @@ fn plate_rows(catalogue: &Catalogue, plate: &SlicedPlate, count: u32) -> Option<
         ));
     }
     out.push(match plate.proof {
-        Proof::Passed => row("proof", RowKind::Note, say("row.summary.proven", &[])?),
+        Proof::Passed => row("proof", RowKind::Fact, say("row.summary.proven", &[])?),
         Proof::StandIn => row(
             "proof",
             RowKind::Question,
@@ -492,6 +494,62 @@ mod tests {
 
     fn rows_of(proof: Proof) -> Vec<VerdictRow> {
         rows(&[plate(1, proof)], 1).unwrap()
+    }
+
+    /// The kind of every summary row, by its key: the plate, the slicer's own figures, the
+    /// plan as planned and a passed proof are facts; what a stand-in gave or nothing checked
+    /// stays a question.
+    #[test]
+    fn every_summary_row_has_the_kind_of_its_sentence() {
+        use RowKind::{Fact, Question};
+        let kinds = |rows: Vec<VerdictRow>| -> Vec<(String, RowKind)> {
+            rows.into_iter().map(|row| (row.key, row.kind)).collect()
+        };
+        let want = |pairs: &[(&str, RowKind)]| -> Vec<(String, RowKind)> {
+            pairs
+                .iter()
+                .map(|(key, kind)| ((*key).to_owned(), *kind))
+                .collect()
+        };
+        assert_eq!(
+            kinds(rows_of(Proof::Passed)),
+            want(&[
+                ("plate:1:what", Fact),
+                ("plate:1:time", Fact),
+                ("plate:1:filament:1", Fact),
+                ("plate:1:layers", Fact),
+                ("plate:1:adhesion", Fact),
+                ("plate:1:proof", Fact),
+            ])
+        );
+        assert_eq!(
+            kinds(rows_of(Proof::NotChecked)).last().unwrap(),
+            &("plate:1:proof".to_owned(), Question)
+        );
+        let stand_in = kinds(rows_of(Proof::StandIn));
+        assert_eq!(stand_in[1], ("plate:1:time".to_owned(), Question));
+        assert_eq!(
+            stand_in.last().unwrap(),
+            &("plate:1:proof".to_owned(), Question)
+        );
+        // No plate chosen, no plan (row.summary.what_no_plate, row.summary.layers).
+        let mut bare = plate(1, Proof::Passed);
+        bare.plate_type = None;
+        bare.planned = None;
+        let bare = kinds(rows(&[bare], 2).unwrap());
+        assert_eq!(
+            bare,
+            want(&[
+                ("plate:1:what", Fact),
+                ("plate:1:time", Fact),
+                ("plate:1:filament:1", Fact),
+                ("plate:1:layers", Fact),
+                ("plate:1:proof", Fact),
+                ("plate:2:not_sliced", Question),
+            ])
+        );
+        assert_eq!(no_slice_row().unwrap().kind, Fact);
+        assert_eq!(slice_other_settings_row().unwrap().kind, Question);
     }
 
     #[test]

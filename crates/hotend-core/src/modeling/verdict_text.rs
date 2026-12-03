@@ -2,7 +2,7 @@
 //! - the assistant's block ([`block`], [`lines`]): codes, slicer keys and rule ids kept, with the
 //!   plan's own sentence for a block and Hotend's words for a refused setting;
 //! - the rows people read in the window and on the command line ([`rows`]): no code, no slicer
-//!   key, no rule id; each with its kind (`note`, `problem`, `question`).
+//!   key, no rule id; each with its kind (`fact`, `note`, `problem`, `question`).
 //!
 //! Numbers, part names, plate words, block sentences and setting words are filled in when a
 //! line is made. The order is what the plan decides, then what blocks it or what a slice
@@ -22,10 +22,12 @@ pub const MAX_BLOCK_BYTES: usize = 1024;
 /// The heading of the assistant's verdict block.
 pub const BLOCK_HEADING: &str = "print verdict:";
 
-/// How a row reads: a remark, something that stops a print, or something not known yet.
+/// How a row reads: a plain statement of the plan or of a slice's own figures, a remark worth
+/// a look, something that stops a print, or something not known yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RowKind {
+    Fact,
     Note,
     Problem,
     Question,
@@ -154,13 +156,15 @@ pub fn rows(verdict: &Printability) -> Option<Vec<VerdictRow>> {
         }
         VerdictStatus::Planned => {
             let judged = verdict.plate.as_ref()?;
-            let id = if verdict.assumed {
-                "row.planned_assumed"
+            // The plan of the chosen plate is a plain fact; the plan of a plate taken because
+            // none is chosen is worth a look.
+            let (id, kind) = if verdict.assumed {
+                ("row.planned_assumed", RowKind::Note)
             } else {
-                "row.planned"
+                ("row.planned", RowKind::Fact)
             };
             let text = decided(catalogue, id, &[("plate", V::Text(&plate))], judged, false)?;
-            out.push(row("plate", RowKind::Note, text));
+            out.push(row("plate", kind, text));
         }
         VerdictStatus::Blocked => {
             let blocked = verdict.blocked.as_ref()?;
@@ -195,7 +199,7 @@ pub fn rows(verdict: &Printability) -> Option<Vec<VerdictRow>> {
     }
     match &verdict.slicer_check {
         SlicerCheck::Checked { refused } if refused.is_empty() => {
-            out.push(row("slicer", RowKind::Note, say("checked", &[])?));
+            out.push(row("slicer", RowKind::Fact, say("checked", &[])?));
         }
         SlicerCheck::Checked { refused } => {
             for (index, refusal) in refused.iter().enumerate() {
@@ -239,11 +243,11 @@ pub fn rows(verdict: &Printability) -> Option<Vec<VerdictRow>> {
                     judged,
                     false,
                 )?;
-                out.push(row(&key, RowKind::Note, text));
+                out.push(row(&key, RowKind::Fact, text));
                 if let Some(span) = judged.bridges_mm {
                     out.push(row(
                         &format!("bridge:{}", line.part),
-                        RowKind::Note,
+                        RowKind::Fact,
                         say(
                             "part_bridge",
                             &[("part", V::Text(&line.part)), ("span", V::Number(span))],
@@ -681,7 +685,7 @@ pub(crate) mod tests {
             text(&all[1])[..3],
             [
                 (
-                    RowKind::Note,
+                    RowKind::Fact,
                     "Planned on the Textured PEI plate: supports off, may be switched on, an \
                      outer brim of 5 mm, adhesion level 1."
                         .to_owned()
@@ -693,7 +697,7 @@ pub(crate) mod tests {
                         .to_owned()
                 ),
                 (
-                    RowKind::Note,
+                    RowKind::Fact,
                     "lid alone: supports off, an outer brim of 5 mm, adhesion level 0.".to_owned()
                 ),
             ]
@@ -764,6 +768,88 @@ pub(crate) mod tests {
                 "Not judged: the print facts of the parts could not be worked out.".to_owned()
             )]
         );
+    }
+
+    /// The kind of every row of every verdict, by its key: a plain statement of the plan is a
+    /// `fact`; the plan of a plate taken because none is chosen, and the plate that works
+    /// instead, stay a `note`.
+    #[test]
+    fn every_row_has_the_kind_of_its_sentence() {
+        use RowKind::{Fact, Note, Problem, Question};
+        let all = verdicts();
+        let kinds = |verdict: &Printability| -> Vec<(String, RowKind)> {
+            rows(verdict)
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.key, row.kind))
+                .collect()
+        };
+        let want = |pairs: &[(&str, RowKind)]| -> Vec<(String, RowKind)> {
+            pairs
+                .iter()
+                .map(|(key, kind)| ((*key).to_owned(), *kind))
+                .collect()
+        };
+        // Parts and their longest bridges: facts wherever they are said.
+        let parts = [
+            ("part:lid", Fact),
+            ("bridge:lid", Fact),
+            ("part:base", Fact),
+            ("bridge:base", Fact),
+        ];
+        // not_judged
+        assert_eq!(kinds(&all[0]), want(&[("plate", Question)]));
+        // planned (row.planned), not checked
+        let mut planned = vec![("plate", Fact), ("slicer", Question)];
+        planned.extend(parts);
+        assert_eq!(kinds(&all[1]), want(&planned));
+        // planned_assumed
+        let mut assumed = vec![("plate", Note), ("slicer", Question)];
+        assumed.extend(parts);
+        assert_eq!(kinds(&all[2]), want(&assumed));
+        // checked
+        let mut checked = vec![("plate", Fact), ("slicer", Fact)];
+        checked.extend(parts);
+        assert_eq!(kinds(&all[3]), want(&checked));
+        // refused, nowhere else
+        let mut refused = vec![
+            ("plate", Fact),
+            ("refused:0", Problem),
+            ("refused:1", Problem),
+            ("refused_works", Problem),
+        ];
+        refused.extend(parts);
+        assert_eq!(kinds(&all[4]), want(&refused));
+        // refused, works on another plate
+        let mut refused_works = refused.clone();
+        refused_works[3] = ("refused_works", Note);
+        assert_eq!(kinds(&all[5]), want(&refused_works));
+        // blocked, works on another plate (works_on)
+        assert_eq!(kinds(&all[6]), want(&[("plate", Problem), ("works", Note)]));
+        // blocked by a part, works nowhere; the part's own block says more
+        assert_eq!(
+            kinds(&all[7]),
+            want(&[
+                ("plate", Problem),
+                ("works", Problem),
+                ("part:sleeve", Problem)
+            ])
+        );
+        // blocked with no plate chosen
+        assert_eq!(
+            kinds(&all[8]),
+            want(&[("plate", Problem), ("part:sleeve", Problem)])
+        );
+        assert_eq!(
+            other_settings_rows()
+                .unwrap()
+                .into_iter()
+                .map(|row| row.kind)
+                .collect::<Vec<_>>(),
+            [Question]
+        );
+        // The kind is said by name on the wire.
+        assert_eq!(serde_json::to_value(Fact).unwrap(), "fact");
     }
 
     #[test]

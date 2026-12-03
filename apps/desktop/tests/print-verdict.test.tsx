@@ -31,7 +31,7 @@ const OTHER: VerdictRow = {
 };
 const NO_SLICE: VerdictRow = {
   key: "no_slice",
-  kind: "note",
+  kind: "fact",
   text: "Not sliced yet: the print time, filament and layers come from the slicer once this version is sliced.",
 };
 const SLICE_OTHER: VerdictRow = {
@@ -40,10 +40,10 @@ const SLICE_OTHER: VerdictRow = {
   text: "The last slice was made for other settings. Slice again for the current ones.",
 };
 const SUMMARY: VerdictRow[] = [
-  { key: "plate:1:what", kind: "note", text: "Plate 1 of 1: on the Textured PEI plate, in Generic PLA." },
-  { key: "plate:1:time", kind: "note", text: "Print time 1 h 32 min, the slicer's own figure for the sliced file." },
-  { key: "plate:1:filament:1", kind: "note", text: "Filament from slot 1: 3.42 m, 10.31 g, as the sliced file states." },
-  { key: "plate:1:proof", kind: "note", text: "The proof passed: the sliced file states every print setting Hotend asked for." },
+  { key: "plate:1:what", kind: "fact", text: "Plate 1 of 1: on the Textured PEI plate, in Generic PLA." },
+  { key: "plate:1:time", kind: "fact", text: "Print time 1 h 32 min, the slicer's own figure for the sliced file." },
+  { key: "plate:1:filament:1", kind: "fact", text: "Filament from slot 1: 3.42 m, 10.31 g, as the sliced file states." },
+  { key: "plate:1:proof", kind: "fact", text: "The proof passed: the sliced file states every print setting Hotend asked for." },
 ];
 
 const verdict = (rows: VerdictRow[]): PrintRows => ({ kind: "verdict", rows });
@@ -101,6 +101,29 @@ describe("the print verdict in the Proof", () => {
     }
     expect(shownKeys()).toEqual([...ROWS, NO_SLICE].map((row) => `verdict-${row.key}`));
     expect(screen.getAllByLabelText(S.printVerdict.status.problem ?? "no label")).toHaveLength(2);
+  });
+
+  it("marks each kind with its own icon and label: a fact is neutral, never the green tick", async () => {
+    const FACT: VerdictRow = { key: "plate", kind: "fact", text: "Planned on the Textured PEI plate: supports off, adhesion level 1." };
+    const NOTE: VerdictRow = { key: "works", kind: "note", text: "The Textured PEI plate plans it: choose that plate in the settings." };
+    const PROBLEM: VerdictRow = { key: "refused:0", kind: "problem", text: "A slice refuses the outer wall speed limit of 100 mm/s." };
+    await open(() => verdict([FACT, NOTE, PROBLEM, OTHER]));
+    const want: [VerdictRow, string, string, string][] = [
+      [FACT, "Fact", "lucide-info", "text-app-text-2"],
+      [NOTE, "Note", "lucide-triangle-alert", "text-app-warn"],
+      [PROBLEM, "Problem", "lucide-circle-x", "text-app-fail"],
+      [OTHER, "Not checked", "lucide-circle-question-mark", "text-app-warn"],
+    ];
+    for (const [row, label, icon, tone] of want) {
+      const mark = screen.getByTestId(`verdict-${row.key}`).querySelector("svg");
+      expect(mark?.getAttribute("data-status")).toBe(row.kind);
+      expect(mark?.getAttribute("aria-label")).toBe(label);
+      expect(S.printVerdict.status[row.kind]).toBe(label);
+      expect(mark?.getAttribute("class")).toContain(icon);
+      expect(mark?.getAttribute("class")).toContain(tone);
+      expect(mark?.getAttribute("class")).not.toContain("text-app-ok");
+    }
+    expect(screen.getAllByLabelText("Fact")).toHaveLength(1);
   });
 
   it("shows a verdict and a slice made for other settings as the two rows the core gives", async () => {

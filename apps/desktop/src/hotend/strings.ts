@@ -431,7 +431,7 @@ export const S = {
   printVerdict: {
     title: "Print verdict",
     summaryTitle: "Print summary",
-    status: { note: "Note", problem: "Problem", question: "Not checked" } as Record<string, string>,
+    status: { fact: "Fact", note: "Note", problem: "Problem", question: "Not checked" } as Record<string, string>,
   },
   proof: {
     title: "Proof",

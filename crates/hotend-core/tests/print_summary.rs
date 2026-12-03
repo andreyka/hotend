@@ -165,7 +165,7 @@ async fn a_current_slice_gives_the_summary_and_otherwise_the_verdict_and_one_sli
     let core = &t.core;
     let (project, version) = built(core, "plain_block.py", BTreeMap::new()).await;
 
-    // No slice: the verdict's rows as version_get gives them, then `no_slice` (a note). The
+    // No slice: the verdict's rows as version_get gives them, then `no_slice` (a fact). The
     // build's own report says the same.
     let detail = core.version_get(&project, version).await.unwrap();
     let verdict = detail.verdict_rows.clone();
@@ -175,7 +175,7 @@ async fn a_current_slice_gives_the_summary_and_otherwise_the_verdict_and_one_sli
         print_rows(core, &project, version).await,
         verdict_then(&verdict, no_slice_row())
     );
-    assert_eq!(no_slice_row().unwrap().kind, RowKind::Note);
+    assert_eq!(no_slice_row().unwrap().kind, RowKind::Fact);
 
     // A current slice: the summary, whole and in order, which the slice's outcome carries
     // too (alone and as what is shown).
@@ -194,29 +194,29 @@ async fn a_current_slice_gives_the_summary_and_otherwise_the_verdict_and_one_sli
         [
             (
                 "plate:1:what",
-                RowKind::Note,
+                RowKind::Fact,
                 "Plate 1 of 1: on the Textured PEI plate, in Generic PLA."
             ),
             (
                 "plate:1:time",
-                RowKind::Note,
+                RowKind::Fact,
                 "Print time 1 h 32 min, the slicer's own figure for the sliced file."
             ),
             (
                 "plate:1:filament:1",
-                RowKind::Note,
+                RowKind::Fact,
                 "Filament from slot 1: 3.42 m, 10.31 g, as the sliced file states."
             ),
             (
                 "plate:1:filament:2",
-                RowKind::Note,
+                RowKind::Fact,
                 "Filament from slot 2: 0.17 m, 0.5 g, as the sliced file states."
             ),
-            ("plate:1:layers", RowKind::Note, LAYERS),
-            ("plate:1:adhesion", RowKind::Note, ADHESION),
+            ("plate:1:layers", RowKind::Fact, LAYERS),
+            ("plate:1:adhesion", RowKind::Fact, ADHESION),
             (
                 "plate:1:proof",
-                RowKind::Note,
+                RowKind::Fact,
                 "The proof passed: the sliced file states every print setting Hotend asked \
                  for, the first layer and the brim included."
             ),

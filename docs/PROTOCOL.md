@@ -2754,7 +2754,11 @@ sentence for a block; people read it as `verdict_rows`, never as these fields.
   parts and 256 refusals, each refusal plain (`SettingRefusal::is_plain`). A file outside these
   bounds is no verdict, as a file that does not parse.
 - `verdict_rows` (on `BuildReport` and `VersionDetail`): the verdict as people read it,
-  `[{key, kind, text}]` with `kind` one of `note`, `problem`, `question`, rendered by the core
+  `[{key, kind, text}]` with `kind` one of `fact` (a plain statement of the plan or of a
+  slice's own figures: the planned plate, a clean slicer check, each part and its longest
+  bridge, `no_slice`, and the summary's plate, time, filament, layers, adhesion and passed
+  proof), `note` (worth a look: the plan of a plate taken because none is chosen, the plate
+  that works instead), `problem`, `question`, rendered by the core
   (`verdict_text::rows`) from the `[verdict]` sentences of `sentences.toml`, the one source of
   its words; the window adds only its title and status labels, and `project show` prints the
   texts. Rows: the plate (planned; or blocked, with the part that blocks it when `blocked.part`
