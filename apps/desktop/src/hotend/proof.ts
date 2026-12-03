@@ -6,7 +6,8 @@
 // result and never from the engine's prose.
 import type { CheckResult, CheckStatus, EngineResult, ParamSpec, Value } from "@/lib/core";
 
-import { dimensions, partWords, plain } from "./format";
+import { dimensions, partWords, plain, sized } from "./format";
+import { sizesOf } from "./sizes";
 import { S } from "./strings";
 
 export type ProofGroupId = "must" | "fit" | "prints";
@@ -49,6 +50,13 @@ export type ProofLine = {
 };
 
 export type ProofSpot = { part: string; at: [number, number, number]; label: string };
+
+/**
+ * One guess to measure: a guessed size (`param`, its label and its value with the unit), or
+ * a requirement or a device's number with no size behind it (`param` and `value` null, the
+ * label is the line's title).
+ */
+export type ProofGuess = { param: string | null; label: string; value: string | null; line: string | null };
 
 /** How the lines of a list stand, by what the maker has to do about them. */
 export type ProofCounts = { problem: number; pass: number; measure: number; note: number };
@@ -96,10 +104,17 @@ export type Proof = {
   problems: number;
   /** The engine's failures alone: these keep a version out of Prepare. */
   blocking: number;
+  /** How many guesses there are to measure: `guesses.length`, each guess once. */
   toMeasure: number;
   notes: number;
-  /** Labels of the guessed sizes, in the model's order. */
+  /** Labels of the guessed sizes, in the order of `guesses`. */
   guessedLabels: string[];
+  /**
+   * Every guess the part rests on, each once: first those a requirement rests on, in the
+   * contract's order, then the guessed sizes no requirement lists, then what a bought
+   * device's data leaves to measure.
+   */
+  guesses: ProofGuess[];
   /** The first failing line, which the verdict names. */
   firstProblem: ProofLine | null;
   /** The requirements that are not met as built, for the review before a print. */
@@ -337,21 +352,26 @@ function contractLine(result: CheckResult, specs: Record<string, ParamSpec>): Pr
   // make the part larger.
   const unmet = data.met === false && result.status !== "fail" && result.status !== "skipped";
   const short = kind === "cavity_min" && data.met === false ? shortfall(data) : null;
+  // What the person is asked, in Hotend's words: what to measure, and from where.
+  const asked = question ? readable(text(question.text).trim()) : "";
   if (unmet) {
     icon = "problem";
     fixed = kind === "cavity_min" ? S.proof.unmet.cavity : S.proof.unmet.other;
   } else if (question && result.status !== "fail") {
-    if (guessed.length === 0 && kind === "fit") {
+    // A fit drawn with the printer's guessed clearances goes together as drawn: a note. A
+    // guess Hotend cannot check is never a note: it is the person's to measure.
+    if (guessed.length === 0 && kind === "fit" && data.not_checkable !== true) {
       icon = "note";
       fixed = S.proof.guess.fit;
     } else {
       icon = "question";
+      // The fixed sentences stand in only where the engine gave no question text.
       fixed =
         data.met === true
-          ? S.proof.guess.met
-          : guessed.length > 0
-              ? S.proof.guess.notChecked
-              : S.proof.guess.unknown;
+          ? asked
+            ? `${S.proof.guess.met} ${asked}`
+            : S.proof.guess.met
+          : asked || (guessed.length > 0 ? S.proof.guess.notChecked : S.proof.guess.unknown);
       asksMeasurement = guessed.length === 0;
     }
   }
@@ -444,6 +464,36 @@ function fitLines(results: readonly CheckResult[]): ProofLine[] {
   return lines;
 }
 
+/**
+ * A bought device's numbers that nobody verified (`reference_fit`, `data.kind` provenance):
+ * one "?" line per question its data asks, to measure, never a note. Null for any other
+ * result, which keeps its plain line.
+ */
+function deviceQuestionLines(result: CheckResult): ProofLine[] | null {
+  const data = record(result.data);
+  if (result.status !== "warn" || text(data.kind) !== "provenance" || !Array.isArray(data.questions)) return null;
+  const asked = data.questions.map(record).filter((question) => text(question.text).trim() !== "");
+  if (asked.length === 0) return null;
+  return asked.map((question, index) => ({
+    key: `device:${text(question.requirement) || String(index)}`,
+    group: "fit",
+    title: readable(text(question.text).trim()),
+    status: "warn",
+    icon: "question",
+    fixed: null,
+    summary: null,
+    // The engine's sentence says how many numbers are not verified, once.
+    entries: index === 0 ? [{ part: null, message: result.message, status: result.status }] : [],
+    guessed: [],
+    asksMeasurement: true,
+    uncalibrated: false,
+    parts: [],
+    unmet: false,
+    verdict: null,
+    spot: null,
+  }));
+}
+
 /** Failures first, then what is not met, then the rest by status. */
 function order(line: ProofLine): number {
   if (line.status === "fail") return 0;
@@ -467,6 +517,32 @@ function group(id: ProofGroupId, title: string, lines: ProofLine[]): ProofGroup 
     shown: counted.length,
     counts: countsOf(lines),
   };
+}
+
+/**
+ * The guesses of a result, each once, in the order they are asked about: the requirements
+ * in the contract's order, each with the guessed sizes it rests on (or, resting on no size,
+ * the requirement itself); then the guessed sizes no requirement lists, in the order of
+ * Hotend's questions (`sizesOf`); then the device's numbers to measure.
+ */
+function guessesOf(result: EngineResult | null | undefined, must: readonly ProofLine[], devices: readonly ProofLine[]): ProofGuess[] {
+  const sizes = new Map(sizesOf(result).filter((size) => size.group === "measure").map((size) => [size.name, size]));
+  const out: ProofGuess[] = [];
+  const seen = new Set<string>();
+  const size = (name: string, line: string | null) => {
+    const found = sizes.get(name);
+    if (!found || seen.has(name)) return;
+    seen.add(name);
+    out.push({ param: name, label: found.label, value: sized(found.value, found.unit), line });
+  };
+  for (const line of must) {
+    if (line.unmet || line.status !== "warn" || line.icon !== "question") continue;
+    if (line.guessed.length > 0) line.guessed.forEach((name) => size(name, line.key));
+    else if (line.asksMeasurement) out.push({ param: null, label: line.title, value: null, line: line.key });
+  }
+  for (const name of sizes.keys()) size(name, null);
+  for (const line of devices) out.push({ param: null, label: line.title, value: null, line: line.key });
+  return out;
 }
 
 /** The Proof list of one engine result. */
@@ -512,6 +588,11 @@ export function proofOf(result: EngineResult | null | undefined): Proof {
   checks
     .filter((check) => !KNOWN.has(check.id))
     .forEach((check, index) => {
+      const asked = check.id === "reference_fit" ? deviceQuestionLines(check) : null;
+      if (asked) {
+        fit.push(...asked);
+        return;
+      }
       const title = firstSentence(readable(check.message));
       prints.push(plainLine(`other:${check.id}:${index}`, "prints", [check], title, title));
     });
@@ -523,14 +604,12 @@ export function proofOf(result: EngineResult | null | undefined): Proof {
   ].filter((entry) => entry.id === "must" || entry.shown > 0);
   const lines = groups.flatMap((entry) => entry.lines);
 
-  const guessedNames = Object.entries(specs)
-    .filter(([, spec]) => spec.provenance === "guessed")
-    .map(([name]) => name);
   const failing = lines.filter((line) => line.status === "fail");
   const unmet = lines.filter((line) => line.unmet);
   const problems = [...failing, ...unmet];
-  const asking = lines.filter((line) => line.status === "warn" && line.asksMeasurement && !line.unmet);
+  const asking = (line: ProofLine) => line.status === "warn" && line.asksMeasurement && !line.unmet;
   const notes = lines.filter((line) => line.status === "warn" && line.icon === "note");
+  const guesses = guessesOf(result, must, fit.filter(asking));
 
   return {
     groups,
@@ -539,9 +618,10 @@ export function proofOf(result: EngineResult | null | undefined): Proof {
     counts: countsOf(lines),
     problems: problems.length,
     blocking: failing.length,
-    toMeasure: guessedNames.length + asking.length,
+    toMeasure: guesses.length,
     notes: notes.length,
-    guessedLabels: guessedNames.map((name) => specs[name]?.label ?? name),
+    guessedLabels: guesses.filter((guess) => guess.param !== null).map((guess) => guess.label),
+    guesses,
     firstProblem: problems[0] ?? null,
     unmet,
     firstNote: notes[0] ?? null,

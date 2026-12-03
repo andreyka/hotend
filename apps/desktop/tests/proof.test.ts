@@ -5,8 +5,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { EngineResult, ProjectDetail, Version } from "@/lib/core";
-import { countsText, proofOf, statusLine, verdictKind } from "@/hotend/proof";
+import { countsText, proofOf, readable, statusLine, verdictKind } from "@/hotend/proof";
 import { percentOf, sizesOf, snapped, stepOf } from "@/hotend/sizes";
+import { S } from "@/hotend/strings";
+import { designVerdict, type VerdictInput } from "@/hotend/verdict";
 import { railDots } from "@/hotend/VersionRail";
 import { diffVersions, dotName, markerLines, versionLabel } from "@/hotend/versions";
 
@@ -47,7 +49,8 @@ describe("the Proof list", () => {
     ]);
     expect(proof.toMeasure).toBe(3);
     expect(proof.notes).toBe(3);
-    expect(proof.guessedLabels).toEqual(["Cable slot", "Inside depth", "Inside width"]);
+    // In the order they are asked about: the power strip's room first, then the cable slot.
+    expect(proof.guessedLabels).toEqual(["Inside width", "Inside depth", "Cable slot"]);
     expect(proof.groups.map((group) => group.id)).toEqual(["must", "fit", "prints"]);
   });
 
@@ -128,6 +131,149 @@ describe("the Proof list", () => {
     expect(both.firstProblem?.status).toBe("fail");
     expect(statusLine(both).text).toBe("2 problems");
     expect(proofOf(undefined).shown).toBe(0);
+  });
+});
+
+/** A synthetic case, 100 × 60 × 10 mm, with guessed opening sizes (round numbers only). */
+function guessed(checks: unknown[], questions: unknown[] = [], extra: Record<string, unknown> = {}): EngineResult {
+  const spec = (label: string, value: number) => ({ default: value, min: 0, max: 100, unit: "mm", label, provenance: "guessed" });
+  return {
+    protocol: 0,
+    op: "build",
+    status: "ok",
+    param_specs: { cam_w: spec("Camera width", 60), cam_h: spec("Camera height", 20), lip: spec("Lip", 2) },
+    params: { cam_w: 60, cam_h: 20, lip: 2 },
+    parts: [],
+    checks,
+    questions,
+    ...extra,
+  } as unknown as EngineResult;
+}
+
+const CAM_Q = {
+  requirement: "camera_opening",
+  text: "Camera opening width of 'case' (60 mm) depends on a value that was guessed (Camera width). Please measure it. To measure: width of the bump",
+  guessed_params: ["cam_w"],
+};
+
+/** The engine's row of a guessed `dimension`: a warn, not checkable, with its question. */
+function dimensionRow(question: typeof CAM_Q | null, kind = "dimension") {
+  return {
+    id: "contract",
+    status: "warn",
+    severity: "error",
+    part: "case",
+    message: `${question?.text ?? ""} Not checkable: Requirement 'camera_opening' (guessed) is not checkable: a dimension named in words has no place on the solid.`,
+    data: {
+      kind: "requirement",
+      requirement: "camera_opening",
+      requirement_kind: kind,
+      provenance: "guessed",
+      params: question?.guessed_params ?? [],
+      parts: ["case"],
+      met: null,
+      question,
+      note: "width of the bump",
+      not_checkable: true,
+      reason: "a dimension named in words has no place on the solid",
+    },
+  };
+}
+
+const DEVICE = {
+  id: "reference_fit",
+  status: "warn",
+  severity: "error",
+  part: null,
+  message: "Not fully proven: the model relies on 3 number(s) of the Sample phone that are not verified (camera_plateau, usb_c). 2 question(s) for the user say what to check.",
+  data: {
+    kind: "provenance",
+    proven: false,
+    unverified: [],
+    questions: [
+      { requirement: "sample_phone_camera_plateau", text: "Sample phone: measure the camera plateau to where the back is flat.", guessed_params: [] },
+      { requirement: "sample_phone_usb_c", text: "Sample phone: measure the height of the USB-C opening.", guessed_params: [] },
+    ],
+  },
+};
+
+describe("guesses", () => {
+  it("shows a guessed dimension's question and counts the guess once", () => {
+    const proof = proofOf(guessed([dimensionRow(CAM_Q)], [CAM_Q]));
+    const line = proof.groups[0]?.lines[0];
+    expect(line).toMatchObject({ key: "contract:camera_opening", icon: "question", guessed: ["cam_w"], asksMeasurement: false });
+    expect(line?.fixed).toBe(readable(CAM_Q.text));
+    // Camera width is counted once, as a size; the row that rests on it adds nothing.
+    expect(proof.guesses.map((guess) => guess.label)).toEqual(["Camera width", "Camera height", "Lip"]);
+    expect(proof.toMeasure).toBe(3);
+  });
+
+  it("never shows a guessed requirement it cannot check without its question, and never as a note", () => {
+    // Pinned for every kind, the fit included: resting on a guess and not checkable is a
+    // "?" row with the engine's question, counted to measure.
+    const bare = { ...CAM_Q, guessed_params: [] as string[] };
+    for (const kind of ["dimension", "fit", "cavity_min", "outer_max", "standoff", "reference_fit"]) {
+      for (const question of [CAM_Q, bare]) {
+        const proof = proofOf(guessed([dimensionRow(question, kind)], [question]));
+        const line = proof.groups.flatMap((group) => group.lines).find((entry) => entry.key === "contract:camera_opening");
+        expect(line?.icon, kind).toBe("question");
+        expect(line?.fixed, kind).toBe(readable(question.text));
+        expect(line?.fixed, kind).not.toBe(S.proof.guess.unknown);
+        expect(proof.notes, kind).toBe(0);
+        expect(verdictKind(proof, true), kind).toBe("measure");
+      }
+    }
+    // The fixed sentence stays only for a row whose question has no text.
+    const silent = proofOf(guessed([dimensionRow({ ...bare, text: "" })], []));
+    expect(silent.groups[0]?.lines[0]?.fixed).toBe(S.proof.guess.unknown);
+  });
+
+  it("makes each question of a bought device a line to measure, never a note", () => {
+    const proof = proofOf(guessed([DEVICE]));
+    const asked = proof.groups.flatMap((group) => group.lines).filter((line) => line.key.startsWith("device:"));
+    expect(asked.map((line) => [line.title, line.icon, line.group])).toEqual([
+      ["Sample phone: measure the camera plateau to where the back is flat.", "question", "fit"],
+      ["Sample phone: measure the height of the USB-C opening.", "question", "fit"],
+    ]);
+    expect(proof.notes).toBe(0);
+    // Three guessed sizes and two numbers of the phone.
+    expect(proof.toMeasure).toBe(5);
+    expect(verdictKind(proof, true)).toBe("measure");
+    expect(statusLine(proof)).toEqual({ kind: "measure", text: "5 to measure" });
+  });
+
+  it("lists first the guesses a requirement rests on, then the ones no requirement lists", () => {
+    const height = { requirement: "camera_height", text: "Camera height of 'case' (20 mm) depends on a value that was guessed (Camera height). Please measure it.", guessed_params: ["cam_h"] };
+    const lip = { requirement: "param_lip", text: "Lip 2 mm is Hotend's guess. Measure the real thing it stands for, or change it in Sizes.", guessed_params: ["lip"] };
+    const row = (question: typeof height) => ({
+      ...dimensionRow(CAM_Q),
+      data: { ...dimensionRow(CAM_Q).data, requirement: question.requirement, params: question.guessed_params, question },
+    });
+    // The contract names camera height before camera width; Lip no requirement lists.
+    const result = guessed([row(height), dimensionRow(CAM_Q)], [height, CAM_Q, lip]);
+    const both = proofOf(result);
+    expect(both.guesses.map((guess) => [guess.label, guess.value])).toEqual([
+      ["Camera height", "20 mm"],
+      ["Camera width", "60 mm"],
+      ["Lip", "2 mm"],
+    ]);
+    expect(both.guesses[2]?.line).toBeNull();
+    // The design verdict names the first of them.
+    const input = {
+      project: { project: { current_version: 1 }, versions: [{ number: 1, origin: "write_model_code", parent: null, params: {} }] },
+      results: { 1: result },
+      look: null,
+      run: null,
+      rebuild: null,
+      refused: null,
+      rebuildError: null,
+      canTalk: true,
+      now: 0,
+    } as unknown as VerdictInput;
+    expect(designVerdict(input)?.sentence).toBe("Camera height 20 mm and 2 more are guesses");
+    const one = guessed([row(height)], [height]);
+    one.param_specs = { cam_h: one.param_specs?.cam_h } as never;
+    expect(designVerdict({ ...input, results: { 1: one } } as VerdictInput)?.sentence).toBe("Camera height 20 mm is a guess");
   });
 });
 

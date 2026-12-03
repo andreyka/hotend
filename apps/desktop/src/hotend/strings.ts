@@ -175,6 +175,9 @@ export const S = {
     showAll: "Show all parts",
     problem: (n: number, title: string) => (n === 1 ? `1 problem: ${title}` : `${problems(n)} to fix`),
     guesses: (n: number) => (n === 1 ? "1 number is a guess" : `${n} numbers are guesses`),
+    // The first guess by name: "Camera width 67 mm is a guess".
+    firstGuess: (label: string, value: string, n: number) =>
+      n === 1 ? `${label} ${value} is a guess` : `${label} ${value} and ${n - 1} more are guesses`,
     measure: (n: number) => (n === 1 ? "Measure it" : "Measure them"),
     prepareAnyway: "Prepare anyway",
     readyNotes: (n: number) => `Ready to print, with ${notes(n)}`,

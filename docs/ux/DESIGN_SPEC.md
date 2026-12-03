@@ -257,7 +257,7 @@ Design stage:
 | 6 | The last size change could not be built | `circle-x` | Height 80 mm does not build. Still at 46 mm. | | |
 | 7 | A problem, and the current version came from a size change | `circle-x` | Wall thickness 0.5 mm gives 1 problem: Wall too thin | Undo that change | Ask Hotend to fix it |
 | 8 | A problem | `circle-x` | 1 problem: Wall too thin (or "2 problems to fix") | Ask Hotend to fix it | Show me |
-| 9 | Numbers to measure | `circle-question-mark` | 3 numbers are guesses (or "1 number is a guess") | Measure them (or "Measure it") | Prepare anyway |
+| 9 | Numbers to measure | `circle-question-mark` | The first guess by name: "Camera width 60 mm and 2 more are guesses" (or "Camera width 60 mm is a guess"); "3 numbers are guesses" when the first guess has no size | Measure them (or "Measure it") | Prepare anyway |
 | 10 | Notes only | `triangle-alert` | Ready to print, with 1 note | Prepare | Read it |
 | 11 | Everything passes | `circle-check` | Ready to print | Prepare | |
 
@@ -1163,19 +1163,27 @@ part's name and the engine's sentence. A failing line adds two buttons:
   all parts. It is offered on results that name a part. Lighting the exact faces is Later.
 
 **Requirements that rest on a guess.** The engine never passes them: the result warns and
-carries a `question`. Under its title the line shows one fixed sentence chosen from the
-data, then the engine's sentence.
+carries a `question`. Under its title the line shows the question's own text (what to
+measure, and from where), made readable as in "Details"; with `met` true it follows "Meets the
+guess." The fixed sentences below stand in only where the question has no text. A
+requirement Hotend cannot check (`data.not_checkable`) is never a note, whatever its kind.
 
 | The result | Icon | Fixed sentence | Counts as |
 | --- | --- | --- | --- |
 | The question names guessed parameters, `met` is true | `(?)` | Meets the guess. Not proven until you measure it. | Nothing more: its parameters are already in "To measure" |
 | The same, `met` is false | `(?)` | Does not meet the guess. Measure it first. | The same |
 | The same, `met` is null | `(?)` | Hotend cannot measure this on the part. | The same |
-| No guessed parameter, `requirement_kind` is `fit` | `(!)` | Goes together as drawn. Not proven on this printer. | A note |
+| No guessed parameter, `requirement_kind` is `fit`, checkable | `(!)` | Goes together as drawn. Not proven on this printer. | A note |
 | No guessed parameter, any other kind | `(?)` | As the first three rows, by `met` | One number to measure; the line carries `Tell Hotend what you measured` (5.4) |
 
 Under the fixed sentence of the first three rows, each guessed parameter is named as a quiet
 link ("Inside width") that opens its row in Sizes.
+
+**A bought device's numbers to measure.** A `reference_fit` result of `data.kind` provenance
+that warns gives one `(?)` line per question in its `data.questions`, titled with the
+question, each counted as one number to measure, never a note. "To measure" counts every guess
+once: the guesses a requirement rests on in the contract's order, then the guessed sizes no
+requirement lists, then the device's questions.
 
 **The recorded example.** The cable box of `example_open`, as the core builds it today, gives
 these fifteen lines (38 results: 32 pass, 5 warn, 1 skipped), so "PROOF 10 of 15", no

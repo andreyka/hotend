@@ -182,9 +182,11 @@ export function designVerdict(input: VerdictInput): Verdict | null {
     };
   }
   if (kind === "measure") {
+    // The first guess by name: the one a requirement rests on first.
+    const first = proof.guesses[0];
     return {
       icon: "question",
-      sentence: S.verdict.guesses(proof.toMeasure),
+      sentence: first?.value ? S.verdict.firstGuess(first.label, first.value, proof.toMeasure) : S.verdict.guesses(proof.toMeasure),
       primary: { label: S.verdict.measure(proof.toMeasure), action: { do: "measure" } },
       quiet: { label: S.verdict.prepareAnyway, action: { do: "go", stage: "prepare" } },
       about: "measure",

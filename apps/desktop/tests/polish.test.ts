@@ -97,7 +97,8 @@ describe("the proof list (it printed the engine's sentences, ids and coordinates
     const engine = (v2.result.checks ?? []).find((check) => (check.data as { requirement?: string }).requirement === "cables_pass");
     expect(engine?.data).toMatchObject({ met: null, not_checkable: true });
     expect(cable?.status).toBe("warn");
-    expect(cable?.fixed).toBe("Not checked yet: measure it and type what you read above.");
+    // What Hotend asks, in its own words: what to measure.
+    expect(cable?.fixed).toBe("Cable slot width of box (12 mm) depends on a value that was guessed (Cable slot). Please measure it.");
     expect(lines.some((line) => line.title.startsWith("A named size"))).toBe(false);
   });
 
