@@ -38,16 +38,7 @@ impl DataDir {
     /// platform's per-user data folder for "Hotend". The folder is created and its path
     /// made absolute (the sandbox needs absolute paths).
     pub fn resolve(explicit: Option<&Path>) -> Result<Self, PathError> {
-        let root = match explicit {
-            Some(path) => path.to_path_buf(),
-            None => match std::env::var_os(DATA_DIR_ENV).filter(|v| !v.is_empty()) {
-                Some(path) => PathBuf::from(path),
-                None => directories::ProjectDirs::from("", "", "Hotend")
-                    .ok_or(PathError::NoDataDir)?
-                    .data_dir()
-                    .to_path_buf(),
-            },
-        };
+        let root = Self::locate(explicit)?;
         let io = |path: &Path| {
             let path = path.to_path_buf();
             move |source| PathError::Io { path, source }
@@ -59,6 +50,21 @@ impl DataDir {
             std::fs::create_dir_all(&dir).map_err(io(&dir))?;
         }
         Ok(Self { root })
+    }
+
+    /// Where the data directory is (`explicit`, else `HOTEND_DATA_DIR`, else the platform's
+    /// folder), without creating anything: for a report that must not change the machine.
+    pub fn locate(explicit: Option<&Path>) -> Result<PathBuf, PathError> {
+        Ok(match explicit {
+            Some(path) => path.to_path_buf(),
+            None => match std::env::var_os(DATA_DIR_ENV).filter(|v| !v.is_empty()) {
+                Some(path) => PathBuf::from(path),
+                None => directories::ProjectDirs::from("", "", "Hotend")
+                    .ok_or(PathError::NoDataDir)?
+                    .data_dir()
+                    .to_path_buf(),
+            },
+        })
     }
 
     /// The data directory itself.

@@ -1731,6 +1731,10 @@ impl Core {
         // As this core's own store reads keys, not as `HOTEND_SECRETS` alone would.
         report.keys_from_environment =
             crate::doctor::keys_from_environment(self.inner.secrets.kind());
+        // The device folder of this core's data directory, as a job would get it.
+        report
+            .checks
+            .push(self.inner.modeler.devices().doctor_check());
         report
     }
 

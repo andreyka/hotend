@@ -267,3 +267,108 @@ async fn a_device_design_that_fails_its_checks_is_read_too() {
     let sent = serde_json::to_value(&report.result).unwrap();
     assert!(sent.get("components").is_none() && sent.get("references").is_none());
 }
+
+/// A synthetic device file in the device folder of the data directory (written here, in a
+/// temporary one): the core checks it, the build's job gets the checked copy, the catalogue
+/// lists it under the line that says its words are data, and the doctor report counts it
+/// with the bad file beside it, named by path and rule.
+#[tokio::test]
+async fn a_device_file_of_the_data_folder_reaches_the_build_the_catalogue_and_the_doctor() {
+    let test = "a_device_file_of_the_data_folder_reaches_the_build_the_catalogue_and_the_doctor";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let folder = core.data_dir().join("devices");
+    std::fs::create_dir(&folder).unwrap();
+    let area = json!({"shape": "box", "center": [0.0, 0.0, 0.0], "size": [20.0, 20.0, 0.0]});
+    let mut device = json!({
+        "schema": 1, "id": "my_box", "name": "My \"box\"", "kind": "box", "units": "mm",
+        "frame": "Origin at the centre of the back, +z to the front.",
+        "sources": {
+            "maker": {"title": "Maker page", "url": "https://example.com/box",
+                      "kind": "maker_stated", "retrieved": "2026-01-01", "note": ""},
+            "drawing": {"title": "Maker drawing", "url": "https://example.com/box.pdf",
+                        "kind": "maker_drawing_scaled", "retrieved": "2026-01-01", "note": ""}
+        },
+        "defaults": {"source": "maker", "provenance": "standard", "confidence": "verified",
+                     "tolerance": 0.1},
+        "envelope": {"width": 80.0, "height": 130.0, "depth": 10.0},
+        "features": [{"id": "flat", "kind": "area", "label": "Flat area", "face": "-z",
+                      "defaults": {"source": "drawing", "provenance": "guessed",
+                                   "confidence": "likely"},
+                      "question": "Is the flat area 20 mm square? Measure it.",
+                      "body": area, "no_edge": area}],
+        "rules": {}
+    });
+    std::fs::write(folder.join("my_box.json"), device.to_string()).unwrap();
+    device["id"] = json!("bad_box");
+    device["features"][0]["label"] = json!("Flat\u{202E}area");
+    std::fs::write(folder.join("bad_box.json"), device.to_string()).unwrap();
+
+    let project = core.project_create("plate under a device").await.unwrap();
+    let script = "from build123d import Box, Pos\nPARAMS = {}\n\ndef build(p, ctx):\n    \
+                  box = ctx.component('my_box')\n    \
+                  pocket = box.reference.pocket('loose', ctx=ctx)\n    \
+                  plate = Pos(0, 0, -pocket.gap - 1) * Box(100, 150, 2)\n    \
+                  plate -= Pos(-10, 0, -5) * Box(20, 30, 20)\n    \
+                  pocket.place(Pos(0, 0, 0))\n    return {'plate': plate}\n";
+    let report = core
+        .model_build(&project.id, script, BTreeMap::new(), "")
+        .await
+        .unwrap();
+    assert_eq!(
+        report.result.status,
+        EngineStatus::Ok,
+        "{:?}",
+        report.result
+    );
+    let [device_use] = report.result.components.as_slice() else {
+        panic!("one component: {:?}", report.result.components);
+    };
+    assert_eq!(device_use.id, "my_box");
+    assert_eq!(device_use.name, "\"My \\\"box\\\"\"");
+    let asked = report.result.questions.as_deref().unwrap_or_default();
+    let question = asked
+        .iter()
+        .find(|q| q.requirement == "my_box_flat")
+        .expect("the device's question");
+    assert!(question.quoted, "{question:?}");
+    assert_eq!(
+        question.text,
+        "Device file \"My \\\"box\\\"\" asks: \"Is the flat area 20 mm square? Measure it.\""
+    );
+
+    // The catalogue, as the assistant reads it.
+    let session = RunSession::new("run-devices", &project.id);
+    let listed = core
+        .gateway()
+        .call(&session, "list_components", json!({}))
+        .await
+        .text_content();
+    let (shipped, devices) = listed
+        .split_once(hotend_core::gateway::render::DEVICE_FILES_HEADER)
+        .expect("the device files' header");
+    assert!(
+        shipped.contains("\n- sample_phone: Sample phone (invented)"),
+        "{listed}"
+    );
+    assert!(
+        devices.starts_with("\n- my_box: \"My \\\"box\\\"\", \"box\" (a device file of"),
+        "{listed}"
+    );
+    assert!(!listed.contains("bad_box:"), "{listed}");
+
+    // The doctor report's row.
+    let doctor = core.doctor_report(true).await;
+    let row = doctor
+        .checks
+        .iter()
+        .find(|check| check.id == "devices")
+        .expect("a devices row");
+    assert_eq!(
+        row.detail,
+        "1 used, 1 left out (bad_box.json: features.0.label: the text has a hidden character)"
+    );
+    assert!(!row.detail.contains('\u{202E}'));
+}

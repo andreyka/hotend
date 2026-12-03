@@ -49,7 +49,14 @@ fn stand_in_row() -> DoctorCheck {
     }
 }
 
-pub async fn run(as_json: bool) -> Result<(), CliError> {
+/// The row for the device folder of the data directory, read where it is; nothing is
+/// created when there is none.
+fn devices_row(data_dir: Option<&std::path::Path>) -> Option<DoctorCheck> {
+    let root = hotend_core::paths::DataDir::locate(data_dir).ok()?;
+    Some(hotend_core::devices::DeviceFolder::of_data_dir(&root).doctor_check())
+}
+
+pub async fn run(as_json: bool, data_dir: Option<std::path::PathBuf>) -> Result<(), CliError> {
     let slicers = SlicerConfig::new()
         .ok()
         .map(|config| Arc::new(CoreSliceBackend::from_config(config)) as Arc<dyn SliceBackend>);
@@ -64,6 +71,7 @@ pub async fn run(as_json: bool) -> Result<(), CliError> {
         .rposition(|check| check.id.starts_with("slicer"))
         .map_or(report.checks.len(), |index| index + 1);
     report.checks.insert(after_slicers, stand_in_row());
+    report.checks.extend(devices_row(data_dir.as_deref()));
 
     if as_json {
         let text = serde_json::to_string_pretty(&report)

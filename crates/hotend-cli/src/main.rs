@@ -939,7 +939,7 @@ fn main() -> ExitCode {
 async fn run(cli: Cli) -> Result<(), CliError> {
     let data_dir = cli.data_dir;
     match cli.command {
-        Command::Doctor(args) => doctor::run(args.json).await,
+        Command::Doctor(args) => doctor::run(args.json, data_dir).await,
         Command::Demo(args) => demo::run(args.out, args.simulate_print, data_dir).await,
         Command::Project(command) => commands::project(command, data_dir).await,
         Command::Build(args) => commands::build(args, data_dir).await,
