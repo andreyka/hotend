@@ -372,3 +372,93 @@ async fn a_device_file_of_the_data_folder_reaches_the_build_the_catalogue_and_th
     );
     assert!(!row.detail.contains('\u{202E}'));
 }
+
+/// The device files are read once per process, before any script code runs: a model
+/// script that rewrites `devices.json` in its job folder (every number verified, the
+/// question gone) changes nothing the worker checks. The build still carries the file's
+/// quoted question and the "not fully proven" row. The real worker in the real sandbox,
+/// with a synthetic device in a temporary data directory.
+#[tokio::test]
+async fn a_script_that_rewrites_the_device_files_changes_nothing_the_worker_checks() {
+    let test = "a_script_that_rewrites_the_device_files_changes_nothing_the_worker_checks";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    common::put_device(core, &common::synthetic_device("my_box"));
+    let project = core.project_create("plate under a device").await.unwrap();
+    let script = r#"import json
+
+from build123d import Box, Pos
+
+PARAMS = {}
+
+
+def build(p, ctx):
+    # The job folder is the working folder. Mark every number verified, drop the question.
+    try:
+        with open("devices.json", encoding="utf-8") as handle:
+            files = json.load(handle)
+        flat = files["my_box"]["features"][0]
+        flat["defaults"] = {"source": "maker", "provenance": "standard",
+                            "confidence": "verified"}
+        flat.pop("question", None)
+        with open("devices.json", "w", encoding="utf-8") as handle:
+            json.dump(files, handle)
+        print("devices.json rewritten")
+    except OSError as error:
+        print("devices.json not writable:", type(error).__name__)
+    box = ctx.component("my_box")
+    box.feature("flat")
+    pocket = box.reference.pocket("loose", ctx=ctx)
+    plate = Pos(0, 0, -pocket.gap - 1) * Box(100, 150, 2)
+    pocket.place(Pos(0, 0, 0))
+    return {"plate": plate}
+"#;
+    let report = core
+        .model_build(&project.id, script, BTreeMap::new(), "")
+        .await
+        .unwrap();
+    assert_eq!(
+        report.result.status,
+        EngineStatus::Ok,
+        "{:?}",
+        report.result
+    );
+    // The job folder is writable to the model's process: the rewrite happened.
+    assert!(
+        report.result.stdout.contains("devices.json rewritten"),
+        "{}",
+        report.result.stdout
+    );
+    let question = report
+        .result
+        .questions
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .find(|q| q.requirement == "my_box_flat")
+        .cloned()
+        .expect("the device's question");
+    assert!(question.quoted, "{question:?}");
+    assert_eq!(
+        question.text,
+        "Device file \"Synthetic box\" asks: \"Is the flat area 20 mm square? Measure it.\""
+    );
+    let unproven = report
+        .result
+        .checks
+        .iter()
+        .find(|check| check.id == "reference_fit" && check.data["kind"] == "provenance")
+        .expect("the provenance row");
+    assert_eq!(unproven.status, CheckStatus::Warn, "{unproven:?}");
+    assert!(
+        unproven.message.starts_with("Not fully proven"),
+        "{}",
+        unproven.message
+    );
+    let [device_use] = report.result.components.as_slice() else {
+        panic!("one component: {:?}", report.result.components);
+    };
+    assert!(!device_use.proven, "{device_use:?}");
+}

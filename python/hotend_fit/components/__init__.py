@@ -1478,30 +1478,49 @@ class Component:
 
 
 # The device files of this job ({id: data}), from the core's checked copy (`devices.json` in
-# the job folder, `context.devices_path`); empty when the request names none.
+# the job folder, `context.devices_path`); empty when the request names none. Read once per
+# process, by `set_device_file`; `_DEVICES_FROM` is the path it was read from (None: the job
+# names none), or `_UNREAD` before that.
+_UNREAD = object()
 _DEVICES: dict[str, Any] = {}
+_DEVICES_FROM: Any = _UNREAD
 
 
 def set_device_file(path: Any) -> None:
-    """Use the device files of `path` (the job's `devices.json`: one object, id -> the file's
-    data, written by the core after its own checks), or none when `path` is None. Every
-    process of a job calls this before it loads a component: the worker through
-    `fit.resolver_for` and before the docs index, the model's process the same way."""
-    global _DEVICES
-    _DEVICES = {}
-    if path is None:
-        return
-    path = Path(path)
-    try:
-        if path.stat().st_size > MAX_DEVICE_FILE_BYTES:
+    """Read this process's device files from `path` (the job's `devices.json`: one object,
+    id -> the file's data, written by the core after its own checks), or none when `path`
+    is None. Called at the entry points, before any script code runs: the worker at the
+    start of an op (`hotend_engine.context.make_context`) and before the docs index, the
+    model's process at its start (`make_context`, or the sweep before its go).
+
+    The file is read once per process and never again, so nothing a script leaves in the
+    job folder changes what a later step of the same process sees: a second call with the
+    same path does nothing and does not open the file, and a call with another path (or
+    with None after a path, or a path after None) raises ComponentError. Nothing else
+    reads it: `fit.resolver_for` does not, so the fresh resolvers of the range sampler use
+    what was read at the start."""
+    global _DEVICES, _DEVICES_FROM
+    wanted = None if path is None else str(Path(path))
+    if _DEVICES_FROM is not _UNREAD:
+        if wanted == _DEVICES_FROM:
+            return
+        raise ComponentError("the device files of this process were read already, from "
+                             "another path; they are read once, at its start")
+    devices: dict[str, Any] = {}
+    if wanted is not None:
+        try:
+            with open(wanted, "rb") as file:
+                data = file.read(MAX_DEVICE_FILE_BYTES + 1)
+        except OSError as exc:
+            raise ComponentError("the device files of this job cannot be read") from exc
+        if len(data) > MAX_DEVICE_FILE_BYTES:
             raise ComponentError("the device files of this job are too large")
-        raw = parse_device_file(path.read_bytes())
-    except OSError as exc:
-        raise ComponentError("the device files of this job cannot be read") from exc
-    if not isinstance(raw, dict) or not all(
-            isinstance(key, str) and NAME_RE.match(key) for key in raw):
-        raise ComponentError("the device files of this job are not an object of ids")
-    _DEVICES = dict(raw)
+        raw = parse_device_file(data)
+        if not isinstance(raw, dict) or not all(
+                isinstance(key, str) and NAME_RE.match(key) for key in raw):
+            raise ComponentError("the device files of this job are not an object of ids")
+        devices = dict(raw)
+    _DEVICES, _DEVICES_FROM = devices, wanted
 
 
 def device_ids() -> list[str]:

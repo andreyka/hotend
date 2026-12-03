@@ -93,6 +93,42 @@ pub fn model(name: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
+/// A synthetic device file, no real device: an 80 x 130 x 10 mm box whose maker's numbers
+/// are standard and verified, with a 20 mm square area on its back whose numbers are a guess
+/// scaled off a drawing, so a model that relies on that area gets the file's question.
+pub fn synthetic_device(id: &str) -> serde_json::Value {
+    let area = serde_json::json!({"shape": "box", "center": [0.0, 0.0, 0.0],
+                                  "size": [20.0, 20.0, 0.0]});
+    serde_json::json!({
+        "schema": 1, "id": id, "name": "Synthetic box", "kind": "box", "units": "mm",
+        "frame": "Origin at the centre of the back, +z to the front.",
+        "sources": {
+            "maker": {"title": "Maker page", "url": "https://example.com/box",
+                      "kind": "maker_stated", "retrieved": "2026-01-01", "note": ""},
+            "drawing": {"title": "Maker drawing", "url": "https://example.com/box.pdf",
+                        "kind": "maker_drawing_scaled", "retrieved": "2026-01-01", "note": ""}
+        },
+        "defaults": {"source": "maker", "provenance": "standard", "confidence": "verified",
+                     "tolerance": 0.1},
+        "envelope": {"width": 80.0, "height": 130.0, "depth": 10.0},
+        "features": [{"id": "flat", "kind": "area", "label": "Flat area", "face": "-z",
+                      "defaults": {"source": "drawing", "provenance": "guessed",
+                                   "confidence": "likely"},
+                      "question": "Is the flat area 20 mm square? Measure it.",
+                      "body": area, "no_edge": area}],
+        "rules": {}
+    })
+}
+
+/// Puts `device` into the device folder of the core's (temporary) data directory, as the
+/// person would.
+pub fn put_device(core: &Core, device: &serde_json::Value) {
+    let folder = core.data_dir().join("devices");
+    std::fs::create_dir_all(&folder).unwrap();
+    let id = device["id"].as_str().unwrap();
+    std::fs::write(folder.join(format!("{id}.json")), device.to_string()).unwrap();
+}
+
 pub fn fake_agent(runtime: &PythonRuntime) -> AgentCommand {
     let mut read_only = runtime.read_only.clone();
     read_only.push(fixtures());

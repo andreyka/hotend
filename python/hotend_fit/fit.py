@@ -521,18 +521,15 @@ def resolver_for(context: dict | None = None) -> FitResolver:
     """The resolver for one build, from the request's `context` object as a dict.
 
     Reads `printer` (id and main nozzle), `material` (id, family) and `calibration_path`
-    (absolute, or None). `devices_path` (absolute, or None) names the job's device files,
-    which every component loaded after this call can come from
-    (`hotend_fit.components.set_device_file`). Two optional keys: `fit_k` (how many sigmas the material extremes
+    (absolute, or None). Two optional keys: `fit_k` (how many sigmas the material extremes
     sit from the measured value, default 2) and `fit_extreme` (`nominal`, `tight` or `loose`:
     draw the model compensated for that extreme printer instead of the measured one, for
     experiments; the checks and the range sampler never do). A fresh resolver per call.
+    `devices_path` is not read here: a process reads the job's device files once, at its
+    start (`hotend_fit.components.set_device_file`), so a resolver made after a script ran
+    sees what was read before it.
     """
     context = context or {}
-    from .components import set_device_file
-
-    # The request's device files (absolute, or None), for every component this build loads.
-    set_device_file(context.get("devices_path"))
     printer = context.get("printer") or {}
     material = context.get("material") or {}
     nozzle = _main_nozzle(printer)

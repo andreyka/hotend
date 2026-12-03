@@ -749,12 +749,14 @@ def run_docs(request, job_dir: Path, timings: dict) -> dict:
     from .context import resolve_inside
 
     started = time.perf_counter()
-    if request.devices_path and importlib.util.find_spec("hotend_fit") is not None:
-        # Before the index imports the catalogue, which writes its lines when imported.
+    if importlib.util.find_spec("hotend_fit") is not None:
+        # Once, at the start of the op, before the index imports the catalogue, which writes
+        # its lines when imported.
         from hotend_fit.components import ComponentError, set_device_file
 
         try:
-            set_device_file(resolve_inside(job_dir, request.devices_path, "devices_path"))
+            set_device_file(resolve_inside(job_dir, request.devices_path, "devices_path")
+                            if request.devices_path else None)
         except ComponentError as exc:
             raise BadRequest(str(exc)) from exc
         if "hotend_fit.components.catalogue" in sys.modules:

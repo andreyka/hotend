@@ -1516,7 +1516,10 @@ A refusal names the file, the field's path and the rule, never the file's text, 
 rewritten by the core as one object and placed in every job that builds, checks, sweeps,
 prepares or gauges, and in the `docs` job of `list_components`, as `devices.json`
 (`context.devices_path`): the job never reads the person's own bytes, and the sandbox gets no
-new path. The engine's loader (`hotend_fit.components.check_device_file`) makes the same
+new path. Each process of the job reads `devices.json` once, at its start and before any
+script code runs (the worker when the op starts, the model's process before its go), and never
+again: the job folder is writable to the model's process, so what a script leaves in that
+file changes nothing the worker checks. The engine's loader (`hotend_fit.components.check_device_file`) makes the same
 checks in the same order and words, and the bad files of `crates/hotend-core/tests/fixtures/
 devices` pin both (`device_refusals.json`). A device file comes after the shipped components
 and the checkout's files. Its words are the person's data: wherever the engine writes them (the

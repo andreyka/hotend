@@ -8,7 +8,9 @@ Contract with hotend_fit (the engine never imports anything else from it):
     hotend_fit.fit.resolver_for(context: dict) -> resolver
 
 `context` is the request's `context` object as a plain dict, with `calibration_path` replaced
-by an absolute path inside the job folder, or None when the request names none. The resolver
+by an absolute path inside the job folder, or None when the request names none. The job's
+device files (`devices_path`, made absolute the same way) are read before it, once per
+process, by `hotend_fit.components.set_device_file(path)`. The resolver
 has `clearance(fit_class, nominal)` and a list attribute `declared_fits` that feature cards
 append to; the `fit_pairs` check reads that list after the build.
 
@@ -210,7 +212,9 @@ def make_context(context: Context, job_dir: Path, *, references: bool = True,
                  max_reference_triangles: int | None = None) -> BuildContext:
     """Build the ctx for one request. A fresh resolver per call, so declared fits never
     leak. `references=False` leaves the request's reference files unread (for an op that
-    does not fit anything to them)."""
+    does not fit anything to them). The job's device files (`context.devices_path`) are
+    read here, at the start of the op, once per process (`set_device_file`): a later call
+    of the same process with the same request reads nothing again."""
     loaded: dict = {}
     if importlib.util.find_spec("hotend_fit") is None:
         fit: Any = MissingFit()
@@ -218,6 +222,7 @@ def make_context(context: Context, job_dir: Path, *, references: bool = True,
             raise BadRequest("context.references needs the hotend_fit package, which is "
                              "not installed in this engine")
     else:
+        from hotend_fit.components import ComponentError, set_device_file
         from hotend_fit.fit import resolver_for
 
         raw = context.model_dump(mode="json")
@@ -231,6 +236,10 @@ def make_context(context: Context, job_dir: Path, *, references: bool = True,
             if context.devices_path
             else None
         )
+        try:
+            set_device_file(raw["devices_path"])
+        except ComponentError as exc:
+            raise BadRequest(str(exc)) from exc
         raw.pop("references", None)
         fit = resolver_for(raw)
         if references and context.references:

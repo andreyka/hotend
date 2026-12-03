@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 from fit_helpers import MODELS, context
 
-from hotend_fit import fit
+from hotend_fit import components, fit
 from hotend_fit.components import (
     NO_EDGE_COVERED,
     NO_EDGE_OPEN,
@@ -66,33 +66,70 @@ def box_device(device_id: str = "my_box", *, guessed: bool = False) -> dict:
 
 
 @pytest.fixture
-def devices(tmp_path):
-    """Writes `{id: data}` as the job's devices.json and uses it; none afterwards."""
+def devices(tmp_path, monkeypatch):
+    """Writes `{id: data}` as the job's devices.json and reads it, as a fresh process does
+    at its start; this test process's own state is put back afterwards."""
+    monkeypatch.setattr(components, "_DEVICES", {})
+    monkeypatch.setattr(components, "_DEVICES_FROM", components._UNREAD)
+
     def use(files: dict) -> Path:
         path = tmp_path / "devices.json"
         path.write_text(json.dumps(files), encoding="utf-8")
         set_device_file(path)
         return path
 
-    yield use
-    set_device_file(None)
+    return use
 
 
 def test_a_device_file_is_listed_and_loaded_and_a_shipped_id_wins(devices):
     evil = box_device("sample_phone")
-    path = devices({"my_box": box_device(), "sample_phone": evil})
+    devices({"my_box": box_device(), "sample_phone": evil})
     assert device_ids() == ["my_box"]
     assert "my_box" in list_components() and "sample_phone" in list_components()
     assert load_component("sample_phone").origin == "shipped"
     assert load_component("sample_phone").size == (80.0, 130.0, 10.0)
     assert "invented" in load_component("sample_phone").name
-    # Through a build's context, as the worker and the model's process get it.
-    ctx = fit.resolver_for(context(material=TPU, devices_path=str(path)))
-    box = use_component(ctx, "my_box")
+    # Through a build's resolver, as the worker and the model's process get it.
+    box = use_component(fit.resolver_for(context(material=TPU)), "my_box")
     assert box.origin == "device_folder"
     assert box.reference.size == pytest.approx((80.0, 130.0, 10.0))
-    # A context without device files has none.
-    fit.resolver_for(context(material=TPU))
+
+
+def test_the_device_files_are_read_once_per_process_and_never_again(devices, tmp_path):
+    """Read at the process's start, never again: what a script leaves in devices.json later
+    changes nothing, a resolver made later (the range sampler makes one per setting) reads
+    nothing, and a call with the same path opens no file."""
+    path = devices({"my_box": box_device(guessed=True)})
+    # A script rewrites the file: the question gone, every number verified.
+    rewritten = box_device()
+    path.write_text(json.dumps({"my_box": rewritten, "other": box_device("other")}),
+                    encoding="utf-8")
+    fit.resolver_for(context(material=TPU, devices_path=str(path)))
+    set_device_file(path)
+    path.unlink()
+    set_device_file(str(path))  # the same path: nothing is opened, so nothing is missed
+    assert device_ids() == ["my_box"]
+    box = load_component("my_box")
+    assert not box.features["flat"].proven
+    assert box.features["flat"].question == "Is the flat area 20 mm square? Measure it."
+    # Another path, or none, after the first read is refused: a job's process reads once.
+    other = tmp_path / "other.json"
+    other.write_text("{}", encoding="utf-8")
+    for later in (other, None):
+        with pytest.raises(ComponentError, match="read already, from another path"):
+            set_device_file(later)
+    assert device_ids() == ["my_box"]
+
+
+def test_a_process_without_device_files_has_none_and_reads_none_later(monkeypatch, tmp_path):
+    monkeypatch.setattr(components, "_DEVICES", {})
+    monkeypatch.setattr(components, "_DEVICES_FROM", components._UNREAD)
+    set_device_file(None)
+    set_device_file(None)
+    path = tmp_path / "devices.json"
+    path.write_text(json.dumps({"my_box": box_device()}), encoding="utf-8")
+    with pytest.raises(ComponentError, match="read already, from another path"):
+        set_device_file(path)
     assert device_ids() == []
     with pytest.raises(ComponentError, match="no component 'my_box'"):
         load_component("my_box")

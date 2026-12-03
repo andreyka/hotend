@@ -175,7 +175,15 @@ def run_sweep(job_dir: Path, request) -> int:
         started = time.perf_counter()
         import build123d  # noqa: F401 - loaded before the go signal
 
+        from hotend_fit.components import ComponentError, set_device_file
         from hotend_fit.sampler import sweep
+
+        # The device files are read now, before the go and so before any script code runs;
+        # the sampler's resolvers, one per setting, read nothing again.
+        try:
+            set_device_file(context.get("devices_path"))
+        except ComponentError as exc:
+            raise BadRequest(str(exc)) from exc
 
         timings["import_s"] = round(time.perf_counter() - started, 3)
         if sys.stdin.buffer.read(1) != b"g":
