@@ -296,6 +296,7 @@ fn bound(cap: &hotend_sandbox::ProcessCapMode, mode: Mode, bomb: &Bomb) -> u64 {
 
 #[test]
 fn fork_bomb_is_stopped() {
+    let _cpus = cpus_shared();
     if !sandbox_available("fork_bomb_is_stopped") {
         return;
     }
@@ -345,6 +346,7 @@ fn fork_bomb_is_stopped() {
 /// runs, and another process of the same user forks as if nothing happened.
 #[test]
 fn a_fork_bomb_stays_capped_while_the_supervisor_is_stopped() {
+    let _cpus = cpus_shared();
     if !sandbox_available("a_fork_bomb_stays_capped_while_the_supervisor_is_stopped") {
         return;
     }
@@ -417,6 +419,7 @@ fn a_fork_bomb_stays_capped_while_the_supervisor_is_stopped() {
 /// cap nor move itself out, although the files belong to the user it runs as.
 #[test]
 fn a_job_cannot_change_or_leave_its_cgroup() {
+    let _cpus = cpus_shared();
     if !sandbox_available("a_job_cannot_change_or_leave_its_cgroup") {
         return;
     }
@@ -459,6 +462,7 @@ attempt("leave", lambda: open(f"{{parent}}/cgroup.procs", "w").write(str(os.getp
 /// without namespaces, instead of the cap on the user's total.
 #[test]
 fn a_user_with_a_cgroup_of_its_own_gets_the_exact_cap_without_namespaces() {
+    let _cpus = cpus_shared();
     const TEST: &str = "a_user_with_a_cgroup_of_its_own_gets_the_exact_cap_without_namespaces";
     if !sandbox_available(TEST) {
         return;
@@ -520,6 +524,7 @@ fn a_user_with_a_cgroup_of_its_own_gets_the_exact_cap_without_namespaces() {
 /// cannot raise it.
 #[test]
 fn the_cap_on_the_users_total_is_the_count_at_the_start_plus_the_limit() {
+    let _cpus = cpus_shared();
     if !sandbox_available("the_cap_on_the_users_total_is_the_count_at_the_start_plus_the_limit") {
         return;
     }
@@ -617,6 +622,7 @@ print("after=%d,%d" % resource.getrlimit(resource.RLIMIT_NPROC), flush=True)
 /// at its start.
 #[test]
 fn the_cap_on_the_users_total_follows_the_users_other_programs() {
+    let _cpus = cpus_shared();
     const TEST: &str = "the_cap_on_the_users_total_follows_the_users_other_programs";
     if !sandbox_available(TEST) {
         return;
@@ -727,6 +733,7 @@ step("shrunk")
 /// unexplained EAGAIN.
 #[test]
 fn a_job_that_cannot_fork_for_lack_of_room_is_reported() {
+    let _cpus = cpus_shared();
     use std::os::unix::process::CommandExt;
     const TEST: &str = "a_job_that_cannot_fork_for_lack_of_room_is_reported";
     if !sandbox_available(TEST) {
@@ -846,6 +853,7 @@ for pid in children:
 /// free with the job.
 #[test]
 fn a_small_process_quota_of_the_user_is_respected() {
+    let _cpus = cpus_shared();
     use std::os::unix::process::CommandExt;
     const TEST: &str = "a_small_process_quota_of_the_user_is_respected";
     if !sandbox_available(TEST) {
@@ -975,6 +983,7 @@ fn a_small_process_quota_of_the_user_is_respected() {
 /// other program of its user able to watch files and to queue signals.
 #[test]
 fn a_job_cannot_use_up_the_allowances_of_its_users_account() {
+    let _cpus = cpus_shared();
     const TEST: &str = "a_job_cannot_use_up_the_allowances_of_its_users_account";
     /// `child::PENDING_SIGNALS`.
     const PENDING_SIGNALS: u64 = 1024;
@@ -1104,6 +1113,7 @@ while not os.path.exists("go"):
 /// on it would have no cap.
 #[test]
 fn a_full_cgroup_around_the_launcher_is_not_taken_for_the_process_limit() {
+    let _cpus = cpus_shared();
     use std::os::unix::process::CommandExt;
     const TEST: &str = "a_full_cgroup_around_the_launcher_is_not_taken_for_the_process_limit";
     if !sandbox_available(TEST) {
@@ -1172,6 +1182,7 @@ fn a_full_cgroup_around_the_launcher_is_not_taken_for_the_process_limit() {
 /// cap a job. The launcher then starts nothing, and the probe says so.
 #[test]
 fn root_is_refused_where_no_cgroup_can_cap_the_job() {
+    let _cpus = cpus_shared();
     use std::os::unix::process::CommandExt;
     if !sandbox_available("root_is_refused_where_no_cgroup_can_cap_the_job") {
         return;
@@ -1245,6 +1256,7 @@ fn root_is_refused_where_no_cgroup_can_cap_the_job() {
 
 #[test]
 fn memory_hog_is_stopped() {
+    let _cpus = cpus_shared();
     if !sandbox_available("memory_hog_is_stopped") {
         return;
     }
@@ -1329,6 +1341,7 @@ fn printed_mask(run: &Run) -> Vec<usize> {
 
 #[test]
 fn a_job_sees_at_most_its_cpus() {
+    let _cpus = cpus_shared();
     if !sandbox_available("a_job_sees_at_most_its_cpus") {
         return;
     }
@@ -1348,6 +1361,7 @@ fn a_job_sees_at_most_its_cpus() {
 
 #[test]
 fn a_mask_no_larger_than_the_cpus_is_left_alone() {
+    let _cpus = cpus_shared();
     if !sandbox_available("a_mask_no_larger_than_the_cpus_is_left_alone") {
         return;
     }
@@ -1423,6 +1437,7 @@ print("child", status, flush=True)
 
 #[test]
 fn a_first_process_that_spins_past_its_cpu_limit_is_reported_at_the_limit() {
+    let _cpus = cpus_alone();
     if !sandbox_available("a_first_process_that_spins_past_its_cpu_limit") {
         return;
     }
@@ -1440,6 +1455,7 @@ fn a_first_process_that_spins_past_its_cpu_limit_is_reported_at_the_limit() {
 
 #[test]
 fn a_process_ignoring_sigxcpu_still_ends_at_the_limit_as_soft_equals_hard() {
+    let _cpus = cpus_alone();
     if !sandbox_available("a_process_ignoring_sigxcpu") {
         return;
     }
@@ -1454,6 +1470,7 @@ fn a_process_ignoring_sigxcpu_still_ends_at_the_limit_as_soft_equals_hard() {
 
 #[test]
 fn a_child_killed_at_its_cpu_limit_then_a_failing_first_process_is_the_limit() {
+    let _cpus = cpus_alone();
     if !sandbox_available("a_child_killed_at_its_cpu_limit") {
         return;
     }
@@ -1470,6 +1487,7 @@ fn a_child_killed_at_its_cpu_limit_then_a_failing_first_process_is_the_limit() {
 
 #[test]
 fn a_sigkill_with_little_cpu_time_is_not_the_limit() {
+    let _cpus = cpus_alone();
     if !sandbox_available("a_sigkill_with_little_cpu_time") {
         return;
     }
@@ -1486,6 +1504,7 @@ fn a_sigkill_with_little_cpu_time_is_not_the_limit() {
 
 #[test]
 fn a_process_seen_at_the_limit_still_alive_when_the_job_fails_is_not_the_limit() {
+    let _cpus = cpus_alone();
     if !sandbox_available("a_process_seen_at_the_limit_still_alive") {
         return;
     }
@@ -1519,6 +1538,7 @@ sys.exit(1)
 /// it ended is not: the next test.)
 #[test]
 fn the_residual_a_process_seen_at_the_limit_that_ended_on_its_own_is_called_the_limit() {
+    let _cpus = cpus_alone();
     if !sandbox_available("the_residual_a_process_seen_at_the_limit") {
         return;
     }
@@ -1534,6 +1554,7 @@ fn the_residual_a_process_seen_at_the_limit_that_ended_on_its_own_is_called_the_
 
 #[test]
 fn a_process_seen_near_the_limit_that_stopped_and_ended_on_its_own_is_not_the_limit() {
+    let _cpus = cpus_alone();
     if !sandbox_available("a_process_seen_near_the_limit_that_stopped") {
         return;
     }
@@ -1549,6 +1570,7 @@ fn a_process_seen_near_the_limit_that_stopped_and_ended_on_its_own_is_not_the_li
 
 #[test]
 fn an_exit_0_is_passed_on_even_after_a_process_was_seen_at_the_limit() {
+    let _cpus = cpus_alone();
     if !sandbox_available("an_exit_0_is_passed_on") {
         return;
     }
@@ -1565,6 +1587,7 @@ fn an_exit_0_is_passed_on_even_after_a_process_was_seen_at_the_limit() {
 
 #[test]
 fn wall_clock_kills_the_whole_tree() {
+    let _cpus = cpus_shared();
     if !sandbox_available("wall_clock_kills_the_whole_tree") {
         return;
     }
@@ -1610,6 +1633,7 @@ time.sleep(300)
 
 #[test]
 fn processes_left_behind_are_killed_when_the_program_exits() {
+    let _cpus = cpus_shared();
     if !sandbox_available("processes_left_behind_are_killed_when_the_program_exits") {
         return;
     }
@@ -1657,6 +1681,7 @@ fn wait_for_alive(dir: &std::path::Path, count: usize) {
 
 #[test]
 fn terminating_or_killing_the_launcher_takes_the_tree_down() {
+    let _cpus = cpus_shared();
     if !sandbox_available("terminating_or_killing_the_launcher_takes_the_tree_down") {
         return;
     }
@@ -1718,6 +1743,7 @@ time.sleep(300)
 
 #[test]
 fn the_tree_dies_when_the_launchers_parent_dies() {
+    let _cpus = cpus_shared();
     if !sandbox_available("the_tree_dies_when_the_launchers_parent_dies") {
         return;
     }
@@ -1758,6 +1784,7 @@ time.sleep(300)
 
 #[test]
 fn file_size_and_open_files_are_capped() {
+    let _cpus = cpus_shared();
     if !sandbox_available("file_size_and_open_files_are_capped") {
         return;
     }
@@ -1788,6 +1815,7 @@ attempt("many_files", open_many)
 
 #[test]
 fn the_job_folder_has_a_total_size_limit() {
+    let _cpus = cpus_shared();
     if !sandbox_available("the_job_folder_has_a_total_size_limit") {
         return;
     }
@@ -1846,6 +1874,7 @@ fn policy_for(job: &std::path::Path, namespaces: bool) -> Policy {
 /// what keeps the Landlock rules attached to them.
 #[test]
 fn the_launcher_holds_the_job_folder_and_the_read_only_paths_open() {
+    let _cpus = cpus_shared();
     if !sandbox_available("the_launcher_holds_the_job_folder_and_the_read_only_paths_open") {
         return;
     }
@@ -1888,6 +1917,7 @@ time.sleep(300)
 
 #[test]
 fn exit_codes_are_passed_through() {
+    let _cpus = cpus_shared();
     if !sandbox_available("exit_codes_are_passed_through") {
         return;
     }
@@ -1916,6 +1946,7 @@ fn exit_codes_are_passed_through() {
 
 #[test]
 fn exit_125_when_the_sandbox_cannot_be_applied() {
+    let _cpus = cpus_shared();
     let job = tempfile::tempdir().unwrap();
     let job_path = job.path().to_str().unwrap();
     let marker = job.path().join("program.ran");

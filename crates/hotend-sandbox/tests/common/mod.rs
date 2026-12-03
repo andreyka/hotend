@@ -250,6 +250,35 @@ pub fn wait_for(path: &Path) {
     }
 }
 
+// ---- Sharing the CPUs ------------------------------------------------------------------
+//
+// Every job starts on the same few CPUs (`Limits::cpus`: the launcher chooses them the same
+// way for every job), so the jobs of tests that run at once share those CPUs. The kernel
+// checks a CPU-time limit against a clock that it advances by a whole tick (4 ms at 250 Hz)
+// for whichever process runs at the tick. A process that spins beside short, often-waking
+// processes on its CPU is charged for ticks it ran only part of, and that clock runs ahead
+// of the exact one: measured on WSL, 23 ms ahead after 3 s of spinning, where alone or
+// beside another spinner it stays within a tick. A test whose verdict rests on a CPU-time
+// margin of a few ticks therefore runs alone ([`cpus_alone`]), and every other test of the
+// binary that starts a job or runs a busy process holds [`cpus_shared`] while it does.
+// The lock is the test binary's own; cargo runs test binaries one after another.
+
+static CPUS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Held by a test whose verdict rests on CPU-time margins: no other test of this binary
+/// runs a job meanwhile. (A waiting test holds back new [`cpus_shared`] holders.)
+pub fn cpus_alone() -> std::sync::RwLockWriteGuard<'static, ()> {
+    CPUS.write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Held by every other test that starts a job or runs a busy process: these share the CPUs
+/// with each other, never with a test that holds [`cpus_alone`].
+pub fn cpus_shared() -> std::sync::RwLockReadGuard<'static, ()> {
+    CPUS.read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 // ---- Other users and what they run -----------------------------------------------------
 
 /// Whether the tests run as root, and can therefore run a job as another user.
