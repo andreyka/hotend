@@ -8,8 +8,9 @@
 //!
 //! Guarantees:
 //! - At most [`MAX_FILES`] files, read in name order; the rest are named as left out. Each
-//!   file is a regular file (a link or a folder is refused), at most [`MAX_FILE_BYTES`], read
-//!   once; [`MAX_TOTAL_BYTES`] for the folder in all. A name is `<id>.json` with an id of
+//!   file is a regular file (a link, a folder or a FIFO is refused; it is opened without
+//!   following a link or waiting on a FIFO, and what was opened is checked), at most
+//!   [`MAX_FILE_BYTES`], read once; [`MAX_TOTAL_BYTES`] for the folder in all. A name is `<id>.json` with an id of
 //!   `[a-z][a-z0-9_]{0,31}`; a name starting with `.` is not looked at.
 //! - The checks of [`check`]: the key sets of the schema, `schema` 1, the id that is the
 //!   file's name, finite numbers, the caps (features, keep-outs, points, sources, nesting),
@@ -283,16 +284,7 @@ impl DeviceFolder {
 
 /// The bytes of one file: a regular file, at most [`MAX_FILE_BYTES`], read once.
 fn read_file(path: &Path) -> Result<Vec<u8>, String> {
-    let metadata =
-        std::fs::symlink_metadata(path).map_err(|_| "the file cannot be read".to_owned())?;
-    if !metadata.is_file() {
-        return Err("it is not a regular file".to_owned());
-    }
-    let file = std::fs::File::open(path).map_err(|_| "the file cannot be read".to_owned())?;
-    // What was opened, not what the name pointed to a moment ago.
-    if !file.metadata().is_ok_and(|opened| opened.is_file()) {
-        return Err("it is not a regular file".to_owned());
-    }
+    let file = open_regular(path)?;
     let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -304,6 +296,44 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(bytes)
+}
+
+/// Opens `path` for reading without following a link at its last component and without
+/// waiting on a FIFO (as `crate::snapshot::open_regular` and `crate::import` open files),
+/// and only when what was opened is a regular file.
+fn open_regular(path: &Path) -> Result<std::fs::File, String> {
+    let not_regular = || "it is not a regular file".to_owned();
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A link is refused by the open itself; a FIFO opens at once instead of waiting for
+        // a writer, and is then refused below.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: open a link itself, which is then not a regular file.
+        options.custom_flags(0x0020_0000);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        // A link the open refused, or a folder Windows does not open, is named as what it
+        // is; the name is looked at, never followed.
+        Err(_) => {
+            return Err(match std::fs::symlink_metadata(path) {
+                Ok(metadata) if !metadata.is_file() => not_regular(),
+                _ => "the file cannot be read".to_owned(),
+            });
+        }
+    };
+    // What was opened, not what the name pointed to a moment ago.
+    match file.metadata() {
+        Ok(opened) if opened.is_file() && !opened.file_type().is_symlink() => Ok(file),
+        _ => Err(not_regular()),
+    }
 }
 
 /// The JSON of a device file: UTF-8, no NaN, Infinity or number too large for a float.
@@ -984,6 +1014,40 @@ mod tests {
             found.summary()
         );
         assert!(found.summary().contains("; and "), "{}", found.summary());
+    }
+
+    /// A FIFO named like a device file is refused at once: it is opened without waiting for
+    /// a writer, and what was opened is no regular file. Read in a thread, so an open that
+    /// waited would show as a hang here, not block the test.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_named_like_a_device_file_is_refused_without_a_hang() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join(FOLDER);
+        std::fs::create_dir(&folder).unwrap();
+        write(&folder, "box.json", &good("box"));
+        let fifo = std::ffi::CString::new(folder.join("pipe.json").to_str().unwrap()).unwrap();
+        // SAFETY: a valid C string; mkfifo only creates the node.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let (done, finished) = std::sync::mpsc::channel();
+        let (whole, single) = (folder.clone(), folder.join("pipe.json"));
+        std::thread::spawn(move || {
+            let found = DeviceFolder::read(&whole);
+            let alone = read_file(&single);
+            let _ = done.send((found, alone));
+        });
+        let (found, alone) = finished
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("reading a FIFO named like a device file hung");
+        assert_eq!(found.used(), ["box"]);
+        assert_eq!(
+            found.left_out,
+            [LeftOut {
+                file: "pipe.json".to_owned(),
+                reason: "it is not a regular file".to_owned()
+            }]
+        );
+        assert_eq!(alone.unwrap_err(), "it is not a regular file");
     }
 
     #[test]

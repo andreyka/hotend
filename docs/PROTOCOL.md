@@ -1497,7 +1497,8 @@ A real device a person owns is a file of the device folder of this computer:
 reads it before any job (`crates/hotend-core/src/devices.rs`):
 
 - at most 32 files, read in name order (the rest are left out and named), each a regular file
-  (a link or a folder is refused) of at most 256 KB, 2 MB in all; a name is `<id>.json` with an
+  (a link, a folder or a FIFO is refused; it is opened without following a link or waiting on
+  a FIFO) of at most 256 KB, 2 MB in all; a name is `<id>.json` with an
   id of `[a-z][a-z0-9_]{0,31}`, and a name starting with `.` is not looked at;
 - the key sets of the schema (the three source kinds above only), `schema` 1, the id that is
   the file's name, finite numbers (no NaN or Infinity), at most 64 features, 8 keep-outs, 9
