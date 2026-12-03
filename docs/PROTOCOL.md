@@ -1084,8 +1084,10 @@ version that is current, the core offers the first piece, in declaration order, 
 hold: one of its `tests` is a guess the print list shows (a guessed size of `PARAMS`, or the
 requirement of a question in `hotend_core::guesses`); the build offers it; and it is cheap:
 its volume over the summed volume of the sliced plate's pieces, every copy counted, is at most
-0.15. The 0.15 is a design choice: volume does not scale time alone, and a piece's fixed costs
-(heating, purge, the first layer) are to leave it under a fifth of the whole print. The
+0.15. The 0.15 is a design choice for when a piece is worth offering. A small piece pays the
+start routine and heating in full, so its share of the time is larger than its share of the
+volume (in one real slice a piece of 12 % of the volume took 30 % of the time); the Print review
+states the share once the piece is sliced. The
 estimate is that share of the slice's own filament. The offer names no time: that share of
 the slice's time would be too low, as it leaves out what every print takes whatever its size
 (the start routine, heating); the piece's own time is known once it is sliced. The other

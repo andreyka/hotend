@@ -24,9 +24,11 @@ use crate::engine::{EngineResult, Plate, TestPiece};
 pub const TEST_PIECES_BREP: &str = "test_pieces.brep";
 /// Their index, in the form of `model.parts.json`.
 pub const TEST_PIECES_INDEX: &str = "test_pieces.json";
-/// The largest share of the full print's volume a test piece is offered at. A design choice:
-/// a piece has fixed costs (heating, purge, the first layer) that its volume does not show,
-/// and at this share they still leave it under [`REVIEW_SHARE`] of the full print.
+/// The largest share of the full print's volume a test piece is offered at: a design choice for
+/// when a piece is worth offering. A small piece pays the start routine and heating in full, so
+/// its share of the time is larger than its share of the volume (in one real slice a piece of
+/// 12 % of the volume took 30 % of the time). That is why the offer names no time, and the
+/// Print review states the share once the piece is sliced.
 pub const OFFER_SHARE: f64 = 0.15;
 /// The share of the full print's time above which the Print review of a sliced test piece
 /// says how much it takes. A design choice; it stops nothing.
