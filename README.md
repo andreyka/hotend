@@ -289,7 +289,8 @@ command could not run.
   calibrated and when, whether a proven print is recorded and when; nothing else, and
   nothing you typed; `hotend brief` prints it exactly); and Hotend's own instructions, tool list, documentation and
   component data, including component files you put beside the sample. What a device file
-  says (its name, sizes, sources, questions and notes) is read by the assistant and so
+  (a file you put in the devices folder of Hotend's data folder) says (its name, sizes,
+  sources, questions and notes) is read by the assistant and so
   reaches the AI provider you chose, like the rest of a conversation; the file itself stays
   on this computer. Error text can name
   folders on this computer (for example the data folder, a job folder, the Python runtime,

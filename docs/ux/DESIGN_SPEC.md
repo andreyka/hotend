@@ -282,9 +282,18 @@ Prepare stage (row 3 of the Design table applies here too, first):
 | 8 | Changed since the last slice | `triangle-alert` | Changed since the last slice. | Slice again |
 | 8a | Sliced without plate previews while Hotend-made previews are on in Settings (a slice made before they were switched on) | `triangle-alert` | Sliced before Hotend drew plate previews. | Slice again (quiet: Review print) |
 | 9 | Not sliced | `circle-check` | Fits on one plate. (or "Fits on 2 plates. Showing plate 1.") | Slice |
-| 10 | Sliced | `circle-check` | Sliced: 59 min · 28 g | Review print |
+| 10 | Sliced | `circle-check` | Sliced: 59 min · 28 g | Review print (quiet, when the core offers a test piece: Test the camera opening first (about 12 min, 4 g)) |
+| 10a | A test piece is sliced | `circle-check` | Test piece of the camera opening sliced: 12 min · 4 g | Review print (quiet: Slice the whole part) |
 
-"Review print" goes to the Print stage.
+"Review print" goes to the Print stage. The quiet button of row 10 is there only when the
+core offers a test piece of a region whose opening rests on a guess and which is much cheaper
+than the whole print (PROTOCOL 4.1, "Test pieces"); it slices that piece on its own and goes
+to the Print stage, where it is reviewed and confirmed as any print. Ignoring it prints as
+always: no click is added to the way of the whole print. When the core would offer more than
+one piece, the first is the quiet button and the Prepare inspector lists the others under
+"Other test pieces", each with `Test first`. The Prepare inspector's slice section names a
+test piece in view: "Test piece: only the camera opening region of 'case', not the whole
+part."
 
 Print stage (row 3 of the Design table applies here too, first):
 
@@ -952,6 +961,14 @@ These numbers were read from the sliced file.
   each as "Warning: " and the core's sentence.
 - For Bambu Connect the title is "Save this file for Bambu Connect?" and the button "Save" (Hotend saves the file; it does not open Bambu Connect);
   for a folder, "Save this file?" and "Save". Both name the folder instead of the printer.
+- For a test piece (a region of a part, printed alone first) the title says so: "Start this
+  test piece?", "Save this test piece and open it in Bambu Connect?", "Save this test piece
+  for Bambu Connect?" or "Save this test piece?"; the buttons are unchanged. Below the
+  Project line comes one fixed line, "Test piece: only the camera opening region of 'case',
+  not the whole part.", whose label and part come from the script, cleaned to one line. The
+  guess lines stay: the test piece is how they get measured. The Print review shows the same
+  line, and "The test piece takes 26 % of the full print's time." when its slice takes more
+  than a fifth of the whole part's.
 - Cancel is the default button and answers Enter and Esc. The confirming button has no
   shortcut and is never the default.
 - While the dialog is open the inspector is covered by `--app-scrim` and the verdict bar
@@ -1949,11 +1966,11 @@ first line, so that translation is possible later.
 | 24 | Stop | `Stop` · "Stopping…" · "Stopped. v2 is still here." · "Stopped. Nothing was made." · "Hotend will not remember this part of the conversation." |
 | 25 | Run errors | The table of 4.3.5 |
 | 26 | Prepare | "PLATE 1 of 1" · `Turn…` · "How should the lid lie on the plate?" · "no support" · "support under 7 630 mm²" · "288 mm² on the bed" · "10.4 mm tall" · "Does not fit" · "Change in Settings" · "Standard · 0.20 mm" · "Fine · 0.12 mm" · "Not sliced yet." · "Changed since this slice." · "Sliced before Hotend drew plate previews. Slice again to hand it to Bambu Connect." · "not stated by the slicer" |
-| 27 | Verdict, Prepare | "Laying out the plate" · "Fits on one plate." · "Fits on 2 plates. Showing plate 1." · "The lid does not fit on a plate. Turn it, or make it smaller." · "Slicing plate 1" · "Sliced: 59 min · 28 g" · "Changed since the last slice." · "Sliced before Hotend drew plate previews." · "No slicer is set up, so there is no time or weight yet." · "Fix 1 problem in Design first." · "Nothing to prepare yet." |
+| 27 | Verdict, Prepare | "Laying out the plate" · "Fits on one plate." · "Fits on 2 plates. Showing plate 1." · "The lid does not fit on a plate. Turn it, or make it smaller." · "Slicing plate 1" · "Sliced: 59 min · 28 g" · "Changed since the last slice." · "Sliced before Hotend drew plate previews." · "No slicer is set up, so there is no time or weight yet." · "Fix 1 problem in Design first." · "Nothing to prepare yet." · `Test the camera opening first (about 12 min, 4 g)` · "Test piece of the camera opening sliced: 12 min · 4 g" · `Slice the whole part` |
 | 28 | Slice tags | "Stand-in slicer: rough numbers, no printable file" · "Generic profile, not tuned for this printer" · "This slicer version has not been tested with Hotend" · "The slicer did not confirm the nozzle's reach" · "X2D limits not confirmed on a real printer" |
 | 29 | Review | "Read from the sliced file." · "not stated" · "A simulated print. Nothing is made." · "Hotend saves the file. You open it there and start it; Hotend does not control the print." · `Choose a folder…` · `Start print…` · `Save for Bambu Connect…` · `Save file…` · "The stand-in slicer makes no printable file." · "Guess: Inside width 120 mm, measure the real thing it stands for, or change it in Sizes" · "To measure: <question>" · "Guess: and 2 more" |
 | 30 | Review, blocked | "Hotend stopped this file before it reached the printer." · "The job needs PLA on the main nozzle. No loaded spool matches." · "The sliced file has changed since it was made. Slice it again." · `Back to Prepare` |
-| 31 | Confirmation (drawn by the shell) | "Start this print?" · "SIMULATED PRINTER. Nothing will be printed." · "These numbers were read from the sliced file." · `Cancel` · `Start print` · "Save this file for Bambu Connect?" · `Save` · "Save this file?" · `Save` |
+| 31 | Confirmation (drawn by the shell) | "Start this print?" · "SIMULATED PRINTER. Nothing will be printed." · "These numbers were read from the sliced file." · `Cancel` · `Start print` · "Save this file for Bambu Connect?" · `Save` · "Save this file?" · `Save` · "Start this test piece?" · "Save this test piece for Bambu Connect?" · "Save this test piece?" · "Test piece: only the camera opening region of 'case', not the whole part." |
 | 32 | After the dialog | "Waiting for your answer in the Hotend dialog" · "That took longer than two minutes, so nothing was started. Review it again." |
 | 33 | Running print | "Simulated printer: nothing is being printed" · "Drawn from the printer's layer count. There is no camera in this version." · "Waiting for the printer to start · 0:42" · "Hotend sent the job. A print counts as started only when the printer says so." · "Getting ready: heating" · "Printing · layer 84 of 200" · "About 34 min left" · "Finished." · "The printer accepted the job but did not start." · "The printer stopped." · "Lost contact with the printer." · "The print may still be running." |
 | 34 | Stop a print | `Stop` · "Stop for good?" · `Keep printing` · `Stop` · "Stopped. Nothing more will be printed." |

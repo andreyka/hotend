@@ -30,9 +30,14 @@ Every file path a child reports is relative to its job folder; the core rejects 
                                     pictures; kept and tolerated, never needed. A new version
                                     has no views/: pictures are rendered on request from
                                     model.brep (`views_render`, the assistant's look)
+      test_pieces.brep, .json       the test pieces the build offers (section 4.1, "Test
+                                    pieces"), in the form of model.brep and model.parts.json;
+                                    absent when it offers none
       prepare/                      the print preparation (section 3.5): prepare.json, the
                                     engine's prepare result and plates/<i>/plate.3mf with its
                                     views; replaced as a whole when the version is laid out again
+      prepare-test/<region>/        the preparation of one test piece, in the form of prepare/;
+                                    never replaces prepare/, nor is replaced by it
         plan/<plate>.json           the print plan of a plate (section 3.5, "Print
                                     settings"): a record, never read back as settings
       slice/<profile-hash>/         slicer inputs and outputs
@@ -46,8 +51,8 @@ Every file path a child reports is relative to its job folder; the core rejects 
                                     recorded
 ```
 
-`prepare/`, `slice/` and `slicer-project/` are the only folders added to a version after it
-was written.
+`prepare/`, `prepare-test/`, `slice/` and `slicer-project/` are the only folders added to a
+version after it was written.
 
 The print plan of a plate, `prepare/plan/<plate>.json`, is `PlanRecord {schema: 1, project_id,
 version, plate, sha256, basis, plan, created_at_ms}`. `basis` is everything the plan was
@@ -142,7 +147,8 @@ How the core (`hotend-core`) keeps this:
   (`invalid_input`). A layout in which nothing fits is stored like any other: `plates` is
   empty, `unplaced` says why, `status` is `check_error`.
 - A print preparation is stored as `versions/<n>/prepare/prepare.json`: `Preparation
-  {project_id, version, printer_id, material_id, options: {copies, orientations}, status,
+  {project_id, version, printer_id, material_id, options: {copies, orientations, test_piece},
+  status,
   orientations, plates, unplaced, checks, warnings, created_at_ms}` (the lists are the engine's,
   section 3.5). It is written to a staging folder and renamed into place. A slice records the
   `created_at_ms` of the preparation it read; a slice of an earlier layout no longer counts as
@@ -210,9 +216,9 @@ Rules the engine enforces:
   in `hotend_fit.contract`, unknown keys rejected) before any of the script runs. A declaration
   that does not validate is a `model_error` whose message names the bad field
   (`CONTRACT is not valid: requirements.0.cavity_min.size.1: Input should be a valid number`)
-  and whose `line` is the assignment; the type is `ContractError`, `AssemblyError` or
-  `PrintError`. A declaration that names a part `build` did not return is the same error,
-  raised after the build.
+  and whose `line` is the assignment; the type is `ContractError`, `AssemblyError`,
+  `PrintError` or `TestPiecesError`. A declaration that names a part `build` did not return is
+  the same error, raised after the build.
   - `CONTRACT`: what the product must do (section 4.1).
   - `ASSEMBLY = {"lid": {"mate": "box.rim", "note": "snaps on"}}`: per part, the part it mates
     with, written `<part>` or `<part>.<feature>` (the feature is a free label). It is validated
@@ -220,6 +226,9 @@ Rules the engine enforces:
   - `PRINT = {"lid": {"up": "-z"}}`: per part, the direction of the part as modelled that should
     point up on the bed: `+x`, `-x`, `+y`, `-y`, `+z`, `-z` or a vector `[x, y, z]` (not zero).
     Print preparation uses it unless it cannot print that way (section 3.5).
+  - `TEST_PIECES = {"camera": {"part": "case", "around": "sample_phone.camera_plateau"}}`:
+    regions of a part to print alone first, to try an opening that rests on a guess (section
+    4.1, "Test pieces").
 
 ## 3. Engine worker
 
@@ -560,6 +569,17 @@ or the bare `<component>` for the size of its body, cut to 32 characters; `guess
 empty), whether or not `checks.contract` is set.
 None of the three keys is present in a build without references and components.
 
+A build of a script with `TEST_PIECES` has `test_pieces`, one entry per declared region in
+the declared order: `name` (the region), `piece` (`<part>_<name>`, its name in
+`test_pieces.json`), `label`, `part`, `tests` (the names it tries), `volume` (mm3),
+`contact_mm2` (what lies flat on the bed in `up`), `same_orientation` (whether `up` is the
+whole part's), `up` (`null` when not offered), `ok` and `reason` (why it is not offered; empty
+when it is). The pieces that are offered are written as `test_pieces.brep` and
+`test_pieces.json` (`artifacts.test_pieces`, `artifacts.test_pieces_index`, both or neither).
+Each piece that is not offered is also a check `test_piece` of severity `warning`, status
+`warn` (a note), with `data.piece` and `data.reason`, when `checks.enabled` is set and
+`checks.only` is not. Neither key is present for a script without `TEST_PIECES`.
+
 A build that made a pocket for a reference file asks about it by itself, contract or not
 (`hotend_engine.checks.reference_fit.reference_questions`; same three keys, `guessed_params`
 empty). Per such reference: `reference_<name>`, which says what was read (file, object, plate,
@@ -593,7 +613,10 @@ at most 32 of them, ids used once, at most 64 features each, `sources`, `feature
 JSON text in all. `references` is at most 8 JSON objects in 512 KiB. A question's `requirement`
 (the id of a contract requirement, `<component>_<feature>`, the bare `<component>` when the
 size of its body is not verified, `reference_<name>` for a file, or the name of a pocket) is
-`[a-z][a-z0-9_]{0,63}`; a list has at most 512 questions.
+`[a-z][a-z0-9_]{0,63}`; a list has at most 512 questions. `test_pieces` has at most 4 entries,
+each named like a part with `piece` = `<part>_<name>`, at most 16 `tests`, finite numbers of
+0 or more, `up` present exactly when `ok`, and `label` and `reason` cut to one plain line of
+60 and 300 characters.
 So that a field the worker starts to write and the core refuses is noticed in the tests, both
 are held to one list of every field of every object and of the largest counts and sizes,
 `crates/hotend-core/tests/fixtures/engine_result_fields.json`: the Rust test
@@ -1001,6 +1024,84 @@ with the question "this printer has not been calibrated ... print the fit gauge"
 plain `pass`. The tag says where the number should come from, not that this printer has
 been measured. (A `fit` tagged `standard`, a bought screw or insert, keeps its own verdict.)
 A model without a `CONTRACT` gives one `skipped` result.
+
+#### Test pieces
+
+A script may declare regions of a part to print alone before the whole part, to try an
+opening whose numbers rest on a guess (`hotend_fit.contract.parse_test_pieces`, the engine's
+`hotend_engine.region_pieces`; the recipe is `hotend_fit.capabilities.test_pieces`):
+
+```python
+TEST_PIECES = {
+    "camera": {"part": "case", "around": "sample_phone.camera_plateau", "margin": 5,
+               "tests": ["cam_w", "cam_h", "camera_fit"], "label": "Camera opening"},
+    "port":   {"part": "case", "box": {"center": [0, -65, 5], "size": [30, 12, 14]},
+               "tests": ["port_w"]},
+}
+```
+
+- At most 4 regions, named `[a-z][a-z0-9_]{0,31}`, with `<part>_<name>` at most 32
+  characters. `part` is a part `build` returns.
+- Exactly one of `around` and `box`. `around` is `<component>.<feature>`, a feature the build
+  used (`ctx.component(id).feature(name)`); otherwise the build is a `model_error`
+  (`TestPiecesError`). `box` is `center` and `size` in mm in the part's model frame, each size
+  1 to 300.
+- `margin`, 2 to 30 mm, default 5: the wall kept round the opening. The 5 mm is a design
+  choice (room for a clean edge round an opening).
+- `tests`: 1 to 16 names, each a size of `PARAMS`, a requirement of `CONTRACT` or, with
+  `around`, that feature's question (`<component>_<feature>`). It may be left out only with
+  `around`; the piece then tries that feature's question (none when its numbers are all
+  verified). With `box` it is required.
+- `label`: optional plain text of one line, at most 60 characters (no control, format or
+  separator character).
+
+At build, after the checks, each region is cut and checked by the worker from its own solids.
+The region of a `box` is the box. The region `around` a feature is the bounding box of the
+feature's `opening(ctx)` (with its clear zone) in the component's frame, where the
+component's first placed pocket puts it, grown by `margin` across the feature's face and
+running along the face's normal through the whole part; the opening grown by the margin is
+inside it by construction. The piece is the part inside the region. It is offered when:
+
+- it is one solid ("the region cuts 'case' into 2 pieces; move or grow it" otherwise);
+- it stands flat: first the way the whole part prints (its `PRINT` up, else the orientation
+  print preparation would choose), accepted when at least 20 mm2 lies flat on the bed and its
+  height is at most twice the square root of that area (section 3.5); otherwise the best
+  orientation of the piece alone under the same rule (`same_orientation` false); otherwise
+  not offered;
+- it holds every opening it reaches whole, with its margin: the whole part is cut across the
+  opening's direction (the box's thinnest side, or the face's normal) at the depth where the
+  piece has the most material, and every hole of that section that reaches into the region
+  must lie inside the region shrunk by the margin less 0.5 mm (a design choice for rounded
+  corners); a hole that reaches the region's edge means the region cuts through an opening.
+
+A piece that is not offered never holds the model back: the build carries it in
+`test_pieces` with its reason and a `test_piece` note (section 3.3). The core keeps
+`test_pieces.brep` and `test_pieces.json` with the version.
+
+**When a piece is offered** (`hotend_core::modeling::test_pieces`). After a slice of the whole
+version that is current, the core offers the first piece, in declaration order, for which all
+hold: one of its `tests` is a guess the print list shows (a guessed size of `PARAMS`, or the
+requirement of a question in `hotend_core::guesses`); the build offers it; and it is cheap:
+its volume over the summed volume of the sliced plate's pieces, every copy counted, is at most
+0.15. The 0.15 is a design choice: volume does not scale time alone, and a piece's fixed costs
+(heating, purge, the first layer) are to leave it under a fifth of the whole print. The
+estimate is that share of the slice's own time and filament. The other pieces that would be
+offered are listed with it. Nothing is blocked: ignoring the offer prints as always.
+
+**How it is laid out, sliced and printed.** `slice_run` with `test_piece` lays the piece out
+on its own (`prepare_run` with `PrepareOptions.test_piece`: the version's `test_pieces.brep`
+and `.json` go to the engine's `prepare` op as `model.brep` and `model.parts.json`, only that
+piece, one copy, in the orientation the build judged it in) and stores it under
+`versions/<n>/prepare-test/<region>/`. Its slice has a profile hash of its own (the slice
+identity carries `test_piece`) and its record's `job.test_piece` is `{name, label, part}`.
+One rule says which slice is proposed and shown: the newest slice of the current version
+**of the kind asked for**, held to the layout of its own kind. `print_propose` without
+`test_piece` (the agent's `propose_print` tool always) never takes a test piece's slice,
+however new, and with `test_piece` never takes the whole version's; `slice_get` and the window
+show the whole version's. A test piece's job is checked, reviewed and confirmed as any print;
+`PrintReview.test_piece` names the piece and its sliced time over the whole version's current
+slice, and above 0.20 (a design choice) says so ("The test piece takes 26 % of the full
+print's time."), without blocking. The assistant's `slice` tool is unchanged.
 
 ### 4.2 Calibration table and fit resolver
 
@@ -2786,9 +2887,9 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `snapshot_delete` | `project_id`, `name` | `Snapshot` as it was: the name is removed, its version and every file stay |
 | `snapshot_restore` | `project_id`, `name` | `Version`: the snapshot's version is the current one again (`version_revert`); the later versions stay, and the next build has it as its `parent` |
 | `snapshot_export` | `project_id`, `name`, `folder` (an existing folder, as an absolute path, that the person chose) | `SnapshotExport {snapshot, folder, files: [{kind: "step" \| "3mf" \| "printed" \| "manifest", source: "copied" \| "exported" \| "written", path, bytes, sha256}], printed: Option<PrintedFile {job_id, delivery, status, file_name, sha256}>, printed_missing: Option<MissingPrinted {job_id, sha256, message}>}`: the files written into a new folder `<folder>/<project> - <snapshot> (v<n>)/` (below); refused (`invalid_input`) when that folder already exists |
-| `prepare_run` | `project_id`, `version: Option<u32>`, `PrepareOptions {copies: {part: n}, orientations: {part: "+x" \| "-x" \| "+y" \| "-y" \| "+z" \| "-z"}}` | `Preparation` (section 1): the version laid out for the printer and material in the settings; stored with the version, replacing an earlier one |
+| `prepare_run` | `project_id`, `version: Option<u32>`, `PrepareOptions {copies: {part: n}, orientations: {part: "+x" \| "-x" \| "+y" \| "-y" \| "+z" \| "-z"}, test_piece: Option<region>}` | `Preparation` (section 1): the version laid out for the printer and material in the settings; stored with the version, replacing an earlier one. With `test_piece`, that test piece of the version alone, one copy, stored under `prepare-test/<region>/` (section 4.1, "Test pieces"); copies or orientations with it, or a piece the version does not offer, are `invalid_input` |
 | `preparation_get` | `project_id`, `version` | `Option<Preparation>` |
-| `slice_run` | `project_id`, `profile`, `plate: Option<u32>` | `SliceOutcome {record: SliceRecord, summary: SliceSummary, preparation: Preparation, output_path, summary_rows, print_rows}` (`record.job` is `{plate, printer_id, material: {id, family}, pieces, prepared_at_ms, made_for, ...}`: what was sliced, with the plate of the layout and what it was made for; `summary_rows` the version's print summary alone and `print_rows` what the core shows of it, below); prepares first when needed (section 6). Errors: `not_configured`, `failed_checks`, `no_plate`, the slicer's codes |
+| `slice_run` | `project_id`, `profile`, `plate: Option<u32>`, `test_piece: Option<region>` | `SliceOutcome {record: SliceRecord, summary: SliceSummary, preparation: Preparation, output_path, summary_rows, print_rows, test_piece_offer}` (`test_piece_offer`, present after a slice of the whole version when the core offers a test piece: `{piece: {name, label, part}, share, time_s, grams, others}`; with `test_piece`, the piece is laid out and sliced on its own and `record.job.test_piece` names it; section 4.1, "Test pieces") (`record.job` is `{plate, printer_id, material: {id, family}, pieces, prepared_at_ms, made_for, ...}`: what was sliced, with the plate of the layout and what it was made for; `summary_rows` the version's print summary alone and `print_rows` what the core shows of it, below); prepares first when needed (section 6). Errors: `not_configured`, `failed_checks`, `no_plate`, the slicer's codes |
 | `slice_get` | `project_id`, `version: Option<u32>` | `Option<SliceOutcome>`: the newest slice of the version as it is laid out now |
 | `slicers_list` | | `Vec<SlicerInstallation>` (section 6): every slicer kind of the build, installed or not, with the printers it serves |
 | `slicer_choose` | `kind`, `executable: Option<path>` | `Settings`: stores the program for that kind (when given) and, when the printer in the settings is sliced by another slicer, switches to the first printer this one serves (`prusa-slicer` -> `prusa-mk4s`) |
@@ -2801,10 +2902,10 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `baseline_remove` | `printer_id`, `plate_type`, `material_id` | `BaselineRemoval {removed: Option<ProvenBaseline>, invalid: Vec<InvalidBaseline>}`: every record of the three is removed, the usable one and any that cannot be used; both empty when there was none |
 | `baseline_remove_invalid` | | `Vec<InvalidBaseline>`: every record that cannot be used on its own (those `baseline_invalid` lists, a record without a printer, plate or material among them, but not the copies of a key recorded twice) is removed, and only those; usable records are written back as they were. Empty, and nothing written, when there was none |
 | `printers_list` | | `Vec<PrinterInfo {id, name, model, serial, simulated, state: PrinterState, deliveries: Vec<DeliveryInfo>}>`. `DeliveryInfo {kind, name, enabled, disabled_reason, sends_file, starts_print, controls_print, live_status, reports_result, can, cannot, cost, needs}` lists only the ways this build can deliver, by the `kind` a `DeliveryChoice` names (`simulated_printer`, `bambu_connect`, `export_to_folder`), each in the words of its own `capabilities()` (section 9, "Delivery"). A way that is not built, such as direct control of a real printer, has no entry. `bambu_connect` has `enabled: false` and a `disabled_reason` on every host while the hand-off folder chosen in the settings cannot be used (missing, not a folder, under WSL not on a Windows drive, a comma in its Windows path), and under WSL while none is chosen |
-| `print_propose` | `project_id`, `note` | `PrintJob` with `status: "pending"`, bound to the SHA-256 of the current version's sliced file |
+| `print_propose` | `project_id`, `note`, `test_piece: Option<region>` | `PrintJob` with `status: "pending"`, bound to the SHA-256 of the current version's sliced file: the newest slice of the whole version, or with `test_piece` of that piece; never one of the other kind (section 4.1, "Test pieces") |
 | `print_jobs` | `project_id` | `Vec<PrintJob>`, newest first |
 | `print_status` | `job_id` | `PrintJob {id, project_id, version, slice_sha256, note, status, delivery, created_at_ms, updated_at_ms, detail: {simulated, phase, headline, progress_percent, remaining_minutes, message, problems, findings, link, path}}` |
-| `print_review` | `job_id`, `DeliveryChoice` (`{"kind": "simulated_printer"}`, `{"kind": "bambu_connect"}` or `{"kind": "export_to_folder", "folder"}`) | `PrintReview {job, delivery, simulated, printer, summary: PrintSummary, review_text, warnings, spools}`: the confirmation summary and the text a person confirms, both computed from the sliced file (section 8.2) |
+| `print_review` | `job_id`, `DeliveryChoice` (`{"kind": "simulated_printer"}`, `{"kind": "bambu_connect"}` or `{"kind": "export_to_folder", "folder"}`) | `PrintReview {job, delivery, simulated, printer, summary: PrintSummary, review_text, warnings, spools, test_piece}`: the confirmation summary and the text a person confirms, both computed from the sliced file (section 8.2); `test_piece` (`{piece: {name, label, part}, share_of_full_time, note}`) for a job sliced from a test piece, else `null` |
 | `print_confirm` | a `&ConfirmationAuthority` (not data: section 8.2), `job_id`, `shown`: the text the dialog or terminal displayed | `PrintJob` as delivered: `starting`, `handed_off` or `exported` |
 | `print_cancel` | `job_id` | `PrintJob`: a pending job becomes `cancelled`; a job on the printer is stopped |
 | `handoff_status` | | `HandOffStatus {host, chosen, folder, windows_folder, problem, opener, opens}`: the Bambu Connect hand-off as it is set up now |
@@ -3356,7 +3457,8 @@ into the core and has no entry (section 8).
 
 1. **Propose** (`print_propose`, or the agent's `propose_print` tool): a row with status
    `pending`, bound to the SHA-256 of the newest slice of the current version as it is laid
-   out now. This is the last step a tool can take.
+   out now: of the whole version, or of the test piece the caller names (the tool never
+   names one; section 4.1, "Test pieces"). This is the last step a tool can take.
 2. **Review** (`print_review`): only for a `pending` job. The core resolves the sliced file
    inside the version's slice folder, hashes it (`slice_changed` if it is not the proposed
    file, and also if the version was laid out again since the slice: the slice record's
