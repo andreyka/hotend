@@ -1,4 +1,4 @@
-// The region test piece (fit guesses, slice 5): after a slice of the whole part the verdict's
+// The region test piece (PROTOCOL 4.1, "Test pieces"): after a slice of the whole part the verdict's
 // secondary slot offers a test piece of a region that rests on a guess, when the core offers
 // one; a test piece's slice says so, its job is proposed as a test piece, and its review
 // says it is a region, not the whole part. Nothing is added to the way of the whole print.

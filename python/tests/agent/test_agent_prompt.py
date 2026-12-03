@@ -79,7 +79,7 @@ def test_the_prompt_stays_short() -> None:
     # critical, like its body (about 390), without trimming the examples that teach what the
     # rules alone do not say (a camera opening that may need widening, a snap printed across
     # its layers). The rule for a guessed size's range took 131 more (14963). 15500 since
-    # 2026-12-03 (fit guesses, update B, coordinator's ruling): the one sentence that tells
+    # 2026-12-03 (the value chosen with the test pieces): the one sentence that tells
     # the assistant to declare a test piece for a guessed opening (79 characters, 15042);
     # how to declare it is in the recipe `read_docs` "test pieces" finds, and nothing was
     # cut to make room.
