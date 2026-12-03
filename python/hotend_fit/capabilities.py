@@ -74,6 +74,36 @@ def bought_components() -> dict:
     return {"components": list_components()}
 
 
+def test_pieces() -> dict:
+    """How to offer a test print of an opening that rests on a guess: declare its region as
+    `TEST_PIECES`, a literal dict like `PRINT`. Every opening for a bought thing's feature
+    whose numbers include a guess gets an entry; Hotend cuts the region at build and, after a
+    slice, offers it before the whole print when it is much cheaper.
+
+        TEST_PIECES = {
+            "camera": {"part": "case", "around": "sample_phone.camera_plateau",
+                       "label": "Camera opening"},
+            "port": {"part": "case", "box": {"center": [0, -65, 5], "size": [30, 12, 14]},
+                     "tests": ["port_w"]},
+        }
+
+    At most 4 regions, named like parts. `part` is a part `build` returns. Give exactly one
+    of `around` (`<component>.<feature>`, a feature the build uses: the region follows its
+    opening and clear zone, through the whole part) or `box` (`center` and `size` in mm, in
+    the part's model frame, each size 1 to 300). `margin` (2 to 30 mm, default 5) is the wall
+    kept round the opening. `tests` names the guessed sizes (PARAMS) or requirements
+    (CONTRACT) the piece tries, 1 to 16; it may be left out only with `around`, which then
+    tries that feature's question. `label` is one plain line of at most 60 characters.
+
+    A region is offered only as one solid that stands flat (the way the whole part prints,
+    else another way up) and holds the whole opening with its margin; otherwise the build
+    says why in a `test_piece` note and the model is unaffected. Returns the limits.
+    """
+    from .contract import DEFAULT_TEST_PIECE_MARGIN_MM, MAX_TEST_PIECES
+
+    return {"max_pieces": MAX_TEST_PIECES, "margin_mm": DEFAULT_TEST_PIECE_MARGIN_MM}
+
+
 def leaning_lips_and_stand_off() -> dict:
     """How to make a rim that leans over a rounded edge and prove what it gives: a phone
     case's rim above the screen glass, a back of uniform thickness.

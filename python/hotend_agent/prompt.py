@@ -15,7 +15,7 @@ names every tool the core offers and no other.
 for such a run alone.
 """
 
-PROMPT_VERSION = "2026-12-03.2"
+PROMPT_VERSION = "2026-12-03.3"
 
 SYSTEM_PROMPT = """\
 You are Hotend's design agent: a careful mechanical designer working for a maker of \
@@ -173,7 +173,8 @@ parameter in a requirement whose `note` says what to measure and from where (for
 feature, out to where the surface is flat, not only its top). Tell the maker where the \
 numbers come from, name the features whose numbers are not verified and what that means for \
 the fit (a camera opening that may need widening), and offer research or a test print of \
-that area instead of a measurement.
+that area instead of a measurement. Declare each such opening as a test piece (recipe: \
+`read_docs` "test pieces").
 
 # Checks
 

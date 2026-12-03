@@ -78,8 +78,12 @@ def test_the_prompt_stays_short() -> None:
     # another branch): room for the rule that every opening for a bought thing's feature is
     # critical, like its body (about 390), without trimming the examples that teach what the
     # rules alone do not say (a camera opening that may need widening, a snap printed across
-    # its layers). The rule for a guessed size's range took 131 more (14963).
-    assert 4000 < len(SYSTEM_PROMPT) < 15000, len(SYSTEM_PROMPT)
+    # its layers). The rule for a guessed size's range took 131 more (14963). 15500 since
+    # 2026-12-03 (fit guesses, update B, coordinator's ruling): the one sentence that tells
+    # the assistant to declare a test piece for a guessed opening (79 characters, 15042);
+    # how to declare it is in the recipe `read_docs` "test pieces" finds, and nothing was
+    # cut to make room.
+    assert 4000 < len(SYSTEM_PROMPT) < 15500, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
 
@@ -311,6 +315,8 @@ def test_the_prompt_tells_the_agent_that_components_exist() -> None:
         "Tell the maker where the numbers come from",
         "name the features whose numbers are not verified and what that means for the fit",
         "offer research or a test print of that area instead of a measurement",
+        # How the test print is offered: a declared test piece, its recipe found by name.
+        'Declare each such opening as a test piece (recipe: `read_docs` "test pieces").',
         # An opening for a bought thing's feature is critical, like its body, and never an
         # unsourced number in silence: a source, or a guess that says what to measure.
         ("every opening, cut-out, slot or pocket that must match a feature of a bought thing "
@@ -329,6 +335,10 @@ def test_the_prompt_tells_the_agent_that_components_exist() -> None:
     entries, _ = docs.build_index()
     found = [hit["name"] for hit in docs.search(entries, "bought components", 3)]
     assert "hotend_fit.capabilities.bought_components" in found
+    pieces = docs.search(entries, "test pieces", 3)
+    assert pieces[0]["name"] == "hotend_fit.capabilities.test_pieces"
+    assert not pieces[0]["doc"].endswith("[...]")
+    assert "TEST_PIECES = {" in pieces[0]["doc"] and '"around"' in pieces[0]["doc"]
     # A component number is a maker's drawing: `standard`, named so in step 1.
     assert "a component listed by `list_components`" in text
     # The research section knows the components too, and does not search for their size.
