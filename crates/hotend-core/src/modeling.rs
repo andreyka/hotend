@@ -340,6 +340,9 @@ impl std::fmt::Debug for SlicerHandle {
 
 /// Files to place in a job folder: the name inside the folder and the content.
 type JobFiles = Vec<(&'static str, JobFile)>;
+/// What a docs job answers: the library versions, the entries found, and the ids of the
+/// device files it was given.
+pub type DocsAnswer = (BTreeMap<String, Option<String>>, Vec<DocEntry>, Vec<String>);
 
 impl Modeler {
     pub fn new(data: DataDir, store: Arc<Store>, jobs: JobRunner) -> Self {
@@ -403,7 +406,8 @@ impl Modeler {
         locks.entry(project_id.to_owned()).or_default().clone()
     }
 
-    /// Printer, material and calibration for a build, plus the files to place in the job.
+    /// Printer, material, calibration and the checked device files for a build, plus the
+    /// files to place in the job.
     fn context(&self) -> Result<(EngineContext, JobFiles), ModelingError> {
         let settings = self.settings()?;
         // Only a validated printer id (a slug) is used to build a path.
@@ -413,6 +417,7 @@ impl Modeler {
                 .map(|profile| profile.engine_context()),
             material: Some(settings.material),
             calibration_path: None,
+            devices_path: None,
         };
         let mut files = Vec::new();
         let calibration = self
@@ -428,7 +433,17 @@ impl Modeler {
             context.calibration_path = Some("calibration.json".to_owned());
             files.push(("calibration.json", JobFile::Copy(calibration)));
         }
+        if let Some(bytes) = self.devices().job_bytes() {
+            context.devices_path = Some(crate::devices::JOB_FILE.to_owned());
+            files.push((crate::devices::JOB_FILE, JobFile::Bytes(bytes)));
+        }
         Ok((context, files))
+    }
+
+    /// The device folder of the data directory, read and checked now
+    /// (`crate::devices`): what a job gets, and what the doctor report says of it.
+    pub fn devices(&self) -> crate::devices::DeviceFolder {
+        crate::devices::DeviceFolder::of_data_dir(self.data.root())
     }
 
     /// The current version of a project.
@@ -1082,13 +1097,36 @@ impl Modeler {
         query: &str,
         limit: u32,
     ) -> Result<(BTreeMap<String, Option<String>>, Vec<DocEntry>), ModelingError> {
+        let (versions, docs, _) = self.docs_with_devices(scope, query, limit).await?;
+        Ok((versions, docs))
+    }
+
+    /// [`Modeler::docs`], with the ids of the device files the job was given: the catalogue
+    /// of components lists them among the shipped ones, and only the core knows which are
+    /// which.
+    pub async fn docs_with_devices(
+        &self,
+        scope: &JobScope,
+        query: &str,
+        limit: u32,
+    ) -> Result<DocsAnswer, ModelingError> {
+        let devices = self.devices();
+        let bytes = devices.job_bytes();
         let request = EngineRequest::Docs(DocsRequest {
             query: query.to_owned(),
             limit: limit.clamp(1, 20),
             limits: EngineLimits::default(),
+            devices_path: bytes.as_ref().map(|_| crate::devices::JOB_FILE.to_owned()),
         });
-        let job = self.jobs.run(scope, &request, Vec::new()).await?;
-        Ok((job.result.versions.clone(), job.result.docs.clone()))
+        let files = bytes
+            .map(|bytes| vec![(crate::devices::JOB_FILE, JobFile::Bytes(bytes))])
+            .unwrap_or_default();
+        let job = self.jobs.run(scope, &request, files).await?;
+        Ok((
+            job.result.versions.clone(),
+            job.result.docs.clone(),
+            devices.used(),
+        ))
     }
 
     /// Exports a version (the current one when `version` is `None`) into `destination`,

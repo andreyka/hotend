@@ -24,7 +24,8 @@
 //!   operation, how long it ran, the peak memory seen and the limits) and the core's own
 //!   inputs of the job (`request.json`, `restart.json`, the input files up to
 //!   [`MAX_KEPT_INPUT_BYTES`] each and [`MAX_KEPT_CRASH_BYTES`] together), written from what
-//!   the core holds. Nothing the worker wrote is kept, opened or followed: its job folder is
+//!   the core holds. The person's device files (`devices.json`, [`crate::devices`]) are
+//!   never kept: a crash folder is something a person may share. Nothing the worker wrote is kept, opened or followed: its job folder is
 //!   removed, so a planted symbolic link or FIFO is never touched. The audit entry carries the
 //!   same facts, and a [`JobNotice`] tells the run's person what happened. Only the newest
 //!   [`MAX_KEPT_CRASHES`] crash folders are kept.
@@ -1192,7 +1193,12 @@ fn keep_crash(
         let mut total = 0u64;
         for &(name, ref file) in files {
             let plain = Path::new(name).file_name().is_some_and(|f| f == name);
-            if !plain || matches!(name, "request.json" | "crash.json" | RESTART_FILE) {
+            if !plain
+                || matches!(
+                    name,
+                    "request.json" | "crash.json" | RESTART_FILE | crate::devices::JOB_FILE
+                )
+            {
                 continue;
             }
             let bytes = match file {
@@ -1610,6 +1616,27 @@ mod tests {
             total <= MAX_KEPT_CRASHES as u64 * (MAX_KEPT_CRASH_BYTES + 64 * 1024),
             "{total}"
         );
+    }
+
+    /// The person's device files are an input of the job like any other, but a crash
+    /// folder never holds them.
+    #[test]
+    fn a_crash_folder_never_keeps_the_device_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let crashes = tmp.path().join("crashes");
+        let mut crash = report(&new_id());
+        let files = vec![
+            ("model.py", JobFile::Bytes(b"print(1)".to_vec())),
+            (
+                crate::devices::JOB_FILE,
+                JobFile::Bytes(br#"{"box": {}}"#.to_vec()),
+            ),
+        ];
+        keep_crash(&crashes, &mut crash, &build(), &files, None);
+        let kept = crash.kept.clone().expect("kept");
+        assert!(kept.join("model.py").is_file());
+        assert!(!kept.join(crate::devices::JOB_FILE).exists());
+        assert!(crash.left_out.is_empty());
     }
 
     fn walk_size(dir: &Path) -> u64 {

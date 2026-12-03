@@ -111,6 +111,9 @@ pub struct EngineContext {
     /// Calibration table, relative to the job folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calibration_path: Option<String>,
+    /// The device files the core checked (`crate::devices`), relative to the job folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub devices_path: Option<String>,
 }
 
 /// The printer as the engine's checks need it.
@@ -352,6 +355,10 @@ pub struct DocsRequest {
     pub query: String,
     pub limit: u32,
     pub limits: EngineLimits,
+    /// The device files the core checked, relative to the job folder: the catalogue of
+    /// components lists them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub devices_path: Option<String>,
 }
 
 /// The direction of a part, as modelled, that points up on the bed: `"+x"` ... `"-z"` or a

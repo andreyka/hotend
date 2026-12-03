@@ -67,6 +67,7 @@ fn context() -> EngineContext {
             max_overhang_deg: None,
         }),
         calibration_path: None,
+        devices_path: None,
     }
 }
 
@@ -269,6 +270,7 @@ async fn every_request_type_round_trips_through_the_real_worker() {
         query: "fillet edges".into(),
         limit: 3,
         limits: EngineLimits::default(),
+        devices_path: None,
     });
     let job = bench.runner.run(&scope, &docs, Vec::new()).await.unwrap();
     assert_nothing_lost(&job);

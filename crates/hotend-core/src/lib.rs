@@ -32,6 +32,7 @@ pub mod brief;
 #[cfg(test)]
 mod brief_flow_tests;
 pub mod core;
+pub mod devices;
 pub mod doctor;
 pub mod egress;
 pub mod engine;
