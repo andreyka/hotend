@@ -548,7 +548,7 @@ class _DeviceCheck:
         if len(value) > cap:
             self.fail(path, f"the text is longer than {cap} characters")
         for c in value:
-            if unicodedata.category(c) == "Cc" or c in "  ":
+            if unicodedata.category(c) == "Cc" or c in "\u2028\u2029":
                 self.fail(path, "the text has a line break or a control character")
             if _hidden(c):
                 self.fail(path, "the text has a hidden character")
