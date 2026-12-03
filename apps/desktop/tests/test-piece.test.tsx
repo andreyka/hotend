@@ -23,7 +23,6 @@ afterEach(cleanup);
 const OFFER = {
   piece: { name: "camera", label: "Camera opening", part: "case" },
   share: 0.11,
-  time_s: 12 * 60,
   grams: 4,
   others: [{ name: "port", label: "USB-C port", part: "case" }],
 };
@@ -84,7 +83,7 @@ describe("the post-slice verdict", () => {
     const verdict = prepareVerdict(await input({ slice: slice({ offer: OFFER }) }));
     expect(verdict?.sentence).toBe("Sliced: 3 h 3 min · 96 g");
     expect(verdict?.primary).toEqual({ label: "Review print", action: { do: "go", stage: "print" } });
-    expect(verdict?.quiet).toEqual({ label: "Test the camera opening first (about 12 min, 4 g)", action: { do: "test-piece", name: "camera" } });
+    expect(verdict?.quiet).toEqual({ label: "Test the camera opening first (about 4 g)", action: { do: "test-piece", name: "camera" } });
   });
 
   it("has nothing in the secondary slot when the core offers no piece (no guess, or too dear)", async () => {
@@ -105,7 +104,7 @@ describe("the post-slice verdict", () => {
     expect(lowerFirst("USB-C port")).toBe("USB-C port");
     expect(lowerFirst("camera")).toBe("camera");
     expect(lowerFirst("")).toBe("");
-    for (const said of [S.verdict.testFirst("Camera", "1 min", "1 g"), S.print.testPiece("Camera", "case")]) {
+    for (const said of [S.verdict.testFirst("Camera", "1 g"), S.print.testPiece("Camera", "case")]) {
       for (const word of [/will fit/i, /\bfine\b/i, /\bok\b/i, /\bsafe\b/i]) expect(said).not.toMatch(word);
     }
   });

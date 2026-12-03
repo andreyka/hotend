@@ -2174,7 +2174,6 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
     assert_eq!(offer.piece.part, "case");
     let share = 1800.0 / 14592.0;
     assert!((offer.share - share).abs() < 1e-6, "{}", offer.share);
-    assert!((offer.time_s - share * 5400.0).abs() < 1e-3);
     assert!((offer.grams - share * 51.2).abs() < 1e-6);
     // The whole floor is 0.70 of the case: not offered, not listed.
     assert!(offer.others.is_empty());

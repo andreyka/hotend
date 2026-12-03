@@ -318,7 +318,7 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
     ...(offer
       ? {
           quiet: {
-            label: S.verdict.testFirst(offer.piece.label, duration(offer.time_s), weight(offer.grams)),
+            label: S.verdict.testFirst(offer.piece.label, weight(offer.grams)),
             action: { do: "test-piece", name: offer.piece.name } as VerdictAction,
           },
         }

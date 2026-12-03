@@ -2077,9 +2077,8 @@ impl SliceOutcome {
     }
 }
 
-/// A version goes towards the printer only if every error-severity check passed.
 /// The test piece offered next to the review of a slice of the whole version: from the
-/// slice's own figures and the sliced plate of its layout.
+/// slice's own filament and the sliced plate of its layout.
 fn offer_of(
     result: &crate::engine::EngineResult,
     preparation: &Preparation,
@@ -2091,9 +2090,10 @@ fn offer_of(
         .iter()
         .find(|layout| layout.index == plate)?;
     let grams = summary.filament.iter().map(|use_| use_.grams).sum();
-    crate::modeling::test_pieces::offer(result, layout, summary.time_s, grams)
+    crate::modeling::test_pieces::offer(result, layout, grams)
 }
 
+/// A version goes towards the printer only if every error-severity check passed.
 fn printable(version: &crate::store::Version) -> Result<(), SliceFailure> {
     match version.status {
         VersionStatus::Ok => Ok(()),

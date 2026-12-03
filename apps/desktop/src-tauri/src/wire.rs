@@ -494,8 +494,6 @@ pub struct TestPieceOffer {
     pub piece: TestPieceRef,
     /// Its volume over the sliced plate's.
     pub share: Num,
-    /// That share of the slice's time, seconds.
-    pub time_s: Num,
     /// That share of the slice's filament, grams.
     pub grams: Num,
     /// The other pieces that would be offered.

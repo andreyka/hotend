@@ -218,7 +218,9 @@ export const S = {
     review: "Review print",
     reviewPlate: (plate: number) => `Review plate ${plate}`,
     // A region of the part printed alone first, to try an opening that rests on a guess.
-    testFirst: (label: string, time: string, grams: string) => `Test the ${lowerFirst(label)} first (about ${time}, ${grams})`,
+    // No time: a share of the whole print's time would be too low (every print has its start
+    // routine and heating); the piece's own time shows once it is sliced.
+    testFirst: (label: string, grams: string) => `Test the ${lowerFirst(label)} first (about ${grams})`,
     slicedTestPiece: (label: string, time: string, grams: string, rough: boolean) =>
       rough ? `Test piece of the ${lowerFirst(label)} sliced (rough): about ${time} · about ${grams}` : `Test piece of the ${lowerFirst(label)} sliced: ${time} · ${grams}`,
     sliceWhole: "Slice the whole part",

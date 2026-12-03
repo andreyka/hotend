@@ -7,7 +7,10 @@
 //!   and it passed its checks; it is offered for a current slice of the whole version, from
 //!   that slice's own figures; and it is cheap: its volume is at most [`OFFER_SHARE`] of the
 //!   volume of the sliced plate's pieces (every copy counted).
-//! - The estimate is that share of the slice's time and of its filament.
+//! - The estimate is that share of the slice's filament. The offer names no time: a share of
+//!   the whole print's time leaves out what every print takes whatever its size (the start
+//!   routine, heating), so it would be too low; the piece's own time is known once it is
+//!   sliced.
 //! - The first piece in the order the script declared them is offered; the others that would
 //!   be are listed.
 //! - Nothing here blocks a print: an offer is a choice next to the review, never instead.
@@ -46,8 +49,6 @@ pub struct TestPieceOffer {
     pub piece: TestPieceRef,
     /// The piece's volume over the volume of the sliced plate's pieces.
     pub share: f64,
-    /// That share of the slice's time, seconds.
-    pub time_s: f64,
     /// That share of the slice's filament, grams.
     pub grams: f64,
     /// The other pieces that would be offered, in the order the script declared them.
@@ -134,13 +135,8 @@ fn share_of(result: &EngineResult, layout: &Plate, piece: &TestPiece) -> Option<
 }
 
 /// The offer next to the review of a current slice of the whole version (module doc):
-/// `layout` is the sliced plate, `time_s` and `grams` the slice's own figures.
-pub fn offer(
-    result: &EngineResult,
-    layout: &Plate,
-    time_s: f64,
-    grams: f64,
-) -> Option<TestPieceOffer> {
+/// `layout` is the sliced plate, `grams` the slice's own filament.
+pub fn offer(result: &EngineResult, layout: &Plate, grams: f64) -> Option<TestPieceOffer> {
     let mut offered = result.test_pieces.iter().filter_map(|piece| {
         if !piece.ok || !tries_a_guess(result, piece) {
             return None;
@@ -152,7 +148,6 @@ pub fn offer(
     Some(TestPieceOffer {
         piece: piece_ref(first),
         share,
-        time_s: share * time_s,
         grams: share * grams,
         others: offered.map(|(piece, _)| piece_ref(piece)).collect(),
     })
@@ -219,11 +214,10 @@ mod tests {
     #[test]
     fn a_cheap_piece_that_tries_a_guess_is_offered_with_its_share_of_the_slice() {
         // r = 1459.2 / 14592 = 0.10.
-        let offer = offer(&result(&["cam_w"], 1459.2), &plate(1), 5400.0, 51.2).unwrap();
+        let offer = offer(&result(&["cam_w"], 1459.2), &plate(1), 51.2).unwrap();
         assert_eq!(offer.piece.name, "camera");
         assert_eq!(offer.piece.label, "Camera opening");
         assert!((offer.share - 0.10).abs() < 1e-9);
-        assert!((offer.time_s - 540.0).abs() < 1e-6);
         assert!((offer.grams - 5.12).abs() < 1e-6);
         // The other piece would be offered too: listed, with its name in words.
         assert_eq!(offer.others.len(), 1);
@@ -233,33 +227,33 @@ mod tests {
     #[test]
     fn a_piece_over_the_share_or_without_a_guess_is_not_offered() {
         // r = 0.29: the camera is not offered, the port (r = 0.07) is.
-        let offer = offer(&result(&["cam_w"], 4300.0), &plate(1), 5400.0, 51.2).unwrap();
+        let offer = offer(&result(&["cam_w"], 4300.0), &plate(1), 51.2).unwrap();
         assert_eq!(offer.piece.name, "port");
         assert!(offer.others.is_empty());
         // Two copies on the plate: the share is of both.
-        let both = super::offer(&result(&["cam_w"], 4300.0), &plate(2), 5400.0, 51.2).unwrap();
+        let both = super::offer(&result(&["cam_w"], 4300.0), &plate(2), 51.2).unwrap();
         assert_eq!(both.piece.name, "camera");
         // A measured size is no guess.
-        assert!(super::offer(&result(&["floor"], 1459.2), &plate(1), 5400.0, 51.2).is_none());
+        assert!(super::offer(&result(&["floor"], 1459.2), &plate(1), 51.2).is_none());
         // A piece that failed its checks.
         let mut failed = result(&["cam_w"], 1459.2);
         for piece in &mut failed.test_pieces {
             piece.ok = false;
             piece.up = None;
         }
-        assert!(super::offer(&failed, &plate(1), 5400.0, 51.2).is_none());
+        assert!(super::offer(&failed, &plate(1), 51.2).is_none());
     }
 
     #[test]
     fn a_question_of_the_guess_list_counts_as_a_guess() {
         let mut with_question = result(&["sample_phone_camera_plateau"], 1459.2);
-        assert!(offer(&with_question, &plate(1), 5400.0, 51.2).is_none());
+        assert!(offer(&with_question, &plate(1), 51.2).is_none());
         with_question.questions = Some(vec![
             serde_json::from_value(json!({"requirement": "sample_phone_camera_plateau",
                 "text": "Sample phone: measure the plateau.", "guessed_params": []}))
             .unwrap(),
         ]);
-        assert!(offer(&with_question, &plate(1), 5400.0, 51.2).is_some());
+        assert!(offer(&with_question, &plate(1), 51.2).is_some());
     }
 
     #[test]

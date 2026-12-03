@@ -1517,8 +1517,6 @@ export type TestPieceOffer = {
 	piece: TestPieceRef,
 	/**  Its volume over the sliced plate's. */
 	share: number,
-	/**  That share of the slice's time, seconds. */
-	time_s: number,
 	/**  That share of the slice's filament, grams. */
 	grams: number,
 	/**  The other pieces that would be offered. */
