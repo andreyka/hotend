@@ -74,6 +74,7 @@ impl Profile {
                 max_file_mb: 1024,
                 max_disk_mb: 2048,
                 max_open_files: 1024,
+                cpus: 4,
             },
             Self::Agent => Limits {
                 wall_seconds: 3600,
@@ -83,6 +84,7 @@ impl Profile {
                 max_file_mb: 64,
                 max_disk_mb: 256,
                 max_open_files: 256,
+                cpus: 0,
             },
             Self::Slicer => Limits {
                 wall_seconds: 900,
@@ -92,6 +94,7 @@ impl Profile {
                 max_file_mb: 4096,
                 max_disk_mb: 8192,
                 max_open_files: 1024,
+                cpus: 0,
             },
         }
     }
@@ -138,10 +141,25 @@ pub struct Limits {
     pub max_disk_mb: u64,
     /// Open file descriptors per process.
     pub max_open_files: u64,
+    /// CPUs the job is offered, on Linux: when the launcher may use more than this many,
+    /// the job starts with an affinity mask of this many of them (the fastest, one thread
+    /// per core first). 0 leaves the mask the launcher has. The mask is a hint for the size
+    /// of the job's thread pools and a courtesy to the rest of the machine, NOT a limit: a
+    /// job may widen it again, and then only reaches its CPU-time limit sooner.
+    pub cpus: u64,
 }
+
+/// Most CPUs a policy may name in [`Limits::cpus`].
+pub const MAX_CPUS: u64 = 4096;
 
 impl Limits {
     fn validate(&self) -> Result<(), SandboxError> {
+        if self.cpus > MAX_CPUS {
+            return Err(SandboxError::InvalidPolicy(format!(
+                "limit cpus must be between 0 and {MAX_CPUS}, got {}",
+                self.cpus
+            )));
+        }
         let fields = [
             ("wall-seconds", self.wall_seconds, 7 * 24 * 3600),
             ("cpu-seconds", self.cpu_seconds, 7 * 24 * 3600),
@@ -265,6 +283,7 @@ impl Policy {
             ("--max-file-mb", self.limits.max_file_mb),
             ("--max-disk-mb", self.limits.max_disk_mb),
             ("--max-open-files", self.limits.max_open_files),
+            ("--cpus", self.limits.cpus),
         ];
         for (flag, value) in limits {
             args.push(flag.into());
@@ -433,6 +452,7 @@ mod tests {
             .allow_env("LC_ALL");
         policy.namespaces = false;
         policy.limits.memory_mb = 123;
+        policy.limits.cpus = 3;
         let mut args = policy.launcher_args();
         args.push("prog".into());
         args.push("--job".into());
@@ -448,6 +468,12 @@ mod tests {
         let mut policy = Policy::new(Profile::Engine, dir.path());
         assert!(policy.validate().is_ok());
         policy.limits.wall_seconds = 0;
+        assert!(policy.validate().is_err());
+        // cpus alone may be 0: the mask is left alone.
+        let mut policy = Policy::new(Profile::Engine, dir.path());
+        policy.limits.cpus = 0;
+        assert!(policy.validate().is_ok());
+        policy.limits.cpus = MAX_CPUS + 1;
         assert!(policy.validate().is_err());
         assert!(Policy::new(Profile::Engine, "relative").validate().is_err());
         let missing = Policy::new(Profile::Engine, dir.path()).read_only("/no/such/path");

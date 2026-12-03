@@ -648,6 +648,7 @@ mod tests {
             max_file_mb: 15,
             max_disk_mb: 16,
             max_open_files: 17,
+            cpus: 18,
         };
         let cold = policy.launcher_args();
         let warm = warm_launcher_args(&policy, 9, 30);
@@ -697,7 +698,9 @@ mod tests {
                 max_file_mb,
                 max_disk_mb,
                 max_open_files,
+                cpus,
             } = *limits;
+            assert_eq!(cpus, policy.limits.cpus);
             assert_eq!(wall_seconds, policy.limits.wall_seconds);
             assert_eq!(cpu_seconds, policy.limits.cpu_seconds);
             assert_eq!(memory_mb, policy.limits.memory_mb);

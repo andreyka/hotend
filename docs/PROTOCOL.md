@@ -2469,7 +2469,7 @@ hotend-sandbox run --profile <engine|agent|slicer> --job <dir>
     [--ro <path>]... [--env <NAME>]...
     [--wall-seconds N] [--cpu-seconds N] [--memory-mb N]
     [--max-processes N] [--max-file-mb N] [--max-disk-mb N] [--max-open-files N]
-    [--no-namespaces] -- <program> <args>...
+    [--cpus N] [--no-namespaces] -- <program> <args>...
 hotend-sandbox probe          prints JSON: which mechanisms are available on this machine
 ```
 
@@ -2497,15 +2497,26 @@ names above and any name containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSW
 
 **Limits.** A flag that is left out takes the profile's default.
 
-| Profile | wall s | CPU s | memory MB | processes | file MB | disk MB | open files |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `engine` | 120 | 480 | 4096 | 512 | 1024 | 2048 | 1024 |
-| `agent` | 3600 | 3600 | 2048 | 128 | 64 | 256 | 256 |
-| `slicer` | 900 | 3600 | 8192 | 512 | 4096 | 8192 | 1024 |
+| Profile | wall s | CPU s | memory MB | processes | file MB | disk MB | open files | CPUs |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `engine` | 120 | 480 | 4096 | 512 | 1024 | 2048 | 1024 | 4 |
+| `agent` | 3600 | 3600 | 2048 | 128 | 64 | 256 | 256 | 0 |
+| `slicer` | 900 | 3600 | 8192 | 512 | 4096 | 8192 | 1024 | 0 |
 
 `--memory-mb` limits both the address space of each process and the resident memory of the whole
 tree. `--max-processes` counts tasks, so threads count; a tree that reaches it is killed (exit
-123). `--cpu-seconds` is per process.
+123). `--cpu-seconds` is per process, summed over its threads.
+
+`--cpus N` (Linux): when the launcher may run on more than N CPUs, the program starts with a CPU
+affinity mask of N of them, chosen by the launcher: one thread per core before any second thread
+of a core, then the highest maximum frequency (`cpufreq/cpuinfo_max_freq`), then the lowest CPU
+number; with nothing readable in `/sys`, the lowest-numbered CPUs of the mask. 0 leaves the
+launcher's own mask. The mask is a hint for the size of the program's thread pools, for a
+library that sizes its pool from it (measured: manifold3d's oneTBB starts 31 workers on 32 CPUs
+and 3 under a 4-CPU mask; OpenCascade's own pool counts the machine's CPUs and is not narrowed),
+and a courtesy to the rest of the machine; it is NOT a limit. The program may widen it again,
+and then only reaches its CPU-time limit sooner.
+
 `--max-file-mb` is the size of one file; `--max-disk-mb` is everything in the job folder
 together (each file counts for the larger of its length and the space it occupies), which the
 launcher adds up while the job runs. The job folder may also hold at most

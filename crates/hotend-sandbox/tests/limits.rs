@@ -1296,6 +1296,92 @@ time.sleep(120)
     }
 }
 
+/// The CPUs of this process's own mask, which the launcher inherits.
+fn own_mask() -> Vec<usize> {
+    // SAFETY: a zeroed cpu_set_t is a valid empty set; the kernel fills it.
+    let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+    // SAFETY: as above.
+    let result =
+        unsafe { libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) };
+    assert_eq!(result, 0);
+    (0..libc::CPU_SETSIZE as usize)
+        // SAFETY: reads a bit within the set's size.
+        .filter(|cpu| unsafe { libc::CPU_ISSET(*cpu, &set) })
+        .collect()
+}
+
+fn own_cpus() -> usize {
+    own_mask().len()
+}
+
+/// What the program sees of its CPU mask: `os.sched_getaffinity(0)`, as a sorted list.
+const PRINT_MASK: &str =
+    "print('mask=' + ','.join(str(c) for c in sorted(os.sched_getaffinity(0))))\n";
+
+fn printed_mask(run: &Run) -> Vec<usize> {
+    let line = run
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("mask="))
+        .unwrap_or_else(|| panic!("no mask printed: {run}"));
+    line.split(',').map(|cpu| cpu.parse().unwrap()).collect()
+}
+
+#[test]
+fn a_job_sees_at_most_its_cpus() {
+    if !sandbox_available("a_job_sees_at_most_its_cpus") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        let mut policy = policy(Profile::Engine, job.path(), namespaces);
+        policy.limits.cpus = 2;
+        let run = run_python(&policy, PRINT_MASK);
+        assert_eq!(run.code, Some(0), "{run}");
+        assert_eq!(printed_mask(&run).len(), own_cpus().min(2), "{run}");
+        // 0 leaves the launcher's mask to the job.
+        policy.limits.cpus = 0;
+        let run = run_python(&policy, PRINT_MASK);
+        assert_eq!(printed_mask(&run).len(), own_cpus(), "{run}");
+    }
+}
+
+#[test]
+fn a_mask_no_larger_than_the_cpus_is_left_alone() {
+    if !sandbox_available("a_mask_no_larger_than_the_cpus_is_left_alone") {
+        return;
+    }
+    if own_cpus() < 3 {
+        eprintln!("SKIPPED: this machine has fewer than three CPUs");
+        return;
+    }
+    let job = tempfile::tempdir().unwrap();
+    let mut policy = policy(Profile::Engine, job.path(), true);
+    policy.limits.cpus = 4;
+    let mut command = python_command(&policy, PRINT_MASK);
+    // A small machine: the launcher itself may run on two CPUs, the last two of its mask.
+    let own = own_mask();
+    let small: Vec<usize> = own[own.len() - 2..].to_vec();
+    // SAFETY: a zeroed cpu_set_t is a valid empty set.
+    let mut narrow: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+    for cpu in &small {
+        // SAFETY: `cpu` came from a set of this size.
+        unsafe { libc::CPU_SET(*cpu, &mut narrow) };
+    }
+    // SAFETY: the closure only makes one system call between fork and exec.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut command, move || {
+            if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &narrow) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let run = run(command);
+    assert_eq!(run.code, Some(0), "{run}");
+    assert_eq!(printed_mask(&run), small, "{run}");
+}
+
 #[test]
 fn busy_loop_is_stopped() {
     if !sandbox_available("busy_loop_is_stopped") {

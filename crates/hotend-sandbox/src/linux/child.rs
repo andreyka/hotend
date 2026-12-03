@@ -7,7 +7,7 @@ use std::convert::Infallible;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 
-use super::{Context, ProcessCap, caps, fs, namespaces, nproc, seccomp};
+use super::{Context, ProcessCap, affinity, caps, fs, namespaces, nproc, seccomp};
 use crate::error::EXIT_SANDBOX_FAILED;
 use crate::unix::{self, ChildFailure, cvt};
 
@@ -130,6 +130,10 @@ fn confine(context: &Context<'_>, is_program: bool) -> Result<Option<OwnedFd>, C
     // SAFETY: umask cannot fail.
     unsafe { libc::umask(0o022) };
     unix::reset_signals_for_exec();
+    // A hint for the size of the program's thread pools, not a confinement (`affinity`).
+    if let Some(cpus) = &context.cpus {
+        affinity::apply(cpus);
+    }
 
     let limits = &context.limits;
     let rlimits = [

@@ -13,7 +13,7 @@ usage: hotend-sandbox run --profile <engine|agent|slicer> --job <dir>
            [--ro <path>]... [--env <NAME>]...
            [--wall-seconds N] [--cpu-seconds N] [--memory-mb N]
            [--max-processes N] [--max-file-mb N] [--max-disk-mb N]
-           [--max-open-files N] [--no-namespaces] -- <program> [args]...
+           [--max-open-files N] [--cpus N] [--no-namespaces] -- <program> [args]...
        hotend-sandbox probe
 
 exit codes: the program's own code; 128+N when it died from signal N;
@@ -59,7 +59,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<RunCommand, San
             "--ro" => read_only.push(PathBuf::from(value("a path")?)),
             "--env" => env_allowlist.push(utf8(value("a variable name")?)?),
             "--wall-seconds" | "--cpu-seconds" | "--memory-mb" | "--max-processes"
-            | "--max-file-mb" | "--max-disk-mb" | "--max-open-files" => {
+            | "--max-file-mb" | "--max-disk-mb" | "--max-open-files" | "--cpus" => {
                 let text = utf8(value("a number")?)?;
                 let number = text
                     .parse::<u64>()
@@ -110,6 +110,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<RunCommand, San
             "--max-processes" => &mut policy.limits.max_processes,
             "--max-file-mb" => &mut policy.limits.max_file_mb,
             "--max-disk-mb" => &mut policy.limits.max_disk_mb,
+            "--cpus" => &mut policy.limits.cpus,
             _ => &mut policy.limits.max_open_files,
         };
         *field = number;

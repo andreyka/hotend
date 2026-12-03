@@ -69,6 +69,7 @@ started nothing.
 | memory of one process (`--memory-mb`) | kernel: `RLIMIT_AS` | exact; the allocation fails |
 | memory of the whole tree (`--memory-mb`) | supervisor: resident memory of every process of the group, added up from `/proc/<pid>/stat` | polled every 100 ms, every 10 ms above half the limit; the tree can overshoot by what it touches between two polls. Not kernel-enforced |
 | CPU time of one process (`--cpu-seconds`) | kernel: `RLIMIT_CPU`, soft = hard, so SIGKILL | exact, per process |
+| CPUs offered (`--cpus`) | nothing: the launcher starts the program on that many CPUs (`sched_setaffinity`), a hint for its thread pools | NOT a limit: the program may widen the mask again and then only reaches its CPU-time limit sooner |
 | wall clock (`--wall-seconds`) | supervisor: a deadline on the wait for the first process; then the tree is killed, exit 124 | exact to a few milliseconds while the launcher runs; the watchdog covers a dead launcher; nothing covers a kernel that stops scheduling (section 5) |
 | number of processes (`--max-processes`) | kernel, by one of three mechanisms (next table); the supervisor's exact count kills a tree that reaches the limit, exit 123 | next table |
 | size of one file (`--max-file-mb`) | kernel: `RLIMIT_FSIZE` | exact |

@@ -26,6 +26,7 @@
 //! The process cap is never left to the supervisor's polling alone: [`ProcessCap`] names
 //! the kernel mechanism a job gets, and a launcher that finds none starts nothing.
 
+mod affinity;
 mod caps;
 mod cgroup;
 mod child;
@@ -167,6 +168,9 @@ pub(crate) struct Context<'a> {
     pub launcher_pid: libc::pid_t,
     /// A warm start: the child closes the job folder until the go.
     pub seal: bool,
+    /// The CPUs the job starts on ([`Limits::cpus`]), chosen by the launcher
+    /// ([`affinity::choose`]); `None` leaves the launcher's own mask.
+    pub cpus: Option<libc::cpu_set_t>,
 }
 
 impl Backend for LinuxBackend {
@@ -331,6 +335,12 @@ impl Backend for LinuxBackend {
 
         let mut limitations = vec![
             "existence and metadata (stat) of files outside the sandbox are visible".to_owned(),
+            "the CPU mask a job starts with (cpus: that many CPUs, one thread per core first, \
+             then the fastest) is a hint for a library that sizes its thread pool from it \
+             (manifold3d's oneTBB does; OpenCascade's pool counts the machine's CPUs) and a \
+             courtesy to the rest of the machine, not a limit: the job may widen it again, \
+             and then only reaches its CPU-time limit sooner"
+                .to_owned(),
             "two allowances the kernel keeps per user account are not capped per job: \
              epoll watches (fs.epoll.max_user_watches) and pipe buffer memory \
              (fs.pipe-user-pages-soft); a job that uses them up makes epoll_ctl fail, or \
@@ -517,6 +527,7 @@ fn launch(
         gid,
         launcher_pid,
         seal: warm.is_some(),
+        cpus: affinity::job_mask(policy.limits.cpus),
     };
     let discard = |cgroup: Option<cgroup::JobCgroup>| {
         if let Some(cgroup) = cgroup {
