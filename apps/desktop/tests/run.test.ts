@@ -82,8 +82,31 @@ describe("a run as it streams", () => {
       "Wrote the model · v1",
       "The model did not build, trying again",
       "Looked at it",
-      "Did something else",
+      "Took another step",
     ]);
+  });
+
+  it("names the other tools in plain words, and says so when one fails", () => {
+    const step = (name: string, ok: boolean) => {
+      let run = reduceRun(startRun("r1", "p1"), agent({ type: "tool_start", name, tool_call_id: "c1" }));
+      const live = workLine(run);
+      run = reduceRun(run, agent({ type: "tool_end", name, tool_call_id: "c1", ok, summary: "", images: 0 }));
+      return [live, finishedSteps(run)[0]?.text];
+    };
+    expect(step("sweep_parameters", true)).toEqual(["Trying a few sizes…", "Tried a few sizes"]);
+    expect(step("sweep_parameters", false)).toEqual(["Trying a few sizes…", "Could not try those sizes"]);
+    expect(step("print_plan", true)).toEqual(["Looking at the print plan…", "Looked at the print plan"]);
+    expect(step("list_print_profiles", true)).toEqual(["Looking up the print settings…", "Looked up the print settings"]);
+    expect(step("snapshot_model", true)).toEqual(["Saving a snapshot…", "Saved a snapshot"]);
+    expect(step("snapshot_model", false)).toEqual(["Saving a snapshot…", "Could not save the snapshot"]);
+    expect(step("web_search", true)).toEqual(["Searching the web…", "Searched the web"]);
+    expect(step("web_search", false)).toEqual(["Searching the web…", "Could not search the web"]);
+    expect(step("web_fetch", true)).toEqual(["Reading a web page…", "Read a web page"]);
+    expect(step("web_fetch", false)).toEqual(["Reading a web page…", "Could not read a web page"]);
+    expect(step("record_source", true)).toEqual(["Saving a source…", "Saved a source"]);
+    expect(step("record_source", false)).toEqual(["Saving a source…", "Could not save a source"]);
+    // Only a tool this window does not know yet gets the neutral line.
+    expect(step("something_new", true)).toEqual(["Working…", "Took another step"]);
   });
 
   it("keeps how a run ended badly", () => {

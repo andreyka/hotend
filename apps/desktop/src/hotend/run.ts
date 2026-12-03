@@ -216,6 +216,20 @@ export function workLine(run: RunState): string {
       return S.work.slicing;
     case "propose_print":
       return S.work.proposing;
+    case "sweep_parameters":
+      return S.work.trying;
+    case "print_plan":
+      return S.work.planning;
+    case "list_print_profiles":
+      return S.work.profiles;
+    case "snapshot_model":
+      return S.work.snapshotting;
+    case "web_search":
+      return S.work.searching;
+    case "web_fetch":
+      return S.work.fetching;
+    case "record_source":
+      return S.work.sourcing;
     default:
       return S.work.other;
   }
@@ -263,6 +277,27 @@ function liveSteps(run: RunState): { id: string; text: string }[] {
       case "list_cards":
       case "list_components":
         text = S.steps.read;
+        break;
+      case "sweep_parameters":
+        text = ok ? S.steps.tried : S.steps.triedFailed;
+        break;
+      case "print_plan":
+        text = S.steps.planned;
+        break;
+      case "list_print_profiles":
+        text = S.steps.profiles;
+        break;
+      case "snapshot_model":
+        text = ok ? S.steps.snapshot : S.steps.snapshotFailed;
+        break;
+      case "web_search":
+        text = ok ? S.steps.searched : S.steps.searchFailed;
+        break;
+      case "web_fetch":
+        text = ok ? S.steps.fetched : S.steps.fetchFailed;
+        break;
+      case "record_source":
+        text = ok ? S.steps.sourced : S.steps.sourceFailed;
         break;
       default:
         text = S.steps.other;
