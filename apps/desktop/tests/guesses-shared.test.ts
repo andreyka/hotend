@@ -1,17 +1,19 @@
 // The window's list of guesses is the core's: one engine result, read here and by
 // `hotend_core::guesses` (crates/hotend-core/tests/fixtures/guesses.json), gives the same
-// entries in the same order, the same lines and the same bound on both sides.
+// entries in the same order, the same lines, picked by the same rule, and the same bound on
+// both sides.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { EngineResult, Guess } from "@/lib/core";
 import { sized } from "@/hotend/format";
-import { GUESS_LINES, guessLine } from "@/hotend/inspector/PrintPanel";
+import { GUESS_LINES, guessLine, shownGuesses } from "@/hotend/inspector/PrintPanel";
 import { proofOf } from "@/hotend/proof";
 import { S } from "@/hotend/strings";
 
-type Fixture = { guess_lines: number; result: EngineResult; entries: Guess[]; lines: string[] };
+type Picks = { kinds: string; picked: number[]; more: number };
+type Fixture = { guess_lines: number; result: EngineResult; entries: Guess[]; lines: string[]; picks: Picks[] };
 
 const fixture = JSON.parse(
   readFileSync(join(import.meta.dirname, "../../../crates/hotend-core/tests/fixtures/guesses.json"), "utf8"),
@@ -34,13 +36,41 @@ describe("the guesses of the shared fixture", () => {
     expect(proof.toMeasure).toBe(fixture.entries.length);
   });
 
-  it("show the dialog's lines, with the core's bound", () => {
+  it("show the dialog's lines, picked by the core's rule, with the core's bound", () => {
     expect(GUESS_LINES).toBe(fixture.guess_lines);
-    const more = fixture.entries.length - GUESS_LINES;
-    const lines = [...fixture.entries.slice(0, GUESS_LINES).map(guessLine), ...(more > 0 ? [S.print.guess.more(more)] : [])];
+    const { shown, more } = shownGuesses(fixture.entries);
+    const lines = [...shown.map(guessLine), ...(more > 0 ? [S.print.guess.more(more)] : [])];
     expect(lines).toEqual(fixture.lines);
     for (const word of [/will fit/i, /\bfine\b/i, /\bok\b/i, /\bsafe\b/i, /\bdeg\b/]) {
       expect(lines.join("\n")).not.toMatch(word);
+    }
+    // Both kinds side by side: a question with no size behind it first, then a size.
+    expect(shown.map((guess) => guess.value === null || guess.value === undefined)).toEqual([true, false, true, false, true, false]);
+  });
+});
+
+describe("which guesses of a long list get a line", () => {
+  // Entry i from letter i, as the core's test builds it: a = no size behind it, s = a guessed
+  // size a requirement rests on, u = a guessed size no requirement lists.
+  const lettered = (kinds: string): Guess[] =>
+    [...kinds].map((kind, index) => ({
+      label: String(index),
+      value: kind === "a" ? null : 1,
+      unit: kind === "a" ? "" : "mm",
+      note: null,
+      requirement: kind === "u" ? null : `r${String(index)}`,
+    }));
+
+  it("are the core's picks: turns between the two queues, the unlisted sizes last", () => {
+    expect(fixture.picks.length).toBeGreaterThanOrEqual(6);
+    for (const pick of fixture.picks) {
+      const all = lettered(pick.kinds);
+      const { shown, more } = shownGuesses(all);
+      expect(
+        shown.map((guess) => Number(guess.label)),
+        pick.kinds,
+      ).toEqual(pick.picked);
+      expect(more, pick.kinds).toBe(pick.more);
     }
   });
 });

@@ -27,8 +27,14 @@
 //!   stands for, or change it in Sizes", then ". Note: <note>" when the requirement has one;
 //!   "To measure: <question>" for an entry with no size.
 //! - A list that is shown is bounded: at most [`GUESS_LINES`] lines, then one line that
-//!   counts the rest; the cut is from the end, so the guesses a requirement rests on are the
-//!   last to go.
+//!   counts the rest. Which entries get a line is decided here only ([`shown`]; the window's
+//!   `shownGuesses` mirrors it, the shared fixture pins both): a list of [`GUESS_LINES`] or
+//!   fewer is shown whole, in its order. A longer one takes turns between two queues, each in
+//!   the list's order, starting with the first: the entries with no size behind them (a
+//!   device's question, a requirement that is itself a guess), and the guessed sizes a
+//!   requirement rests on. When one queue is empty the other fills the rest; guessed sizes no
+//!   requirement lists get a line only when both are empty. The lines are in the order
+//!   picked.
 
 use serde::{Deserialize, Serialize};
 
@@ -248,14 +254,37 @@ fn note_of(result: &EngineResult, id: &str) -> Option<String> {
         .filter(|note| !note.is_empty())
 }
 
-/// The guesses a list shows, at most [`GUESS_LINES`], and how many more there are: the cut
-/// is from the end.
-pub fn shown(guesses: &[Guess]) -> (&[Guess], usize) {
+/// The guesses a list shows, at most [`GUESS_LINES`] in the order picked, and how many more
+/// there are. Up to [`GUESS_LINES`] entries: all of them, in their order. More: turns between
+/// the entries with no size behind them and the guessed sizes a requirement rests on, each
+/// queue in the list's order and the first queue first; when one is empty the other fills
+/// the rest, and the guessed sizes no requirement lists come only after both.
+pub fn shown(guesses: &[Guess]) -> (Vec<&Guess>, usize) {
     if guesses.len() <= GUESS_LINES {
-        (guesses, 0)
-    } else {
-        (&guesses[..GUESS_LINES], guesses.len() - GUESS_LINES)
+        return (guesses.iter().collect(), 0);
     }
+    let mut asked = guesses.iter().filter(|guess| guess.value.is_none());
+    let mut resting = guesses
+        .iter()
+        .filter(|guess| guess.value.is_some() && guess.requirement.is_some());
+    let unlisted = guesses
+        .iter()
+        .filter(|guess| guess.value.is_some() && guess.requirement.is_none());
+    let mut picked: Vec<&Guess> = Vec::with_capacity(GUESS_LINES);
+    let mut asked_next = true;
+    while picked.len() < GUESS_LINES {
+        let next = if asked_next {
+            asked.next().or_else(|| resting.next())
+        } else {
+            resting.next().or_else(|| asked.next())
+        };
+        let Some(guess) = next else { break };
+        picked.push(guess);
+        asked_next = !asked_next;
+    }
+    let room = GUESS_LINES - picked.len();
+    picked.extend(unlisted.take(room));
+    (picked, guesses.len() - GUESS_LINES)
 }
 
 fn is_word(c: char) -> bool {
@@ -445,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shown_list_is_cut_from_the_end() {
+    fn the_guessed_sizes_no_requirement_lists_are_the_first_left_out() {
         let mut result = case();
         for index in 0..8 {
             let name = format!("extra_{index}");
@@ -478,6 +507,58 @@ mod tests {
         assert_eq!(found, expected);
         let shown_lines: Vec<String> = serde_json::from_value(fixture["lines"].clone()).unwrap();
         assert_eq!(lines(&found), shown_lines);
+    }
+
+    /// An entry of a list written as one letter (`a`: no size behind it, `s`: a guessed size
+    /// a requirement rests on, `u`: a guessed size no requirement lists), labelled with its
+    /// place: the shared fixture's `picks`, which the window's test builds the same way.
+    fn lettered(kinds: &str) -> Vec<Guess> {
+        kinds
+            .chars()
+            .enumerate()
+            .map(|(index, kind)| Guess {
+                label: index.to_string(),
+                value: (kind != 'a').then_some(1.0),
+                unit: if kind == 'a' { "" } else { "mm" }.to_owned(),
+                note: None,
+                requirement: (kind != 'u').then(|| format!("r{index}")),
+            })
+            .collect()
+    }
+
+    /// Which entries of a long list get a line: turns between the two queues, the first one
+    /// first, the other filling in when one is empty, the unlisted sizes last; a short list
+    /// whole and in its order. The window's test reads the same cases.
+    #[test]
+    fn the_shared_fixture_picks_the_lines_the_window_picks() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/guesses.json")).unwrap();
+        let cases = fixture["picks"].as_array().unwrap();
+        assert!(cases.len() >= 6);
+        for case in cases {
+            let kinds = case["kinds"].as_str().unwrap();
+            let all = lettered(kinds);
+            let (picked, more) = shown(&all);
+            let at: Vec<usize> = picked
+                .iter()
+                .map(|guess| guess.label.parse().unwrap())
+                .collect();
+            let expected: Vec<usize> = serde_json::from_value(case["picked"].clone()).unwrap();
+            assert_eq!(at, expected, "{kinds}");
+            assert_eq!(json!(more), case["more"], "{kinds}");
+            assert_eq!(picked.len() + more, all.len(), "{kinds}");
+        }
+        // The fixture's own list holds more than three of each queue and some unlisted sizes,
+        // and its lines show both queues side by side.
+        let result: EngineResult = serde_json::from_value(fixture["result"].clone()).unwrap();
+        let found = guesses(&result);
+        let count = |keep: &dyn Fn(&Guess) -> bool| found.iter().filter(|g| keep(g)).count();
+        assert!(count(&|g| g.value.is_none()) > 3);
+        assert!(count(&|g| g.value.is_some() && g.requirement.is_some()) > 3);
+        assert!(count(&|g| g.requirement.is_none()) >= 2);
+        let (picked, _) = shown(&found);
+        let kinds: Vec<bool> = picked.iter().map(|g| g.value.is_none()).collect();
+        assert_eq!(kinds, [true, false, true, false, true, false]);
     }
 
     #[test]

@@ -631,7 +631,7 @@ describe("the guesses before a print (the review said only how many numbers were
       guesses,
     }) as unknown as PrintReview;
 
-  it("names each guess with what to measure, as the dialog does: six at most, cut from the end", async () => {
+  it("names each guess with what to measure, as the dialog does: six at most, picked as the core picks them", async () => {
     const guesses = [
       guess("Camera width", 60, "width of the bump, to where the back is flat", "camera_opening"),
       guess("Camera height", 20.5, null, "camera_opening"),
@@ -641,10 +641,12 @@ describe("the guesses before a print (the review said only how many numbers were
     ];
     await open({}, <PrintPanel />, { slice: slice(1), preparation: plates(1), review: review(guesses), wantReview: true });
     const lines = [...screen.getByTestId("review-guesses").querySelectorAll("li")].map((line) => line.textContent);
+    // The device's question first, then the sizes a requirement rests on, then the sizes no
+    // requirement lists; the last of those are counted.
     expect(lines).toEqual([
+      "To measure: Sample phone (invented): Does a plug go into the USB-C receptacle?",
       "Guess: Camera width 60 mm, measure the real thing it stands for, or change it in Sizes. Note: width of the bump, to where the back is flat",
       "Guess: Camera height 20.5 mm, measure the real thing it stands for, or change it in Sizes",
-      "To measure: Sample phone (invented): Does a plug go into the USB-C receptacle?",
       "Guess: Tilt 15°, measure the real thing it stands for, or change it in Sizes",
       "Guess: Extra 0 1 mm, measure the real thing it stands for, or change it in Sizes",
       "Guess: Extra 1 1 mm, measure the real thing it stands for, or change it in Sizes",

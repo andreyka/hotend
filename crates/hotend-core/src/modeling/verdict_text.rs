@@ -282,12 +282,14 @@ fn says_more(verdict: &Printability, blocked: &PartBlocked) -> bool {
 }
 
 /// One `question` row per guess a requirement of the model or a device's data rests on
-/// ([`crate::guesses`], in the engine's order): for a guessed size "<label> <value> <unit> is
+/// ([`crate::guesses`]): for a guessed size "<label> <value> <unit> is
 /// Hotend's guess. Measure the real thing it stands for.", then " Note: <note>." when the
 /// requirement has one; for a question with no size behind it, the question's text. At most
-/// [`crate::guesses::GUESS_LINES`], then one row that counts the rest: the cut is from the
-/// end. Guessed sizes no requirement lists have no row here (the proof and the Print review
-/// name them). `None` when the catalogue cannot be read.
+/// [`crate::guesses::GUESS_LINES`], picked as every shown list of guesses is
+/// ([`crate::guesses::shown`]: turns between the questions with no size behind them and the
+/// guessed sizes, in the order picked), then one row that counts the rest. Guessed sizes no
+/// requirement lists have no row here (the proof and the Print review name them). `None`
+/// when the catalogue cannot be read.
 pub fn guess_rows(guesses: &[crate::guesses::Guess]) -> Option<Vec<VerdictRow>> {
     let book = RuleBook::builtin().ok()?;
     let catalogue = book.catalogue();
@@ -1037,7 +1039,8 @@ pub(crate) mod tests {
             rows(&all[1]).unwrap()
         );
         assert!(with_guesses(Vec::new(), &guesses).is_empty());
-        // Six at most, then one row that counts the rest; the cut is from the end.
+        // Six at most, picked by turns between the questions with no size behind them and
+        // the guessed sizes (a question first), then one row that counts the rest.
         for index in 0..7 {
             guesses.push(guess(
                 &format!("Extra {index}"),
@@ -1057,16 +1060,30 @@ pub(crate) mod tests {
                 requirement: Some("sample_phone_usb_c".into()),
             },
         );
+        guesses.push(crate::guesses::Guess {
+            label: "Sample phone (invented): Does the camera plateau fit the opening?".into(),
+            value: None,
+            unit: String::new(),
+            note: None,
+            requirement: Some("sample_phone_camera_plateau".into()),
+        });
         let asked = guess_rows(&guesses).unwrap();
         assert_eq!(asked.len(), 7);
-        assert!(asked[0].text.starts_with("Camera width 60 mm"));
-        assert!(asked[1].text.starts_with("Camera height 20.5 mm"));
         assert_eq!(
-            asked[2].text,
+            asked[0].text,
             "Sample phone (invented): Does a plug go into the USB-C receptacle?"
         );
+        assert!(asked[1].text.starts_with("Camera width 60 mm"));
+        assert_eq!(
+            asked[2].text,
+            "Sample phone (invented): Does the camera plateau fit the opening?"
+        );
+        assert!(asked[3].text.starts_with("Camera height 20.5 mm"));
+        assert!(asked[4].text.starts_with("Extra 0 1 mm"));
+        assert!(asked[5].text.starts_with("Extra 1 1 mm"));
+        assert_eq!(asked[5].key, "guess:5");
         assert_eq!(asked[6].key, "guess:more");
-        assert_eq!(asked[6].text, "And 4 more guesses.");
+        assert_eq!(asked[6].text, "And 5 more guesses.");
         for row in &asked {
             assert_eq!(row.kind, RowKind::Question);
             assert_eq!(says_never(&row.text), None, "{row:?}");

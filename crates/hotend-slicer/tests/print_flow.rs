@@ -1489,10 +1489,9 @@ async fn the_phone_case_in_tpu_is_planned_for_the_outside_holder_and_its_review_
     assert_eq!(review.pieces, ["case"]);
     // The sample phone's own questions are guesses with no size behind them: they reach the
     // review (whose lines the confirmation and the CLI show) and the print verdict's rows,
-    // after the guesses the contract rests on. On this model those fill the six lines, so the
-    // phone's questions are counted in the last line and the last row, never dropped
-    // silently. (`hotend-core/tests/fixtures/guesses.json` pins a phone question on a line
-    // and a row of their own.)
+    // side by side with the guessed sizes the contract rests on (the lines take turns between
+    // the two, `hotend_core::guesses::shown`): when both kinds exist, each has a line and a
+    // row of its own, the first of each among them.
     use hotend_core::guesses::{GUESS_LINES, lines};
     use hotend_core::modeling::verdict_text::RowKind;
     let device: Vec<usize> = review
@@ -1523,19 +1522,46 @@ async fn the_phone_case_in_tpu_is_planned_for_the_outside_holder_and_its_review_
         .filter(|row| row.kind == RowKind::Question)
         .map(|row| row.text.as_str())
         .collect();
+    // The first question with no size behind it: a line and a row of its own.
+    let asked = review.guesses.iter().find(|g| g.value.is_none()).unwrap();
+    assert!(
+        shown.contains(&format!("To measure: {}", asked.label)),
+        "{shown:#?}"
+    );
+    assert!(questions.contains(&asked.label.as_str()), "{questions:#?}");
+    // The first guessed size the contract rests on, when there is one (this model has both
+    // kinds): a line and a row too.
+    let sized = review
+        .guesses
+        .iter()
+        .find(|g| g.value.is_some() && g.requirement.is_some());
+    assert!(sized.is_some(), "{:?}", review.guesses);
+    if let Some(sized) = sized {
+        let words = sized.words().unwrap();
+        assert!(
+            shown
+                .iter()
+                .any(|line| line.starts_with(&format!("Guess: {words}, "))),
+            "{shown:#?}"
+        );
+        assert!(
+            questions
+                .iter()
+                .any(|row| row.starts_with(&format!("{words} is Hotend's guess."))),
+            "{questions:#?}"
+        );
+    }
+    // The rest is counted in the last line and the last row, never dropped silently.
+    if review.guesses.len() > GUESS_LINES {
+        let more = review.guesses.len() - GUESS_LINES;
+        assert_eq!(shown.last().unwrap(), &format!("Guess: and {more} more"));
+    }
     let resting = review
         .guesses
         .iter()
         .filter(|g| g.requirement.is_some())
         .count();
-    if device[0] < GUESS_LINES {
-        let text = &review.guesses[device[0]].label;
-        assert!(shown.contains(&format!("To measure: {text}")), "{shown:#?}");
-        assert!(questions.contains(&text.as_str()), "{questions:#?}");
-    } else {
-        let more = review.guesses.len() - GUESS_LINES;
-        assert_eq!(shown.last().unwrap(), &format!("Guess: and {more} more"));
-        assert!(resting > GUESS_LINES, "{resting}");
+    if resting > GUESS_LINES {
         let counted = format!("And {} more guesses.", resting - GUESS_LINES);
         assert!(questions.contains(&counted.as_str()), "{questions:#?}");
     }

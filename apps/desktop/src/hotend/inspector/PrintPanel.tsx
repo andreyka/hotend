@@ -423,18 +423,46 @@ export function guessLine(guess: Guess): string {
 }
 
 /**
+ * Which guesses get a line, and how many more are counted: the core's rule
+ * (`hotend_core::guesses::shown`), which the shared fixture pins on both sides. Up to
+ * `GUESS_LINES`: all of them, in their order. More: turns between the entries with no size
+ * behind them and the guessed sizes a requirement rests on, each in the list's order and the
+ * first queue first; when one is empty the other fills the rest, and the guessed sizes no
+ * requirement lists come only after both. The lines are in the order picked.
+ */
+export function shownGuesses<T extends Pick<Guess, "value" | "requirement">>(guesses: readonly T[]): { shown: T[]; more: number } {
+  if (guesses.length <= GUESS_LINES) return { shown: [...guesses], more: 0 };
+  const sized = (guess: T) => guess.value !== null && guess.value !== undefined;
+  const listed = (guess: T) => guess.requirement !== null && guess.requirement !== undefined;
+  const asked = guesses.filter((guess) => !sized(guess));
+  const resting = guesses.filter((guess) => sized(guess) && listed(guess));
+  const unlisted = guesses.filter((guess) => sized(guess) && !listed(guess));
+  const shown: T[] = [];
+  let askedNext = true;
+  while (shown.length < GUESS_LINES) {
+    const [first, second] = askedNext ? [asked, resting] : [resting, asked];
+    const next = first.shift() ?? second.shift();
+    if (next === undefined) break;
+    shown.push(next);
+    askedNext = !askedNext;
+  }
+  shown.push(...unlisted.slice(0, GUESS_LINES - shown.length));
+  return { shown, more: guesses.length - GUESS_LINES };
+}
+
+/**
  * The guesses of the version, as the confirmation dialog lists them (`confirm.rs`): a
  * guessed size with what to do and the requirement's note, a question with no size behind
- * it in its own words; those a requirement or a device rests on first, at most six, the rest
+ * it in its own words; at most six, picked as the core picks them (`shownGuesses`), the rest
  * counted. They do not stop the print; the person decides knowing them.
  */
 function Guesses({ review }: { review: PrintReview }) {
   const guesses = review.guesses ?? [];
   if (guesses.length === 0) return null;
-  const more = guesses.length - GUESS_LINES;
+  const { shown, more } = shownGuesses(guesses);
   return (
     <ul className="t-ui space-y-0.5 text-app-text-2" data-testid="review-guesses">
-      {guesses.slice(0, more > 0 ? GUESS_LINES : guesses.length).map((guess, index) => (
+      {shown.map((guess, index) => (
         <li key={`${guess.label}:${String(index)}`} className="flex gap-2">
           <StatusIcon kind="question" className="mt-px" />
           <span className="min-w-0 flex-1">{guessLine(guess)}</span>

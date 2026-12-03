@@ -761,7 +761,9 @@ mod tests {
     }
 
     /// The guesses are listed as the window and the confirmation list them: the same lines,
-    /// in the same order, six at most and the rest counted; a script's text stays on its line.
+    /// six at most, picked in the same order (a question with no size behind it first, then a
+    /// size a requirement rests on, the sizes no requirement lists last), the rest counted; a
+    /// script's text stays on its line.
     #[test]
     fn the_guesses_are_the_lines_of_the_window_and_the_dialog() {
         let mut guessed = review("Print file \"plate_1.gcode.3mf\".");
@@ -807,9 +809,9 @@ mod tests {
         assert_eq!(
             listed,
             [
+                "To measure: Sample phone (invented): Does a plug go into the USB-C receptacle?",
                 "Guess: Camera width 60 mm, measure the real thing it stands for, or change it in \
                  Sizes. Note: width of the bump plan: forged",
-                "To measure: Sample phone (invented): Does a plug go into the USB-C receptacle?",
                 "Guess: Tilt 15°, measure the real thing it stands for, or change it in Sizes",
                 "Guess: Extra 0 1, measure the real thing it stands for, or change it in Sizes",
                 "Guess: Extra 1 1, measure the real thing it stands for, or change it in Sizes",

@@ -2815,12 +2815,14 @@ sentence for a block; people read it as `verdict_rows`, never as these fields.
   otherwise, or for a verdict stored without `made_for`, the one row `other_settings`
   (`question`): made for other settings, build again to judge it for the current ones. Either
   way, and in the print summary's rows (`summary_rows`), each guess a requirement or a
-  device's data rests on is one `question` row (`guess:<n>`, `verdict_text::with_guesses`, in
-  the engine's order, `hotend_core::guesses`): for a guessed size "<label> <value> <unit> is
+  device's data rests on is one `question` row (`guess:<n>`, `verdict_text::with_guesses`,
+  `hotend_core::guesses`): for a guessed size "<label> <value> <unit> is
   Hotend's guess. Measure the real thing it stands for.", then " Note: <note>." when the
   requirement has a note; for a question with no size behind it (a requirement that is itself
   a guess, a fit not yet tried that cannot be checked, a bought device's number) the
-  question's own text. Six at most, then `guess:more` "And N more guesses."; they come after
+  question's own text. Six at most, picked as every shown list of guesses is
+  (`hotend_core::guesses::shown`, below) and in the order picked, then `guess:more` "And N
+  more guesses."; they come after
   the rows that open with a problem and before every other row, so neither opens with a plain
   fact while a guess is open. Guessed sizes no requirement lists have no row there. Nothing is
   blocked by them. The
@@ -3566,9 +3568,16 @@ review` do (`PrintReview.guesses`, `hotend_core::guesses`, the window's own list
 entry for entry): "Guess: <label> <value> <unit>, measure the real thing it stands for, or
 change it in Sizes", then ". Note: <note>" when the requirement has a note, for a guessed
 size; "To measure: <question>" for an open question with no size behind it (its `value` is
-`null`). The engine's questions in its order, those a requirement or a device rests on first,
-then the guessed sizes no requirement lists; six lines at most, then "Guess: and N more", cut
-from the end; nothing blocks the print. The review's "?" mark counts every entry a
+`null`). The full list keeps the engine's order: those a requirement or a device rests on
+first, then the guessed sizes no requirement lists. Six or fewer are shown whole, in that
+order. A longer list gets six lines, picked by one rule in the core
+(`hotend_core::guesses::shown`, mirrored by the window's `shownGuesses`, both pinned by
+`crates/hotend-core/tests/fixtures/guesses.json`): turns between two queues, each in the
+list's order and starting with the first, the entries with no size behind them (a device's
+question, a requirement that is itself a guess) and the guessed sizes a requirement rests on;
+when one queue is empty the other fills the rest, and guessed sizes no requirement lists get
+a line only when both are empty. The lines are in the order picked, then "Guess: and N more";
+nothing blocks the print. The review's "?" mark counts every entry a
 requirement or a device rests on, with a size or without. Then, after a hand-off, it says whether Bambu Connect was asked to
 import the file (`detail.opened`), the file's path (its Windows form where it has one) and
 what to do in Bambu Connect. The settings' printer page has the "Bambu Connect hand-off

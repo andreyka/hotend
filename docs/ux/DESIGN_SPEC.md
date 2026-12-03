@@ -1281,7 +1281,9 @@ group of Sizes, and one row is open at a time:
   width 120 mm, measure the real thing it stands for, or change it in Sizes", with ". Note:
   <note>" after it when the requirement has one, and "To measure: <question>" for a question
   with no size behind it, such as a bought device's number (six at most, then "Guess: and N
-  more").
+  more"; past six, the lines take turns between the questions with no size behind them and
+  the guessed sizes a requirement rests on, the device's question first, and the sizes no
+  requirement lists come last: the core's pick, `hotend_core::guesses::shown`).
   It is the maker's product and their filament.
 
 ### 5.5 Versions: the rail, the comparison, undo

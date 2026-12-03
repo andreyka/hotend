@@ -1161,8 +1161,9 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
     }
     // The guesses of the version as the core lists them (`hotend_core::guesses`): a guessed
     // size with the fixed ask and the requirement's note, a question with no size behind it
-    // in its own words; those a requirement or a device rests on first, the rest counted,
-    // cut from the end. Every piece of text from a script or a component file is cleaned to
+    // in its own words; six at most, picked by the core (`hotend_core::guesses::shown`: turns
+    // between the questions with no size behind them and the guessed sizes a requirement
+    // rests on, the sizes no requirement lists last), the rest counted. Every piece of text from a script or a component file is cleaned to
     // one line. They do not stop the print: the person decides knowing them.
     let (guesses, more) = hotend_core::guesses::shown(&review.guesses);
     for guess in guesses {
@@ -1775,9 +1776,17 @@ mod tests {
         let text = confirmation_text("Case", &guessed, false);
         let shown = labelled_rows(&text.body, &["Guess", "To measure"]);
         assert_eq!(shown.len(), 7, "{}", text.body);
-        // The cut is from the end, never the first three.
+        // The device's question first, then the sizes a requirement rests on, then the sizes
+        // no requirement lists; the last of those are counted.
         assert_eq!(
             shown[0],
+            (
+                "To measure",
+                "Sample phone (invented): Does a plug go into the USB-C receptacle?"
+            )
+        );
+        assert_eq!(
+            shown[1],
             (
                 "Guess",
                 "Camera width 60 mm, measure the real thing it stands for, or change it in \
@@ -1785,17 +1794,10 @@ mod tests {
             )
         );
         assert_eq!(
-            shown[1],
+            shown[2],
             (
                 "Guess",
                 "Camera height 20 mm, measure the real thing it stands for, or change it in Sizes"
-            )
-        );
-        assert_eq!(
-            shown[2],
-            (
-                "To measure",
-                "Sample phone (invented): Does a plug go into the USB-C receptacle?"
             )
         );
         assert_eq!(

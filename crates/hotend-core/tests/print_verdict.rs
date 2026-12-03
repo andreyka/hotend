@@ -975,7 +975,18 @@ async fn the_build_verdict_is_the_plan_of_plan_show() {
         part_lines_within_the_plate(&name, &unset_verdict);
         let asked = rows_people_read(&name, &unset);
         if asked > 0 {
-            eprintln!("{name}: {asked} guess row(s) in the verdict");
+            // The kinds of the list, in its order (a: no size behind it, s: a size a
+            // requirement rests on, u: a size no requirement lists): past six, which rows
+            // are shown depends on them.
+            let kinds: String = hotend_core::guesses::guesses(&unset.result)
+                .iter()
+                .map(|guess| match (&guess.value, &guess.requirement) {
+                    (None, _) => 'a',
+                    (Some(_), Some(_)) => 's',
+                    (Some(_), None) => 'u',
+                })
+                .collect();
+            eprintln!("{name}: {asked} guess row(s) in the verdict ({kinds})");
         }
 
         // The plate type chosen: the one the unset verdict assumed.
