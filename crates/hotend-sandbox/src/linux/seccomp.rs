@@ -14,6 +14,8 @@
 //!   no use for: inotify instances (a few hundred per user), POSIX message queues;
 //! - the process tree stays in the launcher's process group (`setsid`/`setpgid` are denied),
 //!   which is what makes the wall-clock kill reach every descendant;
+//! - the core dump limit the launcher set stays as it is (setting `RLIMIT_CORE` is denied;
+//!   reading it, and setting every other limit of the job's own, still works);
 //! - file metadata outside the job folder cannot be changed. Landlock does not cover
 //!   chmod, chown, utime or extended attributes, so these calls are neutralised everywhere:
 //!   mode, owner and timestamp changes report success without doing anything, extended
@@ -381,10 +383,26 @@ fn denied(allow_socketpair: bool) -> Result<Rules, String> {
             cond(0, Len::Dword, Op::Ne, 0xffff_ffff)?,
         ])?],
     );
-    // Resource limits of other processes of the same user.
+    // Resource limits of other processes of the same user; and a new core dump limit for
+    // the job itself. prlimit64(pid, resource, new, old): a null `new` only reads.
+    #[allow(clippy::unnecessary_cast)]
+    let core = libc::RLIMIT_CORE as u64;
     rules.insert(
         libc::SYS_prlimit64,
-        vec![rule(vec![cond(0, Len::Dword, Op::Ne, 0)?])?],
+        vec![
+            rule(vec![cond(0, Len::Dword, Op::Ne, 0)?])?,
+            rule(vec![
+                cond(1, Len::Dword, Op::Eq, core)?,
+                cond(2, Len::Qword, Op::Ne, 0)?,
+            ])?,
+        ],
+    );
+    // The launcher sets the core dump limit to 1, the one value at which the kernel also
+    // refuses a dump to a piped core pattern; a soft limit of 0, which the job could set
+    // under that hard limit, would pipe its whole image to the crash handler again.
+    rules.insert(
+        SYS_SETRLIMIT,
+        vec![rule(vec![cond(0, Len::Dword, Op::Eq, core)?])?],
     );
     Ok(rules)
 }
@@ -642,6 +660,83 @@ mod tests {
                 // Bit 3: another limit can still be set.
                 if libc::getrlimit(libc::RLIMIT_CORE, &mut limit) == 0
                     && libc::setrlimit(libc::RLIMIT_CORE, &limit) == 0
+                {
+                    mask |= 8;
+                }
+                libc::_exit(mask);
+            }
+            let mut status = 0;
+            assert_eq!(libc::waitpid(pid, &mut status, 0), pid);
+            assert!(libc::WIFEXITED(status), "status {status}");
+            libc::WEXITSTATUS(status)
+        };
+        assert_eq!(code, 0b1111, "mask {code:#b}");
+    }
+
+    /// Under the filters every job gets, a process can read its core dump limit but not
+    /// set it, by either system call; other limits of its own can still be set.
+    #[test]
+    fn the_filters_refuse_only_changes_to_the_core_dump_limit() {
+        let _forks = crate::warm::tests::forks();
+        // SAFETY: the forked child only makes system calls and exits; the parent waits
+        // for exactly that child.
+        let code = unsafe {
+            let pid = libc::fork();
+            assert!(pid >= 0);
+            if pid == 0 {
+                let Ok(filters) = build(false) else {
+                    libc::_exit(101)
+                };
+                // Unprivileged processes need this before they may install a filter.
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+                if filters.apply().is_err() {
+                    libc::_exit(102);
+                }
+                let mut limit = libc::rlimit {
+                    rlim_cur: 0,
+                    rlim_max: 0,
+                };
+                let refused =
+                    |result: libc::c_long| result < 0 && *libc::__errno_location() == libc::EPERM;
+                let mut mask = 0;
+                // Bit 0: reading works, also through prlimit64 with no new value.
+                if libc::getrlimit(libc::RLIMIT_CORE, &mut limit) == 0
+                    && libc::syscall(
+                        libc::SYS_prlimit64,
+                        0,
+                        libc::RLIMIT_CORE,
+                        0usize,
+                        &mut limit,
+                    ) == 0
+                {
+                    mask |= 1;
+                }
+                // Bits 1 and 2: setting it, even to what it already is, is refused both
+                // ways; and so is lowering it to 0.
+                if refused(libc::syscall(
+                    libc::SYS_prlimit64,
+                    0,
+                    libc::RLIMIT_CORE,
+                    &limit,
+                    0usize,
+                )) && refused(libc::syscall(
+                    libc::SYS_prlimit64,
+                    0,
+                    libc::RLIMIT_CORE,
+                    &libc::rlimit {
+                        rlim_cur: 0,
+                        rlim_max: limit.rlim_max,
+                    },
+                    0usize,
+                )) {
+                    mask |= 2;
+                }
+                if refused(libc::syscall(SYS_SETRLIMIT, libc::RLIMIT_CORE, &limit)) {
+                    mask |= 4;
+                }
+                // Bit 3: another limit can still be set.
+                if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0
+                    && libc::setrlimit(libc::RLIMIT_NOFILE, &limit) == 0
                 {
                     mask |= 8;
                 }

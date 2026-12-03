@@ -76,7 +76,7 @@ started nothing.
 | size of one file (`--max-file-mb`) | kernel: `RLIMIT_FSIZE` | exact |
 | everything in the job folder (`--max-disk-mb`, 100 000 entries, 64 levels) | supervisor: walks the job folder from outside the sandbox, never following a link; a file counts with the larger of its length and the space it occupies | polled every 100 ms, or four times as long as the last walk took; the job can overshoot by what it writes between two walks. Not kernel-enforced |
 | open files (`--max-open-files`) | kernel: `RLIMIT_NOFILE` | exact, per process |
-| core dumps | kernel: `RLIMIT_CORE` = 0 | none are written |
+| core dumps | kernel: `RLIMIT_CORE` = 1, soft and hard; seccomp: setting `RLIMIT_CORE` (`setrlimit`, `prlimit64` with a new value) returns EPERM | none are written, to a file or to a core pattern that pipes to a program, as on WSL: such a pattern takes a limit of 0 as no limit, and 1 is the value at which the kernel refuses it. Measured on WSL: soft 0 under hard 1 dumps, hence the seccomp rule |
 | queued signals and POSIX timers (no flag: 1024 per job) | kernel: `RLIMIT_SIGPENDING` | exact inside the job's user namespace; without one the count is the user's (section 1.2) |
 | inotify instances, POSIX message queues (no flag: none) | seccomp: `inotify_init`, `inotify_init1` return EPERM, the `mq_*` calls ENOSYS; `RLIMIT_MSGQUEUE` = 0 on top | none can be created (section 1.2) |
 

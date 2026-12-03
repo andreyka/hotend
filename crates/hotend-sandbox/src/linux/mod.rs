@@ -7,7 +7,7 @@
 //! | 0 | pids cgroup, made by the launcher where it can create one; the child is moved into it before it does anything | process cap, exact, also for root |
 //! | 1 | new session (`setsid`), parent-death signal | the tree is one process group; its first process dies with the launcher |
 //! | 2 | user, PID, network, IPC, UTS, mount namespaces (optional) | second barrier for network, other processes and the tree kill |
-//! | 3 | resource limits | memory, CPU, file size, open files, pending signals, no core dumps; the process cap where no cgroup carries it |
+//! | 3 | resource limits | memory, CPU, file size, open files, pending signals, no core dumps (core limit 1, which also stops a dump to a piped core pattern); the process cap where no cgroup carries it |
 //! | 4 | close every inherited descriptor except stdio | no leaked sockets or files |
 //! | 5 | drop all capabilities, `no_new_privs` | no privilege, even as root |
 //! | 6 | Landlock (required, ABI 3+) | filesystem; TCP and signal scoping on newer kernels |
@@ -282,8 +282,10 @@ impl Backend for LinuxBackend {
                 (
                     true,
                     "rlimits: address space and CPU time per process, file size, open files, \
-                     pending signals, no core dumps",
+                     pending signals, no core dumps (core limit 1, which the kernel also \
+                     applies to a core pattern that pipes to a program)",
                 ),
+                (seccomp, "seccomp: the job cannot set its core dump limit"),
                 (
                     seccomp,
                     "seccomp: no inotify instance and no POSIX message queue, which the \

@@ -22,6 +22,13 @@ const MIB: u64 = 1024 * 1024;
 /// even at the limit; only `sigqueue`, real-time signals and `timer_create` fail there.
 pub(crate) const PENDING_SIGNALS: u64 = 1024;
 
+/// The job's core dump limit, soft and hard. A limit of 0 stops only a dump to a file: a
+/// core pattern that pipes to a program (`|/...`, as WSL and many distributions set it)
+/// takes 0 as no limit and receives the whole process image. 1 is the value at which the
+/// kernel refuses a piped dump as well. The seccomp filter keeps the job from setting it
+/// again ([`seccomp::build`]), since a soft limit of 0 under this hard one would dump.
+pub(crate) const CORE_LIMIT: u64 = 1;
+
 /// Entry point of the forked child. `gate` is the pipe on which the launcher says that
 /// the child is where it belongs (in the job's cgroup, when there is one).
 pub(crate) fn run(context: &Context<'_>, status: OwnedFd, gate: OwnedFd) -> ! {
@@ -153,7 +160,7 @@ fn confine(context: &Context<'_>, is_program: bool) -> Result<Option<OwnedFd>, C
             libc::RLIMIT_NOFILE,
             limits.max_open_files,
         ),
-        ("core dump limit", libc::RLIMIT_CORE, 0),
+        ("core dump limit", libc::RLIMIT_CORE, CORE_LIMIT),
         (
             "pending signal limit",
             libc::RLIMIT_SIGPENDING,

@@ -1278,6 +1278,103 @@ time.sleep(120)
     }
 }
 
+// ---- Core dumps -------------------------------------------------------------------------
+//
+// A core pattern that pipes to a program (`|/...`: WSL's crash handler, systemd-coredump)
+// takes a core limit of 0 as no limit at all; only a limit of 1 makes the kernel refuse
+// the dump. The crashing process is a shell (`/bin/sh`), not Python, so that a dump this
+// test failed to prevent is a small one.
+
+/// Runs `command` in `/bin/sh` from the program and prints how the shell ended: `signal
+/// <n> core <True|False>`.
+fn shell_ends(command: &str) -> String {
+    format!(
+        r#"
+pid = os.fork()
+if pid == 0:
+    os.execv("/bin/sh", ["sh", "-c", {command:?}])
+_, status = os.waitpid(pid, 0)
+print("signal", os.WTERMSIG(status) if os.WIFSIGNALED(status) else None,
+      "core", os.WCOREDUMP(status), flush=True)
+"#
+    )
+}
+
+/// Whether a process of the program other than the program itself may raise a signal in
+/// itself in this mode: not under the seccomp signal guard (no namespace layer and Landlock
+/// below ABI 6).
+fn a_subprocess_can_signal_itself(namespaces: bool) -> bool {
+    namespaces || report().landlock_abi.unwrap_or(0) >= 6
+}
+
+#[test]
+fn a_crash_leaves_no_core_even_on_a_piped_core_pattern() {
+    let _cpus = cpus_shared();
+    if !sandbox_available("a_crash_leaves_no_core") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        if !a_subprocess_can_signal_itself(namespaces) {
+            eprintln!("SKIPPED without namespaces: the signal guard stops a shell's own kill");
+            continue;
+        }
+        let job = tempfile::tempdir().unwrap();
+        let policy = policy(Profile::Engine, job.path(), namespaces);
+        let run = run_python(&policy, &shell_ends("kill -ABRT $$"));
+        assert_eq!(run.code, Some(0), "{run}");
+        assert!(run.stdout.contains("signal 6 core False"), "{run}");
+    }
+}
+
+#[test]
+fn a_job_cannot_lower_its_core_limit_and_its_crash_leaves_no_core() {
+    let _cpus = cpus_shared();
+    if !sandbox_available("a_job_cannot_lower_its_core_limit") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        let policy = policy(Profile::Engine, job.path(), namespaces);
+        // Soft 0 under the hard limit of 1 is what an unprivileged process may always set,
+        // and it is the value a piped core pattern ignores.
+        // Through libc, because Python's own `resource.setrlimit` turns EPERM into a
+        // ValueError.
+        let mut script = r#"
+import resource
+class Limit(ctypes.Structure):
+    _fields_ = [("soft", ctypes.c_ulong), ("hard", ctypes.c_ulong)]
+def set_core(soft, hard):
+    ctypes.set_errno(0)
+    if libc.setrlimit(resource.RLIMIT_CORE, ctypes.byref(Limit(soft, hard))) != 0:
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+print("limit", resource.getrlimit(resource.RLIMIT_CORE), flush=True)
+attempt("soft_0", lambda: set_core(0, 1))
+attempt("both_0", lambda: set_core(0, 0))
+"#
+        .to_owned();
+        if a_subprocess_can_signal_itself(namespaces) {
+            script.push_str(&shell_ends("ulimit -S -c 0 && echo lowered; kill -ABRT $$"));
+        } else {
+            eprintln!("SKIPPED without namespaces: the signal guard stops a shell's own kill");
+        }
+        let run = run_python(&policy, &script);
+        assert_eq!(run.code, Some(0), "{run}");
+        assert!(run.stdout.contains("limit (1, 1)"), "{run}");
+        assert!(
+            run.stdout.contains("soft_0=DENIED:PermissionError:1"),
+            "{run}"
+        );
+        assert!(
+            run.stdout.contains("both_0=DENIED:PermissionError:1"),
+            "{run}"
+        );
+        if a_subprocess_can_signal_itself(namespaces) {
+            assert!(!run.stdout.contains("lowered"), "{run}");
+            assert!(run.stdout.contains("signal 6 core False"), "{run}");
+        }
+    }
+}
+
 /// The CPUs of this process's own mask, which the launcher inherits.
 fn own_mask() -> Vec<usize> {
     // SAFETY: a zeroed cpu_set_t is a valid empty set; the kernel fills it.
