@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioRow } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { PrintJob, PrintReview, SliceOutcome } from "@/lib/core";
+import type { Guess, PrintJob, PrintReview, SliceOutcome } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { AmsList, Swatch } from "../Ams";
@@ -402,6 +402,35 @@ function WebNumbers({ review }: { review: PrintReview }) {
   );
 }
 
+/** A guessed size as the dialog writes it (`hotend_core::guesses::Guess::words`): the label,
+ *  the value with at most three decimals, and the unit (none for a count or a ratio). */
+export function guessWords(guess: Pick<Guess, "label" | "value" | "unit">): string {
+  const value = String(Number(guess.value.toFixed(3)));
+  return guess.unit === "mm" || guess.unit === "deg" ? `${guess.label} ${value} ${guess.unit}` : `${guess.label} ${value}`;
+}
+
+/**
+ * The guessed sizes of the version, as the confirmation dialog lists them (`confirm.rs`):
+ * one line each with what to measure, those a requirement rests on first, at most six, the
+ * rest counted. They do not stop the print; the person decides knowing them.
+ */
+function Guesses({ review }: { review: PrintReview }) {
+  const guesses = review.guesses ?? [];
+  if (guesses.length === 0) return null;
+  const more = guesses.length - WEB_LINES;
+  return (
+    <ul className="t-ui space-y-0.5 text-app-text-2" data-testid="review-guesses">
+      {guesses.slice(0, more > 0 ? WEB_LINES : guesses.length).map((guess, index) => (
+        <li key={`${guess.label}:${String(index)}`} className="flex gap-2">
+          <StatusIcon kind="question" className="mt-px" />
+          <span className="min-w-0 flex-1">{S.print.guess.line(guessWords(guess), guess.question)}</span>
+        </li>
+      ))}
+      {more > 0 ? <li className="pl-6">{S.print.guess.more(more)}</li> : null}
+    </ul>
+  );
+}
+
 function ReviewPanel() {
   const review = useHotend((state) => state.review);
   const reviewing = useHotend((state) => state.reviewing);
@@ -416,7 +445,6 @@ function ReviewPanel() {
   const result = useHotend((state) => (current === null ? undefined : state.results[current]));
   const standIn = slice?.summary.warnings.some((warning) => warning.code === "fake_slicer") ?? false;
   const proof = proofOf(result);
-  const guessed = proof.guessedLabels;
   const plates = useHotend((state) => state.preparation?.plates.length ?? 1);
 
   if (reviewError) return <Blocked />;
@@ -455,12 +483,7 @@ function ReviewPanel() {
           <span className="min-w-0 flex-1">{sentence(line.verdict ?? line.summary ?? line.title)}</span>
         </p>
       ))}
-      {guessed.length > 0 ? (
-        <p className="t-ui flex gap-2 text-app-text-2">
-          <StatusIcon kind="question" className="mt-px" />
-          <span className="min-w-0 flex-1">{S.print.stillGuesses(guessed.length, guessed.join(", "))}</span>
-        </p>
-      ) : null}
+      <Guesses review={review} />
       <WebNumbers review={review} />
       {plates > 1 ? (
         <p className="t-ui flex gap-2 text-app-text" data-testid="more-plates">

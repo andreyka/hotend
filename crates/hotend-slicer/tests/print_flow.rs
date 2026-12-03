@@ -255,6 +255,24 @@ async fn a_confirmed_job_runs_on_the_simulated_printer_to_the_end() {
         .unwrap();
     assert!(review.simulated);
     assert_eq!(review.summary.sha256, job.slice_sha256);
+    // The cable box's guessed sizes, each with what to measure: the power strip's room (one
+    // requirement) first, then the cable slot. Nothing stops the print for them.
+    let guessed: Vec<(String, Option<&str>)> = review
+        .guesses
+        .iter()
+        .map(|g| (g.words(), g.requirement.as_deref()))
+        .collect();
+    assert_eq!(
+        guessed,
+        [
+            ("Inside width 120 mm".to_owned(), Some("holds_power_strip")),
+            ("Inside depth 60 mm".to_owned(), Some("holds_power_strip")),
+            ("Cable slot 12 mm".to_owned(), Some("cables_pass")),
+        ],
+        "{:?}",
+        review.guesses
+    );
+    assert!(review.guesses.iter().all(|g| !g.question.is_empty()));
     assert_eq!(review.summary.plate, 1);
     assert_eq!(review.summary.filaments.len(), 1);
     assert_eq!(review.summary.filaments[0].nozzle_id, Some(1));
@@ -1737,5 +1755,7 @@ async fn the_long_supported_beam_laid_out_alone_slices_and_reviews_without_a_new
         "{:?}",
         review.warnings
     );
+    // The beam's sizes are all choices: no guess to name.
+    assert!(review.guesses.is_empty(), "{:?}", review.guesses);
     core.print_cancel(&job.id).await.unwrap();
 }

@@ -36,6 +36,7 @@ pub mod doctor;
 pub mod egress;
 pub mod engine;
 pub mod gateway;
+pub mod guesses;
 pub mod import;
 pub mod jobs;
 pub mod modeling;

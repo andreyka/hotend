@@ -790,8 +790,11 @@ export const S = {
       if (layer !== null) return `You stopped ${what} at layer ${layer}.`;
       return percent !== null ? `You stopped ${what} at ${percent}\u00a0%.` : `You stopped ${what}.`;
     },
-    stillGuesses: (n: number, labels: string) =>
-      n === 1 ? `1 number is still a guess: ${labels}.` : `${n} numbers are still guesses: ${labels}.`,
+    // The guessed sizes as the confirmation dialog lists them ("Guess: ...").
+    guess: {
+      line: (words: string, question: string) => `Guess: ${words}, ${question}`,
+      more: (n: number) => `Guess: and ${n} more`,
+    },
     aiNote: "Hotend's note",
     blocked: {
       gcode_rejected: "Hotend stopped this file before it reached the printer.",

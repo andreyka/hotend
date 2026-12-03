@@ -3550,7 +3550,11 @@ and afterwards shows where it was saved and whether Bambu Studio was asked to op
 simulated printer, a folder or USB drive. It names the hand-off
 folder before the confirmation, lists the numbers from the web that nobody confirmed as the
 dialog does ("From the web: <label> <value> <unit> (from <host>, not confirmed)", six lines
-at most, the rest counted), and after a hand-off says whether Bambu Connect was asked to
+at most, the rest counted), lists the version's guessed sizes as the dialog does
+(`PrintReview.guesses`, `hotend_core::guesses`: "Guess: <label> <value> <unit>, <what to
+measure>", those a requirement rests on first in the contract's order, then those no
+requirement lists; what to measure is the requirement's note, else a fixed sentence; six lines
+at most, then "Guess: and N more", cut from the end; nothing blocks the print), and after a hand-off says whether Bambu Connect was asked to
 import the file (`detail.opened`), the file's path (its Windows form where it has one) and
 what to do in Bambu Connect. The settings' printer page has the "Bambu Connect hand-off
 folder": picked with `folder_pick`, stored with `settings_set` (`handoff_folder`), shown with

@@ -608,3 +608,49 @@ describe("a slice made before Hotend-made plate previews were switched on", () =
     expect(screen.queryByTestId("slice-previews-outdated")).toBeNull();
   });
 });
+
+describe("the guesses before a print (the review said only how many numbers were guesses)", () => {
+  const guess = (label: string, value: number, question: string, requirement: string | null) => ({ label, value, unit: "mm", question, requirement });
+  const review = (guesses: ReturnType<typeof guess>[]): PrintReview =>
+    ({
+      job: job("pending"),
+      delivery: { kind: "simulated_printer" },
+      simulated: true,
+      printer: null,
+      plate: 1,
+      pieces: ["case"],
+      summary: { plate: 1, estimated_seconds: 3600, layers: 200, filaments: [], max_nozzle_c: 220, max_bed_c: 55, max_chamber_c: null, sha256: "sha-of-the-slice" },
+      warnings: [],
+      spools: [],
+      guesses,
+    }) as unknown as PrintReview;
+
+  it("names each guess with what to measure, as the dialog does: six at most, cut from the end", async () => {
+    const guesses = [
+      guess("Camera width", 60, "width of the bump, to where the back is flat", "camera_opening"),
+      guess("Camera height", 20.5, "measure the real thing it stands for", "camera_opening"),
+      ...Array.from({ length: 6 }, (_, index) => guess(`Extra ${String(index)}`, 1, "measure the real thing it stands for, or change it in Sizes", null)),
+    ];
+    await open({}, <PrintPanel />, { slice: slice(1), preparation: plates(1), review: review(guesses), wantReview: true });
+    const lines = [...screen.getByTestId("review-guesses").querySelectorAll("li")].map((line) => line.textContent);
+    expect(lines).toEqual([
+      "Guess: Camera width 60 mm, width of the bump, to where the back is flat",
+      "Guess: Camera height 20.5 mm, measure the real thing it stands for",
+      "Guess: Extra 0 1 mm, measure the real thing it stands for, or change it in Sizes",
+      "Guess: Extra 1 1 mm, measure the real thing it stands for, or change it in Sizes",
+      "Guess: Extra 2 1 mm, measure the real thing it stands for, or change it in Sizes",
+      "Guess: Extra 3 1 mm, measure the real thing it stands for, or change it in Sizes",
+      "Guess: and 2 more",
+    ]);
+    // Nothing blocks: the button that starts the print is there as before.
+    expect(screen.getByTestId("start-print").textContent).toBe("Start simulated print…");
+    for (const word of [/will fit/i, /\bfine\b/i, /\bok\b/i, /\bsafe\b/i]) {
+      expect(screen.getByTestId("review").textContent).not.toMatch(word);
+    }
+  });
+
+  it("shows no guess line for a version without guesses", async () => {
+    await open({}, <PrintPanel />, { slice: slice(1), preparation: plates(1), review: review([]), wantReview: true });
+    expect(screen.queryByTestId("review-guesses")).toBeNull();
+  });
+});

@@ -526,6 +526,18 @@ export type GaugeReading = {
 	measured: number,
 };
 
+/**  A guessed size of a version (`hotend_core::guesses::Guess`). */
+export type Guess = {
+	label: string,
+	value: number,
+	/**  `mm`, `deg`, `count` or `ratio`. */
+	unit: string,
+	/**  What to measure, in plain words, with no full stop. */
+	question: string,
+	/**  The requirement of the contract it rests on; `null` for a size no requirement lists. */
+	requirement?: string | null,
+};
+
 /**  The hand-off as it is set up now, for the settings page (`hotend_core::HandOffStatus`). */
 export type HandOffStatus = {
 	/**  `wsl`, `windows`, `macos` or `linux`: the host the hand-off path is made for. */
@@ -861,6 +873,11 @@ export type PrintReview = {
 	 *  and quote (docs/WEB_RESEARCH.md).
 	 */
 	web_numbers?: WebNumber[],
+	/**
+	 *  The guessed sizes of this version, each with what to measure: those a requirement
+	 *  rests on first. Shown above the confirmation; they do not stop the print.
+	 */
+	guesses?: Guess[],
 	/**
 	 *  Where a hand-off to Bambu Connect would place the file, and what opens the link;
 	 *  `null` for the other deliveries.

@@ -297,6 +297,11 @@ pub struct PrintReview {
     /// with their page and quote (docs/WEB_RESEARCH.md). Show them above the confirmation.
     #[serde(default)]
     pub web_numbers: Vec<crate::research::WebNumber>,
+    /// The guessed sizes of this version, each with what to measure, in the order of
+    /// [`crate::guesses`]: those a requirement rests on first. Show them above the
+    /// confirmation; they do not stop the print.
+    #[serde(default)]
+    pub guesses: Vec<crate::guesses::Guess>,
     /// Where a hand-off to Bambu Connect would place the file, and what opens the link;
     /// `None` for the other deliveries.
     #[serde(default)]
@@ -1500,6 +1505,7 @@ impl PrintService {
             spools,
             delivery: delivery.clone(),
             web_numbers: Vec::new(),
+            guesses: Vec::new(),
             handoff: handoff_target,
         };
         self.reviews().insert(

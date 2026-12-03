@@ -1496,14 +1496,15 @@ impl Core {
                 },
             );
         }
-        // The numbers of this version that came from the web and that nobody has confirmed:
-        // the person sees them before they say yes.
+        // The numbers of this version that came from the web and that nobody has confirmed,
+        // and its guessed sizes with what to measure: the person sees them before they say
+        // yes. Neither stops the print.
         let (project_id, version) = (&review.job.project_id, review.job.version);
-        if let (Ok(detail), Ok(notes)) = (
-            self.inner.modeler.version_detail(project_id, version),
-            self.inner.store.research_notes(project_id),
-        ) {
-            review.web_numbers = crate::research::unconfirmed_in_use(&notes, &detail.result);
+        if let Ok(detail) = self.inner.modeler.version_detail(project_id, version) {
+            if let Ok(notes) = self.inner.store.research_notes(project_id) {
+                review.web_numbers = crate::research::unconfirmed_in_use(&notes, &detail.result);
+            }
+            review.guesses = crate::guesses::guesses(&detail.result);
         }
         Ok(review)
     }

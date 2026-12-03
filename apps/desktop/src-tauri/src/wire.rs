@@ -1233,6 +1233,10 @@ pub struct PrintReview {
     /// and quote (docs/WEB_RESEARCH.md).
     #[serde(default)]
     pub web_numbers: Vec<WebNumber>,
+    /// The guessed sizes of this version, each with what to measure: those a requirement
+    /// rests on first. Shown above the confirmation; they do not stop the print.
+    #[serde(default)]
+    pub guesses: Vec<Guess>,
     /// Where a hand-off to Bambu Connect would place the file, and what opens the link;
     /// `null` for the other deliveries.
     #[serde(default)]
@@ -1492,6 +1496,20 @@ pub struct WebNumber {
     pub params: Vec<String>,
     pub built: Option<Num>,
     pub text: String,
+}
+
+/// A guessed size of a version (`hotend_core::guesses::Guess`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct Guess {
+    pub label: String,
+    pub value: Num,
+    /// `mm`, `deg`, `count` or `ratio`.
+    pub unit: String,
+    /// What to measure, in plain words, with no full stop.
+    pub question: String,
+    /// The requirement of the contract it rests on; `null` for a size no requirement lists.
+    #[serde(default)]
+    pub requirement: Option<String>,
 }
 
 /// What `print_confirm` answers: whether the person confirmed in the native dialog, and
