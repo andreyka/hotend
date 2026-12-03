@@ -68,7 +68,8 @@ into the back), which can reach well past its top face. It is a patch on the fac
 `bar` whose size along the normal is 0, a `cylinder` of length 0, or a `polygon`: `center`
 and `points`, the outline as 3 to 16 points (offsets from the centre along the two axes across
 the face, in the order after the normal: x then y on a z face, y then z on an x face, z then
-x on a y face). Its numbers carry a source, a provenance and a confidence like every other,
+x on a y face; finite, no two equal in a row, not crossing itself, none farther from the
+centre than the component's largest size). Its numbers carry a source, a provenance and a confidence like every other,
 and count for the feature's question. `opening()` cuts the body outline and the clear zone
 together, each grown by the clearance; a feature without one is cut exactly as before.
 `keep_out()` and `solid` do not use it.
@@ -246,7 +247,7 @@ class Shape:
 
 
 def _shape(raw: Any, face: str, defaults: dict, sources: dict, path: str,
-           zone: bool = False) -> Shape:
+           zone: bool = False, largest: float = math.inf) -> Shape:
     kinds = ZONE_SHAPES if zone else tuple(kind for kind in SHAPES if kind != "polygon")
     if not isinstance(raw, dict) or raw.get("shape") not in kinds:
         raise ComponentError(f"{path}: shape must be one of {', '.join(kinds)}")
@@ -304,6 +305,7 @@ def _shape(raw: Any, face: str, defaults: dict, sources: dict, path: str,
         if shape.angle.unit != "deg" or not 0 < shape.angle.value < 180:
             raise ComponentError(f"{path}.angle: an opening angle in degrees is needed")
     if kind == "polygon":
+        _check_outline(raw["points"], largest, f"{path}.points")
         shape.points = _datum(raw["points"], defaults, sources, f"{path}.points", points=True,
                               most=MAX_ZONE_POINTS)
         if len(shape.points.value) < 3 or abs(_signed_area(shape.points.value)) < 1e-6:
@@ -317,6 +319,54 @@ def _shape(raw: Any, face: str, defaults: dict, sources: dict, path: str,
                 f"{path}: a clear zone is an area on the face: its size along the face's "
                 "normal (or its length) is 0")
     return shape
+
+
+def _check_outline(raw: Any, largest: float, path: str) -> None:
+    """Refuse a polygon outline from a file before it is drawn, each fault with its own
+    message: a point that is not a finite number, two equal points in a row, an outline that
+    crosses itself, a point farther from the centre than the component is large."""
+    points = raw.get("value") if isinstance(raw, dict) else raw
+    if not isinstance(points, list) or not all(
+            isinstance(point, list) and len(point) == 2 for point in points):
+        return  # the number checks say what is wrong with it
+    for point in points:
+        if not all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in point):
+            return
+        if not all(math.isfinite(c) for c in point):
+            raise ComponentError(f"{path}: a point of the outline is not a finite number")
+    pairs = [(float(x), float(y)) for x, y in points]
+    count = len(pairs)
+    for index in range(count):
+        if count > 1 and pairs[index] == pairs[(index + 1) % count]:
+            raise ComponentError(f"{path}: two points in a row of the outline are the same")
+    edges = [(pairs[i], pairs[(i + 1) % count]) for i in range(count)] if count >= 3 else []
+    for i, j in itertools.combinations(range(len(edges)), 2):
+        if j == i + 1 or (i == 0 and j == len(edges) - 1):
+            continue  # neighbours share a point
+        if _segments_meet(*edges[i], *edges[j]):
+            raise ComponentError(f"{path}: the outline crosses itself")
+    for x, y in pairs:
+        if math.hypot(x, y) > largest:
+            raise ComponentError(
+                f"{path}: a point of the outline is farther from the centre than the "
+                f"component's largest size ({largest:g} mm)")
+
+
+def _segments_meet(a: tuple, b: tuple, c: tuple, d: tuple) -> bool:
+    """Whether the segments ab and cd share a point (touching counts)."""
+    def turn(p: tuple, q: tuple, r: tuple) -> float:
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    def within(p: tuple, q: tuple, r: tuple) -> bool:
+        return (min(p[0], q[0]) <= r[0] <= max(p[0], q[0])
+                and min(p[1], q[1]) <= r[1] <= max(p[1], q[1]))
+
+    d1, d2, d3, d4 = turn(c, d, a), turn(c, d, b), turn(a, b, c), turn(a, b, d)
+    if ((d1 > 0) != (d2 > 0) and d1 != 0 and d2 != 0
+            and (d3 > 0) != (d4 > 0) and d3 != 0 and d4 != 0):
+        return True
+    return any(value == 0 and within(p, q, r) for value, p, q, r in (
+        (d1, c, d, a), (d2, c, d, b), (d3, a, b, c), (d4, a, b, d)))
 
 
 def _signed_area(points: list[tuple[float, float]]) -> float:
@@ -533,7 +583,8 @@ class Feature:
         self.keep_outs = [_shape(item, self.face, defaults, sources, f"{path}.keep_out.{index}")
                           for index, item in enumerate(keep_out)]
         self.clear_zone = (_shape(raw["clear_zone"], self.face, defaults, sources,
-                                  f"{path}.clear_zone", zone=True)
+                                  f"{path}.clear_zone", zone=True,
+                                  largest=max(component.size))
                            if "clear_zone" in raw else None)
         data = raw.get("data", {})
         if not isinstance(data, dict) or not all(isinstance(k, str) and NAME_RE.match(k) for k in data):

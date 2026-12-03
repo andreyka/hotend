@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from fit_helpers import context
+from fit_helpers import MODELS, context
 
 from hotend_fit import fit
 from hotend_fit.components import (
@@ -266,6 +266,64 @@ def test_the_camera_plateau_opening_clears_its_surround_down_to_the_flat_back():
         Component(raw, "sample_phone")
 
 
+def _no_opening_edge(phone) -> list:
+    """The areas the data marks as places no edge of an opening may cross (by their note)."""
+    return [feature for feature in phone.features.values()
+            if feature.kind == "area" and "no edge of an opening" in feature.note]
+
+
+def test_the_plateau_opening_with_its_zone_stays_clear_of_every_area_no_opening_may_cross():
+    """Computed from the shapes: the plateau's opening, zone included, with the loose
+    clearance, neither touches nor crosses the footprint of any area the data marks as one no
+    edge of an opening may cross. The area below the camera lies 2 below where the blend
+    ends at the sides, and the zone still covers the whole blend."""
+    ctx = fit.resolver_for(context(material=TPU))
+    phone = use_component(ctx, "sample_phone")
+    plateau = phone.feature("camera_plateau")
+    areas = _no_opening_edge(phone)
+    assert [area.id for area in areas] == ["back_area_corner"]
+    corner = phone.features["back_area_corner"]
+    assert corner.center[1] + corner.size[1] / 2 == plateau.value("blend_side_y") - 2.0
+    opening = plateau.opening(ctx, "loose", reach=4.0)
+    for area in areas:
+        # The area's outline through the whole depth the opening has.
+        footprint = area.keep_out(reach=10.0, inward=2.0)
+        common = opening & footprint  # None: nothing in common
+        assert common is None or common.volume == pytest.approx(0.0, abs=1e-9), area.id
+        assert opening.distance_to(footprint) > 1.0, area.id
+
+
+def test_the_plain_phone_case_keeps_the_back_whole_over_every_area_no_opening_may_cross():
+    """The plain case (tests/models/phone_case.py, built here with the engine's own code)
+    cuts the plateau with its clear zone; over each area no opening edge may cross, and 0.1
+    around it, its back is whole material through its full thickness."""
+    from build123d import Align, Box, Pos
+
+    from hotend_engine.context import BuildContext
+    from hotend_engine.model import StdoutCapture, load_model, merge_params, run_build
+    from hotend_engine.parts import parts_from_build
+    from hotend_engine.request import Context
+
+    raw = context(material=TPU)
+    request = Context.model_validate(raw)
+    resolver = fit.resolver_for(raw)
+    model = load_model(MODELS / "phone_case.py")
+    params = merge_params(model.param_specs, {})
+    built = parts_from_build(model, run_build(
+        model, params, BuildContext(request.printer, request.material, resolver, {}),
+        StdoutCapture()))
+    (case,) = [part.shape for part in built if part.name == "case"]
+    phone = resolver.components["sample_phone"]
+    back = min(params["back"], phone.rule("max_back_thickness"))
+    areas = _no_opening_edge(phone)
+    assert areas
+    for area in areas:
+        (x, y, _), (dx, dy, _) = area.center, area.size
+        around = Pos(x, y, 0.0) * Box(dx + 0.2, dy + 0.2, back,
+                                      align=(Align.CENTER, Align.CENTER, Align.MAX))
+        assert (case & around).volume == pytest.approx(around.volume, rel=1e-6), area.id
+
+
 def _zone(raw: dict) -> dict:
     return _feature(raw, "camera_plateau")["clear_zone"]
 
@@ -298,6 +356,19 @@ def _feature(raw: dict, feature_id: str) -> dict:
     # A clear zone is an area on the face, with points that make an outline; a polygon is
     # a clear zone's shape only.
     (lambda r: _zone(r)["points"].update(value=[[0.0, 0.0], [1.0, 1.0]]), "at least 3 points"),
+    # An outline from a file is refused before it is drawn, each fault in its own words.
+    (lambda r: _zone(r)["points"].update(value=[[0.0, 0.0], [float("nan"), 5.0], [5.0, 0.0]]),
+     "a point of the outline is not a finite number"),
+    (lambda r: _zone(r)["points"].update(value=[[0.0, 0.0], [float("inf"), 5.0], [5.0, 0.0]]),
+     "a point of the outline is not a finite number"),
+    (lambda r: _zone(r)["points"].update(value=[[0.0, 0.0], [10.0, 0.0], [10.0, 0.0], [0.0, 10.0]]),
+     "two points in a row of the outline are the same"),
+    (lambda r: _zone(r)["points"].update(value=[[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [0.0, 0.0]]),
+     "two points in a row of the outline are the same"),
+    (lambda r: _zone(r)["points"].update(value=[[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]]),
+     "the outline crosses itself"),
+    (lambda r: _zone(r)["points"].update(value=[[0.0, 0.0], [131.0, 0.0], [0.0, 10.0]]),
+     r"farther from the centre than the component's largest size \(130 mm\)"),
     (lambda r: _zone(r)["points"].update(value=[[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]]),
      "with an area"),
     (lambda r: _feature(r, "camera_plateau").update(

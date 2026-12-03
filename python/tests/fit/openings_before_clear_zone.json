@@ -1,5 +1,5 @@
 {
-  "about": "The opening of every feature of the sample phone before clear zones existed (commit 761dd3e), in TPU: loose with reach 4 and inward 1, snug with reach 2.5 and inward 0. Each is [volume, [min x, min y, min z, max x, max y, max z]], rounded to 6 decimals. tests/fit/test_fit_components.py checks that a feature without a clear zone, and the camera plateau with clear_zone=False, still opens exactly so.",
+  "about": "The opening of every feature of the sample phone before clear zones existed (commit 761dd3e), in TPU: loose with reach 4 and inward 1, snug with reach 2.5 and inward 0. Each is [volume, [min x, min y, min z, max x, max y, max z]], rounded to 6 decimals. tests/fit/test_fit_components.py checks that a feature without a clear zone, and the camera plateau with clear_zone=False, still opens exactly so. The two back_area_corner entries were moved 2 mm down (min y and max y) when its data moved 2 mm down, to lie 2 below the end of the camera plateau's blend at the sides; their volumes and every other number are as recorded.",
   "openings": {
     "mode_button:loose": [187.657163, [-44.6, 40.591508, 3.091508, -39.0, 49.408492, 6.908492]],
     "mode_button:snug": [87.869497, [-43.1, 40.807768, 3.307768, -40.0, 49.192232, 6.692232]],
@@ -35,8 +35,8 @@
     "rear_mic:snug": [7.588815, [-8.983365, 44.016635, -5.0, -7.016635, 45.983365, -2.5]],
     "back_area_plateau:loose": [720.324522, [-8.450543, 35.549457, -6.5, 12.450543, 42.450543, -1.5]],
     "back_area_plateau:snug": [327.679563, [-8.210253, 35.789747, -5.0, 12.210253, 42.210253, -2.5]],
-    "back_area_corner:loose": [508.796707, [29.570483, 18.570483, -4.0, 36.429517, 33.429517, 1.0]],
-    "back_area_corner:snug": [230.441805, [29.798758, 18.798758, -2.5, 36.201242, 33.201242, 0.0]],
+    "back_area_corner:loose": [508.796707, [29.570483, 16.570483, -4.0, 36.429517, 31.429517, 1.0]],
+    "back_area_corner:snug": [230.441805, [29.798758, 16.798758, -2.5, 36.201242, 31.201242, 0.0]],
     "magnet_ring:loose": [14711.185174, [-30.62618, -40.62618, -4.0, 30.62618, 20.62618, 1.0]],
     "magnet_ring:snug": [7202.329744, [-30.30618, -40.30618, -2.5, 30.30618, 20.30618, 0.0]],
     "compass:loose": [12.278329, [14.115897, -55.884103, -4.0, 15.884103, -54.115897, 1.0]],

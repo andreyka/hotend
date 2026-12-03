@@ -86,7 +86,7 @@ def gateway_answer(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "write_model_code":
         return text_outcome(
             "status: ok\nversion 1 created\nparts: case 83.3 x 133.5 x 13.2 mm\n"
-            "components: sample_phone (Sample phone (invented)), 29 numbers not verified\n"
+            "components: sample_phone (Sample phone (invented)), 31 numbers not verified\n"
             "questions for the user (2; ask them, do not answer them yourself):\n"
             "- sample_phone_camera_plateau: What is the outline of the camera plateau?\n"
             "- sample_phone_flash: How much room does the flash need?\n")
@@ -107,7 +107,7 @@ def script(tmp_path: Path) -> str:
                 "component (standard, its own data); the wall is style.",
          "calls": [{"tool": "write_model_code",
                     "args": {"code": MODEL, "note": "case around the sample_phone component"}}]},
-        {"expect": ["status: ok", "29 numbers not verified"], "say": SUMMARY},
+        {"expect": ["status: ok", "31 numbers not verified"], "say": SUMMARY},
     ]
     path = tmp_path / "sample_phone_research_off.json"
     path.write_text(json.dumps({"protocol": 0, "name": "sample_phone_research_off",

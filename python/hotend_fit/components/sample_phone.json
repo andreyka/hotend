@@ -233,8 +233,8 @@
     {
       "id": "back_area_corner", "kind": "area", "label": "Area of uniform case thickness below the camera", "face": "-z",
       "defaults": {"tolerance": 0.20},
-      "body": {"shape": "box", "center": [33.0, 26.0, 0.0], "size": [6.0, 14.0, 0.0]},
-      "note": "On the back just below the camera plateau's raised surround, 19 to 33 above the centre. Where a case covers this area its thickness must be uniform: no edge of an opening, no rib and no step should cross it."
+      "body": {"shape": "box", "center": [33.0, 24.0, 0.0], "size": [6.0, 14.0, 0.0]},
+      "note": "On the back below the camera plateau's raised surround, 17 to 31 above the centre: 2 below where the surround ends at the sides. Where a case covers this area its thickness must be uniform: no edge of an opening, no rib and no step should cross it."
     },
     {
       "id": "magnet_ring", "kind": "magnet", "label": "Magnet ring", "face": "-z",

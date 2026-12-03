@@ -314,7 +314,10 @@ def test_it_prints_back_down_on_the_main_nozzle_without_support(jobs):
     (contact,) = [c for c in built["checks"] if c["id"] == "bed_contact"]
     (overhang,) = [c for c in built["checks"] if c["id"] == "overhangs"]
     assert contact["status"] == "pass"
-    assert contact["data"]["contact_area"] == pytest.approx(8062.4, abs=2.0)
+    # 7998.0 since the area of uniform thickness below the camera moved 2 down (it lies 2
+    # below where the blend ends at the sides): the window's lower corners need not be pulled
+    # up as far around it, so the back has 64 mm2 less of the bed.
+    assert contact["data"]["contact_area"] == pytest.approx(7998.0, abs=2.0)
     assert contact["data"]["orientation"]["turned"] == "as modelled"
     # All that hangs over: the flat roofs of the two slots beside the USB-C notch.
     assert overhang["data"]["overhang_area"] < 25.0
@@ -322,7 +325,8 @@ def test_it_prints_back_down_on_the_main_nozzle_without_support(jobs):
     result = ok(jobs["plate"])
     (choice,) = result["orientations"]
     assert choice["turned"] == "as modelled" and choice["up"] == [0.0, 0.0, 1.0]
-    assert choice["measures"]["contact"] > 8000 and choice["measures"]["overhang"] < 25.0
+    # About 7998 mm2 (above); 8000 was the line before the area below the camera moved down.
+    assert choice["measures"]["contact"] > 7900 and choice["measures"]["overhang"] < 25.0
     assert len(result["plates"]) == 1 and result["unplaced"] == []
     (item,) = result["plates"][0]["items"]
     assert item["nozzle_id"] == 1
@@ -333,7 +337,9 @@ def test_it_prints_back_down_on_the_main_nozzle_without_support(jobs):
     # The mesh that is printed encloses the volume the result states (a chamfer over the
     # outline's short edges once made the kernel's figure 1 % too large).
     assert plate["case"]["volume"] == pytest.approx(built["parts"][0]["volume"], rel=2e-4)
-    assert built["parts"][0]["volume"] == pytest.approx(22_699.1, abs=5.0)
+    # 22,561.2 since the area below the camera moved 2 down (22,699.1 before): the larger
+    # window takes 138 mm3 of the back.
+    assert built["parts"][0]["volume"] == pytest.approx(22_561.2, abs=5.0)
     assert plate["case"]["min"][2] == pytest.approx(0.0, abs=1e-6)
     assert set(read_meshes(jobs["default"].dir / "export" / "model.3mf")) == {"case"}
     step_is_exact_only(jobs["default"].dir / "model.step", {"case"})
@@ -355,7 +361,7 @@ def test_the_plate_is_valid_for_the_x2d_with_tpu_on_the_main_nozzle(jobs):
         assert piece["max"][axis] <= MAIN_REACH[key][1] - 1.99
     assert piece["max"][2] == pytest.approx(13.24, abs=0.01) and 13.24 < MAIN_REACH["z"][1]
     # A full first layer, and only the two slot roofs beside USB-C hang over (bridges).
-    assert piece["contact"] == pytest.approx(8062.4, abs=5.0)
+    assert piece["contact"] == pytest.approx(7998.0, abs=5.0)
     assert piece["overhang"] < 25.0
     assert piece["volume"] == pytest.approx(ok(jobs["default"])["parts"][0]["volume"], rel=2e-4)
     # TPU is fed only by the direct-drive main nozzle: the same plate on the auxiliary

@@ -1424,8 +1424,10 @@ to where the surface is flat again, such as the blend of a raised camera plateau
 back, which reaches past the plateau's top face. It is a patch: a `box` or `bar` with size 0
 along the normal, a `cylinder` of `length` 0, or a `polygon` (`center` and `points`: 3 to 16
 points, offsets from the centre along the two axes across the face in the order after the
-normal: x then y on a z face, y then z on an x face, z then x on a y face). A polygon is a
-clear zone's shape only. Its numbers carry a source, a provenance and a confidence like any
+normal: x then y on a z face, y then z on an x face, z then x on a y face). The loader refuses an
+outline with a point that is not a finite number, two equal points in a row, edges that
+cross, or a point farther from the centre than the component's largest size, each with its
+own message. A polygon is a clear zone's shape only. Its numbers carry a source, a provenance and a confidence like any
 other and count for the feature's `question`. A feature without a clear zone behaves exactly
 as before.
 
