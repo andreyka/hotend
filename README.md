@@ -73,6 +73,13 @@ WSL2. There is no installer yet.
   through Bambu Connect to an X2D.
 - The desktop application (`apps/desktop`): projects, conversation, 3D view, sizes with
   sliders, checks, plate, slice summary, print review, snapshots and settings.
+- Guesses named at the decision to print: a size or an opening that rests on a guess is
+  listed in the print review and the confirmation, with what to measure. Nothing is blocked.
+- Devices of your own: a device you own can be described in a file in the `devices` folder
+  of Hotend's data folder. Hotend checks the file before it is used.
+- Test pieces: a region of a part can be printed alone first, to try an opening that rests
+  on a guess. With the real Bambu Studio, a test piece of a synthetic shape has been sliced
+  after its whole part, checked like any file and reviewed; none has been printed yet.
 
 **Simulated or unproven**
 
