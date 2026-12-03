@@ -514,6 +514,12 @@ function ReviewPanel() {
       ) : null}
       <section aria-labelledby="review-title">
         <SectionLabel id="review-title">{S.print.review}</SectionLabel>
+        {review.test_piece ? (
+          <div className="space-y-1 pb-1" data-testid="review-test-piece">
+            <p className="t-ui text-app-text">{S.print.testPiece(review.test_piece.piece.label, review.test_piece.piece.part)}</p>
+            {review.test_piece.note ? <p className="t-ui text-app-text-2">{review.test_piece.note}</p> : null}
+          </div>
+        ) : null}
         <ReviewFacts review={review} standIn={standIn} />
       </section>
       <hr className="border-app-line" />

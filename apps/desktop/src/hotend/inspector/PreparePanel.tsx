@@ -1,5 +1,6 @@
 // Inspector of the Prepare stage (DESIGN_SPEC 4.4): the plate, the material, the slice.
-// There is no Slice button here: the verdict bar carries it.
+// There is no Slice button here: the verdict bar carries it, and the first test piece it
+// offers. The other test pieces it would offer are listed here, each with its own button.
 import { FlaskConical, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
@@ -348,7 +349,11 @@ function SliceSection() {
                 {S.prepare.previewsOutdated}
               </p>
             ) : null}
-            {plates > 1 ? (
+            {shown?.record.job.test_piece ? (
+              <p className="t-ui pb-1 text-app-text" data-testid="slice-test-piece">
+                {S.prepare.testPiece(shown.record.job.test_piece.label, shown.record.job.test_piece.part)}
+              </p>
+            ) : plates > 1 ? (
               <p className="t-ui pb-1 text-app-text-2" data-testid="slice-plate">
                 {S.prepare.slicedPlate(slicedPlate(state.slice) ?? state.plate, plates)}
               </p>
@@ -405,6 +410,19 @@ function SliceSection() {
           <p className="t-ui text-app-text-2">{S.prepare.notSliced}</p>
         )}
       </div>
+      {!stale && (shown?.test_piece_offer?.others?.length ?? 0) > 0 ? (
+        <div className="space-y-1 pt-2" data-testid="other-test-pieces">
+          <p className="t-caption text-app-text-2">{S.prepare.otherPieces}</p>
+          {(shown?.test_piece_offer?.others ?? []).map((piece) => (
+            <div key={piece.name} className="flex min-h-9 items-center justify-between gap-3">
+              <span className="t-ui min-w-0">{piece.label}</span>
+              <Button variant="outline" size="sm" disabled={slicing} onClick={() => void state.sliceTestPiece(piece.name)}>
+                {S.prepare.testIt}
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }

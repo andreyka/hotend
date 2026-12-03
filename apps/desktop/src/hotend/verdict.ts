@@ -30,6 +30,7 @@ export type VerdictAction =
   | { do: "read-note" }
   | { do: "go"; stage: Stage }
   | { do: "slice" }
+  | { do: "test-piece"; name: string }
   | { do: "plate"; plate: number }
   | { do: "review-again" };
 
@@ -294,6 +295,19 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
   }
   const totals = sliceTotals(input);
   const rough = standInSlice(sliceNow);
+  const piece = sliceNow.record.job.test_piece;
+  if (piece) {
+    // A test piece is in view: its review, and the way back to the whole part.
+    return {
+      icon: rough ? "sim" : "ok",
+      sentence: S.verdict.slicedTestPiece(piece.label, totals?.time ?? "", totals?.grams ?? "", rough),
+      primary: { label: S.verdict.review, action: { do: "go", stage: "print" } },
+      quiet: { label: S.verdict.sliceWhole, action: { do: "slice" } },
+    };
+  }
+  // The secondary slot offers a test piece of a region that rests on a guess, when the core
+  // offers one (much cheaper than the whole print); ignoring it prints as always.
+  const offer = sliceNow.test_piece_offer;
   return {
     icon: rough ? "sim" : "ok",
     sentence:
@@ -301,6 +315,14 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
         ? S.verdict.slicedPlate(plates.sliced, plates.count, totals?.time ?? "", totals?.grams ?? "", rough)
         : S.verdict.sliced(totals?.time ?? "", totals?.grams ?? "", rough),
     primary: { label: plates.count > 1 ? S.verdict.reviewPlate(plates.sliced) : S.verdict.review, action: { do: "go", stage: "print" } },
+    ...(offer
+      ? {
+          quiet: {
+            label: S.verdict.testFirst(offer.piece.label, duration(offer.time_s), weight(offer.grams)),
+            action: { do: "test-piece", name: offer.piece.name } as VerdictAction,
+          },
+        }
+      : {}),
   };
 }
 

@@ -9,6 +9,13 @@ const notes = (n: number) => count(n, "note", "notes");
  *  degree sign), "5" without a unit. */
 const rangeEnd = (max: string, unit: string) => (unit === "°" ? `${max}°` : unit ? `${max} ${unit}` : max);
 
+/** A label inside a sentence: its first letter small, unless the word is an abbreviation
+ *  ("Camera opening" -> "camera opening", "USB-C port" stays). */
+export function lowerFirst(label: string): string {
+  const [first = "", second = ""] = label;
+  return second !== "" && second === second.toUpperCase() && second !== second.toLowerCase() ? label : first.toLowerCase() + label.slice(1);
+}
+
 export const S = {
   app: "Hotend",
   printerTag: "Simulated",
@@ -210,6 +217,11 @@ export const S = {
         : `Plate ${plate} of ${of} sliced: ${time} · ${grams}`,
     review: "Review print",
     reviewPlate: (plate: number) => `Review plate ${plate}`,
+    // A region of the part printed alone first, to try an opening that rests on a guess.
+    testFirst: (label: string, time: string, grams: string) => `Test the ${lowerFirst(label)} first (about ${time}, ${grams})`,
+    slicedTestPiece: (label: string, time: string, grams: string, rough: boolean) =>
+      rough ? `Test piece of the ${lowerFirst(label)} sliced (rough): about ${time} · about ${grams}` : `Test piece of the ${lowerFirst(label)} sliced: ${time} · ${grams}`,
+    sliceWhole: "Slice the whole part",
     // Print
     sliceFirst: "Slice this version first.",
     goPrepare: "Go to Prepare",
@@ -655,6 +667,9 @@ export const S = {
     changed: "Changed since this slice.",
     previewsOutdated: "Sliced before Hotend drew plate previews. Slice again to hand it to Bambu Connect.",
     notStated: "not stated by the slicer",
+    testPiece: (label: string, part: string) => `Test piece: only the ${lowerFirst(label)} region of '${part}', not the whole part.`,
+    otherPieces: "Other test pieces",
+    testIt: "Test first",
     layers: (n: number) => count(n, "layer", "layers"),
     opens: "Prepare opens when the part has no problems.",
     nothing: "There is no part to lay out yet.",
@@ -802,6 +817,7 @@ export const S = {
     },
     // The guesses as the confirmation dialog lists them (`hotend_core::guesses`): a guessed
     // size with the fixed ask and the requirement's note; a question with no size behind it.
+    testPiece: (label: string, part: string) => `Test piece: only the ${lowerFirst(label)} region of '${part}', not the whole part.`,
     guess: {
       sized: (words: string, note: string | null) =>
         note ? `Guess: ${words}, measure the real thing it stands for, or change it in Sizes. Note: ${note}` : `Guess: ${words}, measure the real thing it stands for, or change it in Sizes`,

@@ -287,6 +287,12 @@ export function Studio() {
         case "slice":
           void state.sliceNow();
           break;
+        case "test-piece":
+          // Sliced on its own, then the same review as any print.
+          void state.sliceTestPiece(action.name).then((sliced) => {
+            if (sliced) void navigate(`/hotend/p/${projectId}/print`);
+          });
+          break;
         case "plate":
           // The next plate of a job of several: it is shown in Prepare, where it is sliced.
           state.setPlate(action.plate);

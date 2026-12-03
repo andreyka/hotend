@@ -1,0 +1,231 @@
+// The region test piece (fit guesses, slice 5): after a slice of the whole part the verdict's
+// secondary slot offers a test piece of a region that rests on a guess, when the core offers
+// one; a test piece's slice says so, its job is proposed as a test piece, and its review
+// says it is a region, not the whole part. Nothing is added to the way of the whole print.
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useEffect } from "react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { CoreContext, HostProvider } from "@/host/core-context";
+import type { CoreClient, PrintJob, PrintReview, SliceOutcome } from "@/lib/core";
+import { HotendProvider, useHotend, useHotendStore } from "@/hotend/context";
+import { PreparePanel } from "@/hotend/inspector/PreparePanel";
+import { PrintPanel } from "@/hotend/inspector/PrintPanel";
+import { createHotendStore, testPieceOf, type HotendState, type HotendStore } from "@/hotend/store";
+import { lowerFirst, S } from "@/hotend/strings";
+import { prepareVerdict, type VerdictInput } from "@/hotend/verdict";
+
+import { cableBoxClient, PROJECT, settled } from "./cable-box";
+
+afterEach(cleanup);
+
+const OFFER = {
+  piece: { name: "camera", label: "Camera opening", part: "case" },
+  share: 0.11,
+  time_s: 12 * 60,
+  grams: 4,
+  others: [{ name: "port", label: "USB-C port", part: "case" }],
+};
+
+const slice = (change: { offer?: typeof OFFER | null; piece?: boolean; sha?: string } = {}): SliceOutcome =>
+  ({
+    record: {
+      project_id: PROJECT,
+      version: 2,
+      profile_hash: change.piece ? "piece" : "whole",
+      profile: "demo-0.20mm",
+      summary: null,
+      job: {
+        plate: 1,
+        printer_id: "bambu-x2d",
+        material: { id: "pla-basic", family: "PLA" },
+        pieces: change.piece ? ["case_camera"] : ["case"],
+        prepared_at_ms: 1,
+        ...(change.piece ? { test_piece: OFFER.piece } : {}),
+      },
+      created_at_ms: 9e15,
+    },
+    summary: {
+      status: "ok",
+      output: "plate.gcode",
+      sha256: change.sha ?? (change.piece ? "sha-of-the-piece" : "sha-of-the-whole"),
+      time_s: change.piece ? 15 * 60 : 3 * 3600 + 180,
+      filament: [{ slot: 0, grams: change.piece ? 5 : 96, material: "PLA" }],
+      layers: 200,
+      warnings: [],
+      slicer: { name: "s", version: "1" },
+    },
+    preparation: null,
+    output_path: "/tmp/plate.gcode",
+    ...(change.offer ? { test_piece_offer: change.offer } : {}),
+  }) as unknown as SliceOutcome;
+
+const plates = () =>
+  ({
+    version: 2,
+    created_at_ms: 1,
+    plates: [{ index: 1, size: [256, 256], items: [] }],
+    unplaced: [],
+    checks: [],
+    warnings: [],
+    orientations: [],
+    options: { copies: {}, orientations: {} },
+  }) as unknown as HotendState["preparation"];
+
+async function input(change: Partial<VerdictInput> = {}): Promise<VerdictInput> {
+  const store = createHotendStore(cableBoxClient());
+  await store.getState().openProject(PROJECT);
+  return { ...store.getState(), canTalk: true, now: 1_000_000, preparation: plates(), ...change };
+}
+
+describe("the post-slice verdict", () => {
+  it("keeps Review as its primary, and offers the test piece in the secondary slot", async () => {
+    const verdict = prepareVerdict(await input({ slice: slice({ offer: OFFER }) }));
+    expect(verdict?.sentence).toBe("Sliced: 3 h 3 min · 96 g");
+    expect(verdict?.primary).toEqual({ label: "Review print", action: { do: "go", stage: "print" } });
+    expect(verdict?.quiet).toEqual({ label: "Test the camera opening first (about 12 min, 4 g)", action: { do: "test-piece", name: "camera" } });
+  });
+
+  it("has nothing in the secondary slot when the core offers no piece (no guess, or too dear)", async () => {
+    const verdict = prepareVerdict(await input({ slice: slice({ offer: null }) }));
+    expect(verdict?.quiet).toBeUndefined();
+    expect(verdict?.primary?.label).toBe("Review print");
+  });
+
+  it("says a test piece is in view, with its own review and the way back to the whole part", async () => {
+    const verdict = prepareVerdict(await input({ slice: slice({ piece: true }) }));
+    expect(verdict?.sentence).toBe("Test piece of the camera opening sliced: 15 min · 5 g");
+    expect(verdict?.primary?.action).toEqual({ do: "go", stage: "print" });
+    expect(verdict?.quiet).toEqual({ label: "Slice the whole part", action: { do: "slice" } });
+  });
+
+  it("writes a label inside a sentence with a small first letter, but not an abbreviation", () => {
+    expect(lowerFirst("Camera opening")).toBe("camera opening");
+    expect(lowerFirst("USB-C port")).toBe("USB-C port");
+    expect(lowerFirst("camera")).toBe("camera");
+    expect(lowerFirst("")).toBe("");
+    for (const said of [S.verdict.testFirst("Camera", "1 min", "1 g"), S.print.testPiece("Camera", "case")]) {
+      for (const word of [/will fit/i, /\bfine\b/i, /\bok\b/i, /\bsafe\b/i]) expect(said).not.toMatch(word);
+    }
+  });
+});
+
+describe("slicing and proposing a test piece", () => {
+  it("slices the piece by name and proposes the job of the slice in view, by its kind", async () => {
+    const slice_run = vi.fn((_project: string, _profile: string, _plate: number | null, piece: string | null) =>
+      Promise.resolve(piece === null ? slice({ offer: OFFER }) : slice({ piece: true })),
+    );
+    let jobs: PrintJob[] = [];
+    const print_propose = vi.fn((_project: string, _note: string, piece: string | null) => {
+      const made = { id: "j", project_id: PROJECT, version: 2, slice_sha256: piece ? "sha-of-the-piece" : "sha-of-the-whole", status: "pending", detail: {} } as unknown as PrintJob;
+      jobs = [made];
+      return Promise.resolve(made);
+    });
+    const print_review = vi.fn(() => Promise.resolve({ job: jobs[0] } as unknown as PrintReview));
+    const store = createHotendStore(
+      cableBoxClient({
+        slice_run: slice_run as never,
+        print_propose: print_propose as never,
+        print_review: print_review as never,
+        print_jobs: vi.fn(() => Promise.resolve(jobs)),
+        print_cancel: vi.fn(() => Promise.resolve(jobs[0] as PrintJob)) as never,
+      }),
+    );
+    await store.getState().openProject(PROJECT);
+    store.setState({ quality: "demo-0.20mm", preparation: plates() });
+    expect(await store.getState().sliceTestPiece("camera")).toBe(true);
+    expect(slice_run).toHaveBeenLastCalledWith(PROJECT, "demo-0.20mm", 1, "camera");
+    // The version's own layout stays in view.
+    expect(store.getState().preparation).toEqual(plates());
+    expect(testPieceOf(store.getState().slice)).toBe("camera");
+    await store.getState().enterPrint();
+    await settled();
+    expect(print_propose).toHaveBeenLastCalledWith(PROJECT, "", "camera");
+    // The whole part again: proposed as the whole part.
+    await store.getState().sliceNow();
+    expect(slice_run).toHaveBeenLastCalledWith(PROJECT, "demo-0.20mm", 1, null);
+    expect(testPieceOf(store.getState().slice)).toBeNull();
+    await store.getState().reviewAgain();
+    await settled();
+    expect(print_propose).toHaveBeenLastCalledWith(PROJECT, "", null);
+  });
+});
+
+async function open(children: React.ReactNode, state: Partial<HotendState>, answers: Partial<CoreClient> = {}): Promise<HotendStore> {
+  let store: HotendStore | null = null;
+  function Grab() {
+    const found = useHotendStore();
+    useEffect(() => {
+      store = found;
+    }, [found]);
+    const ready = useHotend((s) => s.project !== null);
+    return ready ? children : null;
+  }
+  render(
+    <MemoryRouter>
+      <CoreContext value={cableBoxClient(answers)}>
+        <HostProvider>
+          <HotendProvider>
+            <Grab />
+          </HotendProvider>
+        </HostProvider>
+      </CoreContext>
+    </MemoryRouter>,
+  );
+  await act(async () => {
+    await settled();
+    await (store as HotendStore | null)?.getState().openProject(PROJECT);
+    await settled();
+    (store as HotendStore | null)?.setState(state);
+    await settled();
+  });
+  if (!store) throw new Error("the store was not created");
+  return store;
+}
+
+const review = (piece: boolean, note: string | null = null): PrintReview =>
+  ({
+    job: { id: "job-1", project_id: PROJECT, version: 2, slice_sha256: piece ? "sha-of-the-piece" : "sha-of-the-whole", note: "", status: "pending", delivery: null, created_at_ms: 1, updated_at_ms: 2, detail: {} },
+    delivery: { kind: "simulated_printer" },
+    simulated: true,
+    printer: null,
+    plate: 1,
+    pieces: [piece ? "case_camera" : "case"],
+    summary: { plate: 1, estimated_seconds: 900, layers: 20, filaments: [], max_nozzle_c: 220, max_bed_c: 55, max_chamber_c: null, sha256: "s" },
+    warnings: [],
+    spools: [],
+    guesses: [],
+    test_piece: piece ? { piece: OFFER.piece, share_of_full_time: 0.26, note } : null,
+  }) as unknown as PrintReview;
+
+describe("the Print review of a test piece", () => {
+  it("says it is a region of the part, not the whole part, and what share of the time it takes", async () => {
+    await open(<PrintPanel />, { slice: slice({ piece: true }), preparation: plates(), review: review(true, "The test piece takes 26 % of the full print's time."), wantReview: true });
+    const said = screen.getByTestId("review-test-piece").textContent;
+    expect(said).toContain("Test piece: only the camera opening region of 'case', not the whole part.");
+    expect(said).toContain("The test piece takes 26 % of the full print's time.");
+    // Nothing is blocked: the same button as for any print.
+    expect(screen.getByTestId("start-print").textContent).toBe("Start simulated print…");
+  });
+
+  it("says nothing of a test piece for the whole part", async () => {
+    await open(<PrintPanel />, { slice: slice(), preparation: plates(), review: review(false), wantReview: true });
+    expect(screen.queryByTestId("review-test-piece")).toBeNull();
+  });
+});
+
+describe("Prepare", () => {
+  it("lists the other test pieces the core would offer, each with its own button", async () => {
+    const slice_run = vi.fn(() => Promise.resolve(slice({ piece: true })));
+    await open(<PreparePanel />, { slice: slice({ offer: OFFER }), preparation: plates(), quality: "demo-0.20mm" }, { slice_run: slice_run as never });
+    const list = screen.getByTestId("other-test-pieces");
+    expect(list.textContent).toContain("USB-C port");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: S.prepare.testIt }));
+      await settled();
+    });
+    expect(slice_run).toHaveBeenCalledWith(PROJECT, "demo-0.20mm", 1, "port");
+    expect(screen.getByTestId("slice-test-piece").textContent).toBe("Test piece: only the camera opening region of 'case', not the whole part.");
+  });
+});

@@ -899,6 +899,19 @@ fn clip(text: &str, most: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
+/// A label inside a sentence: its first letter small, unless the word is an abbreviation
+/// ("Camera opening" -> "camera opening", "USB-C port" stays); the window's `lowerFirst`.
+fn lower_first(label: &str) -> String {
+    let mut chars = label.chars();
+    let (Some(first), second) = (chars.next(), chars.next()) else {
+        return label.to_owned();
+    };
+    if second.is_some_and(char::is_uppercase) {
+        return label.to_owned();
+    }
+    first.to_lowercase().chain(label.chars().skip(1)).collect()
+}
+
 /// [`clip`] at the length of the longest name the core stores.
 fn line(text: &str) -> String {
     clip(text, NAME_CHARS)
@@ -926,12 +939,15 @@ const PATH_CHARS: usize = 160;
 const WARNING_CHARS: usize = 300;
 const FILE_CHARS: usize = 80;
 const PROJECT: &str = "Project";
+/// The label of the line that says a job is a test piece, not the whole part.
+const TEST_PIECE: &str = "Test piece";
 
 /// The labels a line of the dialog may start with ("<label>: <value>"). Every line that
 /// carries text from outside starts with one of them; a line that starts with none is one
 /// of the dialog's own sentences.
-pub const LABELS: [&str; 19] = [
+pub const LABELS: [&str; 20] = [
     PROJECT,
+    TEST_PIECE,
     "Printer",
     "For",
     "Folder",
@@ -984,13 +1000,24 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
     // a real opener, false for the stand-in (the development bridge, the tests), which
     // opens nothing.
     let opens = review.handoff.as_ref().is_some_and(|target| target.opens);
+    // A test piece is said in the title: it is a region of the part, not the whole part.
+    let piece = review.test_piece.is_some();
     let (title, confirm_label) = match &review.delivery {
+        DeliveryChoice::SimulatedPrinter if piece => ("Start this test piece?", "Start print"),
         DeliveryChoice::SimulatedPrinter => ("Start this print?", "Start print"),
+        DeliveryChoice::BambuConnect if opens && piece => (
+            "Save this test piece and open it in Bambu Connect?",
+            "Save and open Bambu Connect",
+        ),
         DeliveryChoice::BambuConnect if opens => (
             "Save this file and open it in Bambu Connect?",
             "Save and open Bambu Connect",
         ),
+        DeliveryChoice::BambuConnect if piece => {
+            ("Save this test piece for Bambu Connect?", "Save")
+        }
         DeliveryChoice::BambuConnect => ("Save this file for Bambu Connect?", "Save"),
+        DeliveryChoice::ExportToFolder { .. } if piece => ("Save this test piece?", "Save"),
         DeliveryChoice::ExportToFolder { .. } => ("Save this file?", "Save"),
     };
     let mut lines: Vec<String> = Vec::new();
@@ -1004,6 +1031,15 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
         review.job.version,
         review.plate
     ));
+    // The fixed line of a test piece: which region of which part, and that it is not the
+    // whole part. The label and the part come from the script: one clean line each.
+    if let Some(facts) = &review.test_piece {
+        lines.push(format!(
+            "{TEST_PIECE}: only the {} region of '{}', not the whole part.",
+            lower_first(&clip(&facts.piece.label, MATERIAL_CHARS)),
+            clip(&facts.piece.part, MATERIAL_CHARS)
+        ));
+    }
     match &review.delivery {
         DeliveryChoice::SimulatedPrinter => {
             if let Some(printer) = &review.printer {
@@ -1485,6 +1521,123 @@ mod tests {
             &slice_summary(&sha, "slicer_version"),
             &review
         ));
+    }
+
+    #[test]
+    fn a_test_piece_says_so_in_the_title_and_in_one_fixed_line() {
+        let piece = |label: &str| {
+            Some(
+                serde_json::from_value::<hotend_core::modeling::TestPieceFacts>(
+                    serde_json::json!({"piece": {"name": "camera", "label": label,
+                                                 "part": "case"},
+                                       "share_of_full_time": 0.1, "note": null}),
+                )
+                .unwrap(),
+            )
+        };
+        let whole = review(serde_json::json!({"kind": "simulated_printer"}), true);
+        let mut tested = review(serde_json::json!({"kind": "simulated_printer"}), true);
+        tested.test_piece = piece("Camera opening");
+        let text = confirmation_text("Cable box", &tested, false);
+        assert_eq!(text.title, "Start this test piece?");
+        assert_eq!(text.confirm_label, "Start print");
+        let before = confirmation_text("Cable box", &whole, false);
+        // One line more than the whole part's dialog, right below the project's.
+        let lines: Vec<&str> = text.body.lines().collect();
+        assert_eq!(lines.len(), before.body.lines().count() + 1);
+        assert_eq!(
+            lines[3],
+            "Test piece: only the camera opening region of 'case', not the whole part."
+        );
+        assert!(lines[2].starts_with("Project: Cable box"));
+        assert_eq!(
+            text.body.replace(&format!("{}\n", lines[3]), ""),
+            before.body
+        );
+        // The other deliveries name the piece too, and still never say start.
+        let titles: Vec<String> = [
+            serde_json::json!({"kind": "bambu_connect"}),
+            serde_json::json!({"kind": "export_to_folder", "folder": "/tmp/out"}),
+        ]
+        .into_iter()
+        .map(|delivery| {
+            let mut saved = review(delivery, false);
+            saved.test_piece = piece("USB-C port");
+            let text = confirmation_text("Cable box", &saved, false);
+            assert!(
+                text.body.contains(
+                    "\nTest piece: only the USB-C port region of 'case', not the whole part.\n"
+                ),
+                "{}",
+                text.body
+            );
+            text.title
+        })
+        .collect();
+        assert_eq!(
+            titles,
+            [
+                "Save this test piece for Bambu Connect?",
+                "Save this test piece?"
+            ]
+        );
+        let mut opening = review(serde_json::json!({"kind": "bambu_connect"}), false);
+        opening.test_piece = piece("Camera");
+        opening.handoff = Some(hotend_core::HandOffTarget {
+            folder: "/mnt/d/Models/Hotend".into(),
+            windows_folder: None,
+            opener: "Windows explorer, from WSL".to_owned(),
+            opens: true,
+        });
+        assert_eq!(
+            confirmation_text("Cable box", &opening, false).title,
+            "Save this test piece and open it in Bambu Connect?"
+        );
+        // The whole part's dialog has no such line.
+        assert!(!before.body.contains("Test piece"));
+        assert_eq!(before.title, "Start this print?");
+    }
+
+    #[test]
+    fn a_test_piece_label_cannot_add_or_reorder_a_line() {
+        let whole = review(serde_json::json!({"kind": "simulated_printer"}), true);
+        let lines = confirmation_text("Box", &whole, false).body.lines().count() + 1;
+        for label in [
+            "Camera\nPrinter: Real X2D",
+            "Camera\u{2028}Time: 1 min",
+            "Camera \u{202E}gninepo",
+            "Camera\u{200B}\u{2066}opening\u{2069}",
+        ] {
+            let mut hostile = review(serde_json::json!({"kind": "simulated_printer"}), true);
+            hostile.test_piece = Some(
+                serde_json::from_value(serde_json::json!({
+                    "piece": {"name": "camera", "label": label, "part": "case\nlid"},
+                    "share_of_full_time": null, "note": null}))
+                .unwrap(),
+            );
+            let text = confirmation_text("Box", &hostile, false);
+            assert_eq!(text.body.lines().count(), lines, "{}", text.body);
+            assert_eq!(
+                text.body.split(['\n', '\u{2028}', '\u{2029}']).count(),
+                lines
+            );
+            for forbidden in ['\u{202E}', '\u{200B}', '\u{2066}', '\u{2069}'] {
+                assert!(!text.body.contains(forbidden), "{}", text.body);
+            }
+            let row = text
+                .body
+                .lines()
+                .find(|line| line.starts_with("Test piece: "))
+                .unwrap();
+            assert!(
+                row.ends_with("region of 'case lid', not the whole part."),
+                "{row}"
+            );
+            assert_eq!(
+                rows(row),
+                [(Some("Test piece"), &row["Test piece: ".len()..])]
+            );
+        }
     }
 
     #[test]
