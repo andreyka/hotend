@@ -32,6 +32,9 @@ mod cgroup;
 mod child;
 mod disk;
 mod fs;
+// Wired into the launch in the next change; until then only its tests use it.
+#[allow(dead_code)]
+mod lease;
 mod namespaces;
 mod nproc;
 mod seccomp;

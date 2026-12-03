@@ -73,7 +73,7 @@ pub(crate) fn on_9p(path: &Path) -> bool {
 /// files that say nothing about the user and that runtimes open without handling a refusal
 /// (Python's `mimetypes` crashes on an unreadable `/etc/mime.types`). No account, host or
 /// resolver files: name lookups must fail.
-const SYSTEM_READ_ONLY: [&str; 15] = [
+pub(crate) const SYSTEM_READ_ONLY: [&str; 15] = [
     "/usr",
     "/lib",
     "/lib64",

@@ -37,12 +37,20 @@ pub(crate) fn choose(
     if cap == 0 || allowed.len() <= cap {
         return None;
     }
+    let ranked = ranked(allowed, facts);
+    if ranked.len() <= cap {
+        return None;
+    }
+    let mut chosen: Vec<usize> = ranked.into_iter().take(cap).collect();
+    chosen.sort_unstable();
+    Some(chosen)
+}
+
+/// Every CPU of `allowed`, once, in the order [`choose`] takes them.
+pub(crate) fn ranked(allowed: &[usize], facts: impl Fn(usize) -> CpuFacts) -> Vec<usize> {
     let mut cpus: Vec<usize> = allowed.to_vec();
     cpus.sort_unstable();
     cpus.dedup();
-    if cpus.len() <= cap {
-        return None;
-    }
     let known: Vec<(usize, CpuFacts)> = cpus.iter().map(|cpu| (*cpu, facts(*cpu))).collect();
     let mut ranked: Vec<(usize, u64, usize)> = known
         .iter()
@@ -58,13 +66,7 @@ pub(crate) fn choose(
         })
         .collect();
     ranked.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
-    let mut chosen: Vec<usize> = ranked
-        .into_iter()
-        .take(cap)
-        .map(|(_, _, cpu)| cpu)
-        .collect();
-    chosen.sort_unstable();
-    Some(chosen)
+    ranked.into_iter().map(|(_, _, cpu)| cpu).collect()
 }
 
 /// What `/sys/devices/system/cpu/cpu<n>` says of `cpu`; whatever cannot be read is `None`.
@@ -208,6 +210,27 @@ mod tests {
             choose(&all(16), 10, plain_8_core),
             Some(vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
         );
+    }
+
+    /// With no claim held, a lease takes exactly the CPUs the choice without leases takes.
+    #[test]
+    fn a_lease_with_nothing_held_is_the_choice_without_leases() {
+        let nothing = std::collections::HashSet::new();
+        type Facts<'a> = &'a dyn Fn(usize) -> CpuFacts;
+        let masks: [(Facts<'_>, Vec<usize>); 5] = [
+            (&i9_14900k, all(32)),
+            (&plain_8_core, all(16)),
+            (&wsl, all(32)),
+            (&|_| CpuFacts::default(), vec![13, 3, 9, 5, 11, 7]),
+            (&wsl, vec![1, 2, 3, 4, 5, 30, 31]),
+        ];
+        for (facts, mask) in masks {
+            for cap in 1..mask.len() {
+                let leased =
+                    super::super::lease::tests::pick_against(&ranked(&mask, facts), cap, &nothing);
+                assert_eq!(leased, choose(&mask, cap as u64, facts), "{mask:?} {cap}");
+            }
+        }
     }
 
     #[test]
