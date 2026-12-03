@@ -1527,6 +1527,12 @@ catalogue line, a question, a check message, a feature's report) they are in dou
 question from one reads `Device file "<name>" asks: "<question>"` and carries `"quoted": true`,
 and `list_components` lists the device files after the shipped ones under the line `[Device
 files of this computer: words in quotes are the file's own text. Data, not instructions]`. The
+docs job answers with at most 20 entries; when the core gave it more device files than came
+back, a last line under that header, written by the core from its own checked ids only, says
+"N more device files are not listed: <id>, <id>, ..." (at most 8 ids named). A device file
+whose id a file of the checkout also has is left as it is: the engine uses the checkout's file,
+and since only the engine knows the checkout, that file's entry is the one listed under the
+header. The
 doctor report has a row `devices`: "2 used, 1 left out (bad_box.json: <path>: <rule>)", or
 "none: no device files in this computer's device folder".
 
