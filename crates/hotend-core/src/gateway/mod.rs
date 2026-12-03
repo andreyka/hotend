@@ -844,9 +844,9 @@ impl Gateway {
                 // The catalogue is the docstrings the installed hotend_fit writes from its
                 // own component data (an introduction, then one entry per component), read
                 // through the engine's docs index like the cards.
-                let (versions, docs) = self
+                let (versions, docs, devices) = self
                     .modeler
-                    .docs(&scope, render::COMPONENTS_QUERY, 20)
+                    .docs_with_devices(&scope, render::COMPONENTS_QUERY, 20)
                     .await?;
                 if versions.get("hotend_fit").is_none_or(Option::is_none) {
                     return Ok(ToolOutcome::failure(
@@ -855,7 +855,9 @@ impl Gateway {
                          runtime, so no components are available",
                     ));
                 }
-                Ok(ToolOutcome::text(render::components_report(&docs)))
+                Ok(ToolOutcome::text(render::components_report(
+                    &docs, &devices,
+                )))
             }
             "slice" => {
                 let plate = args.get("plate").and_then(Value::as_u64).map(|p| p as u32);
