@@ -2672,7 +2672,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `questions_list` | `project_id`, `version: Option<u32>` (default: the current one) | `Vec<Question {requirement, text}>`: what the contract asks the user (section 4.1) |
 | `measure_run` | `project_id`, `queries: Vec<JSON object>` (section 3.2 `measure`) | `Vec<JSON object>`, one answer per query, in order |
 | `model_build` | `project_id`, `code`, `params`, `note` | `BuildReport {version: Option<Version>, result, printability, verdict_rows, print_rows}`; the same path as the `write_model_code` tool. `printability`, `verdict_rows` and `print_rows` (below) are absent when the model script failed |
-| `parameter_set` | `project_id`, `name`, `value` | `BuildReport`; a refused value is a report without a version |
+| `parameter_set` | `project_id`, `name`, `value` | `BuildReport`; a refused value is a report without a version. A guessed size outside its declared range is refused with `result.error.message` "<label> goes from <min> to <max> <unit>. That range is Hotend's own choice for a guess: ask Hotend to widen it." (`hotend_core::guesses::range_refusal`); every other refusal keeps the engine's message, and the assistant's `set_parameter` always does |
 | `checks_run` | `project_id`, `checks: Option<Vec<String>>`, `sample_ranges` | the engine result of a check-only build of the current version |
 | `views_render` | `project_id`, `views`, `section: Option<Section>`, `size` | `Vec<RenderedView {name, png}>` of the current version; as JSON `png` is base64 |
 | `export_run` | `project_id`, `version: Option<u32>`, `formats`, `parts: Option<Vec<String>>`, `destination` folder | `Vec<ExportedFile {format, part, path, bytes, sha256}>` |

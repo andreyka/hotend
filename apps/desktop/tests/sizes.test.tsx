@@ -138,6 +138,36 @@ describe("a size the maker chooses", () => {
     expect(client.parameter_set).toHaveBeenCalledWith(PROJECT, "wall", 2.4);
   });
 
+  it("says a guessed size's range is Hotend's own choice, builds nothing, and can still ask Hotend", async () => {
+    const message_send = vi.fn().mockResolvedValue({ run_id: "r1" });
+    const client = cableBoxClient({ message_send });
+    await open(client);
+    const input = screen.getByTestId("measure-width").querySelector("input") as HTMLInputElement;
+    await act(async () => {
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "250" } });
+      fireEvent.blur(input);
+      await settled();
+    });
+    const said = screen.getByTestId("size-beyond").textContent;
+    expect(said).toBe("Inside width goes from 60 to 200 mm. That range is Hotend's own choice for a guess: ask Hotend to widen it.");
+    for (const word of [/will fit/i, /\bfine\b/i, /\bok\b/i, /\bsafe\b/i]) {
+      expect(said).not.toMatch(word);
+    }
+    // Nothing is built from the window; the measurement can still go to Hotend.
+    expect(client.parameter_set).not.toHaveBeenCalled();
+    expect(message_send).not.toHaveBeenCalled();
+    expect((screen.getByTestId("use-measurement-width") as HTMLButtonElement).disabled).toBe(false);
+    // Back inside the range, the sentence goes.
+    await act(async () => {
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "185" } });
+      fireEvent.blur(input);
+      await settled();
+    });
+    expect(screen.queryByTestId("size-beyond")).toBeNull();
+  });
+
   it("says that the computer failed, not the size, when the rebuild could not run", async () => {
     const sandbox: ApiError = {
       kind: "engine",

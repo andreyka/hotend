@@ -1993,7 +1993,14 @@ Facts about the data that the design relies on:
   proof changes need both results.
 - `version_revert` makes an older version current and creates no version. A value the model
   refuses (outside its range, or one that does not build) comes back from `parameter_set` as
-  a report without a version, with the engine's sentence in `result.error`.
+  a report without a version, with the engine's sentence in `result.error`; for a guessed
+  size outside its range, that sentence is the core's: "<label> goes from <min> to <max>
+  <unit>. That range is Hotend's own choice for a guess: ask Hotend to widen it." In Sizes, a
+  slider's typed value outside its range is refused before any build with "<label> goes from
+  <min> to <max> <unit>. Ask Hotend if you need more."; the open row of a guessed size says the
+  core's sentence under a typed measurement outside the range, builds nothing, and leaves
+  `Use my measurement` enabled (sending it is asking Hotend). The range itself is never
+  loosened: nothing outside it is built.
 - The stored conversation is text only (`role`, `text`, `at_ms`, `remembered`). Tool steps
   are not stored, which is why they are session-only (4.3.1).
 - The material in the settings is `{id, family, density_g_cm3}`: `pla-generic`, PLA, 1.24

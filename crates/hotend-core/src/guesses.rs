@@ -54,6 +54,43 @@ pub const MEASURE: &str = "measure the real thing it stands for, or change it in
 pub const GUESS_LABEL: &str = "Guess";
 /// The label of a line of a question with no size behind it.
 pub const ASKED_LABEL: &str = "To measure";
+/// What follows the range of a guessed size a person set outside it: the range is Hotend's
+/// choice, not a limit of the real thing (the window's `S.sizes.outOfRangeGuess` says the
+/// same).
+pub const WIDEN: &str = "That range is Hotend's own choice for a guess: ask Hotend to widen it.";
+
+/// The refusal a person reads when `value` for the guessed size `name` of `result` is
+/// outside its declared range: "<label> goes from <min> to <max> <unit>. That range is
+/// Hotend's own choice for a guess: ask Hotend to widen it." (the unit as the window writes
+/// it: "°" for degrees, none for a count or a ratio). `None` when the size is not guessed,
+/// has no range on both sides, or `value` is inside it: the engine's own words stand then.
+/// Nothing here loosens the range; the engine still refuses the value.
+pub fn range_refusal(result: &EngineResult, name: &str, value: f64) -> Option<String> {
+    let spec = result.param_specs.get(name)?;
+    if spec.provenance != "guessed" {
+        return None;
+    }
+    let (min, max) = (spec.min?, spec.max?);
+    if (min..=max).contains(&value) {
+        return None;
+    }
+    let unit = match spec.unit.as_str() {
+        "deg" | "°" => "°",
+        "count" | "ratio" => "",
+        other => other,
+    };
+    let unit = if unit.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", crate::research::plain(unit, 8))
+    };
+    Some(format!(
+        "{} goes from {} to {}{unit}. {WIDEN}",
+        crate::research::plain(&spec.label, LABEL_CHARS),
+        number(min),
+        number(max)
+    ))
+}
 
 /// One guess of a version: a guessed size, or an open question with no size behind it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -583,6 +620,37 @@ mod tests {
             ("an open 'quote and `tick", "an open 'quote and `tick"),
         ] {
             assert_eq!(readable(raw), read, "{raw}");
+        }
+    }
+
+    /// A guessed size set outside its range is refused with its range and the ask to widen
+    /// it; a size that is not guessed, one inside its range, or one without a range on both
+    /// sides keeps the engine's own words.
+    #[test]
+    fn a_guessed_size_outside_its_range_says_the_range_is_hotends_choice() {
+        let mut result = case();
+        assert_eq!(
+            range_refusal(&result, "cam_w", 120.0).unwrap(),
+            "Camera width goes from 0 to 100 mm. That range is Hotend's own choice for a \
+             guess: ask Hotend to widen it."
+        );
+        assert!(range_refusal(&result, "cam_w", -0.5).is_some());
+        assert_eq!(range_refusal(&result, "cam_w", 100.0), None);
+        assert_eq!(range_refusal(&result, "wall", 120.0), None);
+        assert_eq!(range_refusal(&result, "slots", 120.0), None);
+        assert_eq!(range_refusal(&result, "nothing", 120.0), None);
+        let angle = result.param_specs.get_mut("lip").unwrap();
+        angle.unit = "deg".into();
+        angle.label = "Tilt".into();
+        angle.min = Some(12.5);
+        angle.max = Some(45.0);
+        assert_eq!(
+            range_refusal(&result, "lip", 50.0).unwrap(),
+            "Tilt goes from 12.5 to 45 °. That range is Hotend's own choice for a guess: ask \
+             Hotend to widen it."
+        );
+        for word in ["will fit", "fine", " ok", "safe"] {
+            assert!(!WIDEN.to_lowercase().contains(word), "{word}");
         }
     }
 

@@ -817,18 +817,31 @@ impl Core {
     }
 
     /// `parameter_set`: rebuilds the current version with one parameter changed. The report
-    /// has no version when the model refused the value; the reason is in its result.
+    /// has no version when the model refused the value; the reason is in its result. A
+    /// guessed size set outside its declared range is refused in the person's words
+    /// ([`crate::guesses::range_refusal`]: its range, and that the range is Hotend's own
+    /// choice for a guess); every other refusal keeps the engine's. The engine's range check
+    /// is the same either way. The assistant's own `set_parameter` keeps the engine's words.
     pub async fn parameter_set(
         &self,
         project_id: &str,
         name: &str,
         value: f64,
     ) -> Result<BuildReport, CoreError> {
-        Ok(self
+        let mut report = self
             .inner
             .modeler
             .set_parameter(&Self::scope(project_id), project_id, name, value)
-            .await?)
+            .await?;
+        if report.version.is_none() {
+            let refusal = crate::guesses::range_refusal(&report.result, name, value);
+            if let (Some(error), Some(refusal)) = (report.result.error.as_mut(), refusal)
+                && error.kind == "ParameterError"
+            {
+                error.message = refusal;
+            }
+        }
+        Ok(report)
     }
 
     /// `checks_run`: runs the checks (all, or the named ones) on the current version.

@@ -413,6 +413,10 @@ export const S = {
     dismiss: "Dismiss",
     outOfRange: (label: string, min: string, max: string, unit: string) =>
       `${label} goes from ${min} to ${max}${unit ? ` ${unit}` : ""}. Ask Hotend if you need more.`,
+    /** A guessed size: its range is Hotend's choice, not a limit of the real thing (the core's
+     *  `hotend_core::guesses::range_refusal`, which `param set` shows). */
+    outOfRangeGuess: (label: string, min: string, max: string, unit: string) =>
+      `${label} goes from ${min} to ${max}${unit ? ` ${unit}` : ""}. That range is Hotend's own choice for a guess: ask Hotend to widen it.`,
     rebuildFailed: (label: string, value: string, still: string) => `${label} ${value} was not built. Still at ${still}.`,
     openComputer: "Open This computer",
     working: "Hotend is working on this",

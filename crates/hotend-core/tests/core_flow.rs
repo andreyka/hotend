@@ -1109,6 +1109,60 @@ fn valid_arguments(tool: &str, code: &str) -> Value {
     }
 }
 
+/// `param set` of a guessed size outside its range (the cable box's Inside width, guessed,
+/// 60 to 200 mm) is refused in the person's words: its range, and that the range is Hotend's
+/// own choice for a guess. A size that is not guessed (Wall thickness, style, 1.6 to 3 mm)
+/// keeps the engine's words. Neither is built: the range check is the same.
+#[tokio::test]
+async fn param_set_of_a_guessed_size_outside_its_range_says_the_range_is_hotends_choice() {
+    let test = "param_set_of_a_guessed_size_outside_its_range_says_the_range_is_hotends_choice";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let project = core.project_create("ranges").await.unwrap();
+    core.model_build(
+        &project.id,
+        &common::model("cable_box.py"),
+        Default::default(),
+        "",
+    )
+    .await
+    .unwrap();
+    let guessed = core
+        .parameter_set(&project.id, "width", 250.0)
+        .await
+        .unwrap();
+    assert!(guessed.version.is_none());
+    let error = guessed.result.error.clone().unwrap();
+    assert_eq!(error.kind, "ParameterError");
+    assert_eq!(
+        error.message,
+        "Inside width goes from 60 to 200 mm. That range is Hotend's own choice for a guess: \
+         ask Hotend to widen it."
+    );
+    // The CLI prints the core's report: the sentence is in it.
+    let shown = hotend_core::gateway::render::build_report(&guessed, Some(1));
+    assert!(
+        shown.contains("Inside width goes from 60 to 200 mm. That range is Hotend's own choice"),
+        "{shown}"
+    );
+    let style = core.parameter_set(&project.id, "wall", 9.0).await.unwrap();
+    assert!(style.version.is_none());
+    let error = style.result.error.unwrap();
+    assert_eq!(error.kind, "ParameterError");
+    assert_eq!(
+        error.message,
+        "parameter 'wall' = 9.0 is outside its allowed range [1.6, 3.0]"
+    );
+    // Inside the range, a guessed size is built as before.
+    let inside = core
+        .parameter_set(&project.id, "width", 200.0)
+        .await
+        .unwrap();
+    assert!(inside.version.is_some(), "{:?}", inside.result.error);
+}
+
 #[tokio::test]
 async fn no_tool_of_the_gateway_can_start_or_confirm_a_print() {
     let test = "no_tool_of_the_gateway_can_start_or_confirm_a_print";

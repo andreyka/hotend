@@ -240,6 +240,9 @@ function MeasureRow({ size, locked, open, span }: RowProps & { open: boolean; sp
   const [value, setValue] = useState<number | null>(size.value);
   const row = useRef<HTMLDivElement>(null);
   const wrong = value !== null && value <= 0;
+  // A typed value outside the range Hotend chose for the guess: said, never built. The
+  // measurement can still go to Hotend, which is how the range gets widened.
+  const beyond = value !== null && !wrong && size.min !== null && size.max !== null && outOfRange(value, size);
   const focused = useRef(focusTick);
 
   useEffect(() => {
@@ -350,6 +353,10 @@ function MeasureRow({ size, locked, open, span }: RowProps & { open: boolean; sp
       {wrong ? (
         <p className="t-caption pt-1 pl-6 text-app-fail" role="alert" data-testid="measure-wrong">
           {S.sizes.moreThanZero}
+        </p>
+      ) : beyond ? (
+        <p className="t-caption pt-1 pl-6 text-app-fail" role="alert" data-testid="size-beyond">
+          {S.sizes.outOfRangeGuess(size.label, plain(size.min ?? 0), plain(size.max ?? 0), unitLabel(size.unit))}
         </p>
       ) : size.ask ? (
         <p className="t-caption pt-1 pl-6 text-app-text-2" data-testid={`measure-ask-${size.name}`}>
