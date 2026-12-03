@@ -68,9 +68,9 @@ started nothing.
 | --- | --- | --- |
 | memory of one process (`--memory-mb`) | kernel: `RLIMIT_AS` | exact; the allocation fails |
 | memory of the whole tree (`--memory-mb`) | supervisor: resident memory of every process of the group, added up from `/proc/<pid>/stat` | polled every 100 ms, every 10 ms above half the limit; the tree can overshoot by what it touches between two polls. Not kernel-enforced |
-| CPU time of one process (`--cpu-seconds`) | kernel: `RLIMIT_CPU`, soft = hard, so SIGKILL | exact, per process |
-| reporting a death at the CPU-time limit (exit 123) | supervisor: the first process's own CPU time from its zombie; for any other process, the regular walk of `/proc` (every 100 ms) notes a process within `max(CPUs, its rate) × 0.25 s + 1 s` of the limit (never below nine tenths of it), and the job is called a limit when, as the first process exits non-zero, that process has ended at the limit (a zombie by its own CPU time, within 0.1 s; one that is gone by its CPU time at the last walk that found it plus the rate it burnt then, taken over at least 100 ms, until the first walk that missed it, with 0.1 s and a tenth of that to spare) | a process that crosses the line and dies within one walk is missed, and its death is reported as it is today (a crash); residual, on purpose: a process seen near the limit that ends on its own while still burning CPU, within a walk of the limit, before a job that fails for another reason, is reported as the limit |
-| CPUs offered (`--cpus`) | nothing: the launcher starts the program on that many CPUs (`sched_setaffinity`), a hint for its thread pools | NOT a limit: the program may widen the mask again and then only reaches its CPU-time limit sooner |
+| CPU time of one process (`--cpu-seconds`) | kernel: `RLIMIT_CPU`, soft = hard, so SIGKILL | per process, on the process's PROF clock: user plus system time charged a whole tick at a time to whichever process runs at the tick. Beside a process that wakes every 2 ms on the same CPU and is busy a tenth of that, the kill of a 60 s limit came at 56.9 exact seconds (busy 30 %: 59.0), the PROF clock reading 60.0 both times |
+| reporting a death at the CPU-time limit (exit 123) | supervisor, every CPU time read on the PROF clock (`clock_gettime` on the clock id of the pid, which works on a zombie not yet reaped and needs no permission), taken only while `/proc` still names the same process (pid and start time), else `/proc`'s exact time: the first process's own CPU time from its zombie; for any other process, the regular walk of `/proc` (every 100 ms) notes a process within `max(CPUs, its rate) × 0.25 s + 1 s` of the limit (never below nine tenths of it), and the job is called a limit when, as the first process exits non-zero, that process has ended at the limit (a zombie by its own CPU time, within 0.1 s; one that is gone by its CPU time at the last walk that found it plus the rate it burnt then, taken over at least 100 ms, until the first walk that missed it, with 0.1 s and a tenth of that to spare) | a process that crosses the line and dies within one walk is missed, and its death is reported as it is today (a crash); residual, on purpose: a process seen near the limit that ends on its own while still burning CPU, within a walk of the limit, before a job that fails for another reason, is reported as the limit |
+| CPUs offered (`--cpus`) | nothing: the launcher starts the program on that many CPUs (`sched_setaffinity`), a hint for its thread pools; jobs that run at the same time get different CPUs through leases (below) | NOT a limit: the program may widen the mask again and then only reaches its CPU-time limit sooner |
 | wall clock (`--wall-seconds`) | supervisor: a deadline on the wait for the first process; then the tree is killed, exit 124 | exact to a few milliseconds while the launcher runs; the watchdog covers a dead launcher; nothing covers a kernel that stops scheduling (section 5) |
 | number of processes (`--max-processes`) | kernel, by one of three mechanisms (next table); the supervisor's exact count kills a tree that reaches the limit, exit 123 | next table |
 | size of one file (`--max-file-mb`) | kernel: `RLIMIT_FSIZE` | exact |
@@ -285,6 +285,30 @@ other program of its user, for as long as it runs. What was looked at, and what 
 | pipe buffer memory (`fs.pipe-user-pages-soft`, 16384 pages) | **Not capped.** Measured: four processes of a job that hold about 510 pipes each put their user over the allowance, and every new pipe of that user, in any program, then gets 8 KiB instead of 64 KiB while the job runs. It slows programs down and fails nothing; there is no hard limit by default, and root is exempt | open |
 
 `hotend-sandbox probe` lists the two open rows under `limitations`.
+
+### 1.3 Which CPUs a job is offered when several run
+
+Every job used to start on the same few CPUs (the ranking of `--cpus` is the same for each), so
+jobs that ran at the same time shared them, while the rest of the machine idled. Measured on WSL
+before leases: two jobs started together both printed the mask `[0, 2, 4, 6]`. A launcher now
+holds a lease on the CPUs it offers (PROTOCOL.md, `--cpus`):
+
+| Question | Answer |
+| --- | --- |
+| how a CPU is claimed | an exclusive lock of an open file description (`F_OFD_SETLK`, never waiting) on byte `layer × 1024 + cpu` of `hotend-cpus/slots` in the user's runtime folder; nothing ever asks who holds a lock |
+| which CPUs | layer by layer over the usual ranking: the best CPUs nobody claims, then second claims, up to 8 layers; exactly N CPUs or no lease |
+| when it ends | when the launcher closes the file, at the end of `launch` after the tree is gone, or when it dies: the kernel drops the locks, measured within tens of microseconds of a SIGKILL |
+| who holds the file | the launcher alone: close-on-exec, every inherited descriptor of the child marked so, the namespace init closes all and the watchdog all but its pipe (tested from outside through `/proc/<pid>/fd`) |
+| where | `XDG_RUNTIME_DIR`, else `/run/user/<uid>`; never the home folder or a temporary folder. A folder that fails a check (owner, mode `077` bits, a symbolic link, a file that is not regular or has a second name) gives no lease; the launcher never changes or removes what it finds |
+| out of the job's reach | Landlock gives the job no rule on the runtime folder. A policy whose job folder or `--ro` path holds the lease folder, or lies inside it, gets no lease, checked before anything is made there |
+| without a lease | the mask of `--cpus` as before; no error, no wait, no line on stderr. `probe` says `cpu_leases.on` and, when off, the reason; `hotend doctor` shows it as `sandbox.cpu_leases` |
+| cost | measured before the change, 1000 starts each: about 2 µs with every slot free, 7 µs with layer 0 taken, 22 µs with four layers taken (99th percentile 30 µs) |
+| a spare | takes its lease at its launch and holds it while it waits: an idle spare reserves N CPUs for up to its idle limit |
+
+The lease changes which CPUs are offered, never how many a job may use: the mask stays a hint.
+Measured through `hotend build` on WSL, where every CPU looks alike: the same build took the
+same time on the set a first job gets and on the set a third job gets while two others hold
+theirs (19.5 s and 19.3 s of wall time, 26.2 s and 26.1 s of CPU time).
 
 ## 2. What was measured where
 

@@ -339,6 +339,15 @@ export type ComponentUse = {
 	body: Value,
 };
 
+/**
+ *  Whether sandboxed jobs that run at the same time are offered different CPUs (Linux).
+ *  `reason` says why not, in fixed words, when `on` is false.
+ */
+export type CpuLeases = {
+	on: boolean,
+	reason: string | null,
+};
+
 export type DeliveryChoice = { kind: "simulated_printer" } | { kind: "bambu_connect" } | { kind: "export_to_folder"; folder: string };
 
 export type DeliveryInfo = {
@@ -1164,6 +1173,7 @@ export type SandboxProbe = {
 	process_cap: ProcessCapReport,
 	guarantees: { [key in string]: string[] },
 	limitations: string[],
+	cpu_leases?: CpuLeases,
 };
 
 /**  A search service with a key of its own (`hotend_core::SearchService`). */

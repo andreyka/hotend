@@ -1804,6 +1804,16 @@ pub struct SandboxProbe {
     pub process_cap: ProcessCapReport,
     pub guarantees: BTreeMap<String, Vec<String>>,
     pub limitations: Vec<String>,
+    #[serde(default)]
+    pub cpu_leases: CpuLeases,
+}
+
+/// Whether sandboxed jobs that run at the same time are offered different CPUs (Linux).
+/// `reason` says why not, in fixed words, when `on` is false.
+#[derive(Debug, Default, Serialize, Deserialize, Type)]
+pub struct CpuLeases {
+    pub on: bool,
+    pub reason: Option<String>,
 }
 
 /// Which kernel mechanism caps the number of processes of a sandboxed job.

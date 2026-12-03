@@ -2740,15 +2740,26 @@ CPU seconds equal to its wall-clock limit times its CPUs (`jobs::engine_cpu_seco
 CPU-time limit never fires before the wall clock a sweep's own budget and deadline are built
 around. A job that ends at its CPU-time limit exits 123 with the line `CPU time limit of N s
 reached by one process; the process tree was killed`, judged by the kernel's accounting, never
-by a process's word: the first process was killed by SIGKILL or SIGXCPU with its own CPU time,
-read from its zombie, within a second of the limit; or a process of the tree was seen at the
-limit by the launcher's regular walk of `/proc` (its CPU time at least the limit less
-`max(CPUs, the CPUs it burnt over the last walk) × 0.25 s + 1 s`, and at least nine tenths of
-the limit) and, when the first process exits non-zero, has ended at the limit: a zombie by its
-own CPU time (within 0.1 s), a process that is gone by its CPU time at the last walk that found
-it plus the rate it burnt then (taken over at least 100 ms) until the first walk that no longer
-found it, with 0.1 s and a tenth of that reckoning to spare. A process still alive, or one that ended below the limit (as every process of a PID
-namespace does when its first process exits), is no limit. An exit 0 is always passed on.
+by a process's word. Every CPU time in that judgement is read on the clock the kernel itself
+compares with the limit: the process's PROF clock (`clock_gettime` on the clock id of its pid),
+user plus system time charged a whole clock tick at a time to whichever process runs at the
+tick. The exact time `/proc` shows can fall behind that clock by several per cent beside a
+process that wakes every few milliseconds on the same CPU (measured: the kill of a 60 s limit
+at 56.9 exact seconds, the PROF clock at 60.0). The clock is taken only while `/proc` still
+names the same process (pid and start time); where it cannot be read, `/proc`'s time stands.
+The job is called a limit when the first process was killed by SIGKILL or SIGXCPU with its own
+CPU time, read from its zombie, within a second of the limit; or when a process of the tree was
+seen at the limit by the launcher's regular walk of `/proc` (its CPU time at least the limit
+less `max(CPUs, the CPUs it burnt over the last walk) × 0.25 s + 1 s`, and at least nine
+tenths of the limit) and, when the first process exits non-zero, has ended at the limit: a
+zombie by its own CPU time (within 0.1 s), a process that is gone by its CPU time at the last
+walk that found it plus the rate it burnt then (taken over at least 100 ms) until the first walk
+that no longer found it, with 0.1 s and a tenth of that reckoning to spare. A process still
+alive, or one that ended below the limit (as every process of a PID namespace does when its
+first process exits), is no limit. An exit 0 is always passed on. One case is called the limit
+on purpose although the kernel did not kill: a process seen near the limit that ends on its
+own, still burning CPU, within 0.1 s of it, before a first process that then fails for another
+reason; the launcher cannot tell it from a kill, and the job had used up its computing time.
 
 `--cpus N` (Linux): when the launcher may run on more than N CPUs, the program starts with a CPU
 affinity mask of N of them, chosen by the launcher: one thread per core before any second thread
@@ -2759,6 +2770,26 @@ library that sizes its pool from it (measured: manifold3d's oneTBB starts 31 wor
 and 3 under a 4-CPU mask; OpenCascade's own pool counts the machine's CPUs and is not narrowed),
 and a courtesy to the rest of the machine; it is NOT a limit. The program may widen it again,
 and then only reaches its CPU-time limit sooner.
+
+Jobs that run at the same time are offered different CPUs through **leases**. A launcher
+claims each CPU it offers with an exclusive lock of an open file description (`F_OFD_SETLK`,
+never waiting) on one byte of `hotend-cpus/slots` in the user's runtime folder: byte
+`layer × 1024 + cpu`, where layer 0 is a CPU's first claim, layer 1 its second, up to 8. It
+takes the best-ranked CPUs nobody claims, then second claims, always exactly N or none, and
+holds them until its job's tree is gone; a spare holds its lease from its launch. The kernel
+drops the locks when the launcher closes the file or dies, even from SIGKILL. The file is
+close-on-exec and only the launcher holds it: not the program, not the namespace init, not the
+watchdog. The runtime folder is `XDG_RUNTIME_DIR` (the library passes that variable on to the
+launcher and to nothing else), or `/run/user/<uid>` when the variable is unset or its folder
+fails a check; never the home folder or a temporary folder. Every check is made on
+descriptors: the runtime folder and `hotend-cpus` belong to the user and are closed to group
+and others, `hotend-cpus` and `slots` are no symbolic links, `slots` is a regular file with one
+name. The launcher never changes or removes what it finds. A runtime folder whose lease folder
+lies within, or around, the job folder, a `--ro` path or a fixed path every job may read gives
+no lease, and nothing is made in it. Without a lease (no usable folder, every layer taken, any
+error on the way) the program gets the mask above; a job never fails or waits for a lease,
+and the launcher prints nothing about it. Leases change only which CPUs are offered: the mask
+stays a hint, never a limit.
 
 `--max-file-mb` is the size of one file; `--max-disk-mb` is everything in the job folder
 together (each file counts for the larger of its length and the space it occupies), which the
@@ -2829,7 +2860,11 @@ return `ENOTSUP`; symlinks, FIFOs and device nodes cannot be created and files i
 executed; `/dev/shm` is absent, so Python `multiprocessing` locks and queues do not work (threads
 and `subprocess` do); there is no user database and no name resolution; `inotify_init` fails with
 EPERM, so a program that watches files has to poll; at most 1024 signals can be queued and 1024
-POSIX timers exist at a time (EAGAIN beyond that).
+POSIX timers exist at a time (EAGAIN beyond that). No core is dumped: the core dump limit is 1,
+soft and hard, the one value at which the kernel also refuses a dump to a core pattern that
+pipes to a program (such a pattern takes a limit of 0 as no limit); setting `RLIMIT_CORE`
+(`setrlimit`, or `prlimit64` with a new value) fails with EPERM, since a soft limit of 0 under
+that hard limit would dump again. Reading it works.
 
 **Probe.** `hotend-sandbox probe` exits 0 and prints one JSON object: `platform`, `backend`,
 `usable` (false means every `run` will exit 125), `reason` (why not, with the fix for the user, or
@@ -2845,12 +2880,18 @@ uid 0 outside a container's user namespace, and false with the reason in `rlimit
 launcher could not find out), `cgroup` (`cgroup v1 pids hierarchy`, `cgroup v2`, `cgroup v2,
 threaded cgroups inside the launcher's own`, or null) and `cgroup_parent` (the cgroup in which
 job cgroups are created, or null) and `cgroup_detail` (why no cgroup can be used). When
-`default.mechanism` is `none`, `usable` is false. `hotend_sandbox::probe()` returns the same as
-a struct.
+`default.mechanism` is `none`, `usable` is false. `cpu_leases` says whether jobs that run at the
+same time are offered different CPUs: `on`, and `reason` (null when on; when off, why, in fixed
+words such as `the lease folder is open to other users`, and the same reason is a line of
+`limitations`). The probe creates and claims nothing; whether a policy reaches the lease folder
+is decided at each launch. `hotend doctor` shows it as the row `sandbox.cpu_leases`: `ok` when
+on, `info` with the reason when off (not a fault: the jobs then start on the same CPUs).
+`hotend_sandbox::probe()` returns the same as a struct.
 Linux needs Landlock ABI 3 (kernel 6.2) and seccomp; macOS is implemented but untested and off by
-default (`HOTEND_SANDBOX_MACOS_UNTESTED=1` turns it on; the library passes that one variable
-of its own environment on to the launcher, which reads it, and to nothing else: the sandboxed
-program's environment comes from the policy alone); Windows returns `NotSupported`. On
+default (`HOTEND_SANDBOX_MACOS_UNTESTED=1` turns it on); Windows returns `NotSupported`. The
+library passes two variables of its own environment on to the launcher, which reads them, and
+to nothing else: `HOTEND_SANDBOX_MACOS_UNTESTED` on macOS and `XDG_RUNTIME_DIR` (where the CPU
+leases are kept) on Linux; the sandboxed program's environment comes from the policy alone. On
 Windows every helper process is started with `CREATE_NO_WINDOW`, so a windowed application
 opens no console window for it.
 
