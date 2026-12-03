@@ -78,10 +78,23 @@ def test_the_prompt_stays_short() -> None:
     # another branch): room for the rule that every opening for a bought thing's feature is
     # critical, like its body (about 390), without trimming the examples that teach what the
     # rules alone do not say (a camera opening that may need widening, a snap printed across
-    # its layers).
+    # its layers). The rule for a guessed size's range took 131 more (14963).
     assert 4000 < len(SYSTEM_PROMPT) < 15000, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
+
+
+def test_a_guessed_size_gets_the_widest_range_the_design_survives() -> None:
+    # The true value of a guess is unknown, so its range is as wide as the design allows; a
+    # narrow band around the guess would refuse the real value when the person measures it.
+    # Every other size keeps the rule before it: only as wide as the design survives.
+    text = " ".join(SYSTEM_PROMPT.split())
+    for rule in (
+        "Declare `min` and `max` only as wide as the design survives",
+        ("A guessed size gets the widest range the design survives, because the true value is "
+         "unknown; never a narrow band around the guess."),
+    ):
+        assert rule in text, rule
 
 
 def test_the_prompt_names_every_tool_in_the_registry_and_no_other() -> None:

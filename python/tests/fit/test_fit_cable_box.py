@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from result_contract import check_job_result
 
 from hotend_engine.model import load_model
-from hotend_fit import fit
+from hotend_fit import fit, sampler
 from hotend_fit.contract import open_questions, parse_contract
 from hotend_fit.sampler import sample_ranges
 
@@ -243,6 +243,36 @@ def test_outside_the_declared_ranges_the_sampler_finds_what_breaks(name, tmp_pat
     assert list(report["passed_ranges"]) == [name] and report["clamped"] == [name]
     for setting in report["failed_settings"]:
         assert not low <= setting["params"][name] <= high
+
+
+def test_the_sampler_builds_both_ends_of_a_widened_guessed_range(tmp_path, monkeypatch):
+    """A guessed size gets the widest range the design survives, never a narrow band around
+    the guess (the prompt's rule). The cable box's Inside width is guessed; widened from 60 to
+    200 mm to 40 to 250 mm, the sampler still builds the model at both ends of the range it
+    declares, with the other sizes at their defaults: a wide range is looked at whole."""
+    source = CABLE_BOX.read_text(encoding="utf-8")
+    declared, widened = '"min": 60.0, "max": 200.0', '"min": 40.0, "max": 250.0'
+    assert source.count(declared) == 1
+    wide = tmp_path / "cable_box_wide_guess.py"
+    wide.write_text(source.replace(declared, widened), encoding="utf-8")
+    specs = load_model(wide).param_specs
+    assert specs["width"]["provenance"] == "guessed"
+    assert (specs["width"]["min"], specs["width"]["max"]) == (40.0, 250.0)
+    built: list[float] = []
+    run = sampler._Runner.run
+
+    def recorded(self, values, kind):
+        built.append(values["width"])
+        return run(self, values, kind)
+
+    monkeypatch.setattr(sampler._Runner, "run", recorded)
+    fixed = {other: (specs[other]["default"],) * 2 for other in ("depth", "height", "wall")}
+    report = sample_ranges(wide, X2D_CONTEXT, seed=1, random_samples=0, ranges=fixed)
+    assert report["parameters"]["width"]["declared"] == [40.0, 250.0]
+    assert report["parameters"]["width"]["sampled"]
+    assert 40.0 in built and 250.0 in built, sorted(set(built))
+    # Between the ends too, not only around the guess of 120 mm.
+    assert len({value for value in built if 40.0 < value < 250.0}) >= 5, sorted(set(built))
 
 
 GUESSED_SIZE = ('"size": [120.0, 60.0, 36.0], "provenance": "guessed"',

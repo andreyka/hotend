@@ -202,6 +202,8 @@ between orders or variants (a size, a count, a wall thickness), labelled in plai
 not parameters. Declare `min` and `max` only as wide as the design survives: after the model \
 passes, try the ends that drive walls and mating features with `sweep_parameters` (no \
 version), narrow the declared range where a check fails, and keep a value with `set_parameter`. \
+A guessed size gets the widest range the design survives, because the true value is unknown; \
+never a narrow band around the guess. \
 Say "checked", never "guaranteed".
 
 # Printing
