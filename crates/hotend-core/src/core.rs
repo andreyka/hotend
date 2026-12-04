@@ -1256,7 +1256,8 @@ impl Core {
             .modeler
             .print_plan(&Self::scope(project_id), project_id, version, plate)
             .await?;
-        Ok(plate_plan.view(&preparation))
+        let reason = self.inner.modeler.history_reason();
+        Ok(plate_plan.view(&preparation, reason.as_deref()))
     }
 
     /// `gauge_export`: writes the test gauges of feature cards as plates (3MF and

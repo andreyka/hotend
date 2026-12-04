@@ -204,3 +204,138 @@ async fn a_confirmed_job_keeps_the_sticking_settings_it_was_sliced_with() {
     assert_eq!(reported.outcome.unwrap().outcome, "fine");
     assert_eq!(core.print_decision(&job.id).await.unwrap(), Some(decision));
 }
+
+/// Exports a newly proposed job of the current slice and returns its id.
+async fn exported(core: &Core, project: &str, out: &std::path::Path) -> String {
+    let job = core.print_propose(project, "", None).await.unwrap();
+    let review = core
+        .print_review(
+            &job.id,
+            DeliveryChoice::ExportToFolder {
+                folder: out.to_path_buf(),
+            },
+        )
+        .await
+        .unwrap();
+    let done = core
+        .print_confirm(authority(), &job.id, &review.review_text)
+        .await
+        .unwrap();
+    assert_eq!(done.status, "exported");
+    job.id
+}
+
+async fn did_not_stay(core: &Core, job: &str, defect: &str) {
+    core.print_outcome_record(
+        job,
+        PrintOutcomeInput {
+            outcome: "defects".to_owned(),
+            defects: vec![defect.to_owned()],
+            rows: Vec::new(),
+            words: None,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+/// A report that raises the sticking floor changes the plate's plan, so a slice made before
+/// is no longer current; a second report at the same level leaves the plan's hash and the
+/// current slice as they were; a report from a higher level raises it again.
+#[tokio::test]
+async fn only_a_report_that_raises_the_floor_changes_the_plan() {
+    let test = "only_a_report_that_raises_the_floor_changes_the_plan";
+    let Some((_tmp, core)) = opened(test).await else {
+        return;
+    };
+    core.settings_set(Settings {
+        plate_type: Some("textured-pei".to_owned()),
+        previews: hotend_core::PreviewsMode::HotendMade,
+        ..Settings::default()
+    })
+    .await
+    .unwrap();
+    let project = core.project_create("Shell").await.unwrap();
+    let built = core
+        .model_build(&project.id, REGION_CASE, Default::default(), "")
+        .await
+        .unwrap();
+    assert!(built.version.is_some(), "{:?}", built.result.error);
+    let plan_of = |sliced: &hotend_core::SliceOutcome| {
+        sliced.record.job["plan_sha256"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = core
+        .slice_run(&project.id, "demo-0.20mm", None, None)
+        .await
+        .unwrap();
+    let plan1 = plan_of(&first);
+    let out = tempfile::tempdir().unwrap();
+    let one = exported(&core, &project.id, out.path()).await;
+    let two = exported(&core, &project.id, out.path()).await;
+    let level = core
+        .print_decision(&one)
+        .await
+        .unwrap()
+        .unwrap()
+        .sticking
+        .unwrap()["adhesion.level"]
+        .as_u64()
+        .unwrap();
+    assert!(level <= 1, "the shell is planned at level {level}");
+    let current = |plan: &str| {
+        core.gateway()
+            .plan_is_current(&project.id, 1, 1, plan)
+            .unwrap()
+    };
+    // Whether the version's slice counts as current: its print summary is shown.
+    let summary_shown = || {
+        let core = &core;
+        let project = project.id.clone();
+        async move {
+            let detail = core.version_get(&project, 1).await.unwrap();
+            serde_json::to_value(detail.print_rows.unwrap().kind).unwrap() == "summary"
+        }
+    };
+    // Whether the build's verdict is shown as made for other settings.
+    let verdict_stale = || {
+        let core = &core;
+        let project = project.id.clone();
+        async move {
+            let detail = core.version_get(&project, 1).await.unwrap();
+            detail
+                .verdict_rows
+                .iter()
+                .any(|row| row.key == "other_settings")
+        }
+    };
+    assert!(!verdict_stale().await);
+    // The first report raises the floor: the plan changes, the slice is not current.
+    did_not_stay(&core, &one, "did_not_stick").await;
+    assert!(!current(&plan1));
+    // The build's verdict was made without that floor: it says so.
+    assert!(verdict_stale().await);
+    let second = core
+        .slice_run(&project.id, "demo-0.20mm", None, None)
+        .await
+        .unwrap();
+    let plan2 = plan_of(&second);
+    assert_ne!(plan2, plan1);
+    assert!(summary_shown().await);
+    // A report of the other print at the same level: the plan and the slice stay current.
+    did_not_stay(&core, &two, "did_not_stick").await;
+    assert!(current(&plan2));
+    let again = core.slice_get(&project.id, None).await.unwrap().unwrap();
+    assert_eq!(plan_of(&again), plan2);
+    assert!(
+        summary_shown().await,
+        "a report at the same level made the slice stale"
+    );
+    // A print at the raised level lifted: the floor rises again, and the plan changes.
+    let three = exported(&core, &project.id, out.path()).await;
+    did_not_stay(&core, &three, "lifted").await;
+    assert!(!current(&plan2));
+    assert!(!summary_shown().await);
+}

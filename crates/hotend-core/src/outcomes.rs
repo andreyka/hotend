@@ -50,7 +50,7 @@ pub use results::{
     MAX_RESULT_LINES, MAX_RESULTS_BYTES, RESULTS_CUT, RESULTS_HEADER, results_block,
 };
 mod proofs;
-pub use history::{ADHESION_DEFECTS, MAX_HISTORY_LEVEL, PrintHistory, history_of};
+pub use history::{ADHESION_DEFECTS, MAX_HISTORY_LEVEL, PrintHistory, floor_of, history_of};
 pub use proofs::{
     FitFollowup, FollowupSize, PROVEN_LABEL, ProofContext, Proofs, ProvenGuess, guesses_with,
     is_proven, proven_lines, proven_questions, report_day, without_proven,

@@ -936,7 +936,10 @@ impl Gateway {
                          it out, then print_plan shows the plan",
                     ));
                 };
-                let view = stands.plate_plan.view(&stands.preparation);
+                let reason = self.modeler.history_reason();
+                let view = stands
+                    .plate_plan
+                    .view(&stands.preparation, reason.as_deref());
                 let mut report = render::plan_report(&view, explain);
                 if stands.lays_out_again {
                     report.push_str(

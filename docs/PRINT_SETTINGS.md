@@ -429,15 +429,18 @@ level; a report without one never counts. Whole parts and test pieces count alik
 level of that job's decision, and reports of every project count. A report that a print did
 not stick (`did_not_stick`) or that a corner or edge lifted (`lifted`) at level L sets the
 floor to L + 1, at most 3; `min_level` is the highest such, and the decision says `LVL-HIST`
-(or `LVL-3` at 3). No other defect counts. The highest level of a print reported fine is the
-proven level. Only reports made after the newest restart of that printer, plate and material
-count: `hotend print history reset --printer --plate --material` restarts it, and nothing
-else lowers the floor; `hotend print history show` says what it is. A plan's basis records
-the floor (`history`: `min_level`, `proven_level`, `reports`, `newest_day`) only when it is
-above 0, so a report changes the plan (and makes older slices stale, as a new baseline does)
-only when it raises the floor. The plan view names where the floor comes from in fixed words:
-"print history (LVL-HIST): 2 reports that a print did not stick or lifted on this printer,
-plate and material, the newest on 2026-12-01".
+(or `LVL-3` at 3). No other defect counts. Only reports made after the newest restart of that printer, plate and
+material count: `hotend print history reset --printer --plate --material` restarts it, and
+nothing else lowers the floor; `hotend print history show` says what it is, with the highest
+level of a print reported fine, which no rule reads. For a plan only the reports that can raise
+the floor are read with their decisions. The rules get the floor alone (`min_level`; no proven
+level), and a plan's basis records it (`history`: `min_level`) only when it is above 0: a report
+that leaves the floor where it was changes no plan and no slice, and one that raises it changes
+the plan (and makes older slices stale, as a new baseline does). The plan view names where the
+floor comes from in fixed words read from the history when the view is made: "print history
+(LVL-HIST): 2 reports that a print did not stick or lifted on this printer, plate and
+material, the newest on 2026-12-01", or "print history (LVL-HIST)" when the history cannot be
+read.
 
 On a plate with `fit_at_bed` entries (FIT-5), level 1 raises only the first layer's bed
 temperature; the other layers keep the level 0 value and are raised at level 2 only. A product

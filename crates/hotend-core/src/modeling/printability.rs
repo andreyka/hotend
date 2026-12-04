@@ -109,6 +109,10 @@ pub struct MadeFor {
     /// The proven baseline used: its printer, plate, material and when it was recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<BaselineId>,
+    /// The floor of the sticking level the print history gave; absent without one (and in
+    /// what was made before history was an input).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<super::plan::HistoryRecord>,
     /// The revisions of every data file the plan and the dry run read, by name:
     /// `print_rules`, `print_cards`, `intents`, `sentences`, `printer_data`, and the dry run's
     /// as the core is configured (`keymap`, `VerdictOptions::data_revisions`).
@@ -151,6 +155,7 @@ impl MadeFor {
                 printed_on: baseline.printed_on.clone(),
                 recorded_at_ms: baseline.recorded_at_ms,
             }),
+            history: basis.history.clone(),
             revisions,
         }
     }

@@ -313,9 +313,18 @@ pub struct VerdictMadeFor {
     pub spool_silk: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline: Option<VerdictBaseline>,
+    /// The floor of the sticking level the print history gave; absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<VerdictHistory>,
     /// The revisions of the data files the plan and the dry run read, by name.
     #[serde(default)]
     pub revisions: BTreeMap<String, String>,
+}
+
+/// The floor of the sticking level the print history gave a verdict.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct VerdictHistory {
+    pub min_level: u8,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]

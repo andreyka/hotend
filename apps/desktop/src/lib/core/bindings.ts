@@ -1681,6 +1681,11 @@ export type VerdictBrim = {
 	width_mm: number | null,
 };
 
+/**  The floor of the sticking level the print history gave a verdict. */
+export type VerdictHistory = {
+	min_level: number,
+};
+
 export type VerdictJudged = {
 	supports: VerdictSupports,
 	bridges_mm?: number | null,
@@ -1701,6 +1706,8 @@ export type VerdictMadeFor = {
 	spool_colour_set: boolean,
 	spool_silk: boolean,
 	baseline?: VerdictBaseline | null,
+	/**  The floor of the sticking level the print history gave; absent without one. */
+	history?: VerdictHistory | null,
 	/**  The revisions of the data files the plan and the dry run read, by name. */
 	revisions?: { [key in string]: string },
 };

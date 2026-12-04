@@ -2972,7 +2972,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `print_decision` | `job_id` | `Option<Decision>`: what the job keeps from its confirmation (section 8.2, "Reports of a print"); `null` for a job that was never confirmed or has none |
 | `baseline_keep` | `job_id` | `BaselineKept {kept: ProvenBaseline, replaced}`: the sticking settings of the job's decision kept as the proven baseline of the printer, plate and material of its newest report, dated that report's day, `source` "kept from a print reported good in Hotend"; no value is typed. `invalid_input`, naming the field, unless the newest report says the print came out fine, it went to a real printer, it was the whole part on a chosen plate, and its decision holds sticking settings a baseline can hold (level 0 to 2, brim none or outer). Not a tool of the assistant |
 | `print_outcomes` | `job_id` | `Vec<PrintOutcome>`: the job's reports, newest first |
-| `print_history` | `printer_id`, `plate_type`, `material_id` | `PrintHistory {printer_id, plate_type, material_id, min_level, proven_level, reports, newest_day, reset_at_ms, reset_day}`: the sticking history of that printer, plate and material (docs/PRINT_SETTINGS.md, "Print history"); `invalid_input` (naming the field) for an id that is not 1 to 64 lower-case letters, digits, dashes or underscores |
+| `print_history` | `printer_id`, `plate_type`, `material_id` | `PrintHistory {printer_id, plate_type, material_id, min_level, proven_level, reports, newest_day, reset_at_ms, reset_day}`: the sticking history of that printer, plate and material (docs/PRINT_SETTINGS.md, "Print history"); a plan takes only `min_level` from it, so a report that leaves the floor where it was changes no plan, and `proven_level` is shown, never given to the rules; `invalid_input` (naming the field) for an id that is not 1 to 64 lower-case letters, digits, dashes or underscores |
 | `print_history_reset` | the same three ids | `PrintHistory` after a restart: reports made before it no longer raise the sticking level; they are kept, and the restart is audited (`print`/`history_reset`). Not a tool of the assistant |
 | `print_outcome_record` | `job_id`, `PrintOutcomeInput {outcome, defects, rows, words}` | `PrintJob` with the report added (section 8.2, "Reports of a print"); `invalid_input`, naming the field first, for a report the job does not take. Not a tool of the assistant |
 | `handoff_status` | | `HandOffStatus {host, chosen, folder, windows_folder, problem, opener, opens}`: the Bambu Connect hand-off as it is set up now |
@@ -3052,10 +3052,12 @@ sentence for a block; people read it as `verdict_rows`, never as these fields.
   the first other plate type (in the order above) whose plan is not blocked and, when its
   settings can be checked, has no refusal at all. Absent when there is none or nothing is wrong.
 - `made_for {printer_id, material_id, plate_type, nozzle_diameter_mm, nozzle_size_set,
-  spool_slot, spool_colour, spool_colour_set, spool_silk, baseline, revisions}`: everything of
-  the settings the plan basis reads (`plate_type` the plate chosen, `null` for none), the proven
-  baseline it used (`{printer_id, plate_type, material_id, printed_on, recorded_at_ms}`, absent
-  without one), and `revisions`: the revision of every data file the plan and the dry run read,
+  spool_slot, spool_colour, spool_colour_set, spool_silk, baseline, history, revisions}`:
+  everything of the settings the plan basis reads (`plate_type` the plate chosen, `null` for
+  none), the proven baseline it used (`{printer_id, plate_type, material_id, printed_on,
+  recorded_at_ms}`, absent without one), the floor of the sticking level the print history gave
+  (`{min_level}`, absent without one: a report that raises the floor makes a verdict and a slice
+  made before it no longer current, one that leaves it does not), and `revisions`: the revision of every data file the plan and the dry run read,
   by name: `print_rules`, `print_cards`, `intents`, `sentences` (the plan's revisions),
   `printer_data` (the printer data), and `keymap` (the built-in slicer keymap's revision). The
   `keymap` entry comes from the core's configuration, `CoreConfig::verdict.data_revisions`,

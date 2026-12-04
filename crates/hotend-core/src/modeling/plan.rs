@@ -243,7 +243,7 @@ impl PlanBasis {
             spool_choice: None,
             printer,
             history: match &self.history {
-                Some(record) => History::new(record.min_level, record.proven_level)
+                Some(record) => History::new(record.min_level, None)
                     .map_err(|error| BasisProblem::Input(error.to_string()))?,
                 None => History::default(),
             },
@@ -536,35 +536,20 @@ pub fn keepouts(printer_id: &str) -> Vec<Keepout> {
         .unwrap_or_default()
 }
 
-/// The floor of the sticking level the print history gives, as a plan basis holds it.
+/// The floor of the sticking level the print history gives, as a plan basis holds it: only
+/// what the rules read, so a report that leaves the floor where it was changes no plan. How
+/// many reports raise it and the newest day are read from the history when a view is made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryRecord {
     /// The floor, 1 to 3.
     pub min_level: u8,
-    /// The highest level of a print reported fine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub proven_level: Option<u8>,
-    /// How many reports raise it, and the day of the newest.
-    pub reports: u32,
-    pub newest_day: String,
 }
 
 impl HistoryRecord {
-    /// The record of a history that raises the floor; `None` for one that does not (a
-    /// history of good prints only changes no plan).
-    pub fn of(history: &crate::outcomes::PrintHistory) -> Option<Self> {
-        (history.min_level > 0).then(|| Self {
-            min_level: history.min_level,
-            proven_level: history.proven_level,
-            reports: history.reports,
-            newest_day: history.newest_day.clone().unwrap_or_default(),
-        })
-    }
-
-    /// The floor's reason in fixed words ([`crate::outcomes::PrintHistory::reason`]).
-    pub fn reason(&self) -> Option<String> {
-        crate::outcomes::history::reason(self.reports, &self.newest_day, self.min_level)
+    /// The record of a floor above 0; `None` for none.
+    pub fn of(min_level: u8) -> Option<Self> {
+        (min_level > 0).then_some(Self { min_level })
     }
 }
 
@@ -753,9 +738,11 @@ impl PlatePlan {
         Ok(true)
     }
 
-    /// The plan as the window and the command line show it.
-    pub fn view(&self, preparation: &Preparation) -> PrintPlanView {
-        PrintPlanView::new(preparation, self)
+    /// The plan as the window and the command line show it. `history_reason` is the floor's
+    /// reason in fixed words, read from the print history now
+    /// ([`Modeler::history_reason`]); without it a floor is named in its short form.
+    pub fn view(&self, preparation: &Preparation, history_reason: Option<&str>) -> PrintPlanView {
+        PrintPlanView::new(preparation, self, history_reason)
     }
 }
 
@@ -818,13 +805,29 @@ impl Modeler {
             .find(&settings.printer_id, plate, &settings.material.id)
     }
 
+    /// The reason of the print history's floor for the printer, plate and material in the
+    /// settings, in fixed words ([`crate::outcomes::PrintHistory::reason`]); `None` without a
+    /// floor, without a chosen plate, or when the history cannot be read.
+    pub fn history_reason(&self) -> Option<String> {
+        let settings = self.settings().ok()?;
+        let plate = settings.plate_type.as_deref()?;
+        crate::outcomes::history_of(
+            &self.store,
+            &settings.printer_id,
+            plate,
+            &settings.material.id,
+        )
+        .ok()?
+        .reason()
+    }
+
     /// The proven baseline and the print history of the printer, plate and material in
     /// `settings` ([`Self::baseline_for`], [`crate::outcomes::history_of`]); neither while no
     /// plate is chosen.
     pub fn proven_for(&self, settings: &Settings) -> Result<Proven, ModelingError> {
         let baseline = self.baseline_for(settings)?;
         let history = match settings.plate_type.as_deref() {
-            Some(plate) => HistoryRecord::of(&crate::outcomes::history_of(
+            Some(plate) => HistoryRecord::of(crate::outcomes::floor_of(
                 &self.store,
                 &settings.printer_id,
                 plate,
@@ -1091,7 +1094,7 @@ pub fn settings_source(sha256: Option<&str>, blocked: Option<&str>) -> String {
 }
 
 impl PrintPlanView {
-    fn new(preparation: &Preparation, plate: &PlatePlan) -> Self {
+    fn new(preparation: &Preparation, plate: &PlatePlan, history_reason: Option<&str>) -> Self {
         let plan = &plate.computed.plan;
         let notice = |notice: &hotend_settings::model::Notice| PlanNotice {
             code: notice.code.to_owned(),
@@ -1106,7 +1109,7 @@ impl PrintPlanView {
             .decisions
             .iter()
             .map(|decision| PlanDecision {
-                origin: origin(decision, baseline, plate.basis.history.as_ref()),
+                origin: origin(decision, baseline, history_reason),
                 field: decision.field.as_str().to_owned(),
                 value: setting_json(&decision.value),
                 unit: decision.unit.as_str().to_owned(),
@@ -1189,7 +1192,7 @@ impl PrintPlanView {
 fn origin(
     decision: &hotend_settings::model::Decision,
     baseline: Option<&ProvenBaseline>,
-    history: Option<&HistoryRecord>,
+    history_reason: Option<&str>,
 ) -> String {
     use hotend_settings::model::Source;
     match decision.source {
@@ -1207,7 +1210,7 @@ fn origin(
         Source::Person => "your choice".to_owned(),
         Source::Agent => "the assistant's choice".to_owned(),
         Source::Intent => format!("the intent ({})", decision.rule.as_str()),
-        Source::History => match history.and_then(HistoryRecord::reason) {
+        Source::History => match history_reason {
             Some(reason) => format!("print history ({}): {reason}", decision.rule.as_str()),
             None => format!("print history ({})", decision.rule.as_str()),
         },
@@ -1311,12 +1314,8 @@ mod tests {
         let mut settings = settings();
         settings.plate_type = Some("textured-pei".into());
         let plan_with = |min_level: u8, reports: u32| {
-            let history = (min_level > 0).then(|| HistoryRecord {
-                min_level,
-                proven_level: None,
-                reports,
-                newest_day: "2026-12-01".into(),
-            });
+            let history = HistoryRecord::of(min_level);
+            let reason = crate::outcomes::history::reason(reports, "2026-12-01", min_level);
             let basis =
                 PlanBasis::new(&settings, facts.clone(), pieces(&facts)).with_proven(Proven {
                     baseline: None,
@@ -1324,7 +1323,7 @@ mod tests {
                 });
             let computed = basis.plan().unwrap();
             let decision = computed.plan.decision(Field::Level).unwrap().clone();
-            let said = origin(&decision, None, history.as_ref());
+            let said = origin(&decision, None, reason.as_deref());
             (decision.value.whole(), decision.rule.as_str(), said)
         };
         assert_eq!(plan_with(0, 0).0, Some(1));
@@ -1336,6 +1335,19 @@ mod tests {
         );
         let (level, rule, said) = plan_with(3, 1);
         assert_eq!((level, rule), (Some(3), "LVL-3"));
+        // Without the history's words, the short form.
+        let decision = PlanBasis::new(&settings, facts.clone(), pieces(&facts))
+            .with_proven(Proven {
+                baseline: None,
+                history: HistoryRecord::of(2),
+            })
+            .plan()
+            .unwrap()
+            .plan
+            .decision(Field::Level)
+            .unwrap()
+            .clone();
+        assert_eq!(origin(&decision, None, None), "print history (LVL-HIST)");
         assert!(said.ends_with("1 report that a print did not stick or lifted on this printer, plate and material, on 2026-12-01"), "{said}");
     }
 

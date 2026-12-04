@@ -133,3 +133,91 @@ pub fn history_of(
         reset_at_ms: reset.map(|reset| reset.created_at_ms),
     })
 }
+
+/// The floor of the sticking level alone, for a plan: as [`history_of`], but a job's decision
+/// is read only for a report that can raise the floor (a print that did not stick or lifted).
+pub fn floor_of(
+    store: &Store,
+    printer_id: &str,
+    plate_type: &str,
+    material_id: &str,
+) -> Result<u8, StoreError> {
+    let reset = store.newest_history_reset(printer_id, plate_type, material_id)?;
+    let after = reset.as_ref().map_or(i64::MIN, |reset| reset.created_at_ms);
+    let reports = store.print_outcomes_of_key(printer_id, plate_type, material_id, after)?;
+    Ok(floor_from(&reports, |job_id| decided_level(store, job_id)))
+}
+
+/// The floor `reports` (newest first) give, with `level_of` the sticking level of a job's
+/// decision; called only for the newest report of a real print that did not stick or lifted.
+fn floor_from(
+    reports: &[crate::store::PrintOutcomeRecord],
+    mut level_of: impl FnMut(&str) -> Option<u8>,
+) -> u8 {
+    let mut seen = BTreeSet::new();
+    let mut floor = 0;
+    for report in reports {
+        if !seen.insert(report.job_id.clone()) || report.simulated {
+            continue;
+        }
+        let adhesion = report
+            .defects
+            .iter()
+            .any(|defect| ADHESION_DEFECTS.contains(&defect.as_str()));
+        if !adhesion {
+            continue;
+        }
+        if let Some(level) = level_of(&report.job_id) {
+            floor = floor.max((level + 1).min(MAX_HISTORY_LEVEL));
+        }
+    }
+    floor
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::PrintOutcomeRecord;
+
+    fn report(job: &str, outcome: &str, defects: &[&str]) -> PrintOutcomeRecord {
+        PrintOutcomeRecord {
+            id: job.to_owned(),
+            job_id: job.to_owned(),
+            project_id: "p".into(),
+            version: 1,
+            slice_sha256: "ff".into(),
+            test_piece: None,
+            printer_id: "bambu-x2d".into(),
+            plate_type: Some("textured-pei".into()),
+            material_id: "pla-generic".into(),
+            nozzle_mm: 0.4,
+            calibration_sha256: None,
+            delivery: "export_to_folder".into(),
+            simulated: false,
+            outcome: outcome.into(),
+            defects: defects.iter().map(|defect| (*defect).to_owned()).collect(),
+            rows: Vec::new(),
+            words: String::new(),
+            created_at_ms: 1,
+        }
+    }
+
+    /// For a plan, a job's decision is read only for a report of a print that did not stick
+    /// or lifted: a fine print and a stringy one are never read.
+    #[test]
+    fn the_floor_reads_decisions_only_for_reports_that_can_raise_it() {
+        let reports = [
+            report("a", "fine", &[]),
+            report("b", "defects", &["stringing"]),
+            report("c", "defects", &["lifted"]),
+            report("d", "failed", &["did_not_stick"]),
+        ];
+        let mut read = Vec::new();
+        let floor = floor_from(&reports, |job| {
+            read.push(job.to_owned());
+            Some(1)
+        });
+        assert_eq!(floor, 2);
+        assert_eq!(read, ["c", "d"]);
+    }
+}
