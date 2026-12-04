@@ -261,6 +261,11 @@ pub(crate) fn day_of(created_at_ms: i64) -> String {
     day_in(created_at_ms, &zone)
 }
 
+/// The day of a report made at `created_at_ms`, as a person reads it (see `day_of`).
+pub fn report_day(created_at_ms: i64) -> String {
+    day_of(created_at_ms)
+}
+
 /// The day of `at_ms` in `zone`, `YYYY-MM-DD`; empty for a time out of range.
 fn day_in(at_ms: i64, zone: &jiff::tz::TimeZone) -> String {
     jiff::Timestamp::from_millisecond(at_ms)

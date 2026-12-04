@@ -49,7 +49,7 @@ mod proofs;
 pub use history::{ADHESION_DEFECTS, MAX_HISTORY_LEVEL, PrintHistory, history_of};
 pub use proofs::{
     FitFollowup, FollowupSize, PROVEN_LABEL, ProofContext, Proofs, ProvenGuess, guesses_with,
-    is_proven, proven_lines, proven_questions, without_proven,
+    is_proven, proven_lines, proven_questions, report_day, without_proven,
 };
 
 /// The layout version of a stored [`Decision`].

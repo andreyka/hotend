@@ -459,6 +459,42 @@ enum PrintCommand {
         #[arg(long, conflicts_with = "out")]
         json: bool,
     },
+    /// Report how a print came out: printed fine, with defects, failed, or not printed; the
+    /// defects it showed; how each fit and guessed size it was decided with turned out; and
+    /// one line of your own words. Only for a print whose file left Hotend. A later report
+    /// of the same print replaces it (four at most).
+    Outcome {
+        /// The print job's id.
+        job: String,
+        /// fine, defects, failed or not-printed.
+        #[arg(long)]
+        outcome: String,
+        /// A defect it showed (repeat): did-not-stick, lifted (a corner or edge lifted off the
+        /// plate), stringing, supports, layer-shift, rough-overhang, wrong-size,
+        /// elephant-foot, layers-split, gaps or other.
+        #[arg(long = "defect", value_name = "DEFECT")]
+        defects: Vec<String>,
+        /// How a fit or a guess of the print turned out (repeat): `<ref>=<answer>`, the
+        /// answer fits, too-tight, too-loose or not-tried, a guessed size's measured value
+        /// after `@`, for example `fit:camera_fit=too-tight` or `size:cam_w=too-tight@59.5`.
+        /// `hotend print status <job> --json` lists the refs (`report_rows`).
+        #[arg(long = "row", value_name = "REF=ANSWER")]
+        rows: Vec<String>,
+        /// One line of your own words. They are shown to the assistant as your words.
+        #[arg(long)]
+        words: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the reports of one print, or the newest report of every print of a project.
+    Outcomes {
+        /// The print job's id (default: every print of the project with a report).
+        job: Option<String>,
+        #[command(flatten)]
+        project: ProjectArg,
+        #[arg(long)]
+        json: bool,
+    },
     /// The sticking history of a printer, plate and material: how reports of prints that did
     /// not stick or lifted raise the sticking level the print settings start from.
     History {

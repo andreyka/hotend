@@ -247,3 +247,85 @@ fn a_baseline_is_kept_from_a_print_reported_fine() {
     assert!(!refused.status.success());
     assert!(text(&refused).contains("job: "), "{}", text(&refused));
 }
+
+/// `hotend print outcome` takes a report with its defects, its answers (dashes allowed) and
+/// the person's words, and says what follows a fit reported too tight; a pending job is
+/// refused; `hotend print outcomes` lists the reports, the words in quotes.
+#[test]
+fn a_print_is_reported_from_the_command_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path();
+    let jobs = seeded(data, &["exported", "pending"]);
+    let args = [
+        "print",
+        "outcome",
+        &jobs[0],
+        "--outcome",
+        "defects",
+        "--defect",
+        "lifted",
+        "--defect",
+        "wrong-size",
+        "--row",
+        "fit:camera_fit=too-tight",
+        "--row",
+        "size:cam_w=too-tight@59.5",
+        "--words",
+        "lid is \"stiff\"",
+    ];
+    let said = hotend(data, &args);
+    assert!(said.status.success(), "{}", text(&said));
+    let said = text(&said);
+    assert!(said.contains("Report kept for print"), "{said}");
+    assert!(
+        said.contains("a corner or edge lifted off the plate (warping); wrong size"),
+        "{said}"
+    );
+    assert!(
+        said.contains("camera fit (slide fit) was too tight:"),
+        "{said}"
+    );
+    assert!(
+        said.contains("measure Camera width (printed at 60 mm, you measured 59.5)"),
+        "{said}"
+    );
+    assert!(said.contains("your words: \"lid is 'stiff'\""), "{said}");
+    // The JSON of the job carries the report and its follow-up.
+    let mut again = args.to_vec();
+    again[4] = "fine";
+    again.truncate(5);
+    again.push("--json");
+    let job = json(&hotend(data, &again));
+    assert_eq!(job["outcome"]["outcome"], "fine");
+    assert_eq!(job["outcomes_count"], 2);
+    let listed = json(&hotend(data, &["print", "outcomes", &jobs[0], "--json"]));
+    assert_eq!(listed.as_array().unwrap().len(), 2);
+    assert_eq!(
+        listed[1]["defects"],
+        serde_json::json!(["lifted", "wrong_size"])
+    );
+    assert_eq!(listed[1]["rows"][1]["measured"], 59.5);
+    let shown = text(&hotend(data, &["print", "outcomes", &jobs[0]]));
+    assert!(
+        shown.contains("printed fine") && shown.contains("printed with defects"),
+        "{shown}"
+    );
+    // A pending job takes no report; a row without an answer is refused before anything.
+    let refused = hotend(data, &["print", "outcome", &jobs[1], "--outcome", "fine"]);
+    assert!(!refused.status.success());
+    assert!(text(&refused).contains("job: "), "{}", text(&refused));
+    let malformed = hotend(
+        data,
+        &[
+            "print",
+            "outcome",
+            &jobs[0],
+            "--outcome",
+            "fine",
+            "--row",
+            "fit:camera_fit",
+        ],
+    );
+    assert!(!malformed.status.success());
+    assert!(text(&malformed).contains("rows: "), "{}", text(&malformed));
+}

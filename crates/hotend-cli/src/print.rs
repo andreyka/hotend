@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use hotend_core::{
     ConfirmationAuthority, Core, CoreEvent, DeliveryChoice, EditableProject, HostKind, PrintEvent,
-    PrintJob, PrintReview, PrinterOptions, ProjectDestination, ProjectReview,
+    PrintJob, PrintOutcomeInput, PrintReview, PrinterOptions, ProjectDestination, ProjectReview,
 };
 
 use crate::error::CliError;
@@ -521,6 +521,72 @@ pub async fn printers(json: bool, data_dir: Option<PathBuf>) -> Result<(), CliEr
 pub async fn print(command: PrintCommand, data_dir: Option<PathBuf>) -> Result<(), CliError> {
     match command {
         PrintCommand::History { command } => history(command, data_dir).await,
+        PrintCommand::Outcome {
+            job,
+            outcome,
+            defects,
+            rows,
+            words,
+            json,
+        } => {
+            let report = PrintOutcomeInput {
+                outcome: token(&outcome),
+                defects: defects.iter().map(|defect| token(defect)).collect(),
+                rows: rows
+                    .iter()
+                    .map(|row| outcome_row(row))
+                    .collect::<Result<_, _>>()?,
+                words,
+            };
+            let core = app::open_core(data_dir, hotend_core::SecretBackend::from_env()).await?;
+            let shown = core.print_outcome_record(&job, report).await?;
+            if json {
+                return print_json(&shown);
+            }
+            for line in outcome_lines(&shown) {
+                println!("{}", render::clean(&line));
+            }
+            Ok(())
+        }
+        PrintCommand::Outcomes { job, project, json } => {
+            let core = app::open_core(data_dir, hotend_core::SecretBackend::from_env()).await?;
+            match job {
+                Some(id) => {
+                    let reports = core.print_outcomes(&id).await?;
+                    if json {
+                        return print_json(&reports);
+                    }
+                    if reports.is_empty() {
+                        println!("no report of this print");
+                    }
+                    for report in &reports {
+                        println!("{}", render::clean(&report_line(report)));
+                    }
+                }
+                None => {
+                    let project = app::find_project(&core, project.project.as_deref()).await?;
+                    let jobs: Vec<PrintJob> = core
+                        .print_jobs(&project.id)
+                        .await?
+                        .into_iter()
+                        .filter(|job| job.outcome.is_some())
+                        .collect();
+                    if json {
+                        return print_json(&jobs);
+                    }
+                    if jobs.is_empty() {
+                        println!("no print of this project has a report");
+                    }
+                    for job in &jobs {
+                        println!("{}", job_line(job));
+                        if let Some(report) = &job.outcome {
+                            println!("  {}", render::clean(&report_line(report)));
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
         PrintCommand::Propose {
             project,
             note,
@@ -665,6 +731,123 @@ pub async fn print(command: PrintCommand, data_dir: Option<PathBuf>) -> Result<(
             Ok(())
         }
     }
+}
+
+/// A word of the command line as the core's token: dashes become underscores.
+fn token(word: &str) -> String {
+    word.trim().replace('-', "_")
+}
+
+/// One `--row` as an answer: `<ref>=<answer>[@<measured>]`.
+fn outcome_row(row: &str) -> Result<hotend_core::OutcomeAnswer, CliError> {
+    let refused = || {
+        CliError::setup(
+            "rows: write each `--row` as <ref>=<answer>, with a guessed size's measured value \
+             after @ (for example size:cam_w=too-tight@59.5)",
+        )
+    };
+    let (reference, rest) = row.split_once('=').ok_or_else(refused)?;
+    let (answer, measured) = match rest.split_once('@') {
+        Some((answer, measured)) => (
+            answer,
+            Some(measured.trim().parse::<f64>().map_err(|_| refused())?),
+        ),
+        None => (rest, None),
+    };
+    Ok(hotend_core::OutcomeAnswer {
+        reference: reference.trim().to_owned(),
+        answer: token(answer),
+        measured,
+    })
+}
+
+/// How a print came out, in words.
+fn outcome_words(outcome: &str) -> &'static str {
+    match outcome {
+        "fine" => "printed fine",
+        "defects" => "printed with defects",
+        "failed" => "failed during the print",
+        _ => "not printed",
+    }
+}
+
+/// One report as one line: its day, how the print came out, the defects in their words, the
+/// answers given, and the person's words quoted.
+fn report_line(report: &hotend_core::PrintOutcome) -> String {
+    let mut line = format!(
+        "{}: {}",
+        hotend_core::outcomes::report_day(report.created_at_ms),
+        outcome_words(&report.outcome)
+    );
+    if report.simulated {
+        line.push_str(" (on the simulated printer: nothing was printed)");
+    }
+    let defects: Vec<&str> = report
+        .defects
+        .iter()
+        .filter_map(|id| hotend_core::outcomes::defect(id).map(|defect| defect.label))
+        .collect();
+    if !defects.is_empty() {
+        line.push_str(&format!(": {}", defects.join("; ")));
+    }
+    for row in report.rows.iter().filter(|row| row.answer != "not_tried") {
+        line.push_str(&format!(
+            "; {} {}",
+            row.reference,
+            row.answer.replace('_', " ")
+        ));
+        if let Some(measured) = row.measured {
+            line.push_str(&format!(", measured {measured}"));
+        }
+    }
+    if !report.words.is_empty() {
+        line.push_str(&format!("; your words: \"{}\"", report.words));
+    }
+    line
+}
+
+/// What the terminal says after a report: the report, and what follows a fit reported too
+/// tight or too loose.
+pub fn outcome_lines(job: &PrintJob) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(report) = &job.outcome {
+        lines.push(format!(
+            "Report kept for print {}: {}",
+            job.id,
+            report_line(report)
+        ));
+    }
+    for followup in &job.fit_followups {
+        lines.push(format!(
+            "{} was {}:",
+            followup.label,
+            followup.answer.replace('_', " ")
+        ));
+        for size in &followup.sizes {
+            let measured = size
+                .measured
+                .map(|value| format!(", you measured {value}"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "  measure {} (printed at {} {}{measured}) and set it in Sizes, or ask Hotend to \
+                 use your measurement",
+                size.label, size.value, size.unit
+            ));
+        }
+        if let Some(piece) = &followup.test_piece {
+            lines.push(format!(
+                "  the test piece \"{}\" tries it before the whole part",
+                piece.label
+            ));
+        }
+    }
+    if job.reportable {
+        lines.push(format!(
+            "A newer report of this print replaces this one: `hotend print outcome {} ...`",
+            job.id
+        ));
+    }
+    lines
 }
 
 /// The lines of a sticking history, in fixed words.

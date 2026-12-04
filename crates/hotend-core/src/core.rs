@@ -1721,6 +1721,21 @@ impl Core {
         Ok(crate::outcomes::BaselineKept { kept, replaced })
     }
 
+    /// `print_outcomes`: the reports of one print job, newest first.
+    pub async fn print_outcomes(
+        &self,
+        job_id: &str,
+    ) -> Result<Vec<crate::outcomes::PrintOutcome>, CoreError> {
+        self.inner.store.print_job(job_id)?;
+        Ok(self
+            .inner
+            .store
+            .print_outcomes_of_job(job_id)?
+            .iter()
+            .map(crate::outcomes::PrintOutcome::from)
+            .collect())
+    }
+
     /// `print_history`: the sticking history of a printer, plate and material: the floor of
     /// the sticking level the person's reports of prints that did not stick or lifted give,
     /// how many reports and the newest day, and when it was last restarted
