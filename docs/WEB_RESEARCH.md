@@ -586,7 +586,9 @@ What a window that offers research does; the shell's commands are in `PROTOCOL.m
    Next to a cap above its default stands the cost sentence of section 4. Lowering a cap
    applies at once (`research_caps_set`); raising one shows the shell's native confirmation
    (title "Raise web research limits?", one line per cap "Searches in this project: from 20
-   to 40", then the cost sentence; buttons Raise and Cancel), and the cap moves only on Raise.
+   to 40", and for a cap per message, which holds for every project, "Page reads per
+   message, in every project: from 6 to 10"; then the cost sentence; buttons Raise and
+   Cancel), and the cap moves only on Raise.
    The command takes the project and the caps and nothing else, so the page cannot say it
    was confirmed; a shell that cannot show the dialog refuses a raise (`not_configured`).
    The window asks `research_limits_notice` once when it opens and shows the line under the

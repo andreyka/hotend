@@ -702,7 +702,7 @@ async fn the_caps_are_changed_only_within_the_ceilings() {
         lower.changes(&before),
         [
             CapChange {
-                label: "Searches per message",
+                label: "Searches per message, in every project",
                 from: 10,
                 to: 4
             },

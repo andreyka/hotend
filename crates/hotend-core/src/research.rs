@@ -312,16 +312,17 @@ impl ResearchCaps {
         Ok(())
     }
 
-    /// The caps this changes, against a project's status now, in a fixed order.
+    /// The caps this changes, against a project's status now, in a fixed order. The labels
+    /// of the caps per message say that they hold for every project.
     pub fn changes(&self, status: &ResearchStatus) -> Vec<CapChange> {
         [
             (
-                "Searches per message",
+                "Searches per message, in every project",
                 self.searches_per_message,
                 status.searches_per_turn,
             ),
             (
-                "Page reads per message",
+                "Page reads per message, in every project",
                 self.fetches_per_message,
                 status.fetches_per_turn,
             ),
