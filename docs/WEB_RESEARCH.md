@@ -205,6 +205,20 @@ Going back to the build before these defaults stays possible: it reads the setti
 alone (the row `app`), which carries no new key, and the new values are inside its ranges. It
 never reads the row `research_defaults`, and no store or schema version changed.
 
+Only the person changes a cap: in Settings, AI model, Web research (section 9) or with
+`hotend research limit` at a terminal. Both go through `Core::research_caps_set`, which
+takes `ResearchCaps {searches_per_message, fetches_per_message, searches_per_project,
+fetches_per_project}` (each optional; a missing one stays), refuses a value outside the
+ranges above, and audits `research` / `caps` with each cap from what to what. The caps per
+message are the global settings; the caps per project are the project's own, and one set back
+to the default is stored as none, so it follows the default again. No agent tool, request,
+note or model script reaches it, and `settings_set` from the window keeps the research
+settings as they are (`research_flow_tests.rs`, `nothing_a_run_says_or_writes_raises_a_cap`;
+the desktop's `a_research_cap_is_raised_only_in_the_native_dialog`). A cap above its
+default is shown with what it costs: "Each search costs you about $0.01 in search fees, and
+each search or page read stays in the project's conversation and is read again with every
+later message." (`research::RAISED_CAP_COST`).
+
 Per project, `ProjectResearch`: `enabled` (none follows `default_on`), `allowed_domains` or
 `blocked_domains` (lower-case host names with at least two labels; no scheme, port, path,
 wildcard or IP address; at most 20; not both lists), `follow_links`, `allow_pdf`,
@@ -494,12 +508,13 @@ Section 3 (engine result): `ParamSpec.source`; `Question.web` (a `WebNumber`: `n
 Section 4 (tools): `record_source` (above).
 
 Facade (`Core`): `research_status(project)`, `research_set(project, ProjectResearch)`,
+`research_caps_set(project, ResearchCaps)`, `research_limits_notice()`,
 `research_consent(agreed)`, `research_notes(project)`,
 `research_note_decide(project, note, "confirmed"|"rejected"|"unconfirmed")`,
 `research_sources(project)`, `research_log(project)`. `questions_list` includes the web
 questions; `print_review` fills `PrintReview.web_numbers`.
 
-Audit: kind `research` (`settings`, `consent`, `note`); the `agent` entry's detail gains
+Audit: kind `research` (`settings`, `caps`, `consent`, `note`); the `agent` entry's detail gains
 `web_searches`, `web_fetches`, `billed_web_searches`, `web_result_bytes` and `research` (the
 state the run started with).
 
@@ -514,6 +529,17 @@ withdraw | notes | log | confirm | reject | undecide`, each with `-p <project>` 
   source) and that `research on` asks. `research status` shows the source, whether its key is
   stored, and to whom the agreement was given.
 
+- `research status` shows for searches and page reads what the project used and has left of
+  its cap, beside the cap per message ("searches in this project: 7 used, 13 left of 20 (at
+  most 10 per message)", "page reads in this project: 2 used, 10 left of 12 (at most 6 per
+  message)"), and "web results kept in this project: 300 of 768 kB, about N tokens that are
+  read again with every message".
+- `research limit --searches N --fetches N` sets the project's caps through
+  `research_caps_set`, up to 200 or down, and prints the status; with a cap above its default
+  it also prints the cost sentence of section 4. Typed at a terminal, it is the person's own
+  action.
+- The first command that opens a data folder whose stored caps moved to the new defaults
+  prints the line of section 4 on standard error, once.
 - `research on` explains what leaves the computer and what it costs, and needs `yes` typed at
   a terminal the first time. No argument stands in for that.
 - `research on` also says that datasheets are often PDFs, that the provider does not limit
@@ -543,6 +569,19 @@ What a window that offers research does; the shell's commands are in `PROTOCOL.m
 3. A project switch with the state sentence (`ResearchStatus.message`), the counters (searches
    used and allowed, the fee so far, tokens of web content in the conversation) and the
    project's limits: sites, links, PDFs, caps.
+   Settings, AI model, Web research has a Limits card for the project Settings was opened
+   from (`research_status`): searches and page reads used and left of the project's cap, the
+   caps per message, and the kB of web results kept of their cap. Without a project it says
+   to open one. Searches per message starts at its ceiling of 10 and the card says it can
+   only be lowered; page reads per message go from 6 up to 10; the project's caps up to 200.
+   Next to a cap above its default stands the cost sentence of section 4. Lowering a cap
+   applies at once (`research_caps_set`); raising one shows the shell's native confirmation
+   (title "Raise web research limits?", one line per cap "Searches in this project: from 20
+   to 40", then the cost sentence; buttons Raise and Cancel), and the cap moves only on Raise.
+   The command takes the project and the caps and nothing else, so the page cannot say it
+   was confirmed; a shell that cannot show the dialog refuses a raise (`not_configured`).
+   The window asks `research_limits_notice` once when it opens and shows the line under the
+   title bar until it is dismissed.
 4. In the conversation: a line per web call from `tool_start` / `tool_end` (query or host),
    and after a run the summary and sources of the `research` event. Addresses and titles are
    text from the web: show them as plain text, never as markup, and open an address only on
