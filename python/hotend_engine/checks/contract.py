@@ -593,6 +593,10 @@ def contract(env: CheckEnv) -> list[CheckResult]:
             "requirement_kind": requirement.kind, "provenance": requirement.provenance,
             "params": list(requirement.params), "parts": list(parts), "met": met,
             "question": question, "note": requirement.note, **data,
+            # The class a fit was declared with, so a record of a print can name the fit
+            # exactly as it was printed.
+            **({"fit_class": requirement.fit_class}
+               if requirement.kind in ("fit", "reference_fit") else {}),
         })
         label = f"Requirement '{requirement.id}' ({requirement.provenance})"
         if met is None and crashed is None:

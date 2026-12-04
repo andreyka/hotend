@@ -30,6 +30,7 @@ const MAX_PROJECT_OUTCOMES: u32 = 4096;
 /// One answer of a report about an entry of the job's decision: a fit, a guessed size or a
 /// question, by its reference (`fit:<requirement>`, `size:<name>`, `question:<requirement>`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OutcomeAnswer {
     #[serde(rename = "ref")]
     pub reference: String,

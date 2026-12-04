@@ -1884,6 +1884,42 @@ impl Gateway {
         Ok(Some((current.computed.sha256.clone(), shown)))
     }
 
+    /// The sticking settings (the fields a proven baseline holds, by name) of plate `plate`'s
+    /// plan of the stored layout of a version, or of its test piece `test_piece`, when that
+    /// plan is, now, the plan `plan_sha256` and is not blocked; `None` otherwise.
+    pub fn sticking_of(
+        &self,
+        project_id: &str,
+        version: u32,
+        plate: u32,
+        test_piece: Option<&str>,
+        plan_sha256: &str,
+    ) -> Result<Option<std::collections::BTreeMap<String, Value>>, ModelingError> {
+        let Some(preparation) = self
+            .modeler
+            .preparation_of(project_id, version, test_piece)?
+        else {
+            return Ok(None);
+        };
+        let current = self.modeler.current_plate_plan(&preparation, plate)?;
+        if current.blocked().is_some() || current.computed.sha256 != plan_sha256 {
+            return Ok(None);
+        }
+        let plan = &current.computed.plan;
+        Ok(Some(
+            hotend_settings::inputs::Baseline::FIELDS
+                .iter()
+                .map(|field| {
+                    let value = plan
+                        .value(*field)
+                        .and_then(|value| serde_json::to_value(value).ok())
+                        .unwrap_or(Value::Null);
+                    (field.as_str().to_owned(), value)
+                })
+                .collect(),
+        ))
+    }
+
     pub fn plan_is_current(
         &self,
         project_id: &str,

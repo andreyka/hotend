@@ -41,6 +41,7 @@ pub mod guesses;
 pub mod import;
 pub mod jobs;
 pub mod modeling;
+pub mod outcomes;
 pub mod paths;
 pub mod printer_lan;
 pub mod printing;
@@ -95,6 +96,7 @@ pub mod printer_discovery {
     pub use hotend_printer::Serial;
     pub use hotend_printer::lan::discover::{Discovered, Suggestion, clean_untrusted_text};
 }
+pub use crate::outcomes::{Decision, PrintOutcome, PrintOutcomeInput, ReportRow};
 pub use crate::printer_lan::{
     CertificatePin, PrinterCertificate, PrinterLanAddress, PrinterLanSetup,
 };
@@ -120,6 +122,6 @@ pub use crate::settings::{
 };
 pub use crate::snapshot::{MissingPrinted, PrintedFile, SnapshotExport, SnapshotFile};
 pub use crate::store::{
-    AuditEntry, PendingPrintJob, Project, ResearchLogEntry, ResearchNote, ResearchSource,
-    SliceRecord, Snapshot, TranscriptEntry, Version, VersionStatus,
+    AuditEntry, OutcomeAnswer, PendingPrintJob, Project, ResearchLogEntry, ResearchNote,
+    ResearchSource, SliceRecord, Snapshot, TranscriptEntry, Version, VersionStatus,
 };

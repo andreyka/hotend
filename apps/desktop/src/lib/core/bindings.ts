@@ -698,6 +698,16 @@ export type Orientation = {
 	facts?: Value | null,
 };
 
+/**  One answer of a report about a fit or a guess of the job's decision. */
+export type OutcomeAnswer = {
+	/**  `fit:<requirement>`, `size:<name>` or `question:<requirement>`. */
+	ref: string,
+	/**  `fits`, `too_tight`, `too_loose` or `not_tried`. */
+	answer: string,
+	/**  What the person measured on the print, in the guess's unit; only on a size. */
+	measured?: number | null,
+};
+
 export type ParamSpec = {
 	default: number,
 	min?: number | null,
@@ -853,6 +863,14 @@ export type PrintJob = {
 	created_at_ms: number,
 	updated_at_ms: number,
 	detail: PrintJobDetail,
+	/**  The newest report of how the print came out; absent before one. */
+	outcome?: PrintOutcome | null,
+	/**  How many reports the job has; absent for none. */
+	outcomes_count?: number,
+	/**  Whether the job takes a report now. */
+	reportable?: boolean,
+	/**  While it takes one: the fits and guesses a report can answer about. */
+	report_rows?: ReportRow[],
 };
 
 export type PrintJobDetail = {
@@ -875,6 +893,20 @@ export type PrintJobDetail = {
 	opened: boolean | null,
 	/**  What was asked to open it. */
 	opener: string | null,
+};
+
+/**  A report of how a print came out, as the person made it. */
+export type PrintOutcome = {
+	id: string,
+	/**  `fine`, `defects`, `failed` or `not_printed`. */
+	outcome: string,
+	defects: string[],
+	rows: OutcomeAnswer[],
+	/**  The person's own words, one plain line; data, never a sentence of Hotend's. */
+	words: string,
+	simulated: boolean,
+	test_piece: string | null,
+	created_at_ms: number,
 };
 
 export type PrintReview = {
@@ -1141,6 +1173,16 @@ export type RenderedView = {
 	name: string,
 	/**  The PNG, base64. */
 	png: string,
+};
+
+/**  One row of the report form: a fit or a guess of the job's decision. */
+export type ReportRow = {
+	ref: string,
+	/**  `fit`, `size` or `question`. */
+	kind: string,
+	label: string,
+	value?: number | null,
+	unit?: string,
 };
 
 /**

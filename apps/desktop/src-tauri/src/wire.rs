@@ -1280,6 +1280,64 @@ pub struct PrintJob {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub detail: PrintJobDetail,
+    /// The newest report of how the print came out; absent before one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<PrintOutcome>,
+    /// How many reports the job has; absent for none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub outcomes_count: u32,
+    /// Whether the job takes a report now.
+    #[serde(default)]
+    pub reportable: bool,
+    /// While it takes one: the fits and guesses a report can answer about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub report_rows: Vec<ReportRow>,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+/// One answer of a report about a fit or a guess of the job's decision.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct OutcomeAnswer {
+    /// `fit:<requirement>`, `size:<name>` or `question:<requirement>`.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// `fits`, `too_tight`, `too_loose` or `not_tried`.
+    pub answer: String,
+    /// What the person measured on the print, in the guess's unit; only on a size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<Num>,
+}
+
+/// A report of how a print came out, as the person made it.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct PrintOutcome {
+    pub id: String,
+    /// `fine`, `defects`, `failed` or `not_printed`.
+    pub outcome: String,
+    pub defects: Vec<String>,
+    pub rows: Vec<OutcomeAnswer>,
+    /// The person's own words, one plain line; data, never a sentence of Hotend's.
+    pub words: String,
+    pub simulated: bool,
+    pub test_piece: Option<String>,
+    pub created_at_ms: i64,
+}
+
+/// One row of the report form: a fit or a guess of the job's decision.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ReportRow {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// `fit`, `size` or `question`.
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub value: Option<Num>,
+    #[serde(default)]
+    pub unit: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]

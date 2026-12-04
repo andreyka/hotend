@@ -380,6 +380,10 @@ def test_a_contract_can_state_the_fit_to_a_reference_and_a_guess_is_never_called
     stated = contract["figure_drops_in"]
     assert stated["data"]["met"] is True and stated["data"]["requirement_kind"] == "reference_fit"
     assert [p["status"] for p in stated["data"]["pockets"]] == ["pass"]
+    # Each fit names the class it was declared with; a reference fit may name none.
+    assert stated["data"]["fit_class"] == "cradle"
+    assert contract["lid_is_pegged"]["data"]["fit_class"] == "slide"
+    assert contract["no_such_thing"]["data"]["fit_class"] is None
     # Both fits rest on clearances nobody has tried on this printer: whatever the script's
     # tag says, they are warnings with a question, and the questions reach the result.
     for requirement, word in (("figure_drops_in", "ring gauge"), ("lid_is_pegged", "calibrated")):

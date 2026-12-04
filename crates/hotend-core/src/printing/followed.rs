@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    CoreEvent, PrintEvent, PrintJob, PrintJobDetail, PrinterProblem, PrinterState, Shared,
-    phase_name, state_of,
+    CoreEvent, PrintEvent, PrintJobDetail, PrinterProblem, PrinterState, Shared, phase_name,
+    state_of,
 };
 use crate::util::truncate;
 
@@ -301,7 +301,7 @@ impl Follower {
             self.shared.emit(
                 &job,
                 PrintEvent::Status {
-                    job: Box::new(PrintJob::from(job.clone())),
+                    job: Box::new(self.shared.shown(job.clone())),
                 },
             );
         }

@@ -182,6 +182,12 @@ fn number(value: f64) -> String {
 
 /// The guesses of `result`, in the order of the module's guarantees.
 pub fn guesses(result: &EngineResult) -> Vec<Guess> {
+    named(result).into_iter().map(|(_, guess)| guess).collect()
+}
+
+/// [`guesses`], each with the name of its guessed size (`None` for a question with no size
+/// behind it).
+pub(crate) fn named(result: &EngineResult) -> Vec<(Option<String>, Guess)> {
     let questions = result.questions.as_deref().unwrap_or_default();
     let unlisted_id = |requirement: &str, params: &[String]| {
         requirement
@@ -196,15 +202,18 @@ pub fn guesses(result: &EngineResult) -> Vec<Guess> {
     };
     let size = |name: &str, requirement: Option<&str>| {
         let spec = &result.param_specs[name];
-        Guess {
-            label: crate::research::plain(&spec.label, LABEL_CHARS),
-            value: Some(result.params.get(name).copied().unwrap_or(spec.default)),
-            unit: spec.unit.clone(),
-            note: requirement.and_then(|id| note_of(result, id)),
-            requirement: requirement.map(str::to_owned),
-        }
+        (
+            Some(name.to_owned()),
+            Guess {
+                label: crate::research::plain(&spec.label, LABEL_CHARS),
+                value: Some(result.params.get(name).copied().unwrap_or(spec.default)),
+                unit: spec.unit.clone(),
+                note: requirement.and_then(|id| note_of(result, id)),
+                requirement: requirement.map(str::to_owned),
+            },
+        )
     };
-    let mut out: Vec<Guess> = Vec::new();
+    let mut out: Vec<(Option<String>, Guess)> = Vec::new();
     let mut names: Vec<&str> = Vec::new();
     // The questions a requirement or a device asks, in the engine's order.
     for question in questions {
@@ -221,17 +230,20 @@ pub fn guesses(result: &EngineResult) -> Vec<Guess> {
             .collect();
         if sized.is_empty() {
             let text = readable(&crate::research::plain(&question.text, QUESTION_CHARS));
-            out.push(Guess {
-                label: if text.is_empty() {
-                    question.requirement.replace('_', " ")
-                } else {
-                    text
+            out.push((
+                None,
+                Guess {
+                    label: if text.is_empty() {
+                        question.requirement.replace('_', " ")
+                    } else {
+                        text
+                    },
+                    value: None,
+                    unit: String::new(),
+                    note: None,
+                    requirement: Some(question.requirement.clone()),
                 },
-                value: None,
-                unit: String::new(),
-                note: None,
-                requirement: Some(question.requirement.clone()),
-            });
+            ));
             continue;
         }
         for name in sized {

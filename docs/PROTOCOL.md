@@ -1018,7 +1018,9 @@ The engine reads `CONTRACT` from the script and validates it before the script r
 - `dimension`: not measured (a dimension named in words has no location on the solid): always
   not checkable.
 `data` also has `requirement` (the id), `requirement_kind`, `provenance`, `params`, `parts`,
-`met` (true, false, or null when not measured), `question` and `note` (the requirement's). Status: `pass` when met, `fail`
+`met` (true, false, or null when not measured), `question` and `note` (the requirement's), and
+for a `fit` or `reference_fit` its `fit_class` as declared (null for a `reference_fit` that
+names none). Status: `pass` when met, `fail`
 when not. A requirement the check cannot evaluate (a `dimension`, a kind it has no measurement
 for, a part without a usable mesh, too many triangles for the free space) is never left out
 and never passed: it is reported as not checkable, status `skipped` with `data.not_checkable`
@@ -2963,10 +2965,12 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `printers_list` | | `Vec<PrinterInfo {id, name, model, serial, simulated, state: PrinterState, deliveries: Vec<DeliveryInfo>}>`. `DeliveryInfo {kind, name, enabled, disabled_reason, sends_file, starts_print, controls_print, live_status, reports_result, can, cannot, cost, needs}` lists only the ways this build can deliver, by the `kind` a `DeliveryChoice` names (`simulated_printer`, `bambu_connect`, `export_to_folder`), each in the words of its own `capabilities()` (section 9, "Delivery"). A way that is not built, such as direct control of a real printer, has no entry. `bambu_connect` has `enabled: false` and a `disabled_reason` on every host while the hand-off folder chosen in the settings cannot be used (missing, not a folder, under WSL not on a Windows drive, a comma in its Windows path), and under WSL while none is chosen |
 | `print_propose` | `project_id`, `note`, `test_piece: Option<region>` | `PrintJob` with `status: "pending"`, bound to the SHA-256 of the current version's sliced file: the newest slice of the whole version, or with `test_piece` of that piece; never one of the other kind (section 4.1, "Test pieces") |
 | `print_jobs` | `project_id` | `Vec<PrintJob>`, newest first |
-| `print_status` | `job_id` | `PrintJob {id, project_id, version, slice_sha256, note, status, delivery, created_at_ms, updated_at_ms, detail: {simulated, phase, headline, progress_percent, remaining_minutes, message, problems, findings, link, path}}` |
+| `print_status` | `job_id` | `PrintJob {id, project_id, version, slice_sha256, note, status, delivery, created_at_ms, updated_at_ms, detail: {simulated, phase, headline, progress_percent, remaining_minutes, message, problems, findings, link, path}, outcome?, outcomes_count?, reportable, report_rows?}`. `outcome` is the newest report of how the print came out (`{id, outcome, defects, rows: [{ref, answer, measured?}], words, simulated, test_piece, created_at_ms}`) and `outcomes_count` how many there are (both absent before one); `reportable` is true while the job takes a report; `report_rows` (`[{ref, kind: fit|size|question, label, value, unit}]`, only while it does) are the fits and guesses of its decision that a report can answer about |
 | `print_review` | `job_id`, `DeliveryChoice` (`{"kind": "simulated_printer"}`, `{"kind": "bambu_connect"}` or `{"kind": "export_to_folder", "folder"}`) | `PrintReview {job, delivery, simulated, printer, summary: PrintSummary, review_text, warnings, spools, test_piece}`: the confirmation summary and the text a person confirms, both computed from the sliced file (section 8.2); `test_piece` (`{piece: {name, label, part}, share_of_full_time, note}`) for a job sliced from a test piece, else `null` |
 | `print_confirm` | a `&ConfirmationAuthority` (not data: section 8.2), `job_id`, `shown`: the text the dialog or terminal displayed | `PrintJob` as delivered: `starting`, `handed_off` or `exported` |
 | `print_cancel` | `job_id` | `PrintJob`: a pending job becomes `cancelled`; a job on the printer is stopped |
+| `print_decision` | `job_id` | `Option<Decision>`: what the job keeps from its confirmation (section 8.2, "Reports of a print"); `null` for a job that was never confirmed or has none |
+| `print_outcome_record` | `job_id`, `PrintOutcomeInput {outcome, defects, rows, words}` | `PrintJob` with the report added (section 8.2, "Reports of a print"); `invalid_input`, naming the field first, for a report the job does not take. Not a tool of the assistant |
 | `handoff_status` | | `HandOffStatus {host, chosen, folder, windows_folder, problem, opener, opens}`: the Bambu Connect hand-off as it is set up now |
 | `print_project_make` | `project_id`, `plate: Option` | `EditableProject` (section 8.2) |
 | `print_projects` | `project_id` | `Vec<EditableProject>`, newest first |
@@ -3733,6 +3737,55 @@ facade methods, none reachable from a tool; the window's part is in section 8.3:
    (`print`/`project_handed_over`, with `opener`, `opener_started` and `opener_error` when the
    opener was asked: section 1). A project confirmation mints no start token and releases no
    Bambu Connect link.
+
+#### Reports of a print
+
+How a print came out is the person's report; Hotend learns it no other way (no real print
+reaches `finished`). `hotend_core::outcomes` holds the rules.
+
+- **The decision.** When a job is confirmed, the core takes, while the plate's plan is still the
+  job's own, what the job is decided with, and writes it once to the job's `decision_json`
+  after the job has left: `Decision {schema: 1, test_piece, guesses, fits, sticking}`.
+  `guesses` are the guesses the person was shown (`{key: "size", name, label, value, unit,
+  requirement}` or `{key: "question", requirement, text_sha256, label}`, `text_sha256` the first
+  16 hex digits of the SHA-256 of the question's text); `fits` are the version's contract
+  requirements of kind `fit` or `reference_fit` (`{requirement, kind, fit_class, label,
+  params: [{name, value, unit, guessed}], params_sha256}`, `guessed` telling whether the size
+  was a guess then, `params_sha256` the first 16 hex digits of the SHA-256 over the kind, the
+  fit class and every size's name and value sorted by name); `sticking` holds the eleven fields
+  a proven baseline holds (`adhesion.level` ... `shell.wall_loops`) as the plan the file was
+  sliced with has them, or `null` when that plan was blocked, no plate was chosen, or it is no
+  longer the plate's plan. For a test piece only the fits and guesses its region tries (by its
+  `tests`) and those they reach are kept. At most 24 guesses and fits (12 fits), 12 sizes per
+  fit and 8 KB. A decision that cannot be made or written is noted in the audit log
+  (`print`/`decision`, outcome `failed`) and never fails or undoes the confirmation; such a
+  job, like one confirmed before decisions were kept, gets its decision recomputed from the
+  version's result, with all its guesses and no sticking settings.
+- **Which jobs take a report.** `exported`, `handed_off` and `finished`, and `failed` or
+  `cancelled` after the job had been claimed for a delivery. A job of the simulated printer
+  takes one, marked `simulated`. Every other job is refused (`invalid_input`, "job: ...").
+- **A report.** `PrintOutcomeInput {outcome, defects, rows, words}`, unknown fields refused.
+  `outcome` is `fine`, `defects`, `failed` or `not_printed`. `defects` are ids of a closed list,
+  each with its words and the class of the one change it asks for: `did_not_stick` (did not
+  stick; settings), `lifted` (a corner or edge lifted off the plate (warping); settings),
+  `stringing` (settings), `supports` (supports failed or hard to remove; orientation and
+  supports), `layer_shift` (settings), `rough_overhang` (orientation and supports),
+  `wrong_size` (model), `elephant_foot` (the bottom edge flares out; settings),
+  `layers_split` (layers separated, or the part broke along its layers; settings), `gaps`
+  (thin or missing lines; settings), `other` (none). At least one with `defects`, none with
+  `fine` or `not_printed`, optional with `failed`; a defect named twice counts once. `rows`
+  answer about the decision's entries by `ref` (`fit:<requirement>`, `size:<name>`,
+  `question:<requirement>`): `fits`, `too_tight`, `too_loose` or `not_tried` (a missing row is
+  `not_tried`); none with `not_printed`, each entry once, and `measured` only on a guessed size,
+  a number above 0 and at most 10,000 in the size's unit. `words` is kept as one plain line of
+  at most 200 characters with double quotes turned into single ones: the person's data, never
+  part of a sentence of Hotend's. Each refusal is `invalid_input` and starts with the field's
+  name.
+- **What is kept.** A row of `print_outcomes` (section 1) with the job's printer, plate,
+  material, nozzle, test piece, file and the version's calibration hash copied in. A job takes
+  at most 4 reports; the newest counts, and a slip is corrected by a newer report. Each report
+  is audited (`print`/`outcome`, detail `{job, outcome, defects, rows_count, simulated}`,
+  never the words) and the job is reported again (`Status`).
 
 ### 8.3 The desktop shell (`apps/desktop`)
 

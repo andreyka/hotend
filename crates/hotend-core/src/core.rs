@@ -1576,7 +1576,181 @@ impl Core {
             self.inner.prints.forget_review(job_id);
             return Err(error);
         }
-        Ok(self.inner.prints.confirm(authority, job_id, shown).await?)
+        // What the job is decided with is taken now, while the plan is the job's own, and
+        // kept once the job has left. Neither step can fail or undo the confirmation.
+        let decision = self.decision_now(job_id);
+        let job = self.inner.prints.confirm(authority, job_id, shown).await?;
+        if self.keep_decision(&job, decision)
+            && matches!(job.status.as_str(), "exported" | "handed_off")
+        {
+            // A job that has left for good is shown again with the decision it keeps.
+            if let Ok(again) = self.inner.prints.job(job_id) {
+                let _ = self.inner.events.send(CoreEvent::Print {
+                    job_id: again.id.clone(),
+                    project_id: again.project_id.clone(),
+                    simulated: false,
+                    event: crate::printing::PrintEvent::Status {
+                        job: Box::new(again.clone()),
+                    },
+                });
+                return Ok(again);
+            }
+        }
+        Ok(job)
+    }
+
+    /// The decision of a print job about to be confirmed: the guesses the person is shown,
+    /// the version's fits, and the sticking settings of the plan its file was sliced with
+    /// while that plan is the plate's plan (none for a blocked plan, a slice without a chosen
+    /// plate, or another plan).
+    fn decision_now(&self, job_id: &str) -> Result<crate::outcomes::Decision, CoreError> {
+        let store = &self.inner.store;
+        let job = store.print_job(job_id)?;
+        let record = store.slice(&job.project_id, job.version, &job.profile_hash)?;
+        let detail = self
+            .inner
+            .modeler
+            .version_detail(&job.project_id, job.version)?;
+        let piece = record
+            .as_ref()
+            .and_then(|record| crate::modeling::test_pieces::sliced_piece(&record.job))
+            .map(str::to_owned);
+        let sticking = match record.as_ref() {
+            Some(record) if record.job["plate_type"].is_string() => {
+                let plate = record
+                    .job
+                    .get("plate")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|plate| u32::try_from(plate).ok())
+                    .unwrap_or(1);
+                match record
+                    .job
+                    .get("plan_sha256")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    Some(plan) => self.inner.gateway.sticking_of(
+                        &job.project_id,
+                        job.version,
+                        plate,
+                        piece.as_deref(),
+                        plan,
+                    )?,
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        Ok(crate::outcomes::decision_of(
+            &detail.result,
+            piece.as_deref(),
+            &crate::guesses::named(&detail.result),
+            sticking,
+        ))
+    }
+
+    /// Writes the decision of a confirmed job, once. A decision that could not be made or
+    /// written is noted in the audit log and the job is then treated like an older job (its
+    /// decision is recomputed, without sticking settings); the confirmation stands either way.
+    /// Returns whether it was written.
+    fn keep_decision(
+        &self,
+        job: &PrintJob,
+        decision: Result<crate::outcomes::Decision, CoreError>,
+    ) -> bool {
+        let written = decision
+            .and_then(|decision| {
+                serde_json::to_string(&decision)
+                    .map_err(|error| CoreError::InvalidInput(error.to_string()))
+            })
+            .and_then(|json| Ok(self.inner.store.set_print_decision(&job.id, &json)?));
+        match written {
+            Ok(true) => true,
+            outcome => {
+                let reason = match outcome {
+                    Ok(_) => "the job already has a decision".to_owned(),
+                    Err(error) => truncate(&error.to_string(), 300),
+                };
+                let _ = self.inner.store.audit(NewAudit {
+                    project_id: Some(job.project_id.clone()),
+                    run_id: None,
+                    kind: "print",
+                    name: "decision".to_owned(),
+                    args_sha256: Some(job.slice_sha256.clone()),
+                    outcome: "failed".to_owned(),
+                    detail: serde_json::json!({"job": job.id, "reason": reason}),
+                });
+                false
+            }
+        }
+    }
+
+    /// `print_decision`: the decision a print job keeps from its confirmation: the guesses the
+    /// person was shown, the version's fits and the sticking settings of its plan
+    /// ([`crate::outcomes::Decision`]). `None` for a job that was never confirmed, or that has
+    /// none (confirmed before decisions were kept, or its write failed).
+    pub async fn print_decision(
+        &self,
+        job_id: &str,
+    ) -> Result<Option<crate::outcomes::Decision>, CoreError> {
+        Ok(self
+            .inner
+            .store
+            .print_decision(job_id)?
+            .and_then(|json| serde_json::from_str(&json).ok()))
+    }
+
+    /// `print_outcome_record`: adds a person's report of how a print came out. Only for a job
+    /// whose file left Hotend (exported, handed off, finished, or failed or cancelled after it
+    /// was sent; a job of the simulated printer is marked as such); at most
+    /// [`crate::store::MAX_OUTCOMES_PER_JOB`] per job, the newest counting. Every field is
+    /// checked against the job's decision ([`crate::outcomes`]); a refusal is `invalid_input`
+    /// and names the field. The report is audited without the person's words, and the job is
+    /// reported again. Not a tool of the assistant: only a person reports a print.
+    pub async fn print_outcome_record(
+        &self,
+        job_id: &str,
+        report: crate::outcomes::PrintOutcomeInput,
+    ) -> Result<PrintJob, CoreError> {
+        let store = Arc::clone(&self.inner.store);
+        let data = self.inner.data.clone();
+        let id = job_id.to_owned();
+        let recorded = tokio::task::spawn_blocking(move || {
+            crate::outcomes::record(&store, &data, &id, &report)
+        })
+        .await
+        .map_err(|error| CoreError::Setup(error.to_string()))?;
+        let record = match recorded {
+            Ok(record) => record,
+            Err(crate::outcomes::OutcomeError::Invalid(message)) => {
+                return Err(CoreError::InvalidInput(message));
+            }
+            Err(crate::outcomes::OutcomeError::Store(error)) => return Err(invalid_input(error)),
+        };
+        let _ = self.inner.store.audit(NewAudit {
+            project_id: Some(record.project_id.clone()),
+            run_id: None,
+            kind: "print",
+            name: "outcome".to_owned(),
+            args_sha256: Some(record.slice_sha256.clone()),
+            outcome: "ok".to_owned(),
+            detail: serde_json::json!({
+                "job": record.job_id,
+                "outcome": record.outcome,
+                "defects": record.defects,
+                "rows_count": record.rows.len(),
+                "simulated": record.simulated,
+            }),
+        });
+        let job = self.inner.prints.job(&record.job_id)?;
+        let _ = self.inner.events.send(CoreEvent::Print {
+            job_id: job.id.clone(),
+            project_id: job.project_id.clone(),
+            simulated: record.simulated,
+            event: crate::printing::PrintEvent::Status {
+                job: Box::new(job.clone()),
+            },
+        });
+        Ok(job)
     }
 
     /// What the review of a job says of the test piece it was sliced from; `None` for a job

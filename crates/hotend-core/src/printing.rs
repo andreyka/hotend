@@ -498,11 +498,35 @@ pub struct PrintJob {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub detail: PrintJobDetail,
+    /// The newest report of how the print came out, as the person made it
+    /// ([`crate::Core::print_outcome_record`]); `None` before one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<crate::outcomes::PrintOutcome>,
+    /// How many reports the job has (at most [`crate::store::MAX_OUTCOMES_PER_JOB`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub outcomes_count: u32,
+    /// Whether the job takes a report now: its file left Hotend and it has fewer than the
+    /// most reports a job takes.
+    #[serde(default)]
+    pub reportable: bool,
+    /// While it takes a report: the fits and guesses the report can answer about, from the
+    /// job's decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub report_rows: Vec<crate::outcomes::ReportRow>,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 impl From<PendingPrintJob> for PrintJob {
+    /// The job's own record; the reports come with [`crate::outcomes::shown`].
     fn from(job: PendingPrintJob) -> Self {
         Self {
+            outcome: None,
+            outcomes_count: 0,
+            reportable: false,
+            report_rows: Vec::new(),
             detail: serde_json::from_value(job.detail).unwrap_or_default(),
             id: job.id,
             project_id: job.project_id,
@@ -900,6 +924,7 @@ fn confirmation(
 
 struct Shared {
     store: Arc<Store>,
+    data: DataDir,
     options: PrinterOptions,
     profile: hotend_printer::PrinterProfile,
     printer: Mutex<SimulatedPrinter>,
@@ -909,6 +934,11 @@ struct Shared {
 impl Shared {
     fn printer(&self) -> MutexGuard<'_, SimulatedPrinter> {
         self.printer.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A job as the facade shows it, with its reports ([`crate::outcomes::shown`]).
+    fn shown(&self, job: PendingPrintJob) -> PrintJob {
+        crate::outcomes::shown(&self.store, &self.data, job)
     }
 
     fn emit(&self, job: &PendingPrintJob, event: PrintEvent) {
@@ -1003,7 +1033,7 @@ impl Shared {
                 detail: audited,
             });
         }
-        let shown = PrintJob::from(job.clone());
+        let shown = self.shown(job.clone());
         self.emit(
             &job,
             PrintEvent::Status {
@@ -1110,14 +1140,15 @@ impl PrintService {
         }
         let printer = SimulatedPrinter::new(profile.clone(), config);
         Ok(Self {
-            data,
             shared: Arc::new(Shared {
                 store,
+                data: data.clone(),
                 options,
                 profile,
                 printer: Mutex::new(printer),
                 events,
             }),
+            data,
             reviews: Mutex::new(HashMap::new()),
             project_reviews: Mutex::new(HashMap::new()),
             tasks: Mutex::new(Vec::new()),
@@ -1368,12 +1399,12 @@ impl PrintService {
             .store
             .list_pending_prints(project_id)?
             .into_iter()
-            .map(PrintJob::from)
+            .map(|job| self.shared.shown(job))
             .collect())
     }
 
     pub(crate) fn job(&self, id: &str) -> Result<PrintJob, PrintError> {
-        Ok(self.shared.store.print_job(id)?.into())
+        Ok(self.shared.shown(self.shared.store.print_job(id)?))
     }
 
     /// Runs the linter over the job's sliced file and returns what a person must see
@@ -2015,7 +2046,7 @@ impl PrintService {
                 }
                 printer.send(Command::Stop).map_err(delivery_error)?;
                 // The follower reports the end when the printer does.
-                Ok(now.into())
+                Ok(self.shared.shown(now))
             }
             _ => Err(PrintError::NotPending {
                 id: job.id,
