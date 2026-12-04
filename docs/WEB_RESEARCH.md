@@ -543,10 +543,13 @@ withdraw | notes | log | confirm | reject | undecide`, each with `-p <project>` 
   most 10 per message)", "page reads in this project: 2 used, 10 left of 12 (at most 6 per
   message)"), and "web results kept in this project: 300 of 768 kB, about N tokens that are
   read again with every message".
-- `research limit --searches N --fetches N` sets the project's caps through
+- `research limit --searches N --fetches N [--yes]` sets the project's caps through
   `research_caps_set`, up to 200 or down, and prints the status; with a cap above its default
-  it also prints the cost sentence of section 4. Typed at a terminal, it is the person's own
-  action.
+  it also prints the cost sentence of section 4. A change that raises a cap works like
+  `research on`: at a terminal it prints "Raise web research limits?", each cap from what to
+  what and the cost sentence, and changes the caps only when the person types `yes`; with
+  `--yes`, typed by the person, it goes ahead; without a terminal and without `--yes` it
+  refuses and changes nothing. Lowering needs neither.
 - The first command that opens a data folder whose stored caps moved to the new defaults
   prints the line of section 4 on standard error, once.
 - `research on` explains what leaves the computer and what it costs, and needs `yes` typed at

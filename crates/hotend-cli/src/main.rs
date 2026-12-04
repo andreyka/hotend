@@ -882,6 +882,10 @@ enum ResearchCommand {
         /// Pages this project may fetch in all (0: none).
         #[arg(long, value_parser = clap::value_parser!(u32).range(0..=200))]
         fetches: Option<u32>,
+        /// Raise a cap without being asked: you have read what a raised cap costs. Without
+        /// it a raise asks for `yes` at a terminal; lowering never asks.
+        #[arg(long)]
+        yes: bool,
         #[command(flatten)]
         project: ProjectArg,
     },

@@ -7,6 +7,9 @@
 //! Guarantees:
 //! - Web research is switched on for the first time only by a person who typed `yes` at a
 //!   terminal after reading what leaves this computer. No argument stands in for that.
+//! - `research limit` raises a cap only after the person read each cap from what to what
+//!   and what a raised cap costs and typed `yes` at a terminal, or typed `--yes` themselves.
+//!   Without a terminal and without `--yes` it refuses a raise. Lowering never asks.
 //! - Everything a page wrote (titles, addresses, quotes) is printed as plain text with
 //!   control characters removed, and no address is opened.
 
@@ -14,7 +17,7 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use hotend_core::{
-    Core, ProjectResearch, ResearchCaps, ResearchLogEntry, ResearchNote, ResearchState,
+    CapChange, Core, ProjectResearch, ResearchCaps, ResearchLogEntry, ResearchNote, ResearchState,
     ResearchStatus, SearchSource, SecretBackend, WebNumber,
 };
 use serde_json::Value;
@@ -345,22 +348,41 @@ pub fn chat_line(status: &ResearchStatus) -> Option<String> {
 /// (`hotend_core::research::consent_explanation`), the same words the application's
 /// agreement dialog shows.
 fn agree(status: &ResearchStatus) -> Result<bool, CliError> {
+    typed_yes(
+        &hotend_core::research::consent_explanation(status.source, status.key_present),
+        "Type `yes` to agree, anything else to leave web research off: ",
+        "web research is agreed to by a person at a terminal, and standard input is not one: \
+         nothing was switched on. Run `hotend research on` in a terminal and type `yes`",
+    )
+}
+
+/// Prints `text` and asks the person at the terminal to type `yes`. Refused with `refusal`
+/// when standard input is not a terminal, so that nothing piped in stands in for the person.
+fn typed_yes(text: &str, question: &str, refusal: &str) -> Result<bool, CliError> {
     if !std::io::stdin().is_terminal() {
-        return Err(CliError::setup(
-            "web research is agreed to by a person at a terminal, and standard input is not \
-             one: nothing was switched on. Run `hotend research on` in a terminal and type \
-             `yes`",
-        ));
+        return Err(CliError::setup(refusal));
     }
-    println!(
-        "{}",
-        hotend_core::research::consent_explanation(status.source, status.key_present)
-    );
-    print!("Type `yes` to agree, anything else to leave web research off: ");
+    println!("{text}");
+    print!("{question}");
     std::io::stdout().flush()?;
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer)?;
     Ok(answer.trim() == "yes")
+}
+
+/// What a person reads before raising web research caps at a terminal: each cap from what to
+/// what, and what a raised cap costs for the chosen source (the core's sentence, as the
+/// application's dialog shows it).
+fn raise_text(changes: &[CapChange], cost: &str) -> String {
+    let mut text = String::from("Raise web research limits?\n");
+    for change in changes {
+        text.push_str(&format!(
+            "- {}: from {} to {}\n",
+            change.label, change.from, change.to
+        ));
+    }
+    text.push_str(cost);
+    text
 }
 
 async fn change(
@@ -516,6 +538,7 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
         ResearchCommand::Limit {
             searches,
             fetches,
+            yes,
             project,
         } => {
             if searches.is_none() && fetches.is_none() {
@@ -524,16 +547,26 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
                 ));
             }
             let found = app::find_project(&core, project.project.as_deref()).await?;
-            let status = core
-                .research_caps_set(
-                    &found.id,
-                    ResearchCaps {
-                        searches_per_project: searches,
-                        fetches_per_project: fetches,
-                        ..ResearchCaps::default()
-                    },
-                )
-                .await?;
+            let caps = ResearchCaps {
+                searches_per_project: searches,
+                fetches_per_project: fetches,
+                ..ResearchCaps::default()
+            };
+            let before = core.research_status(&found.id).await?;
+            if caps.raises(&before)
+                && !yes
+                && !typed_yes(
+                    &raise_text(&caps.changes(&before), &before.raised_cap_cost),
+                    "Type `yes` to raise them, anything else to leave the limits as they are: ",
+                    "raising a web research limit is confirmed by a person: standard input is \
+                     not a terminal, so nothing was changed. Run the command in a terminal and \
+                     type `yes`, or add `--yes` after reading what a raised cap costs",
+                )?
+            {
+                println!("the limits stay as they are; nothing was changed");
+                return Ok(());
+            }
+            let status = core.research_caps_set(&found.id, caps).await?;
             println!("project {}  {}", found.id, render::clean(&found.name));
             print!("{}", status_text(&status));
             let defaults = status.cap_defaults;
@@ -679,6 +712,33 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_raise_shows_each_cap_from_what_to_what_and_its_cost() {
+        let cost = "Each search and page read counts against your Tavily account's allowance.";
+        let text = raise_text(
+            &[
+                CapChange {
+                    label: "Searches in this project",
+                    from: 20,
+                    to: 40,
+                },
+                CapChange {
+                    label: "Page reads in this project",
+                    from: 12,
+                    to: 3,
+                },
+            ],
+            cost,
+        );
+        assert_eq!(
+            text,
+            format!(
+                "Raise web research limits?\n- Searches in this project: from 20 to 40\n- Page \
+                 reads in this project: from 12 to 3\n{cost}"
+            )
+        );
+    }
 
     #[test]
     fn money_is_shown_in_dollars_and_cents() {

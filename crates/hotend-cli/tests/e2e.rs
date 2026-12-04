@@ -2581,8 +2581,28 @@ fn web_research_is_switched_on_only_by_a_person_and_is_narrowed_and_shown() {
     ] {
         assert!(text.contains(piece), "{piece}\n{text}");
     }
-    // A cap raised above its default comes with what it costs; lowering says nothing of it.
-    let raised = ok(cli(&["research", "limit", "--searches", "40"])).stdout;
+    // A raise is confirmed by the person: without a terminal and without --yes nothing
+    // changes. Lowering needs neither.
+    let refused = run(cli(&["research", "limit", "--searches", "40"]));
+    assert_ne!(refused.code, 0, "{}", refused.stdout);
+    assert!(refused.stderr.contains("--yes"), "{}", refused.stderr);
+    assert_eq!(state("on")["searches_cap"], 2);
+    let refused = run(cli(&[
+        "research",
+        "limit",
+        "--searches",
+        "1",
+        "--fetches",
+        "5",
+    ]));
+    assert_ne!(
+        refused.code, 0,
+        "a lower and a higher cap together are a raise"
+    );
+    assert_eq!(state("on")["searches_cap"], 2);
+    // With --yes typed by the person, a cap raised above its default comes with what it
+    // costs; lowering says nothing of it.
+    let raised = ok(cli(&["research", "limit", "--searches", "40", "--yes"])).stdout;
     assert!(raised.contains("0 used, 40 left of 40"), "{raised}");
     assert!(
         raised.contains("Each search costs you about $0.01 in search fees"),
