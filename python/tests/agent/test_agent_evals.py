@@ -515,7 +515,7 @@ def test_a_named_part_must_be_looked_up_and_recorded() -> None:
                                        "sources_labelled": None,
                                        "cache_read": None, "within_budget": True}
     assert _research("named_part", searches=0)["looked_up"] is False
-    # Twice the allowance of one message is the most a run can use; more is not "sparingly".
+    # Twice the allowance of one message is the most a run may use for one named part.
     assert _research("named_part", searches=6)["looked_up"] is True
     assert _research("named_part", searches=7)["looked_up"] is False
     assert _research("named_part", recorded=0)["recorded"] is False

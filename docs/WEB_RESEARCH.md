@@ -391,7 +391,10 @@ sentences of `budget_used` and `stopped` name the spent cap and the same ways to
   Hotend's list of open questions, a number the maker gives is `measured`, the fit gauge.
   The provenance `web` and the spec key `source` are named only in this section, so a run
   without research is not told about them, nor about example or purpose searches.
-  `PROMPT_VERSION` is `2026-12-03.7`.
+  The section's first sentence asks for what the run needs, one aimed query per fact, and
+  says that each search or page costs the maker money (through a service: counts against the
+  maker's allowance) and stays in the conversation.
+  `PROMPT_VERSION` is `2026-12-04.1`.
 - The markers are `NativeTool(WebSearchTool)` and `NativeTool(WebFetchTool)` of the agent
   library, with the setting `anthropic_web_tools_allowed_callers=["direct"]`.
 - The three cache settings (tool definitions, instructions, messages) are set for every run
@@ -1180,7 +1183,13 @@ research section (5,230 to 5,830 with the provider's search, 5,297 to 5,897 thro
 so the instructions of a run with research are 21,154 and 21,221 characters, about 150 more
 tokens in the cached prefix at four characters a token. The one prefix, the line on what was
 taken, the skip per need and `carries` add 125 more (5,955 and 6,022; 21,279 and 21,346 in
-all), and "not sizes to check" 20 more (5,975 and 6,042; 21,299 and 21,366). The instructions of a run without research are unchanged at 15,324. The description of
+all), and "not sizes to check" 20 more (5,975 and 6,042; 21,299 and 21,366). With prompt
+version 2026-12-04.1 the first sentence asks for one aimed query per fact instead of
+"sparingly" (14 more), and the section says how to aim the query in place of "one
+well-aimed query is usually enough" and no longer explains why a web number is a parameter
+(68 fewer): 5,921 with the provider's search and 5,988 through a service, 21,245 and 21,312
+in all. The test holds the section with the provider's search under 6,000 characters and
+through a service under 6,200. The instructions of a run without research are unchanged at 15,324. The description of
 `record_source` grows by 150 characters (441 to 591). In the stand-in test a purpose search of
 two excerpts adds 1.3 kB to the next request and the recorded note 0.9 kB more; each later
 request of the message sends them again.

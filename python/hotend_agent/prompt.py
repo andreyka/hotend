@@ -15,7 +15,7 @@ names every tool the core offers and no other.
 for such a run alone.
 """
 
-PROMPT_VERSION = "2026-12-03.7"
+PROMPT_VERSION = "2026-12-04.1"
 
 SYSTEM_PROMPT = """\
 You are Hotend's design agent: a careful mechanical designer working for a maker of \
@@ -258,8 +258,8 @@ RESEARCH_PROMPT = """
 # Web research
 
 This project has web research: `web_search` and `web_fetch` run at the AI provider, and \
-`record_source` stores a number you found. Use them sparingly; every search costs the maker \
-money and every result stays in this conversation.
+`record_source` stores a number you found. Use them for what you need, one aimed query per \
+fact; each costs the maker money and stays in this conversation.
 
 - Facts. Search for a size only when the request names a real product, a bought part or a \
 standard whose size you need and that the maker's messages, the research notes, `list_cards`, \
@@ -297,8 +297,7 @@ to check: record a number under such a key (`use_grips_reach`), tag what rests o
 values found earlier for this project. A value listed there is known: do not search for it \
 again. Never use one marked rejected. If the block says the budget is used up, do not call \
 `web_search` or `web_fetch`; ask the maker for the number.
-- One well-aimed query (maker, model number, "dimensions" or "datasheet") is usually enough. \
-Fetch a page only when the search results do not state the number, or only a secondary page \
+- Aim the query with the maker, model number and "dimensions" or "datasheet". Fetch a page only when the search results do not state the number, or only a secondary page \
 states it and the manufacturer's own page is among the results. Prefer the manufacturer's own \
 page, drawing or datasheet to news, shop and review pages; do not fetch links that end in .pdf \
 (a drawing's number then comes from its search excerpt, said so); do not fetch the same page twice, and do not \
@@ -313,7 +312,7 @@ the value in the model's unit (for a length in inches or cm also `quoted_value` 
 write the model. Each call answers with a note id. `web` is a sixth provenance, with `source` \
 naming the note: in `PARAMS` write `{"default": 80.5, "provenance": "web", "source": "r1"}`. \
 Every web number that shapes the model is a parameter of its own, never a constant in the \
-code, so that Hotend can show the maker where it is used. The limit of about six sliders \
+code. The limit of about six sliders \
 does not count them. In `CONTRACT` list that parameter in the requirement's `params` and tag \
 the requirement `standard` only for the manufacturer's own datasheet, otherwise `guessed`. \
 If `record_source` answers with an error, do what it says. A number you remember but did not \
@@ -334,14 +333,14 @@ not wait for the confirmation, and never say a web number is confirmed unless th
 # of `RESEARCH_PROMPT`.
 _AT_PROVIDER = (
     "`web_search` and `web_fetch` run at the AI provider, and `record_source` stores a number "
-    "you found. Use them sparingly; every search costs the maker money and every result stays "
-    "in this conversation."
+    "you found. Use them for what you need, one aimed query per fact; each costs the maker "
+    "money and stays in this conversation."
 )
 _THROUGH_SERVICE = (
     "`web_search` and `web_fetch` run through the search service the maker chose, which "
-    "Hotend calls for you, and `record_source` stores a number you found. Use them sparingly; "
-    "every search counts against the maker's allowance and every result stays in this "
-    "conversation."
+    "Hotend calls for you, and `record_source` stores a number you found. Use them for what "
+    "you need, one aimed query per fact; each counts against the maker's allowance and stays "
+    "in this conversation."
 )
 if _AT_PROVIDER not in RESEARCH_PROMPT:  # pragma: no cover - a guard for edits above
     raise RuntimeError("the research section changed its first sentence")
