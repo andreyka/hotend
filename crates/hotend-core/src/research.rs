@@ -207,7 +207,39 @@ impl ResearchStatus {
     pub fn granted(&self) -> bool {
         self.search
     }
+
+    /// Which of the project's caps is spent, if one is: its searches or the room for stored
+    /// web results (no more research at all), or else its page reads (searches are left).
+    /// Page reads a person set to 0 are no cap that ran out.
+    pub fn spent(&self) -> Option<SpentCap> {
+        if self.searches_used >= self.searches_cap {
+            Some(SpentCap::Searches(self.searches_cap))
+        } else if self.result_bytes >= self.result_bytes_cap {
+            Some(SpentCap::StoredResults(self.result_bytes_cap / 1024))
+        } else if self.fetches_cap > 0
+            && self.fetches_per_turn > 0
+            && self.fetches_used >= self.fetches_cap
+        {
+            Some(SpentCap::PageReads(self.fetches_cap))
+        } else {
+            None
+        }
+    }
 }
+
+/// A project cap that ran out, with its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpentCap {
+    /// The project's searches: no more research in this project.
+    Searches(u32),
+    /// The room for stored web results, in kB: no more research in this project.
+    StoredResults(u64),
+    /// The project's page reads: searches are left, page reads are not.
+    PageReads(u32),
+}
+
+/// Where the person raises a project's caps, as the notes block and the status name it.
+pub(crate) const RAISE_IN_SETTINGS: &str = "Settings (AI model, Web research)";
 
 /// The fee of `searches` billed searches with a provider, in millionths of a dollar.
 fn search_fee(provider: Option<ProviderKind>, searches: u32) -> u64 {
@@ -379,23 +411,29 @@ pub fn status_with_key_state(
             ResearchState::Stopped,
             format!(
                 "Web research has stopped for this project: it has used {} searches (allowed: \
-                 {searches_cap}) and {} kB of web results (allowed: {} kB). Raise the \
-                 project's limit to let the assistant search again.",
+                 {searches_cap}) and {} kB of web results (allowed: {} kB). {}",
                 row.searches,
                 row.result_bytes / 1024,
-                bytes_cap / 1024
+                bytes_cap / 1024,
+                raise_words(row.searches >= searches_cap)
             ),
         )
     } else if row.searches >= searches_cap || row.result_bytes >= bytes_cap {
+        let spent = if row.searches >= searches_cap {
+            format!("all {searches_cap} of its searches")
+        } else {
+            format!("all {} kB of its room for web results", bytes_cap / 1024)
+        };
         (
             ResearchState::BudgetUsed,
             format!(
-                "This project has used its web research allowance ({} of {searches_cap} \
-                 searches, {} of {} kB of web results). The assistant does not search any \
-                 more and asks you instead. Raise the project's limit to let it search again.",
+                "This project has used its web research allowance: {spent} ({} of \
+                 {searches_cap} searches, {} of {} kB of web results). The assistant does not \
+                 search any more and asks you instead. {}",
                 row.searches,
                 row.result_bytes / 1024,
-                bytes_cap / 1024
+                bytes_cap / 1024,
+                raise_words(row.searches >= searches_cap)
             ),
         )
     } else {
@@ -446,6 +484,21 @@ pub fn status_with_key_state(
         service_host: service.map_or_else(String::new, |s| s.host().to_owned()),
         key_present,
         keyless: service.is_some_and(SearchService::keyless) && key == SearchKeyState::Absent,
+    }
+}
+
+/// What the person can do about a spent allowance: raise the searches cap, or nothing in
+/// this project for the room for web results, which no setting of a project raises.
+fn raise_words(searches_spent: bool) -> String {
+    if searches_spent {
+        format!(
+            "Raise this project's searches cap in {RAISE_IN_SETTINGS}, or with `hotend research \
+             limit --searches`, to let it search again."
+        )
+    } else {
+        "Every web result stays in the project's conversation and is read again with each \
+         message, so this project keeps no more of them; a new project starts with none."
+            .to_owned()
     }
 }
 
@@ -626,6 +679,8 @@ pub(crate) struct RunPlan {
 pub(crate) struct Shown {
     /// The research state the notes block was made for.
     state: ResearchState,
+    /// The project cap that had run out then, if one had.
+    spent: Option<SpentCap>,
     /// The notes the block was made from: id and state at that time.
     notes: BTreeMap<String, String>,
     /// The sites the block named as having served something that was not kept.
@@ -765,7 +820,8 @@ pub(crate) fn plan_with(
     let status = status_with_key_state(settings, &row, key);
     let notes = store.research_notes(project_id)?;
     let blocked = blocked_hosts(store, project_id)?;
-    let block = notes_block(&notes, status.state, &blocked);
+    let spent = status.spent();
+    let block = notes_block(&notes, status.state, spent, &blocked);
     // The block is given again only when it changed since the model last saw it.
     let fresh = shown_key(provider_of(settings), &block) != row.notes_shown_hash;
     let global = &settings.research;
@@ -867,6 +923,7 @@ pub(crate) fn plan_with(
         agent,
         shown: Shown {
             state: status.state,
+            spent,
             notes: notes
                 .iter()
                 .map(|note| (note.id.clone(), note.state.clone()))
@@ -907,7 +964,7 @@ pub(crate) fn remember_run(
             note
         })
         .collect();
-    let block = notes_block(&seen, shown.state, &shown.blocked);
+    let block = notes_block(&seen, shown.state, shown.spent, &shown.blocked);
     let shape = shape
         .filter(|shape| is_shape(shape))
         .map(|shape| format!("{shape}.{}", shown.entries));
@@ -1691,7 +1748,16 @@ fn date_text(at_ms: i64) -> String {
 /// wrote, and never an address. The block rides on the maker's message, and the provider's
 /// fetch tool may read any address that stands in a user message: nothing but the maker's
 /// own words and this address-free block may be put into one.
-pub fn notes_block(notes: &[ResearchNote], state: ResearchState, blocked: &[String]) -> String {
+///
+/// With the project's allowance used up (`state`), or its page reads alone (`spent`), a line
+/// says which cap ran out, tells the model not to call the web tools it covers and to ask
+/// the maker, and gives the model the place the maker raises a cap.
+pub fn notes_block(
+    notes: &[ResearchNote],
+    state: ResearchState,
+    spent: Option<SpentCap>,
+    blocked: &[String],
+) -> String {
     let mut lines = Vec::new();
     // A note Hotend made for a number without a page is a question to the maker, not a
     // value found on the web: the model is not handed it back.
@@ -1726,12 +1792,29 @@ pub fn notes_block(notes: &[ResearchNote], state: ResearchState, blocked: &[Stri
              maker for the number"
         ));
     }
+    let tell = format!("tell them {RAISE_IN_SETTINGS} raises this project's cap");
     if matches!(state, ResearchState::BudgetUsed | ResearchState::Stopped) {
-        lines.push(
-            "web research budget for this project is used up: do not call web_search or \
-             web_fetch, ask the maker"
-                .to_owned(),
-        );
+        lines.push(match spent {
+            Some(SpentCap::StoredResults(kb)) => format!(
+                "web research budget for this project is used up: its {kb} kB of stored web \
+                 results are full. Do not call web_search or web_fetch; ask the maker for what \
+                 is missing"
+            ),
+            Some(SpentCap::Searches(cap)) => format!(
+                "web research budget for this project is used up: all {cap} of its searches \
+                 are spent. Do not call web_search or web_fetch; ask the maker for what is \
+                 missing, and {tell}"
+            ),
+            _ => format!(
+                "web research budget for this project is used up. Do not call web_search or \
+                 web_fetch; ask the maker for what is missing, and {tell}"
+            ),
+        });
+    } else if let (ResearchState::On, Some(SpentCap::PageReads(cap))) = (state, spent) {
+        lines.push(format!(
+            "page reads for this project are used up: all {cap} are spent, searches are \
+             left. Do not call web_fetch; ask the maker for what a page would say, and {tell}"
+        ));
     }
     if lines.is_empty() {
         return String::new();
@@ -3031,9 +3114,106 @@ mod tests {
         );
     }
 
+    /// The used-up line names the cap that ran out, keeps the model off the web tools it
+    /// covers, and gives it the place where the maker raises a cap; the status says the same
+    /// to the person.
+    #[test]
+    fn the_used_up_line_says_which_cap_ran_out_and_where_it_is_raised() {
+        let on = settings(ProviderKind::Anthropic);
+        let notes_of = |store: &Arc<Store>, project: &str| {
+            let planned = plan(store, &on, project, "run1").unwrap();
+            let notes = planned.agent["notes"].as_str().unwrap().to_owned();
+            (planned.status, notes)
+        };
+
+        // The project's searches.
+        let (_tmp, db, project) = store();
+        db.add_research_use(&project, 20, 0, 20, 0).unwrap();
+        let (status, notes) = notes_of(&db, &project);
+        assert_eq!(status.state, ResearchState::BudgetUsed);
+        assert_eq!(status.spent(), Some(SpentCap::Searches(20)));
+        assert!(
+            notes.ends_with(
+                "web research budget for this project is used up: all 20 of its searches are \
+                 spent. Do not call web_search or web_fetch; ask the maker for what is missing, \
+                 and tell them Settings (AI model, Web research) raises this project's cap"
+            ),
+            "{notes}"
+        );
+        assert!(
+            status.message.contains("all 20 of its searches"),
+            "{}",
+            status.message
+        );
+        assert!(
+            status
+                .message
+                .contains("searches cap in Settings (AI model, Web research)"),
+            "{}",
+            status.message
+        );
+
+        // The room for stored web results, which no project setting raises.
+        let (_tmp, db, project) = store();
+        db.add_research_use(&project, 2, 0, 2, 768 * 1024).unwrap();
+        let (status, notes) = notes_of(&db, &project);
+        assert_eq!(status.state, ResearchState::BudgetUsed);
+        assert_eq!(status.spent(), Some(SpentCap::StoredResults(768)));
+        assert!(
+            notes.ends_with(
+                "web research budget for this project is used up: its 768 kB of stored web \
+                 results are full. Do not call web_search or web_fetch; ask the maker for what \
+                 is missing"
+            ),
+            "{notes}"
+        );
+        assert!(!status.message.contains("Settings"), "{}", status.message);
+        assert!(
+            status.message.contains("768 kB of its room"),
+            "{}",
+            status.message
+        );
+
+        // The project's page reads alone: searches go on, page reads do not.
+        let (_tmp, db, project) = store();
+        db.add_research_use(&project, 3, 12, 3, 1000).unwrap();
+        let (status, notes) = notes_of(&db, &project);
+        assert_eq!(status.state, ResearchState::On);
+        assert!(status.search && !status.fetch);
+        assert_eq!(status.spent(), Some(SpentCap::PageReads(12)));
+        assert!(
+            notes.ends_with(
+                "page reads for this project are used up: all 12 are spent, searches are left. \
+                 Do not call web_fetch; ask the maker for what a page would say, and tell them \
+                 Settings (AI model, Web research) raises this project's cap"
+            ),
+            "{notes}"
+        );
+        assert!(!notes.contains("web_search"), "{notes}");
+
+        // Page reads the person set to none ran out of nothing.
+        db.set_research_settings(&project, &json!({"fetches_per_project": 0}))
+            .unwrap();
+        let (status, notes) = notes_of(&db, &project);
+        assert_eq!(status.spent(), None);
+        assert!(!notes.contains("page reads"), "{notes}");
+
+        // Room in every cap: nothing to say.
+        let (_tmp, db, project) = store();
+        db.add_research_use(&project, 19, 11, 19, 1000).unwrap();
+        let (status, notes) = notes_of(&db, &project);
+        assert_eq!(status.spent(), None);
+        assert_eq!(notes, "");
+    }
+
     /// The block a plan's `shown` stands for.
     fn block_of(planned: &RunPlan) -> String {
-        notes_block(&[], planned.shown.state, &planned.shown.blocked)
+        notes_block(
+            &[],
+            planned.shown.state,
+            planned.shown.spent,
+            &planned.shown.blocked,
+        )
     }
 
     /// Regression: the budget line was recorded as shown by the run that used the budget up, so
@@ -3051,7 +3231,10 @@ mod tests {
         assert_eq!(second.status.state, ResearchState::BudgetUsed);
         let notes = second.agent["notes"].as_str().unwrap();
         assert!(
-            notes.contains("budget for this project is used up: do not call web_search"),
+            notes.contains(
+                "budget for this project is used up: all 20 of its searches are spent. Do not \
+                 call web_search or web_fetch"
+            ),
             "{notes}"
         );
         // Told once: the run after it gets nothing new.
@@ -3199,7 +3382,7 @@ mod tests {
             ResearchState::BudgetUsed,
             ResearchState::Stopped,
         ] {
-            let block = notes_block(&notes, state, &["sub.maker.example".to_owned()]);
+            let block = notes_block(&notes, state, None, &["sub.maker.example".to_owned()]);
             assert!(block.contains("r1 rim = 70 mm | maker.example"), "{block}");
             for forbidden in ["://", "www.", "/a/b", "evil.example", "?"] {
                 assert!(!block.contains(forbidden), "{forbidden} in {block}");
@@ -3431,7 +3614,7 @@ mod tests {
         assert!(text.contains("no page"), "{text}");
         assert_eq!(unconfirmed_in_use(&notes, &version).len(), 1);
         // The model is not handed it back as a value found on the web.
-        assert_eq!(notes_block(&notes, ResearchState::On, &[]), "");
+        assert_eq!(notes_block(&notes, ResearchState::On, None, &[]), "");
 
         // The same version again, or a later one that leaves the number alone: no second note.
         after_build(&store, &project, "run2", Some(&version), &version).unwrap();
@@ -3491,12 +3674,12 @@ mod tests {
             .map(|note| note.state.as_str())
             .collect();
         assert_eq!(states, ["confirmed", "expired", "expired", "unconfirmed"]);
-        let block = notes_block(&notes, ResearchState::On, &[]);
+        let block = notes_block(&notes, ResearchState::On, None, &[]);
         assert_eq!(block.lines().count(), 1 + MAX_ACTIVE_NOTES);
         // Nothing a page wrote is in the block: ids, keys, values, hosts, dates, states.
         assert!(!block.contains("Rim diameter") && !block.contains("technical data"));
-        assert_eq!(notes_block(&[], ResearchState::On, &[]), "");
-        assert!(notes_block(&[], ResearchState::BudgetUsed, &[]).contains("used up"));
+        assert_eq!(notes_block(&[], ResearchState::On, None, &[]), "");
+        assert!(notes_block(&[], ResearchState::BudgetUsed, None, &[]).contains("used up"));
     }
 
     /// However web research comes to be off, a run gets no grant (the egress then refuses
@@ -3585,7 +3768,7 @@ mod tests {
                 // maker's message, once. Here it holds the line on the allowance.
                 let notes = planned.agent["notes"].as_str().unwrap();
                 assert_eq!(notes.lines().count(), 2, "{notes}");
-                assert!(notes.ends_with("ask the maker"), "{notes}");
+                assert!(notes.ends_with("raises this project's cap"), "{notes}");
                 first["notes"] = json!(notes);
             }
             assert_eq!(planned.agent, first, "{what}");

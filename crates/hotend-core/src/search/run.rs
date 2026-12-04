@@ -340,20 +340,42 @@ impl ServiceGrant {
                 code: "storage_error",
                 message: error.to_string(),
             })?;
-        let spent = row.result_bytes >= self.spec.result_bytes_cap
-            || match kind {
-                ResearchKind::Search => row.searches >= self.spec.searches_cap,
-                ResearchKind::Fetch => row.fetches >= self.spec.fetches_cap,
-            };
-        if spent {
-            return failure(
-                "research_cap_reached",
-                "this project has used its web research allowance; do not call web_search or \
-                 web_fetch again in this message. Go on with what you found and ask the maker \
-                 for what is missing (they can raise the project's limit)",
-            );
-        }
-        Ok(())
+        let raise = format!(
+            ", and tell them {} raises this project's cap",
+            crate::research::RAISE_IN_SETTINGS
+        );
+        let (spent, tools, raise) = if row.result_bytes >= self.spec.result_bytes_cap {
+            (
+                format!(
+                    "its {} kB of stored web results are full",
+                    self.spec.result_bytes_cap / 1024
+                ),
+                "web_search or web_fetch",
+                String::new(),
+            )
+        } else if row.searches >= self.spec.searches_cap {
+            (
+                format!("all {} of its searches are spent", self.spec.searches_cap),
+                "web_search or web_fetch",
+                raise,
+            )
+        } else if kind == ResearchKind::Fetch && row.fetches >= self.spec.fetches_cap {
+            (
+                format!("all {} of its page reads are spent", self.spec.fetches_cap),
+                "web_fetch",
+                raise,
+            )
+        } else {
+            return Ok(());
+        };
+        failure(
+            "research_cap_reached",
+            format!(
+                "this project has used its web research allowance: {spent}. Do not call \
+                 {tools} again in this message. Go on with what you found and ask the maker \
+                 for what is missing{raise}"
+            ),
+        )
     }
 
     /// Counts one call that reached the service, in the run and in the project.

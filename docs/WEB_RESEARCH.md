@@ -339,11 +339,25 @@ confirmation, a rejection, the budget running out) is:
 r1 basket_inner_diameter = 58.5 mm | maker.example | 2026-11-18 | unconfirmed, quote checked
 r2 old_width = 70 mm | example.org | 2026-11-18 | rejected by the maker: do not use
 a page on maker.example was a PDF and was not kept: do not fetch it again, ask the maker for the number
-web research budget for this project is used up: do not call web_search or web_fetch, ask the maker
+web research budget for this project is used up: all 20 of its searches are spent. Do not call web_search or web_fetch; ask the maker for what is missing, and tell them Settings (AI model, Web research) raises this project's cap
 ```
 
 Hosts are shown with at most their last three labels; nothing else a page wrote is in it.
 The PDF line names the site only (at most five sites), never the address.
+
+The last line says which of the project's caps ran out (`ResearchStatus::spent`):
+- its searches: as above, with the cap; the maker raises it in Settings or with `hotend
+  research limit --searches`;
+- its room for stored web results: "its 768 kB of stored web results are full", without the
+  Settings part, since no setting of a project raises that room;
+- its page reads alone, while searches are left (state `on`): "page reads for this project
+  are used up: all 12 are spent, searches are left. Do not call web_fetch; ask the maker for
+  what a page would say, and tell them Settings (AI model, Web research) raises this
+  project's cap". Page reads a person set to 0 are not a cap that ran out.
+
+A cap of one message is never in the block: it is said by the refusal of the call that goes
+past it (`research_cap_reached`, "this message has used its N web searches"). The status
+sentences of `budget_used` and `stopped` name the spent cap and the same ways to raise it.
 
 ## 6. The agent
 
@@ -837,7 +851,9 @@ print confirmation, the agreement before anything is searched. What differs with
   when it failed. The project's counters, `budget_used` and `stopped` are as in section 4,
   with one difference: before every call the core reads the project's counters, and once
   the project's searches, fetches or result bytes reach their allowance nothing more is sent
-  (`research_cap_reached`, "this project has used its web research allowance"). So a run in
+  (`research_cap_reached`, "this project has used its web research allowance: all 20 of its
+  searches are spent", or its page reads, or its stored results; the first two add that
+  Settings raises the cap). So a run in
   `budget_used` sends no request at all, and a run in `stopped` gets no web tools.
   There is no provider search fee (`billed_searches` stays 0); the service bills its own
   account (Keenable: 1 credit a call with a key; Tavily: 1 credit a basic search, 1 per five
