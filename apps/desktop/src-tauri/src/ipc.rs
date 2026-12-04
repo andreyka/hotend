@@ -17,12 +17,13 @@ use std::sync::{Arc, Mutex};
 
 use hotend_core::engine::Section;
 use hotend_core::{
-    ApiError, AuditEntry, BuildReport, Calibration, CalibrationUpdate, CardRef, DeliveryChoice,
-    DoctorReport, EditableProject, EngineResult, ExportFormat, ExportedFile, GaugeExport,
-    GaugeReading, HandOffStatus, LanPrinterStatus, Preparation, PrepareOptions, PrintJob,
-    PrintReview, PrinterInfo, Project, ProjectDestination, ProjectDetail, ProjectReview,
-    ProviderKind, Question, RenderedView, SearchService, SearchSource, SearchSourceOption,
-    Settings, SliceOutcome, SlicerInstallation, Snapshot, SnapshotExport, Version, VersionDetail,
+    ApiError, AuditEntry, BaselineKept, BuildReport, Calibration, CalibrationUpdate, CardRef,
+    DeliveryChoice, DoctorReport, EditableProject, EngineResult, ExportFormat, ExportedFile,
+    GaugeExport, GaugeReading, HandOffStatus, LanPrinterStatus, Preparation, PrepareOptions,
+    PrintJob, PrintOutcomeInput, PrintReview, PrinterInfo, Project, ProjectDestination,
+    ProjectDetail, ProjectReview, ProviderKind, Question, RenderedView, SearchService,
+    SearchSource, SearchSourceOption, Settings, SliceOutcome, SlicerInstallation, Snapshot,
+    SnapshotExport, Version, VersionDetail,
 };
 use serde_json::Value;
 use tauri::ipc::Channel;
@@ -214,6 +215,12 @@ shell_commands! {
     fn print_confirm(job_id: String, delivery: Wire<DeliveryChoice, w::DeliveryChoice>) -> Wire<PrintConfirmation, w::PrintConfirmation>;
     /// Withdraws a pending job, or stops one on the simulated printer.
     fn print_cancel(job_id: String) -> Wire<PrintJob, w::PrintJob>;
+    /// Adds the person's report of how a print whose file left Hotend came out. Refused,
+    /// naming the field, for a report the job does not take.
+    fn print_outcome_record(job_id: String, report: Wire<PrintOutcomeInput, w::PrintOutcomeInput>) -> Wire<PrintJob, w::PrintJob>;
+    /// Keeps the sticking settings of a print reported fine as the proven baseline of its
+    /// printer, plate and material, from what it was confirmed with; no value is typed.
+    fn baseline_keep(job_id: String) -> Wire<BaselineKept, w::BaselineKept>;
     /// The hand-off as it is set up now: the folder, its Windows form, what opens a file.
     fn handoff_status() -> Wire<HandOffStatus, w::HandOffStatus>;
     /// Makes the editable Bambu Studio project of one plate of the current version (plate 1

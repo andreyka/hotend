@@ -36,6 +36,8 @@
     "allow-print-review",
     "allow-print-confirm",
     "allow-print-cancel",
+    "allow-print-outcome-record",
+    "allow-baseline-keep",
     "allow-handoff-status",
     "allow-print-project-make",
     "allow-print-projects",

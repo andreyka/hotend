@@ -1034,6 +1034,33 @@ printed.
 | `handed_off` | `(ok)` Saved for Bambu Connect. You open it and start it there. | "Hotend does not open Bambu Connect itself. Open this file in it:" with the path, then "Hotend cannot follow this print." |
 | phase `offline` | `(!)` Lost contact with the printer. | "The print may still be running." The last values at 60 % |
 
+**How the print came out.** Under a print whose file left Hotend (`exported`, `handed_off`,
+`finished`, and `failed` or `cancelled` after it was sent; on the simulated printer too, said
+so), the inspector asks "How did the print come out?" in the patterns it already uses: a radio
+list of the four outcomes (Printed fine, Printed with defects, Failed during the print, Not
+printed); for defects or a failure, checkboxes of the closed defect list in the core's words;
+for each fit and guess the print was decided with (`report_rows`), a segmented choice of Fits,
+Too tight, Too loose and Not tried, with a number field for what was measured on a guessed
+size only; one line of the person's own words; and next to it, in `caption`, "The result and
+your words are shown to the assistant in this project's chat: they go to the AI provider with
+your next message. No picture and nothing else leaves this computer." Then `Save the report`.
+After a report the inspector shows its summary (the outcome, the defects in their words, the
+answers, the words in quotes) and no form; `Correct the report` brings the form back while the
+print takes more reports. A fit reported too tight or too loose is followed by the guessed
+sizes it rests on, as the measure rows of Sizes, and the region of its test piece with the
+test piece offer's own `Test first`, which slices it as a test piece always is (it prints
+nothing). A whole part on a real printer reported fine is followed by "Keep these sticking
+settings as proven", the printer, plate and material, the proven settings it would replace
+when there are some, and `Keep as proven`. Under the newest job, up to three earlier prints of
+a real printer without a report get one compact row each ("v1, 2026-12-01, saved to a folder",
+`Report`, `Not printed`); `Report` opens the same form there, and `Not printed` says it never
+was. Guesses a report of a print proves leave the guesses of the Print review and the sizes to
+measure in Sizes, and are listed apart in one fixed line each: "Proven by a print: Camera
+width 60 mm (your own report of the whole part, 2026-12-01)". Nothing of this stops or allows
+a print. The Print stage shows them under the newest job, saving a report with the window
+command `print_outcome_record` and keeping the settings with `baseline_keep`; the test piece
+is sliced the way the verdict's test piece always is.
+
 **Stop** is the only control of a running print. One click turns the button, in place, into
 "Stop for good?" with `Keep printing` and `Stop` (`fail` fill) for four seconds; then it
 turns back. Two clicks without moving the pointer, no dialog, no shortcut.

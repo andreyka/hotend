@@ -15,7 +15,9 @@ import {
   type PreviewsMode,
   type PrinterInfo,
   type PrintJob,
+  type PrintOutcomeInput,
   type PrintReview,
+  type ProvenGuess,
   type Project,
   type ProjectDetail,
   type ShellEvent,
@@ -82,6 +84,9 @@ export type HotendState = {
    *  it is current, otherwise its verdict and one row about the slice; `null` when it has
    *  none. Read again each time the project is opened, laid out or sliced. */
   printRows: Record<number, PrintRows | null>;
+  /** The guesses of each version a person's own report of a print proves
+   *  (`VersionDetail.proven`), read with its rows. */
+  proven: Record<number, ProvenGuess[]>;
   /** The text of mesh.json per version. `null` when it could not be read. */
   meshes: Record<number, string | null>;
   /** An older version on the stage, or null for the current one. */
@@ -202,6 +207,12 @@ export type HotendState = {
   reviewAgain(): Promise<void>;
   confirmPrint(): Promise<void>;
   stopPrint(jobId: string): Promise<void>;
+  /** Saves the person's report of how a print came out, then reads the jobs and what the
+   *  current version's guesses rest on again. A refusal is thrown, with the core's words. */
+  recordOutcome(jobId: string, report: PrintOutcomeInput): Promise<void>;
+  /** Keeps the sticking settings of a print reported fine as proven, then reads the jobs
+   *  again. A refusal is thrown, with the core's words. */
+  keepBaseline(jobId: string): Promise<void>;
 
   receive(event: ShellEvent): void;
   dismissError(): void;
@@ -213,6 +224,7 @@ const EMPTY_PROJECT = {
   project: null,
   results: {},
   printRows: {},
+  proven: {},
   meshes: {},
   look: null,
   redo: [],
@@ -386,6 +398,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         set((state) => ({
           results: { ...state.results, [number]: detail.result },
           printRows: { ...state.printRows, [number]: detail.print_rows ?? null },
+          proven: { ...state.proven, [number]: detail.proven ?? [] },
         }));
     };
     // The rows the core gives for a version now: after a slice or a new layout, what it shows
@@ -393,7 +406,10 @@ export function createHotendStore(client: CoreClient): HotendStore {
     const readRows = async (projectId: string, number: number) => {
       const detail = await client.version_get(projectId, number).catch(() => null);
       if (detail && isOpen(projectId))
-        set((state) => ({ printRows: { ...state.printRows, [number]: detail.print_rows ?? null } }));
+        set((state) => ({
+          printRows: { ...state.printRows, [number]: detail.print_rows ?? null },
+          proven: { ...state.proven, [number]: detail.proven ?? [] },
+        }));
     };
     const readMesh = async (projectId: string, number: number) => {
       if (get().meshes[number] !== undefined) return;
@@ -1055,6 +1071,21 @@ export function createHotendStore(client: CoreClient): HotendStore {
         } finally {
           if (isOpen(projectId)) set({ confirming: false });
         }
+      },
+
+      async recordOutcome(jobId, report) {
+        await client.print_outcome_record(jobId, report);
+        const projectId = openId();
+        if (projectId === undefined) return;
+        await readJobs(projectId);
+        const current = get().project?.project.current_version ?? null;
+        if (current !== null) await readRows(projectId, current);
+      },
+
+      async keepBaseline(jobId) {
+        await client.baseline_keep(jobId);
+        const projectId = openId();
+        if (projectId !== undefined) await readJobs(projectId);
       },
 
       async stopPrint(jobId) {

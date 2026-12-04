@@ -523,6 +523,11 @@ pub struct PrintJob {
     /// sizes it rests on, to measure, and the test piece whose region tries it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fit_followups: Vec<crate::outcomes::FitFollowup>,
+    /// The offer to keep the sticking settings of the print as proven: present exactly when
+    /// `baseline_keep` would keep them (newest report fine, a real printer, the whole part, a
+    /// chosen plate, settings a baseline can hold); only where the report rows are filled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_offer: Option<crate::outcomes::BaselineOffer>,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -538,6 +543,7 @@ impl From<PendingPrintJob> for PrintJob {
             reportable: false,
             report_rows: Vec::new(),
             fit_followups: Vec::new(),
+            baseline_offer: None,
             detail: serde_json::from_value(job.detail).unwrap_or_default(),
             id: job.id,
             project_id: job.project_id,

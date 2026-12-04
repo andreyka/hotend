@@ -103,6 +103,7 @@ export function Studio() {
   const detail = useHotend((state) => state.project);
   const results = useHotend((state) => state.results);
   const printRows = useHotend((state) => state.printRows);
+  const provenOf = useHotend((state) => state.proven);
   const look = useHotend((state) => state.look);
   const error = useHotend((state) => state.error);
   const running = useHotend((state) => state.run?.status === "running");
@@ -414,7 +415,7 @@ export function Studio() {
               <div key={stage} className="app-enter">
                 {stage === "design" ? (
                   <div className="space-y-4">
-                    <Sizes result={result} readOnly={look} />
+                    <Sizes result={result} readOnly={look} proven={onStage === null ? [] : (provenOf[onStage] ?? [])} />
                     <Proof result={result} rows={shownRows} />
                   </div>
                 ) : stage === "prepare" ? (

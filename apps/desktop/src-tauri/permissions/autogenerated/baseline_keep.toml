@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-baseline-keep"
+description = "Enables the baseline_keep command without any pre-configured scope."
+commands.allow = ["baseline_keep"]
+
+[[permission]]
+identifier = "deny-baseline-keep"
+description = "Denies the baseline_keep command without any pre-configured scope."
+commands.deny = ["baseline_keep"]

@@ -490,51 +490,71 @@ async fn the_typescript_types_describe_what_the_core_sends() {
     );
 
     // ---- printing: one job cancelled, one confirmed and run on the simulated printer ----
-    let first = c
-        .ok::<w::PrintJob>("print_propose", json!({"projectId": id, "note": "first"}))
-        .await;
-    c.ok::<w::PrintJob>("print_cancel", json!({"jobId": first["id"]}))
-        .await;
-    let job = c
-        .ok::<w::PrintJob>("print_propose", json!({"projectId": id, "note": "second"}))
-        .await;
-    let job_id = job["id"].as_str().unwrap();
-    for delivery in [
-        w::DeliveryChoice::BambuConnect,
-        w::DeliveryChoice::ExportToFolder {
-            folder: folder.to_owned(),
-        },
-        w::DeliveryChoice::SimulatedPrinter,
-    ] {
-        c.ok::<w::PrintReview>(
-            "print_review",
-            json!({"jobId": job_id, "delivery": arg(delivery)}),
-        )
-        .await;
-    }
-    let confirmed = c
-        .ok::<w::PrintConfirmation>(
-            "print_confirm",
-            json!({"jobId": job_id, "delivery": arg(w::DeliveryChoice::SimulatedPrinter)}),
-        )
-        .await;
-    assert_eq!(confirmed["confirmed"], true);
-    let mut last = String::new();
-    for _ in 0..600 {
-        let status = c
-            .ok::<w::PrintJob>("print_status", json!({"jobId": job_id}))
+    // On the heap, as the research commands below: the run's future is too large for the
+    // test thread's stack otherwise.
+    Box::pin(async {
+        let first = c
+            .ok::<w::PrintJob>("print_propose", json!({"projectId": id, "note": "first"}))
             .await;
-        c.ok::<Vec<w::PrinterInfo>>("printers_list", json!({}))
+        c.ok::<w::PrintJob>("print_cancel", json!({"jobId": first["id"]}))
             .await;
-        last = status["status"].as_str().unwrap().to_owned();
-        if last == "finished" {
-            break;
+        let job = c
+            .ok::<w::PrintJob>("print_propose", json!({"projectId": id, "note": "second"}))
+            .await;
+        let job_id = job["id"].as_str().unwrap();
+        for delivery in [
+            w::DeliveryChoice::BambuConnect,
+            w::DeliveryChoice::ExportToFolder {
+                folder: folder.to_owned(),
+            },
+            w::DeliveryChoice::SimulatedPrinter,
+        ] {
+            c.ok::<w::PrintReview>(
+                "print_review",
+                json!({"jobId": job_id, "delivery": arg(delivery)}),
+            )
+            .await;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert_eq!(last, "finished", "the simulated print ends");
-    c.ok::<Vec<w::PrintJob>>("print_jobs", json!({"projectId": id}))
-        .await;
+        let confirmed = c
+            .ok::<w::PrintConfirmation>(
+                "print_confirm",
+                json!({"jobId": job_id, "delivery": arg(w::DeliveryChoice::SimulatedPrinter)}),
+            )
+            .await;
+        assert_eq!(confirmed["confirmed"], true);
+        let mut last = String::new();
+        for _ in 0..600 {
+            let status = c
+                .ok::<w::PrintJob>("print_status", json!({"jobId": job_id}))
+                .await;
+            c.ok::<Vec<w::PrinterInfo>>("printers_list", json!({}))
+                .await;
+            last = status["status"].as_str().unwrap().to_owned();
+            if last == "finished" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(last, "finished", "the simulated print ends");
+        // The finished simulated print takes a report; keeping its sticking settings is refused
+        // (a simulated print proves none), with the core's words.
+        let reported = c
+            .ok::<w::PrintJob>(
+                "print_outcome_record",
+                json!({"jobId": job_id, "report": {"outcome": "fine", "words": "a test report"}}),
+            )
+            .await;
+        assert_eq!(reported["outcome"]["outcome"], "fine");
+        let refused = c.refused("baseline_keep", json!({"jobId": job_id})).await;
+        assert!(
+            refused.message().starts_with("job: "),
+            "{}",
+            refused.message()
+        );
+        c.ok::<Vec<w::PrintJob>>("print_jobs", json!({"projectId": id}))
+            .await;
+    })
+    .await;
     // A snapshot of the printed version keeps the printed file, and its export has it.
     let printed = c
         .ok::<w::Snapshot>(
@@ -665,6 +685,9 @@ async fn the_typescript_types_describe_what_the_core_sends() {
         "print_project_make",
         "print_project_review",
         "print_project_confirm",
+        // Refused for the simulated print above; its answer is checked on the core's values
+        // below (`the_baseline_mirror_describes_what_the_core_sends`).
+        "baseline_keep",
     ];
     let mut covered: BTreeSet<String> = c.checked.lock().unwrap().clone();
     covered.extend(plain.iter().map(|name| (*name).to_owned()));
@@ -973,5 +996,39 @@ async fn c_plain(shell: &Shell, command: &str, args: Value) -> Value {
     match ipc::dispatch(shell, command, args).await {
         Ok(answer) => answer,
         Err(error) => panic!("{command} failed: {error:?}"),
+    }
+}
+
+/// What `baseline_keep` answers, built from the core's own types: the mirror reads it whole,
+/// with and without a baseline it replaced.
+#[test]
+fn the_baseline_mirror_describes_what_the_core_sends() {
+    let entry = hotend_core::ProvenBaseline {
+        printer_id: "bambu-x2d".to_owned(),
+        plate_type: "textured-pei".to_owned(),
+        material_id: "pla-generic".to_owned(),
+        printed_on: "2026-12-01".to_owned(),
+        source: "kept from a print reported good in Hotend".to_owned(),
+        values: hotend_core::BaselineFields {
+            level: 1,
+            brim_kind: "outer".to_owned(),
+            brim_width_mm: 5,
+            first_layer_wall_speed_mm_s: 20,
+            first_layer_infill_speed_mm_s: 30,
+            first_layer_bed_c: 65,
+            layers_bed_c: 60,
+            part_fan_off_layers: 3,
+            aux_fan_first_layers_pct: 0,
+            aux_fan_max_pct: 30,
+            wall_loops: 3,
+        },
+        recorded_at_ms: 1_700_000_000_000,
+    };
+    for replaced in [None, Some(entry.clone())] {
+        let kept = hotend_core::BaselineKept {
+            kept: entry.clone(),
+            replaced,
+        };
+        same_through::<w::BaselineKept>("baseline_keep", &serde_json::to_value(&kept).unwrap());
     }
 }

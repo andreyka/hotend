@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-print-outcome-record"
+description = "Enables the print_outcome_record command without any pre-configured scope."
+commands.allow = ["print_outcome_record"]
+
+[[permission]]
+identifier = "deny-print-outcome-record"
+description = "Denies the print_outcome_record command without any pre-configured scope."
+commands.deny = ["print_outcome_record"]

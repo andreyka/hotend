@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioRow } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { Guess, PrintJob, PrintReview, SliceOutcome } from "@/lib/core";
+import type { Guess, PrintJob, PrintReview, ProvenGuess, SliceOutcome } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { AmsList, Swatch } from "../Ams";
@@ -23,6 +23,7 @@ import { ACTIVE_JOB, currentSlice, slicedPlate, type DeliveryKind } from "../sto
 import { S } from "../strings";
 import { shownJob, standInSlice } from "../verdict";
 import { FollowedStatus } from "./PrinterStatus";
+import { PrintReport } from "./PrintReport";
 import { ProjectHandOver } from "./ProjectHandOver";
 
 const DELIVERY_KINDS: readonly string[] = ["simulated_printer", "bambu_connect", "export_to_folder", "bambu_studio_project"] satisfies DeliveryKind[];
@@ -473,6 +474,34 @@ function Guesses({ review }: { review: PrintReview }) {
   );
 }
 
+/** The line of a guess a person's own report of a print proves, word for word the line of the
+ *  confirmation dialog and of the CLI (`hotend_core::outcomes::ProvenGuess::line_with`). */
+export function provenLine(entry: ProvenGuess): string {
+  const words = guessWords(entry.guess) ?? entry.guess.label;
+  return S.print.proven(words, entry.test_piece !== null && entry.test_piece !== undefined, entry.day);
+}
+
+/**
+ * The guesses a person's own report of a print proves, apart from the guesses, as the
+ * confirmation dialog lists them: one fixed line each, at most six, the rest counted. They
+ * rest on that report; nothing here stops or allows the print.
+ */
+export function ProvenGuesses({ proven }: { proven: readonly ProvenGuess[] }) {
+  if (proven.length === 0) return null;
+  const more = proven.length - GUESS_LINES;
+  return (
+    <ul className="t-ui space-y-0.5 text-app-text-2" data-testid="proven-guesses">
+      {proven.slice(0, GUESS_LINES).map((entry, index) => (
+        <li key={`${entry.guess.name ?? entry.guess.requirement ?? ""}:${String(index)}`} className="flex gap-2">
+          <StatusIcon kind="fact" className="mt-px" />
+          <span className="min-w-0 flex-1">{provenLine(entry)}</span>
+        </li>
+      ))}
+      {more > 0 ? <li className="pl-6">{S.print.provenMore(more)}</li> : null}
+    </ul>
+  );
+}
+
 function ReviewPanel() {
   const review = useHotend((state) => state.review);
   const reviewing = useHotend((state) => state.reviewing);
@@ -532,6 +561,7 @@ function ReviewPanel() {
         </p>
       ))}
       <Guesses review={review} />
+      <ProvenGuesses proven={review.proven ?? []} />
       <WebNumbers review={review} />
       {plates > 1 ? (
         <p className="t-ui flex gap-2 text-app-text" data-testid="more-plates">
@@ -690,6 +720,26 @@ function Running({ job }: { job: PrintJob }) {
   );
 }
 
+/** How the newest print came out, and the earlier prints without a report, with the core's
+ *  two commands and the store's way of slicing a test piece. */
+function Report({ job }: { job: PrintJob }) {
+  const jobs = useHotend((state) => state.jobs);
+  const result = useHotend((state) => state.results[job.version]);
+  const recordOutcome = useHotend((state) => state.recordOutcome);
+  const keepBaseline = useHotend((state) => state.keepBaseline);
+  const sliceTestPiece = useHotend((state) => state.sliceTestPiece);
+  // The job as the list has it: the list carries the report form's rows of the newest job.
+  const listed = jobs.find((one) => one.id === job.id) ?? job;
+  return (
+    <PrintReport
+      job={listed}
+      jobs={jobs.some((one) => one.id === job.id) ? jobs : [job, ...jobs]}
+      result={result}
+      actions={{ record: recordOutcome, keep: keepBaseline, sliceTestPiece }}
+    />
+  );
+}
+
 function Outcome({ job }: { job: PrintJob }) {
   const navigate = useNavigate();
   const reviewAgain = useHotend((state) => state.reviewAgain);
@@ -819,6 +869,7 @@ function Outcome({ job }: { job: PrintJob }) {
           {job.status === "cancelled" ? null : again(S.verdict.reviewAgain)}
         </>
       )}
+      <Report job={job} />
     </div>
   );
 }

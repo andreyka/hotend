@@ -408,6 +408,7 @@ export const S = {
     useMeasurement: "Use my measurement",
     change: "Change",
     measureHelp: "Measure it and type what you read. Hotend rebuilds the part around it.",
+    provenTitle: "Proven by a print",
     // What to measure for a guessed size, by what the requirement behind it is about.
     // Which side of the thing: named in words and drawn on the part, never "this way across".
     side: (axis: 0 | 1 | 2, side: "long" | "short" | null, now: string) =>
@@ -828,6 +829,74 @@ export const S = {
       more: (n: number) => `Guess: and ${n} more`,
     },
     aiNote: "Hotend's note",
+    // A guess the person's own report of a print proves (`hotend_core::outcomes::ProvenGuess::line_with`):
+    // it rests on that report, with its day and whether it was a test piece. Never "will fit".
+    proven: (words: string, testPiece: boolean, day: string) =>
+      `Proven by a print: ${words} (your own report of ${testPiece ? "a test piece" : "the whole part"}, ${day})`,
+    provenMore: (n: number) => `Proven by a print: and ${n} more`,
+    // How a print came out, as the person reports it (PROTOCOL 8.2, "Reports of a print").
+    report: {
+      title: "How did the print come out?",
+      outcomes: {
+        fine: "Printed fine",
+        defects: "Printed with defects",
+        failed: "Failed during the print",
+        not_printed: "Not printed",
+      } as Record<string, string>,
+      defectsTitle: "What went wrong",
+      // The closed list of the core (`hotend_core::outcomes::DEFECTS`), in its order and words.
+      defects: [
+        ["did_not_stick", "did not stick"],
+        ["lifted", "a corner or edge lifted off the plate (warping)"],
+        ["stringing", "stringing"],
+        ["supports", "supports failed or hard to remove"],
+        ["layer_shift", "layer shift"],
+        ["rough_overhang", "rough overhang"],
+        ["wrong_size", "wrong size"],
+        ["elephant_foot", "the bottom edge flares out"],
+        ["layers_split", "layers separated, or the part broke along its layers"],
+        ["gaps", "thin or missing lines"],
+        ["other", "other"],
+      ] as readonly (readonly [string, string])[],
+      rowsTitle: "How each fit and guessed size turned out",
+      answers: {
+        fits: "Fits",
+        too_tight: "Too tight",
+        too_loose: "Too loose",
+        not_tried: "Not tried",
+      } as Record<string, string>,
+      measured: "Measured",
+      words: "In your own words (one line, optional)",
+      seenByAssistant:
+        "The result and your words are shown to the assistant in this project's chat: they go to the AI provider with your next message. No picture and nothing else leaves this computer.",
+      send: "Save the report",
+      saving: "Saving…",
+      cancel: "Cancel",
+      summaryTitle: "Your report",
+      correct: "Correct the report",
+      yourWords: (words: string) => `Your words: \u201c${words}\u201d`,
+      answered: (label: string, answer: string, measured: string | null) =>
+        measured ? `${label}: ${answer}, measured ${measured}` : `${label}: ${answer}`,
+      measuredOnly: (label: string, measured: string) => `${label}: measured ${measured}`,
+      simulated: "On the simulated printer: nothing was printed.",
+      followup: (label: string, answer: string) => `${label} was ${answer.toLowerCase()}.`,
+      followupHelp: "Measure the size it rests on and use your measurement, or test its region first.",
+      keepTitle: "Keep these sticking settings as proven",
+      keepUnder: (printer: string, plate: string, material: string) =>
+        `For ${printer}, ${plate}, ${material}. Later plans on these are never less careful than this print.`,
+      keepReplaces: (printedOn: string, source: string) => `It replaces the proven settings of ${printedOn} (${source}).`,
+      keep: "Keep as proven",
+      kept: "Kept as proven.",
+      olderTitle: "Earlier prints without a report",
+      older: (version: number, day: string, how: string) => `v${version}, ${day}, ${how}`,
+      report: "Report",
+      notPrinted: "Not printed",
+      how: {
+        bambu_connect: "handed to Bambu Connect",
+        export_to_folder: "saved to a folder",
+        simulated_printer: "on the simulated printer",
+      } as Record<string, string>,
+    },
     blocked: {
       gcode_rejected: "Hotend stopped this file before it reached the printer.",
       no_spool: "The job needs a material that no loaded spool matches.",

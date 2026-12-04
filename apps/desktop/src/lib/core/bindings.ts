@@ -94,6 +94,16 @@ export const commands = {
 	print_confirm: (jobId: string, delivery: DeliveryChoice, options?: InvokeOptions) => __TAURI_INVOKE<PrintConfirmation>("print_confirm", { jobId, delivery }, options),
 	/**  Withdraws a pending job, or stops one on the simulated printer. */
 	print_cancel: (jobId: string, options?: InvokeOptions) => __TAURI_INVOKE<PrintJob>("print_cancel", { jobId }, options),
+	/**
+	 *  Adds the person's report of how a print whose file left Hotend came out. Refused,
+	 *  naming the field, for a report the job does not take.
+	 */
+	print_outcome_record: (jobId: string, report: PrintOutcomeInput, options?: InvokeOptions) => __TAURI_INVOKE<PrintJob>("print_outcome_record", { jobId, report }, options),
+	/**
+	 *  Keeps the sticking settings of a print reported fine as the proven baseline of its
+	 *  printer, plate and material, from what it was confirmed with; no value is typed.
+	 */
+	baseline_keep: (jobId: string, options?: InvokeOptions) => __TAURI_INVOKE<BaselineKept>("baseline_keep", { jobId }, options),
 	/**  The hand-off as it is set up now: the folder, its Windows form, what opens a file. */
 	handoff_status: (options?: InvokeOptions) => __TAURI_INVOKE<HandOffStatus>("handoff_status", undefined, options),
 	/**
@@ -246,6 +256,35 @@ export type AuditEntry = {
 export type BBox = {
 	min: [number, number, number],
 	max: [number, number, number],
+};
+
+/**  The sticking settings of a proven baseline, by field. */
+export type BaselineFields = {
+	"adhesion.level": number,
+	"adhesion.brim_kind": string,
+	"adhesion.brim_width_mm": number,
+	"first_layer.wall_speed_mm_s": number,
+	"first_layer.infill_speed_mm_s": number,
+	"first_layer.bed_c": number,
+	"layers.bed_c": number,
+	"cooling.part_fan_off_layers": number,
+	"cooling.aux_fan_first_layers_pct": number,
+	"cooling.aux_fan_max_pct": number,
+	"shell.wall_loops": number,
+};
+
+/**  What `baseline_keep` answers: the proven baseline kept, and the one it replaced. */
+export type BaselineKept = {
+	kept: ProvenBaseline,
+	replaced?: ProvenBaseline | null,
+};
+
+/**  The offer to keep a print's sticking settings as proven. */
+export type BaselineOffer = {
+	printer_id: string,
+	plate_type: string,
+	material_id: string,
+	replaces?: ReplacedBaseline | null,
 };
 
 export type BuildReport = {
@@ -902,6 +941,11 @@ export type PrintJob = {
 	report_rows?: ReportRow[],
 	/**  What follows each fit the newest report says is too tight or too loose. */
 	fit_followups?: FitFollowup[],
+	/**
+	 *  The offer to keep the print's sticking settings as proven; present exactly when the
+	 *  core would keep them.
+	 */
+	baseline_offer?: BaselineOffer | null,
 };
 
 export type PrintJobDetail = {
@@ -938,6 +982,19 @@ export type PrintOutcome = {
 	simulated: boolean,
 	test_piece: string | null,
 	created_at_ms: number,
+};
+
+/**
+ *  A report of how a print came out, as the window sends it
+ *  (`hotend_core::outcomes::PrintOutcomeInput`).
+ */
+export type PrintOutcomeInput = {
+	/**  `fine`, `defects`, `failed` or `not_printed`. */
+	outcome: string,
+	defects?: string[],
+	rows?: OutcomeAnswer[],
+	/**  The person's own words, one line. */
+	words?: string | null,
 };
 
 export type PrintReview = {
@@ -1187,6 +1244,17 @@ export type ProjectReview = {
 	notice: string,
 };
 
+/**  A proven baseline: the sticking settings of a print reported good. */
+export type ProvenBaseline = {
+	printer_id: string,
+	plate_type: string,
+	material_id: string,
+	printed_on: string,
+	source: string,
+	values: BaselineFields,
+	recorded_at_ms: number,
+};
+
 /**  A guess a person's own report of a print proves, with that report. */
 export type ProvenGuess = {
 	guess: Guess,
@@ -1221,6 +1289,12 @@ export type RenderedView = {
 	name: string,
 	/**  The PNG, base64. */
 	png: string,
+};
+
+/**  The proven baseline an offer would replace. */
+export type ReplacedBaseline = {
+	printed_on: string,
+	source: string,
 };
 
 /**  One row of the report form: a fit or a guess of the job's decision. */

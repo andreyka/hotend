@@ -808,7 +808,15 @@ pub(crate) fn shown(store: &Store, data: &DataDir, job: PendingPrintJob, full: b
             }
         }
     }
+    // The offer to keep the sticking settings, for a job whose newest report is fine.
+    let baseline_offer = (full
+        && reports
+            .first()
+            .is_some_and(|newest| newest.outcome == "fine"))
+    .then(|| baseline_offer(store, data, &job.id))
+    .flatten();
     let mut shown = PrintJob::from(job);
+    shown.baseline_offer = baseline_offer;
     shown.outcome = reports.first().map(PrintOutcome::from);
     shown.fit_followups = fit_followups;
     shown.outcomes_count = u32::try_from(reports.len()).unwrap_or(u32::MAX);
@@ -860,6 +868,45 @@ pub struct BaselineKept {
     pub kept: crate::modeling::ProvenBaseline,
     #[serde(default)]
     pub replaced: Option<crate::modeling::ProvenBaseline>,
+}
+
+/// The proven baseline a print job's offer would replace: its day and its label.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplacedBaseline {
+    pub printed_on: String,
+    pub source: String,
+}
+
+/// The offer to keep a print's sticking settings as proven: present exactly when
+/// [`baseline_of`] would keep them, for that printer, plate and material, naming the proven
+/// baseline it would replace when there is one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BaselineOffer {
+    pub printer_id: String,
+    pub plate_type: String,
+    pub material_id: String,
+    #[serde(default)]
+    pub replaces: Option<ReplacedBaseline>,
+}
+
+/// The offer of a job ([`BaselineOffer`]); `None` when keeping its settings would be refused,
+/// and when the proven baselines file cannot be read (keeping reads it too, and fails then).
+pub(crate) fn baseline_offer(store: &Store, data: &DataDir, job_id: &str) -> Option<BaselineOffer> {
+    let entry = baseline_of(store, job_id).ok()?;
+    // Keeping reads the same file and fails on one that cannot be read: then there is no offer.
+    let replaces = crate::modeling::BaselineStore::new(data.root())
+        .find(&entry.printer_id, &entry.plate_type, &entry.material_id)
+        .ok()?
+        .map(|old| ReplacedBaseline {
+            printed_on: old.printed_on,
+            source: old.source,
+        });
+    Some(BaselineOffer {
+        printer_id: entry.printer_id,
+        plate_type: entry.plate_type,
+        material_id: entry.material_id,
+        replaces,
+    })
 }
 
 /// The proven baseline the print job `job_id` gives: its decision's sticking settings, for the

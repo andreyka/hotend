@@ -1308,6 +1308,90 @@ pub struct PrintJob {
     /// What follows each fit the newest report says is too tight or too loose.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fit_followups: Vec<FitFollowup>,
+    /// The offer to keep the print's sticking settings as proven; present exactly when the
+    /// core would keep them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_offer: Option<BaselineOffer>,
+}
+
+/// A report of how a print came out, as the window sends it
+/// (`hotend_core::outcomes::PrintOutcomeInput`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct PrintOutcomeInput {
+    /// `fine`, `defects`, `failed` or `not_printed`.
+    pub outcome: String,
+    #[serde(default)]
+    pub defects: Vec<String>,
+    #[serde(default)]
+    pub rows: Vec<OutcomeAnswer>,
+    /// The person's own words, one line.
+    #[serde(default)]
+    pub words: Option<String>,
+}
+
+/// The sticking settings of a proven baseline, by field.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct BaselineFields {
+    #[serde(rename = "adhesion.level")]
+    pub level: u8,
+    #[serde(rename = "adhesion.brim_kind")]
+    pub brim_kind: String,
+    #[serde(rename = "adhesion.brim_width_mm")]
+    pub brim_width_mm: i64,
+    #[serde(rename = "first_layer.wall_speed_mm_s")]
+    pub first_layer_wall_speed_mm_s: i64,
+    #[serde(rename = "first_layer.infill_speed_mm_s")]
+    pub first_layer_infill_speed_mm_s: i64,
+    #[serde(rename = "first_layer.bed_c")]
+    pub first_layer_bed_c: i64,
+    #[serde(rename = "layers.bed_c")]
+    pub layers_bed_c: i64,
+    #[serde(rename = "cooling.part_fan_off_layers")]
+    pub part_fan_off_layers: i64,
+    #[serde(rename = "cooling.aux_fan_first_layers_pct")]
+    pub aux_fan_first_layers_pct: i64,
+    #[serde(rename = "cooling.aux_fan_max_pct")]
+    pub aux_fan_max_pct: i64,
+    #[serde(rename = "shell.wall_loops")]
+    pub wall_loops: i64,
+}
+
+/// A proven baseline: the sticking settings of a print reported good.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ProvenBaseline {
+    pub printer_id: String,
+    pub plate_type: String,
+    pub material_id: String,
+    pub printed_on: String,
+    pub source: String,
+    pub values: BaselineFields,
+    pub recorded_at_ms: i64,
+}
+
+/// What `baseline_keep` answers: the proven baseline kept, and the one it replaced.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct BaselineKept {
+    pub kept: ProvenBaseline,
+    #[serde(default)]
+    pub replaced: Option<ProvenBaseline>,
+}
+
+/// The proven baseline an offer would replace.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ReplacedBaseline {
+    pub printed_on: String,
+    pub source: String,
+}
+
+/// The offer to keep a print's sticking settings as proven.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct BaselineOffer {
+    pub printer_id: String,
+    pub plate_type: String,
+    pub material_id: String,
+    #[serde(default)]
+    pub replaces: Option<ReplacedBaseline>,
 }
 
 /// A guessed size a fit reported too tight or too loose rests on: one measure row.

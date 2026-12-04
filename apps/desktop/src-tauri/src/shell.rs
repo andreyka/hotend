@@ -31,13 +31,13 @@ use std::sync::Arc;
 
 use hotend_core::engine::Section;
 use hotend_core::{
-    ApiError, AuditEntry, BuildReport, Calibration, CalibrationUpdate, CardRef, Core,
+    ApiError, AuditEntry, BaselineKept, BuildReport, Calibration, CalibrationUpdate, CardRef, Core,
     DeliveryChoice, DoctorReport, EditableProject, EngineResult, ExportFormat, ExportedFile,
     GaugeExport, GaugeReading, HandOffStatus, LanPrinterStatus, Preparation, PrepareOptions,
-    PrintJob, PrintReview, PrinterInfo, PrinterLanSetup, Project, ProjectDestination,
-    ProjectDetail, ProjectReview, ProviderKind, Question, RenderedView, SearchService,
-    SearchSource, SearchSourceOption, Settings, SliceOutcome, SlicerInstallation, Snapshot,
-    SnapshotExport, Version, VersionDetail,
+    PrintJob, PrintOutcomeInput, PrintReview, PrinterInfo, PrinterLanSetup, Project,
+    ProjectDestination, ProjectDetail, ProjectReview, ProviderKind, Question, RenderedView,
+    SearchService, SearchSource, SearchSourceOption, Settings, SliceOutcome, SlicerInstallation,
+    Snapshot, SnapshotExport, Version, VersionDetail,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -428,6 +428,18 @@ impl Shell {
 
     pub async fn print_cancel(&self, job_id: String) -> Outcome<PrintJob> {
         Ok(self.core()?.print_cancel(&job_id).await?)
+    }
+
+    pub async fn print_outcome_record(
+        &self,
+        job_id: String,
+        report: PrintOutcomeInput,
+    ) -> Outcome<PrintJob> {
+        Ok(self.core()?.print_outcome_record(&job_id, report).await?)
+    }
+
+    pub async fn baseline_keep(&self, job_id: String) -> Outcome<BaselineKept> {
+        Ok(self.core()?.baseline_keep(&job_id).await?)
     }
 
     fn check_delivery(&self, delivery: &DeliveryChoice) -> Outcome<()> {

@@ -117,20 +117,28 @@ fn result_line(store: &Store, report: &PrintOutcomeRecord) -> String {
             })
         })
     };
-    for row in report.rows.iter().filter(|row| row.answer != "not_tried") {
+    // An answer, or a measured value without one: a measurement is never left out.
+    for row in report
+        .rows
+        .iter()
+        .filter(|row| row.answer != "not_tried" || row.measured.is_some())
+    {
         let (kind, name) = row.reference.split_once(':').unwrap_or(("entry", ""));
-        line.push_str(&format!(
-            "; {} {} {}",
-            id(kind),
-            id(name),
-            row.answer.replace('_', " ")
-        ));
+        line.push_str(&format!("; {} {}", id(kind), id(name)));
+        if row.answer != "not_tried" {
+            line.push_str(&format!(" {}", row.answer.replace('_', " ")));
+        }
         if let Some(measured) = row.measured {
             let unit = unit_of(name)
                 .map(|unit| format!(" {unit}"))
                 .unwrap_or_default();
+            let said = if row.answer == "not_tried" {
+                " measured"
+            } else {
+                ", measured"
+            };
             line.push_str(&format!(
-                ", measured {}{unit}",
+                "{said} {}{unit}",
                 crate::research::number_text(measured)
             ));
         }

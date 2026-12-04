@@ -1,6 +1,8 @@
 // How numbers are written (DESIGN_SPEC 5.3, "Numbers"). Every number the window shows
 // goes through one of these, so that the same value reads the same everywhere.
 
+import { hiddenFormat } from "./snapshots";
+
 // U+202F, the narrow space that does not break: "7 928" never splits over two lines.
 const THIN_SPACE = "\u202f";
 
@@ -128,6 +130,22 @@ export function count(n: number, one: string, many: string): string {
 }
 
 /** A sentence of the core's, as a sentence: a capital first, "mm²" for "mm2", a full stop. */
+/**
+ * Text from outside as one line of visible characters, at most `max` characters (the core's
+ * `research::plain`): control, invisible and direction-changing characters and line breaks
+ * become spaces, runs of spaces one space, and a longer text ends with "…".
+ */
+export function plainLine(text: string, max: number): string {
+  const words = [...text]
+    .map((c) => (/[\p{Cc}]/u.test(c) || /\p{White_Space}/u.test(c) || hiddenFormat(c) ? " " : c))
+    .join("")
+    .split(" ")
+    .filter((word) => word !== "")
+    .join(" ");
+  const chars = [...words];
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : words;
+}
+
 export function sentence(text: string): string {
   const tidy = text.trim().replace(/\bmm2\b/g, "mm²").replace(/\bmm3\b/g, "mm³");
   if (tidy === "") return tidy;

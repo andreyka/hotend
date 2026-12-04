@@ -1,0 +1,483 @@
+// How a print came out (PROTOCOL 8.2, "Reports of a print"; DESIGN_SPEC 4.7): the question
+// under a print whose file left Hotend, the person's answer, what follows a fit reported too
+// tight or too loose, the offer to keep the sticking settings of a print reported fine, and
+// the earlier prints that have no report yet. Every action comes in as a function: these
+// parts call no command of their own, and nothing here starts, stops or blocks a print.
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
+import { RadioGroup, RadioRow } from "@/components/ui/radio-group";
+import { Segmented } from "@/components/ui/segmented";
+import type { EngineResult, PrintJob } from "@/lib/core";
+
+import { SectionLabel, StatusIcon } from "../bits";
+import { plainLine, sized } from "../format";
+import { sizesOf } from "../sizes";
+import { S } from "../strings";
+import { MeasureRow } from "./Sizes";
+
+/** The longest line of the person's own words the core keeps (`MAX_WORDS`). */
+export const MAX_WORDS = 200;
+/** How many earlier prints without a report get a row under the newest job. */
+export const OLDER_ROWS = 3;
+
+const OUTCOMES = ["fine", "defects", "failed", "not_printed"] as const;
+const ANSWERS = ["fits", "too_tight", "too_loose", "not_tried"] as const;
+type Answer = (typeof ANSWERS)[number];
+
+/** A report as the core takes it (`hotend_core::outcomes::PrintOutcomeInput`). */
+export type ReportInput = {
+  outcome: string;
+  defects: string[];
+  rows: { ref: string; answer: string; measured?: number }[];
+  words: string | null;
+};
+
+/** The actions, from whoever shows these parts: the core's commands, or a test. */
+export type ReportActions = {
+  record(jobId: string, report: ReportInput): Promise<unknown>;
+  keep(jobId: string): Promise<unknown>;
+  sliceTestPiece(name: string): Promise<unknown>;
+};
+
+/** The core's refusal as one line: its own message, which names the field. */
+export function refusalText(error: unknown): string {
+  const message = typeof error === "object" && error !== null && "message" in error ? (error as { message: unknown }).message : error;
+  return plainLine(typeof message === "string" ? message : String(message), 300);
+}
+
+/** A refusal in the panel's inline error style. */
+function Refused({ text }: { text: string | null }) {
+  return text === null ? null : (
+    <p className="t-caption text-app-fail" role="alert" data-testid="report-refused">
+      {text}
+    </p>
+  );
+}
+
+const defectLabel = (id: string) => S.print.report.defects.find(([token]) => token === id)?.[1] ?? id;
+
+/** The form a person reports a print with. */
+export function ReportForm({ job, onRecord, onCancel }: { job: PrintJob; onRecord: ReportActions["record"]; onCancel?: () => void }) {
+  const rows = job.report_rows ?? [];
+  const [outcome, setOutcome] = useState<string | null>(null);
+  const [defects, setDefects] = useState<string[]>([]);
+  const [answers, setAnswers] = useState<Record<string, Answer>>({});
+  const [measured, setMeasured] = useState<Record<string, number | null>>({});
+  const [words, setWords] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const takesDefects = outcome === "defects" || outcome === "failed";
+  const takesRows = outcome !== null && outcome !== "not_printed";
+  const ready = outcome !== null && (outcome !== "defects" || defects.length > 0);
+  const save = () => {
+    if (!ready) return;
+    const said = plainLine(words, MAX_WORDS - 1);
+    const report: ReportInput = {
+      outcome,
+      defects: takesDefects ? defects : [],
+      rows: takesRows
+        ? rows
+            // An answer, or a measured size without one: a measurement is never dropped.
+            .filter((row) => {
+              const value = row.kind === "size" ? measured[row.ref] : null;
+              return (answers[row.ref] ?? "not_tried") !== "not_tried" || (value !== null && value !== undefined && value > 0);
+            })
+            .map((row) => {
+              const value = row.kind === "size" ? measured[row.ref] : null;
+              return value !== null && value !== undefined && value > 0
+                ? { ref: row.ref, answer: answers[row.ref] ?? "not_tried", measured: value }
+                : { ref: row.ref, answer: answers[row.ref] ?? "not_tried" };
+            })
+        : [],
+      words: said === "" ? null : said,
+    };
+    setSaving(true);
+    setRefused(null);
+    // A refusal is shown with the core's words; everything typed stays for another try.
+    void onRecord(job.id, report)
+      .catch((error: unknown) => {
+        setRefused(refusalText(error));
+      })
+      .finally(() => {
+        setSaving(false);
+      });
+  };
+  return (
+    <section className="space-y-3" aria-labelledby={`report-${job.id}`} data-testid="report-form">
+      <SectionLabel id={`report-${job.id}`}>{S.print.report.title}</SectionLabel>
+      <RadioGroup
+        aria-labelledby={`report-${job.id}`}
+        value={outcome ?? ""}
+        onValueChange={(value) => {
+          if (typeof value === "string") setOutcome(value);
+        }}
+        className="-mx-2"
+      >
+        {OUTCOMES.map((token) => (
+          <RadioRow key={token} value={token}>
+            <span data-testid={`report-outcome-${token}`}>{S.print.report.outcomes[token]}</span>
+          </RadioRow>
+        ))}
+      </RadioGroup>
+      {takesDefects ? (
+        <fieldset className="space-y-1" data-testid="report-defects">
+          <legend className="t-caption text-app-text-2">{S.print.report.defectsTitle}</legend>
+          {S.print.report.defects.map(([token, label]) => (
+            <label key={token} className="t-ui flex min-h-7 items-center gap-2">
+              <Checkbox
+                checked={defects.includes(token)}
+                onCheckedChange={(checked) => {
+                  setDefects(checked ? [...defects, token] : defects.filter((one) => one !== token));
+                }}
+                data-testid={`report-defect-${token}`}
+              />
+              <span className="min-w-0 flex-1">{label}</span>
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+      {takesRows && rows.length > 0 ? (
+        <div className="space-y-2" data-testid="report-rows">
+          <p className="t-caption text-app-text-2">{S.print.report.rowsTitle}</p>
+          {rows.map((row) => (
+            <div key={row.ref} className="space-y-1" data-testid={`report-row-${row.ref}`}>
+              <p className="t-ui min-w-0">
+                {row.value !== null && row.value !== undefined ? `${row.label} ${sized(row.value, row.unit ?? "")}` : row.label}
+              </p>
+              <Segmented<Answer>
+                size="sm"
+                label={row.label}
+                value={answers[row.ref] ?? "not_tried"}
+                onChange={(answer) => {
+                  setAnswers({ ...answers, [row.ref]: answer });
+                }}
+                segments={ANSWERS.map((answer) => ({ value: answer, label: S.print.report.answers[answer], name: `${row.ref}=${answer}` }))}
+              />
+              {/* A measured value goes only with a guessed size, in its unit. */}
+              {row.kind === "size" ? (
+                <div className="flex items-center gap-2" data-testid={`report-measured-${row.ref}`}>
+                  <NumberField
+                    label={`${S.print.report.measured}: ${row.label}`}
+                    value={measured[row.ref] ?? null}
+                    step={0.1}
+                    onValueChange={(value) => {
+                      setMeasured({ ...measured, [row.ref]: value });
+                    }}
+                    inputClassName="w-16"
+                  />
+                  <span className="t-ui text-app-text-2">{row.unit}</span>
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <label className="block space-y-1">
+        <span className="t-caption text-app-text-2">{S.print.report.words}</span>
+        <Input
+          value={words}
+          maxLength={MAX_WORDS}
+          onChange={(event) => {
+            setWords(event.target.value);
+          }}
+          data-testid="report-words"
+        />
+      </label>
+      {/* Next to the words: where the result and the words go. */}
+      <p className="t-caption text-app-text-2" data-testid="report-seen-by-assistant">
+        {S.print.report.seenByAssistant}
+      </p>
+      <Refused text={refused} />
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={!ready || saving} onClick={save} data-testid="report-send">
+          {saving ? S.print.report.saving : S.print.report.send}
+        </Button>
+        {onCancel ? (
+          <Button variant="ghost" size="sm" onClick={onCancel}>
+            {S.print.report.cancel}
+          </Button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+/** The newest report of a job, as the person made it, and a way to correct it while reports remain. */
+export function ReportSummary({ job, onCorrect }: { job: PrintJob; onCorrect?: () => void }) {
+  const report = job.outcome;
+  if (!report) return null;
+  const labels = new Map((job.report_rows ?? []).map((row) => [row.ref, row.label]));
+  return (
+    <section className="space-y-1" data-testid="report-summary">
+      <SectionLabel>{S.print.report.summaryTitle}</SectionLabel>
+      <p className="t-ui-strong" data-testid="report-summary-outcome">
+        {S.print.report.outcomes[report.outcome] ?? report.outcome}
+      </p>
+      {report.simulated ? <p className="t-ui text-app-text-2">{S.print.report.simulated}</p> : null}
+      {report.defects.length > 0 ? <p className="t-ui">{report.defects.map(defectLabel).join("; ")}</p> : null}
+      <ul className="t-ui space-y-0.5 text-app-text-2">
+        {report.rows
+          .filter((row) => row.answer !== "not_tried" || (row.measured !== null && row.measured !== undefined))
+          .map((row) => {
+            const label = plainLine(labels.get(row.ref) ?? row.ref, 80);
+            const measured = row.measured === null || row.measured === undefined ? null : String(row.measured);
+            return (
+              <li key={row.ref}>
+                {row.answer === "not_tried" && measured !== null
+                  ? S.print.report.measuredOnly(label, measured)
+                  : S.print.report.answered(label, S.print.report.answers[row.answer] ?? row.answer, measured)}
+              </li>
+            );
+          })}
+      </ul>
+      {report.words ? (
+        <p className="t-ui text-app-text-2" data-testid="report-summary-words">
+          {S.print.report.yourWords(plainLine(report.words, MAX_WORDS))}
+        </p>
+      ) : null}
+      {job.reportable && onCorrect ? (
+        <Button variant="outline" size="sm" onClick={onCorrect} data-testid="report-correct">
+          {S.print.report.correct}
+        </Button>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * What follows each fit the newest report calls too tight or too loose: the guessed sizes it
+ * rests on as the measure rows of Sizes, and the test piece whose region tries it, sliced the
+ * way a test piece always is.
+ */
+export function FitFollowups({ job, result, onSliceTestPiece }: { job: PrintJob; result: EngineResult | undefined; onSliceTestPiece: ReportActions["sliceTestPiece"] }) {
+  const followups = job.fit_followups ?? [];
+  if (followups.length === 0) return null;
+  const sizes = sizesOf(result).filter((size) => size.group === "measure");
+  return (
+    <section className="space-y-3" data-testid="fit-followups">
+      {followups.map((followup) => (
+        <div key={followup.requirement} className="space-y-1" data-testid={`followup-${followup.requirement}`}>
+          <p className="t-ui-strong flex gap-2">
+            <StatusIcon kind="question" className="mt-px" />
+            <span className="min-w-0 flex-1">{S.print.report.followup(plainLine(followup.label, 80), S.print.report.answers[followup.answer] ?? followup.answer)}</span>
+          </p>
+          <p className="t-caption pl-6 text-app-text-2">{S.print.report.followupHelp}</p>
+          {followup.sizes.map((printed) => {
+            const size = sizes.find((one) => one.name === printed.name);
+            return size ? (
+              <MeasureRow
+                key={printed.name}
+                size={printed.measured === null || printed.measured === undefined ? size : { ...size, value: printed.measured }}
+                locked={null}
+                open
+                span={null}
+              />
+            ) : null;
+          })}
+          {/* The test piece offer's own row and words: the button slices the region, it prints nothing. */}
+          {followup.test_piece ? (
+            <div className="flex min-h-9 items-center justify-between gap-3 pl-6">
+              <span className="t-ui min-w-0">{plainLine(followup.test_piece.label, 80)}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void onSliceTestPiece(followup.test_piece?.name ?? "")}
+                data-testid={`followup-piece-${followup.test_piece.name}`}
+              >
+                {S.prepare.testIt}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** The offer to keep the sticking settings of a print reported fine as proven, from the core
+ *  alone (`PrintJob.baseline_offer`: present exactly when keeping them would be taken),
+ *  naming the proven settings it would replace when there are some. */
+export function BaselineOffer({ job, onKeep }: { job: PrintJob; onKeep: ReportActions["keep"] }) {
+  const [kept, setKept] = useState(false);
+  const [keeping, setKeeping] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const offer = job.baseline_offer;
+  if (!offer) return null;
+  return (
+    <section className="space-y-1" data-testid="baseline-offer">
+      <p className="t-ui-strong">{S.print.report.keepTitle}</p>
+      <p className="t-ui text-app-text-2">{S.print.report.keepUnder(plainLine(offer.printer_id, 64), plainLine(offer.plate_type, 64), plainLine(offer.material_id, 64))}</p>
+      {offer.replaces ? (
+        <p className="t-ui text-app-text-2" data-testid="baseline-replaces">
+          {S.print.report.keepReplaces(plainLine(offer.replaces.printed_on, 10), plainLine(offer.replaces.source, 120))}
+        </p>
+      ) : null}
+      {kept ? (
+        <p className="t-ui" role="status">
+          {S.print.report.kept}
+        </p>
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={keeping}
+          onClick={() => {
+            setKeeping(true);
+            setRefused(null);
+            void onKeep(job.id)
+              .then(() => {
+                setKept(true);
+              })
+              .catch((error: unknown) => {
+                setRefused(refusalText(error));
+              })
+              .finally(() => {
+                setKeeping(false);
+              });
+          }}
+          data-testid="baseline-keep"
+        >
+          {S.print.report.keep}
+        </Button>
+      )}
+      <Refused text={refused} />
+    </section>
+  );
+}
+
+/** The earlier prints a row is shown for: after the newest job, the newest jobs of a real
+ *  printer that take a report and have none, at most [`OLDER_ROWS`]. */
+export function olderUnreported(jobs: readonly PrintJob[]): PrintJob[] {
+  return jobs
+    .slice(1)
+    .filter((job) => job.reportable && (job.outcomes_count ?? 0) === 0 && job.delivery !== "simulated_printer")
+    .slice(0, OLDER_ROWS);
+}
+
+/** "2026-12-01" of a job's last change, in the computer's own time zone. */
+function dayOf(atMs: number): string {
+  const at = new Date(atMs);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(at.getFullYear())}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}
+
+/** One compact row per earlier print without a report: it opens the same form, and "Not
+ *  printed" says it never was. */
+export function OlderReports({ jobs, onRecord }: { jobs: readonly PrintJob[]; onRecord: ReportActions["record"] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [refused, setRefused] = useState<Record<string, string>>({});
+  const older = olderUnreported(jobs);
+  if (older.length === 0) return null;
+  return (
+    <section className="space-y-1" data-testid="older-reports">
+      <p className="t-caption text-app-text-2">{S.print.report.olderTitle}</p>
+      {older.map((job) =>
+        open === job.id ? (
+          <ReportForm
+            key={job.id}
+            job={job}
+            onRecord={(id, report) =>
+              onRecord(id, report).then(() => {
+                setOpen(null);
+              })
+            }
+            onCancel={() => {
+              setOpen(null);
+            }}
+          />
+        ) : (
+          <div key={job.id} className="flex flex-wrap items-center gap-2" data-testid={`older-${job.id}`}>
+            <span className="t-ui min-w-0 flex-1">
+              {S.print.report.older(job.version, dayOf(job.updated_at_ms), S.print.report.how[job.delivery ?? ""] ?? "")}
+            </span>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                setOpen(job.id);
+              }}
+              data-testid={`older-report-${job.id}`}
+            >
+              {S.print.report.report}
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                setRefused((now) => ({ ...now, [job.id]: "" }));
+                void onRecord(job.id, { outcome: "not_printed", defects: [], rows: [], words: null }).catch((error: unknown) => {
+                  setRefused((now) => ({ ...now, [job.id]: refusalText(error) }));
+                });
+              }}
+              data-testid={`older-not-printed-${job.id}`}
+            >
+              {S.print.report.notPrinted}
+            </Button>
+            {refused[job.id] ? (
+              <div className="w-full">
+                <Refused text={refused[job.id] ?? null} />
+              </div>
+            ) : null}
+          </div>
+        ),
+      )}
+    </section>
+  );
+}
+
+/**
+ * Everything about how the newest print came out, for the Print panel: the question while the
+ * job takes a report and has none, else the summary with a way to correct it; what follows a
+ * fit reported too tight or too loose; the offer to keep the sticking settings; and the rows of
+ * earlier prints without a report. Nothing for a job whose file never left Hotend.
+ */
+export function PrintReport({
+  job,
+  jobs,
+  result,
+  actions,
+}: {
+  job: PrintJob;
+  jobs: readonly PrintJob[];
+  result: EngineResult | undefined;
+  actions: ReportActions;
+}) {
+  const [correcting, setCorrecting] = useState(false);
+  const reported = job.outcome !== null && job.outcome !== undefined;
+  if (!job.reportable && !reported) return <OlderReports jobs={jobs} onRecord={actions.record} />;
+  return (
+    <div className="space-y-4" data-testid="print-report">
+      {!reported || correcting ? (
+        <ReportForm
+          job={job}
+          onRecord={(id, report) =>
+            actions.record(id, report).then(() => {
+              setCorrecting(false);
+            })
+          }
+          onCancel={
+            correcting
+              ? () => {
+                  setCorrecting(false);
+                }
+              : undefined
+          }
+        />
+      ) : (
+        <ReportSummary
+          job={job}
+          onCorrect={() => {
+            setCorrecting(true);
+          }}
+        />
+      )}
+      {reported && !correcting ? <FitFollowups job={job} result={result} onSliceTestPiece={actions.sliceTestPiece} /> : null}
+      {reported && !correcting ? <BaselineOffer job={job} onKeep={actions.keep} /> : null}
+      <OlderReports jobs={jobs} onRecord={actions.record} />
+    </div>
+  );
+}

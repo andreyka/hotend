@@ -1,0 +1,554 @@
+// How a print came out (PROTOCOL 8.2, "Reports of a print"; DESIGN_SPEC 4.7): the question
+// under a print whose file left Hotend and never under one that is pending or printing; the
+// report the form sends; the summary and the way to correct it; what follows a fit reported
+// too tight; the offer to keep the sticking settings; the rows of earlier prints without a
+// report; and the proven guesses in their fixed words. The actions are functions passed in.
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useEffect } from "react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { CoreContext, HostProvider } from "@/host/core-context";
+import type { PrintJob, ProvenGuess } from "@/lib/core";
+import { HotendProvider, useHotend, useHotendStore } from "@/hotend/context";
+import { PrintPanel, ProvenGuesses, provenLine } from "@/hotend/inspector/PrintPanel";
+import { FitFollowups, PrintReport, type ReportActions } from "@/hotend/inspector/PrintReport";
+import { Sizes } from "@/hotend/inspector/Sizes";
+import { createHotendStore, type HotendStore } from "@/hotend/store";
+import { S } from "@/hotend/strings";
+
+import { cableBoxClient, PROJECT, settled } from "./cable-box";
+
+afterEach(cleanup);
+
+const ROWS = [
+  { ref: "fit:camera_fit", kind: "fit", label: "camera fit (slide fit)", value: null, unit: "" },
+  { ref: "size:width", kind: "size", label: "Inside width", value: 60, unit: "mm" },
+];
+
+const job = (change: Partial<PrintJob> = {}): PrintJob =>
+  ({
+    id: "job-1",
+    project_id: PROJECT,
+    version: 2,
+    slice_sha256: "ff",
+    note: "",
+    status: "exported",
+    delivery: "export_to_folder",
+    created_at_ms: Date.UTC(2026, 11, 1, 12),
+    updated_at_ms: Date.UTC(2026, 11, 1, 12),
+    detail: { simulated: false, path: null, windows_path: null, message: null, problems: [], findings: [], link: null, opened: null, opener: null, phase: null, headline: null, progress_percent: null, remaining_minutes: null },
+    reportable: true,
+    report_rows: ROWS,
+    ...change,
+  }) as unknown as PrintJob;
+
+const actions = (): ReportActions & { record: ReturnType<typeof vi.fn>; keep: ReturnType<typeof vi.fn>; sliceTestPiece: ReturnType<typeof vi.fn> } => ({
+  record: vi.fn(() => Promise.resolve()),
+  keep: vi.fn(() => Promise.resolve()),
+  sliceTestPiece: vi.fn(() => Promise.resolve()),
+});
+
+function show(shown: PrintJob, jobs: PrintJob[] = [shown], acts = actions()) {
+  render(
+    <MemoryRouter>
+      <PrintReport job={shown} jobs={jobs} result={undefined} actions={acts} />
+    </MemoryRouter>,
+  );
+  return acts;
+}
+
+describe("the question how a print came out", () => {
+  it("is asked of an exported or handed-off print, never of a pending or printing one", () => {
+    for (const status of ["exported", "handed_off"]) {
+      show(job({ status }));
+      expect(screen.getByTestId("report-form")).toBeTruthy();
+      expect(screen.getByText(S.print.report.title)).toBeTruthy();
+      cleanup();
+    }
+    for (const status of ["pending", "printing", "starting"]) {
+      show(job({ status, reportable: false, report_rows: [] }));
+      expect(screen.queryByTestId("report-form")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("sends the outcome, the defects, the answers with a measured size and one line of words", async () => {
+    const acts = show(job());
+    fireEvent.click(screen.getByTestId("report-outcome-defects"));
+    // A print with defects names at least one.
+    expect((screen.getByTestId("report-send") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("report-defect-lifted"));
+    fireEvent.click(within(screen.getByTestId("report-row-fit:camera_fit")).getByText(S.print.report.answers.too_tight ?? ""));
+    fireEvent.click(within(screen.getByTestId("report-row-size:width")).getByText(S.print.report.answers.too_tight ?? ""));
+    const field = within(screen.getByTestId("report-measured-size:width")).getByRole("textbox");
+    fireEvent.change(field, { target: { value: "59.5" } });
+    fireEvent.blur(field);
+    fireEvent.change(screen.getByTestId("report-words"), { target: { value: "lid is \u202e\tstiff  really" } });
+    // Where the result and the words go is said next to the words.
+    expect(screen.getByTestId("report-seen-by-assistant").textContent).toContain("shown to the assistant in this project's chat");
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("report-send"));
+      await settled();
+    });
+    expect(acts.record).toHaveBeenCalledWith("job-1", {
+      outcome: "defects",
+      defects: ["lifted"],
+      rows: [
+        { ref: "fit:camera_fit", answer: "too_tight" },
+        { ref: "size:width", answer: "too_tight", measured: 59.5 },
+      ],
+      words: "lid is stiff really",
+    });
+  });
+
+  it("asks nothing about fits of a print that was not printed", async () => {
+    const acts = show(job());
+    fireEvent.click(screen.getByTestId("report-outcome-not_printed"));
+    expect(screen.queryByTestId("report-rows")).toBeNull();
+    expect(screen.queryByTestId("report-defects")).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("report-send"));
+      await settled();
+    });
+    expect(acts.record).toHaveBeenCalledWith("job-1", { outcome: "not_printed", defects: [], rows: [], words: null });
+  });
+});
+
+describe("after a report", () => {
+  const reported = (change: Partial<PrintJob> = {}) =>
+    job({
+      outcome: {
+        id: "o",
+        outcome: "defects",
+        defects: ["lifted"],
+        rows: [{ ref: "fit:camera_fit", answer: "too_tight" }],
+        words: "lid is 'stiff'",
+        simulated: false,
+        test_piece: null,
+        created_at_ms: 1,
+      },
+      outcomes_count: 1,
+      ...change,
+    } as Partial<PrintJob>);
+
+  it("shows the summary and no form, and the form again to correct it while reports remain", () => {
+    show(reported());
+    expect(screen.queryByTestId("report-form")).toBeNull();
+    const summary = screen.getByTestId("report-summary");
+    expect(summary.textContent).toContain(S.print.report.outcomes.defects);
+    expect(summary.textContent).toContain("a corner or edge lifted off the plate (warping)");
+    expect(summary.textContent).toContain("camera fit (slide fit): Too tight");
+    expect(screen.getByTestId("report-summary-words").textContent).toBe("Your words: \u201clid is 'stiff'\u201d");
+    fireEvent.click(screen.getByTestId("report-correct"));
+    expect(screen.getByTestId("report-form")).toBeTruthy();
+  });
+
+  it("offers no correction once a print has all the reports it takes", () => {
+    show(reported({ reportable: false, outcomes_count: 4 }));
+    expect(screen.getByTestId("report-summary")).toBeTruthy();
+    expect(screen.queryByTestId("report-correct")).toBeNull();
+  });
+
+  it("offers to keep the sticking settings only from the core's offer, naming what it replaces", async () => {
+    const offered = reported({
+      outcome: { id: "o", outcome: "fine", defects: [], rows: [], words: "", simulated: false, test_piece: null, created_at_ms: 1 },
+      baseline_offer: {
+        printer_id: "bambu-x2d",
+        plate_type: "textured-pei",
+        material_id: "pla-generic",
+        replaces: { printed_on: "2026-11-17", source: "holder print, reported good" },
+      },
+    } as Partial<PrintJob>);
+    const acts = show(offered);
+    expect(screen.getByTestId("baseline-offer").textContent).toContain("For bambu-x2d, textured-pei, pla-generic.");
+    expect(screen.getByTestId("baseline-replaces").textContent).toBe("It replaces the proven settings of 2026-11-17 (holder print, reported good).");
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("baseline-keep"));
+      await settled();
+    });
+    expect(acts.keep).toHaveBeenCalledWith("job-1");
+    cleanup();
+    // A print reported fine without the core's offer gets none from the window.
+    show(reported({ outcome: { id: "o", outcome: "fine", defects: [], rows: [], words: "", simulated: false, test_piece: null, created_at_ms: 1 } } as Partial<PrintJob>));
+    expect(screen.queryByTestId("baseline-offer")).toBeNull();
+  });
+});
+
+describe("the earlier prints without a report", () => {
+  const older = (id: string, change: Partial<PrintJob> = {}) => job({ id, version: 1, ...change });
+
+  it("get a compact row each, three at most, real prints only, opening the same form", async () => {
+    const newest = job({ id: "newest", status: "pending", reportable: false, report_rows: [] });
+    const jobs = [
+      newest,
+      older("a"),
+      older("sim", { delivery: "simulated_printer" }),
+      older("done", { outcomes_count: 1 }),
+      older("b"),
+      older("c"),
+      older("d"),
+    ];
+    const acts = show(newest, jobs);
+    const rows = screen.getAllByTestId(/^older-(?!report|not)/);
+    expect(rows.map((row) => row.dataset.testid)).toEqual(["older-a", "older-b", "older-c"]);
+    expect(rows[0]?.textContent).toContain("v1, 2026-12-01, saved to a folder");
+    fireEvent.click(screen.getByTestId("older-report-b"));
+    expect(screen.getByTestId("report-form")).toBeTruthy();
+    // "Not printed" dismisses one.
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("older-not-printed-c"));
+      await settled();
+    });
+    expect(acts.record).toHaveBeenCalledWith("c", { outcome: "not_printed", defects: [], rows: [], words: null });
+  });
+});
+
+describe("a fit reported too tight", () => {
+  function Followups({ shown, grab }: { shown: PrintJob; grab(store: HotendStore): void }) {
+    const store = useHotendStore();
+    useEffect(() => {
+      grab(store);
+    }, [grab, store]);
+    const current = useHotend((state) => state.project?.project.current_version ?? null);
+    const result = useHotend((state) => (current === null ? undefined : state.results[current]));
+    const acts = actions();
+    return current === null ? null : <FitFollowups job={shown} result={result} onSliceTestPiece={acts.sliceTestPiece} />;
+  }
+
+  it("lists the guessed sizes it rests on as measure rows, and offers its test piece", async () => {
+    const shown = job({
+      fit_followups: [
+        {
+          requirement: "camera_fit",
+          label: "camera fit (slide fit)",
+          answer: "too_tight",
+          sizes: [{ name: "width", label: "Inside width", value: 60, unit: "mm", measured: 59.5 }],
+          test_piece: { name: "camera", label: "Camera opening", part: "case" },
+        },
+      ],
+    } as Partial<PrintJob>);
+    let store: HotendStore | null = null;
+    render(
+      <MemoryRouter>
+        <CoreContext value={cableBoxClient()}>
+          <HostProvider>
+            <HotendProvider>
+              <Followups
+                shown={shown}
+                grab={(found) => {
+                  store = found;
+                }}
+              />
+            </HotendProvider>
+          </HostProvider>
+        </CoreContext>
+      </MemoryRouter>,
+    );
+    await act(async () => {
+      await settled();
+      await (store as HotendStore | null)?.getState().openProject(PROJECT);
+      await settled();
+    });
+    const followup = screen.getByTestId("followup-camera_fit");
+    expect(followup.textContent).toContain("camera fit (slide fit) was too tight.");
+    expect(within(followup).getByTestId("measure-width")).toBeTruthy();
+    expect(within(followup).queryByTestId("measure-depth")).toBeNull();
+    // The printed size's measurement is in its field.
+    expect((within(followup).getByTestId("measure-width").querySelector("input") as HTMLInputElement).value).toBe("59.5");
+    // The test piece offer's own words: it slices the region, it does not print.
+    const button = within(followup).getByTestId("followup-piece-camera");
+    expect(button.textContent).toBe(S.prepare.testIt);
+    expect(followup.textContent).toContain("Camera opening");
+    expect(followup.textContent).not.toMatch(/print the test piece/i);
+  });
+
+  it("slices the test piece of the region through the action passed in", () => {
+    const acts = actions();
+    const shown = job({
+      fit_followups: [{ requirement: "camera_fit", label: "camera fit", answer: "too_loose", sizes: [], test_piece: { name: "camera", label: "Camera opening", part: "case" } }],
+    } as Partial<PrintJob>);
+    render(<FitFollowups job={shown} result={undefined} onSliceTestPiece={acts.sliceTestPiece} />);
+    fireEvent.click(screen.getByTestId("followup-piece-camera"));
+    expect(acts.sliceTestPiece).toHaveBeenCalledWith("camera");
+  });
+});
+
+describe("guesses proven by a print", () => {
+  const proven: ProvenGuess[] = [
+    {
+      guess: { name: "cam_w", label: "Camera width", value: 60, unit: "mm", note: null, requirement: "camera_fit" },
+      day: "2026-12-01",
+      test_piece: null,
+      delivery: "export_to_folder",
+      version: 1,
+    },
+    {
+      guess: { label: "Is the USB-C opening 9 mm wide?", value: null, unit: "", note: null, requirement: "usb" },
+      day: "2026-12-02",
+      test_piece: "camera",
+      delivery: "bambu_connect",
+      version: 1,
+    },
+  ];
+
+  it("are named in fixed words that rest on the person's report, never that something will fit", () => {
+    render(<ProvenGuesses proven={proven} />);
+    const lines = screen.getAllByRole("listitem").map((item) => item.textContent);
+    expect(lines).toEqual([
+      "Proven by a print: Camera width 60 mm (your own report of the whole part, 2026-12-01)",
+      "Proven by a print: Is the USB-C opening 9 mm wide? (your own report of a test piece, 2026-12-02)",
+    ]);
+    for (const line of lines) {
+      for (const word of [/will fit/i, /will print/i, /\bok\b/i, /\bsafe\b/i]) expect(line).not.toMatch(word);
+    }
+    expect(provenLine(proven[0] as ProvenGuess)).toBe(lines[0]);
+  });
+});
+
+describe("Sizes with guesses proven by a print", () => {
+  function Panel({ grab, proven }: { grab(store: HotendStore): void; proven: ProvenGuess[] }) {
+    const store = useHotendStore();
+    useEffect(() => {
+      grab(store);
+    }, [grab, store]);
+    const current = useHotend((state) => state.project?.project.current_version ?? null);
+    const result = useHotend((state) => (current === null ? undefined : state.results[current]));
+    return current === null ? null : <Sizes result={result} readOnly={null} proven={proven} />;
+  }
+
+  it("shows a proven size apart, in its fixed words, and not as a size to measure", async () => {
+    const proven: ProvenGuess[] = [
+      {
+        guess: { name: "width", label: "Inside width", value: 60, unit: "mm", note: null, requirement: null },
+        day: "2026-12-01",
+        test_piece: null,
+        delivery: "export_to_folder",
+        version: 1,
+      },
+    ];
+    let store: HotendStore | null = null;
+    render(
+      <MemoryRouter>
+        <CoreContext value={cableBoxClient()}>
+          <HostProvider>
+            <HotendProvider>
+              <Panel
+                proven={proven}
+                grab={(found) => {
+                  store = found;
+                }}
+              />
+            </HotendProvider>
+          </HostProvider>
+        </CoreContext>
+      </MemoryRouter>,
+    );
+    await act(async () => {
+      await settled();
+      await (store as HotendStore | null)?.getState().openProject(PROJECT);
+      await settled();
+    });
+    expect(screen.queryByTestId("measure-width")).toBeNull();
+    expect(screen.getByTestId("measure-depth")).toBeTruthy();
+    expect(screen.getByTestId("sizes-proven").textContent).toContain(
+      "Proven by a print: Inside width 60 mm (your own report of the whole part, 2026-12-01)",
+    );
+  });
+});
+
+describe("a refused save", () => {
+  const refusing = (message: string) => vi.fn(() => Promise.reject({ code: "invalid_input", message }));
+
+  it("shows the core's words, keeps what was typed and lets the person try again", async () => {
+    const acts = actions();
+    acts.record = refusing("defects: a print with defects names at least one");
+    show(job(), [job()], acts);
+    fireEvent.click(screen.getByTestId("report-outcome-fine"));
+    fireEvent.change(screen.getByTestId("report-words"), { target: { value: "lid is stiff" } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("report-send"));
+      await settled();
+    });
+    expect(screen.getByTestId("report-refused").textContent).toBe("defects: a print with defects names at least one");
+    expect((screen.getByTestId("report-words") as HTMLInputElement).value).toBe("lid is stiff");
+    expect((screen.getByTestId("report-send") as HTMLButtonElement).disabled).toBe(false);
+    acts.record = vi.fn(() => Promise.resolve());
+    cleanup();
+  });
+
+  it("shows a refused keep and a refused Not printed of an earlier print", async () => {
+    const acts = actions();
+    acts.keep = refusing("sticking: this print keeps no sticking settings");
+    acts.record = refusing("job: a report is taken only for a print whose file left Hotend");
+    const fine = job({
+      outcome: { id: "o", outcome: "fine", defects: [], rows: [], words: "", simulated: false, test_piece: null, created_at_ms: 1 },
+      outcomes_count: 1,
+      baseline_offer: { printer_id: "bambu-x2d", plate_type: "textured-pei", material_id: "pla-generic", replaces: null },
+    } as Partial<PrintJob>);
+    show(fine, [fine, job({ id: "older", version: 1 })], acts);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("baseline-keep"));
+      await settled();
+    });
+    const offer = screen.getByTestId("baseline-offer");
+    expect(within(offer).getByTestId("report-refused").textContent).toBe("sticking: this print keeps no sticking settings");
+    expect(within(offer).getByTestId("baseline-keep")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("older-not-printed-older"));
+      await settled();
+    });
+    expect(within(screen.getByTestId("older-older")).getByTestId("report-refused").textContent).toBe(
+      "job: a report is taken only for a print whose file left Hotend",
+    );
+  });
+});
+
+
+describe("a measured size without an answer", () => {
+  it("is sent, and the summary shows it as the size with its measured value", async () => {
+    const acts = show(job());
+    fireEvent.click(screen.getByTestId("report-outcome-fine"));
+    const field = within(screen.getByTestId("report-measured-size:width")).getByRole("textbox");
+    fireEvent.change(field, { target: { value: "59.5" } });
+    fireEvent.blur(field);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("report-send"));
+      await settled();
+    });
+    expect(acts.record).toHaveBeenCalledWith("job-1", {
+      outcome: "fine",
+      defects: [],
+      rows: [{ ref: "size:width", answer: "not_tried", measured: 59.5 }],
+      words: null,
+    });
+    cleanup();
+    show(
+      job({
+        outcome: { id: "o", outcome: "fine", defects: [], rows: [{ ref: "size:width", answer: "not_tried", measured: 59.5 }], words: "", simulated: false, test_piece: null, created_at_ms: 1 },
+        outcomes_count: 1,
+      } as Partial<PrintJob>),
+    );
+    expect(screen.getByTestId("report-summary").textContent).toContain("Inside width: measured 59.5");
+  });
+});
+
+describe("two earlier prints refused at once", () => {
+  it("show both refusals, each in its own row", async () => {
+    const rejecters: Record<string, (reason: unknown) => void> = {};
+    const acts = actions();
+    acts.record = vi.fn(
+      (id: string) =>
+        new Promise((_resolve, reject) => {
+          rejecters[id] = reject;
+        }),
+    );
+    const newest = job({ id: "newest", status: "pending", reportable: false, report_rows: [] });
+    show(newest, [newest, job({ id: "a", version: 1 }), job({ id: "b", version: 1 })], acts);
+    fireEvent.click(screen.getByTestId("older-not-printed-a"));
+    fireEvent.click(screen.getByTestId("older-not-printed-b"));
+    await act(async () => {
+      rejecters.a?.({ code: "invalid_input", message: "job: refused a" });
+      await settled();
+      rejecters.b?.({ code: "invalid_input", message: "job: refused b" });
+      await settled();
+    });
+    expect(within(screen.getByTestId("older-a")).getByTestId("report-refused").textContent).toBe("job: refused a");
+    expect(within(screen.getByTestId("older-b")).getByTestId("report-refused").textContent).toBe("job: refused b");
+  });
+});
+
+describe("the report in the Print panel", () => {
+  async function panel(client: ReturnType<typeof cableBoxClient>): Promise<HotendStore> {
+    let store: HotendStore | null = null;
+    function Grab() {
+      const found = useHotendStore();
+      useEffect(() => {
+        store = found;
+      }, [found]);
+      return <PrintPanel />;
+    }
+    render(
+      <MemoryRouter>
+        <CoreContext value={client}>
+          <HostProvider>
+            <HotendProvider>
+              <Grab />
+            </HotendProvider>
+          </HostProvider>
+        </CoreContext>
+      </MemoryRouter>,
+    );
+    await act(async () => {
+      await settled();
+      await (store as HotendStore | null)?.getState().openProject(PROJECT);
+      await settled();
+    });
+    if (!store) throw new Error("the store was not created");
+    return store;
+  }
+
+  it("asks under an exported print and saves the report through the core's command", async () => {
+    let jobs = [job()];
+    const print_outcome_record = vi.fn(() => {
+      jobs = [
+        job({
+          outcome: { id: "o", outcome: "fine", defects: [], rows: [], words: "", simulated: false, test_piece: null, created_at_ms: 1 },
+          outcomes_count: 1,
+          baseline_offer: { printer_id: "bambu-x2d", plate_type: "textured-pei", material_id: "pla-generic", replaces: null },
+        } as Partial<PrintJob>),
+      ];
+      return Promise.resolve(jobs[0] as PrintJob);
+    });
+    const baseline_keep = vi.fn(() => Promise.resolve({ kept: {}, replaced: null }));
+    await panel(
+      cableBoxClient({
+        print_jobs: vi.fn(() => Promise.resolve(jobs)),
+        print_outcome_record: print_outcome_record as never,
+        baseline_keep: baseline_keep as never,
+      }),
+    );
+    expect(screen.getByTestId("outcome").dataset.status).toBe("exported");
+    fireEvent.click(screen.getByTestId("report-outcome-fine"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("report-send"));
+      await settled();
+    });
+    expect(print_outcome_record).toHaveBeenCalledWith("job-1", { outcome: "fine", defects: [], rows: [], words: null });
+    // Read again: the summary and the core's offer.
+    expect(screen.getByTestId("report-summary")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("baseline-keep"));
+      await settled();
+    });
+    expect(baseline_keep).toHaveBeenCalledWith("job-1");
+  });
+
+  it("asks nothing under a print that is still pending", async () => {
+    await panel(cableBoxClient({ print_jobs: vi.fn(() => Promise.resolve([job({ status: "rejected", reportable: false, report_rows: [] })])) }));
+    expect(screen.queryByTestId("report-form")).toBeNull();
+  });
+});
+
+describe("the proven guesses of a version", () => {
+  it("are read with the version and kept for Sizes", async () => {
+    const proven: ProvenGuess[] = [
+      {
+        guess: { name: "width", label: "Inside width", value: 60, unit: "mm", note: null, requirement: null },
+        day: "2026-12-01",
+        test_piece: null,
+        delivery: "export_to_folder",
+        version: 1,
+      },
+    ];
+    const base = cableBoxClient();
+    const client = cableBoxClient({
+      version_get: ((project: string, number: number) => base.version_get(project, number).then((detail) => ({ ...detail, proven }))) as never,
+    });
+    const store = createHotendStore(client);
+    await store.getState().openProject(PROJECT);
+    await settled();
+    const current = store.getState().project?.project.current_version ?? 0;
+    expect(store.getState().proven[current]).toEqual(proven);
+  });
+});

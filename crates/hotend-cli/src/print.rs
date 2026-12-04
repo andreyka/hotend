@@ -790,14 +790,23 @@ fn report_line(report: &hotend_core::PrintOutcome) -> String {
     if !defects.is_empty() {
         line.push_str(&format!(": {}", defects.join("; ")));
     }
-    for row in report.rows.iter().filter(|row| row.answer != "not_tried") {
-        line.push_str(&format!(
-            "; {} {}",
-            row.reference,
-            row.answer.replace('_', " ")
-        ));
+    // An answer, or a measured value without one: a measurement is never left out.
+    for row in report
+        .rows
+        .iter()
+        .filter(|row| row.answer != "not_tried" || row.measured.is_some())
+    {
+        line.push_str(&format!("; {}", row.reference));
+        if row.answer != "not_tried" {
+            line.push_str(&format!(" {}", row.answer.replace('_', " ")));
+        }
         if let Some(measured) = row.measured {
-            line.push_str(&format!(", measured {measured}"));
+            let said = if row.answer == "not_tried" {
+                " measured"
+            } else {
+                ", measured"
+            };
+            line.push_str(&format!("{said} {measured}"));
         }
     }
     if !report.words.is_empty() {

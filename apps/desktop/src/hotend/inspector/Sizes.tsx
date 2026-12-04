@@ -13,7 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useHost } from "@/host/core-context";
 import { canTalk } from "@/host/store";
-import type { EngineResult } from "@/lib/core";
+import type { EngineResult, ProvenGuess } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { ApiErrorCard, Flash, SectionLabel, StatusIcon } from "../bits";
@@ -22,6 +22,7 @@ import { partWords, plain, sized, unitLabel } from "../format";
 import { outOfRange, percentOf, sizesOf, snapped, spanOf, stepOf, type Size, type SizeSpan } from "../sizes";
 import { S } from "../strings";
 import { useStudioUi } from "../ui";
+import { ProvenGuesses } from "./PrintPanel";
 
 type RowProps = {
   size: Size;
@@ -230,7 +231,7 @@ export function ChoiceRow({ size, locked }: RowProps) {
 }
 
 /** A guessed number: a question the maker answers with a measurement. */
-function MeasureRow({ size, locked, open, span }: RowProps & { open: boolean; span: SizeSpan | null }) {
+export function MeasureRow({ size, locked, open, span }: RowProps & { open: boolean; span: SizeSpan | null }) {
   const openRow = useStudioUi((state) => state.openSizeRow);
   const setDimension = useStudioUi((state) => state.setDimension);
   const focusTick = useStudioUi((state) => state.focusSize);
@@ -447,14 +448,25 @@ function FixedRow({ size, locked }: RowProps) {
   );
 }
 
-export function Sizes({ result, readOnly }: { result: EngineResult | undefined; readOnly: number | null }) {
+export function Sizes({
+  result,
+  readOnly,
+  proven = [],
+}: {
+  result: EngineResult | undefined;
+  readOnly: number | null;
+  /** The version's guesses a person's own report of a print proves (`VersionDetail.proven`),
+   *  shown apart in fixed words; they are not among the sizes to measure. */
+  proven?: readonly ProvenGuess[];
+}) {
   const running = useHotend((state) => state.run?.status === "running");
   const talk = useHost(canTalk);
   const openSize = useStudioUi((state) => state.openSize);
   const [showFixed, setShowFixed] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const sizes = sizesOf(result);
-  const measure = sizes.filter((size) => size.group === "measure");
+  // A guessed size a report of a print proves is shown apart, not as a size to measure.
+  const measure = sizes.filter((size) => size.group === "measure" && !proven.some((entry) => entry.guess.name === size.name));
   const choices = sizes.filter((size) => size.group === "choices");
   const fixed = sizes.filter((size) => size.group === "fixed");
   const locked = running ? S.sizes.working : readOnly !== null ? S.sizes.readOnly(readOnly) : null;
@@ -487,6 +499,13 @@ export function Sizes({ result, readOnly }: { result: EngineResult | undefined; 
               span={readOnly === null ? spanOf(size, result) : null}
             />
           ))}
+        </div>
+      ) : null}
+
+      {proven.length > 0 ? (
+        <div className="pb-2" data-testid="sizes-proven">
+          <h3 className="t-caption py-1 text-app-text-2">{S.sizes.provenTitle}</h3>
+          <ProvenGuesses proven={proven} />
         </div>
       ) : null}
 

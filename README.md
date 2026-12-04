@@ -73,6 +73,13 @@ WSL2. There is no installer yet.
   through Bambu Connect to an X2D.
 - The desktop application (`apps/desktop`): projects, conversation, 3D view, sizes with
   sliders, checks, plate, slice summary, print review, snapshots and settings.
+- Reports of how a print came out, from the command line (`hotend print outcome`): kept with
+  what the print was decided with. A fit reported right counts as proven for later versions
+  while nothing it rests on changes; reports of prints that did not stick raise the sticking
+  level of later plans (`hotend print history`); a print reported fine can keep its sticking
+  settings as proven (`hotend baseline keep`); the assistant is shown the results of the
+  version line. In the window the report form is connected: the Print stage asks how a
+  print came out and keeps the report the same way.
 - Guesses named at the decision to print: a size or an opening that rests on a guess is
   listed in the print review and the confirmation, with what to measure. Nothing is blocked.
 - Devices of your own: a device you own can be described in a file in the `devices` folder

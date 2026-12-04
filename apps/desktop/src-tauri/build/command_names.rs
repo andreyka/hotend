@@ -37,6 +37,8 @@ const COMMAND_NAMES: &[&str] = &[
     "print_review",
     "print_confirm",
     "print_cancel",
+    "print_outcome_record",
+    "baseline_keep",
     "handoff_status",
     "print_project_make",
     "print_projects",

@@ -35,7 +35,7 @@ const HIDDEN_FORMAT: readonly (readonly [number, number])[] = [
   [0xe0000, 0xe0fff],
 ];
 
-function hiddenFormat(c: string): boolean {
+export function hiddenFormat(c: string): boolean {
   const code = c.codePointAt(0) ?? 0;
   return HIDDEN_FORMAT.some(([from, to]) => code >= from && code <= to);
 }

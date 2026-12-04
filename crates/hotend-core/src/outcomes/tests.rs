@@ -1453,3 +1453,187 @@ async fn the_results_block_lists_the_newest_report_of_each_print() {
     assert_eq!(lines.len(), 1, "{block}");
     assert!(lines[0].ends_with("printed fine"), "{block}");
 }
+
+/// The offer to keep the sticking settings is on a job exactly when keeping them would be
+/// taken, and names the proven baseline it would replace.
+#[tokio::test]
+async fn the_baseline_offer_is_there_exactly_when_keeping_would_be_taken() {
+    let f = fixture().await;
+    let v1 = f.version(&shell_result(), "pla-generic", None);
+    let first = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide_sticking(&first, Some(sticking("outer", 5)));
+    assert_eq!(
+        f.core.print_status(&first).await.unwrap().baseline_offer,
+        None
+    );
+    f.report(&first, "fine", &[], Vec::new()).await;
+    let offer = f
+        .core
+        .print_status(&first)
+        .await
+        .unwrap()
+        .baseline_offer
+        .unwrap();
+    assert_eq!(
+        (
+            offer.printer_id.as_str(),
+            offer.plate_type.as_str(),
+            offer.material_id.as_str()
+        ),
+        ("bambu-x2d", "textured-pei", "pla-generic")
+    );
+    assert_eq!(offer.replaces, None);
+    let kept = f.core.baseline_keep(&first).await.unwrap().kept;
+    let second = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide_sticking(&second, Some(sticking("outer", 6)));
+    f.report(&second, "fine", &[], Vec::new()).await;
+    let offer = f
+        .core
+        .print_status(&second)
+        .await
+        .unwrap()
+        .baseline_offer
+        .unwrap();
+    assert_eq!(
+        offer.replaces,
+        Some(ReplacedBaseline {
+            printed_on: kept.printed_on.clone(),
+            source: KEPT_SOURCE.to_owned()
+        })
+    );
+    // The same refusals as keeping: no offer.
+    // Status, delivery, test piece, outcome, defects, and the decision's sticking settings.
+    type Case<'a> = (
+        &'a str,
+        Option<&'a str>,
+        Option<&'a str>,
+        &'a str,
+        &'a [&'a str],
+        Option<BTreeMap<String, Value>>,
+    );
+    let cases: [Case<'_>; 5] = [
+        (
+            "finished",
+            Some("simulated_printer"),
+            None,
+            "fine",
+            &[],
+            Some(sticking("outer", 5)),
+        ),
+        (
+            "exported",
+            Some("export_to_folder"),
+            Some("camera"),
+            "fine",
+            &[],
+            Some(sticking("outer", 5)),
+        ),
+        (
+            "exported",
+            Some("export_to_folder"),
+            None,
+            "defects",
+            &["lifted"],
+            Some(sticking("outer", 5)),
+        ),
+        (
+            "exported",
+            Some("export_to_folder"),
+            None,
+            "fine",
+            &[],
+            None,
+        ),
+        (
+            "exported",
+            Some("export_to_folder"),
+            None,
+            "fine",
+            &[],
+            Some(sticking("inner", 5)),
+        ),
+    ];
+    for (status, delivery, piece, outcome, defects, settings) in cases {
+        let job = f.job(v1, status, delivery, "pla-generic", piece);
+        f.decide_sticking(&job, settings);
+        f.report(&job, outcome, defects, Vec::new()).await;
+        let shown = f.core.print_status(&job).await.unwrap();
+        assert_eq!(shown.baseline_offer, None, "{status} {piece:?} {outcome}");
+        assert!(f.core.baseline_keep(&job).await.is_err());
+    }
+}
+
+/// A size measured on the print with no answer about it reads as the size with its measured
+/// value only; it is never left out of the block.
+#[tokio::test]
+async fn a_measured_size_without_an_answer_is_in_the_block() {
+    let f = fixture().await;
+    let v1 = f.version(&shell_result(), "pla-generic", None);
+    let job = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&job, &shell_result());
+    f.report(
+        &job,
+        "fine",
+        &[],
+        vec![answer("size:cam_w", "not_tried", Some(59.5))],
+    )
+    .await;
+    let block = results_block(f.store(), &f.project, v1).unwrap().unwrap();
+    assert!(
+        block.ends_with("printed fine; size cam_w measured 59.5 mm"),
+        "{block}"
+    );
+}
+
+/// Keeping fails when the proven baselines file cannot be read, so then there is no offer
+/// either, rather than one that names nothing it would replace.
+#[tokio::test]
+async fn no_baseline_offer_while_the_baselines_file_cannot_be_read() {
+    let f = fixture().await;
+    let v1 = f.version(&shell_result(), "pla-generic", None);
+    let job = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide_sticking(&job, Some(sticking("outer", 5)));
+    f.report(&job, "fine", &[], Vec::new()).await;
+    assert!(
+        f.core
+            .print_status(&job)
+            .await
+            .unwrap()
+            .baseline_offer
+            .is_some()
+    );
+    std::fs::write(
+        f.data.root().join(crate::modeling::BASELINES_FILE),
+        "{ not json",
+    )
+    .unwrap();
+    assert!(f.core.baseline_keep(&job).await.is_err());
+    assert_eq!(
+        f.core.print_status(&job).await.unwrap().baseline_offer,
+        None
+    );
+}
