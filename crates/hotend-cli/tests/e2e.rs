@@ -2646,6 +2646,45 @@ fn web_research_is_switched_on_only_by_a_person_and_is_narrowed_and_shown() {
     ]));
     assert_eq!(defaults["searches_per_turn"], 2);
     assert_eq!(defaults["cache_ttl"], "5m");
+    // Raising a default for every project is confirmed by the person, as in `research
+    // limit`: without a terminal and without --yes nothing changes; lowering needs neither.
+    let refused = run(cli(&[
+        "research",
+        "defaults",
+        "--searches-per-message",
+        "3",
+        "--cache",
+        "1h",
+    ]));
+    assert_ne!(refused.code, 0, "{}", refused.stdout);
+    assert!(refused.stderr.contains("--yes"), "{}", refused.stderr);
+    let unchanged = json_of(cli(&["research", "defaults", "--json"]));
+    assert_eq!(unchanged["searches_per_turn"], 2);
+    assert_eq!(
+        unchanged["cache_ttl"], "5m",
+        "a refused raise changes nothing else either"
+    );
+    assert_ne!(
+        run(cli(&["research", "defaults", "--fetches", "40"])).code,
+        0
+    );
+    let raised = ok(cli(&[
+        "research",
+        "defaults",
+        "--searches-per-message",
+        "3",
+        "--yes",
+    ]))
+    .stdout;
+    assert!(raised.contains("per message: 3 searches"), "{raised}");
+    let lowered = json_of(cli(&[
+        "research",
+        "defaults",
+        "--searches-per-message",
+        "2",
+        "--json",
+    ]));
+    assert_eq!(lowered["searches_per_turn"], 2);
     assert!(defaults["acknowledged_at_ms"].is_i64());
     assert!(
         ok(cli(&["settings", "show"]))

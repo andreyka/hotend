@@ -550,6 +550,11 @@ withdraw | notes | log | confirm | reject | undecide`, each with `-p <project>` 
   what and the cost sentence, and changes the caps only when the person types `yes`; with
   `--yes`, typed by the person, it goes ahead; without a terminal and without `--yes` it
   refuses and changes nothing. Lowering needs neither.
+- `research defaults [--yes]` does the same for the caps every project starts from: a change
+  that raises one of them (per message, or per project for every project without its own
+  cap) prints each from what to what and the cost sentence and asks for `yes`, goes ahead
+  with `--yes`, and without a terminal and without `--yes` refuses and changes nothing, the
+  other settings of the same command included.
 - The first command that opens a data folder whose stored caps moved to the new defaults
   prints the line of section 4 on standard error, once.
 - `research on` explains what leaves the computer and what it costs, and needs `yes` typed at

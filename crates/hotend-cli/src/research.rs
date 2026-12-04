@@ -7,9 +7,10 @@
 //! Guarantees:
 //! - Web research is switched on for the first time only by a person who typed `yes` at a
 //!   terminal after reading what leaves this computer. No argument stands in for that.
-//! - `research limit` raises a cap only after the person read each cap from what to what
-//!   and what a raised cap costs and typed `yes` at a terminal, or typed `--yes` themselves.
-//!   Without a terminal and without `--yes` it refuses a raise. Lowering never asks.
+//! - `research limit` and `research defaults` raise a cap only after the person read each
+//!   cap from what to what and what a raised cap costs and typed `yes` at a terminal, or
+//!   typed `--yes` themselves. Without a terminal and without `--yes` they refuse a raise and
+//!   change nothing. Lowering never asks.
 //! - Everything a page wrote (titles, addresses, quotes) is printed as plain text with
 //!   control characters removed, and no address is opened.
 
@@ -370,6 +371,56 @@ fn typed_yes(text: &str, question: &str, refusal: &str) -> Result<bool, CliError
     Ok(answer.trim() == "yes")
 }
 
+/// Asks before a change that raises any cap in `changes`, unless the person typed `--yes`:
+/// true when the change may go ahead. Lowering never asks.
+fn raise_allowed(changes: &[CapChange], cost: &str, yes: bool) -> Result<bool, CliError> {
+    if yes || !changes.iter().any(|change| change.to > change.from) {
+        return Ok(true);
+    }
+    typed_yes(
+        &raise_text(changes, cost),
+        "Type `yes` to raise them, anything else to leave the limits as they are: ",
+        "raising a web research limit is confirmed by a person: standard input is not a \
+         terminal, so nothing was changed. Run the command in a terminal and type `yes`, or add \
+         `--yes` after reading what a raised cap costs",
+    )
+}
+
+/// The caps a change of the defaults for every project moves, from what to what.
+fn default_changes(
+    research: &hotend_core::settings::ResearchSettings,
+    caps: [Option<u32>; 4],
+) -> Vec<CapChange> {
+    [
+        (
+            "Searches per message, in every project",
+            caps[0],
+            research.searches_per_turn,
+        ),
+        (
+            "Page reads per message, in every project",
+            caps[1],
+            research.fetches_per_turn,
+        ),
+        (
+            "Searches per project, for every project without its own cap",
+            caps[2],
+            research.searches_per_project,
+        ),
+        (
+            "Page reads per project, for every project without its own cap",
+            caps[3],
+            research.fetches_per_project,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(label, to, from)| {
+        to.filter(|to| *to != from)
+            .map(|to| CapChange { label, from, to })
+    })
+    .collect()
+}
+
 /// What a person reads before raising web research caps at a terminal: each cap from what to
 /// what, and what a raised cap costs for the chosen source (the core's sentence, as the
 /// application's dialog shows it).
@@ -553,16 +604,7 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
                 ..ResearchCaps::default()
             };
             let before = core.research_status(&found.id).await?;
-            if caps.raises(&before)
-                && !yes
-                && !typed_yes(
-                    &raise_text(&caps.changes(&before), &before.raised_cap_cost),
-                    "Type `yes` to raise them, anything else to leave the limits as they are: ",
-                    "raising a web research limit is confirmed by a person: standard input is \
-                     not a terminal, so nothing was changed. Run the command in a terminal and \
-                     type `yes`, or add `--yes` after reading what a raised cap costs",
-                )?
-            {
+            if !raise_allowed(&caps.changes(&before), &before.raised_cap_cost, yes)? {
                 println!("the limits stay as they are; nothing was changed");
                 return Ok(());
             }
@@ -585,9 +627,32 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
             fetches,
             page_tokens,
             cache,
+            yes,
             json,
         } => {
             let mut settings = core.settings_get().await?;
+            let changes = default_changes(
+                &settings.research,
+                [searches_per_message, fetches_per_message, searches, fetches],
+            );
+            if changes.iter().any(|change| change.to > change.from) && !yes {
+                // The core's sentence for the chosen source and provider, as Settings and
+                // `research limit` show it.
+                let source = settings.research.source;
+                let key_present = match source.service() {
+                    Some(service) => core.search_key_status(service).await.unwrap_or(false),
+                    None => false,
+                };
+                let cost = hotend_core::research::raised_cap_cost(
+                    settings.provider.as_ref().map(|provider| provider.kind),
+                    source,
+                    key_present,
+                );
+                if !raise_allowed(&changes, &cost, false)? {
+                    println!("the limits stay as they are; nothing was changed");
+                    return Ok(());
+                }
+            }
             let research = &mut settings.research;
             if let Some(switch) = new_projects {
                 research.default_on = switch == Switch::On;
@@ -738,6 +803,30 @@ mod tests {
                  reads in this project: from 12 to 3\n{cost}"
             )
         );
+    }
+
+    #[test]
+    fn a_change_of_the_defaults_names_each_cap_that_moves() {
+        let research = hotend_core::settings::ResearchSettings::default();
+        let changes = default_changes(&research, [Some(4), Some(6), Some(30), None]);
+        assert_eq!(
+            changes,
+            [
+                CapChange {
+                    label: "Searches per message, in every project",
+                    from: 10,
+                    to: 4
+                },
+                CapChange {
+                    label: "Searches per project, for every project without its own cap",
+                    from: 20,
+                    to: 30
+                },
+            ]
+        );
+        // Lowering only, or the flag the person typed: nothing is asked.
+        assert!(raise_allowed(&changes[..1], "cost", false).unwrap());
+        assert!(raise_allowed(&changes, "cost", true).unwrap());
     }
 
     #[test]

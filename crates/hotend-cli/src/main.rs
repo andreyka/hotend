@@ -912,6 +912,10 @@ enum ResearchCommand {
         /// How long the provider keeps the conversation cached between messages.
         #[arg(long, value_enum)]
         cache: Option<CacheArg>,
+        /// Raise a cap without being asked: you have read what a raised cap costs. Without
+        /// it a raise asks for `yes` at a terminal; lowering never asks.
+        #[arg(long)]
+        yes: bool,
         #[arg(long)]
         json: bool,
     },
