@@ -2,8 +2,9 @@
 // pure: the store feeds it every run event of the open project, in order. The tool's own
 // `summary` is written for the AI and is never shown; the window writes each finished
 // step from the tool's name, its `ok` flag and the project as it is after the call. The one
-// exception is the provider's fixed code for a spent per-message limit on a web search or
-// page read step: the window keeps only whether the summary equals that code.
+// exception is the fixed code for a spent per-message limit on a web search or page read step
+// (the provider's, or the core's for a search service): the window keeps only whether the
+// summary carries that code.
 import { agentEvent, type RunEvent } from "@/lib/core";
 import type { ResearchNeeded } from "@/lib/core/agent-events";
 
@@ -28,14 +29,21 @@ export type ToolStep = {
   state: "running" | "ok" | "refused";
   after: StepAfter | null;
   /**
-   * A web search or page read the provider turned down because the message's limit for it
-   * was spent (its fixed code `max_uses_exceeded`). Nothing else of the summary is kept.
+   * A web search or page read turned down because the message's limit for it was spent (the
+   * provider's code `max_uses_exceeded`, or the core's `research_message_cap_reached` for a
+   * search service). Nothing else of the summary is kept.
    */
   limitReached?: boolean;
 };
 
-/** The provider's fixed code for a web tool call past the message's limit. */
-const WEB_LIMIT_CODE = "max_uses_exceeded";
+/**
+ * A web tool call past the message's limit: the provider's fixed code for its own search
+ * (`max_uses_exceeded`, the whole summary), or the first line the runner writes for Hotend's
+ * search service tool refused with the core's code `research_message_cap_reached`.
+ */
+function webLimitReached(summary: string): boolean {
+  return summary === "max_uses_exceeded" || summary.startsWith("error (research_message_cap_reached)");
+}
 
 export type RunStatus = "running" | "done" | "budget" | "cancelled" | "error";
 
@@ -172,7 +180,7 @@ export function reduceRun(run: RunState, event: RunEvent): RunState {
                     state: agent.ok ? "ok" : "refused",
                     ...(!agent.ok &&
                     (agent.name === "web_search" || agent.name === "web_fetch") &&
-                    agent.summary === WEB_LIMIT_CODE
+                    webLimitReached(agent.summary)
                       ? { limitReached: true }
                       : {}),
                   }

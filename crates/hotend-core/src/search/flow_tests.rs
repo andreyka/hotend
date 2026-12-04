@@ -279,7 +279,7 @@ async fn a_local_model_researches_through_keenable_and_then_tavily() {
     .await;
     let entries = log(&tmp, &project);
     assert!(tool_text(&entries[0]).starts_with("web_search: 1 result from Tavily"));
-    assert!(tool_text(&entries[1]).starts_with("\"research_cap_reached\""));
+    assert!(tool_text(&entries[1]).starts_with("\"research_message_cap_reached\""));
     assert!(tool_text(&entries[2]).contains("Nozzle 0.4 mm. Bed 60 C."));
     {
         let seen = seen.lock().unwrap();

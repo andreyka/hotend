@@ -32,6 +32,10 @@ pub(crate) struct WebFailure {
     pub message: String,
 }
 
+/// The code of a search or page read past the message's own limit (the project's allowance
+/// answers `research_cap_reached`). The window tells this refusal apart by this code alone.
+pub const MESSAGE_CAP_CODE: &str = "research_message_cap_reached";
+
 fn failure<T>(code: &'static str, message: impl Into<String>) -> Result<T, WebFailure> {
     Err(WebFailure {
         code,
@@ -424,7 +428,7 @@ impl ServiceGrant {
         }
         if self.used().searches >= self.spec.searches_per_run {
             return failure(
-                "research_cap_reached",
+                MESSAGE_CAP_CODE,
                 format!(
                     "this message has used its {} web searches; go on with what you found or \
                      ask the maker",
@@ -581,7 +585,7 @@ impl ServiceGrant {
         }
         if self.used().fetches >= self.spec.fetches_per_run {
             return failure(
-                "research_cap_reached",
+                MESSAGE_CAP_CODE,
                 format!(
                     "this message has used its {} page reads; go on with what you found or ask \
                      the maker",

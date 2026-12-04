@@ -407,7 +407,7 @@ fn decide(request: &Request) -> Answer {
             n @ 0..4 => Answer::Call("web_search", json!({"query": format!("query {n}")})),
             _ => {
                 assert!(
-                    last("web_search").contains("research_cap_reached"),
+                    last("web_search").starts_with("error (research_message_cap_reached)"),
                     "{}",
                     last("web_search")
                 );

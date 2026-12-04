@@ -80,4 +80,21 @@ describe("a web step past the message's limit", () => {
     // Only the two web steps read the code; another tool's summary is never looked at.
     expect(ended("record_source", false, "max_uses_exceeded")).toBe(S.steps.sourceFailed);
   });
+
+  // With a search service the search is Hotend's own tool: the runner's first line of a refusal
+  // is "error (<code>): ...", and the core's code for the message's cap is its own.
+  it("says the same for a search service's tool refused at the message's cap", () => {
+    const capped = "error (research_message_cap_reached): this message has used its 3 web searches; go on with what you found or ask the maker";
+    expect(ended("web_search", false, capped)).toBe(S.steps.searchLimit);
+    expect(ended("web_fetch", false, "error (research_message_cap_reached): this message has used its 2 page reads")).toBe(S.steps.fetchLimit);
+    // The project's allowance, another refusal, or the code anywhere but first is a failure.
+    for (const summary of [
+      "error (research_cap_reached): this project has used its web research allowance",
+      "error (search_unavailable): the search service did not answer",
+      "web_search: 1 result from Tavily; error (research_message_cap_reached)",
+      " error (research_message_cap_reached)",
+    ]) {
+      expect(ended("web_search", false, summary)).toBe(S.steps.searchFailed);
+    }
+  });
 });

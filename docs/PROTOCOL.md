@@ -2065,8 +2065,8 @@ service; the result is the service's answer framed as data from the web. Their f
 local or intranet name, a port other than the usual one; outside the project's site limits;
 a model-sharing site (docs/WEB_RESEARCH.md section 17); not that very address, query string
 included, as a search found it, the maker wrote it or a stored source has it; or the service read the page at another address that breaks one of
-these rules, and its text was not used), `research_cap_reached` (the per-message cap, or the
-project's allowance, checked before every call), `search_key_missing`, `search_key_rejected`, `search_rate_limited`,
+these rules, and its text was not used), `research_message_cap_reached` (the per-message cap),
+`research_cap_reached` (the project's allowance, checked before every call), `search_key_missing`, `search_key_rejected`, `search_rate_limited`,
 `search_out_of_credits`, `page_unavailable`, `search_refused`, `search_unavailable`,
 `search_timeout`, `search_response_too_large`, `search_redirect_refused`,
 `search_bad_response`, `storage_error`. None of them counts as a refusal.

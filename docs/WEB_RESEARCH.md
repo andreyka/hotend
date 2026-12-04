@@ -110,8 +110,10 @@ research notes block of section 5, which holds no address and no text a page wro
 - The window's step line for such a call says the message's limit was reached ("Search
   limit for this message reached. Send another message to search more.", and the same for
   a page read) instead of "Could not search the web". It tells the two apart by one thing
-  only: whether the tool's summary equals the fixed code `max_uses_exceeded`. Nothing else
-  of a tool's summary is ever shown.
+  only: whether the tool's summary equals the provider's fixed code `max_uses_exceeded`, or,
+  with a search service, starts with `error (research_message_cap_reached)`, the core's own
+  code for its per-message cap (section 16), which the runner puts first. Neither a page nor
+  the model writes that line. Nothing else of a tool's summary is ever shown.
 - The top level of an Anthropic request is an allow list: `model`, `max_tokens`, `messages`,
   `system`, `tools`, `tool_choice`, `stream`, `thinking`, `output_config`, `metadata`,
   `cache_control`, `stop_sequences`. Any other field is refused with its name, with or
@@ -814,7 +816,9 @@ print confirmation, the agreement before anything is searched. What differs with
   each page's text as its page text, so the quote check of `record_source` is exact for every
   page (`evidence: page_text` or `citation`).
 - Caps: a run may make `searches_per_turn` searches and `fetches_per_turn` page reads; past
-  them the tool answers `research_cap_reached`. A call that reached the service counts, also
+  them the tool answers `research_message_cap_reached` (the window's step then says the
+  message's limit was reached, as for the provider's `max_uses_exceeded`). A call that reached
+  the service counts, also
   when it failed. The project's counters, `budget_used` and `stopped` are as in section 4,
   with one difference: before every call the core reads the project's counters, and once
   the project's searches, fetches or result bytes reach their allowance nothing more is sent
