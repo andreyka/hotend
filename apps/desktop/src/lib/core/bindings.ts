@@ -578,6 +578,8 @@ export type FixRequest = {
 	 *  does not measure: the measure rows and the test piece come first.
 	 */
 	measure_first: boolean,
+	/**  How many times a fix of this report was already sent. */
+	asked: number,
 };
 
 /**  A guessed size a fit reported too tight or too loose rests on: one measure row. */

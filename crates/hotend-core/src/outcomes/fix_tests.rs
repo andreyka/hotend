@@ -429,6 +429,54 @@ async fn the_version_a_fix_run_makes_names_the_report_it_answers() {
     assert!(answered_by(f.store(), &other, v2).unwrap().is_none());
 }
 
+/// The proposal says how many fixes of its report were already sent (the link entries that name
+/// it), and its message stays the same, so it can be sent again; another report's links do not
+/// count.
+#[tokio::test]
+async fn the_proposal_counts_the_fixes_already_asked_for_its_report() {
+    let f = fixture().await;
+    let v1 = f.version(&shell_result(), "pla-generic", None);
+    let job = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    report(&f, &job, "defects", &["stringing"], vec![], None).await;
+    let before = listed(&f, &job).await.fix_request.unwrap();
+    assert_eq!(before.asked, 0);
+    let link = |run: &str, report_id: &str| {
+        f.store()
+            .audit(NewAudit {
+                project_id: Some(f.project.clone()),
+                run_id: Some(run.to_owned()),
+                kind: FIX_AUDIT_KIND,
+                name: FIX_AUDIT_NAME.to_owned(),
+                args_sha256: None,
+                outcome: "ok".to_owned(),
+                detail: serde_json::json!({"report": report_id, "job": job, "version": v1}),
+            })
+            .unwrap();
+    };
+    link("run-1", &before.report_id);
+    link("run-2", &before.report_id);
+    link("run-3", "another-report");
+    let after = listed(&f, &job).await.fix_request.unwrap();
+    assert_eq!(after.asked, 2);
+    assert_eq!(after.message, before.message);
+    assert_eq!(after.report_id, before.report_id);
+    // Asked before or not, the same proposal still passes the check (and stops at the
+    // missing provider of this fixture).
+    let error = f
+        .core
+        .message_send_answering(&f.project, &after.message, Some(&after.report_id))
+        .await
+        .map(drop)
+        .unwrap_err();
+    assert!(matches!(error, CoreError::NotConfigured(_)), "{error:?}");
+}
+
 /// Only a person's press sends a fix: no tool of the assistant has a name of the kind, and
 /// no code the assistant's tools run (the gateway, the agent and the research tools) reaches
 /// the send that answers a report or writes its link.

@@ -457,7 +457,7 @@ describe("the fix proposal under a report", () => {
   });
 
   it("shows the whole message before sending and sends it unchanged with the report's id", async () => {
-    const fix = { report_id: "o1", message: MESSAGE, measure_first: false };
+    const fix = { report_id: "o1", message: MESSAGE, measure_first: false, asked: 0 };
     const acts = show(reported(fix));
     expect(screen.queryByTestId("fix-message")).toBeNull();
     expect(screen.queryByTestId("fix-measure-first")).toBeNull();
@@ -475,22 +475,32 @@ describe("the fix proposal under a report", () => {
   });
 
   it("sends nothing on Cancel", () => {
-    const acts = show(reported({ report_id: "o1", message: MESSAGE, measure_first: false }));
+    const acts = show(reported({ report_id: "o1", message: MESSAGE, measure_first: false, asked: 0 }));
     fireEvent.click(screen.getByTestId("fix-ask"));
     fireEvent.click(screen.getByTestId("fix-cancel"));
     expect(acts.askFix).not.toHaveBeenCalled();
     expect(screen.queryByTestId("fix-message")).toBeNull();
   });
 
+  it("says how many fixes of this report were already asked for, and still offers one", () => {
+    show(reported({ report_id: "o1", message: MESSAGE, measure_first: false, asked: 2 }));
+    expect(screen.getByTestId("fix-asked").textContent).toBe(S.print.report.fix.asked(2));
+    expect(S.print.report.fix.asked(1)).toContain("once");
+    expect(screen.getByTestId("fix-ask")).toBeTruthy();
+    cleanup();
+    show(reported({ report_id: "o1", message: MESSAGE, measure_first: false, asked: 0 }));
+    expect(screen.queryByTestId("fix-asked")).toBeNull();
+  });
+
   it("puts measuring first when a wrong fit rests on an unmeasured guess", () => {
-    show(reported({ report_id: "o1", message: MESSAGE, measure_first: true }));
+    show(reported({ report_id: "o1", message: MESSAGE, measure_first: true, asked: 0 }));
     expect(screen.getByTestId("fix-measure-first").textContent).toBe(S.print.report.fix.measureFirst);
   });
 
   it("shows the core's refusal and keeps the preview open", async () => {
     const acts = actions();
     acts.askFix.mockImplementation(() => Promise.reject({ message: "answers: this fix request is no longer the one for that print; ask for a fix again from the Print panel" }));
-    show(reported({ report_id: "o1", message: MESSAGE, measure_first: false }), undefined, acts);
+    show(reported({ report_id: "o1", message: MESSAGE, measure_first: false, asked: 0 }), undefined, acts);
     fireEvent.click(screen.getByTestId("fix-ask"));
     await act(async () => {
       fireEvent.click(screen.getByTestId("fix-send"));

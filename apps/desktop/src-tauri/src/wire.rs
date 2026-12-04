@@ -1395,6 +1395,8 @@ pub struct FixRequest {
     /// True when a fit the report calls too tight or too loose rests on a guessed size it
     /// does not measure: the measure rows and the test piece come first.
     pub measure_first: bool,
+    /// How many times a fix of this report was already sent.
+    pub asked: u32,
 }
 
 /// The report of an earlier print a version was made to answer

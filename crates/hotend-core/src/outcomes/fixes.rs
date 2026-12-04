@@ -55,6 +55,10 @@ pub struct FixRequest {
     /// True when a fit or size the report calls too tight or too loose rests on a guessed size
     /// it does not measure: the measure rows and the test piece come first.
     pub measure_first: bool,
+    /// How many times a fix of this report was already sent (its link entries): the offer
+    /// says so, so that the same fix is not paid for twice unknowingly. It may still be sent.
+    #[serde(default)]
+    pub asked: u32,
 }
 
 /// The report a version answers, for its print review.
@@ -154,6 +158,9 @@ pub fn fix_of(store: &Store, reports: &[PrintOutcomeRecord]) -> Option<FixReques
         report_id: newest.id.clone(),
         message: fix_message(store, newest, first),
         measure_first: first,
+        asked: store
+            .fix_requests_of_report(&newest.project_id, &newest.id)
+            .unwrap_or(0),
     })
 }
 

@@ -259,6 +259,44 @@ impl Store {
             .transpose()
     }
 
+    /// How many fixes of report `report_id` were sent: the project's
+    /// [`crate::outcomes::FIX_AUDIT_NAME`] entries that name it.
+    pub fn fix_requests_of_report(
+        &self,
+        project_id: &str,
+        report_id: &str,
+    ) -> Result<u32, StoreError> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT detail_json FROM audit WHERE project_id = ?1 AND kind = ?2 AND name = ?3 \
+             AND outcome = 'ok'",
+        )?;
+        let rows = statement.query_map(
+            params![
+                project_id,
+                crate::outcomes::FIX_AUDIT_KIND,
+                crate::outcomes::FIX_AUDIT_NAME
+            ],
+            |row| row.get::<_, String>(0),
+        )?;
+        let mut count = 0u32;
+        for detail in rows {
+            let names = serde_json::from_str::<serde_json::Value>(&detail?)
+                .ok()
+                .and_then(|detail| {
+                    detail
+                        .get("report")
+                        .and_then(serde_json::Value::as_str)
+                        .map(|id| id == report_id)
+                })
+                .unwrap_or(false);
+            if names {
+                count = count.saturating_add(1);
+            }
+        }
+        Ok(count)
+    }
+
     /// The report the run that made version `version` of a project was sent to answer: the
     /// run is the one of the version's first successful `version` audit entry (a person's
     /// own change has no run), and the report is named by that run's first

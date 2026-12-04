@@ -951,6 +951,7 @@ export const S = {
         sending: "Sending…",
         cancel: "Cancel",
         sent: "Sent. The assistant's answer is in the chat; a new version names this report in its print review.",
+        asked: (n: number) => (n === 1 ? "You already asked for a fix of this report once. Asking again sends it again." : `You already asked for a fix of this report ${n} times. Asking again sends it again.`),
       },
     },
     // The report of an earlier print a version was made to answer (`PrintReview.answers`).

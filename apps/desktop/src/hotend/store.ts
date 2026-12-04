@@ -336,24 +336,30 @@ export function createHotendStore(client: CoreClient): HotendStore {
     const isOpen = (projectId: string) => openId() === projectId;
 
     // One way to send a message, for the composer and for a report's fix proposal
-    // (`answers`: the report's id). Answers the refusal when it was not sent.
+    // (`answers`: the report's id). Answers the refusal when it was not sent. A fix proposal
+    // is not the maker's typing: until it is sent it touches neither the message the composer
+    // takes back nor the chat's send error, so a refusal shows in the offer alone.
     const send = async (text: string, measured: NotApplied | undefined, answers: string | null): Promise<ApiError | null> => {
       const projectId = openId();
       if (projectId === undefined) return null;
+      const typed = answers === null;
       measuring = measured ? { ...measured, versions: get().project?.versions.length ?? 0 } : null;
-      set({ sent: text, lastMessage: text, sendError: null, error: null, look: null, refused: null, rebuildError: null, notApplied: null });
+      const cleared = { error: null, look: null, refused: null, rebuildError: null, notApplied: null };
+      set(typed ? { sent: text, lastMessage: text, sendError: null, ...cleared } : { sent: text, ...cleared });
       try {
         const { run_id } = await client.message_send(projectId, text, answers);
+        // A fix that went: "try again" after a failed run sends its text once more.
+        if (!typed) set({ lastMessage: text, sendError: null });
         noteLiveRun(projectId, run_id);
         // The first events may have arrived before this answer did.
         if (get().runs[projectId]?.runId !== run_id) putRun(projectId, startRun(run_id, projectId));
         return null;
       } catch (thrown) {
-        // The message was not sent: the composer takes it back (Conversation.tsx), so
-        // that nothing the maker typed is lost.
+        // The message was not sent: the composer takes a typed one back (Conversation.tsx),
+        // so that nothing the maker typed is lost.
         measuring = null;
         const error = toApiError(thrown);
-        set({ sent: null, sendError: error });
+        set(typed ? { sent: null, sendError: error } : { sent: null });
         return error;
       }
     };

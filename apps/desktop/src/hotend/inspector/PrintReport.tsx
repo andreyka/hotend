@@ -324,6 +324,11 @@ export function FixOffer({ job, onAsk }: { job: PrintJob; onAsk: ReportActions["
           <span className="min-w-0 flex-1">{S.print.report.fix.measureFirst}</span>
         </p>
       ) : null}
+      {fix.asked > 0 && !done ? (
+        <p className="t-ui text-app-text-2" data-testid="fix-asked">
+          {S.print.report.fix.asked(fix.asked)}
+        </p>
+      ) : null}
       {done ? (
         <p className="t-ui" role="status" data-testid="fix-sent">
           {S.print.report.fix.sent}

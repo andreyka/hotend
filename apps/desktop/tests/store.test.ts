@@ -183,7 +183,7 @@ describe("the Hotend store", () => {
     await store.getState().openProject(PROJECT);
     await store.getState().sendMessage("Make it taller");
     expect(message_send).toHaveBeenLastCalledWith(PROJECT, "Make it taller", null);
-    await store.getState().askFix({ report_id: "o1", message: "Please propose ONE change", measure_first: false });
+    await store.getState().askFix({ report_id: "o1", message: "Please propose ONE change", measure_first: false, asked: 0 });
     expect(message_send).toHaveBeenLastCalledWith(PROJECT, "Please propose ONE change", "o1");
     expect(store.getState().sent).toBe("Please propose ONE change");
   });
@@ -192,7 +192,7 @@ describe("the Hotend store", () => {
     const refusal: ApiError = { kind: "invalid_input", message: "answers: this fix request is no longer the one for that print", next_step: "Ask for a fix again." };
     const store = createHotendStore(cableBoxClient({ message_send: vi.fn().mockRejectedValue(refusal) }));
     await store.getState().openProject(PROJECT);
-    await expect(store.getState().askFix({ report_id: "o1", message: "x", measure_first: false })).rejects.toEqual(refusal);
+    await expect(store.getState().askFix({ report_id: "o1", message: "x", measure_first: false, asked: 0 })).rejects.toEqual(refusal);
     expect(store.getState().run).toBeNull();
   });
 });

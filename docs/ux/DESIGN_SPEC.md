@@ -1068,7 +1068,9 @@ says measuring it or printing its test piece beats a guess, and the button is th
 kind. The button opens the core's message in full, in a bordered read-only block under "This
 message goes to the assistant, and with it to your AI provider:", with `Send` and `Cancel`;
 only `Send` sends it, unchanged, through the chat's own send, and a refusal shows in the inline
-error style with the message still open. The Print review of a version made to answer a report
+error style with the message still open (never in the chat's message box or its error card). A
+report whose fix was already asked for says so in one line ("You already asked for a fix of
+this report once. Asking again sends it again.") and still offers the button. The Print review of a version made to answer a report
 names it first: "This version answers your report of v1 (2026-12-04): printed with defects:
 stringing." A whole part on a real printer reported fine is followed by "Keep these sticking
 settings as proven", the printer, plate and material, the proven settings it would replace
