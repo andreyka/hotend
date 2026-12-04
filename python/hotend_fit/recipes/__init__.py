@@ -14,9 +14,9 @@ from __future__ import annotations
 def list_recipes() -> list[str]:
     """The recipes for common maker tasks, each a short model script to start from, found by
     `read_docs` under `hotend_fit.recipes.<name>`: board_on_standoffs, box_screw_lid,
-    box_snap_lid, cable_slot, device_stand, divider_tray, drawer_organiser, fillet_refused,
-    heat_set_insert, hinge_pin, keyhole_hanger, knob_d_shaft, label_recess, magnet_pocket,
-    port_opening, side_text, snap_hook_closure, spacer_washer, split_two_parts,
+    box_snap_lid, cable_slot, device_case, device_stand, divider_tray, drawer_organiser,
+    fillet_refused, heat_set_insert, hinge_pin, keyhole_hanger, knob_d_shaft, label_recess,
+    magnet_pocket, port_opening, side_text, snap_hook_closure, spacer_washer, split_two_parts,
     teardrop_hole, tube_clip, vented_wall, wall_bracket."""
     import pkgutil
 

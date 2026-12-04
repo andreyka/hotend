@@ -2,7 +2,7 @@
 
 Each one builds through the engine worker as the core runs it, inside the real
 `hotend-sandbox` engine profile when the launcher is built (the plain worker otherwise), at
-its defaults in PLA and in PETG, with the check options a print of the product asks for
+its defaults in PLA and in PETG (device_case in TPU too, its other branch), with the check options a print of the product asks for
 (orientation as prepared, contract, undeclared joints): no check fails, the joints and fit
 classes are the expected ones, the warnings are exactly the known ones, and a build stays
 under the time limit. Two or three facts of each are measured on the solid built in this
@@ -48,6 +48,8 @@ SHOWN_CHARS = 1500
 PRODUCT_CHECKS = {"enabled": True, "min_wall": 0.8, "verify_determinism": False,
                   "orientation": "prepared", "contract": True, "undeclared_joints": True}
 FAMILIES = {"PLA": "pla-basic", "PETG": "petg-hf"}
+# The material id of each family a recipe is built in; TPU only for device_case.
+MATERIAL_IDS = {**FAMILIES, "TPU": "tpu-95a"}
 # What a maker would ask, in plain words, and the recipe that must answer it.
 QUESTIONS = {
     "box_snap_lid": "box with a snap lid",
@@ -73,6 +75,7 @@ QUESTIONS = {
     "device_stand": "phone stand",
     "spacer_washer": "spacer for a screw",
     "tube_clip": "clip for a tube",
+    "device_case": "phone case that grips the phone",
 }
 # Words that are only in a recipe's Tags line: each finds its recipe first of every kind.
 TAG_ONLY = {"pcb": "board_on_standoffs", "organizer": "drawer_organiser",
@@ -92,13 +95,14 @@ JOINTS = {
     "snap_hook_closure": ("snap_hook", 2, {"slide", "snap", "loose"}),
 }
 # The cards the single-half recipes use (no joint to count).
-SINGLE = {"vented_wall": "vent_grid", "port_opening": "port_cutout"}
+SINGLE = {"vented_wall": "vent_grid", "port_opening": "port_cutout", "device_case": "spring_lip"}
 # The recipes that take a gap from ctx.fit.clearance without a card: fit_pairs says so.
 UNVERIFIED = {"keyhole_hanger", "magnet_pocket", "cable_slot", "knob_d_shaft", "wall_bracket",
               "spacer_washer", "tube_clip", "drawer_organiser", "label_recess", "device_stand"}
 # Builds beyond the defaults: the fillet recipe's default radius is refused on purpose, so
 # its fallback runs; with a radius the rim takes, the first fillet does.
-EXTRA = {"fillet_taken": ("fillet_refused", {"radius": 0.5}, "PLA")}
+EXTRA = {"fillet_taken": ("fillet_refused", {"radius": 0.5}, "PLA"),
+         "device_case-TPU": ("device_case", {}, "TPU")}
 
 
 def run_recipe(root: Path, name: str, recipe: str, params: dict, family: str) -> tuple[dict, float]:
@@ -106,7 +110,7 @@ def run_recipe(root: Path, name: str, recipe: str, params: dict, family: str) ->
     job.mkdir()
     shutil.copy(RECIPES / f"{recipe}.py", job / "model.py")
     request_context = context()
-    request_context["material"] = {"id": FAMILIES[family], "family": family}
+    request_context["material"] = {"id": MATERIAL_IDS[family], "family": family}
     request = {
         "protocol": 0, "op": "build", "model_path": "model.py", "params": params,
         "context": request_context,
@@ -188,8 +192,13 @@ def test_the_recipe_builds_in_the_worker_and_no_check_fails(built, name, family)
     assert all(c["status"] == "pass" for c in pairs)
     contract = [c for c in result["checks"] if c["id"] == "contract"
                 and c["status"] != "skipped"]
-    assert len(contract) == (1 if name == "box_screw_lid" else 0)
-    assert all("is met" in c["message"] for c in contract)
+    assert len(contract) == (1 if name in ("box_screw_lid", "device_case") else 0)
+    if name == "device_case":
+        # A hold rests on a guessed margin: never a plain pass, never a fail on a guess.
+        assert [c["status"] for c in contract] == ["warn"]
+        assert "It rests on a guess: The 0.3 mm the lip must reach" in contract[0]["message"]
+    else:
+        assert all("is met" in c["message"] for c in contract)
     unverified = [c for c in result["checks"] if c["id"] == "fit_pairs"
                   and c["data"].get("kind") == "unverified"]
     assert bool(unverified) is (name in UNVERIFIED)
@@ -200,6 +209,44 @@ def test_the_recipe_builds_in_the_worker_and_no_check_fails(built, name, family)
 def test_the_warnings_are_exactly_the_known_ones(built, name, family):
     result, _ = built[f"{name}-{family}"]
     assert warns(result) == WARNS[name], warns(result)
+
+
+def pocket_row(result: dict) -> dict:
+    (row,) = [c for c in result["checks"] if c["id"] == "reference_fit"
+              and c["data"].get("kind") == "pocket"]
+    return row
+
+
+def test_13_device_case_branches_by_family(built):
+    """One script, two branches. In TPU the hold is drawn as a stretch fit with no cuts; in PLA
+    and PETG as a snug fit whose lip springs on corner cuts, its corners cleared of lip. On a
+    printer that is not calibrated the PLA bend passes as drawn but not at the tightest gap
+    (not decided, never a failure), and the PETG bend passes there too. The brief takes each
+    family's own entry and says what was built."""
+    tpu, _ = built["device_case-TPU"]
+    assert tpu["status"] == "ok", tpu.get("error")
+    assert [c for c in tpu["checks"] if c["status"] == "fail"] == []
+    data = pocket_row(tpu)["data"]
+    assert data["fit_class"] == "hold" and data["resolved_as"] == "stretch"
+    assert data["held"]["way"] == "stretch" and data["held"]["bound"]["kind"] == "stretch"
+    assert tpu["use_brief"]["material"]["way"] == "stretch" and tpu["use_brief"]["built"] == "stretch"
+    for family in FAMILIES:
+        result, _ = built[f"device_case-{family}"]
+        data = pocket_row(result)["data"]
+        assert data["fit_class"] == "hold" and data["resolved_as"] == "snug", family
+        held = data["held"]
+        bound = held["bound"]
+        assert held["way"] == "spring_cuts" and bound["corner_lip"] is False, bound
+        assert bound["at_corners"] and len(bound["slots"]) == 4 and bound["uncut_slots"] == 0
+        state, removable = {"PLA": ("not_decided", "question"),
+                            "PETG": ("passes", "met_on_guess")}[family]
+        assert bound["state"] == state, bound
+        assert bound["strain_drawn"] < 0.7 * bound["limit"], bound  # headroom as drawn
+        needs = {need["need"]: need["state"] for need in result["use_brief"]["needs"]}
+        assert needs["removable"] == removable
+        assert result["use_brief"]["material"]["way"] == "spring_cuts"
+        assert result["use_brief"]["built"] == "spring_cuts"
+        assert result["use_brief"]["family"] == family
 
 
 def test_a_fillet_the_kernel_refuses_falls_back_and_still_builds(built):
@@ -339,6 +386,25 @@ def facts_device_stand(parts, p, r):
                   key=lambda f: f.center().Y)
     assert len(ends) == 2 and ends[0].area == pytest.approx(ends[1].area, rel=1e-9)
     assert stand.volume == pytest.approx(ends[0].area * p.width, rel=1e-6)
+
+
+def facts_device_case(parts, p, r):
+    case = parts["case"]
+    top = case.bounding_box().max.Z
+    wall, cut = 1.2, 12.0                                   # the recipe's design choices
+    (pocket,) = r.pockets
+    # PLA: a slot at each corner, through the middle of the wall, from the rim `cut` deep.
+    slots = pocket.spring_lip["at"]
+    assert len(slots) == 4 and {(u > 0, v > 0) for u, v, _, _ in slots} == {
+        (True, True), (True, False), (False, True), (False, False)}
+    for u, v, du, dv in slots:
+        x, y = u + du * (pocket.offset + wall / 2), v + dv * (pocket.offset + wall / 2)
+        assert not inside(case, x, y, top - 0.5) and not inside(case, x, y, top - cut + 0.3)
+        assert inside(case, x, y, top - cut - 0.3)
+    # The lip, two thirds of the TPU lip, reaches over the phone's side.
+    assert inside(case, 40.0 - p.lip / 4, 0, top - 0.5)          # the lip over the edge
+    assert not inside(case, 40.0 - p.lip, 0, top - 0.5)          # and no further
+    assert inside(case, 40.0 + 0.4 + wall / 2, 0, top - cut - 0.5)  # the wall below the cut
 
 
 def facts_divider_tray(parts, p, r):
@@ -725,4 +791,7 @@ WARNS: dict[str, list[tuple[str, str, str]]] = {
                      ("reference_fit", "provenance", ""), ("small_features", "", "dock")],
     "snap_hook_closure": [ROBUST, ("overhangs", "", "box"), ("overhangs", "", "lid")],
     "vented_wall": [("overhangs", "", "box")],
+    "device_case": [("contract", "requirement", ""), ("overhangs", "", "case"),
+                    ("reference_fit", "component", ""), ("reference_fit", "pocket", ""),
+                    ("reference_fit", "provenance", ""), ("small_features", "", "case")],
 }
