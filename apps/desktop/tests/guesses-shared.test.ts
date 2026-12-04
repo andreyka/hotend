@@ -6,14 +6,22 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import type { EngineResult, Guess } from "@/lib/core";
+import type { EngineResult, Guess, ProvenGuess } from "@/lib/core";
 import { sized } from "@/hotend/format";
 import { GUESS_LINES, guessLine, shownGuesses } from "@/hotend/inspector/PrintPanel";
 import { proofOf } from "@/hotend/proof";
 import { S } from "@/hotend/strings";
 
 type Picks = { kinds: string; picked: number[]; more: number };
-type Fixture = { guess_lines: number; result: EngineResult; entries: Guess[]; lines: string[]; picks: Picks[] };
+type Fixture = {
+  guess_lines: number;
+  result: EngineResult;
+  entries: Guess[];
+  lines: string[];
+  picks: Picks[];
+  proven: ProvenGuess[];
+  proven_left: number[];
+};
 
 const fixture = JSON.parse(
   readFileSync(join(import.meta.dirname, "../../../crates/hotend-core/tests/fixtures/guesses.json"), "utf8"),
@@ -36,6 +44,14 @@ describe("the guesses of the shared fixture", () => {
     }));
     expect(window).toEqual(core);
     expect(proof.toMeasure).toBe(fixture.entries.length);
+  });
+
+  it("leave out the guesses a report of a print proves, by the core's key", () => {
+    const left = proofOf(fixture.result, fixture.proven).guesses.map((guess) => guess.label);
+    expect(left).toEqual(fixture.proven_left.map((at) => fixture.entries[at]?.label));
+    expect(proofOf(fixture.result, fixture.proven).toMeasure).toBe(fixture.proven_left.length);
+    // Without proofs nothing is left out.
+    expect(proofOf(fixture.result, []).guesses).toHaveLength(fixture.entries.length);
   });
 
   it("show the dialog's lines, picked by the core's rule, with the core's bound", () => {

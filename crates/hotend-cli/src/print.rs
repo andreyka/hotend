@@ -228,6 +228,10 @@ pub fn shown_text(review: &PrintReview) -> String {
     for guess in hotend_core::guesses::lines(&review.guesses) {
         line(guess);
     }
+    // The guesses the person's own report of a print proves, apart, as the dialog shows them.
+    for proven in hotend_core::outcomes::proven_lines(&review.proven) {
+        line(proven);
+    }
     out
 }
 

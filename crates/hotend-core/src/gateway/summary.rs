@@ -94,7 +94,11 @@ impl Gateway {
                     &self
                         .modeler
                         .version_detail(project_id, version)
-                        .map(|detail| crate::guesses::guesses(&detail.result))
+                        .map(|detail| {
+                            self.modeler
+                                .guesses_of(project_id, version, &detail.result)
+                                .0
+                        })
                         .unwrap_or_default(),
                 ),
                 slice_row: None,

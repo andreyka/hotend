@@ -1,5 +1,5 @@
 {
-  "about": "One engine result read by the core (src/guesses.rs) and the window (apps/desktop/tests/guesses-shared.test.ts): both must list these entries in this order, show these lines and keep this bound. A synthetic case of 100 x 60 x 10 mm around the sample phone: a guessed size whose requirement has a note, three more guessed sizes requirements rest on, a requirement not met (its size comes with the unlisted ones), a requirement that is itself a guess, a fit not yet tried that cannot be checked, a checkable fit (a note, no entry), two questions of the sample phone's data word for word, and two guessed sizes no requirement lists. Four entries with no size behind them and four sizes a requirement rests on: the six lines take turns between them, the unlisted sizes are counted. Each entry names its guessed size (`name`, null for an entry with no size behind it). `picks`: which entries of a list get a line, both sides building entry i from letter i of `kinds` (a: no size behind it, s: a guessed size a requirement rests on, u: a guessed size no requirement lists).",
+  "about": "One engine result read by the core (src/guesses.rs) and the window (apps/desktop/tests/guesses-shared.test.ts): both must list these entries in this order, show these lines and keep this bound. A synthetic case of 100 x 60 x 10 mm around the sample phone: a guessed size whose requirement has a note, three more guessed sizes requirements rest on, a requirement not met (its size comes with the unlisted ones), a requirement that is itself a guess, a fit not yet tried that cannot be checked, a checkable fit (a note, no entry), two questions of the sample phone's data word for word, and two guessed sizes no requirement lists. Four entries with no size behind them and four sizes a requirement rests on: the six lines take turns between them, the unlisted sizes are counted. Each entry names its guessed size (`name`, null for an entry with no size behind it). `proven`: guesses a person's own report of a print proves; both sides leave them out of the entries by the same key (a size by its name, a question by its requirement), `proven_left` are the places of the entries left, and `proven_lines` are the proven guesses' lines. `picks`: which entries of a list get a line, both sides building entry i from letter i of `kinds` (a: no size behind it, s: a guessed size a requirement rests on, u: a guessed size no requirement lists).",
   "guess_lines": 6,
   "result": {
     "protocol": 0,
@@ -142,6 +142,15 @@
     {"name": "cam_h", "label": "Camera height", "value": 20.0, "unit": "mm", "note": null, "requirement": null},
     {"name": "angle", "label": "Angle", "value": 30.0, "unit": "deg", "note": null, "requirement": null},
     {"name": "lip", "label": "Lip", "value": 2.0, "unit": "mm", "note": null, "requirement": null}
+  ],
+  "proven": [
+    {"guess": {"name": "cam_w", "label": "Camera width", "value": 60.0, "unit": "mm", "note": "width of the bump, to where the back is flat", "requirement": "camera_opening"}, "day": "2026-12-01", "test_piece": null, "delivery": "export_to_folder", "version": 1},
+    {"guess": {"name": null, "label": "Strap slot of case (12 mm) was guessed. Please measure it.", "value": null, "unit": "", "note": null, "requirement": "strap_slot"}, "day": "2026-12-02", "test_piece": "camera", "delivery": "bambu_connect", "version": 1}
+  ],
+  "proven_left": [1, 3, 4, 5, 6, 7, 8, 9, 10],
+  "proven_lines": [
+    "Proven by a print: Camera width 60 mm (your own report of the whole part, 2026-12-01)",
+    "Proven by a print: Strap slot of case (12 mm) was guessed. Please measure it. (your own report of a test piece, 2026-12-02)"
   ],
   "lines": [
     "To measure: Strap slot of case (12 mm) was guessed. Please measure it.",

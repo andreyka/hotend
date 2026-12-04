@@ -185,6 +185,10 @@ pub struct VersionDetail {
     /// window shows these rows as they come, under the title of their kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub print_rows: Option<PrintRows>,
+    /// The guesses a person's own report of a print proves, each with that report; every
+    /// list of the version's guesses leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proven: Vec<ProvenGuess>,
     pub dir: String,
 }
 
@@ -1292,6 +1296,49 @@ pub struct PrintJob {
     /// While it takes one: the fits and guesses a report can answer about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub report_rows: Vec<ReportRow>,
+    /// What follows each fit the newest report says is too tight or too loose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fit_followups: Vec<FitFollowup>,
+}
+
+/// A guessed size a fit reported too tight or too loose rests on: one measure row.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct FollowupSize {
+    pub name: String,
+    pub label: String,
+    /// The value it was printed with.
+    pub value: Num,
+    pub unit: String,
+    /// What the person measured on the print, when the report says.
+    #[serde(default)]
+    pub measured: Option<Num>,
+}
+
+/// What follows a fit reported too tight or too loose: the guessed sizes it rests on and the
+/// test piece whose region tries it.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct FitFollowup {
+    pub requirement: String,
+    pub label: String,
+    /// `too_tight` or `too_loose`.
+    pub answer: String,
+    pub sizes: Vec<FollowupSize>,
+    #[serde(default)]
+    pub test_piece: Option<TestPieceRef>,
+}
+
+/// A guess a person's own report of a print proves, with that report.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ProvenGuess {
+    pub guess: Guess,
+    /// The day of the report, `YYYY-MM-DD`.
+    pub day: String,
+    /// The test piece the print was; `null` for the whole part.
+    #[serde(default)]
+    pub test_piece: Option<String>,
+    pub delivery: String,
+    /// The version that was printed.
+    pub version: u32,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -1365,6 +1412,10 @@ pub struct PrintReview {
     /// rests on first. Shown above the confirmation; they do not stop the print.
     #[serde(default)]
     pub guesses: Vec<Guess>,
+    /// The guesses a person's own report of a print proves, each with that report; not in
+    /// `guesses`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proven: Vec<ProvenGuess>,
     /// The test piece the job was sliced from; `null` for a job of the whole version.
     #[serde(default)]
     pub test_piece: Option<TestPieceFacts>,

@@ -19,7 +19,7 @@ base64 = "0.23.1"
 directories = "6.0.0"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
-jiff = { version = "1.0.0", default-features = false, features = ["std"] }
+jiff = { version = "1.0.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 jsonschema = { version = "0.61.2", default-features = false }
 keyring = "4.2.0"
 # `lan-status`: the read-only status listener (`hotend_printer::lan::StatusListener`), which

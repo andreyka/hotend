@@ -302,6 +302,11 @@ pub struct PrintReview {
     /// confirmation; they do not stop the print.
     #[serde(default)]
     pub guesses: Vec<crate::guesses::Guess>,
+    /// The guesses of this version a person's own report of a print proves, each with that
+    /// report (`crate::outcomes::guesses_with`); they are not in `guesses`. Show them apart,
+    /// as resting on that report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proven: Vec<crate::outcomes::ProvenGuess>,
     /// The test piece the job was sliced from (a region of the version, not the whole
     /// part), with its share of the whole version's print time; `None` for a job of the
     /// whole version. Show it with the title of the confirmation.
@@ -510,9 +515,14 @@ pub struct PrintJob {
     #[serde(default)]
     pub reportable: bool,
     /// While it takes a report: the fits and guesses the report can answer about, from the
-    /// job's decision.
+    /// job's decision. In a list only for the jobs the Print panel can show a form for
+    /// ([`crate::outcomes::shown_list`]); `print_status` always fills it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub report_rows: Vec<crate::outcomes::ReportRow>,
+    /// What follows each fit the newest report says is too tight or too loose: the guessed
+    /// sizes it rests on, to measure, and the test piece whose region tries it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fit_followups: Vec<crate::outcomes::FitFollowup>,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -527,6 +537,7 @@ impl From<PendingPrintJob> for PrintJob {
             outcomes_count: 0,
             reportable: false,
             report_rows: Vec::new(),
+            fit_followups: Vec::new(),
             detail: serde_json::from_value(job.detail).unwrap_or_default(),
             id: job.id,
             project_id: job.project_id,
@@ -938,7 +949,7 @@ impl Shared {
 
     /// A job as the facade shows it, with its reports ([`crate::outcomes::shown`]).
     fn shown(&self, job: PendingPrintJob) -> PrintJob {
-        crate::outcomes::shown(&self.store, &self.data, job)
+        crate::outcomes::shown(&self.store, &self.data, job, true)
     }
 
     fn emit(&self, job: &PendingPrintJob, event: PrintEvent) {
@@ -1393,14 +1404,15 @@ impl PrintService {
         self.shared.printer().wire_log().to_vec()
     }
 
+    /// The jobs of a project, newest first; the report form's rows only for the jobs the Print
+    /// panel can show a form for ([`crate::outcomes::shown_list`]).
     pub(crate) fn jobs(&self, project_id: &str) -> Result<Vec<PrintJob>, PrintError> {
-        Ok(self
-            .shared
-            .store
-            .list_pending_prints(project_id)?
-            .into_iter()
-            .map(|job| self.shared.shown(job))
-            .collect())
+        let jobs = self.shared.store.list_pending_prints(project_id)?;
+        Ok(crate::outcomes::shown_list(
+            &self.shared.store,
+            &self.shared.data,
+            jobs,
+        ))
     }
 
     pub(crate) fn job(&self, id: &str) -> Result<PrintJob, PrintError> {
@@ -1550,6 +1562,7 @@ impl PrintService {
             delivery: delivery.clone(),
             web_numbers: Vec::new(),
             guesses: Vec::new(),
+            proven: Vec::new(),
             test_piece: None,
             handoff: handoff_target,
         };

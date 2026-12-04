@@ -520,3 +520,547 @@ fn a_test_pieces_decision_holds_what_its_region_tries() {
         fit_hash("reference_fit", Some("slide"), &wider)
     );
 }
+
+impl Fixture {
+    /// Writes the decision a confirmation would keep for a job of `result`, as shown then.
+    fn decide(&self, job: &str, result: &Value) {
+        let result: EngineResult = serde_json::from_value(result.clone()).unwrap();
+        let decision = decision_of(&result, None, &guesses::guesses(&result), None);
+        assert!(
+            self.store()
+                .set_print_decision(job, &serde_json::to_string(&decision).unwrap())
+                .unwrap()
+        );
+    }
+
+    /// A report about `job` with `rows`, a few milliseconds after the one before.
+    async fn report(&self, job: &str, outcome: &str, defects: &[&str], rows: Vec<OutcomeAnswer>) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        self.core
+            .print_outcome_record(
+                job,
+                PrintOutcomeInput {
+                    outcome: outcome.into(),
+                    defects: defects.iter().map(|defect| (*defect).to_owned()).collect(),
+                    rows,
+                    words: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    /// The names (or, for a question, the requirements) of the guesses of version `number`
+    /// that a report of a print proves.
+    async fn proven(&self, number: u32) -> Vec<String> {
+        self.core
+            .version_get(&self.project, number)
+            .await
+            .unwrap()
+            .proven
+            .into_iter()
+            .map(|entry| entry.guess.name.or(entry.guess.requirement).unwrap())
+            .collect()
+    }
+}
+
+/// The shell with the camera width `cam_w`.
+fn shell_with(cam_w: f64) -> Value {
+    let mut result = shell_result();
+    result["params"]["cam_w"] = json!(cam_w);
+    result
+}
+
+/// A fit reported right on an exported print of version 1 proves the camera width for version
+/// 2, which has the same width, printer, material, nozzle and calibration; another width,
+/// material or calibration table does not count, nor does a simulated print. The newest
+/// report decides: a later "too tight" reopens it, and a later "fits" proves it again.
+#[tokio::test]
+async fn a_fit_reported_right_proves_its_guesses_for_the_same_print_only() {
+    let f = fixture().await;
+    let v1 = f.version(&shell_result(), "pla-generic", None);
+    let job = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&job, &shell_result());
+    assert!(f.proven(v1).await.is_empty());
+    f.report(
+        &job,
+        "fine",
+        &[],
+        vec![answer("fit:camera_fit", "fits", None)],
+    )
+    .await;
+    let v2 = f.version(&shell_result(), "pla-generic", None);
+    assert_eq!(f.proven(v2).await, ["cam_w"]);
+    let detail = f.core.version_get(&f.project, v2).await.unwrap();
+    let proven = &detail.proven[0];
+    assert_eq!(
+        (
+            proven.test_piece.as_deref(),
+            proven.delivery.as_str(),
+            proven.version
+        ),
+        (None, "export_to_folder", v1)
+    );
+    assert_eq!(proven.day.len(), 10);
+    // The guess list without it: the device's question is still asked.
+    let result: EngineResult = serde_json::from_value(shell_result()).unwrap();
+    let proofs = Proofs::load(f.store(), &f.data, &f.project);
+    let context = ProofContext {
+        printer_id: "bambu-x2d".into(),
+        material_id: "pla-generic".into(),
+        nozzle_mm: 0.4,
+        calibration_sha256: None,
+    };
+    let (open, shown) = guesses_with(&result, &proofs, Some(&context));
+    assert_eq!(
+        open.iter()
+            .map(|guess| guess.requirement.clone())
+            .collect::<Vec<_>>(),
+        [Some("sample_phone_usb_c".to_owned())]
+    );
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        proven_questions(&result, &shown),
+        ["camera_fit".to_owned()].into_iter().collect()
+    );
+    // Another width, another material, another calibration table: not proven.
+    let wider = f.version(&shell_with(61.0), "pla-generic", None);
+    assert!(f.proven(wider).await.is_empty());
+    let petg = f.version(&shell_result(), "petg-generic", None);
+    assert!(f.proven(petg).await.is_empty());
+    let calibrated = f.version(&shell_result(), "pla-generic", Some("c0ffee"));
+    assert!(f.proven(calibrated).await.is_empty());
+    // Another nozzle in the settings: not proven either.
+    let mut settings = f.core.settings_get().await.unwrap();
+    settings.nozzle_diameter_mm = Some(0.6);
+    f.core.settings_set(settings.clone()).await.unwrap();
+    assert!(f.proven(v2).await.is_empty());
+    settings.nozzle_diameter_mm = None;
+    f.core.settings_set(settings).await.unwrap();
+    assert_eq!(f.proven(v2).await, ["cam_w"]);
+
+    // A later print of the same says too tight: reopened. A later one says it fits: proven.
+    let again = f.job(v1, "handed_off", Some("bambu_connect"), "pla-generic", None);
+    f.decide(&again, &shell_result());
+    f.report(
+        &again,
+        "defects",
+        &["wrong_size"],
+        vec![answer("fit:camera_fit", "too_tight", None)],
+    )
+    .await;
+    assert!(f.proven(v2).await.is_empty());
+    let third = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&third, &shell_result());
+    f.report(
+        &third,
+        "fine",
+        &[],
+        vec![answer("fit:camera_fit", "fits", None)],
+    )
+    .await;
+    assert_eq!(f.proven(v2).await, ["cam_w"]);
+    // The device's question, answered for itself, is proven too.
+    f.report(
+        &third,
+        "fine",
+        &[],
+        vec![
+            answer("fit:camera_fit", "fits", None),
+            answer("question:sample_phone_usb_c", "fits", None),
+        ],
+    )
+    .await;
+    assert_eq!(f.proven(v2).await, ["cam_w", "sample_phone_usb_c"]);
+    // A simulated print proves nothing.
+    let g = fixture().await;
+    let v1 = g.version(&shell_result(), "pla-generic", None);
+    let simulated = g.job(
+        v1,
+        "finished",
+        Some("simulated_printer"),
+        "pla-generic",
+        None,
+    );
+    g.decide(&simulated, &shell_result());
+    g.report(
+        &simulated,
+        "fine",
+        &[],
+        vec![answer("fit:camera_fit", "fits", None)],
+    )
+    .await;
+    let v2 = g.version(&shell_result(), "pla-generic", None);
+    assert!(g.proven(v2).await.is_empty());
+    // A failed print's "fits" proves nothing either.
+    let lost = g.job(v1, "failed", Some("bambu_connect"), "pla-generic", None);
+    g.decide(&lost, &shell_result());
+    g.report(
+        &lost,
+        "failed",
+        &[],
+        vec![answer("fit:camera_fit", "fits", None)],
+    )
+    .await;
+    assert!(g.proven(v2).await.is_empty());
+}
+
+/// A fit reported too tight lists exactly the guessed sizes it rests on among those the
+/// person was shown, with what was measured, and offers the test piece whose region tries
+/// it, never another region.
+#[tokio::test]
+async fn a_fit_reported_too_tight_lists_its_guessed_sizes_and_its_test_piece() {
+    let f = fixture().await;
+    let mut result = shell_result();
+    // The fit also rests on the wall, which is no guess; a test piece of another region
+    // comes first.
+    result["checks"][0]["data"]["params"] = json!(["cam_w", "wall"]);
+    result["test_pieces"] = json!([
+        {"name": "port", "piece": "case_port", "label": "Port opening", "part": "case",
+         "tests": ["port_w"], "volume": 500.0, "contact_mm2": 50.0,
+         "same_orientation": true, "up": null, "ok": true, "reason": ""},
+        result["test_pieces"][0].clone()
+    ]);
+    let v1 = f.version(&result, "pla-generic", None);
+    let job = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&job, &result);
+    assert!(
+        f.core
+            .print_status(&job)
+            .await
+            .unwrap()
+            .fit_followups
+            .is_empty()
+    );
+    f.report(
+        &job,
+        "defects",
+        &["wrong_size"],
+        vec![
+            answer("fit:camera_fit", "too_tight", None),
+            answer("size:cam_w", "too_tight", Some(59.5)),
+        ],
+    )
+    .await;
+    let shown = f.core.print_status(&job).await.unwrap();
+    assert_eq!(shown.fit_followups.len(), 1, "{:?}", shown.fit_followups);
+    let followup = &shown.fit_followups[0];
+    assert_eq!(
+        (followup.requirement.as_str(), followup.answer.as_str()),
+        ("camera_fit", "too_tight")
+    );
+    assert_eq!(
+        followup.sizes,
+        [FollowupSize {
+            name: "cam_w".into(),
+            label: "Camera width".into(),
+            value: 60.0,
+            unit: "mm".into(),
+            measured: Some(59.5),
+        }]
+    );
+    let piece = followup.test_piece.clone().expect("the camera's piece");
+    assert_eq!(
+        (piece.name.as_str(), piece.label.as_str()),
+        ("camera", "Camera opening")
+    );
+    // Without a piece whose region tries it, none is offered.
+    let mut lone = result.clone();
+    lone["test_pieces"] = json!([result["test_pieces"][0].clone()]);
+    let v2 = f.version(&lone, "pla-generic", None);
+    let job = f.job(
+        v2,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&job, &lone);
+    f.report(
+        &job,
+        "defects",
+        &["wrong_size"],
+        vec![answer("fit:camera_fit", "too_loose", None)],
+    )
+    .await;
+    let followup = &f.core.print_status(&job).await.unwrap().fit_followups[0];
+    assert_eq!(followup.answer, "too_loose");
+    assert_eq!(followup.sizes[0].measured, None);
+    assert_eq!(followup.test_piece, None);
+}
+
+/// In the assistant's list of questions, a question whose guesses are all proven says so
+/// instead of being asked; the others are asked as before.
+#[test]
+fn a_proven_question_is_said_to_the_assistant_not_asked() {
+    let result: EngineResult = serde_json::from_value(shell_result()).unwrap();
+    let proven = std::collections::BTreeSet::from(["camera_fit".to_owned()]);
+    let text = crate::gateway::render::checks_report_with(&result, 2, &proven);
+    let line = |id: &str| {
+        text.lines()
+            .find(|line| line.starts_with(&format!("- [{id}]")))
+            .unwrap()
+            .to_owned()
+    };
+    assert!(
+        line("camera_fit").ends_with("Measure it. (proven by a print)"),
+        "{text}"
+    );
+    assert!(!line("sample_phone_usb_c").contains("proven"), "{text}");
+    assert_eq!(
+        crate::gateway::render::checks_report(&result, 2),
+        crate::gateway::render::checks_report_with(&result, 2, &Default::default())
+    );
+}
+
+/// A proof holds only while the settings name the printer and the material the version was
+/// built for: with another material chosen, nothing is proven; chosen back, it is again.
+#[tokio::test]
+async fn a_proof_holds_only_while_the_settings_name_what_the_version_was_built_for() {
+    let f = fixture().await;
+    let v1 = f.version(&shell_result(), "pla-generic", None);
+    let job = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&job, &shell_result());
+    f.report(
+        &job,
+        "fine",
+        &[],
+        vec![answer("fit:camera_fit", "fits", None)],
+    )
+    .await;
+    let v2 = f.version(&shell_result(), "pla-generic", None);
+    assert_eq!(f.proven(v2).await, ["cam_w"]);
+    let mut settings = f.core.settings_get().await.unwrap();
+    let pla = settings.material.clone();
+    settings.material.id = "petg-generic".into();
+    settings.material.family = "PETG".into();
+    f.core.settings_set(settings.clone()).await.unwrap();
+    assert!(f.proven(v2).await.is_empty());
+    settings.material = pla;
+    f.core.settings_set(settings).await.unwrap();
+    assert_eq!(f.proven(v2).await, ["cam_w"]);
+}
+
+/// A plain fit whose contract row has no `fit_class` key (a result from before the engine
+/// stated it) has an unknown class: it proves nothing and reopens nothing through its own
+/// row, while a row about the size itself still counts. A stated null is a class like any.
+#[tokio::test]
+async fn a_fit_of_unknown_class_proves_and_reopens_nothing_through_its_row() {
+    let mut unknown = shell_result();
+    unknown["checks"][0]["data"]["requirement_kind"] = json!("fit");
+    unknown["checks"][0]["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("fit_class");
+    let parsed: EngineResult = serde_json::from_value(unknown.clone()).unwrap();
+    let fit = &fits_of(&parsed)[0];
+    assert!(fit.class_unknown && fit.fit_class.is_none());
+    let f = fixture().await;
+    let v1 = f.version(&unknown, "pla-generic", None);
+    let first = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&first, &unknown);
+    f.report(
+        &first,
+        "fine",
+        &[],
+        vec![answer("fit:camera_fit", "fits", None)],
+    )
+    .await;
+    let v2 = f.version(&unknown, "pla-generic", None);
+    assert!(f.proven(v2).await.is_empty());
+    // The size answered for itself is proven, and the fit's "too tight" does not reopen it.
+    let second = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&second, &unknown);
+    f.report(
+        &second,
+        "fine",
+        &[],
+        vec![answer("size:cam_w", "fits", None)],
+    )
+    .await;
+    assert_eq!(f.proven(v2).await, ["cam_w"]);
+    let third = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&third, &unknown);
+    f.report(
+        &third,
+        "defects",
+        &["wrong_size"],
+        vec![answer("fit:camera_fit", "too_tight", None)],
+    )
+    .await;
+    assert_eq!(f.proven(v2).await, ["cam_w"]);
+    // One side known, the other not: still nothing through the fit.
+    let g = fixture().await;
+    let v1 = g.version(&shell_result(), "pla-generic", None);
+    let known = g.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    g.decide(&known, &shell_result());
+    g.report(
+        &known,
+        "fine",
+        &[],
+        vec![answer("fit:camera_fit", "fits", None)],
+    )
+    .await;
+    let mut unstated = shell_result();
+    unstated["checks"][0]["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("fit_class");
+    let v2 = g.version(&unstated, "pla-generic", None);
+    assert!(g.proven(v2).await.is_empty());
+    // A stated null is a known class: proven through the fit.
+    let mut null = shell_result();
+    null["checks"][0]["data"]["fit_class"] = Value::Null;
+    let h = fixture().await;
+    let v1 = h.version(&null, "pla-generic", None);
+    let job = h.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    h.decide(&job, &null);
+    h.report(
+        &job,
+        "fine",
+        &[],
+        vec![answer("fit:camera_fit", "fits", None)],
+    )
+    .await;
+    let v2 = h.version(&null, "pla-generic", None);
+    assert_eq!(h.proven(v2).await, ["cam_w"]);
+}
+
+/// A decision holds each reference once: of two questions of one requirement the first is
+/// kept, and a question with no requirement is left out.
+#[test]
+fn a_decision_holds_each_reference_once() {
+    let mut value = shell_result();
+    value["questions"] = json!([
+        {"requirement": "camera_fit", "text": "Is the camera 60 mm wide? Measure it.",
+         "guessed_params": ["cam_w"]},
+        {"requirement": "sample_phone_usb_c", "text": "Is the USB-C opening 9 mm wide?",
+         "guessed_params": []},
+        {"requirement": "sample_phone_usb_c", "text": "Is the USB-C opening centred?",
+         "guessed_params": []},
+        {"requirement": "", "text": "A question of nothing.", "guessed_params": []}
+    ]);
+    let result: EngineResult = serde_json::from_value(value).unwrap();
+    let decision = decision_of(&result, None, &guesses::guesses(&result), None);
+    let refs: Vec<String> = report_rows(&decision)
+        .into_iter()
+        .map(|row| row.reference)
+        .collect();
+    assert_eq!(
+        refs,
+        [
+            "fit:camera_fit",
+            "size:cam_w",
+            "question:sample_phone_usb_c"
+        ]
+    );
+    match &decision.guesses[1] {
+        DecisionGuess::Question { label, .. } => {
+            assert_eq!(label, "Is the USB-C opening 9 mm wide?");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A list of jobs fills the report form's rows only for the newest job and the three newest
+/// real jobs that take a report and have none; the thirty others carry their count and
+/// whether they take a report, and nothing read from their decision or their version. One
+/// job asked for alone always has its rows.
+#[tokio::test]
+async fn a_list_fills_the_report_rows_of_four_jobs_at_most() {
+    let f = fixture().await;
+    let v1 = f.version(&shell_result(), "pla-generic", None);
+    let mut ids = Vec::new();
+    for _ in 0..34 {
+        ids.push(f.job(
+            v1,
+            "exported",
+            Some("export_to_folder"),
+            "pla-generic",
+            None,
+        ));
+    }
+    let listed = f.core.print_jobs(&f.project).await.unwrap();
+    assert_eq!(listed.len(), 34);
+    let filled: Vec<bool> = listed
+        .iter()
+        .map(|job| !job.report_rows.is_empty())
+        .collect();
+    assert_eq!(filled.iter().filter(|full| **full).count(), 4);
+    assert!(filled[..4].iter().all(|full| *full));
+    assert!(
+        listed
+            .iter()
+            .all(|job| job.reportable && job.outcomes_count == 0)
+    );
+    assert!(listed[4..].iter().all(|job| job.fit_followups.is_empty()));
+    // Asked for alone, the oldest has its rows.
+    let oldest = f.core.print_status(&ids[0]).await.unwrap();
+    assert_eq!(oldest.report_rows.len(), 3);
+    // A job with a report gives its place to the next one without; the newest keeps its own.
+    let newest = &listed[0].id;
+    f.report(newest, "fine", &[], Vec::new()).await;
+    f.report(&listed[1].id, "fine", &[], Vec::new()).await;
+    let listed = f.core.print_jobs(&f.project).await.unwrap();
+    let filled: Vec<usize> = listed
+        .iter()
+        .enumerate()
+        .filter(|(_, job)| !job.report_rows.is_empty())
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(filled, [0, 2, 3, 4]);
+}

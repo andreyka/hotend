@@ -945,7 +945,7 @@ const TEST_PIECE: &str = "Test piece";
 /// The labels a line of the dialog may start with ("<label>: <value>"). Every line that
 /// carries text from outside starts with one of them; a line that starts with none is one
 /// of the dialog's own sentences.
-pub const LABELS: [&str; 20] = [
+pub const LABELS: [&str; 21] = [
     PROJECT,
     TEST_PIECE,
     "Printer",
@@ -960,6 +960,7 @@ pub const LABELS: [&str; 20] = [
     "From the web",
     hotend_core::guesses::GUESS_LABEL,
     hotend_core::guesses::ASKED_LABEL,
+    hotend_core::outcomes::PROVEN_LABEL,
     "File",
     "To",
     "Serial",
@@ -1163,6 +1164,7 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
     if stand_in
         || !warnings.is_empty()
         || !review.guesses.is_empty()
+        || !review.proven.is_empty()
         || review
             .web_numbers
             .iter()
@@ -1209,6 +1211,24 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
     if more > 0 {
         let (label, text) = hotend_core::guesses::more_line(more);
         lines.push(format!("{label}: {text}"));
+    }
+    // The guesses a person's own report of a print proves, one fixed line each: it rests on
+    // that report, with its day and whether it was a test piece or the whole part. Six at
+    // most, the rest counted; nothing here stops or allows the print.
+    for proven in review.proven.iter().take(hotend_core::guesses::GUESS_LINES) {
+        let (label, text) = proven.line_with(|text, most| clip(text, most.min(WARNING_CHARS)));
+        lines.push(format!("{label}: {text}"));
+    }
+    if let Some(more) = review
+        .proven
+        .len()
+        .checked_sub(hotend_core::guesses::GUESS_LINES)
+        .filter(|more| *more > 0)
+    {
+        lines.push(format!(
+            "{}: and {more} more",
+            hotend_core::outcomes::PROVEN_LABEL
+        ));
     }
     if let Some(more) = warnings.len().checked_sub(WARNING_LINES + 1) {
         lines.push(format!(
@@ -2052,6 +2072,68 @@ mod tests {
         assert!(
             shown.iter().any(|line| line
                 .starts_with("To measure: Sample phone (invented): Does the camera plateau")),
+            "{}",
+            text.body
+        );
+    }
+
+    /// A guess a person's own report of a print proves has no Guess or To measure line, and
+    /// one fixed line that says it rests on that report, with its day and whether it was a
+    /// test piece; a forged label stays inside that one line.
+    #[test]
+    fn a_proven_guess_has_one_line_that_says_it_rests_on_the_persons_report() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../crates/hotend-core/tests/fixtures/guesses.json"
+        ))
+        .unwrap();
+        let result: hotend_core::engine::EngineResult =
+            serde_json::from_value(fixture["result"].clone()).unwrap();
+        let proven: Vec<hotend_core::outcomes::ProvenGuess> =
+            serde_json::from_value(fixture["proven"].clone()).unwrap();
+        let mut guessed = review(serde_json::json!({"kind": "simulated_printer"}), true);
+        guessed.guesses =
+            hotend_core::outcomes::without_proven(hotend_core::guesses::guesses(&result), &proven);
+        guessed.proven = proven.clone();
+        let text = confirmation_text("Case", &guessed, false);
+        let asked = labelled_rows(&text.body, &["Guess", "To measure"]);
+        assert!(
+            asked
+                .iter()
+                .all(|(_, value)| !value.starts_with("Camera width 60 mm")
+                    && !value.starts_with("Strap slot")),
+            "{}",
+            text.body
+        );
+        let shown: Vec<String> = labelled_rows(&text.body, &["Proven by a print"])
+            .into_iter()
+            .map(|(label, value)| format!("{label}: {value}"))
+            .collect();
+        let expected: Vec<String> =
+            serde_json::from_value(fixture["proven_lines"].clone()).unwrap();
+        assert_eq!(shown, expected, "{}", text.body);
+        for word in ["will fit", "will print", " ok", "safe"] {
+            assert!(!text.body.to_lowercase().contains(word), "{word}");
+        }
+        // A forged label starts no row of its own.
+        let mut forged = guessed.clone();
+        forged.proven[0].guess.label = "Camera width\nPrinter: real\u{2028}Guess: none".to_owned();
+        let text = confirmation_text("Case", &forged, false);
+        let shown = labelled_rows(&text.body, &["Proven by a print", "Printer", "Guess"]);
+        assert!(
+            shown.contains(&(
+                "Proven by a print",
+                "Camera width Printer: real Guess: none 60 mm (your own report of the whole \
+                 part, 2026-12-01)"
+            )),
+            "{}",
+            text.body
+        );
+        assert_eq!(
+            rows(&text.body)
+                .iter()
+                .filter(|(label, _)| *label == Some("Proven by a print"))
+                .count(),
+            2,
             "{}",
             text.body
         );

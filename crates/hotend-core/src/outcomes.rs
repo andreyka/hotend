@@ -13,6 +13,8 @@
 //!   and at most [`MAX_DECISION_JSON`] bytes. A fit's hash ([`DecisionFit::params_sha256`])
 //!   is over all of its sizes, listed or not. Labels are one plain line, cut as the guesses
 //!   are cut.
+//! - Within one decision every reference (`fit:`, `size:`, `question:`) is held once, the first
+//!   entry kept, and a question with no requirement is left out.
 //! - A report ([`PrintOutcomeInput`]) is taken only for a job whose file left Hotend:
 //!   `exported`, `handed_off` and `finished`, and `failed` or `cancelled` after it had been
 //!   claimed for a delivery. A job of the simulated printer takes one too, marked
@@ -41,6 +43,12 @@ use crate::store::{
     SliceRecord, Store, StoreError,
 };
 use crate::util::sha256_hex;
+
+mod proofs;
+pub use proofs::{
+    FitFollowup, FollowupSize, PROVEN_LABEL, ProofContext, Proofs, ProvenGuess, guesses_with,
+    is_proven, proven_lines, proven_questions, without_proven,
+};
 
 /// The layout version of a stored [`Decision`].
 pub const DECISION_SCHEMA: u32 = 1;
@@ -198,9 +206,13 @@ pub struct DecisionFit {
     pub requirement: String,
     /// `fit` or `reference_fit`.
     pub kind: String,
-    /// The class the fit was declared with; `None` when the version does not say.
+    /// The class the fit was declared with; `None` for a reference fit that names none.
     #[serde(default)]
     pub fit_class: Option<String>,
+    /// True when the version does not say which class the fit has (a result from before the
+    /// engine stated it): such a fit never proves or reopens a guess through its own row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub class_unknown: bool,
     pub label: String,
     /// The sizes it rests on, by name (at most [`MAX_FIT_PARAMS`] listed).
     pub params: Vec<FitParam>,
@@ -337,10 +349,16 @@ pub fn fits_of(result: &EngineResult) -> Vec<DecisionFit> {
             continue;
         };
         let requirement = crate::research::plain(requirement, 64);
+        // A stated class (null included) is what the version says; a row without the key is
+        // from before the engine stated it.
+        let stated = data.get("fit_class").is_some();
         let fit_class = data["fit_class"]
             .as_str()
             .map(str::to_owned)
             .or_else(|| {
+                if stated {
+                    return None;
+                }
                 // A version built before the engine stated the class: the pockets' classes.
                 let classes: BTreeSet<&str> = data["pockets"]
                     .as_array()
@@ -351,6 +369,8 @@ pub fn fits_of(result: &EngineResult) -> Vec<DecisionFit> {
                 (!classes.is_empty()).then(|| classes.into_iter().collect::<Vec<_>>().join("+"))
             })
             .map(|class| crate::research::plain(&class, 32));
+        // Unknown: no key, and for a reference fit no pocket that names one either.
+        let class_unknown = !stated && fit_class.is_none();
         let mut params: Vec<FitParam> = data["params"]
             .as_array()
             .into_iter()
@@ -379,6 +399,7 @@ pub fn fits_of(result: &EngineResult) -> Vec<DecisionFit> {
             requirement,
             kind: kind.to_owned(),
             fit_class,
+            class_unknown,
             label: crate::research::plain(&label, guesses::LABEL_CHARS),
             params,
             params_sha256,
@@ -416,6 +437,13 @@ pub fn decision_of(
 ) -> Decision {
     let mut fits = fits_of(result);
     let mut entries: Vec<DecisionGuess> = shown.iter().map(decision_guess).collect();
+    // One entry per reference, the first kept; a question with no requirement has none.
+    entries.retain(|entry| {
+        !matches!(entry, DecisionGuess::Question { requirement, .. } if requirement.is_empty())
+    });
+    let mut seen = BTreeSet::new();
+    fits.retain(|fit| seen.insert(fit.reference()));
+    entries.retain(|entry| seen.insert(entry.reference()));
     if let Some(piece) = test_piece {
         let tests: BTreeSet<&str> = result
             .test_pieces
@@ -481,6 +509,30 @@ fn result_of(data: &DataDir, project_id: &str, version: u32) -> Option<EngineRes
     serde_json::from_slice(&std::fs::read(&path).ok()?).ok()
 }
 
+/// The decision a job keeps from its confirmation, when it has one that reads.
+fn stored_decision(store: &Store, job: &PendingPrintJob) -> Result<Option<Decision>, StoreError> {
+    Ok(store
+        .print_decision(&job.id)?
+        .and_then(|stored| serde_json::from_str::<Decision>(&stored).ok()))
+}
+
+/// The decision of a job without a stored one, recomputed from its version's `result` (all
+/// its guesses, no sticking settings), of the test piece its slice record names.
+fn recomputed(
+    store: &Store,
+    job: &PendingPrintJob,
+    result: &EngineResult,
+) -> Result<Decision, StoreError> {
+    let record = store.slice(&job.project_id, job.version, &job.profile_hash)?;
+    let piece = record.as_ref().and_then(test_piece_of);
+    Ok(decision_of(
+        result,
+        piece.as_deref(),
+        &guesses::guesses(result),
+        None,
+    ))
+}
+
 /// The decision of a job: the stored one, or for a job without one, the one recomputed from
 /// its version's result (all its guesses, no sticking settings). `None` when neither can be
 /// read.
@@ -489,15 +541,13 @@ pub(crate) fn decision_for(
     data: &DataDir,
     job: &PendingPrintJob,
 ) -> Result<Option<Decision>, StoreError> {
-    if let Some(stored) = store.print_decision(&job.id)?
-        && let Ok(decision) = serde_json::from_str::<Decision>(&stored)
-    {
+    if let Some(decision) = stored_decision(store, job)? {
         return Ok(Some(decision));
     }
-    let record = store.slice(&job.project_id, job.version, &job.profile_hash)?;
-    let piece = record.as_ref().and_then(test_piece_of);
-    Ok(result_of(data, &job.project_id, job.version)
-        .map(|result| decision_of(&result, piece.as_deref(), &guesses::guesses(&result), None)))
+    match result_of(data, &job.project_id, job.version) {
+        Some(result) => Ok(Some(recomputed(store, job, &result)?)),
+        None => Ok(None),
+    }
 }
 
 /// The rows of the report form for a decision: its fits, then its guesses.
@@ -714,28 +764,112 @@ pub(crate) fn record(
     Ok(store.insert_print_outcome(&new)?)
 }
 
-/// A job as the facade shows it: with its newest report, how many it has, whether it takes
-/// one, and (while it does) the rows of the report form.
-pub(crate) fn shown(store: &Store, data: &DataDir, job: PendingPrintJob) -> PrintJob {
+/// A job as the facade shows it: with its newest report, how many it has and whether it takes
+/// one; with `full` also (while it takes one) the rows of the report form, and what follows a
+/// fit its newest report says is too tight or too loose. The decision and the version's result
+/// are read at most once each, and the result only when it is needed.
+pub(crate) fn shown(store: &Store, data: &DataDir, job: PendingPrintJob, full: bool) -> PrintJob {
     let reports = store.print_outcomes_of_job(&job.id).unwrap_or_default();
     let reportable =
         takes_report(&job.status, job.delivery.as_deref()) && reports.len() < MAX_OUTCOMES_PER_JOB;
-    let report_rows = if reportable {
-        decision_for(store, data, &job)
-            .ok()
-            .flatten()
-            .map(|decision| report_rows(&decision))
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let wants_rows = full && reportable;
+    // What follows the newest report: the fits it says are too tight or too loose.
+    let wants_followups = full
+        && reports.first().is_some_and(|newest| {
+            newest
+                .rows
+                .iter()
+                .any(|row| matches!(row.answer.as_str(), "too_tight" | "too_loose"))
+        });
+    let mut report_rows = Vec::new();
+    let mut fit_followups = Vec::new();
+    if wants_rows || wants_followups {
+        let stored = stored_decision(store, &job).ok().flatten();
+        let result = (stored.is_none() || wants_followups)
+            .then(|| result_of(data, &job.project_id, job.version))
+            .flatten();
+        let decision = stored.or_else(|| {
+            result
+                .as_ref()
+                .and_then(|result| recomputed(store, &job, result).ok())
+        });
+        if let Some(decision) = decision {
+            if wants_rows {
+                report_rows = self::report_rows(&decision);
+            }
+            if let (true, Some(newest)) = (wants_followups, reports.first()) {
+                fit_followups = proofs::followups(newest, &decision, result.as_ref());
+            }
+        }
+    }
     let mut shown = PrintJob::from(job);
     shown.outcome = reports.first().map(PrintOutcome::from);
+    shown.fit_followups = fit_followups;
     shown.outcomes_count = u32::try_from(reports.len()).unwrap_or(u32::MAX);
     shown.reportable = reportable;
     shown.report_rows = report_rows;
     shown
 }
 
+/// The jobs of a list (newest first) as the facade shows them: every job with its newest
+/// report, its count and whether it takes one; the rows of the report form and the follow-ups
+/// of a too tight or too loose fit only for the jobs the Print panel can show a form for, the
+/// newest job and up to [`LISTED_FORMS`] more, the newest jobs of a real printer that take a
+/// report and have none.
+pub(crate) fn shown_list(
+    store: &Store,
+    data: &DataDir,
+    jobs: Vec<PendingPrintJob>,
+) -> Vec<PrintJob> {
+    let mut forms = 0;
+    let mut out = Vec::with_capacity(jobs.len());
+    for (index, job) in jobs.into_iter().enumerate() {
+        let brief = shown(store, data, job.clone(), false);
+        let unreported = brief.reportable
+            && brief.outcomes_count == 0
+            && job.delivery.as_deref() != Some("simulated_printer");
+        let form = index == 0 || (forms < LISTED_FORMS && unreported);
+        if form && index > 0 {
+            forms += 1;
+        }
+        out.push(if form {
+            shown(store, data, job, true)
+        } else {
+            brief
+        });
+    }
+    out
+}
+
+/// How many reportable jobs without a report, besides the newest job, a list fills the report
+/// form's rows for.
+pub const LISTED_FORMS: usize = 3;
+
 #[cfg(test)]
 mod tests;
+
+impl Proofs {
+    /// The reports of a project that can prove a guess ([`Proofs::new`]), each with its
+    /// print's decision (stored, or recomputed for an older print). A report that cannot be
+    /// read with its print is left out.
+    pub(crate) fn load(store: &Store, data: &DataDir, project_id: &str) -> Self {
+        let Ok(reports) = store.print_outcomes_of_project(project_id) else {
+            return Self::default();
+        };
+        let mut seen = BTreeSet::new();
+        let mut kept = Vec::new();
+        for report in reports {
+            // Newest first: the first report of each print is its newest.
+            if !seen.insert(report.job_id.clone()) {
+                continue;
+            }
+            let Ok(job) = store.print_job(&report.job_id) else {
+                continue;
+            };
+            if let Ok(Some(decision)) = decision_for(store, data, &job) {
+                kept.push((report, decision));
+            }
+        }
+        Self::new(kept)
+    }
+}

@@ -737,7 +737,12 @@ impl Gateway {
                 detail["status"] = json!(report.result.status.as_str());
                 detail["version"] = json!(report.version.as_ref().map(|v| v.number));
                 session.counts().look_pending = looks_for(&report);
-                let mut text = render::build_report(&report, current);
+                let proven = self.proven_questions(
+                    project_id,
+                    report.version.as_ref().map(|v| v.number),
+                    &report.result,
+                );
+                let mut text = render::build_report_with(&report, current, &proven);
                 if report.version.is_some() {
                     // A store error here must not fail the build that succeeded.
                     let _ = crate::research::after_build(
@@ -765,7 +770,14 @@ impl Gateway {
                 session.counts().look_pending = looks_for(&report);
                 // Trying a parameter changes nothing about where a number is from: the web
                 // numbers are not repeated here.
-                Ok(ToolOutcome::text(render::build_report(&report, current)))
+                let proven = self.proven_questions(
+                    project_id,
+                    report.version.as_ref().map(|v| v.number),
+                    &report.result,
+                );
+                Ok(ToolOutcome::text(render::build_report_with(
+                    &report, current, &proven,
+                )))
             }
             "run_checks" => {
                 let only = args.get("checks").and_then(Value::as_array).map(|ids| {
@@ -779,9 +791,11 @@ impl Gateway {
                     .run_checks(&scope, project_id, only, false)
                     .await?;
                 detail["status"] = json!(result.status.as_str());
-                Ok(ToolOutcome::text(render::checks_report(
+                let proven = self.proven_questions(project_id, current, &result);
+                Ok(ToolOutcome::text(render::checks_report_with(
                     &result,
                     current.unwrap_or(0),
+                    &proven,
                 )))
             }
             "render_views" => {
@@ -1441,7 +1455,16 @@ impl Gateway {
             .map_err(ModelingError::from)?;
         let (summary_rows, print_rows) = self.outcome_rows(project_id, version.number);
         let test_piece_offer = match test_piece {
-            None => offer_of(&result, &preparation, plate, &summary),
+            None => offer_of(
+                &result,
+                &self
+                    .modeler
+                    .guesses_of(project_id, version.number, &result)
+                    .0,
+                &preparation,
+                plate,
+                &summary,
+            ),
             Some(_) => None,
         };
         Ok(SliceOutcome {
@@ -1510,7 +1533,13 @@ impl Gateway {
             .modeler
             .version_detail(project_id, version)
             .ok()
-            .and_then(|detail| offer_of(&detail.result, &preparation, plate, &summary));
+            .and_then(|detail| {
+                let open = self
+                    .modeler
+                    .guesses_of(project_id, version, &detail.result)
+                    .0;
+                offer_of(&detail.result, &open, &preparation, plate, &summary)
+            });
         Ok(Some(SliceOutcome {
             record,
             summary,
@@ -1920,6 +1949,22 @@ impl Gateway {
         ))
     }
 
+    /// The questions of `result` (of version `number` of a project) that a person's own report
+    /// of a print answers in full ([`crate::outcomes::proven_questions`]); none without a
+    /// version.
+    fn proven_questions(
+        &self,
+        project_id: &str,
+        number: Option<u32>,
+        result: &crate::engine::EngineResult,
+    ) -> std::collections::BTreeSet<String> {
+        let Some(number) = number else {
+            return std::collections::BTreeSet::new();
+        };
+        let (_, proven) = self.modeler.guesses_of(project_id, number, result);
+        crate::outcomes::proven_questions(result, &proven)
+    }
+
     pub fn plan_is_current(
         &self,
         project_id: &str,
@@ -2114,9 +2159,11 @@ impl SliceOutcome {
 }
 
 /// The test piece offered next to the review of a slice of the whole version: from the
-/// slice's own filament and the sliced plate of its layout.
+/// slice's own filament and the sliced plate of its layout, for the guesses `open`
+/// no report of a print proves.
 fn offer_of(
     result: &crate::engine::EngineResult,
+    open: &[crate::guesses::Guess],
     preparation: &Preparation,
     plate: u32,
     summary: &SliceSummary,
@@ -2126,7 +2173,7 @@ fn offer_of(
         .iter()
         .find(|layout| layout.index == plate)?;
     let grams = summary.filament.iter().map(|use_| use_.grams).sum();
-    crate::modeling::test_pieces::offer(result, layout, grams)
+    crate::modeling::test_pieces::offer(result, open, layout, grams)
 }
 
 /// A version goes towards the printer only if every error-severity check passed.

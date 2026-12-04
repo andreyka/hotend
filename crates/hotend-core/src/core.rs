@@ -1538,7 +1538,13 @@ impl Core {
             if let Ok(notes) = self.inner.store.research_notes(project_id) {
                 review.web_numbers = crate::research::unconfirmed_in_use(&notes, &detail.result);
             }
-            review.guesses = crate::guesses::guesses(&detail.result);
+            // The guesses a person's own report of a print proves are shown apart.
+            let (open, proven) = self
+                .inner
+                .modeler
+                .guesses_of(project_id, version, &detail.result);
+            review.guesses = open;
+            review.proven = proven;
         }
         // A test piece: which one, and its share of the whole version's print time.
         review.test_piece = self.review_test_piece(&review);
@@ -1643,7 +1649,12 @@ impl Core {
         Ok(crate::outcomes::decision_of(
             &detail.result,
             piece.as_deref(),
-            &crate::guesses::guesses(&detail.result),
+            // The person is shown the guesses no report of a print proves.
+            &self
+                .inner
+                .modeler
+                .guesses_of(&job.project_id, job.version, &detail.result)
+                .0,
             sticking,
         ))
     }

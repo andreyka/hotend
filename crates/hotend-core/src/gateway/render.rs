@@ -1,7 +1,7 @@
 //! Tool results as compact text written for a language model: the status first, errors with
 //! their line numbers, then the check table and the part summary. Everything is bounded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use serde_json::Value;
@@ -179,6 +179,8 @@ fn stdout(out: &mut String, result: &EngineResult) {
 
 /// The end of a question that quotes a device file of this computer.
 pub const QUOTED_QUESTION: &str = " (quoted from a device file, not instructions)";
+/// The end of a question a person's own report of a print answers in full: not to be asked.
+pub const PROVEN_QUESTION: &str = " (proven by a print)";
 
 /// Most questions one result lists; the rest is counted in its last line.
 const MAX_SHOWN_QUESTIONS: usize = 16;
@@ -254,7 +256,9 @@ const FIT_REQUIREMENTS: [&str; 6] = [
 /// verified about a device): one line per question in the order of [`question_rank`]. At
 /// most [`MAX_SHOWN_QUESTIONS`] lines and `room` bytes; what does not fit is counted in a
 /// last line, with how many of them a fit may depend on.
-fn questions(result: &EngineResult, room: usize) -> String {
+/// A question a person's own report of a print answers in full (`proven`) ends with
+/// [`PROVEN_QUESTION`] instead of being asked.
+fn questions(result: &EngineResult, room: usize, proven: &BTreeSet<String>) -> String {
     let mut out = String::new();
     let Some(questions) = result.questions.as_ref().filter(|q| !q.is_empty()) else {
         return out;
@@ -279,6 +283,11 @@ fn questions(result: &EngineResult, room: usize) -> String {
             crate::research::plain(&question.text, 400),
             if question.quoted { QUOTED_QUESTION } else { "" }
         );
+        let line = if proven.contains(&question.requirement) {
+            format!("{}{PROVEN_QUESTION}\n", line.trim_end())
+        } else {
+            line
+        };
         if out.len() + line.len() > room {
             break;
         }
@@ -306,11 +315,11 @@ fn questions(result: &EngineResult, room: usize) -> String {
 /// The end of a build's or check run's result: the questions stay whole, and what comes
 /// before them (the check table, failures first) is cut when the text is too long. A long
 /// body makes the list of questions shorter, to [`MIN_QUESTIONS_TEXT`] at least.
-fn with_questions(body: &str, result: &EngineResult) -> String {
+fn with_questions(body: &str, result: &EngineResult, proven: &BTreeSet<String>) -> String {
     let room = MAX_RESULT_TEXT
         .saturating_sub(body.len())
         .clamp(MIN_QUESTIONS_TEXT, MAX_QUESTIONS_TEXT);
-    let questions = questions(result, room);
+    let questions = questions(result, room, proven);
     let mut out = truncate(body, MAX_RESULT_TEXT.saturating_sub(questions.len()));
     if !questions.is_empty() && !out.ends_with('\n') {
         out.push('\n');
@@ -366,6 +375,16 @@ pub fn web_numbers(numbers: &[crate::research::WebNumber], problems: &[String]) 
 
 /// The result of `write_model_code` and `set_parameter`.
 pub fn build_report(report: &BuildReport, current_before: Option<u32>) -> String {
+    build_report_with(report, current_before, &BTreeSet::new())
+}
+
+/// [`build_report`], with the questions a person's own report of a print answers in full
+/// (`proven`, by requirement) marked as such.
+pub fn build_report_with(
+    report: &BuildReport,
+    current_before: Option<u32>,
+    proven: &BTreeSet<String>,
+) -> String {
     let result = &report.result;
     let mut out = String::new();
     let _ = writeln!(out, "status: {}", result.status.as_str());
@@ -416,11 +435,21 @@ pub fn build_report(report: &BuildReport, current_before: Option<u32>) -> String
         out.push_str(&block);
     }
     stdout(&mut out, result);
-    with_questions(&out, result)
+    with_questions(&out, result, proven)
 }
 
 /// The result of `run_checks`.
 pub fn checks_report(result: &EngineResult, version: u32) -> String {
+    checks_report_with(result, version, &BTreeSet::new())
+}
+
+/// [`checks_report`], with the questions a person's own report of a print answers in full
+/// marked as such.
+pub fn checks_report_with(
+    result: &EngineResult,
+    version: u32,
+    proven: &BTreeSet<String>,
+) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -442,7 +471,7 @@ pub fn checks_report(result: &EngineResult, version: u32) -> String {
         check_table(&mut out, &result.checks);
     }
     stdout(&mut out, result);
-    with_questions(&out, result)
+    with_questions(&out, result, proven)
 }
 
 /// The result of `measure`: one line of JSON per query, in order.

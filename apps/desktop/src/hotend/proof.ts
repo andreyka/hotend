@@ -4,7 +4,7 @@
 // a line are the engine's own, kept behind "Details". The titles, the grouping and the
 // one sentence a line opens with are the window's, written from the typed numbers of the
 // result and never from the engine's prose.
-import type { CheckResult, CheckStatus, EngineResult, ParamSpec, Value } from "@/lib/core";
+import type { CheckResult, CheckStatus, EngineResult, ParamSpec, ProvenGuess, Value } from "@/lib/core";
 
 import { dimensions, partWords, plain, sized } from "./format";
 import { sizesOf } from "./sizes";
@@ -551,8 +551,22 @@ function guessesOf(result: EngineResult | null | undefined, must: readonly Proof
   return out;
 }
 
-/** The Proof list of one engine result. */
-export function proofOf(result: EngineResult | null | undefined): Proof {
+/**
+ * Whether `proven` (a version's `proven`: guesses a person's own report of a print proves)
+ * holds `guess`: a guessed size by its name, a question by its requirement, the core's key
+ * (`hotend_core::outcomes::is_proven`, pinned by `tests/guesses-shared.test.ts`).
+ */
+function isProven(guess: ProofGuess, proven: readonly ProvenGuess[]): boolean {
+  const requirement = guess.line === null ? null : (guess.line.split(":")[1] ?? null);
+  return proven.some((entry) =>
+    guess.param !== null
+      ? entry.guess.name === guess.param
+      : (entry.guess.name ?? null) === null && requirement !== null && entry.guess.requirement === requirement,
+  );
+}
+
+/** The Proof list of one engine result, without the guesses `proven` holds. */
+export function proofOf(result: EngineResult | null | undefined, proven: readonly ProvenGuess[] = []): Proof {
   const checks = result?.checks ?? [];
   const specs = result?.param_specs ?? {};
   const byId = (ids: readonly string[]) => checks.filter((check) => ids.includes(check.id));
@@ -615,7 +629,7 @@ export function proofOf(result: EngineResult | null | undefined): Proof {
   const problems = [...failing, ...unmet];
   const asking = (line: ProofLine) => line.status === "warn" && line.asksMeasurement && !line.unmet;
   const notes = lines.filter((line) => line.status === "warn" && line.icon === "note");
-  const guesses = guessesOf(result, must, fit.filter(asking));
+  const guesses = guessesOf(result, must, fit.filter(asking)).filter((guess) => !isProven(guess, proven));
 
   return {
     groups,

@@ -270,6 +270,11 @@ pub struct VersionDetail {
     /// otherwise its verdict's rows and the one row about the slice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub print_rows: Option<summary_text::PrintRows>,
+    /// The guesses of the version a person's own report of a print proves
+    /// ([`crate::outcomes::guesses_with`]), each with that report; every list of the version's
+    /// guesses leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proven: Vec<crate::outcomes::ProvenGuess>,
     /// The version folder; artefact paths in `result.artifacts` are relative to it.
     pub dir: PathBuf,
 }
@@ -477,6 +482,7 @@ impl Modeler {
         let bytes = std::fs::read(&path).map_err(io)?;
         let result = serde_json::from_slice(&bytes).map_err(|e| io(std::io::Error::other(e)))?;
         let printability = read_verdict(&dir);
+        let (open, proven) = self.guesses_of(project_id, number, &result);
         let verdict_rows = match &printability {
             None => Vec::new(),
             Some(verdict) => {
@@ -490,7 +496,7 @@ impl Modeler {
                     verdict_text::other_settings_rows().unwrap_or_default()
                 };
                 // The guesses a requirement rests on hold whatever the settings.
-                verdict_text::with_guesses(rows, &crate::guesses::guesses(&result))
+                verdict_text::with_guesses(rows, &open)
             }
         };
         Ok(VersionDetail {
@@ -499,7 +505,49 @@ impl Modeler {
             printability,
             verdict_rows,
             print_rows: None,
+            proven,
             dir,
+        })
+    }
+
+    /// The guesses of version `number` of a project whose result is `result`, without those a
+    /// person's own report of a print proves, and those apart ([`crate::outcomes::guesses_with`]):
+    /// for the printer and material the version was built for, while the settings name the same
+    /// ones, its calibration table and the nozzle the settings name. A version that does not
+    /// say what it was built for, or was built for another printer or material than the
+    /// settings name, has no proven guess.
+    pub fn guesses_of(
+        &self,
+        project_id: &str,
+        number: u32,
+        result: &EngineResult,
+    ) -> (
+        Vec<crate::guesses::Guess>,
+        Vec<crate::outcomes::ProvenGuess>,
+    ) {
+        let context = self.proof_context(project_id, number);
+        let proofs = crate::outcomes::Proofs::load(&self.store, &self.data, project_id);
+        crate::outcomes::guesses_with(result, &proofs, context.as_ref())
+    }
+
+    fn proof_context(
+        &self,
+        project_id: &str,
+        number: u32,
+    ) -> Option<crate::outcomes::ProofContext> {
+        let built = BuiltFor::read(&self.data.version_dir(project_id, number).ok()?)?;
+        let settings = self.settings().ok()?;
+        // Proven only for the printer and material the settings name now, and only when the
+        // version was built for them.
+        let basis = PlanBasis::new(&settings, Value::Null, 0);
+        if basis.printer_id != built.printer_id || basis.material_id != built.material_id {
+            return None;
+        }
+        Some(crate::outcomes::ProofContext {
+            printer_id: built.printer_id,
+            material_id: built.material_id,
+            nozzle_mm: basis.nozzle_diameter_mm,
+            calibration_sha256: built.calibration_sha256,
         })
     }
 
@@ -704,7 +752,7 @@ impl Modeler {
         });
         let verdict_rows = verdict_text::with_guesses(
             verdict_text::rows(&printability).unwrap_or_default(),
-            &crate::guesses::guesses(&staged),
+            &self.guesses_of(project_id, version.number, &staged).0,
         );
         // A new version is not sliced yet: the verdict's rows, then the row that says so.
         let print_rows = summary_text::PrintRows::compose(

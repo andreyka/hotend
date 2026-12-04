@@ -495,6 +495,30 @@ export type FilamentUse = {
 	nozzle_id: number,
 };
 
+/**
+ *  What follows a fit reported too tight or too loose: the guessed sizes it rests on and the
+ *  test piece whose region tries it.
+ */
+export type FitFollowup = {
+	requirement: string,
+	label: string,
+	/**  `too_tight` or `too_loose`. */
+	answer: string,
+	sizes: FollowupSize[],
+	test_piece?: TestPieceRef | null,
+};
+
+/**  A guessed size a fit reported too tight or too loose rests on: one measure row. */
+export type FollowupSize = {
+	name: string,
+	label: string,
+	/**  The value it was printed with. */
+	value: number,
+	unit: string,
+	/**  What the person measured on the print, when the report says. */
+	measured?: number | null,
+};
+
 export type Gauge = {
 	card: string,
 	name: string,
@@ -876,6 +900,8 @@ export type PrintJob = {
 	reportable?: boolean,
 	/**  While it takes one: the fits and guesses a report can answer about. */
 	report_rows?: ReportRow[],
+	/**  What follows each fit the newest report says is too tight or too loose. */
+	fit_followups?: FitFollowup[],
 };
 
 export type PrintJobDetail = {
@@ -944,6 +970,11 @@ export type PrintReview = {
 	 *  rests on first. Shown above the confirmation; they do not stop the print.
 	 */
 	guesses?: Guess[],
+	/**
+	 *  The guesses a person's own report of a print proves, each with that report; not in
+	 *  `guesses`.
+	 */
+	proven?: ProvenGuess[],
 	/**  The test piece the job was sliced from; `null` for a job of the whole version. */
 	test_piece?: TestPieceFacts | null,
 	/**
@@ -1154,6 +1185,18 @@ export type ProjectReview = {
 	warnings: LintFinding[],
 	/**  The sentence that the project is outside Hotend's check. */
 	notice: string,
+};
+
+/**  A guess a person's own report of a print proves, with that report. */
+export type ProvenGuess = {
+	guess: Guess,
+	/**  The day of the report, `YYYY-MM-DD`. */
+	day: string,
+	/**  The test piece the print was; `null` for the whole part. */
+	test_piece?: string | null,
+	delivery: string,
+	/**  The version that was printed. */
+	version: number,
 };
 
 export type ProviderKind = "anthropic" | "openai" | "google" | "openrouter" | "ollama";
@@ -1716,6 +1759,11 @@ export type VersionDetail = {
 	 *  window shows these rows as they come, under the title of their kind.
 	 */
 	print_rows?: PrintRows | null,
+	/**
+	 *  The guesses a person's own report of a print proves, each with that report; every
+	 *  list of the version's guesses leaves them out.
+	 */
+	proven?: ProvenGuess[],
 	dir: string,
 };
 

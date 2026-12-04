@@ -2933,7 +2933,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `project_create` | `name` | `Project` |
 | `project_get` | `project_id` | `ProjectDetail {project, versions, transcript}`; a transcript line is `{id, run_id, role, text, at_ms, remembered}` (section 1) |
 | `versions_list` | `project_id` | `Vec<Version {project_id, number, created_at_ms, parent, origin, note, status, code_sha256, params}>`, oldest first |
-| `version_get` | `project_id`, `number` | `VersionDetail {version, dir, result, printability, verdict_rows, print_rows}` (`result` is the engine result, section 3.3; `printability` the stored print verdict, `verdict_rows` its rows people read and `print_rows` what the core shows of the version, below) |
+| `version_get` | `project_id`, `number` | `VersionDetail {version, dir, result, printability, verdict_rows, print_rows, proven?}` (`result` is the engine result, section 3.3; `printability` the stored print verdict, `verdict_rows` its rows people read and `print_rows` what the core shows of the version, below; `proven` the guesses a person's own report of a print proves, section 8.2, "Reports of a print", absent when none) |
 | `version_mesh` | `project_id`, `number` | the bytes of `mesh.json` |
 | `version_revert` | `project_id`, `number` | `Version`: that version is the current one again; nothing is changed or removed, the next build continues from it |
 | `questions_list` | `project_id`, `version: Option<u32>` (default: the current one) | `Vec<Question {requirement, text}>`: what the contract asks the user (section 4.1) |
@@ -2965,8 +2965,8 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `printers_list` | | `Vec<PrinterInfo {id, name, model, serial, simulated, state: PrinterState, deliveries: Vec<DeliveryInfo>}>`. `DeliveryInfo {kind, name, enabled, disabled_reason, sends_file, starts_print, controls_print, live_status, reports_result, can, cannot, cost, needs}` lists only the ways this build can deliver, by the `kind` a `DeliveryChoice` names (`simulated_printer`, `bambu_connect`, `export_to_folder`), each in the words of its own `capabilities()` (section 9, "Delivery"). A way that is not built, such as direct control of a real printer, has no entry. `bambu_connect` has `enabled: false` and a `disabled_reason` on every host while the hand-off folder chosen in the settings cannot be used (missing, not a folder, under WSL not on a Windows drive, a comma in its Windows path), and under WSL while none is chosen |
 | `print_propose` | `project_id`, `note`, `test_piece: Option<region>` | `PrintJob` with `status: "pending"`, bound to the SHA-256 of the current version's sliced file: the newest slice of the whole version, or with `test_piece` of that piece; never one of the other kind (section 4.1, "Test pieces") |
 | `print_jobs` | `project_id` | `Vec<PrintJob>`, newest first |
-| `print_status` | `job_id` | `PrintJob {id, project_id, version, slice_sha256, note, status, delivery, created_at_ms, updated_at_ms, detail: {simulated, phase, headline, progress_percent, remaining_minutes, message, problems, findings, link, path}, outcome?, outcomes_count?, reportable, report_rows?}`. `outcome` is the newest report of how the print came out (`{id, outcome, defects, rows: [{ref, answer, measured?}], words, simulated, test_piece, created_at_ms}`) and `outcomes_count` how many there are (both absent before one); `reportable` is true while the job takes a report; `report_rows` (`[{ref, kind: fit|size|question, label, value, unit}]`, only while it does) are the fits and guesses of its decision that a report can answer about |
-| `print_review` | `job_id`, `DeliveryChoice` (`{"kind": "simulated_printer"}`, `{"kind": "bambu_connect"}` or `{"kind": "export_to_folder", "folder"}`) | `PrintReview {job, delivery, simulated, printer, summary: PrintSummary, review_text, warnings, spools, test_piece}`: the confirmation summary and the text a person confirms, both computed from the sliced file (section 8.2); `test_piece` (`{piece: {name, label, part}, share_of_full_time, note}`) for a job sliced from a test piece, else `null` |
+| `print_status` | `job_id` | `PrintJob {id, project_id, version, slice_sha256, note, status, delivery, created_at_ms, updated_at_ms, detail: {simulated, phase, headline, progress_percent, remaining_minutes, message, problems, findings, link, path}, outcome?, outcomes_count?, reportable, report_rows?, fit_followups?}`. `outcome` is the newest report of how the print came out (`{id, outcome, defects, rows: [{ref, answer, measured?}], words, simulated, test_piece, created_at_ms}`) and `outcomes_count` how many there are (both absent before one); `reportable` is true while the job takes a report; `report_rows` (`[{ref, kind: fit|size|question, label, value, unit}]`, only while it does) are the fits and guesses of its decision that a report can answer about; `fit_followups` (`[{requirement, label, answer, sizes: [{name, label, value, unit, measured}], test_piece}]`) say what follows each fit the newest report calls too tight or too loose. `print_jobs` fills `report_rows` and `fit_followups` only for the jobs the Print panel can show a form for: the newest job, and up to three more, the newest jobs of a real printer that take a report and have none; every other job of the list carries `outcome`, `outcomes_count` and `reportable` only. `print_status` of one job always fills them |
+| `print_review` | `job_id`, `DeliveryChoice` (`{"kind": "simulated_printer"}`, `{"kind": "bambu_connect"}` or `{"kind": "export_to_folder", "folder"}`) | `PrintReview {job, delivery, simulated, printer, summary: PrintSummary, review_text, warnings, spools, test_piece, guesses, proven?}`: the confirmation summary and the text a person confirms, both computed from the sliced file (section 8.2); `test_piece` (`{piece: {name, label, part}, share_of_full_time, note}`) for a job sliced from a test piece, else `null`; `guesses` the version's guesses no report of a print proves and `proven` those one does (section 8.2, "Reports of a print") |
 | `print_confirm` | a `&ConfirmationAuthority` (not data: section 8.2), `job_id`, `shown`: the text the dialog or terminal displayed | `PrintJob` as delivered: `starting`, `handed_off` or `exported` |
 | `print_cancel` | `job_id` | `PrintJob`: a pending job becomes `cancelled`; a job on the printer is stopped |
 | `print_decision` | `job_id` | `Option<Decision>`: what the job keeps from its confirmation (section 8.2, "Reports of a print"); `null` for a job that was never confirmed or has none |
@@ -3752,7 +3752,10 @@ reaches `finished`). `hotend_core::outcomes` holds the rules.
   requirements of kind `fit` or `reference_fit` (`{requirement, kind, fit_class, label,
   params: [{name, value, unit, guessed}], params_sha256}`, `guessed` telling whether the size
   was a guess then, `params_sha256` the first 16 hex digits of the SHA-256 over the kind, the
-  fit class and every size's name and value sorted by name); `sticking` holds the eleven fields
+  fit class and every size's name and value sorted by name; `class_unknown` is true, and
+  `fit_class` null, for a fit whose contract row has no `fit_class` key at all, a result from
+  before the engine stated it, and for a `reference_fit` no pocket names one either; a stated
+  null stays null and is a known class); `sticking` holds the eleven fields
   a proven baseline holds (`adhesion.level` ... `shell.wall_loops`) as the plan the file was
   sliced with has them, or `null` when that plan was blocked, no plate was chosen, or it is no
   longer the plate's plan. For a test piece only the fits and guesses its region tries (by its
@@ -3786,6 +3789,34 @@ reaches `finished`). `hotend_core::outcomes` holds the rules.
   at most 4 reports; the newest counts, and a slip is corrected by a newer report. Each report
   is audited (`print`/`outcome`, detail `{job, outcome, defects, rows_count, simulated}`,
   never the words) and the job is reported again (`Status`).
+- **Proven by a print.** A guess of a version counts as proven when the newest report that
+  speaks about it, among the newest report of each print of the same project that went to a
+  real printer (never the simulated one), answers `fits` on a print reported `fine` or
+  `defects`, either about the guess itself (a size by its name and the same value within
+  1e-6, a question by its requirement and its text's hash) or about a fit the guess rests on
+  (its own requirement, or a fit that lists its size) printed exactly as the version has it
+  now: the same kind, fit class and sizes by name and value (`params_sha256`), and the guess's
+  own value with them. A fit whose class is unknown (`class_unknown`, on the print's
+  decision or on the version now) proves and reopens nothing through its own row; a row about
+  the size itself still counts. The report's printer, material and nozzle must be the version's (the
+  printer and material it was built for, the nozzle the settings name), and for a size its
+  calibration table's hash too. A newer `too_tight` or `too_loose` about the guess or such a
+  fit, on any print, reopens it; another value, fit class, printer, material, nozzle,
+  calibration table or question text does not count. A version that does not say what it was
+  built for has no proven guess. A proven guess leaves every list of guesses (the Print review,
+  the native confirmation, the print verdict and summary rows, the decision of a new job, the
+  test piece offer: a region whose tests are all proven is not offered) and is shown apart in
+  `VersionDetail.proven` and `PrintReview.proven` (`{guess, day, test_piece, delivery,
+  version}`), `day` being the report's day in this computer's time zone, as the window shows
+  days (UTC when the zone cannot be read), in one fixed line each: "Proven by a print: Camera width 60 mm (your own report
+  of the whole part, 2026-12-01)", or "of a test piece". In the assistant's list of questions
+  a question whose guesses are all proven ends with " (proven by a print)" instead of being
+  asked. Nothing here stops or allows a print.
+- **Too tight or too loose.** For each fit the newest report calls `too_tight` or
+  `too_loose`, the job's `fit_followups` list the guessed sizes the fit rests on among the
+  guesses its decision kept (with the report's `measured` value), each to measure as in Sizes,
+  and the first test piece of the printed version, passed by its checks, whose `tests` name
+  the fit or one of those sizes (`null` when none does).
 
 ### 8.3 The desktop shell (`apps/desktop`)
 

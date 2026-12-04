@@ -104,18 +104,15 @@ pub fn sliced_piece(job: &Value) -> Option<&str> {
     job.get("test_piece")?.get("name")?.as_str()
 }
 
-/// Whether a piece tries a guess the print list shows: a guessed size, or the requirement
-/// of one of the version's guesses (a device's question, a requirement that is a guess).
-fn tries_a_guess(result: &EngineResult, piece: &TestPiece) -> bool {
-    let guesses = crate::guesses::guesses(result);
+/// Whether a piece tries a guess the print list shows, of the guesses `open` that no report of
+/// a print proves: a guessed size, or the requirement of one of them (a device's question, a
+/// requirement that is a guess). A piece whose tests are all proven tries none.
+fn tries_a_guess(open: &[crate::guesses::Guess], piece: &TestPiece) -> bool {
     piece.tests.iter().any(|name| {
-        result
-            .param_specs
-            .get(name)
-            .is_some_and(|spec| spec.provenance == "guessed")
-            || guesses
-                .iter()
-                .any(|guess| guess.requirement.as_deref() == Some(name.as_str()))
+        open.iter().any(|guess| {
+            guess.name.as_deref() == Some(name.as_str())
+                || guess.requirement.as_deref() == Some(name.as_str())
+        })
     })
 }
 
@@ -137,10 +134,17 @@ fn share_of(result: &EngineResult, layout: &Plate, piece: &TestPiece) -> Option<
 }
 
 /// The offer next to the review of a current slice of the whole version (module doc):
-/// `layout` is the sliced plate, `grams` the slice's own filament.
-pub fn offer(result: &EngineResult, layout: &Plate, grams: f64) -> Option<TestPieceOffer> {
+/// `open` are the version's guesses no report of a print proves
+/// ([`crate::outcomes::guesses_with`]), `layout` the sliced plate, `grams` the slice's own
+/// filament.
+pub fn offer(
+    result: &EngineResult,
+    open: &[crate::guesses::Guess],
+    layout: &Plate,
+    grams: f64,
+) -> Option<TestPieceOffer> {
     let mut offered = result.test_pieces.iter().filter_map(|piece| {
-        if !piece.ok || !tries_a_guess(result, piece) {
+        if !piece.ok || !tries_a_guess(open, piece) {
             return None;
         }
         let share = share_of(result, layout, piece)?;
@@ -204,6 +208,11 @@ mod tests {
         .unwrap()
     }
 
+    /// The offer for every guess of the result open (no report of a print proves any).
+    fn offer_open(result: &EngineResult, layout: &Plate, grams: f64) -> Option<TestPieceOffer> {
+        super::offer(result, &crate::guesses::guesses(result), layout, grams)
+    }
+
     fn plate(copies: usize) -> Plate {
         let item = json!({"name": "case", "part": "case", "copy": 1, "nozzle_id": 1,
                           "quarter_turn": false, "transform": [],
@@ -216,7 +225,7 @@ mod tests {
     #[test]
     fn a_cheap_piece_that_tries_a_guess_is_offered_with_its_share_of_the_slice() {
         // r = 1459.2 / 14592 = 0.10.
-        let offer = offer(&result(&["cam_w"], 1459.2), &plate(1), 51.2).unwrap();
+        let offer = offer_open(&result(&["cam_w"], 1459.2), &plate(1), 51.2).unwrap();
         assert_eq!(offer.piece.name, "camera");
         assert_eq!(offer.piece.label, "Camera opening");
         assert!((offer.share - 0.10).abs() < 1e-9);
@@ -224,38 +233,41 @@ mod tests {
         // The other piece would be offered too: listed, with its name in words.
         assert_eq!(offer.others.len(), 1);
         assert_eq!(offer.others[0].label, "port");
+        // A region whose tests a report of a print has all proven is not offered.
+        let proven = result(&["cam_w"], 1459.2);
+        assert!(super::offer(&proven, &[], &plate(1), 51.2).is_none());
     }
 
     #[test]
     fn a_piece_over_the_share_or_without_a_guess_is_not_offered() {
         // r = 0.29: the camera is not offered, the port (r = 0.07) is.
-        let offer = offer(&result(&["cam_w"], 4300.0), &plate(1), 51.2).unwrap();
+        let offer = offer_open(&result(&["cam_w"], 4300.0), &plate(1), 51.2).unwrap();
         assert_eq!(offer.piece.name, "port");
         assert!(offer.others.is_empty());
         // Two copies on the plate: the share is of both.
-        let both = super::offer(&result(&["cam_w"], 4300.0), &plate(2), 51.2).unwrap();
+        let both = offer_open(&result(&["cam_w"], 4300.0), &plate(2), 51.2).unwrap();
         assert_eq!(both.piece.name, "camera");
         // A measured size is no guess.
-        assert!(super::offer(&result(&["floor"], 1459.2), &plate(1), 51.2).is_none());
+        assert!(offer_open(&result(&["floor"], 1459.2), &plate(1), 51.2).is_none());
         // A piece that failed its checks.
         let mut failed = result(&["cam_w"], 1459.2);
         for piece in &mut failed.test_pieces {
             piece.ok = false;
             piece.up = None;
         }
-        assert!(super::offer(&failed, &plate(1), 51.2).is_none());
+        assert!(offer_open(&failed, &plate(1), 51.2).is_none());
     }
 
     #[test]
     fn a_question_of_the_guess_list_counts_as_a_guess() {
         let mut with_question = result(&["sample_phone_camera_plateau"], 1459.2);
-        assert!(offer(&with_question, &plate(1), 51.2).is_none());
+        assert!(offer_open(&with_question, &plate(1), 51.2).is_none());
         with_question.questions = Some(vec![
             serde_json::from_value(json!({"requirement": "sample_phone_camera_plateau",
                 "text": "Sample phone: measure the plateau.", "guessed_params": []}))
             .unwrap(),
         ]);
-        assert!(offer(&with_question, &plate(1), 51.2).is_some());
+        assert!(offer_open(&with_question, &plate(1), 51.2).is_some());
     }
 
     #[test]

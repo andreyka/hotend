@@ -561,6 +561,29 @@ mod tests {
         assert_eq!(lines(&found), shown_lines);
     }
 
+    /// The fixture's proven guesses leave the list by the window's key (a size by its name, a
+    /// question by its requirement), and their lines say they rest on the person's report.
+    #[test]
+    fn the_shared_fixture_leaves_out_the_proven_entries_as_the_window_does() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/guesses.json")).unwrap();
+        let result: EngineResult = serde_json::from_value(fixture["result"].clone()).unwrap();
+        let all = guesses(&result);
+        let proven: Vec<crate::outcomes::ProvenGuess> =
+            serde_json::from_value(fixture["proven"].clone()).unwrap();
+        let left: Vec<usize> = serde_json::from_value(fixture["proven_left"].clone()).unwrap();
+        let expected: Vec<Guess> = left.iter().map(|at| all[*at].clone()).collect();
+        assert_eq!(
+            crate::outcomes::without_proven(all.clone(), &proven),
+            expected
+        );
+        let lines: Vec<String> = serde_json::from_value(fixture["proven_lines"].clone()).unwrap();
+        assert_eq!(crate::outcomes::proven_lines(&proven), lines);
+        for word in ["will fit", "will print", "fine", " ok", "safe"] {
+            assert!(!lines.join("\n").to_lowercase().contains(word), "{word}");
+        }
+    }
+
     /// An entry of a list written as one letter (`a`: no size behind it, `s`: a guessed size
     /// a requirement rests on, `u`: a guessed size no requirement lists), labelled with its
     /// place: the shared fixture's `picks`, which the window's test builds the same way.
