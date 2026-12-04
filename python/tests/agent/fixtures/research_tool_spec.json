@@ -1,5 +1,5 @@
 {
-  "description": "Record one number you read on the web with web_search or web_fetch, before you use it in the model. Hotend checks that the page is one your research found, that the quote contains the number and, when it holds the page's text, that the quote is on the page. Returns a note id (r1, r2, ...) to put into the parameter's spec as \"provenance\": \"web\", \"source\": \"<id>\". The maker sees the value with its page and quote and is asked to confirm it.",
+  "description": "Record one number you read on the web with web_search or web_fetch, before you use it in the model. Hotend checks that the page is one your research found, that the quote contains the number and, when it holds the page's text, that the quote is on the page. Returns a note id (r1, r2, ...) to put into the parameter's spec as \"provenance\": \"web\", \"source\": \"<id>\". The maker sees the value with its page and quote and is asked to confirm it. A finding on how a kind of product holds, moves, carries or fails goes under a key starting with use_ and its need (use_grips_...) and stays a guess.",
   "input_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,

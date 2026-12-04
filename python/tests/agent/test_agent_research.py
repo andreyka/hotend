@@ -59,6 +59,7 @@ from hotend_agent.runner import (
 )
 from hotend_agent.scripted import load_script
 from hotend_engine.model import PROVENANCES, SPEC_KEYS
+from hotend_fit import cards
 
 pytestmark = pytest.mark.timeout(120)
 
@@ -1218,8 +1219,12 @@ def _schema_words(schema: object) -> set[str]:
 def test_the_research_section_names_the_real_things() -> None:
     assert RESEARCH_PROMPT.isascii()
     # 4800 until 2026-11-25 (3461 used); the example search and the rule on secondary
-    # sources added about 1800 characters, sent only with a run that has research.
-    assert 1500 < len(RESEARCH_PROMPT) < 5400, len(RESEARCH_PROMPT)
+    # sources added about 1800 characters, sent only with a run that has research. 5400
+    # until 2026-12-03 (5230 used); the purpose search for a need no card settles and the
+    # narrowed rule on "how" added 600 (5830), sent only with a run that has research; one
+    # key prefix, the line on what was found, the skip per need and carries added 125 (5955);
+    # "not sizes to check" added 20 (5975).
+    assert 1500 < len(RESEARCH_PROMPT) < 6000, len(RESEARCH_PROMPT)
     assert RESEARCH_PROMPT.startswith("\n# Web research\n")
     assert "Web research" not in SYSTEM_PROMPT and "record_source" not in SYSTEM_PROMPT
     assert "web_search" not in SYSTEM_PROMPT and "web_fetch" not in SYSTEM_PROMPT
@@ -1230,8 +1235,10 @@ def test_the_research_section_names_the_real_things() -> None:
 
     offered = {spec["name"] for spec in TOOL_SPECS}
     tools = {"web_search", "web_fetch", "record_source"}
+    # The purpose search names the card that settles a stiff grip, as `list_cards` lists it,
+    # and gives one key of its own as the example of its keys.
     vocabulary = (_schema_words(RESEARCH_TOOL["input_schema"]) | set(PROVENANCES)
-                  | set(SPEC_KEYS) | {"params"})
+                  | set(SPEC_KEYS) | {"params", "use_grips_reach"} | set(cards.CARDS))
     quoted = set(re.findall(r"`([a-z][a-z0-9_]*)`", RESEARCH_PROMPT))
     assert tools <= quoted
     assert quoted - vocabulary - tools <= offered, "the section names a tool nothing offers"
@@ -1299,7 +1306,8 @@ def test_the_research_section_keeps_its_rules() -> None:
         "Say in two or three lines what you took from it, each with its site",
         ("at most one real choice, with the default you recommend; a measurement only the "
          "maker has (step 1) may stand beside it"),
-        'Examples, next, are the one exception to "how"',
+        ('Examples and purpose, next, are the exceptions: how a kind of product holds, moves '
+         'and fails'),
         ("do not fetch links that end in .pdf (a drawing's number then comes from its search "
          "excerpt, said so)"),
         "Other people's designs inform proportions and features only: never copy one",
@@ -1320,6 +1328,57 @@ def test_the_research_section_keeps_its_rules() -> None:
     # tool and nothing about printing.
     for name in ("propose_print", "confirm", "print", "calibrate"):
         assert f"`{name}`" not in RESEARCH_PROMPT, name
+
+
+def test_the_purpose_search_is_one_search_for_a_need_no_card_settles() -> None:
+    text = " ".join(RESEARCH_PROMPT.split())
+    start = text.index("- Purpose. ")
+    purpose = text[start:text.index(" - ", start)]
+    for rule in (
+        # when: a need of the brief that no card or recipe settles
+        "When a need of `USE` is one no card or recipe settles",
+        ('(grips in a stiff material without the `spring_lip` card or the "device case" '
+         "recipe, moves, carries, heat)"),
+        # what: one search, on how such products meet the need and fail
+        "make ONE search for how such products meet it and how they fail",
+        # sizes do not say how a thing holds
+        "even when the maker gave sizes",
+        # one search for several needs of the same brief
+        "one may cover several needs",
+        # excerpts only, and what was taken said with its site, so that it is not searched
+        # again although no note was recorded
+        "Work from its excerpts only, open no page for it",
+        "say in a line what you took from it, with its site",
+        # once per need
+        ("Skip it for a need that a note keyed `use_<need>_...` or an earlier answer of yours "
+         "covers"),
+        # caps unchanged
+        "It counts as a search.",
+        # findings are guesses, not sizes to check against the thing, under keys that carry
+        # the need, listed in the brief
+        "Its findings are guesses, not sizes to check:",
+        "record a number under such a key (`use_grips_reach`)",
+        "tag what rests on it `guessed`",
+        "list those notes in the sources of `USE`",
+    ):
+        assert rule in purpose, rule
+    # One prefix for the keys, the one the tool's description names: a key that merely starts
+    # with the letters (used_width, user_shelf) is not one of them.
+    assert '"use"' not in RESEARCH_PROMPT
+    assert set(re.findall(r"`(use[a-z_<]*)", purpose)) == {"use_<need", "use_grips_reach"}
+    # The rule on "how" still forbids modelling technique, fits and clearances, and lets
+    # only how a kind of product holds, moves and fails through.
+    assert "Do not search for how to model something, for fits or clearances" in text
+    assert "(the cards and the calibration decide those)" in text
+    # Model-sharing sites stay closed to every search, the purpose search included.
+    assert "do not open a model-sharing site" in text
+    assert text.index("- Examples.") < start < text.index("- Research notes come first.")
+    # A run without research is told nothing of it.
+    assert "- Purpose." not in SYSTEM_PROMPT and "how they fail" not in SYSTEM_PROMPT
+    # The tool's own description says the same about the keys and the guess.
+    assert ("A finding on how a kind of product holds, moves, carries or fails goes under a "
+            "key starting with use_ and its need (use_grips_...) and stays a guess."
+            ) in RESEARCH_TOOL["description"]
 
 
 def test_the_transcripts_are_the_ones_the_core_reads() -> None:

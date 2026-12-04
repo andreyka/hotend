@@ -68,7 +68,9 @@ pub fn research_tool_spec() -> ToolSpec {
             found, that the quote contains the number and, when it holds the page's text, \
             that the quote is on the page. Returns a note id (r1, r2, ...) to put into the \
             parameter's spec as \"provenance\": \"web\", \"source\": \"<id>\". The maker \
-            sees the value with its page and quote and is asked to confirm it.",
+            sees the value with its page and quote and is asked to confirm it. A finding on \
+            how a kind of product holds, moves, carries or fails goes under a key starting with \
+            use_ and its need (use_grips_...) and stays a guess.",
         input_schema: object(
             json!({
                 "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$",
