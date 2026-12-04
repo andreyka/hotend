@@ -1,0 +1,524 @@
+//! The store's print outcomes: how a print whose file left Hotend came out, as the person
+//! reported it, and what each print job was decided with.
+//!
+//! Guarantees:
+//! - A job's decision (`pending_print_jobs.decision_json`) is written at most once: the write
+//!   asks for a row whose decision is still empty, and a trigger refuses any change of one that
+//!   is set. A job confirmed before the decision existed keeps none.
+//! - A report is a row of `print_outcomes`, copied whole when it is written (the printer,
+//!   plate, material, nozzle, test piece and file of the job), so that it reads alone. Rows are
+//!   only ever added: triggers refuse every update and every delete. A slip is corrected by a
+//!   newer report, and both stay.
+//! - A job takes at most [`MAX_OUTCOMES_PER_JOB`] reports; the count and the insert are one
+//!   transaction.
+//! - The markers that restart the sticking history of a printer, plate and material
+//!   (`print_history_resets`) are only ever added as well.
+
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+
+use super::{Store, StoreError, not_found};
+use crate::util::{new_id, now_ms};
+
+/// The most reports one print job takes; the newest counts.
+pub const MAX_OUTCOMES_PER_JOB: usize = 4;
+/// The largest decision a job can keep, in bytes of JSON.
+pub const MAX_DECISION_BYTES: usize = 16 * 1024;
+/// The most reports of one project read at once, newest first.
+const MAX_PROJECT_OUTCOMES: u32 = 4096;
+
+/// One answer of a report about an entry of the job's decision: a fit, a guessed size or a
+/// question, by its reference (`fit:<requirement>`, `size:<name>`, `question:<requirement>`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutcomeAnswer {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// `fits`, `too_tight`, `too_loose` or `not_tried`.
+    pub answer: String,
+    /// What the person measured on the print, in the guess's unit; only on a size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<f64>,
+}
+
+/// A report to add, with everything copied from its job.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewPrintOutcome {
+    pub job_id: String,
+    pub project_id: String,
+    pub version: u32,
+    pub slice_sha256: String,
+    /// The test piece the job printed (a region of the version); `None` for the whole part.
+    pub test_piece: Option<String>,
+    pub printer_id: String,
+    /// `None` when the job was sliced without a chosen plate.
+    pub plate_type: Option<String>,
+    pub material_id: String,
+    pub nozzle_mm: f64,
+    /// SHA-256 of the printer's calibration table the version was built with, if any.
+    pub calibration_sha256: Option<String>,
+    /// `simulated_printer`, `bambu_connect` or `export_to_folder`.
+    pub delivery: String,
+    pub simulated: bool,
+    /// `fine`, `defects`, `failed` or `not_printed`.
+    pub outcome: String,
+    pub defects: Vec<String>,
+    pub rows: Vec<OutcomeAnswer>,
+    /// The person's own words, already one plain line; empty when none.
+    pub words: String,
+}
+
+/// A stored report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrintOutcomeRecord {
+    pub id: String,
+    pub job_id: String,
+    pub project_id: String,
+    pub version: u32,
+    pub slice_sha256: String,
+    pub test_piece: Option<String>,
+    pub printer_id: String,
+    pub plate_type: Option<String>,
+    pub material_id: String,
+    pub nozzle_mm: f64,
+    pub calibration_sha256: Option<String>,
+    pub delivery: String,
+    pub simulated: bool,
+    pub outcome: String,
+    pub defects: Vec<String>,
+    pub rows: Vec<OutcomeAnswer>,
+    pub words: String,
+    pub created_at_ms: i64,
+}
+
+const OUTCOME_COLUMNS: &str = "SELECT id, job_id, project_id, version, slice_sha256, test_piece, \
+     printer_id, plate_type, material_id, nozzle_mm, calibration_sha256, delivery, simulated, \
+     outcome, defects_json, rows_json, words, created_at_ms FROM print_outcomes";
+
+type OutcomeRow = (PrintOutcomeRecord, String, String);
+
+fn outcome_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OutcomeRow> {
+    Ok((
+        PrintOutcomeRecord {
+            id: row.get(0)?,
+            job_id: row.get(1)?,
+            project_id: row.get(2)?,
+            version: row.get(3)?,
+            slice_sha256: row.get(4)?,
+            test_piece: row.get(5)?,
+            printer_id: row.get(6)?,
+            plate_type: row.get(7)?,
+            material_id: row.get(8)?,
+            nozzle_mm: row.get(9)?,
+            calibration_sha256: row.get(10)?,
+            delivery: row.get(11)?,
+            simulated: row.get(12)?,
+            outcome: row.get(13)?,
+            defects: Vec::new(),
+            rows: Vec::new(),
+            words: row.get(16)?,
+            created_at_ms: row.get(17)?,
+        },
+        row.get(14)?,
+        row.get(15)?,
+    ))
+}
+
+fn outcome((mut record, defects, rows): OutcomeRow) -> Result<PrintOutcomeRecord, StoreError> {
+    let corrupt = |source| StoreError::Corrupt {
+        what: "a print outcome",
+        source,
+    };
+    record.defects = serde_json::from_str(&defects).map_err(corrupt)?;
+    record.rows = serde_json::from_str(&rows).map_err(corrupt)?;
+    Ok(record)
+}
+
+impl Store {
+    /// Writes the decision of a print job, once. Returns false (and changes nothing) when the
+    /// job already has one; refused for a job that does not exist and for a decision larger
+    /// than [`MAX_DECISION_BYTES`].
+    pub fn set_print_decision(&self, job_id: &str, decision: &str) -> Result<bool, StoreError> {
+        if decision.len() > MAX_DECISION_BYTES {
+            return Err(StoreError::Invalid(format!(
+                "a print decision has at most {MAX_DECISION_BYTES} bytes"
+            )));
+        }
+        let changed = self.lock().execute(
+            "UPDATE pending_print_jobs SET decision_json = ?2 \
+             WHERE id = ?1 AND decision_json IS NULL",
+            params![job_id, decision],
+        )?;
+        if changed == 0 {
+            // Either the job has a decision, or there is no such job.
+            self.print_job(job_id)?;
+        }
+        Ok(changed == 1)
+    }
+
+    /// The decision a print job was confirmed with, as stored; `None` for a job that was
+    /// never confirmed, or was confirmed before decisions were kept or while the write failed.
+    pub fn print_decision(&self, job_id: &str) -> Result<Option<String>, StoreError> {
+        self.lock()
+            .query_row(
+                "SELECT decision_json FROM pending_print_jobs WHERE id = ?1",
+                [job_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .ok_or_else(|| not_found("print job", job_id))
+    }
+
+    /// Adds a report. Refused when the job already has [`MAX_OUTCOMES_PER_JOB`] of them.
+    pub fn insert_print_outcome(
+        &self,
+        new: &NewPrintOutcome,
+    ) -> Result<PrintOutcomeRecord, StoreError> {
+        let record = PrintOutcomeRecord {
+            id: new_id(),
+            job_id: new.job_id.clone(),
+            project_id: new.project_id.clone(),
+            version: new.version,
+            slice_sha256: new.slice_sha256.clone(),
+            test_piece: new.test_piece.clone(),
+            printer_id: new.printer_id.clone(),
+            plate_type: new.plate_type.clone(),
+            material_id: new.material_id.clone(),
+            nozzle_mm: new.nozzle_mm,
+            calibration_sha256: new.calibration_sha256.clone(),
+            delivery: new.delivery.clone(),
+            simulated: new.simulated,
+            outcome: new.outcome.clone(),
+            defects: new.defects.clone(),
+            rows: new.rows.clone(),
+            words: new.words.clone(),
+            created_at_ms: now_ms(),
+        };
+        let defects =
+            serde_json::to_string(&record.defects).map_err(|source| StoreError::Corrupt {
+                what: "a print outcome",
+                source,
+            })?;
+        let rows = serde_json::to_string(&record.rows).map_err(|source| StoreError::Corrupt {
+            what: "a print outcome",
+            source,
+        })?;
+        let mut connection = self.lock();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let count: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM print_outcomes WHERE job_id = ?1",
+            [&record.job_id],
+            |row| row.get(0),
+        )?;
+        if count >= MAX_OUTCOMES_PER_JOB as i64 {
+            return Err(StoreError::Invalid(format!(
+                "this print already has {MAX_OUTCOMES_PER_JOB} reports, the most one print takes"
+            )));
+        }
+        transaction.execute(
+            "INSERT INTO print_outcomes (id, job_id, project_id, version, slice_sha256, \
+             test_piece, printer_id, plate_type, material_id, nozzle_mm, calibration_sha256, \
+             delivery, simulated, outcome, defects_json, rows_json, words, created_at_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
+             ?17, ?18)",
+            params![
+                record.id,
+                record.job_id,
+                record.project_id,
+                record.version,
+                record.slice_sha256,
+                record.test_piece,
+                record.printer_id,
+                record.plate_type,
+                record.material_id,
+                record.nozzle_mm,
+                record.calibration_sha256,
+                record.delivery,
+                record.simulated,
+                record.outcome,
+                defects,
+                rows,
+                record.words,
+                record.created_at_ms
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(record)
+    }
+
+    /// The reports of one print job, newest first.
+    pub fn print_outcomes_of_job(
+        &self,
+        job_id: &str,
+    ) -> Result<Vec<PrintOutcomeRecord>, StoreError> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(&format!(
+            "{OUTCOME_COLUMNS} WHERE job_id = ?1 ORDER BY created_at_ms DESC, id DESC"
+        ))?;
+        let rows = statement.query_map([job_id], outcome_row)?;
+        rows.map(|row| row.map_err(StoreError::from).and_then(outcome))
+            .collect()
+    }
+
+    /// The reports of every job of a project, newest first (at most a few thousand).
+    pub fn print_outcomes_of_project(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<PrintOutcomeRecord>, StoreError> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(&format!(
+            "{OUTCOME_COLUMNS} WHERE project_id = ?1 ORDER BY created_at_ms DESC, id DESC \
+             LIMIT ?2"
+        ))?;
+        let rows = statement.query_map(params![project_id, MAX_PROJECT_OUTCOMES], outcome_row)?;
+        rows.map(|row| row.map_err(StoreError::from).and_then(outcome))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use std::collections::BTreeMap;
+
+    use rusqlite::Connection;
+    use serde_json::json;
+
+    use super::*;
+    use crate::paths::DataDir;
+    use crate::store::{MIGRATIONS, NewVersion, SliceRecord, VersionStatus};
+
+    /// A store with an invented project, one version, one slice and one exported job.
+    fn fixture() -> (tempfile::TempDir, Store, String) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = DataDir::resolve(Some(tmp.path())).unwrap();
+        let store = Store::open(&data.db_path()).unwrap();
+        let project = store.create_project("shell").unwrap();
+        let staged = data.jobs_dir().join("staged");
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::write(staged.join("model.py"), "shell").unwrap();
+        store
+            .create_version(
+                &data,
+                &project.id,
+                &staged,
+                NewVersion {
+                    parent: None,
+                    origin: "write_model_code".into(),
+                    note: "shell".into(),
+                    status: VersionStatus::Ok,
+                    code_sha256: "00".into(),
+                    params: BTreeMap::from([("cam_w".to_owned(), 60.0)]),
+                },
+            )
+            .unwrap();
+        let slice = SliceRecord {
+            project_id: project.id.clone(),
+            version: 1,
+            profile_hash: "ab".into(),
+            profile: "0.20mm".into(),
+            summary: json!({}),
+            job: json!({"plate": 1}),
+            created_at_ms: 1,
+        };
+        store.put_slice(&slice).unwrap();
+        let job = store.create_pending_print(&slice, "ff", "").unwrap();
+        (tmp, store, job.id)
+    }
+
+    fn report(store: &Store, job_id: &str) -> NewPrintOutcome {
+        let job = store.print_job(job_id).unwrap();
+        NewPrintOutcome {
+            job_id: job.id,
+            project_id: job.project_id,
+            version: job.version,
+            slice_sha256: job.slice_sha256,
+            test_piece: None,
+            printer_id: "bambu-x2d".into(),
+            plate_type: Some("textured-pei".into()),
+            material_id: "pla-generic".into(),
+            nozzle_mm: 0.4,
+            calibration_sha256: None,
+            delivery: "export_to_folder".into(),
+            simulated: false,
+            outcome: "defects".into(),
+            defects: vec!["lifted".into()],
+            rows: vec![OutcomeAnswer {
+                reference: "fit:camera_fit".into(),
+                answer: "too_tight".into(),
+                measured: None,
+            }],
+            words: "lid is stiff".into(),
+        }
+    }
+
+    fn columns(connection: &Connection, table: &str) -> Vec<String> {
+        let mut statement = connection
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// A store written by a build that stopped at migration 7, with an invented job in it,
+    /// opens at 8: the job is kept, without a decision, and the new tables are there.
+    #[test]
+    fn a_store_at_version_7_opens_at_8_and_its_old_job_has_no_decision() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("hotend.db");
+        {
+            let mut connection = Connection::open(&path).unwrap();
+            for (index, sql) in MIGRATIONS[..7].iter().enumerate() {
+                let transaction = connection.transaction().unwrap();
+                transaction.execute_batch(sql).unwrap();
+                transaction
+                    .pragma_update(None, "user_version", index as i64 + 1)
+                    .unwrap();
+                transaction.commit().unwrap();
+            }
+            // Nothing of migration 8 is in the first seven.
+            assert!(!columns(&connection, "pending_print_jobs").contains(&"decision_json".into()));
+            assert!(columns(&connection, "print_outcomes").is_empty());
+            assert!(columns(&connection, "print_history_resets").is_empty());
+            connection
+                .execute_batch(
+                    "INSERT INTO projects VALUES ('p1', 'shell', 1, 1, 1);
+                     INSERT INTO versions VALUES ('p1', 1, 1, NULL, 'write_model_code', '',
+                         'ok', '00', '{}');
+                     INSERT INTO slices (project_id, version, profile_hash, profile,
+                         summary_json, created_at_ms) VALUES ('p1', 1, 'ab', '0.20mm', '{}', 1);
+                     INSERT INTO pending_print_jobs (id, project_id, version, profile_hash,
+                         slice_sha256, note, status, created_at_ms, delivery)
+                         VALUES ('j1', 'p1', 1, 'ab', 'ff', '', 'exported', 1,
+                         'export_to_folder');",
+                )
+                .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let version: i64 = store
+            .lock()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 8);
+        assert_eq!(store.print_job("j1").unwrap().status, "exported");
+        assert_eq!(store.print_decision("j1").unwrap(), None);
+        assert!(store.print_outcomes_of_job("j1").unwrap().is_empty());
+        let connection = store.lock();
+        assert!(columns(&connection, "print_outcomes").contains(&"rows_json".into()));
+        assert!(columns(&connection, "print_history_resets").contains(&"plate_type".into()));
+    }
+
+    /// Reports and history markers are never changed and never removed, whoever asks.
+    #[test]
+    fn outcomes_and_history_resets_are_never_changed_or_removed() {
+        let (_tmp, store, job) = fixture();
+        let first = store.insert_print_outcome(&report(&store, &job)).unwrap();
+        assert_eq!(
+            store.print_outcomes_of_job(&job).unwrap(),
+            vec![first.clone()]
+        );
+        let connection = store.lock();
+        connection
+            .execute(
+                "INSERT INTO print_history_resets VALUES ('r1', 'bambu-x2d', 'textured-pei', \
+                 'pla-generic', 1)",
+                [],
+            )
+            .unwrap();
+        for (sql, refused) in [
+            (
+                "UPDATE print_outcomes SET outcome = 'fine'",
+                "never changed",
+            ),
+            ("UPDATE print_outcomes SET words = ''", "never changed"),
+            ("DELETE FROM print_outcomes", "never removed"),
+            (
+                "UPDATE print_history_resets SET created_at_ms = 2",
+                "never changed",
+            ),
+            ("DELETE FROM print_history_resets", "never removed"),
+        ] {
+            let error = connection.execute(sql, []).unwrap_err().to_string();
+            assert!(error.contains(refused), "{sql}: {error}");
+        }
+        drop(connection);
+        assert_eq!(store.print_outcomes_of_job(&job).unwrap(), vec![first]);
+    }
+
+    /// A decision is written once: a second write is answered with false and changes
+    /// nothing, and the trigger refuses any other way to change it.
+    #[test]
+    fn a_print_decision_is_written_once() {
+        let (_tmp, store, job) = fixture();
+        assert_eq!(store.print_decision(&job).unwrap(), None);
+        assert!(store.set_print_decision(&job, r#"{"schema":1}"#).unwrap());
+        assert!(!store.set_print_decision(&job, r#"{"schema":2}"#).unwrap());
+        assert_eq!(
+            store.print_decision(&job).unwrap().as_deref(),
+            Some(r#"{"schema":1}"#)
+        );
+        let error = store
+            .lock()
+            .execute("UPDATE pending_print_jobs SET decision_json = '{}'", [])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("never changed"), "{error}");
+        // A status change leaves the decision as it is.
+        store
+            .update_print_job(&job, &["pending"], "starting", Some("x"), &json!({}))
+            .unwrap();
+        assert_eq!(
+            store.print_decision(&job).unwrap().as_deref(),
+            Some(r#"{"schema":1}"#)
+        );
+        assert!(matches!(
+            store.set_print_decision("missing", "{}"),
+            Err(StoreError::NotFound { .. })
+        ));
+        assert!(matches!(
+            store.set_print_decision(&job, &"x".repeat(MAX_DECISION_BYTES + 1)),
+            Err(StoreError::Invalid(_))
+        ));
+    }
+
+    /// A job takes four reports, newest first; a fifth is refused and nothing is added.
+    #[test]
+    fn a_job_takes_at_most_four_reports_newest_first() {
+        let (_tmp, store, job) = fixture();
+        let mut ids = Vec::new();
+        for outcome in ["fine", "defects", "failed", "not_printed"] {
+            let mut new = report(&store, &job);
+            new.outcome = outcome.into();
+            ids.push(store.insert_print_outcome(&new).unwrap().id);
+        }
+        let error = store
+            .insert_print_outcome(&report(&store, &job))
+            .unwrap_err();
+        assert!(matches!(error, StoreError::Invalid(_)), "{error}");
+        let stored: Vec<String> = store
+            .print_outcomes_of_job(&job)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.id)
+            .collect();
+        ids.reverse();
+        assert_eq!(stored, ids);
+        let project = store.print_job(&job).unwrap().project_id;
+        assert_eq!(store.print_outcomes_of_project(&project).unwrap().len(), 4);
+        // An outcome outside the closed list is refused by the table itself.
+        let error = store
+            .lock()
+            .execute(
+                "INSERT INTO print_outcomes (id, job_id, project_id, version, slice_sha256, \
+                 printer_id, material_id, nozzle_mm, delivery, simulated, outcome, \
+                 created_at_ms) VALUES ('x', ?1, ?2, 1, 'ff', 'p', 'm', 0.4, 'd', 0, \
+                 'melted', 1)",
+                params![job, project],
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("CHECK"), "{error}");
+    }
+}

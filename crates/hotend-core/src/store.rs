@@ -5,8 +5,11 @@
 //! - The schema is created and upgraded by numbered migrations (`PRAGMA user_version`).
 //! - A version row can be inserted but never updated or deleted (enforced by triggers), and
 //!   its folder is moved into place in the same transaction that inserts the row.
+//! - A print job's decision is written at most once, and a print outcome or a history reset
+//!   is never updated or deleted (triggers; see `outcomes`).
 //! - Nothing secret is stored here. Audit entries hold argument hashes, not arguments.
 
+mod outcomes;
 mod research;
 mod snapshots;
 mod timeline;
@@ -22,6 +25,9 @@ use serde_json::Value;
 use crate::paths::{DataDir, PathError};
 use crate::util::{new_id, now_ms, truncate};
 
+pub use outcomes::{
+    MAX_DECISION_BYTES, MAX_OUTCOMES_PER_JOB, NewPrintOutcome, OutcomeAnswer, PrintOutcomeRecord,
+};
 pub use research::{
     MAX_LOG, MAX_SOURCES, NewResearchNote, ResearchLogEntry, ResearchNote, ResearchRow,
     ResearchSource,
@@ -253,6 +259,59 @@ const MIGRATIONS: &[&str] = &[
         project_id TEXT PRIMARY KEY,
         dropped    INTEGER NOT NULL
     );
+    ",
+    // 8: how a print came out, as the person reported it (store/outcomes.rs), and what the
+    // job was decided with: the guesses and fits the person was shown and the sticking
+    // settings of its plan, written once when it was confirmed. Reports and the markers that
+    // restart a printer's sticking history are only ever added.
+    "
+    ALTER TABLE pending_print_jobs ADD COLUMN decision_json TEXT;
+    CREATE TRIGGER print_jobs_keep_their_decision
+        BEFORE UPDATE OF decision_json ON pending_print_jobs
+        WHEN OLD.decision_json IS NOT NULL
+        BEGIN SELECT RAISE(ABORT, 'a print decision is never changed'); END;
+    CREATE TABLE print_outcomes (
+        id                 TEXT PRIMARY KEY,
+        job_id             TEXT NOT NULL REFERENCES pending_print_jobs(id),
+        project_id         TEXT NOT NULL,
+        version            INTEGER NOT NULL,
+        slice_sha256       TEXT NOT NULL,
+        test_piece         TEXT,
+        printer_id         TEXT NOT NULL,
+        plate_type         TEXT,
+        material_id        TEXT NOT NULL,
+        nozzle_mm          REAL NOT NULL,
+        calibration_sha256 TEXT,
+        delivery           TEXT NOT NULL,
+        simulated          INTEGER NOT NULL,
+        outcome            TEXT NOT NULL
+            CHECK (outcome IN ('fine', 'defects', 'failed', 'not_printed')),
+        defects_json       TEXT NOT NULL DEFAULT '[]',
+        rows_json          TEXT NOT NULL DEFAULT '[]',
+        words              TEXT NOT NULL DEFAULT '',
+        created_at_ms      INTEGER NOT NULL,
+        FOREIGN KEY (project_id, version) REFERENCES versions(project_id, number)
+    );
+    CREATE INDEX print_outcomes_by_project ON print_outcomes(project_id, version, id);
+    CREATE INDEX print_outcomes_by_job ON print_outcomes(job_id, id);
+    CREATE INDEX print_outcomes_by_key ON print_outcomes(printer_id, plate_type, material_id, id);
+    CREATE TRIGGER print_outcomes_are_kept BEFORE UPDATE ON print_outcomes
+        BEGIN SELECT RAISE(ABORT, 'a print outcome is never changed'); END;
+    CREATE TRIGGER print_outcomes_are_not_removed BEFORE DELETE ON print_outcomes
+        BEGIN SELECT RAISE(ABORT, 'a print outcome is never removed'); END;
+    CREATE TABLE print_history_resets (
+        id            TEXT PRIMARY KEY,
+        printer_id    TEXT NOT NULL,
+        plate_type    TEXT NOT NULL,
+        material_id   TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL
+    );
+    CREATE INDEX print_history_resets_by_key
+        ON print_history_resets(printer_id, plate_type, material_id, created_at_ms);
+    CREATE TRIGGER print_history_resets_are_kept BEFORE UPDATE ON print_history_resets
+        BEGIN SELECT RAISE(ABORT, 'a history reset is never changed'); END;
+    CREATE TRIGGER print_history_resets_are_not_removed BEFORE DELETE ON print_history_resets
+        BEGIN SELECT RAISE(ABORT, 'a history reset is never removed'); END;
     ",
 ];
 

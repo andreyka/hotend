@@ -158,6 +158,19 @@ How the core (`hotend-core`) keeps this:
   print job's `status` is one of `pending`, `rejected`, `exported`, `handed_off`, `starting`,
   `not_started`, `printing`, `finished`, `failed`, `cancelled`; a change is written only from
   the states it may follow, so two confirmations of one job cannot both win.
+- Migration 8 of the store adds, to the print jobs, `decision_json`: what the job was decided
+  with, written once when it is confirmed (a trigger refuses any change of one that is set; a
+  job confirmed before has none). It adds the table `print_outcomes`: how a print came out, as
+  the person reported it (`id, job_id, project_id, version, slice_sha256, test_piece,
+  printer_id, plate_type, material_id, nozzle_mm, calibration_sha256, delivery, simulated,
+  outcome, defects_json, rows_json, words, created_at_ms`), copied whole from the job when it is
+  written so that a row reads alone; `outcome` is one of `fine`, `defects`, `failed`,
+  `not_printed`. A job takes at most 4 reports and the newest counts. And it adds the table
+  `print_history_resets` (`id, printer_id, plate_type, material_id, created_at_ms`): a marker
+  after which the sticking history of that printer, plate and material starts again. Rows of
+  both tables are only ever added: triggers refuse every update and every delete. The
+  migration is one way: once a build with it has opened a data folder, an older build
+  refuses that folder (it is newer than the older build understands).
 
 ## 2. Model script
 
