@@ -737,6 +737,73 @@ pub struct EngineResult {
     pub entry_provenance: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub test_pieces: Vec<TestPiece>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_brief: Option<UseBrief>,
+}
+
+/// What the product is for and what it needs, as the script's `USE` declares it
+/// (`hotend_core::engine::UseBrief`). Outside text: shown as quoted data.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct UseBrief {
+    /// `case`, `holder`, `stand`, `clip`, `enclosure`, `bracket`, `articulated` or `other`.
+    pub kind: String,
+    /// The purpose in the maker's words, one plain line of at most 120 characters.
+    pub purpose: Option<String>,
+    pub purpose_cut: bool,
+    /// The reference or component the part fits around.
+    pub holds: Option<String>,
+    pub needs: Vec<UseNeed>,
+    /// The family of the build's material; `null` when the request named none.
+    pub family: Option<String>,
+    /// How the part holds in that family, and why; `null` when the brief gives no entry.
+    pub material: Option<UseMaterial>,
+    /// The families the brief gives an entry for.
+    pub families: Vec<String>,
+    /// The research notes of the project the brief rests on, by id.
+    pub sources: Vec<String>,
+    /// How the build holds the thing (`stretch`, `spring_cuts`, `split_frame` or `none`), when
+    /// it made a pocket for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<String>,
+    /// `not_checked` when a split frame's fastening is not declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_fastening: Option<String>,
+    /// The hosts of those notes' pages, each once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+}
+
+/// One need of a brief (`hotend_core::engine::UseNeed`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct UseNeed {
+    /// `grips`, `removable`, `moves`, `carries` or `heat`.
+    pub need: String,
+    /// `not_checked`, `met_on_guess`, `not_met`, `question` or `no_check`; never plainly met.
+    pub state: String,
+    pub by: Option<String>,
+}
+
+/// How the part holds in the build's family (`hotend_core::engine::UseMaterial`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct UseMaterial {
+    /// `stretch`, `spring_cuts`, `split_frame` or `none`.
+    pub way: String,
+    pub why: String,
+    pub why_cut: bool,
+}
+
+/// The fit class of one pocket for a real thing in the Print review
+/// (`hotend_core::purpose::ReviewFit`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ReviewFit {
+    pub reference: String,
+    /// The thing as a person reads its name.
+    pub label: String,
+    /// The pocket's class; `null` when the version did not record one Hotend knows.
+    pub fit_class: Option<String>,
+    pub resolved_as: Option<String>,
+    /// What the class means for the thing.
+    pub meaning: String,
 }
 
 // ---- views, export, preparation, gauges, calibration -------------------------------------
@@ -1509,6 +1576,13 @@ pub struct PrintReview {
     /// `guesses`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proven: Vec<ProvenGuess>,
+    /// What the version is for, as its script declares it in `USE`; `null` without one.
+    #[serde(default)]
+    pub use_brief: Option<String>,
+    /// The fit class of every pocket for a real thing, with what it means, with or without
+    /// `USE`.
+    #[serde(default)]
+    pub fits: Vec<ReviewFit>,
     /// The test piece the job was sliced from; `null` for a job of the whole version.
     #[serde(default)]
     pub test_piece: Option<TestPieceFacts>,

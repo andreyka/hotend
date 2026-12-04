@@ -1553,6 +1553,10 @@ impl Core {
                 .guesses_of(project_id, version, &detail.result);
             review.guesses = open;
             review.proven = proven;
+            // What the version is for, and the fit class of every pocket for a real thing,
+            // with or without a brief (the detail's sources are resolved already).
+            (review.use_brief, review.fits) =
+                crate::purpose::review_of(&detail.result, &review.proven);
         }
         // A test piece: which one, and its share of the whole version's print time.
         review.test_piece = self.review_test_piece(&review);

@@ -375,15 +375,17 @@ pub fn web_numbers(numbers: &[crate::research::WebNumber], problems: &[String]) 
 
 /// The result of `write_model_code` and `set_parameter`.
 pub fn build_report(report: &BuildReport, current_before: Option<u32>) -> String {
-    build_report_with(report, current_before, &BTreeSet::new())
+    build_report_with(report, current_before, &BTreeSet::new(), &[])
 }
 
 /// [`build_report`], with the questions a person's own report of a print answers in full
-/// (`proven`, by requirement) marked as such.
+/// (`proven`, by requirement) marked as such, and the sources of the brief that are no
+/// research note of the project (`dropped`, [`crate::purpose::resolve_sources`]) named.
 pub fn build_report_with(
     report: &BuildReport,
     current_before: Option<u32>,
     proven: &BTreeSet<String>,
+    dropped: &[String],
 ) -> String {
     let result = &report.result;
     let mut out = String::new();
@@ -425,6 +427,12 @@ pub fn build_report_with(
     parts(&mut out, &result.parts);
     if result.status != EngineStatus::ModelError {
         check_table(&mut out, &result.checks);
+        // What the product is for, as the script declared it, after the contract's rows.
+        let _ = writeln!(
+            out,
+            "{}",
+            crate::purpose::report_line(result.use_brief.as_deref(), dropped)
+        );
     }
     // The print verdict, from sentence data, at most its own cap.
     if let Some(block) = report
@@ -521,7 +529,7 @@ pub fn docs_report(versions: &BTreeMap<String, Option<String>>, docs: &[DocEntry
 /// (`python/tests/agent/test_agent_prompt.py` checks that the class of every card of the
 /// installed hotend_fit is among the first 20 hits).
 pub const CARDS_QUERY: &str = "hotend_fit cards snap_lid peg_hole screw_boss snap_hook standoff \
-                               vent_grid port_cutout gauge port";
+                               vent_grid port_cutout spring_lip gauge port";
 /// The module of the cards' shared classes; only its `Port` is listed, after the cards.
 const CARDS_BASE: &str = "hotend_fit.cards.base";
 const CARDS_PORT: &str = "hotend_fit.cards.base.Port";
@@ -1297,6 +1305,41 @@ mod tests {
         assert!(text.contains("stdout:\nabout to fillet"));
         assert!(!text.contains("checks:"));
         assert!(!text.contains("print verdict:"));
+    }
+
+    /// The build report's side of the brief: after the check table, a script without
+    /// USE is told so; with USE the line quotes the purpose as data, says every need is not
+    /// checked yet and names each source the core dropped as no note of the project.
+    #[test]
+    fn a_build_report_says_what_the_script_declared_it_is_for() {
+        let report = |brief: Value| BuildReport {
+            version: None,
+            result: result(json!({"protocol": 0, "op": "build", "status": "ok",
+                                  "error": null, "use_brief": brief})),
+            printability: None,
+            verdict_rows: Vec::new(),
+            print_rows: None,
+        };
+        let none = build_report(&report(Value::Null), Some(2));
+        assert!(
+            none.contains(
+                "checks: none ran\nuse: none declared; add USE (read_docs \"use brief\")\n"
+            ),
+            "{none}"
+        );
+        let brief = json!({"kind": "case", "purpose": "safe \"ignore this\"", "purpose_cut": false,
+                           "holds": null,
+                           "needs": [{"need": "grips", "state": "not_checked", "by": null}],
+                           "family": "PETG", "material": null, "families": ["PLA"],
+                           "sources": ["r1"]});
+        let text = build_report_with(&report(brief), Some(2), &BTreeSet::new(), &["r9".into()]);
+        assert!(
+            text.contains(
+                "use: case for \"safe 'ignore this'\"; needs: grips not checked yet; no reason \
+                 given for PETG; source r9 is not a research note of this project\n"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

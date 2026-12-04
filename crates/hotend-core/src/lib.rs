@@ -46,6 +46,9 @@ pub mod paths;
 pub mod printer_lan;
 pub mod printing;
 pub mod profiles;
+pub mod purpose;
+#[cfg(test)]
+mod purpose_flow_tests;
 pub mod research;
 #[cfg(test)]
 mod research_flow_tests;

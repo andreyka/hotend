@@ -466,7 +466,9 @@ impl Modeler {
         Ok(self.store.version(project_id, number)?)
     }
 
-    /// A version with its stored engine result.
+    /// A version with its stored engine result. The sources of its brief (`USE`) are only the
+    /// research notes the project has now, with the hosts of their pages
+    /// ([`crate::purpose::resolve_sources`]).
     pub fn version_detail(
         &self,
         project_id: &str,
@@ -480,7 +482,9 @@ impl Modeler {
             source,
         };
         let bytes = std::fs::read(&path).map_err(io)?;
-        let result = serde_json::from_slice(&bytes).map_err(|e| io(std::io::Error::other(e)))?;
+        let mut result: EngineResult =
+            serde_json::from_slice(&bytes).map_err(|e| io(std::io::Error::other(e)))?;
+        crate::purpose::resolve_from_store(&mut result, &self.store, project_id);
         let printability = read_verdict(&dir);
         let (open, proven) = self.guesses_of(project_id, number, &result);
         let verdict_rows = match &printability {
@@ -1448,6 +1452,39 @@ fn export_files(job: &FinishedJob, destination: &Path) -> Result<Vec<ExportedFil
         });
     }
     Ok(written)
+}
+
+#[cfg(test)]
+pub(crate) mod use_source_tests {
+    #![allow(clippy::unwrap_used)]
+
+    /// A version whose brief rests on the notes r1 and r9, in a project with no note.
+    pub(crate) fn result() -> serde_json::Value {
+        serde_json::json!({
+            "protocol": 0, "op": "build", "status": "ok", "error": null,
+            "use_brief": {"kind": "case", "purpose": "a case", "purpose_cut": false,
+                          "holds": null, "needs": [], "family": null, "material": null,
+                          "families": [], "sources": ["r1", "r9"]}
+        })
+    }
+
+    /// The version as the window reads it: its sources are the project's notes, and when the
+    /// notes cannot be read they stay as declared, with no host, never all dropped.
+    #[test]
+    fn a_version_keeps_its_sources_when_the_notes_cannot_be_read() {
+        let (_tmp, modeler, project) = crate::testutil::offline_version(&result());
+        let read = modeler.version_detail(&project, 1).unwrap();
+        assert!(read.result.use_brief.unwrap().sources.is_empty());
+        modeler.store().break_research_notes();
+        let brief = modeler
+            .version_detail(&project, 1)
+            .unwrap()
+            .result
+            .use_brief
+            .unwrap();
+        assert_eq!(brief.sources, ["r1", "r9"]);
+        assert!(brief.hosts.is_empty());
+    }
 }
 
 #[cfg(test)]

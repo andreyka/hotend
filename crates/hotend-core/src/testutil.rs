@@ -83,3 +83,48 @@ pub(crate) fn fake_agent(runtime: &PythonRuntime) -> AgentCommand {
         read_only,
     }
 }
+
+/// A modeler that never starts the engine (its Python is a path that is not run), with one
+/// project whose version 1 has `result` as its stored result. Returns the folder that holds
+/// everything, the modeler and the project's id.
+pub(crate) fn offline_version(
+    result: &serde_json::Value,
+) -> (
+    tempfile::TempDir,
+    std::sync::Arc<crate::modeling::Modeler>,
+    String,
+) {
+    use std::sync::Arc;
+
+    use crate::paths::DataDir;
+    use crate::store::{NewVersion, Store, VersionStatus};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data = DataDir::resolve(Some(tmp.path())).unwrap();
+    let store = Arc::new(Store::open(&data.db_path()).unwrap());
+    let runtime = PythonRuntime {
+        python: PathBuf::from("/nonexistent/python"),
+        read_only: Vec::new(),
+    };
+    let jobs = crate::jobs::JobRunner::new(
+        data.clone(),
+        runtime,
+        Arc::clone(&store),
+        crate::jobs::JobConfig::default(),
+    );
+    let project = store.create_project("offline").unwrap().id;
+    let staged = data.root().join("staged-version");
+    std::fs::create_dir_all(&staged).unwrap();
+    std::fs::write(staged.join("result.json"), result.to_string()).unwrap();
+    let new = NewVersion {
+        parent: None,
+        origin: "test".to_owned(),
+        note: String::new(),
+        status: VersionStatus::Ok,
+        code_sha256: String::new(),
+        params: std::collections::BTreeMap::new(),
+    };
+    store.create_version(&data, &project, &staged, new).unwrap();
+    let modeler = Arc::new(crate::modeling::Modeler::new(data, store, jobs));
+    (tmp, modeler, project)
+}

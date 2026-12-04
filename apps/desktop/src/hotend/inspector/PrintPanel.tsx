@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioRow } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { Guess, PrintJob, PrintReview, ProvenGuess, SliceOutcome } from "@/lib/core";
+import type { Guess, PrintJob, PrintReview, ProvenGuess, ReviewFit, SliceOutcome } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { AmsList, Swatch } from "../Ams";
@@ -502,6 +502,46 @@ export function ProvenGuesses({ proven }: { proven: readonly ProvenGuess[] }) {
   );
 }
 
+/** A pocket's fit class as the Print review writes it, word for word the core's
+ *  (`hotend_core::purpose::ReviewFit::line`, pinned by tests/purpose-shared.test.ts). */
+export function fitLine(fit: ReviewFit): string {
+  return S.purpose.fit(fit.label, fit.fit_class ?? null, fit.meaning);
+}
+
+/**
+ * What the version is for, as its script declares it (the core's use line), and the fit class
+ * of every pocket for a real thing with what it means, with or without a brief, then what the
+ * checks do not compute. They do not stop the print.
+ */
+function UseAndFits({ review }: { review: PrintReview }) {
+  const brief = review.use_brief ?? null;
+  const fits = review.fits ?? [];
+  if (brief === null && fits.length === 0) return null;
+  return (
+    <section className="space-y-1" data-testid="review-purpose">
+      {brief !== null ? (
+        <p className="t-ui flex gap-2 text-app-text-2" data-testid="review-use">
+          <StatusIcon kind="note" className="mt-px" />
+          <span className="min-w-0 flex-1">{brief}</span>
+        </p>
+      ) : null}
+      {fits.length > 0 ? (
+        <>
+          <p className="t-ui-strong">{S.purpose.fitsHeading}</p>
+          <ul className="t-ui space-y-0.5 text-app-text-2" data-testid="review-fits">
+            {fits.map((fit, index) => (
+              <li key={`${fit.reference}:${String(index)}`}>{fitLine(fit)}</li>
+            ))}
+          </ul>
+          <p className="t-ui text-app-text-2" data-testid="review-limits">
+            {S.purpose.limits}
+          </p>
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 function ReviewPanel() {
   const review = useHotend((state) => state.review);
   const reviewing = useHotend((state) => state.reviewing);
@@ -514,8 +554,9 @@ function ReviewPanel() {
   const slice = useHotend((state) => currentSlice(state));
   const current = useHotend((state) => state.project?.project.current_version ?? null);
   const result = useHotend((state) => (current === null ? undefined : state.results[current]));
+  const proven = useHotend((state) => (current === null ? undefined : state.proven[current]));
   const standIn = slice?.summary.warnings.some((warning) => warning.code === "fake_slicer") ?? false;
-  const proof = proofOf(result);
+  const proof = proofOf(result, proven ?? []);
   const plates = useHotend((state) => state.preparation?.plates.length ?? 1);
 
   if (reviewError) return <Blocked />;
@@ -562,6 +603,7 @@ function ReviewPanel() {
       ))}
       <Guesses review={review} />
       <ProvenGuesses proven={review.proven ?? []} />
+      <UseAndFits review={review} />
       <WebNumbers review={review} />
       {plates > 1 ? (
         <p className="t-ui flex gap-2 text-app-text" data-testid="more-plates">

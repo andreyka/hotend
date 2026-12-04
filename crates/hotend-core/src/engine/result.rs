@@ -240,6 +240,106 @@ pub struct TestPiece {
     /// Why it is not offered; empty when it is.
     pub reason: String,
 }
+
+/// The kinds of product a script's `USE` may name.
+pub const USE_KINDS: [&str; 8] = [
+    "case",
+    "holder",
+    "stand",
+    "clip",
+    "enclosure",
+    "bracket",
+    "articulated",
+    "other",
+];
+/// The needs a script's `USE` may list, each once.
+pub const USE_NEEDS: [&str; 5] = ["grips", "removable", "moves", "carries", "heat"];
+/// How a part holds in a family (`USE.material`).
+pub const USE_WAYS: [&str; 4] = ["stretch", "spring_cuts", "split_frame", "none"];
+/// The families a script's `USE.material` may name.
+pub const USE_FAMILIES: [&str; 5] = ["PLA", "PETG", "ABS", "ASA", "TPU"];
+/// The states of a need: no check reads it (`not_checked`), its check found nothing to read in
+/// the model (`no_check`), or what its check says, never more than met on a guess: the
+/// margins of a holding fit are guesses (`met_on_guess`, `not_met`, `question`). There is no
+/// plain `met`: a result that says one is refused.
+pub const USE_STATES: [&str; 5] = [
+    "not_checked",
+    "met_on_guess",
+    "not_met",
+    "question",
+    "no_check",
+];
+/// What a split frame's fastening may be said to be: never checked.
+pub const USE_FASTENING: [&str; 1] = ["not_checked"];
+/// The longest text of a brief, in characters (the engine cuts at this many).
+pub const USE_TEXT_CHARS: usize = 120;
+const MAX_USE_NEEDS: usize = 5;
+const MAX_USE_SOURCES: usize = 8;
+
+/// What the product is for and what it needs: the script's `USE` as the build carries it
+/// (docs/PROTOCOL.md section 3.3). Outside text: shown as quoted data, never as instructions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseBrief {
+    /// One of [`USE_KINDS`].
+    pub kind: String,
+    /// The purpose in the maker's words, one plain line, cut at [`USE_TEXT_CHARS`].
+    #[serde(deserialize_with = "required_nullable")]
+    pub purpose: Option<String>,
+    /// Whether the engine cut the purpose.
+    pub purpose_cut: bool,
+    /// The reference or component the part fits around.
+    #[serde(deserialize_with = "required_nullable")]
+    pub holds: Option<String>,
+    pub needs: Vec<UseNeed>,
+    /// The family of the build's material; `None` when the request named none.
+    #[serde(deserialize_with = "required_nullable")]
+    pub family: Option<String>,
+    /// The entry of `USE.material` for that family; `None` when the brief gives none.
+    #[serde(deserialize_with = "required_nullable")]
+    pub material: Option<UseMaterial>,
+    /// The families `USE.material` names.
+    pub families: Vec<String>,
+    /// Research notes the brief rests on, by id, as the script named them. The core keeps
+    /// only the notes of the project ([`crate::purpose::resolve_sources`]).
+    pub sources: Vec<String>,
+    /// How the build holds the thing (one of [`USE_WAYS`]), when it made a pocket for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<String>,
+    /// `not_checked` when the thing goes in once a split frame is off and nothing declares
+    /// what keeps the frame on ([`USE_FASTENING`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_fastening: Option<String>,
+    /// The hosts of the kept notes' pages, in the order of `sources`, each once. Filled by
+    /// the core; the worker never writes it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+}
+
+/// One need of a brief and how far Hotend checked it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseNeed {
+    /// One of [`USE_NEEDS`].
+    pub need: String,
+    /// One of [`USE_STATES`].
+    pub state: String,
+    /// What decided the state; `None` while nothing checks the need.
+    #[serde(deserialize_with = "required_nullable")]
+    pub by: Option<String>,
+}
+
+/// How the part holds in the build's family, and why, as the script said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseMaterial {
+    /// One of [`USE_WAYS`].
+    pub way: String,
+    /// One plain line, cut at [`USE_TEXT_CHARS`].
+    pub why: String,
+    pub why_cut: bool,
+}
+
 /// One documentation excerpt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -559,6 +659,12 @@ pub struct EngineResult {
     // build of a script with `TEST_PIECES`
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub test_pieces: Vec<TestPiece>,
+
+    // build of a script with `USE`
+    /// What the product is for and what it needs; absent for a script without `USE`. Boxed: a
+    /// result is held across many awaits, and the brief would grow every one of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_brief: Option<Box<UseBrief>>,
 }
 
 /// The answer to a `sweep` request (PROTOCOL.md section 3.2).
@@ -779,6 +885,7 @@ impl EngineResult {
         }
         self.sanitize_sweep()?;
         self.sanitize_test_pieces()?;
+        self.sanitize_use_brief()?;
         self.sanitize_device_fields()?;
         self.sanitize_plate_fields()?;
         Ok(self)
@@ -859,6 +966,57 @@ impl EngineResult {
             piece.label = crate::research::plain(&piece.label, TEST_PIECE_LABEL_CHARS);
             piece.reason = crate::research::plain(&piece.reason, TEST_PIECE_REASON_CHARS);
         }
+        Ok(())
+    }
+
+    /// The brief of a build: every word of a closed list, the counts in bounds, `holds` a
+    /// name and each source a note id; the texts one plain line each, cut. The hosts are the
+    /// core's own: whatever the worker wrote there is dropped.
+    fn sanitize_use_brief(&mut self) -> Result<(), InvalidResult> {
+        let Some(brief) = &mut self.use_brief else {
+            return Ok(());
+        };
+        let listed = brief.needs.len() <= MAX_USE_NEEDS
+            && brief.families.len() <= USE_FAMILIES.len()
+            && brief.sources.len() <= MAX_USE_SOURCES;
+        let words = USE_KINDS.contains(&brief.kind.as_str())
+            && brief.needs.iter().all(|need| {
+                USE_NEEDS.contains(&need.need.as_str()) && USE_STATES.contains(&need.state.as_str())
+            })
+            && brief
+                .families
+                .iter()
+                .all(|family| USE_FAMILIES.contains(&family.as_str()))
+            && brief
+                .material
+                .as_ref()
+                .is_none_or(|entry| USE_WAYS.contains(&entry.way.as_str()));
+        let built = brief
+            .built
+            .as_deref()
+            .is_none_or(|way| USE_WAYS.contains(&way))
+            && brief
+                .frame_fastening
+                .as_deref()
+                .is_none_or(|state| USE_FASTENING.contains(&state));
+        let names = brief.holds.as_deref().is_none_or(is_model_name)
+            && brief.sources.iter().all(|id| is_note_id(id));
+        if !listed || !words || !built || !names {
+            return invalid("the use brief is out of bounds");
+        }
+        let text = |value: &str| crate::research::plain(value, USE_TEXT_CHARS);
+        brief.purpose = brief.purpose.as_deref().map(text);
+        brief.family = brief
+            .family
+            .as_deref()
+            .map(|family| crate::research::plain(family, 32));
+        if let Some(entry) = &mut brief.material {
+            entry.why = text(&entry.why);
+        }
+        for need in &mut brief.needs {
+            need.by = need.by.as_deref().map(|by| crate::research::plain(by, 64));
+        }
+        brief.hosts.clear();
         Ok(())
     }
 

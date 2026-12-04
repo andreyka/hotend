@@ -513,6 +513,7 @@ export type EngineResult = {
 	changes?: CalibrationChange[],
 	entry_provenance?: string | null,
 	test_pieces?: TestPiece[],
+	use_brief?: UseBrief | null,
 };
 
 export type EngineStatus = "ok" | "model_error" | "check_error" | "timeout" | "internal_error";
@@ -1032,6 +1033,13 @@ export type PrintReview = {
 	 *  `guesses`.
 	 */
 	proven?: ProvenGuess[],
+	/**  What the version is for, as its script declares it in `USE`; `null` without one. */
+	use_brief?: string | null,
+	/**
+	 *  The fit class of every pocket for a real thing, with what it means, with or without
+	 *  `USE`.
+	 */
+	fits?: ReviewFit[],
 	/**  The test piece the job was sliced from; `null` for a job of the whole version. */
 	test_piece?: TestPieceFacts | null,
 	/**
@@ -1314,6 +1322,21 @@ export type ReportRow = {
 export type ResearchConsentAnswer = {
 	agreed: boolean,
 	options: SearchSourceOption[],
+};
+
+/**
+ *  The fit class of one pocket for a real thing in the Print review
+ *  (`hotend_core::purpose::ReviewFit`).
+ */
+export type ReviewFit = {
+	reference: string,
+	/**  The thing as a person reads its name. */
+	label: string,
+	/**  The pocket's class; `null` when the version did not record one Hotend knows. */
+	fit_class: string | null,
+	resolved_as: string | null,
+	/**  What the class means for the thing. */
+	meaning: string,
 };
 
 /**
@@ -1731,6 +1754,55 @@ export type Unplaced = {
 	reason: string,
 	/**  `clearance`, `keepout`, `too_large` or `no_reach`. */
 	cause?: string | null,
+};
+
+/**
+ *  What the product is for and what it needs, as the script's `USE` declares it
+ *  (`hotend_core::engine::UseBrief`). Outside text: shown as quoted data.
+ */
+export type UseBrief = {
+	/**  `case`, `holder`, `stand`, `clip`, `enclosure`, `bracket`, `articulated` or `other`. */
+	kind: string,
+	/**  The purpose in the maker's words, one plain line of at most 120 characters. */
+	purpose: string | null,
+	purpose_cut: boolean,
+	/**  The reference or component the part fits around. */
+	holds: string | null,
+	needs: UseNeed[],
+	/**  The family of the build's material; `null` when the request named none. */
+	family: string | null,
+	/**  How the part holds in that family, and why; `null` when the brief gives no entry. */
+	material: UseMaterial | null,
+	/**  The families the brief gives an entry for. */
+	families: string[],
+	/**  The research notes of the project the brief rests on, by id. */
+	sources: string[],
+	/**
+	 *  How the build holds the thing (`stretch`, `spring_cuts`, `split_frame` or `none`), when
+	 *  it made a pocket for it.
+	 */
+	built?: string | null,
+	/**  `not_checked` when a split frame's fastening is not declared. */
+	frame_fastening?: string | null,
+	/**  The hosts of those notes' pages, each once. */
+	hosts?: string[],
+};
+
+/**  How the part holds in the build's family (`hotend_core::engine::UseMaterial`). */
+export type UseMaterial = {
+	/**  `stretch`, `spring_cuts`, `split_frame` or `none`. */
+	way: string,
+	why: string,
+	why_cut: boolean,
+};
+
+/**  One need of a brief (`hotend_core::engine::UseNeed`). */
+export type UseNeed = {
+	/**  `grips`, `removable`, `moves`, `carries` or `heat`. */
+	need: string,
+	/**  `not_checked`, `met_on_guess`, `not_met`, `question` or `no_check`; never plainly met. */
+	state: string,
+	by: string | null,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

@@ -23,7 +23,8 @@ pub use result::{
     DocEntry, EngineError, EngineResult, EngineStatus, Gauge, GaugeClearance, GaugeDimension,
     InvalidResult, Orientation, ParamSpec, PartSummary, Plate, PlateItem, PlateLayout, Question,
     SweepFailure, SweepReport, SweepRequirement, SweepSample, TEST_PIECE_LABEL_CHARS, TestPiece,
-    Unplaced,
+    USE_FAMILIES, USE_KINDS, USE_NEEDS, USE_STATES, USE_TEXT_CHARS, USE_WAYS, Unplaced, UseBrief,
+    UseMaterial, UseNeed,
 };
 
 /// The protocol version this build speaks.

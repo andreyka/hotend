@@ -48,7 +48,8 @@
       "changes": "[@change]?",
       "entry_provenance": "one_of:measured,standard,calibrated,guessed,style|null?",
       "sweep": "@sweep|null?",
-      "test_pieces": "[@test_piece]?"
+      "test_pieces": "[@test_piece]?",
+      "use_brief": "@use_brief|null?"
     },
     "error": {
       "type": "text",
@@ -99,6 +100,30 @@
       "stl": "{name:path}?",
       "test_pieces": "path|null?",
       "test_pieces_index": "path|null?"
+    },
+    "use_brief": {
+      "kind": "one_of:case,holder,stand,clip,enclosure,bracket,articulated,other",
+      "purpose": "text|null",
+      "purpose_cut": "bool",
+      "holds": "name|null",
+      "needs": "[@use_need]",
+      "family": "text|null",
+      "material": "@use_material|null",
+      "families": "[one_of:PLA,PETG,ABS,ASA,TPU]",
+      "sources": "[short_id]",
+      "built": "one_of:stretch,spring_cuts,split_frame,none|null?",
+      "frame_fastening": "one_of:not_checked|null?",
+      "hosts": "core_only"
+    },
+    "use_need": {
+      "need": "one_of:grips,removable,moves,carries,heat",
+      "state": "one_of:not_checked,met_on_guess,not_met,question,no_check",
+      "by": "text|null"
+    },
+    "use_material": {
+      "way": "one_of:stretch,spring_cuts,split_frame,none",
+      "why": "text",
+      "why_cut": "bool"
     },
     "test_piece": {
       "name": "name",
@@ -307,6 +332,9 @@
     "artifacts.stl": 64,
     "result.test_pieces": 4,
     "test_piece.tests": 16,
+    "use_brief.needs": 5,
+    "use_brief.families": 5,
+    "use_brief.sources": 8,
     "question.guessed_params": 64,
     "component.features": 64,
     "component.used_features": 64,
@@ -343,6 +371,7 @@
   },
   "examples": {
     "test_piece.piece": "lid_lid",
+    "use_brief.sources": ["r1"],
     "result.protocol": 0,
     "result.op": "build",
     "result.error": null,

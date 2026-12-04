@@ -545,6 +545,33 @@
       "reason": "lid"
     }
   ],
+  "use_brief": {
+    "built": "stretch",
+    "families": [
+      "PLA"
+    ],
+    "family": "lid",
+    "frame_fastening": "not_checked",
+    "holds": "lid",
+    "kind": "case",
+    "material": {
+      "way": "stretch",
+      "why": "lid",
+      "why_cut": true
+    },
+    "needs": [
+      {
+        "by": "lid",
+        "need": "grips",
+        "state": "not_checked"
+      }
+    ],
+    "purpose": "lid",
+    "purpose_cut": true,
+    "sources": [
+      "r1"
+    ]
+  },
   "versions": {
     "key": "lid"
   },

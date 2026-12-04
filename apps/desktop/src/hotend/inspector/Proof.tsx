@@ -9,7 +9,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useHost } from "@/host/core-context";
 import { canTalk } from "@/host/store";
 import { H } from "@/host/strings";
-import type { EngineResult, PrintRows } from "@/lib/core";
+import type { EngineResult, PrintRows, ProvenGuess } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { Flash, SectionLabel, StatusIcon } from "../bits";
@@ -85,7 +85,7 @@ function Line({
       data-key={line.key}
       data-status={line.status}
       data-standing={line.unmet ? "problem" : undefined}
-      data-scroll={failing ? "problem" : line.icon === "note" ? "note" : undefined}
+      data-scroll={failing ? "problem" : line.icon === "note" && !skipped ? "note" : undefined}
     >
       <button
         type="button"
@@ -148,7 +148,7 @@ function Line({
                     )}
             </p>
           ) : null}
-          {failing || line.uncalibrated || (line.asksMeasurement && !reading) ? (
+          {failing || line.uncalibrated || ((line.asksMeasurement || line.asksUse === true) && !reading) ? (
             <div className="flex flex-wrap gap-2 pt-1" data-testid="proof-actions">
               {failing && !reading ? (
                 <Tooltip label={askLocked} wrap>
@@ -198,6 +198,18 @@ function Line({
                   }}
                 >
                   {S.proof.tellMeasured}
+                </Button>
+              ) : null}
+              {line.asksUse === true && !reading ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="proof-ask-use"
+                  onClick={() => {
+                    fillComposer(S.purpose.ask);
+                  }}
+                >
+                  {S.proof.askContract}
                 </Button>
               ) : null}
             </div>
@@ -297,11 +309,20 @@ function VerdictRows({ shown }: { shown: PrintRows | null | undefined }) {
   );
 }
 
-export function Proof({ result, rows }: { result: EngineResult | undefined; rows?: PrintRows | null }) {
+export function Proof({
+  result,
+  rows,
+  proven = [],
+}: {
+  result: EngineResult | undefined;
+  rows?: PrintRows | null;
+  /** The version's guesses a person's own report of a print proves (`VersionDetail.proven`). */
+  proven?: readonly ProvenGuess[];
+}) {
   const busy = useHotend((state) => state.rebuild !== null);
   const reading = useHotend((state) => state.look !== null);
   const fillComposer = useStudioUi((state) => state.fillComposer);
-  const proof = proofOf(result);
+  const proof = proofOf(result, proven);
   return (
     <section aria-labelledby="proof-title" data-testid="proof">
       <SectionLabel
@@ -322,6 +343,12 @@ export function Proof({ result, rows }: { result: EngineResult | undefined; rows
         group.id === "must" && !proof.hasContract ? (
           <div key={group.id} className="pb-2" data-testid="no-contract">
             <p className="t-caption flex h-7 items-center text-app-text-2">{group.title}</p>
+            {/* What the product is for comes first, contract or not. */}
+            {group.lines
+              .filter((line) => line.key === "use")
+              .map((line) => (
+                <Line key={line.key} line={line} busy={busy} specs={result?.param_specs} first={false} />
+              ))}
             <p className="t-ui flex items-start gap-2 py-[5px] text-app-text-2">
               <StatusIcon kind="skipped" label={S.proof.status.skipped} className="mt-px" />
               <span className="min-w-0 flex-1">{S.proof.noContract}</span>

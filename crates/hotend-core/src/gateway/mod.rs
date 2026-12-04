@@ -723,7 +723,7 @@ impl Gateway {
                 // are new.
                 let before =
                     current.and_then(|number| self.modeler.version_detail(project_id, number).ok());
-                let report = self
+                let mut report = self
                     .modeler
                     .build_version(
                         &scope,
@@ -742,7 +742,8 @@ impl Gateway {
                     report.version.as_ref().map(|v| v.number),
                     &report.result,
                 );
-                let mut text = render::build_report_with(&report, current, &proven);
+                let dropped = self.use_sources(project_id, &mut report);
+                let mut text = render::build_report_with(&report, current, &proven, &dropped);
                 if report.version.is_some() {
                     // A store error here must not fail the build that succeeded.
                     let _ = crate::research::after_build(
@@ -761,7 +762,7 @@ impl Gateway {
                     .get("value")
                     .and_then(Value::as_f64)
                     .unwrap_or(f64::NAN);
-                let report = self
+                let mut report = self
                     .modeler
                     .set_parameter(&scope, project_id, &text("name"), value)
                     .await?;
@@ -775,8 +776,9 @@ impl Gateway {
                     report.version.as_ref().map(|v| v.number),
                     &report.result,
                 );
+                let dropped = self.use_sources(project_id, &mut report);
                 Ok(ToolOutcome::text(render::build_report_with(
-                    &report, current, &proven,
+                    &report, current, &proven, &dropped,
                 )))
             }
             "run_checks" => {
@@ -1952,6 +1954,13 @@ impl Gateway {
         ))
     }
 
+    /// Keeps of the sources of a build's brief only the research notes of the project
+    /// ([`crate::purpose::resolve_from_store`]) and returns the ids it dropped, for the
+    /// report; none when the notes cannot be read.
+    fn use_sources(&self, project_id: &str, report: &mut BuildReport) -> Vec<String> {
+        crate::purpose::resolve_from_store(&mut report.result, self.modeler.store(), project_id)
+    }
+
     /// The questions of `result` (of version `number` of a project) that a person's own report
     /// of a print answers in full ([`crate::outcomes::proven_questions`]); none without a
     /// version.
@@ -2275,6 +2284,33 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::engine::ParamSpec;
+
+    /// The build report's sources: a source the project has no note of is named as such, but
+    /// when the notes cannot be read none is, and the sources stay as declared.
+    #[test]
+    fn a_build_report_drops_no_source_when_the_notes_cannot_be_read() {
+        let result = crate::modeling::use_source_tests::result();
+        let (_tmp, modeler, project) = crate::testutil::offline_version(&result);
+        let gateway = Gateway::new(Arc::clone(&modeler), GatewayPolicy::default()).unwrap();
+        let report = || BuildReport {
+            version: None,
+            result: serde_json::from_value(result.clone()).unwrap(),
+            printability: None,
+            verdict_rows: Vec::new(),
+            print_rows: None,
+        };
+        let mut read = report();
+        assert_eq!(gateway.use_sources(&project, &mut read), ["r1", "r9"]);
+        modeler.store().break_research_notes();
+        let mut unread = report();
+        assert!(gateway.use_sources(&project, &mut unread).is_empty());
+        let brief = unread.result.use_brief.as_deref().unwrap();
+        assert_eq!(brief.sources, ["r1", "r9"]);
+        assert!(brief.hosts.is_empty());
+        let text =
+            render::build_report_with(&unread, None, &std::collections::BTreeSet::new(), &[]);
+        assert!(!text.contains("not a research note"), "{text}");
+    }
 
     fn specs() -> BTreeMap<String, ParamSpec> {
         let spec = |min: Option<f64>, max: Option<f64>, unit: &str| ParamSpec {

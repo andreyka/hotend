@@ -4,9 +4,9 @@
 // a line are the engine's own, kept behind "Details". The titles, the grouping and the
 // one sentence a line opens with are the window's, written from the typed numbers of the
 // result and never from the engine's prose.
-import type { CheckResult, CheckStatus, EngineResult, ParamSpec, ProvenGuess, Value } from "@/lib/core";
+import type { CheckResult, CheckStatus, EngineResult, ParamSpec, ProvenGuess, UseBrief, UseNeed, Value } from "@/lib/core";
 
-import { dimensions, partWords, plain, sized } from "./format";
+import { dimensions, partWords, plain, plainLine as oneLine, sized } from "./format";
 import { sizesOf } from "./sizes";
 import { S } from "./strings";
 
@@ -49,6 +49,8 @@ export type ProofLine = {
   verdict: string | null;
   /** Where on the part the fault is, for "Show me": a point and the measurement there. */
   spot: ProofSpot | null;
+  /** The script declares no `USE`: the line offers to ask Hotend to write it down. */
+  asksUse?: boolean;
 };
 
 export type ProofSpot = { part: string; at: [number, number, number]; label: string };
@@ -101,6 +103,10 @@ export type Proof = {
   groups: ProofGroup[];
   passed: number;
   shown: number;
+  /**
+   * The counts of the whole list, as its header says them: the lines by what there is to do
+   * about them, but what there is to measure is `toMeasure`, the number the verdict bar says.
+   */
   counts: ProofCounts;
   /** What the maker has to get fixed: the engine's failures and the requirements that are not met. */
   problems: number;
@@ -510,12 +516,120 @@ function sorted(lines: ProofLine[]): ProofLine[] {
     .map(({ line }) => line);
 }
 
-function group(id: ProofGroupId, title: string, lines: ProofLine[]): ProofGroup {
+/** The longest text of a brief, in characters: the core's `USE_TEXT_CHARS`. */
+export const USE_TEXT_CHARS = 120;
+
+/** Outside text as quoted data (the core's `purpose::quoted`): one plain line, cut, inside
+ *  double quotes, with every double quote in it turned into a single one. */
+function quoted(text: string): string {
+  return `"${oneLine(text, USE_TEXT_CHARS).replaceAll('"', "'")}"`;
+}
+
+/**
+ * The day of the report that proves the guess a need's check rests on (the core's
+ * `proven_day`): a need met on a guess by a contract row (`by` `contract:<id>`) whose
+ * requirement a proven guess rests on; null otherwise.
+ */
+function provenDay(need: UseNeed, proven: readonly ProvenGuess[]): string | null {
+  if (need.state !== "met_on_guess") return null;
+  const by = need.by ?? "";
+  if (!by.startsWith("contract:")) return null;
+  const requirement = by.slice("contract:".length);
+  return proven.find((entry) => (entry.guess.requirement ?? null) === requirement)?.day ?? null;
+}
+
+/** What follows a need in the use line: how far its check read it (the core's `state_words`);
+ *  `day` is the day of a person's own report of a print that proves the guess it rests on. */
+function stateWords(need: UseNeed, day: string | null): string {
+  const P = S.purpose;
+  const by = need.by ?? "";
+  switch (need.state) {
+    case "met_on_guess":
+      if (day !== null) return P.printAgrees(oneLine(day, 10));
+      if (need.need === "removable" && by.endsWith("/spring_cuts")) return P.metOnGuess + P.bySpringCuts;
+      if (need.need === "removable" && by.endsWith("/split_frame")) return P.metOnGuess + P.byFrame;
+      return P.metOnGuess;
+    case "not_met":
+      return P.notMet;
+    case "question":
+      return P.question;
+    case "no_check":
+      return need.need === "grips" ? P.noHoldingFit : P.notChecked;
+    default:
+      return P.notChecked;
+  }
+}
+
+/**
+ * The use line of a brief, word for word the core's (`hotend_core::purpose::use_line`, pinned
+ * by tests/purpose-shared.test.ts): what it is for, each need with how far a check read it,
+ * how it holds in the build's material, and the pages it rests on. A need met on a guess that
+ * `proven` (the version's guesses a person's own report of a print proves) holds says that
+ * print agrees (the core's `use_line_with`).
+ */
+export function briefLine(brief: UseBrief, proven: readonly ProvenGuess[] = []): string {
+  const P = S.purpose;
+  let out = P.forWhat(brief.purpose === null ? null : quoted(brief.purpose), brief.kind);
+  const unfastened = (brief.frame_fastening ?? null) !== null;
+  const framedName = unfastened ? ["removable", "grips"].find((name) => brief.needs.some((need) => need.need === name)) : undefined;
+  if (brief.needs.length > 0) {
+    out += P.needList(
+      brief.needs
+        .map((need) => {
+          const frame = need.need === framedName ? P.frameNotChecked : "";
+          return `${P.needs[need.need] ?? P.otherNeed}${stateWords(need, provenDay(need, proven))}${frame}`;
+        })
+        .join(", "),
+    );
+  }
+  if (brief.family !== null) {
+    if (brief.material !== null) {
+      const frame = unfastened && framedName === undefined ? P.frameNotChecked : "";
+      out += P.material(brief.family, (P.ways[brief.material.way] ?? P.otherWay) + frame, quoted(brief.material.why));
+      const built = brief.built ?? null;
+      if (built !== null && built !== brief.material.way) out += P.wayMismatch(brief.family);
+    } else if (brief.families.length > 0) {
+      out += P.noReason(brief.family);
+    }
+  }
+  const hosts = brief.hosts ?? [];
+  if (hosts.length > 0) out += P.basedOn(hosts.join(", "));
+  return out;
+}
+
+/**
+ * The line at the top of "Must do" about what the product is for: the use line, or that
+ * Hotend has not written it down. A note that is never counted (`skipped`), with or without
+ * a brief: nothing checks a need yet, and an old project keeps its verdict.
+ */
+function briefProofLine(result: EngineResult, proven: readonly ProvenGuess[]): ProofLine {
+  const brief = result.use_brief ?? null;
+  return {
+    key: "use",
+    group: "must",
+    title: brief === null ? S.purpose.missing : briefLine(brief, proven),
+    status: "skipped",
+    icon: "note",
+    fixed: brief === null ? null : S.purpose.limits,
+    summary: null,
+    entries: [],
+    guessed: [],
+    asksMeasurement: false,
+    uncalibrated: false,
+    parts: [],
+    unmet: false,
+    verdict: null,
+    spot: null,
+    ...(brief === null ? { asksUse: true } : {}),
+  };
+}
+
+function group(id: ProofGroupId, title: string, lines: ProofLine[], top: ProofLine[] = []): ProofGroup {
   const counted = lines.filter((line) => line.status !== "skipped");
   return {
     id,
     title,
-    lines: sorted(lines),
+    lines: [...top, ...sorted(lines)],
     passed: counted.filter((line) => line.status === "pass").length,
     shown: counted.length,
     counts: countsOf(lines),
@@ -565,6 +679,23 @@ function isProven(guess: ProofGuess, proven: readonly ProvenGuess[]): boolean {
   );
 }
 
+/**
+ * A line that asks for a measurement and whose guesses `proven` all holds: a note that says a
+ * print proves it, in the words Sizes uses for a proven size, never a line to measure. Any
+ * other line is as it was; one that still rests on a guess no print proves stays a question.
+ */
+function provenLine(line: ProofLine, proven: readonly ProvenGuess[]): ProofLine {
+  if (proven.length === 0 || line.status !== "warn" || line.unmet || line.icon !== "question") return line;
+  const rests: ProofGuess[] =
+    line.guessed.length > 0
+      ? line.guessed.map((name) => ({ param: name, label: name, value: null, line: line.key }))
+      : line.asksMeasurement
+        ? [{ param: null, label: line.title, value: null, line: line.key }]
+        : [];
+  if (rests.length === 0 || !rests.every((guess) => isProven(guess, proven))) return line;
+  return { ...line, icon: "note", fixed: `${S.sizes.provenTitle}.`, asksMeasurement: false };
+}
+
 /** The Proof list of one engine result, without the guesses `proven` holds. */
 export function proofOf(result: EngineResult | null | undefined, proven: readonly ProvenGuess[] = []): Proof {
   const checks = result?.checks ?? [];
@@ -575,7 +706,7 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
   const contract = byId(["contract"]).filter(
     (check) => check.status !== "skipped" || text(record(check.data).requirement) !== "",
   );
-  const must = contract.map((check) => contractLine(check, specs));
+  const must = contract.map((check) => provenLine(contractLine(check, specs), proven));
 
   const collide = byId(["parts_do_not_intersect"]);
   const fit = [
@@ -610,15 +741,17 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
     .forEach((check, index) => {
       const asked = check.id === "reference_fit" ? deviceQuestionLines(check) : null;
       if (asked) {
-        fit.push(...asked);
+        fit.push(...asked.map((line) => provenLine(line, proven)));
         return;
       }
       const title = firstSentence(readable(check.message));
       prints.push(plainLine(`other:${check.id}:${index}`, "prints", [check], title, title));
     });
 
+  // What the product is for heads "Must do" for every version that was built.
+  const top = result && (result.status === "ok" || result.status === "check_error") ? [briefProofLine(result, proven)] : [];
   const groups = [
-    group("must", S.proof.groups.must, must),
+    group("must", S.proof.groups.must, must, top),
     group("fit", S.proof.groups.fit, fit),
     group("prints", S.proof.groups.prints, prints),
   ].filter((entry) => entry.id === "must" || entry.shown > 0);
@@ -635,7 +768,7 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
     groups,
     passed: groups.reduce((sum, entry) => sum + entry.passed, 0),
     shown: groups.reduce((sum, entry) => sum + entry.shown, 0),
-    counts: countsOf(lines),
+    counts: { ...countsOf(lines), measure: guesses.length },
     problems: problems.length,
     blocking: failing.length,
     toMeasure: guesses.length,

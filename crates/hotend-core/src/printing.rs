@@ -307,6 +307,15 @@ pub struct PrintReview {
     /// as resting on that report.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proven: Vec<crate::outcomes::ProvenGuess>,
+    /// What the version is for, as its script declares it in `USE`
+    /// ([`crate::purpose::use_line`]); `None` for a script without `USE`.
+    #[serde(default)]
+    pub use_brief: Option<String>,
+    /// The fit class of every pocket for a real thing, with what it means
+    /// ([`crate::purpose::review_fits`]), with or without `USE`. Show them under
+    /// [`crate::purpose::FITS_HEADING`], then [`crate::purpose::LIMITS`].
+    #[serde(default)]
+    pub fits: Vec<crate::purpose::ReviewFit>,
     /// The test piece the job was sliced from (a region of the version, not the whole
     /// part), with its share of the whole version's print time; `None` for a job of the
     /// whole version. Show it with the title of the confirmation.
@@ -1569,6 +1578,8 @@ impl PrintService {
             web_numbers: Vec::new(),
             guesses: Vec::new(),
             proven: Vec::new(),
+            use_brief: None,
+            fits: Vec::new(),
             test_piece: None,
             handoff: handoff_target,
         };

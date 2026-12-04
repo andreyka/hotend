@@ -460,6 +460,47 @@ export const S = {
     summaryTitle: "Print summary",
     status: { fact: "Fact", note: "Note", problem: "Problem", question: "Not checked" } as Record<string, string>,
   },
+  // What a product is for (the script's `USE`) and the fit class of each pocket for a real
+  // thing: word for word the core's `purpose` module, pinned by tests/purpose-shared.test.ts.
+  // No need is ever said to be plainly met: at most met as drawn, on a guess.
+  purpose: {
+    missing: "Hotend has not written down what this part is for.",
+    ask: "Write down what this product is for and what it needs.",
+    notChecked: " (not checked by Hotend yet)",
+    metOnGuess: " (checked as drawn; rests on a guess)",
+    printAgrees: (day: string) => ` (checked as drawn; your print of ${day} agrees)`,
+    notMet: " (not met as drawn)",
+    question: " (not decided yet)",
+    noHoldingFit: " (no holding fit in the model)",
+    bySpringCuts: " (comes off by the spring cuts)",
+    byFrame: " (comes off once the frame is taken off)",
+    frameNotChecked: " (the frame's fastening is not checked by Hotend)",
+    wayMismatch: (family: string) => ` The brief's way for ${family} is not what was built.`,
+    needs: {
+      grips: "holds it firmly",
+      removable: "comes off by hand",
+      moves: "moves",
+      carries: "carries a load",
+      heat: "takes heat",
+    } as Record<string, string>,
+    otherNeed: "a need",
+    ways: {
+      stretch: "grips by stretching",
+      spring_cuts: "the lip springs on cuts",
+      split_frame: "a frame comes off to let it in",
+      none: "no holding fit",
+    } as Record<string, string>,
+    otherWay: "no holding fit",
+    forWhat: (purpose: string | null, kind: string) => (purpose === null ? `For: ${kind}.` : `For: ${purpose} (${kind}).`),
+    needList: (list: string) => ` Needs: ${list}.`,
+    material: (family: string, way: string, why: string) => ` Material: ${family}, ${way}: ${why}.`,
+    noReason: (family: string) => ` The brief gives no reason for ${family}.`,
+    basedOn: (hosts: string) => ` Based on: ${hosts} (unconfirmed).`,
+    fitsHeading: "Fits",
+    fit: (thing: string, fitClass: string | null, meaning: string) =>
+      fitClass === null ? `${thing}: ${meaning}.` : `${thing}: ${fitClass}, ${meaning}.`,
+    limits: "Shape checks only: grip force, strength, wear and fusing are not computed.",
+  },
   proof: {
     title: "Proof",
     // Never "10 of 15": that reads as five failures. Problems first, then what passes.

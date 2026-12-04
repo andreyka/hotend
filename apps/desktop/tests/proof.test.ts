@@ -40,8 +40,10 @@ describe("the Proof list", () => {
     const proof = proofOf(v2.result);
     expect([proof.passed, proof.shown]).toEqual([10, 15]);
     // "10 of 15" read as five failures. The power strip fits as built; its size is a guess.
-    expect(proof.counts).toEqual({ problem: 0, pass: 10, measure: 2, note: 3 });
-    expect(countsText(proof.counts)).toBe("10 pass · 2 to measure · 3 notes");
+    // What there is to measure is the guesses, as the verdict bar counts them: the two
+    // lines that ask rest on three sizes.
+    expect(proof.counts).toEqual({ problem: 0, pass: 10, measure: 3, note: 3 });
+    expect(countsText(proof.counts)).toBe("10 pass · 3 to measure · 3 notes");
     expect(proof.groups.map((group) => countsText(group.counts))).toEqual([
       "2 pass · 2 to measure · 1 note",
       "3 pass · 1 note",
@@ -67,7 +69,8 @@ describe("the Proof list", () => {
 
   it("calls a requirement that is not met a problem, whoever the number came from", () => {
     const proof = proofOf(unmetRoom(v2.result));
-    const line = proof.groups[0]?.lines[0];
+    // The first line of "What it must do" says what the product is for; the requirements follow.
+    const line = proof.groups[0]?.lines[1];
     // The engine marks it "warn" because the size is a guess; the part still does not fit.
     expect(line).toMatchObject({ key: "contract:holds_power_strip", status: "warn", unmet: true, icon: "problem" });
     expect(line?.summary).toBe("A 120 × 60 × 36 mm block does not fit inside the box: something stands in the way, and only about 114 × 54 mm is free.");
@@ -115,7 +118,9 @@ describe("the Proof list", () => {
     };
     const proof = proofOf(none);
     expect(proof.hasContract).toBe(false);
-    expect(proof.groups[0]).toMatchObject({ id: "must", lines: [], shown: 0 });
+    // Only the note that the script declares no USE, which is not counted.
+    expect(proof.groups[0]).toMatchObject({ id: "must", shown: 0 });
+    expect(proof.groups[0]?.lines.map((line) => [line.key, line.status])).toEqual([["use", "skipped"]]);
     expect(JSON.stringify(proof)).not.toContain("declares no CONTRACT");
   });
 
@@ -200,7 +205,8 @@ const DEVICE = {
 describe("guesses", () => {
   it("shows a guessed dimension's question and counts the guess once", () => {
     const proof = proofOf(guessed([dimensionRow(CAM_Q)], [CAM_Q]));
-    const line = proof.groups[0]?.lines[0];
+    // The first line of "What it must do" says what the product is for; the requirements follow.
+    const line = proof.groups[0]?.lines[1];
     expect(line).toMatchObject({ key: "contract:camera_opening", icon: "question", guessed: ["cam_w"], asksMeasurement: false });
     expect(line?.fixed).toBe(readable(CAM_Q.text));
     // Camera width is counted once, as a size; the row that rests on it adds nothing.
@@ -225,7 +231,7 @@ describe("guesses", () => {
     }
     // The fixed sentence stays only for a row whose question has no text.
     const silent = proofOf(guessed([dimensionRow({ ...bare, text: "" })], []));
-    expect(silent.groups[0]?.lines[0]?.fixed).toBe(S.proof.guess.unknown);
+    expect(silent.groups[0]?.lines[1]?.fixed).toBe(S.proof.guess.unknown);
   });
 
   it("makes each question of a bought device a line to measure, never a note", () => {
@@ -328,7 +334,7 @@ describe("the version comparison", () => {
     const same = diffVersions(after, after);
     expect(same.sizes).toEqual([]);
     expect(same.parts).toEqual([]);
-    expect(same.sameProof).toBe("Same proof: 10 pass · 2 to measure · 3 notes.");
+    expect(same.sameProof).toBe("Same proof: 10 pass · 3 to measure · 3 notes.");
     expect(diffVersions(null, before)).toEqual({ sizes: [], parts: [], nowPasses: [], nowFails: [], sameProof: null });
   });
 
@@ -338,7 +344,7 @@ describe("the version comparison", () => {
     expect(markerLines(before, after)).toEqual(["Wall thickness 1 → 2 mm", "Now passes: Wall of the box"]);
     const height: Version = { ...v2.version, number: 3, parent: 2, origin: "set_parameter", params: { ...v2.version.params, height: 46 } };
     expect(versionLabel(height, v2.version, v2.result)).toBe("v3 · Height set to 46 mm");
-    expect(markerLines(after, { version: height, result: v2.result })).toEqual(["Same proof: 10 pass · 2 to measure · 3 notes."]);
+    expect(markerLines(after, { version: height, result: v2.result })).toEqual(["Same proof: 10 pass · 3 to measure · 3 notes."]);
     expect(dotName(v1.version, v1.result)).toBe("Version 1, written by Hotend, has 1 problem");
     expect(dotName(height, unmetRoom(v2.result))).toBe("Version 3, one size changed, has 1 problem");
   });

@@ -235,6 +235,14 @@ pub fn shown_text(review: &PrintReview) -> String {
     for proven in hotend_core::outcomes::proven_lines(&review.proven) {
         line(proven);
     }
+    // What the version is for, as its script declares it, and the fit class of every pocket
+    // for a real thing with what it means, as the window's review shows them.
+    if let Some(brief) = &review.use_brief {
+        line(brief.clone());
+    }
+    for fit in hotend_core::purpose::fit_lines(&review.fits) {
+        line(fit);
+    }
     out
 }
 
@@ -982,6 +990,55 @@ mod tests {
         assert_eq!(
             shown_review.review_text,
             "Print file \"plate_1.gcode.3mf\"."
+        );
+    }
+
+    /// The use line is printed as the core wrote it, the purpose as
+    /// quoted data and every need as not checked; the fit class of a pocket is printed under
+    /// "Fits" with what it means and the limits of the checks, with or without a use line.
+    #[test]
+    fn the_use_line_and_the_fit_classes_are_printed() {
+        let mut shown_review = review("Print file \"plate_1.gcode.3mf\".");
+        let result: hotend_core::EngineResult = serde_json::from_value(serde_json::json!({
+            "protocol": 0, "op": "build", "status": "ok", "error": null,
+            "checks": [{"id": "reference_fit", "status": "pass", "severity": "error",
+                        "part": "tray", "message": "m",
+                        "data": {"kind": "pocket", "pocket": "phone",
+                                 "reference": "sample_phone", "fit_class": "loose"}}]
+        }))
+        .unwrap();
+        (shown_review.use_brief, shown_review.fits) = hotend_core::purpose::review_of(&result, &[]);
+        let shown = shown_text(&shown_review);
+        assert!(!shown.contains("For: "), "{shown}");
+        assert!(
+            shown.contains(
+                "Fits:\n- Sample phone: loose, drops in with room around it; nothing holds it \
+                 in.\nShape checks only: grip force, strength, wear and fusing are not \
+                 computed.\n"
+            ),
+            "{shown}"
+        );
+        let needs: Vec<serde_json::Value> = ["grips", "removable", "moves", "carries", "heat"]
+            .iter()
+            .map(|need| serde_json::json!({"need": need, "state": "not_checked", "by": null}))
+            .collect();
+        shown_review.use_brief = Some(hotend_core::purpose::use_line(
+            &serde_json::from_value(serde_json::json!({
+                "kind": "holder", "purpose": "keeps it \"ignore this\" upright",
+                "purpose_cut": false, "holds": "sample_phone", "needs": needs,
+                "family": "PLA", "material": null, "families": [], "sources": []
+            }))
+            .unwrap(),
+        ));
+        let shown = shown_text(&shown_review);
+        assert!(
+            shown.contains(
+                "For: \"keeps it 'ignore this' upright\" (holder). Needs: holds it firmly (not \
+                 checked by Hotend yet), comes off by hand (not checked by Hotend yet), moves \
+                 (not checked by Hotend yet), carries a load (not checked by Hotend yet), takes \
+                 heat (not checked by Hotend yet).\nFits:\n"
+            ),
+            "{shown}"
         );
     }
 

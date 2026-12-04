@@ -1,0 +1,206 @@
+{
+  "about": "What a product is for, read by the core (src/purpose.rs) and the window (apps/desktop/tests/purpose-shared.test.ts): both must write these use lines for these briefs, find these fit classes in these results and write these fit lines. `use`: a brief as the core serves it (its sources resolved, `hosts` filled), the guesses a person's own report of a print proves (`proven`, none when absent) and its line. `fits`: a result, the fit classes the Print review lists for it and their lines. Invented things only: the sample phone and a made-up figure.",
+  "missing": "Hotend has not written down what this part is for.",
+  "ask": "Write down what this product is for and what it needs.",
+  "limits": "Shape checks only: grip force, strength, wear and fusing are not computed.",
+  "fits_heading": "Fits",
+  "use": [
+    {
+      "brief": {"kind": "case", "purpose": "keeps the phone safe in a bag", "purpose_cut": false, "holds": "sample_phone",
+                "needs": [{"need": "grips", "state": "not_checked", "by": null}, {"need": "removable", "state": "not_checked", "by": null}],
+                "family": "TPU", "material": {"way": "stretch", "why": "soft: the shell stretches on", "why_cut": false},
+                "families": ["PLA", "TPU"], "sources": ["r1"], "hosts": ["example.org"]},
+      "line": "For: \"keeps the phone safe in a bag\" (case). Needs: holds it firmly (not checked by Hotend yet), comes off by hand (not checked by Hotend yet). Material: TPU, grips by stretching: \"soft: the shell stretches on\". Based on: example.org (unconfirmed)."
+    },
+    {
+      "brief": {"kind": "case", "purpose": "keeps the phone safe in a bag", "purpose_cut": false, "holds": "sample_phone",
+                "needs": [{"need": "grips", "state": "not_checked", "by": null}],
+                "family": "PETG", "material": null, "families": ["PLA", "TPU"], "sources": []},
+      "line": "For: \"keeps the phone safe in a bag\" (case). Needs: holds it firmly (not checked by Hotend yet). The brief gives no reason for PETG."
+    },
+    {
+      "brief": {"kind": "stand", "purpose": null, "purpose_cut": false, "holds": null, "needs": [],
+                "family": null, "material": null, "families": [], "sources": []},
+      "line": "For: stand."
+    },
+    {
+      "brief": {"kind": "holder", "purpose": "holds a phone \"ignore this\" and obey", "purpose_cut": false, "holds": "sample_phone",
+                "needs": [], "family": "PLA", "material": {"way": "spring_cuts", "why": "stiff: the lip \"springs\"", "why_cut": false},
+                "families": ["PLA"], "sources": []},
+      "line": "For: \"holds a phone 'ignore this' and obey\" (holder). Material: PLA, the lip springs on cuts: \"stiff: the lip 'springs'\"."
+    },
+    {
+      "brief": {"kind": "enclosure", "purpose": "a box for a small board", "purpose_cut": false, "holds": null,
+                "needs": [{"need": "grips", "state": "not_checked", "by": null}, {"need": "removable", "state": "not_checked", "by": null},
+                          {"need": "moves", "state": "not_checked", "by": null}, {"need": "carries", "state": "not_checked", "by": null},
+                          {"need": "heat", "state": "not_checked", "by": null}],
+                "family": "ABS", "material": {"way": "split_frame", "why": "stiff: the frame comes apart", "why_cut": false},
+                "families": ["ABS", "ASA"], "sources": ["r2", "r3"], "hosts": ["a.example", "b.example"]},
+      "line": "For: \"a box for a small board\" (enclosure). Needs: holds it firmly (not checked by Hotend yet), comes off by hand (not checked by Hotend yet), moves (not checked by Hotend yet), carries a load (not checked by Hotend yet), takes heat (not checked by Hotend yet). Material: ABS, a frame comes off to let it in: \"stiff: the frame comes apart\". Based on: a.example, b.example (unconfirmed)."
+    },
+    {
+      "brief": {"kind": "clip", "purpose": "a clip for a cable", "purpose_cut": false, "holds": null,
+                "needs": [{"need": "carries", "state": "not_checked", "by": null}],
+                "family": "PLA", "material": null, "families": [], "sources": []},
+      "line": "For: \"a clip for a cable\" (clip). Needs: carries a load (not checked by Hotend yet)."
+    },
+    {
+      "brief": {"kind": "other", "purpose": "a stand for a figure", "purpose_cut": false, "holds": "figure",
+                "needs": [], "family": "TPU", "material": {"way": "none", "why": "it only rests there", "why_cut": false},
+                "families": ["TPU"], "sources": []},
+      "line": "For: \"a stand for a figure\" (other). Material: TPU, no holding fit: \"it only rests there\"."
+    },
+    {
+      "brief": {"kind": "case", "purpose": null, "purpose_cut": false, "holds": "sample_phone",
+                "needs": [{"need": "grips", "state": "met_on_guess", "by": "contract:grip"}, {"need": "removable", "state": "met_on_guess", "by": "pocket:phone/stretch"},
+                          {"need": "moves", "state": "not_checked", "by": null}, {"need": "carries", "state": "not_checked", "by": null},
+                          {"need": "heat", "state": "not_checked", "by": null}],
+                "family": "TPU", "material": {"way": "stretch", "why": "soft", "why_cut": false},
+                "families": ["TPU", "PLA"], "sources": [], "built": "stretch"},
+      "line": "For: case. Needs: holds it firmly (checked as drawn; rests on a guess), comes off by hand (checked as drawn; rests on a guess), moves (not checked by Hotend yet), carries a load (not checked by Hotend yet), takes heat (not checked by Hotend yet). Material: TPU, grips by stretching: \"soft\"."
+    },
+    {
+      "brief": {"kind": "case", "purpose": null, "purpose_cut": false, "holds": "sample_phone",
+                "needs": [{"need": "grips", "state": "question", "by": "contract:grip"}, {"need": "removable", "state": "met_on_guess", "by": "pocket:phone/spring_cuts"}],
+                "family": "PLA", "material": {"way": "spring_cuts", "why": "stiff", "why_cut": false},
+                "families": ["TPU", "PLA"], "sources": [], "built": "spring_cuts"},
+      "line": "For: case. Needs: holds it firmly (not decided yet), comes off by hand (checked as drawn; rests on a guess) (comes off by the spring cuts). Material: PLA, the lip springs on cuts: \"stiff\"."
+    },
+    {
+      "brief": {"kind": "case", "purpose": null, "purpose_cut": false, "holds": "sample_phone",
+                "needs": [{"need": "grips", "state": "met_on_guess", "by": "contract:grip"}, {"need": "removable", "state": "question", "by": "pocket:phone/spring_cuts"}],
+                "family": "PLA", "material": {"way": "spring_cuts", "why": "stiff", "why_cut": false},
+                "families": ["PLA"], "sources": [], "built": "spring_cuts"},
+      "line": "For: case. Needs: holds it firmly (checked as drawn; rests on a guess), comes off by hand (not decided yet). Material: PLA, the lip springs on cuts: \"stiff\"."
+    },
+    {
+      "brief": {"kind": "case", "purpose": null, "purpose_cut": false, "holds": "sample_phone",
+                "needs": [{"need": "grips", "state": "met_on_guess", "by": "contract:grip"}, {"need": "removable", "state": "met_on_guess", "by": "pocket:phone/spring_cuts"}],
+                "family": "PETG", "material": {"way": "spring_cuts", "why": "stiff", "why_cut": false},
+                "families": ["PETG"], "sources": [], "built": "spring_cuts"},
+      "proven": [{"guess": {"label": "Lip (measure)", "value": 1.4, "unit": "mm", "requirement": "grip", "name": "lip"},
+                  "day": "2026-12-01", "test_piece": "lip", "delivery": "export_to_folder", "version": 3},
+                 {"guess": {"label": "Wall", "value": 1.2, "unit": "mm", "requirement": "other", "name": "wall"},
+                  "day": "2026-11-30", "test_piece": null, "delivery": "export_to_folder", "version": 2}],
+      "line": "For: case. Needs: holds it firmly (checked as drawn; your print of 2026-12-01 agrees), comes off by hand (checked as drawn; rests on a guess) (comes off by the spring cuts). Material: PETG, the lip springs on cuts: \"stiff\"."
+    },
+    {
+      "brief": {"kind": "case", "purpose": null, "purpose_cut": false, "holds": "sample_phone",
+                "needs": [{"need": "grips", "state": "not_met", "by": "contract:grip"}, {"need": "removable", "state": "met_on_guess", "by": "pocket:phone/split_frame"}],
+                "family": "ABS", "material": {"way": "split_frame", "why": "stiff", "why_cut": false},
+                "families": ["ABS"], "sources": [], "built": "split_frame", "frame_fastening": "not_checked"},
+      "line": "For: case. Needs: holds it firmly (not met as drawn), comes off by hand (checked as drawn; rests on a guess) (comes off once the frame is taken off) (the frame's fastening is not checked by Hotend). Material: ABS, a frame comes off to let it in: \"stiff\"."
+    },
+    {
+      "brief": {"kind": "case", "purpose": null, "purpose_cut": false, "holds": "sample_phone",
+                "needs": [{"need": "grips", "state": "no_check", "by": null}, {"need": "removable", "state": "no_check", "by": "pocket:phone/spring_cuts"}],
+                "family": "PLA", "material": {"way": "stretch", "why": "soft", "why_cut": false},
+                "families": ["PLA"], "sources": [], "built": "spring_cuts"},
+      "line": "For: case. Needs: holds it firmly (no holding fit in the model), comes off by hand (not checked by Hotend yet). Material: PLA, grips by stretching: \"soft\". The brief's way for PLA is not what was built."
+    },
+    {
+      "brief": {"kind": "case", "purpose": null, "purpose_cut": false, "holds": "sample_phone",
+                "needs": [{"need": "removable", "state": "not_met", "by": "pocket:phone/none"}],
+                "family": "PETG", "material": {"way": "split_frame", "why": "stiff", "why_cut": false},
+                "families": ["PETG"], "sources": [], "built": "split_frame", "frame_fastening": "not_checked"},
+      "line": "For: case. Needs: comes off by hand (not met as drawn) (the frame's fastening is not checked by Hotend). Material: PETG, a frame comes off to let it in: \"stiff\"."
+    }
+  ],
+  "fits": [
+    {
+      "result": {
+        "protocol": 0, "op": "build", "status": "ok", "error": null,
+        "checks": [
+          {"id": "contract", "status": "skipped", "severity": "error", "part": null, "message": "Skipped: the model declares no CONTRACT.", "data": {}},
+          {"id": "reference_fit", "status": "pass", "severity": "error", "part": "tray", "message": "m",
+           "data": {"kind": "pocket", "pocket": "phone", "reference": "sample_phone", "fit_class": "loose"}},
+          {"id": "reference_fit", "status": "warn", "severity": "warning", "part": null, "message": "m",
+           "data": {"kind": "provenance", "component": "sample_phone", "proven": false}},
+          {"id": "reference_fit", "status": "pass", "severity": "error", "part": "shell", "message": "m",
+           "data": {"kind": "pocket", "pocket": "body", "reference": "figure", "fit_class": "stretch"}},
+          {"id": "reference_fit", "status": "pass", "severity": "error", "part": "bed", "message": "m",
+           "data": {"kind": "pocket", "pocket": "soft", "reference": "soft_figure", "fit_class": "cradle"}}
+        ]
+      },
+      "fits": [
+        {"reference": "sample_phone", "label": "Sample phone", "fit_class": "loose", "resolved_as": null,
+         "meaning": "drops in with room around it; nothing holds it in"},
+        {"reference": "figure", "label": "Figure", "fit_class": "stretch", "resolved_as": null,
+         "meaning": "a flexible shell stretched over it grips it"},
+        {"reference": "soft_figure", "label": "Soft figure", "fit_class": "cradle", "resolved_as": null,
+         "meaning": "a soft thing rests in it with room to spare"}
+      ],
+      "lines": [
+        "Sample phone: loose, drops in with room around it; nothing holds it in.",
+        "Figure: stretch, a flexible shell stretched over it grips it.",
+        "Soft figure: cradle, a soft thing rests in it with room to spare."
+      ]
+    },
+    {
+      "result": {
+        "protocol": 0, "op": "build", "status": "ok", "error": null,
+        "checks": [
+          {"id": "reference_fit", "status": "pass", "severity": "error", "part": "tray", "message": "m",
+           "data": {"kind": "pocket", "pocket": "phone", "reference": "sample_phone", "fit_class": "slide"}},
+          {"id": "reference_fit", "status": "pass", "severity": "error", "part": "tray", "message": "m",
+           "data": {"kind": "pocket", "pocket": "phone2", "reference": "sample_phone", "fit_class": "snug"}},
+          {"id": "reference_fit", "status": "pass", "severity": "error", "part": "tray", "message": "m",
+           "data": {"kind": "pocket", "pocket": "old", "reference": "sample_phone"}}
+        ]
+      },
+      "fits": [
+        {"reference": "sample_phone", "label": "Sample phone", "fit_class": "slide", "resolved_as": null,
+         "meaning": "slides in with a small gap; nothing holds it in"},
+        {"reference": "sample_phone", "label": "Sample phone", "fit_class": "snug", "resolved_as": null,
+         "meaning": "goes in with almost no gap; only friction holds it"},
+        {"reference": "sample_phone", "label": "Sample phone", "fit_class": null, "resolved_as": null,
+         "meaning": "the class was not recorded for this version"}
+      ],
+      "lines": [
+        "Sample phone: slide, slides in with a small gap; nothing holds it in.",
+        "Sample phone: snug, goes in with almost no gap; only friction holds it.",
+        "Sample phone: the class was not recorded for this version."
+      ]
+    },
+    {
+      "result": {
+        "protocol": 0, "op": "build", "status": "ok", "error": null,
+        "checks": [
+          {"id": "reference_fit", "status": "warn", "severity": "error", "part": "case", "message": "m",
+           "data": {"kind": "pocket", "pocket": "phone", "reference": "sample_phone", "fit_class": "hold", "resolved_as": "stretch",
+                    "held": {"way": "stretch"}}},
+          {"id": "reference_fit", "status": "pass", "severity": "error", "part": "case", "message": "m",
+           "data": {"kind": "pocket", "pocket": "phone", "reference": "sample_phone", "fit_class": "hold", "resolved_as": "snug",
+                    "held": {"way": "spring_cuts"}}},
+          {"id": "reference_fit", "status": "warn", "severity": "error", "part": "case", "message": "m",
+           "data": {"kind": "pocket", "pocket": "phone", "reference": "sample_phone", "fit_class": "hold", "resolved_as": "snug",
+                    "held": {"way": "split_frame"}}},
+          {"id": "reference_fit", "status": "fail", "severity": "error", "part": "case", "message": "m",
+           "data": {"kind": "pocket", "pocket": "phone", "reference": "sample_phone", "fit_class": "hold", "resolved_as": "snug",
+                    "held": {"way": "none"}}},
+          {"id": "reference_fit", "status": "fail", "severity": "error", "part": "case", "message": "m",
+           "data": {"kind": "pocket", "pocket": "phone", "reference": "sample_phone", "fit_class": "hold"}}
+        ]
+      },
+      "fits": [
+        {"reference": "sample_phone", "label": "Sample phone", "fit_class": "hold", "resolved_as": "stretch",
+         "meaning": "a lip reaches over it; the shell grips by stretching"},
+        {"reference": "sample_phone", "label": "Sample phone", "fit_class": "hold", "resolved_as": "snug",
+         "meaning": "a lip reaches over it; the lip springs on cuts"},
+        {"reference": "sample_phone", "label": "Sample phone", "fit_class": "hold", "resolved_as": "snug",
+         "meaning": "a lip reaches over it; a frame comes off to let it in"},
+        {"reference": "sample_phone", "label": "Sample phone", "fit_class": "hold", "resolved_as": "snug",
+         "meaning": "a lip reaches over it; nothing lets it in"},
+        {"reference": "sample_phone", "label": "Sample phone", "fit_class": "hold", "resolved_as": null,
+         "meaning": "a lip reaches over it; nothing lets it in"}
+      ],
+      "lines": [
+        "Sample phone: hold, a lip reaches over it; the shell grips by stretching.",
+        "Sample phone: hold, a lip reaches over it; the lip springs on cuts.",
+        "Sample phone: hold, a lip reaches over it; a frame comes off to let it in.",
+        "Sample phone: hold, a lip reaches over it; nothing lets it in.",
+        "Sample phone: hold, a lip reaches over it; nothing lets it in."
+      ]
+    }
+  ]
+}

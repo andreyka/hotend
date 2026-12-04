@@ -619,6 +619,14 @@ impl Store {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// For tests: every later read of research notes fails.
+    #[cfg(test)]
+    pub(crate) fn break_research_notes(&self) {
+        self.lock()
+            .execute_batch("DROP TABLE research_notes")
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+
     // ---- projects -------------------------------------------------------------------
 
     /// Creates a project with a new id.

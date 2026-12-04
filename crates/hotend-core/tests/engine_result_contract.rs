@@ -22,7 +22,7 @@ use hotend_core::engine::{
     Artifacts, BBox, CalibrationChange, CheckResult, ComponentUse, DocEntry, EngineError,
     EngineRequest, EngineResult, Gauge, GaugeClearance, GaugeDimension, Orientation, ParamSpec,
     PartSummary, Plate, PlateItem, PlateLayout, Question, SweepFailure, SweepReport,
-    SweepRequirement, SweepSample, TestPiece, Unplaced,
+    SweepRequirement, SweepSample, TestPiece, Unplaced, UseBrief, UseMaterial, UseNeed,
 };
 use hotend_settings::facts::{FitAtBed, InnerLoop, OverhangRegion, PieceFacts, PlateFacts};
 use serde::de::DeserializeOwned;
@@ -212,6 +212,9 @@ fn readers() -> Vec<(&'static str, Reader)> {
         ("inner_loop", reads::<InnerLoop>),
         ("fit_at_bed", reads::<FitAtBed>),
         ("test_piece", reads::<TestPiece>),
+        ("use_brief", reads::<UseBrief>),
+        ("use_need", reads::<UseNeed>),
+        ("use_material", reads::<UseMaterial>),
     ]
 }
 
@@ -386,6 +389,8 @@ fn entry(path: &str, value: Value, n: usize) -> Value {
     match path {
         "result.components" => value["id"] = json!(format!("c{n}")),
         "result.parts" => value["name"] = json!(format!("p{n}")),
+        // A source is the id of a research note.
+        "use_brief.sources" => value = json!(format!("r{}", n + 1)),
         "result.plates" => {
             value["index"] = json!(n + 1);
             value["threemf"] = Value::Null;
