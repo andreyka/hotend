@@ -1267,6 +1267,19 @@ def test_the_research_section_names_the_real_things() -> None:
     assert validate_param_specs({"width": ast.literal_eval(example.group(1))})
 
 
+def test_the_research_section_is_written_in_short_lines() -> None:
+    # The section's source lines stay readable: none longer than 100 characters, so a long
+    # rule is not hidden past the edge of a review. The text sent to the model is not changed
+    # by how it is wrapped.
+    import hotend_agent.prompt as module
+
+    source = Path(module.__file__).read_text(encoding="utf-8")
+    start = source.index('RESEARCH_PROMPT = """')
+    section = source[start:source.index('"""', start + len('RESEARCH_PROMPT = """')) + 3]
+    long = [line for line in section.splitlines() if len(line) > 100]
+    assert long == [], long
+
+
 def test_the_research_section_keeps_its_rules() -> None:
     text = " ".join(RESEARCH_PROMPT.split())
     for rule in (
