@@ -1695,6 +1695,65 @@ impl Core {
         }
     }
 
+    /// `print_history`: the sticking history of a printer, plate and material: the floor of
+    /// the sticking level the person's reports of prints that did not stick or lifted give,
+    /// how many reports and the newest day, and when it was last restarted
+    /// ([`crate::outcomes::history_of`]).
+    pub async fn print_history(
+        &self,
+        printer_id: &str,
+        plate_type: &str,
+        material_id: &str,
+    ) -> Result<crate::outcomes::PrintHistory, CoreError> {
+        let (printer_id, plate_type, material_id) =
+            history_key(printer_id, plate_type, material_id)?;
+        Ok(crate::outcomes::history_of(
+            &self.inner.store,
+            printer_id,
+            plate_type,
+            material_id,
+        )?)
+    }
+
+    /// `print_history_reset`: restarts the sticking history of a printer, plate and material:
+    /// reports made before now no longer raise the sticking level. Nothing is deleted. The
+    /// reset is audited; plans of that printer, plate and material are computed again.
+    pub async fn print_history_reset(
+        &self,
+        printer_id: &str,
+        plate_type: &str,
+        material_id: &str,
+    ) -> Result<crate::outcomes::PrintHistory, CoreError> {
+        let (printer_id, plate_type, material_id) =
+            history_key(printer_id, plate_type, material_id)?;
+        let before =
+            crate::outcomes::history_of(&self.inner.store, printer_id, plate_type, material_id)?;
+        self.inner
+            .store
+            .add_history_reset(printer_id, plate_type, material_id)?;
+        let _ = self.inner.store.audit(NewAudit {
+            project_id: None,
+            run_id: None,
+            kind: "print",
+            name: "history_reset".to_owned(),
+            args_sha256: None,
+            outcome: "ok".to_owned(),
+            detail: serde_json::json!({
+                "printer_id": printer_id,
+                "plate_type": plate_type,
+                "material_id": material_id,
+                "min_level_before": before.min_level,
+                "reports_before": before.reports,
+            }),
+        });
+        Ok(crate::outcomes::history_of(
+            &self.inner.store,
+            printer_id,
+            plate_type,
+            material_id,
+        )?)
+    }
+
     /// `print_decision`: the decision a print job keeps from its confirmation: the guesses the
     /// person was shown, the version's fits and the sticking settings of its plan
     /// ([`crate::outcomes::Decision`]). `None` for a job that was never confirmed, or that has
@@ -3166,6 +3225,31 @@ fn research_event(
             .collect::<Vec<_>>(),
         "project": project,
     })
+}
+
+/// The printer, plate and material of a sticking history, each a plain id (1 to 64 lower-case
+/// letters, digits, dashes or underscores); `invalid_input` otherwise.
+fn history_key<'a>(
+    printer_id: &'a str,
+    plate_type: &'a str,
+    material_id: &'a str,
+) -> Result<(&'a str, &'a str, &'a str), CoreError> {
+    for (what, id) in [
+        ("printer", printer_id),
+        ("plate", plate_type),
+        ("material", material_id),
+    ] {
+        let plain = (1..=64).contains(&id.len())
+            && id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+        if !plain {
+            return Err(CoreError::InvalidInput(format!(
+                "{what}: an id of 1 to 64 lower-case letters, digits, dashes or underscores"
+            )));
+        }
+    }
+    Ok((printer_id, plate_type, material_id))
 }
 
 #[cfg(test)]

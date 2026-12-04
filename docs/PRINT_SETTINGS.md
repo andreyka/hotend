@@ -238,7 +238,7 @@ range); it is a defect of Hotend, never an answer to the person.
 | `setup` | the person's answers: the plate on the bed and the declared spools (slot, material, colour, silk) |
 | `spool_choice` | the person's choice when several spools hold the material |
 | `printer` | what the core derived from the printer data: nozzle diameter, the nozzle's highest layer, the lower of the printer's and the filament's highest bed temperature, and for each slot which nozzle it feeds |
-| `history` | `min_level` (a floor for the level) and the proven level, for this printer, plate and material |
+| `history` | `min_level` (a floor for the level) and the proven level, for this printer, plate and material (see "Print history") |
 | `calibration` | the fit signature of the newest gauge for this printer, material and nozzle |
 | `gauge` | whether the plate is a fit gauge |
 | `intent`, `level` | what the agent or the person asked for, each with who asked |
@@ -418,6 +418,26 @@ the level of a proven baseline (`level.proven`, rule `PRV-1`). A request
 changes nothing and is recorded in the decision's `asked`. Nothing lowers a level: every step
 takes a maximum. A test checks that a higher level never narrows the brim, cools the bed,
 shortens the fan delay or speeds up the first layer, for every card and plate.
+
+### Print history
+
+The core feeds `history` from the person's reports of how prints came out (docs/PROTOCOL.md
+section 8.2, "Reports of a print"). For the printer, plate and material of the plan it counts
+the newest report of each print of a real printer (never the simulated one) that was sliced
+for that chosen plate and whose job keeps a decision from its confirmation with a sticking
+level; a report without one never counts. Whole parts and test pieces count alike, at the
+level of that job's decision, and reports of every project count. A report that a print did
+not stick (`did_not_stick`) or that a corner or edge lifted (`lifted`) at level L sets the
+floor to L + 1, at most 3; `min_level` is the highest such, and the decision says `LVL-HIST`
+(or `LVL-3` at 3). No other defect counts. The highest level of a print reported fine is the
+proven level. Only reports made after the newest restart of that printer, plate and material
+count: `hotend print history reset --printer --plate --material` restarts it, and nothing
+else lowers the floor; `hotend print history show` says what it is. A plan's basis records
+the floor (`history`: `min_level`, `proven_level`, `reports`, `newest_day`) only when it is
+above 0, so a report changes the plan (and makes older slices stale, as a new baseline does)
+only when it raises the floor. The plan view names where the floor comes from in fixed words:
+"print history (LVL-HIST): 2 reports that a print did not stick or lifted on this printer,
+plate and material, the newest on 2026-12-01".
 
 On a plate with `fit_at_bed` entries (FIT-5), level 1 raises only the first layer's bed
 temperature; the other layers keep the level 0 value and are raised at level 2 only. A product

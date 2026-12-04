@@ -459,6 +459,43 @@ enum PrintCommand {
         #[arg(long, conflicts_with = "out")]
         json: bool,
     },
+    /// The sticking history of a printer, plate and material: how reports of prints that did
+    /// not stick or lifted raise the sticking level the print settings start from.
+    History {
+        #[command(subcommand)]
+        command: HistoryCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum HistoryCommand {
+    /// Show the floor the reports give, how many count, the newest day and the last restart.
+    Show {
+        #[command(flatten)]
+        key: HistoryKey,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Start the history again from now: earlier reports no longer raise the sticking level.
+    /// They are kept.
+    Reset {
+        #[command(flatten)]
+        key: HistoryKey,
+    },
+}
+
+/// The printer, plate and material of a sticking history.
+#[derive(Debug, Args)]
+struct HistoryKey {
+    /// Printer profile id, for example bambu-x2d.
+    #[arg(long)]
+    printer: String,
+    /// Build plate id, for example textured-pei.
+    #[arg(long)]
+    plate: String,
+    /// Material id, for example pla-generic.
+    #[arg(long)]
+    material: String,
 }
 
 #[derive(Debug, Subcommand)]

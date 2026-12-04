@@ -465,9 +465,9 @@ impl Modeler {
         prepared_or_refused(&first)?;
         let pieces: u32 = first.result.orientations.iter().map(|o| o.copies).sum();
         let all_facts = first.result.facts.clone().unwrap_or(Value::Null);
-        let baseline = self.baseline_for(&settings)?;
+        let proven = self.proven_for(&settings)?;
         let room = PlanBasis::new(&settings, all_facts, pieces as usize)
-            .with_baseline(baseline.clone())
+            .with_proven(proven.clone())
             .room_mm()?;
         let clearance = room.map_or(0.0, plan::Room::total);
         // Said apart so that a piece unplaced for it is told that the supports' room, not the
@@ -546,8 +546,7 @@ impl Modeler {
         // The plan of every plate, from that plate's own facts.
         let mut plans = Vec::new();
         for layout in &preparation.plates {
-            let plate_plan =
-                PlatePlan::of(&preparation, layout.index, &settings, baseline.clone())?;
+            let plate_plan = PlatePlan::of(&preparation, layout.index, &settings, proven.clone())?;
             let blocked = plate_plan.blocked();
             preparation.plans.push(PlatePlanSummary {
                 plate: layout.index,

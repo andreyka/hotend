@@ -274,6 +274,100 @@ impl Store {
         rows.map(|row| row.map_err(StoreError::from).and_then(outcome))
             .collect()
     }
+
+    /// The reports of every project about prints on one printer, plate and material made
+    /// after `after_ms`, newest first (at most a few thousand).
+    pub fn print_outcomes_of_key(
+        &self,
+        printer_id: &str,
+        plate_type: &str,
+        material_id: &str,
+        after_ms: i64,
+    ) -> Result<Vec<PrintOutcomeRecord>, StoreError> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(&format!(
+            "{OUTCOME_COLUMNS} WHERE printer_id = ?1 AND plate_type = ?2 AND material_id = ?3 \
+             AND created_at_ms > ?4 ORDER BY created_at_ms DESC, id DESC LIMIT ?5"
+        ))?;
+        let rows = statement.query_map(
+            params![
+                printer_id,
+                plate_type,
+                material_id,
+                after_ms,
+                MAX_PROJECT_OUTCOMES
+            ],
+            outcome_row,
+        )?;
+        rows.map(|row| row.map_err(StoreError::from).and_then(outcome))
+            .collect()
+    }
+
+    /// Adds a marker after which the sticking history of a printer, plate and material starts
+    /// again. Markers are never changed or removed.
+    pub fn add_history_reset(
+        &self,
+        printer_id: &str,
+        plate_type: &str,
+        material_id: &str,
+    ) -> Result<HistoryReset, StoreError> {
+        let reset = HistoryReset {
+            id: new_id(),
+            printer_id: printer_id.to_owned(),
+            plate_type: plate_type.to_owned(),
+            material_id: material_id.to_owned(),
+            created_at_ms: now_ms(),
+        };
+        self.lock().execute(
+            "INSERT INTO print_history_resets (id, printer_id, plate_type, material_id, \
+             created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                reset.id,
+                reset.printer_id,
+                reset.plate_type,
+                reset.material_id,
+                reset.created_at_ms
+            ],
+        )?;
+        Ok(reset)
+    }
+
+    /// The newest marker of a printer, plate and material, if any.
+    pub fn newest_history_reset(
+        &self,
+        printer_id: &str,
+        plate_type: &str,
+        material_id: &str,
+    ) -> Result<Option<HistoryReset>, StoreError> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT id, printer_id, plate_type, material_id, created_at_ms \
+                 FROM print_history_resets WHERE printer_id = ?1 AND plate_type = ?2 \
+                 AND material_id = ?3 ORDER BY created_at_ms DESC, id DESC LIMIT 1",
+                params![printer_id, plate_type, material_id],
+                |row| {
+                    Ok(HistoryReset {
+                        id: row.get(0)?,
+                        printer_id: row.get(1)?,
+                        plate_type: row.get(2)?,
+                        material_id: row.get(3)?,
+                        created_at_ms: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+}
+
+/// A marker after which the sticking history of a printer, plate and material starts again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryReset {
+    pub id: String,
+    pub printer_id: String,
+    pub plate_type: String,
+    pub material_id: String,
+    pub created_at_ms: i64,
 }
 
 #[cfg(test)]

@@ -1064,3 +1064,114 @@ async fn a_list_fills_the_report_rows_of_four_jobs_at_most() {
         .collect();
     assert_eq!(filled, [0, 2, 3, 4]);
 }
+
+impl Fixture {
+    /// Writes a decision for a job of the shell whose plan had the sticking level `level`.
+    fn decide_at(&self, job: &str, level: u8) {
+        let result: EngineResult = serde_json::from_value(shell_result()).unwrap();
+        let sticking = BTreeMap::from([("adhesion.level".to_owned(), json!(level))]);
+        let decision = decision_of(&result, None, &guesses::guesses(&result), Some(sticking));
+        assert!(
+            self.store()
+                .set_print_decision(job, &serde_json::to_string(&decision).unwrap())
+                .unwrap()
+        );
+    }
+
+    async fn history(&self) -> crate::outcomes::PrintHistory {
+        self.core
+            .print_history("bambu-x2d", "textured-pei", "pla-generic")
+            .await
+            .unwrap()
+    }
+}
+
+/// The sticking history counts the newest report of each real print with a decision that
+/// says it did not stick or lifted: two at level 1 give a floor of 2, one at level 2 a floor
+/// of 3. Stringing, another material, a print without a decision and a simulated print count
+/// nothing, and a reset starts the history again.
+#[tokio::test]
+async fn the_sticking_history_counts_reports_of_prints_that_did_not_stay_down() {
+    let f = fixture().await;
+    let v1 = f.version(&shell_result(), "pla-generic", None);
+    let at = |level: u8, material: &str, delivery: &str| {
+        let job = f.job(v1, "exported", Some(delivery), material, None);
+        f.decide_at(&job, level);
+        job
+    };
+    let none = f.history().await;
+    assert_eq!((none.min_level, none.reports, none.reason()), (0, 0, None));
+    for _ in 0..2 {
+        let job = at(1, "pla-generic", "export_to_folder");
+        f.report(&job, "defects", &["did_not_stick"], Vec::new())
+            .await;
+    }
+    let two = f.history().await;
+    assert_eq!((two.min_level, two.reports), (2, 2));
+    let reason = two.reason().unwrap();
+    assert!(
+        reason.starts_with("2 reports that a print did not stick or lifted on this printer"),
+        "{reason}"
+    );
+    assert!(
+        reason.ends_with(two.newest_day.as_deref().unwrap()),
+        "{reason}"
+    );
+    // Stringing, another material, no decision, a simulated print: nothing changes.
+    let stringy = at(2, "pla-generic", "export_to_folder");
+    f.report(&stringy, "defects", &["stringing"], Vec::new())
+        .await;
+    let petg = at(2, "petg-generic", "export_to_folder");
+    f.report(&petg, "defects", &["lifted"], Vec::new()).await;
+    let undecided = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.report(&undecided, "defects", &["lifted"], Vec::new())
+        .await;
+    let simulated = f.job(
+        v1,
+        "finished",
+        Some("simulated_printer"),
+        "pla-generic",
+        None,
+    );
+    f.decide_at(&simulated, 2);
+    f.report(&simulated, "defects", &["lifted"], Vec::new())
+        .await;
+    assert_eq!(f.history().await.min_level, 2);
+    // A lifted corner at level 2: level 3, which only history gives.
+    let lifted = at(2, "pla-generic", "bambu_connect");
+    f.report(&lifted, "defects", &["lifted"], Vec::new()).await;
+    let three = f.history().await;
+    assert_eq!((three.min_level, three.reports), (3, 3));
+    // A good print is kept as the proven level and lowers nothing.
+    let good = at(1, "pla-generic", "export_to_folder");
+    f.report(&good, "fine", &[], Vec::new()).await;
+    let kept = f.history().await;
+    assert_eq!((kept.min_level, kept.proven_level), (3, Some(1)));
+    // A reset starts again; the reports stay.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let reset = f
+        .core
+        .print_history_reset("bambu-x2d", "textured-pei", "pla-generic")
+        .await
+        .unwrap();
+    assert_eq!((reset.min_level, reset.reports), (0, 0));
+    assert!(reset.reset_day.is_some());
+    let again = at(1, "pla-generic", "export_to_folder");
+    f.report(&again, "defects", &["lifted"], Vec::new()).await;
+    assert_eq!(f.history().await.min_level, 2);
+    let audit = f.core.audit_log(None, 50).await.unwrap();
+    assert!(audit.iter().any(|entry| entry.name == "history_reset"));
+    // Ids that are not plain are refused.
+    let refused = f
+        .core
+        .print_history("bambu x2d", "textured-pei", "pla-generic")
+        .await
+        .unwrap_err();
+    assert!(refusal(refused).starts_with("printer: "));
+}

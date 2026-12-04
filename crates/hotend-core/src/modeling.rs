@@ -555,9 +555,9 @@ impl Modeler {
     /// when it is made and when it is shown (the plan basis of the settings with their proven
     /// baseline, and [`Self::data_revisions`]).
     pub fn made_for(&self, settings: &Settings) -> Result<MadeFor, ModelingError> {
-        let baseline = self.baseline_for(settings)?;
+        let proven = self.proven_for(settings)?;
         Ok(MadeFor::of(
-            &PlanBasis::new(settings, Value::Null, 0).with_baseline(baseline),
+            &PlanBasis::new(settings, Value::Null, 0).with_proven(proven),
             self.data_revisions()?,
         ))
     }
@@ -786,9 +786,9 @@ impl Modeler {
         let started = std::time::Instant::now();
         let judged = match facts {
             None => Ok(None),
-            Some(facts) => self.baseline_for(settings).and_then(|baseline| {
+            Some(facts) => self.proven_for(settings).and_then(|proven| {
                 let pieces = orientations.iter().map(|o| o.copies as usize).sum();
-                let basis = PlanBasis::new(settings, facts, pieces).with_baseline(baseline);
+                let basis = PlanBasis::new(settings, facts, pieces).with_proven(proven);
                 judge(&basis, &orientations).map(|verdict| Some((basis, verdict)))
             }),
         };

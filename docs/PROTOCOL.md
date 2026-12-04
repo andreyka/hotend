@@ -2970,6 +2970,8 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `print_confirm` | a `&ConfirmationAuthority` (not data: section 8.2), `job_id`, `shown`: the text the dialog or terminal displayed | `PrintJob` as delivered: `starting`, `handed_off` or `exported` |
 | `print_cancel` | `job_id` | `PrintJob`: a pending job becomes `cancelled`; a job on the printer is stopped |
 | `print_decision` | `job_id` | `Option<Decision>`: what the job keeps from its confirmation (section 8.2, "Reports of a print"); `null` for a job that was never confirmed or has none |
+| `print_history` | `printer_id`, `plate_type`, `material_id` | `PrintHistory {printer_id, plate_type, material_id, min_level, proven_level, reports, newest_day, reset_at_ms, reset_day}`: the sticking history of that printer, plate and material (docs/PRINT_SETTINGS.md, "Print history"); `invalid_input` (naming the field) for an id that is not 1 to 64 lower-case letters, digits, dashes or underscores |
+| `print_history_reset` | the same three ids | `PrintHistory` after a restart: reports made before it no longer raise the sticking level; they are kept, and the restart is audited (`print`/`history_reset`). Not a tool of the assistant |
 | `print_outcome_record` | `job_id`, `PrintOutcomeInput {outcome, defects, rows, words}` | `PrintJob` with the report added (section 8.2, "Reports of a print"); `invalid_input`, naming the field first, for a report the job does not take. Not a tool of the assistant |
 | `handoff_status` | | `HandOffStatus {host, chosen, folder, windows_folder, problem, opener, opens}`: the Bambu Connect hand-off as it is set up now |
 | `print_project_make` | `project_id`, `plate: Option` | `EditableProject` (section 8.2) |
@@ -3419,6 +3421,8 @@ choosing a project, asking at the terminal and printing. Most commands take `--p
 | `print review <job> [--to simulated\|bambu-connect\|folder] [--out <dir>]` | `print_review`; confirms and sends nothing |
 | `print confirm <job> [--to ...] [--out <dir>] [--time-scale n]` | `print_review`, the terminal prompt, `print_confirm`, then the job's events until it ends |
 | `print cancel <job>` | `print_cancel` |
+| `print history show --printer <id> --plate <id> --material <id> [--json]` | `print_history`: the floor the reports give, in fixed words |
+| `print history reset --printer <id> --plate <id> --material <id>` | `print_history_reset` |
 | `print project [--plate n] [--out <dir>] [--fake] [--json]` | `print_project_make` and where the project is; with `--out`, `print_project_review` for that folder, the terminal prompt and `print_project_deliver`. Opens nothing |
 | `settings show`, `settings set [--printer] [--material] [--family] [--density] [--provider --model] [--effort level] [--max-turns] [--plate-type id] [--nozzle mm] [--spool-colour #rrggbb] [--spool-slot slot] [--slicer kind[=program]] [--handoff-folder path \| --clear-handoff-folder] [--previews slicer\|hotend-made]`, `settings slicers` | `settings_get`, `settings_save` (with the family source, below), `slicer_choice`, `slicers_list`; the material family rule is the paragraph below the table |
 | `audit [--all] [--limit n]` | `audit_log` |

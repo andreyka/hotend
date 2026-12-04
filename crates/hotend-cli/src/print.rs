@@ -19,7 +19,10 @@ use hotend_core::{
 };
 
 use crate::error::CliError;
-use crate::{DeliveryArg, PrintCommand, PrintTarget, app, render, research, table};
+use crate::{
+    DeliveryArg, HistoryCommand, HistoryKey, PrintCommand, PrintTarget, app, render, research,
+    table,
+};
 
 fn print_json(value: &impl serde::Serialize) -> Result<(), CliError> {
     let text = serde_json::to_string_pretty(value).map_err(|e| CliError::failed(e.to_string()))?;
@@ -517,6 +520,7 @@ pub async fn printers(json: bool, data_dir: Option<PathBuf>) -> Result<(), CliEr
 
 pub async fn print(command: PrintCommand, data_dir: Option<PathBuf>) -> Result<(), CliError> {
     match command {
+        PrintCommand::History { command } => history(command, data_dir).await,
         PrintCommand::Propose {
             project,
             note,
@@ -657,6 +661,71 @@ pub async fn print(command: PrintCommand, data_dir: Option<PathBuf>) -> Result<(
             }
             if let Some(message) = &saved.detail.message {
                 println!("{}", render::clean(message));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// The lines of a sticking history, in fixed words.
+pub fn history_lines(history: &hotend_core::PrintHistory) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Sticking history of {}, {}, {}:",
+        history.printer_id, history.plate_type, history.material_id
+    )];
+    lines.push(match history.reason() {
+        Some(reason) => format!(
+            "the sticking level is at least {}, from {reason}",
+            history.min_level
+        ),
+        None => "no report that a print did not stick or lifted counts; history sets no floor for the sticking level"
+            .to_owned(),
+    });
+    if let Some(level) = history.proven_level {
+        lines.push(format!(
+            "the highest level of a print reported fine: {level}"
+        ));
+    }
+    if let Some(day) = &history.reset_day {
+        lines.push(format!(
+            "restarted on {day}: reports from before do not count (they are kept)"
+        ));
+    }
+    lines
+}
+
+async fn history(command: HistoryCommand, data_dir: Option<PathBuf>) -> Result<(), CliError> {
+    let core = app::open_core(data_dir, hotend_core::SecretBackend::from_env()).await?;
+    match command {
+        HistoryCommand::Show { key, json } => {
+            let HistoryKey {
+                printer,
+                plate,
+                material,
+            } = key;
+            let history = core.print_history(&printer, &plate, &material).await?;
+            if json {
+                return print_json(&history);
+            }
+            for line in history_lines(&history) {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        HistoryCommand::Reset { key } => {
+            let HistoryKey {
+                printer,
+                plate,
+                material,
+            } = key;
+            let history = core
+                .print_history_reset(&printer, &plate, &material)
+                .await?;
+            println!(
+                "The sticking history of {printer}, {plate}, {material} starts again now: earlier reports no longer raise the sticking level. They are kept."
+            );
+            for line in history_lines(&history) {
+                println!("{line}");
             }
             Ok(())
         }

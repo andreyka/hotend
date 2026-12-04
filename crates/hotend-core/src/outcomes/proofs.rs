@@ -256,7 +256,7 @@ fn fit_covers(decision: &Decision, requirement: &str, guess: &Guess, fits: &[Dec
 
 /// The day of a report, `YYYY-MM-DD`, as a person reads it: in this computer's time zone, as the
 /// window shows days, or in UTC when the time zone cannot be read.
-fn day_of(created_at_ms: i64) -> String {
+pub(crate) fn day_of(created_at_ms: i64) -> String {
     let zone = jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC);
     day_in(created_at_ms, &zone)
 }

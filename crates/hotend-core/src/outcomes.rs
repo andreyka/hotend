@@ -44,7 +44,9 @@ use crate::store::{
 };
 use crate::util::sha256_hex;
 
+pub(crate) mod history;
 mod proofs;
+pub use history::{ADHESION_DEFECTS, MAX_HISTORY_LEVEL, PrintHistory, history_of};
 pub use proofs::{
     FitFollowup, FollowupSize, PROVEN_LABEL, ProofContext, Proofs, ProvenGuess, guesses_with,
     is_proven, proven_lines, proven_questions, without_proven,
