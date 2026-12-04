@@ -8,11 +8,13 @@ Guarantees:
 - Every failure caused by the script is a ModelError with the line in the script and a
   traceback that contains only the script's own frames.
 - What the script prints is captured and returned, never written to the worker's stdout.
-- `CONTRACT`, `ASSEMBLY` and `PRINT`, when a script has them, are read the same way as
-  `PARAMS` (literals, never executed) and validated strictly against `hotend_fit.contract`
-  before any of the script runs; a declaration that does not validate is a ModelError that
-  names the bad field. `check_declared_parts` then holds them against the parts `build`
-  returned.
+- `CONTRACT`, `ASSEMBLY`, `PRINT`, `TEST_PIECES` and `USE`, when a script has them, are read
+  the same way as `PARAMS` (literals, never executed) and validated strictly against
+  `hotend_fit.contract` before any of the script runs; a declaration that does not validate
+  is a ModelError that names the bad field. `check_declared_parts` then holds them against
+  the parts `build` returned, `check_use_grips` refuses a USE that says grips beside a loose
+  pocket for what it holds, and `check_use_holds` holds USE's `holds` against the
+  references and components the build used.
 """
 
 from __future__ import annotations
@@ -71,6 +73,7 @@ class LoadedModel:
     assembly: Any = None
     print_hints: Any = None
     test_pieces: Any = None
+    use: Any = None
     declaration_lines: dict[str, int] = field(default_factory=dict)
 
 
@@ -286,11 +289,12 @@ _DECLARATIONS = {
     "ASSEMBLY": ("assembly", "AssemblyError", "parse_assembly"),
     "PRINT": ("print_hints", "PrintError", "parse_print"),
     "TEST_PIECES": ("test_pieces", "TestPiecesError", "parse_test_pieces"),
+    "USE": ("use", "UseError", "parse_use"),
 }
 
 
 def _load_declarations(model: LoadedModel, tree: ast.Module) -> None:
-    """Read CONTRACT, ASSEMBLY, PRINT and TEST_PIECES from the source as literals and
+    """Read CONTRACT, ASSEMBLY, PRINT, TEST_PIECES and USE from the source as literals and
     validate them."""
     for name, (attribute, error_type, parser) in _DECLARATIONS.items():
         nodes = [
@@ -381,6 +385,35 @@ def check_declared_parts(model: LoadedModel, part_names: list[str]) -> None:
                 f"{name} names part(s) {', '.join(map(repr, missing))}, but build returned "
                 f"{', '.join(map(repr, part_names))}",
                 model.declaration_lines.get(name),
+            )
+
+
+def check_use_holds(model: LoadedModel, used: set[str]) -> None:
+    """Raise ModelError when USE `holds` names neither a reference nor a component the build
+    used (`used`: the references with a pocket and the components the build took)."""
+    holds = model.use.holds if model.use is not None else None
+    if holds is not None and holds not in used:
+        raise _rule_error(
+            model, "UseError",
+            f"USE holds {holds}, which is neither a reference nor a component the build used",
+            model.declaration_lines.get("USE"),
+        )
+
+
+def check_use_grips(model: LoadedModel, pockets: list) -> None:
+    """Raise ModelError when USE says the part grips its thing (`needs` lists `grips`) but a
+    pocket for `holds` has a fit that holds nothing in (`loose` or `cradle`): a contradiction
+    within one script. Only the version that has it is refused."""
+    use = model.use
+    if use is None or use.holds is None or "grips" not in use.needs:
+        return
+    for pocket in pockets:
+        if pocket.reference.name == use.holds and pocket.fit in ("loose", "cradle"):
+            raise _rule_error(
+                model, "UseError",
+                "a holding fit never resolves to the loose class: USE says grips, so pocket "
+                f"{pocket.name} for {use.holds} needs fit \"hold\", not {pocket.fit}",
+                model.declaration_lines.get("USE"),
             )
 
 

@@ -104,6 +104,42 @@ def test_pieces() -> dict:
     return {"max_pieces": MAX_TEST_PIECES, "margin_mm": DEFAULT_TEST_PIECE_MARGIN_MM}
 
 
+def use_brief() -> dict:
+    """What a product is for, as data: declare `USE`, a literal dict like `TEST_PIECES`, so that
+    Hotend shows it to the maker and checks the needs it can check.
+
+        USE = {"kind": "case", "purpose": "keeps the phone safe in a bag",
+               "holds": "sample_phone", "needs": ["grips", "removable"],
+               "material": {"TPU": {"way": "stretch", "why": "soft: the shell stretches on"},
+                            "PLA": {"way": "spring_cuts", "why": "stiff: the lip springs"}},
+               "sources": ["r1"]}
+
+    `kind`: case, holder, stand, clip, enclosure, bracket, articulated or other. `purpose`: one
+    plain line in the maker's words, cut at 120 characters. `holds`: the reference or component
+    the part fits around. `needs`, each once: grips, removable, moves, carries, heat. Hotend
+    checks grips and removable on a pocket with fit "hold" for `holds` (recipe "device case");
+    it shows the others as not checked yet, so name a need only when the maker has it.
+    `material`: for each family the build branches on (PLA, PETG, ABS, ASA, TPU), the way the
+    part holds (stretch, spring_cuts, split_frame or none) and why, one plain line cut at 120.
+    `sources`: ids of this project's research notes the brief rests on, at most 8. Write it from
+    the request and ask at most one real choice. Without `USE` the build only notes it. Returns
+    the closed lists.
+    """
+    from .contract import (
+        MAX_USE_NEEDS,
+        MAX_USE_SOURCES,
+        MAX_USE_TEXT,
+        USE_FAMILIES,
+        USE_KINDS,
+        USE_NEEDS,
+        USE_WAYS,
+    )
+
+    return {"kinds": list(USE_KINDS), "needs": list(USE_NEEDS), "ways": list(USE_WAYS),
+            "families": list(USE_FAMILIES), "max_text": MAX_USE_TEXT,
+            "max_needs": MAX_USE_NEEDS, "max_sources": MAX_USE_SOURCES}
+
+
 def leaning_lips_and_stand_off() -> dict:
     """How to make a rim that leans over a rounded edge and prove what it gives: a phone
     case's rim above the screen glass, a back of uniform thickness.
@@ -150,7 +186,7 @@ def flexible_materials() -> dict:
 
 
 def reference_fit_classes() -> dict:
-    """The two fit classes for a printed part that holds a real thing, used through
+    """The fit classes for a printed part that holds a real thing, used through
     `reference.pocket(fit, ctx=ctx)`; see `hotend_fit.fit` for the numbers.
 
     - `stretch`: a flexible shell (a TPU phone case) drawn so that it prints slightly
@@ -158,17 +194,24 @@ def reference_fit_classes() -> dict:
       least half of the thing's rim held and a lip no deeper than the material stretches.
     - `cradle`: a soft thing (a squishy figure) dropped into a rigid holder with visible
       room, about 1.5 mm plus 1 % of its size per side.
+    - `hold`: a part around a real thing whose lip reaches over it; a flexible family grips
+      by stretch (as `stretch`), a stiff one needs `spring_lip` cuts or a frame named in
+      `removable`; guessed until a print reports it. On a printer that is not calibrated a
+      stiff hold reads not decided: do not enlarge the lip to chase it, offer the lip test
+      piece or the fit gauges.
 
     The printed-pair classes `loose`, `slide` and `snug` also work for a rigid thing in a
-    rigid part. Both reference classes are guesses until their gauge is printed. Returns
-    each class with its target and window.
+    rigid part. The reference classes are guesses until their gauge is printed. Returns
+    each class with its target and window, and what `hold` is drawn as by family.
     """
-    from .fit import REFERENCE_FIT_CLASSES
+    from .fit import HOLD, HOLD_RESOLVES, REFERENCE_FIT_CLASSES
 
-    return {name: {"base": spec.base, "per_mm": spec.per_mm, "meaning": spec.meaning,
-                   "window": [spec.low, spec.high], "flexible_only": spec.flexible_only,
-                   "provenance": spec.provenance}
-            for name, spec in REFERENCE_FIT_CLASSES.items()}
+    classes = {name: {"base": spec.base, "per_mm": spec.per_mm, "meaning": spec.meaning,
+                      "window": [spec.low, spec.high], "flexible_only": spec.flexible_only,
+                      "provenance": spec.provenance}
+               for name, spec in REFERENCE_FIT_CLASSES.items()}
+    classes[HOLD] = {"resolves": dict(HOLD_RESOLVES), "provenance": "guessed"}
+    return classes
 
 
 def reference_fit_gauges(pocket: Any = None) -> dict:

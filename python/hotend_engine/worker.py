@@ -445,6 +445,8 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
     from .model import (
         STDOUT_LIMIT,
         check_declared_parts,
+        check_use_grips,
+        check_use_holds,
         load_model,
         merge_params,
         rule_error,
@@ -522,6 +524,19 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
 
     if record.fits is not None and not isinstance(ctx.fit, MissingFit):
         ctx.fit.restore(record.fits)
+    if model.use is not None:
+        # USE `holds` names what the part fits around: a reference or a component this
+        # process's own copy of the build used.
+        used: set[str] = set()
+        if not isinstance(ctx.fit, MissingFit):
+            used = {pocket.reference.name for pocket in ctx.fit.pockets} | set(ctx.fit.components)
+        try:
+            check_use_holds(model, used)
+            if not isinstance(ctx.fit, MissingFit):
+                check_use_grips(model, ctx.fit.pockets)
+        except ModelError as exc:
+            result["status"], result["error"] = "model_error", exc.to_json()
+            return result
     result["parts"] = [summarize(part, request.context.material) for part in parts]
     # Present only when the request lists references or the model used a component, so a
     # build without them answers exactly as before.
@@ -638,6 +653,13 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
             artifacts["test_pieces"] = region_pieces.BREP_NAME
             artifacts["test_pieces_index"] = region_pieces.INDEX_NAME
         timings["test_pieces_s"] = round(time.perf_counter() - started, 3)
+
+    if model.use is not None:
+        # What the product is for, as the script declared it, with the needs the checks read.
+        from .use_brief import use_brief
+
+        result["use_brief"] = use_brief(model.use, request.context.material,
+                                        result.get("checks"))
 
     if tessellation is not None:
         ghosts = []
@@ -1320,7 +1342,8 @@ def run_gauge(request, job_dir: Path, timings: dict) -> dict:
             pockets.append({
                 "pocket": ref.name or f"pocket_{index + 1}", "reference": name,
                 "fit": args.get("fit", "cradle"), "shape": args.get("shape", "silhouette"),
-                "direction": direction, "removable": [], "frame": None, "through": False})
+                "direction": direction, "removable": [], "frame": None, "through": False,
+                "spring_lip": None})
     problems += restore_cards(ctx.fit, declared)
     if pockets:
         problems += restore_pockets(ctx.fit, pockets)

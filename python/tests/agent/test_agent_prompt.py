@@ -83,10 +83,36 @@ def test_the_prompt_stays_short() -> None:
     # the assistant to declare a test piece for a guessed opening (79 characters, 15042);
     # how to declare it is in the recipe `read_docs` "test pieces" finds, and nothing was
     # cut to make room. The sentence on print results (one change in the class of the newest
-    # defect, and when a result is good enough) fits under it: 15222 on 2026-12-03.
+    # defect, and when a result is good enough) fits under it: 15222 on 2026-12-03. USE
+    # sentence 88 characters, 15,310. The card spring_lip named in the card list (14
+    # characters), 15,324.
     assert 4000 < len(SYSTEM_PROMPT) < 15500, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
+
+
+USE_SENTENCE = (' Declare `USE` too: what the product is for and what it needs (`read_docs` '
+                '"use brief").')
+
+
+def test_the_prompt_asks_for_the_use_brief_and_its_recipe_is_found() -> None:
+    """One sentence asks for `USE` and points to its recipe, which
+    `read_docs` "use brief" finds first, whole and under the gateway's 1,500 bytes."""
+    from hotend_engine import docs
+
+    assert len(USE_SENTENCE) == 88
+    assert USE_SENTENCE in SYSTEM_PROMPT
+    assert len(SYSTEM_PROMPT) == 15324, len(SYSTEM_PROMPT)
+    entries, _ = docs.build_index()
+    found = docs.search(entries, "use brief", 3)
+    assert found[0]["name"] == "hotend_fit.capabilities.use_brief"
+    doc = found[0]["doc"].strip()
+    assert not doc.endswith("[...]")
+    words = " ".join(doc.split())
+    assert "USE = {" in words and 'Hotend checks grips and removable on a pocket with fit "hold"' in words
+    assert len(doc.encode()) <= 1500, len(doc.encode())
+    for words in ("will hold", "will fit"):
+        assert words not in doc
 
 
 def test_a_guessed_size_gets_the_widest_range_the_design_survives() -> None:
@@ -416,7 +442,7 @@ def test_the_card_listing_finds_every_card_of_the_installed_library() -> None:
         assert not hit["doc"].endswith("[...]"), f"{name} is cut off by the docs index"
         # The gateway cuts an entry at 1500 bytes (util.rs truncate), not characters.
         assert len(hit["doc"].strip().encode()) <= 1500, name
-    assert len(cards.CARDS) == 7
+    assert len(cards.CARDS) == 8
 
 
 def gateway_truncate(text: str, limit: int) -> str:
@@ -534,3 +560,28 @@ def test_print_results_get_one_change_in_the_class_of_their_newest_defect() -> N
                 "defect names (model, orientation and supports, or settings), and say when a "
                 "result is good enough.")
     assert sentence in text
+
+
+def test_the_prompt_names_spring_lip_and_never_quotes_hold() -> None:
+    """The card list names `spring_lip` (the only prompt text the hold fit adds, 14
+    characters, 15,324 in all), and the fit class hold is never quoted as a name: it is no
+    tool, and the vocabulary check would read a quoted lower-case word as one."""
+    assert "`standoff`, `spring_lip`, and for one part only" in " ".join(SYSTEM_PROMPT.split())
+    assert len(SYSTEM_PROMPT) == 15324
+    assert "`hold`" not in SYSTEM_PROMPT and "hold" not in VOCABULARY
+
+
+def test_the_docs_say_a_stiff_hold_reads_not_decided_and_the_corners_are_cleared() -> None:
+    """The fit classes tell the assistant that an uncalibrated printer leaves a stiff hold not
+    decided, and not to chase it with a larger lip; the card says it clears the corners and
+    names the three states of the bend."""
+    import inspect
+
+    from hotend_fit import capabilities, cards
+
+    classes = " ".join(inspect.getdoc(capabilities.reference_fit_classes).split())
+    assert ("On a printer that is not calibrated a stiff hold reads not decided: do not enlarge "
+            "the lip to chase it, offer the lip test piece or the fit gauges.") in classes
+    card = " ".join(inspect.getdoc(cards.SpringLip).split())
+    assert "(4, at corners cleared of lip)" in card
+    assert "Bend as cut at the tightest gap (limit guessed); only as drawn: not decided" in card

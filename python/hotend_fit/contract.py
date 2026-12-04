@@ -24,12 +24,15 @@ Three smaller declarations of a model script are validated here as well, because
 the same parts: `ASSEMBLY` (which part mates with which; data only, no check reads it yet),
 `PRINT` (the orientation a part prefers on the bed, read by the engine's print preparation)
 and `TEST_PIECES` (regions of a part to print alone first, to try an opening that rests on a
-guess; the engine cuts them at build, `hotend_engine.region_pieces`).
+guess; the engine cuts them at build, `hotend_engine.region_pieces`). `USE`, what the product
+is for and what it needs, is validated here too (`parse_use`); the engine shows it
+(`hotend_engine.use_brief`) and checks none of its needs yet.
 """
 
 from __future__ import annotations
 
 import re
+import typing
 import unicodedata
 from typing import Annotated, Any, Literal
 
@@ -156,11 +159,19 @@ class Fit(_Requirement):
 class ReferenceFit(_Requirement):
     """A real thing (a reference object of the request, or the body of a bought component)
     fits the room a printed part keeps for it: every pocket made for it is proven by the
-    `reference_fit` check. `fit_class`, when given, is the class those pockets must have."""
+    `reference_fit` check. `fit_class`, when given, is the class those pockets must have. A
+    `hold` fit lists the sizes of its lip in `params`: a print report that says it is too
+    loose or too tight reopens them."""
 
     kind: Literal["reference_fit"]
     reference: Name
-    fit_class: Literal["cradle", "stretch", "loose", "slide", "snug"] | None = None
+    fit_class: Literal["cradle", "stretch", "loose", "slide", "snug", "hold"] | None = None
+
+    @model_validator(mode="after")
+    def _lip_listed(self) -> ReferenceFit:
+        if self.fit_class == "hold" and not self.params:
+            raise ValueError("a hold fit lists the size of its lip in params")
+        return self
 
     def subject(self) -> str:
         fit = f" with a {self.fit_class} fit" if self.fit_class else ""
@@ -399,6 +410,78 @@ def parse_test_pieces(raw: Any) -> RegionPieces:
     """Validate a TEST_PIECES value (`{"camera": {"part": "case", "around": ...}}`). Raises
     pydantic.ValidationError; the error locations start with `pieces`."""
     return RegionPieces.model_validate({"pieces": raw})
+
+
+# USE (docs/PROTOCOL.md section 4.1, "What a product is for"): what the product is for and what
+# it needs, as data the script declares. It is the output of untrusted script code, so it is
+# held like TEST_PIECES: closed lists, bounded counts and sizes, one plain line per text.
+UseKind = Literal["case", "holder", "stand", "clip", "enclosure", "bracket", "articulated",
+                  "other"]
+UseNeed = Literal["grips", "removable", "moves", "carries", "heat"]
+UseWay = Literal["stretch", "spring_cuts", "split_frame", "none"]
+# The families of `hotend_fit.materials` (`_FACTS`); a test holds the two together.
+UseFamily = Literal["PLA", "PETG", "ABS", "ASA", "TPU"]
+USE_KINDS: tuple[str, ...] = typing.get_args(UseKind)
+USE_NEEDS: tuple[str, ...] = typing.get_args(UseNeed)
+USE_WAYS: tuple[str, ...] = typing.get_args(UseWay)
+USE_FAMILIES: tuple[str, ...] = typing.get_args(UseFamily)
+# A text is shown cut at MAX_USE_TEXT characters; what a script may write is bounded too, far
+# above that, so a long line is cut rather than refused.
+MAX_USE_TEXT = 120
+MAX_USE_TEXT_IN = 2000
+MAX_USE_NEEDS = 5
+MAX_USE_SOURCES = 8
+UseText = Annotated[str, Field(min_length=1, max_length=MAX_USE_TEXT_IN)]
+NoteId = Annotated[str, Field(pattern=r"^r[0-9]{1,6}$")]
+
+
+def clip_use_text(text: str) -> tuple[str, bool]:
+    """A text of USE as it is shown: at most MAX_USE_TEXT characters, a longer one cut to
+    three fewer and marked with "...". Returns (the text, whether it was cut)."""
+    if len(text) <= MAX_USE_TEXT:
+        return text, False
+    return text[:MAX_USE_TEXT - 3] + "...", True
+
+
+class UseMaterial(_Strict):
+    """How the part holds in one material family, and why: `way` and one plain line."""
+
+    way: UseWay
+    why: UseText
+
+    @model_validator(mode="after")
+    def _plain(self) -> UseMaterial:
+        if not _plain_line(self.why):
+            raise ValueError("why must be plain text on one line")
+        return self
+
+
+class UseBrief(_Strict):
+    """USE of a model script: the kind of product, its purpose in the maker's words, the
+    thing it fits around, its needs, and per material family how it holds."""
+
+    kind: UseKind
+    purpose: UseText | None = None
+    holds: Name | None = None
+    needs: tuple[UseNeed, ...] = Field(default=(), max_length=MAX_USE_NEEDS)
+    material: dict[UseFamily, UseMaterial] = Field(default_factory=dict)
+    sources: tuple[NoteId, ...] = Field(default=(), max_length=MAX_USE_SOURCES)
+
+    @model_validator(mode="after")
+    def _whole(self) -> UseBrief:
+        if len(set(self.needs)) != len(self.needs):
+            raise ValueError("a need is listed twice")
+        if len(set(self.sources)) != len(self.sources):
+            raise ValueError("a source is listed twice")
+        if self.purpose is not None and not _plain_line(self.purpose):
+            raise ValueError("purpose must be plain text on one line")
+        return self
+
+
+def parse_use(raw: Any) -> UseBrief:
+    """Validate a USE value (`{"kind": "case", "needs": ["grips"]}`). Raises
+    pydantic.ValidationError."""
+    return UseBrief.model_validate(raw)
 
 
 def describe_errors(exc: Any, limit: int = 4) -> str:

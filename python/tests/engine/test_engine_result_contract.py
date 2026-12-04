@@ -76,6 +76,9 @@ KNOWN_USES: dict[tuple[str, str], str] = {
      ("questions = [question.model_dump(mode='json') for question in "
       "open_questions(env.contract, env.param_specs, env.params, unlisted=False)]")):
         "question: fit_contract.Question's fields",
+    ("contract_questions", "_hold_questions(env, questions)"):
+        "question: a hold requirement's entry, the dict display `entry` in _hold_questions with "
+        "the keys requirement, text and guessed_params",
 }
 # A value that is no display and is returned, appended or put under a key where a display is
 # looked for: the function, the exact text, and why.
@@ -353,6 +356,7 @@ def scanned() -> dict[str, set[str]]:
                 gauge_dimensions |= dicts_with(node, "drawn")
     gauge_dimensions |= dicts_with(one(FIT / "reference.py", "Pocket.gauge_set"), "drawn")
     gauge = _worker("run_gauge")
+    brief = one(ENGINE / "use_brief.py", "use_brief")
     boxes = set().union(*(returned(f) for f in _functions(ENGINE / "parts.py", "bbox_json")))
     return {
         "result": worker_result_keys(),
@@ -390,6 +394,9 @@ def scanned() -> dict[str, set[str]]:
         "plate_facts": returned(one(printfacts, "plate_facts")),
         "piece_facts": returned(one(printfacts, "piece_facts")),
         "test_piece": returned(one(ENGINE / "region_pieces.py", "TestPiece.to_json")),
+        "use_brief": returned(brief),
+        "use_need": dicts_with(brief, "need"),
+        "use_material": dicts_with(brief, "way"),
     }
 
 
