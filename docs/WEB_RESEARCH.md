@@ -175,7 +175,11 @@ Global, `Settings.research` (`settings.rs`):
 
 The per-message ceiling of 10 (`egress::research::MAX_USES_PER_TURN`) and the per-project
 ceiling of 200 (`settings::MAX_RESEARCH_PER_PROJECT`) are fixed; the gateway also allows at
-most 10 calls of `web_search` and 10 of `web_fetch` in one run, refused calls included.
+most 10 calls of `web_search` and 10 of `web_fetch` in one run, refused calls included. That
+limit counts calls, not the person's searches and page reads, and its refusal says which
+limit ran out: "this message has used all 10 of its web_search calls, refused ones included.
+Do not call web_search again in this message; go on with what you found and ask the maker
+for what is missing".
 
 Settings stored by a build from before these defaults (3 searches and 2 page reads per message,
 8 and 6 per project, 1.5 MiB of stored results) are brought to them once, when the core opens
@@ -468,6 +472,13 @@ did not take it out). The message names the page and says to ask again without i
 Research log outcomes (`research_log`): next to the provider's own codes, `pdf_not_kept`
 (the page was a PDF and was dropped), `interrupted` (the answer broke off while the call was
 waiting) and `pending` (the run ended while a search next to a tool call had no result yet).
+A call that was sent and failed counts against the caps (it may be billed), and its outcome
+says so: the code followed by `, counted` (`too_many_requests, counted`,
+`page_unavailable, counted`); `max_uses_exceeded`, which the provider did not run, has no
+such ending. The model is told the same: the notes block's PDF line says the page read
+counted, and a search service's refusal of a sent call ends with "This call reached
+Keenable, so it counts as one of this message's and this project's searches." (or page
+reads). Hotend's own refusals before anything is sent count nowhere and say nothing of it.
 
 Section 2 (model script): provenance `web` and the spec key `source` (above).
 

@@ -506,8 +506,8 @@ async fn a_fetched_pdf_is_not_kept_and_a_refusing_provider_switches_research_off
         .to_owned();
     assert!(
         notes.contains(
-            "a page on maker.example was a PDF and was not kept: do not fetch it again, ask \
-             the maker for the number"
+            "a page on maker.example was a PDF and was not kept (its page read counted): do \
+             not fetch it again, ask the maker for the number"
         ),
         "{notes}"
     );

@@ -1788,8 +1788,8 @@ pub fn notes_block(
     }
     for host in blocked {
         lines.push(format!(
-            "a page on {host} was a PDF and was not kept: do not fetch it again, ask the \
-             maker for the number"
+            "a page on {host} was a PDF and was not kept (its page read counted): do not \
+             fetch it again, ask the maker for the number"
         ));
     }
     let tell = format!("tell them {RAISE_IN_SETTINGS} raises this project's cap");

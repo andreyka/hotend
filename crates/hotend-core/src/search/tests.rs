@@ -1267,10 +1267,18 @@ async fn a_run_keeps_to_its_caps_and_a_failure_tells_the_model_what_to_do() {
         "{}",
         error.message
     );
-    // It reached the service, so it counts, and the log says what happened.
+    // It reached the service, so it counts; the model and the log say so.
+    assert!(
+        error.message.ends_with(
+            "This call reached Keenable, so it counts as one of this message's and this \
+             project's searches."
+        ),
+        "{}",
+        error.message
+    );
     assert_eq!(web.used().searches, 1);
     let log = store.research_log(&project).unwrap();
-    assert_eq!(log.last().unwrap().outcome, "search_rate_limited");
+    assert_eq!(log.last().unwrap().outcome, "search_rate_limited, counted");
 }
 
 // ---- the state per source and the consent per source ------------------------------------
@@ -1603,8 +1611,15 @@ async fn a_page_the_service_read_elsewhere_is_held_to_the_site_limits() {
         // It reached the service: counted and logged, but nothing of the page is kept.
         assert_eq!(web.used().fetches, 1);
         assert_eq!(seen.lock().unwrap().len(), 2);
+        assert!(
+            error
+                .message
+                .contains("so it counts as one of this message's and this project's page reads"),
+            "{}",
+            error.message
+        );
         let log = store.research_log(&project).unwrap();
-        assert_eq!(log.last().unwrap().outcome, "url_not_allowed");
+        assert_eq!(log.last().unwrap().outcome, "url_not_allowed, counted");
     }
     let sources = store.research_sources(&project).unwrap();
     assert!(

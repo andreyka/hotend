@@ -38,6 +38,7 @@ const WITH_SIZES: &str = "A box 100x60x40.";
 const COMPONENT: &str = "sample phone case using PLA";
 const FACT: &str = "A holder for a Raspberry Pi 5, look up its size.";
 const GREEDY: &str = "Search for everything you can think of.";
+const GREEDIER: &str = "Search for everything, again and again.";
 const SHARED_MODEL: &str = "A holder like the one at https://www.printables.com/model/1-holder";
 /// A grip in a stiff material that no card settles, with its size given.
 const STIFF_GRIP: &str = "A PLA clip that grips a broom handle 24 mm across.";
@@ -96,6 +97,7 @@ fn read(body: &[u8]) -> Request {
         COMPONENT,
         FACT,
         GREEDY,
+        GREEDIER,
         SHARED_MODEL,
         STIFF_GRIP,
         STIFF_AGAIN,
@@ -403,6 +405,20 @@ fn decide(request: &Request) -> Answer {
                 )),
             }
         }
+        GREEDIER => match done("web_search") {
+            n @ 0..11 => Answer::Call("web_search", json!({"query": format!("again {n}")})),
+            _ => {
+                assert!(
+                    last("web_search").contains(
+                        "this message has used all 10 of its web_search calls, refused ones \
+                         included. Do not call web_search again in this message"
+                    ),
+                    "{}",
+                    last("web_search")
+                );
+                Answer::Say("I used this message's searches.".into())
+            }
+        },
         GREEDY => match done("web_search") {
             n @ 0..4 => Answer::Call("web_search", json!({"query": format!("query {n}")})),
             _ => {
@@ -920,6 +936,14 @@ async fn the_limits_hold_and_a_secondary_source_is_labelled_in_the_answer_and_st
     let (queries, _) = t.asked();
     assert_eq!(queries, ["query 0", "query 1", "query 2"]);
     t.core.settings_set(defaults).await.unwrap();
+    // At the default of 10 the gateway's own limit of 10 calls a run is met on the same
+    // call, and its refusal says which limit ran out.
+    let greedier = t.project("greedier").await;
+    let ran = t.say(&greedier, GREEDIER).await;
+    assert_eq!(ran.names(), ["web_search"; 11]);
+    assert_eq!(ran.calls.iter().filter(|(_, ok)| *ok).count(), 10);
+    let (queries, _) = t.asked();
+    assert_eq!(queries.len(), 10);
 
     // A page of a model-sharing site is refused before anything is sent, although the maker
     // wrote its address.

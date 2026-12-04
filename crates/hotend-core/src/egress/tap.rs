@@ -432,7 +432,12 @@ impl Tap {
                 if !counts && !id.is_empty() && self.exceeded.len() < MAX_PENDING {
                     self.exceeded.push(id.to_owned());
                 }
-                code
+                if counts {
+                    // Run by the provider and failed: it counts, and the log says so.
+                    crate::search::run::counted_outcome(&code)
+                } else {
+                    code
+                }
             }
         };
         if bytes > self.max_result_bytes && self.block.is_none() {

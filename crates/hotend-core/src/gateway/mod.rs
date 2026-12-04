@@ -602,6 +602,19 @@ impl Gateway {
         detail: &mut Value,
     ) -> ToolOutcome {
         let rate_limited = |tool_cap: Option<u32>| {
+            // A web tool's calls of one run: a cap of the message, and nothing raises it.
+            if let Some(cap) = tool_cap
+                && matches!(name, tools::WEB_SEARCH | tools::WEB_FETCH)
+            {
+                return ToolOutcome::failure(
+                    "rate_limited",
+                    format!(
+                        "this message has used all {cap} of its {name} calls, refused ones \
+                         included. Do not call {name} again in this message; go on with what \
+                         you found and ask the maker for what is missing"
+                    ),
+                );
+            }
             ToolOutcome::failure(
                 "rate_limited",
                 format!(

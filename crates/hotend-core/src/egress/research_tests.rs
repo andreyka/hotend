@@ -1224,8 +1224,8 @@ async fn failed_calls_count_except_the_ones_the_provider_did_not_run() {
     assert_eq!(
         lines[..3],
         [
-            "call search Brenta 600 basket -> too_many_requests",
-            "call fetch https://gone.example/brenta -> url_not_accessible",
+            "call search Brenta 600 basket -> too_many_requests, counted",
+            "call fetch https://gone.example/brenta -> url_not_accessible, counted",
             "call search Brenta 600 basket size -> max_uses_exceeded",
         ]
     );
@@ -1240,7 +1240,7 @@ async fn failed_calls_count_except_the_ones_the_provider_did_not_run() {
     ]);
     let (_, totals, lines) = answered(&f, "odd", grant(&sink), &sink, stream(&odd)).await;
     assert_eq!(counts(&totals), used(1, 0));
-    assert_eq!(lines[0], "call search  -> unknown");
+    assert_eq!(lines[0], "call search  -> unknown, counted");
 }
 
 /// What the tap reports does not depend on where the network cut the stream.

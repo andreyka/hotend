@@ -43,6 +43,25 @@ fn failure<T>(code: &'static str, message: impl Into<String>) -> Result<T, WebFa
     })
 }
 
+/// The research log's outcome of a call that failed after it was sent: it counts against
+/// the caps like any other, and the log says so.
+pub(crate) fn counted_outcome(code: &str) -> String {
+    format!("{code}, counted")
+}
+
+/// What the model is told of a failed call that counts: it reached the service, so it is one
+/// of this message's and this project's searches or page reads.
+fn counted_words(kind: ResearchKind, label: &str) -> String {
+    format!(
+        "This call reached {label}, so it counts as one of this message's and this project's \
+         {}.",
+        match kind {
+            ResearchKind::Search => "searches",
+            ResearchKind::Fetch => "page reads",
+        }
+    )
+}
+
 /// What the run's research may do; built by the core from the stored settings only.
 pub(crate) struct ServiceGrantSpec {
     pub searches_per_run: u32,
@@ -401,10 +420,13 @@ impl ServiceGrant {
         text: &str,
         error: &SearchError,
     ) -> Result<T, WebFailure> {
-        if error.was_sent() {
+        let counted = error.was_sent();
+        if counted {
             self.count(kind, 0);
+            self.sink.call(kind, text, &counted_outcome(error.code()));
+        } else {
+            self.sink.call(kind, text, error.code());
         }
-        self.sink.call(kind, text, error.code());
         let next = match error {
             SearchError::RateLimited { .. }
             | SearchError::NeedsKey { .. }
@@ -418,9 +440,14 @@ impl ServiceGrant {
             }
             _ => "Do not retry it more than once; go on without it if it fails again.",
         };
+        let counts = if counted {
+            format!(" {}", counted_words(kind, self.label()))
+        } else {
+            String::new()
+        };
         failure(
             error.code(),
-            self.client.redact(&format!("{error}. {next}")),
+            self.client.redact(&format!("{error}. {next}{counts}")),
         )
     }
 
@@ -429,14 +456,18 @@ impl ServiceGrant {
     /// says so, and nothing of the page is kept or shown.
     fn moved_away<T>(&self, asked: &CleanUrl, reason: &str) -> Result<T, WebFailure> {
         self.count(ResearchKind::Fetch, 0);
-        self.sink
-            .call(ResearchKind::Fetch, &asked.url, "url_not_allowed");
+        self.sink.call(
+            ResearchKind::Fetch,
+            &asked.url,
+            &counted_outcome("url_not_allowed"),
+        );
         failure(
             "url_not_allowed",
             format!(
                 "{} read this page at another address, and {reason}: its text was not used. \
-                 Do not retry this page; use another search result or ask the maker.",
-                self.label()
+                 Do not retry this page; use another search result or ask the maker. {}",
+                self.label(),
+                counted_words(ResearchKind::Fetch, self.label())
             ),
         )
     }
