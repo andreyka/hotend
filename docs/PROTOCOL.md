@@ -4045,7 +4045,9 @@ reaches `finished`). `hotend_core::outcomes` holds the rules.
   else is `invalid_input` starting with `answers:` and nothing is sent. A refused fix shows in
   the offer only: the chat's message box and its error card are for typed messages. Before the run starts
   the core writes one audit entry of the run (`kind` `print`, `name` `fix_request`, detail
-  `{report, job, version}`, the message's SHA-256 as `args_sha256`); a version is said to
+  `{report, job, version}`, the message's SHA-256 as `args_sha256`); when the run then fails
+  to start, a second entry `fix_request_not_started` of that run marks it, and such a link is
+  neither counted in `asked` nor followed to a version; a version is said to
   answer the report when the run that made it (its first successful `version` audit entry
   with a run) carries that entry, and `PrintReview.answers` (`{report_id, job_id, version,
   outcome, defects, day}`) names it in the review: "This version answers your report of v1

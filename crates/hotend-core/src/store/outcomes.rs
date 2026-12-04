@@ -260,7 +260,8 @@ impl Store {
     }
 
     /// How many fixes of report `report_id` were sent: the project's
-    /// [`crate::outcomes::FIX_AUDIT_NAME`] entries that name it.
+    /// [`crate::outcomes::FIX_AUDIT_NAME`] entries that name it, without those of a run marked
+    /// [`crate::outcomes::FIX_NOT_STARTED_NAME`] (its message did not go).
     pub fn fix_requests_of_report(
         &self,
         project_id: &str,
@@ -268,14 +269,17 @@ impl Store {
     ) -> Result<u32, StoreError> {
         let connection = self.lock();
         let mut statement = connection.prepare(
-            "SELECT detail_json FROM audit WHERE project_id = ?1 AND kind = ?2 AND name = ?3 \
-             AND outcome = 'ok'",
+            "SELECT a.detail_json FROM audit a WHERE a.project_id = ?1 AND a.kind = ?2 \
+             AND a.name = ?3 AND a.outcome = 'ok' AND NOT EXISTS (SELECT 1 FROM audit b \
+             WHERE b.project_id = a.project_id AND b.run_id = a.run_id AND b.kind = ?2 \
+             AND b.name = ?4)",
         )?;
         let rows = statement.query_map(
             params![
                 project_id,
                 crate::outcomes::FIX_AUDIT_KIND,
-                crate::outcomes::FIX_AUDIT_NAME
+                crate::outcomes::FIX_AUDIT_NAME,
+                crate::outcomes::FIX_NOT_STARTED_NAME
             ],
             |row| row.get::<_, String>(0),
         )?;
@@ -332,12 +336,15 @@ impl Store {
         let detail: Option<String> = connection
             .query_row(
                 "SELECT detail_json FROM audit WHERE project_id = ?1 AND run_id = ?2 \
-                 AND kind = ?3 AND name = ?4 AND outcome = 'ok' ORDER BY id LIMIT 1",
+                 AND kind = ?3 AND name = ?4 AND outcome = 'ok' AND NOT EXISTS (SELECT 1 \
+                 FROM audit WHERE project_id = ?1 AND run_id = ?2 AND kind = ?3 AND name = ?5) \
+                 ORDER BY id LIMIT 1",
                 params![
                     project_id,
                     run_id,
                     crate::outcomes::FIX_AUDIT_KIND,
-                    crate::outcomes::FIX_AUDIT_NAME
+                    crate::outcomes::FIX_AUDIT_NAME,
+                    crate::outcomes::FIX_NOT_STARTED_NAME
                 ],
                 |row| row.get(0),
             )

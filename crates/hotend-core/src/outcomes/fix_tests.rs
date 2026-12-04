@@ -462,6 +462,33 @@ async fn the_proposal_counts_the_fixes_already_asked_for_its_report() {
     link("run-1", &before.report_id);
     link("run-2", &before.report_id);
     link("run-3", "another-report");
+    // A run whose message did not go (its start failed) is marked, and is not counted, and
+    // a version is never said to answer through it.
+    link("run-failed", &before.report_id);
+    f.store()
+        .audit(NewAudit {
+            project_id: Some(f.project.clone()),
+            run_id: Some("run-failed".to_owned()),
+            kind: FIX_AUDIT_KIND,
+            name: FIX_NOT_STARTED_NAME.to_owned(),
+            args_sha256: None,
+            outcome: "ok".to_owned(),
+            detail: serde_json::json!({"report": before.report_id}),
+        })
+        .unwrap();
+    let v2 = f.version(&shell_result(), "pla-generic", None);
+    f.store()
+        .audit(NewAudit {
+            project_id: Some(f.project.clone()),
+            run_id: Some("run-failed".to_owned()),
+            kind: "version",
+            name: "write_model_code".to_owned(),
+            args_sha256: None,
+            outcome: "ok".to_owned(),
+            detail: serde_json::json!({"version": v2}),
+        })
+        .unwrap();
+    assert!(answered_by(f.store(), &f.project, v2).unwrap().is_none());
     let after = listed(&f, &job).await.fix_request.unwrap();
     assert_eq!(after.asked, 2);
     assert_eq!(after.message, before.message);

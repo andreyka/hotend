@@ -2930,10 +2930,26 @@ impl Core {
             inner.egress.end_run(&run_id);
             return Err(error.into());
         }
+        // A fix whose message did not go: its link is marked as not started, so that it is not
+        // counted as asked and no version is said to answer it.
+        let not_started = || {
+            if let Some(report) = &answered {
+                let _ = inner.store.audit(NewAudit {
+                    project_id: Some(project.id.clone()),
+                    run_id: Some(run_id.clone()),
+                    kind: crate::outcomes::FIX_AUDIT_KIND,
+                    name: crate::outcomes::FIX_NOT_STARTED_NAME.to_owned(),
+                    args_sha256: None,
+                    outcome: "ok".to_owned(),
+                    detail: json!({"report": report.id}),
+                });
+            }
+        };
         let run = match inner.supervisor.start(request, sender.clone()) {
             Ok(run) => run,
             Err(error) => {
                 inner.egress.end_run(&run_id);
+                not_started();
                 return Err(error.into());
             }
         };
@@ -2943,6 +2959,7 @@ impl Core {
             .append_transcript(project_id, &run_id, "user", text)
         {
             inner.store.timeline_run_forget(&run_id);
+            not_started();
             return Err(error.into());
         }
         let cancel = run.cancel_handle();

@@ -52,7 +52,8 @@ pub use results::{
 mod fixes;
 pub use fixes::{
     AnsweredReport, FIX_ASK, FIX_AUDIT_KIND, FIX_AUDIT_NAME, FIX_HEADER, FIX_MEASURE_FIRST,
-    FixError, FixRequest, answered_by, checked_fix, fix_of, measure_first, wants_fix,
+    FIX_NOT_STARTED_NAME, FixError, FixRequest, answered_by, checked_fix, fix_of, measure_first,
+    wants_fix,
 };
 mod proofs;
 pub use history::{ADHESION_DEFECTS, MAX_HISTORY_LEVEL, PrintHistory, floor_of, history_of};

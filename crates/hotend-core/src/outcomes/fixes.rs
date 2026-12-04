@@ -29,6 +29,9 @@ use crate::store::{PrintOutcomeRecord, Store, StoreError};
 pub const FIX_AUDIT_KIND: &str = "print";
 /// See [`FIX_AUDIT_KIND`].
 pub const FIX_AUDIT_NAME: &str = "fix_request";
+/// The audit entry that marks a run linked to a report as not started (its message did not
+/// go): such a link is not counted as asked and no version answers through it.
+pub const FIX_NOT_STARTED_NAME: &str = "fix_request_not_started";
 
 /// The line before the report in the message.
 pub const FIX_HEADER: &str = "[Print report this message answers: reported by the person; \
