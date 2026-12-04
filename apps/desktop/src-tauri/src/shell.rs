@@ -20,6 +20,8 @@
 //! - `research_consent_ask` records the agreement to web research only through
 //!   [`crate::confirm`]'s native dialog, for the chosen source only; `settings_set` keeps the
 //!   core's research settings whatever the window sends.
+//! - `research_caps_set` raises a web research cap only through [`crate::confirm`]'s native
+//!   dialog; a change that only lowers caps applies at once.
 //! - No method returns a secret: `provider_key_set` and `search_key_set` take a key and
 //!   return nothing, `provider_key_status` and `search_key_status` return a boolean;
 //!   `printer_lan_key_set` takes the printer's access code and returns nothing, and
@@ -36,15 +38,15 @@ use hotend_core::{
     GaugeExport, GaugeReading, HandOffStatus, LanPrinterStatus, Preparation, PrepareOptions,
     PrintJob, PrintOutcomeInput, PrintReview, PrinterInfo, PrinterLanSetup, Project,
     ProjectDestination, ProjectDetail, ProjectReview, ProviderKind, Question, RenderedView,
-    SearchService, SearchSource, SearchSourceOption, Settings, SliceOutcome, SlicerInstallation,
-    Snapshot, SnapshotExport, Version, VersionDetail,
+    ResearchCaps, ResearchStatus, SearchService, SearchSource, SearchSourceOption, Settings,
+    SliceOutcome, SlicerInstallation, Snapshot, SnapshotExport, Version, VersionDetail,
 };
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::confirm::{
     CertificateConfirmation, ConfirmationPrompt, PrintConfirmation, ProjectConfirmation,
-    ResearchConsentAnswer, ReviewLock,
+    ResearchCapsAnswer, ResearchConsentAnswer, ReviewLock,
 };
 use crate::grants::{self, PathGrants, Picked, Pickers};
 use crate::links::LinkOpener;
@@ -665,6 +667,36 @@ impl Shell {
             source,
         )
         .await
+    }
+
+    /// A project's web research: its state, and what it used and has left of each cap.
+    pub async fn research_status(&self, project_id: String) -> Outcome<ResearchStatus> {
+        Ok(self.core()?.research_status(&project_id).await?)
+    }
+
+    /// Changes a project's web research caps: lowering applies at once, raising only when
+    /// the person confirms in the native dialog. See [`crate::confirm`].
+    pub async fn research_caps_set(
+        &self,
+        project_id: String,
+        caps: ResearchCaps,
+    ) -> Outcome<ResearchCapsAnswer> {
+        let core = self.core()?;
+        crate::confirm::confirm_research_caps(
+            core,
+            &self.desktop.prompt,
+            self.desktop.can_confirm,
+            &self.reviews,
+            &project_id,
+            caps,
+        )
+        .await
+    }
+
+    /// The one line that says which web research limits moved to new defaults, the first
+    /// time it is asked for (here or at a terminal); null ever after.
+    pub async fn research_limits_notice(&self) -> Outcome<Option<String>> {
+        Ok(self.core()?.research_limits_notice().await?)
     }
 
     /// Withdraws the agreement (for the chosen source; any agreement ends with it).

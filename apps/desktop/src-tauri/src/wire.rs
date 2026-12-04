@@ -2089,6 +2089,78 @@ pub struct ResearchConsentAnswer {
     pub options: Vec<SearchSourceOption>,
 }
 
+/// Where a project stands with web research (`hotend_core::ResearchState`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ResearchState {
+    On,
+    Off,
+    NeedsConsent,
+    BudgetUsed,
+    Stopped,
+    UnsupportedProvider,
+    ProviderRefused,
+    NeedsKey,
+}
+
+/// What a project says about web research (`hotend_core::ProjectResearch`); a missing cap
+/// follows the default.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ProjectResearch {
+    pub enabled: Option<bool>,
+    pub allowed_domains: Vec<String>,
+    pub blocked_domains: Vec<String>,
+    pub follow_links: bool,
+    pub allow_pdf: bool,
+    pub searches_per_project: Option<u32>,
+    pub fetches_per_project: Option<u32>,
+}
+
+/// A project's web research with the numbers behind it (`hotend_core::ResearchStatus`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ResearchStatus {
+    pub state: ResearchState,
+    /// The state in one plain sentence, with what to do about it.
+    pub message: String,
+    pub search: bool,
+    pub fetch: bool,
+    pub searches_used: u32,
+    pub searches_cap: u32,
+    pub fetches_used: u32,
+    pub fetches_cap: u32,
+    pub searches_per_turn: u32,
+    pub fetches_per_turn: u32,
+    pub billed_searches: u32,
+    pub search_fee_micro_usd: u64,
+    /// Bytes of web results kept in the project's conversation, and their cap.
+    pub result_bytes: u64,
+    pub result_bytes_cap: u64,
+    pub result_tokens_estimate: u64,
+    pub acknowledged: bool,
+    pub project: ProjectResearch,
+    pub source: SearchSource,
+    pub service_host: String,
+    pub key_present: bool,
+    pub keyless: bool,
+}
+
+/// The caps `research_caps_set` changes (`hotend_core::ResearchCaps`); a missing one stays.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ResearchCaps {
+    pub searches_per_message: Option<u32>,
+    pub fetches_per_message: Option<u32>,
+    pub searches_per_project: Option<u32>,
+    pub fetches_per_project: Option<u32>,
+}
+
+/// What `research_caps_set` answers: whether the caps changed (a raise only after the
+/// person confirmed in the native dialog), and the status afterwards.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ResearchCapsAnswer {
+    pub changed: bool,
+    pub status: ResearchStatus,
+}
+
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct AuditEntry {
     pub id: i64,

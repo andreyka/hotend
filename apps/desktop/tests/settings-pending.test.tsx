@@ -5,9 +5,17 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CoreContext, PendingContext } from "@/host/core-context";
-import { PrinterLanSection, ResearchSection } from "@/host/pending-sections";
+import { PrinterLanSection, ResearchLimitsNotice, ResearchSection } from "@/host/pending-sections";
 import { H } from "@/host/strings";
-import { NOT_AVAILABLE, type PendingCommands, type PrinterLanSetup, type SearchSource, type SearchSourceOption } from "@/lib/core/pending";
+import {
+  NOT_AVAILABLE,
+  type PendingCommands,
+  type PrinterLanSetup,
+  type ResearchCaps,
+  type ResearchStatus,
+  type SearchSource,
+  type SearchSourceOption,
+} from "@/lib/core/pending";
 
 import { settled } from "./cable-box";
 import { fakeClient } from "./fake-client";
@@ -455,3 +463,153 @@ describe("Settings, Web research", () => {
     expect(view.container.innerHTML).not.toContain(KEY);
   });
 });
+
+describe("Settings, Web research limits", () => {
+  const PROJECT_ID = "p-grinder";
+  const status = (change: Partial<ResearchStatus> = {}): ResearchStatus => ({
+    state: "on",
+    message: "Web research is on.",
+    search: true,
+    fetch: true,
+    searches_used: 7,
+    searches_cap: 20,
+    fetches_used: 2,
+    fetches_cap: 12,
+    searches_per_turn: 10,
+    fetches_per_turn: 6,
+    billed_searches: 7,
+    search_fee_micro_usd: 70000,
+    result_bytes: 300 * 1024,
+    result_bytes_cap: 768 * 1024,
+    result_tokens_estimate: 76800,
+    acknowledged: true,
+    project: {
+      enabled: true,
+      allowed_domains: [],
+      blocked_domains: [],
+      follow_links: false,
+      allow_pdf: false,
+      searches_per_project: null,
+      fetches_per_project: null,
+    },
+    source: "keenable",
+    service_host: "api.keenable.ai",
+    key_present: false,
+    keyless: true,
+    ...change,
+  });
+  const NO_CAPS: ResearchCaps = { searches_per_message: null, fetches_per_message: null, searches_per_project: null, fetches_per_project: null };
+  const option = (source: SearchSource, change: Partial<SearchSourceOption> = {}): SearchSourceOption => ({
+    source,
+    available: true,
+    reason: "",
+    host: source === "keenable" ? "api.keenable.ai" : "",
+    needs_key: source === "tavily",
+    key_present: false,
+    key_from_environment: false,
+    key_store: "keychain",
+    keyless: source === "keenable",
+    suggested: false,
+    chosen: false,
+    agreed: false,
+    ...change,
+  });
+  const options = () => Promise.resolve([option("built_in"), option("keenable", { chosen: true, agreed: true }), option("tavily"), option("off")]);
+  const capField = (name: string) => screen.getByRole<HTMLInputElement>("textbox", { name });
+
+  async function commit(input: HTMLInputElement, typed: string) {
+    await act(async () => {
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: typed } });
+      fireEvent.blur(input);
+      await settled();
+    });
+  }
+
+  it("shows what the open project used and has left of each cap, and the kB kept", async () => {
+    await show(
+      standInPending({ research_source_options: vi.fn(options), research_status: vi.fn(() => Promise.resolve(status())) }),
+      <ResearchSection projectId={PROJECT_ID} />,
+    );
+    const limits = screen.getByTestId("research-limits");
+    expect(limits.textContent).toContain("7 used, 13 left of 20.");
+    expect(limits.textContent).toContain("2 used, 10 left of 12.");
+    expect(screen.getByTestId("research-stored").textContent).toBe("300 of 768 kB, read again with every message.");
+    expect(capField(H.research.caps.searches_per_message).value).toBe("10");
+    expect(capField(H.research.caps.fetches_per_message).value).toBe("6");
+    // Searches per message is at its ceiling: it can only be lowered.
+    expect(screen.getByTestId("research-cap-searches_per_message-room").textContent).toBe(
+      "Already at its ceiling of 10: it can only be lowered.",
+    );
+    expect(screen.getByTestId("research-cap-fetches_per_message-room").textContent).toBe("Up to 10.");
+    // Every cap at its default: no cost line.
+    expect(screen.queryByText(H.research.raisedCost)).toBeNull();
+  });
+
+  it("lowers a cap at once and leaves a raise to the shell's dialog", async () => {
+    const set = vi.fn((_project: string, caps: ResearchCaps) =>
+      Promise.resolve(
+        caps.searches_per_project === 5
+          ? { changed: true, status: status({ searches_cap: 5, project: { ...status().project, searches_per_project: 5 } }) }
+          : { changed: false, status: status({ searches_cap: 5 }) },
+      ),
+    );
+    await show(
+      standInPending({ research_source_options: vi.fn(options), research_status: vi.fn(() => Promise.resolve(status())), research_caps_set: set }),
+      <ResearchSection projectId={PROJECT_ID} />,
+    );
+    await commit(capField(H.research.caps.searches_per_project), "5");
+    // Only the cap and the project: never a confirmation.
+    expect(set).toHaveBeenLastCalledWith(PROJECT_ID, { ...NO_CAPS, searches_per_project: 5 });
+    expect(screen.getByTestId("research-limits").textContent).toContain("7 used, 0 left of 5.");
+    expect(screen.queryByTestId("research-not-raised")).toBeNull();
+
+    // A raise the person cancels in the dialog: the cap stays and the window says so.
+    await commit(capField(H.research.caps.searches_per_project), "40");
+    expect(set).toHaveBeenLastCalledWith(PROJECT_ID, { ...NO_CAPS, searches_per_project: 40 });
+    expect(screen.getByTestId("research-not-raised").textContent).toBe(H.research.notRaised);
+    expect(capField(H.research.caps.searches_per_project).value).toBe("5");
+  });
+
+  it("shows the cost line next to a cap raised above its default", async () => {
+    const set = vi.fn(() => Promise.resolve({ changed: true, status: status({ fetches_per_turn: 9 }) }));
+    await show(
+      standInPending({ research_source_options: vi.fn(options), research_status: vi.fn(() => Promise.resolve(status({ searches_cap: 40 }))), research_caps_set: set }),
+      <ResearchSection projectId={PROJECT_ID} />,
+    );
+    expect(screen.getByTestId("research-cap-searches_per_project-cost").textContent).toBe(H.research.raisedCost);
+    expect(screen.queryByTestId("research-cap-fetches_per_message-cost")).toBeNull();
+    await commit(capField(H.research.caps.fetches_per_message), "9");
+    expect(set).toHaveBeenCalledWith(PROJECT_ID, { ...NO_CAPS, fetches_per_message: 9 });
+    expect(screen.getByTestId("research-cap-fetches_per_message-cost").textContent).toBe(H.research.raisedCost);
+    expect(screen.queryByTestId("research-cap-searches_per_project-cost")).toBeNull();
+    expect(H.research.raisedCost).toContain("about $0.01 in search fees");
+  });
+
+  it("asks for a project when Settings was not opened from one", async () => {
+    const research = vi.fn(() => Promise.resolve(status()));
+    await show(standInPending({ research_source_options: vi.fn(options), research_status: research }), <ResearchSection />);
+    expect(screen.getByTestId("research-limits-card").textContent).toBe(H.research.limitsNoProject);
+    expect(research).not.toHaveBeenCalled();
+  });
+
+  it("tells once which limits moved to the new defaults, until dismissed", async () => {
+    const line =
+      "Web research limits changed to the new defaults: searches per message from 3 to 10. You can change them in Settings, AI model, Web research.";
+    const notice = vi.fn(() => Promise.resolve(line));
+    await show(standInPending({ research_limits_notice: notice }), <ResearchLimitsNotice />);
+    expect(notice).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("research-limits-notice").textContent).toContain(line);
+    await click(button("research-limits-notice-dismiss"));
+    expect(screen.queryByTestId("research-limits-notice")).toBeNull();
+  });
+
+  it("shows nothing when no limit moved, or the shell does not carry the notice", async () => {
+    await show(standInPending({ research_limits_notice: vi.fn(() => Promise.resolve(null)) }), <ResearchLimitsNotice />);
+    expect(screen.queryByTestId("research-limits-notice")).toBeNull();
+    cleanup();
+    await show(standInPending({ research_limits_notice: vi.fn(() => Promise.reject(NOT_AVAILABLE)) }), <ResearchLimitsNotice />);
+    expect(screen.queryByTestId("research-limits-notice")).toBeNull();
+  });
+});
+

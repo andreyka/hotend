@@ -3,16 +3,19 @@
 // In a window whose shell does not carry them they show their rows switched off and say so. What only a person may decide, trusting the printer's certificate and agreeing
 // to send searches somewhere, is asked in the shell's own native dialog: the window has a
 // button that asks for that dialog, and never a switch that decides it.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { RadioGroup, RadioRow } from "@/components/ui/radio-group";
 import { toApiError, type ApiError } from "@/lib/core";
 import {
   isNotAvailable,
   type PrinterLanSetup,
+  type ResearchCaps,
+  type ResearchStatus,
   type SearchService,
   type SearchSource,
   type SearchSourceOption,
@@ -468,8 +471,162 @@ function ServiceKey({
   );
 }
 
-/** Settings, AI model: who runs the web searches, their keys, and the person's agreement. */
-export function ResearchSection() {
+// The web research caps: the defaults and the hard ceilings of hotend_core (settings.rs,
+// egress::research). Only the core decides; these say which field is above its default and
+// how far a field goes.
+const CAP_DEFAULTS = { searches_per_message: 10, fetches_per_message: 6, searches_per_project: 20, fetches_per_project: 12 } as const;
+type CapName = keyof typeof CAP_DEFAULTS;
+const PER_MESSAGE_CEILING = 10;
+const PER_PROJECT_CEILING = 200;
+const NO_CAPS: ResearchCaps = { searches_per_message: null, fetches_per_message: null, searches_per_project: null, fetches_per_project: null };
+
+function capsOf(status: ResearchStatus): Record<CapName, number> {
+  return {
+    searches_per_message: status.searches_per_turn,
+    fetches_per_message: status.fetches_per_turn,
+    searches_per_project: status.searches_cap,
+    fetches_per_project: status.fetches_cap,
+  };
+}
+
+/**
+ * The open project's web research limits: what it used and has left, and the caps. Lowering
+ * a cap applies at once; raising one asks in the shell's own native dialog, which shows what
+ * it costs, and the cap moves only when the person confirms there.
+ */
+function ResearchLimits({ projectId }: { projectId: string }) {
+  const pending = usePending();
+  const [loaded, setLoaded] = useState<Loaded<ResearchStatus>>({ state: "loading" });
+  const [notRaised, setNotRaised] = useState(false);
+  // Counts answers, so that a field the dialog did not change shows the cap again.
+  const [answers, setAnswers] = useState(0);
+  const { busy, error, run } = useAction();
+
+  useEffect(() => {
+    let gone = false;
+    void loadedFrom(pending.research_status(projectId)).then((next) => {
+      if (!gone) setLoaded(next);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [pending, projectId]);
+
+  if (loaded.state === "loading") return null;
+  if (loaded.state === "unavailable") return <NotAvailable text={H.research.limitsUnavailable} testId="research-limits-unavailable" />;
+  if (loaded.state === "failed") return <ApiErrorCard error={loaded.error} />;
+  const status = loaded.value;
+  const caps = capsOf(status);
+
+  const change = (name: CapName, value: number | null) => {
+    if (value === null) return;
+    const wanted = Math.round(value);
+    if (wanted === caps[name]) return;
+    setNotRaised(false);
+    void run(async () => {
+      try {
+        const answer = await pending.research_caps_set(projectId, { ...NO_CAPS, [name]: wanted });
+        setLoaded({ state: "ready", value: answer.status });
+        setNotRaised(!answer.changed && wanted > caps[name]);
+      } finally {
+        setAnswers((count) => count + 1);
+      }
+    });
+  };
+
+  const field = (name: CapName, min: number, ceiling: number, note: string | null) => (
+    <Row key={name} label={H.research.caps[name]} top>
+      <div className="space-y-1">
+        <NumberField
+          key={`${name}-${answers}`}
+          label={H.research.caps[name]}
+          stepper
+          min={min}
+          max={ceiling}
+          step={1}
+          value={caps[name]}
+          disabled={busy}
+          onValueCommitted={(value) => {
+            change(name, value);
+          }}
+          data-testid={`research-cap-${name}`}
+        />
+        {note ? <p className="t-caption text-app-text-2">{note}</p> : null}
+        <p className="t-caption text-app-text-2" data-testid={`research-cap-${name}-room`}>
+          {caps[name] >= ceiling ? H.research.atCeiling(ceiling) : H.research.upTo(ceiling)}
+        </p>
+        {caps[name] > CAP_DEFAULTS[name] ? (
+          <p className="t-caption max-w-[60ch] text-app-text-2" data-testid={`research-cap-${name}-cost`}>
+            {H.research.raisedCost}
+          </p>
+        ) : null}
+      </div>
+    </Row>
+  );
+
+  return (
+    <div className="space-y-3" data-testid="research-limits">
+      {field("searches_per_message", 1, PER_MESSAGE_CEILING, H.research.perMessage)}
+      {field("fetches_per_message", 0, PER_MESSAGE_CEILING, H.research.perMessage)}
+      {field("searches_per_project", 1, PER_PROJECT_CEILING, H.research.used(status.searches_used, status.searches_cap))}
+      {field("fetches_per_project", 0, PER_PROJECT_CEILING, H.research.used(status.fetches_used, status.fetches_cap))}
+      <Row label={H.research.stored}>
+        <p className="t-ui text-app-text-2" data-testid="research-stored">
+          {H.research.storedUsed(Math.round(status.result_bytes / 1024), Math.round(status.result_bytes_cap / 1024))}
+        </p>
+      </Row>
+      <p className="t-caption max-w-[60ch] text-app-text-2">{H.research.raiseNote}</p>
+      {notRaised ? (
+        <p className="t-ui text-app-text-2" role="status" data-testid="research-not-raised">
+          {H.research.notRaised}
+        </p>
+      ) : null}
+      {error ? <ApiErrorCard error={error} /> : null}
+    </div>
+  );
+}
+
+/**
+ * The one line that says which web research limits moved to new defaults: asked for once when
+ * the window opens (the core answers it once, here or at a terminal), shown until dismissed.
+ */
+export function ResearchLimitsNotice() {
+  const pending = usePending();
+  const [notice, setNotice] = useState<string | null>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    Promise.resolve()
+      .then(() => pending.research_limits_notice())
+      .then(setNotice, () => {
+        // A shell that does not carry it has nothing to tell.
+      });
+  }, [pending]);
+  if (!notice) return null;
+  return (
+    <div className="t-ui flex items-start gap-3 border-b border-app-line bg-app-raised px-4 py-2" role="status" data-testid="research-limits-notice">
+      <StatusIcon kind="note" className="mt-px" />
+      <span className="min-w-0 flex-1">{notice}</span>
+      <Button
+        variant="ghost"
+        size="sm"
+        data-testid="research-limits-notice-dismiss"
+        onClick={() => {
+          setNotice(null);
+        }}
+      >
+        {H.research.noticeDismiss}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Settings, AI model: who runs the web searches, their keys, the person's agreement, and the
+ * limits of `projectId`, the project the person came from.
+ */
+export function ResearchSection({ projectId = null }: { projectId?: string | null }) {
   const pending = usePending();
   const [loaded, setLoaded] = useState<Loaded<SearchSourceOption[]>>({ state: "loading" });
   const [declined, setDeclined] = useState(false);
@@ -609,6 +766,10 @@ export function ResearchSection() {
           />
         ))}
         {error ? <ApiErrorCard error={error} /> : null}
+      </div>
+      <Sub>{H.research.limits}</Sub>
+      <div className={CARD} data-testid="research-limits-card">
+        {projectId ? <ResearchLimits projectId={projectId} /> : <p className="t-ui max-w-[68ch] text-app-text-2">{H.research.limitsNoProject}</p>}
       </div>
     </>
   );

@@ -184,6 +184,15 @@ export const commands = {
 	research_consent_ask: (source: SearchSource, options?: InvokeOptions) => __TAURI_INVOKE<ResearchConsentAnswer>("research_consent_ask", { source }, options),
 	/**  Withdraws the agreement to web research. */
 	research_consent_withdraw: (options?: InvokeOptions) => __TAURI_INVOKE<null>("research_consent_withdraw", undefined, options),
+	/**  A project's web research: its state, and what it used and has left of each cap. */
+	research_status: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<ResearchStatus>("research_status", { projectId }, options),
+	/**
+	 *  Changes a project's web research caps. Lowering applies at once; raising shows
+	 *  Hotend's own dialog, outside the page, and applies only if the person confirms there.
+	 */
+	research_caps_set: (projectId: string, caps: ResearchCaps, options?: InvokeOptions) => __TAURI_INVOKE<ResearchCapsAnswer>("research_caps_set", { projectId, caps }, options),
+	/**  The one line about web research limits that moved to new defaults, once; null after. */
+	research_limits_notice: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("research_limits_notice", undefined, options),
 	/**  Stores a search service's API key. Write-only: no command returns a key. */
 	search_key_set: (service: SearchService, key: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("search_key_set", { service, key }, options),
 	/**  Removes a search service's API key. */
@@ -1286,6 +1295,20 @@ export type ProjectKeys = {
 };
 
 /**
+ *  What a project says about web research (`hotend_core::ProjectResearch`); a missing cap
+ *  follows the default.
+ */
+export type ProjectResearch = {
+	enabled: boolean | null,
+	allowed_domains: string[],
+	blocked_domains: string[],
+	follow_links: boolean,
+	allow_pdf: boolean,
+	searches_per_project: number | null,
+	fetches_per_project: number | null,
+};
+
+/**
  *  An editable project as it is put before the person who confirms handing it over
  *  (`hotend_core::ProjectReview`).
  */
@@ -1371,6 +1394,23 @@ export type ReportRow = {
 	unit?: string,
 };
 
+/**  The caps `research_caps_set` changes (`hotend_core::ResearchCaps`); a missing one stays. */
+export type ResearchCaps = {
+	searches_per_message: number | null,
+	fetches_per_message: number | null,
+	searches_per_project: number | null,
+	fetches_per_project: number | null,
+};
+
+/**
+ *  What `research_caps_set` answers: whether the caps changed (a raise only after the
+ *  person confirmed in the native dialog), and the status afterwards.
+ */
+export type ResearchCapsAnswer = {
+	changed: boolean,
+	status: ResearchStatus,
+};
+
 /**
  *  What `research_consent_ask` answers: whether the person agreed in the native dialog,
  *  and the sources afterwards.
@@ -1378,6 +1418,36 @@ export type ReportRow = {
 export type ResearchConsentAnswer = {
 	agreed: boolean,
 	options: SearchSourceOption[],
+};
+
+/**  Where a project stands with web research (`hotend_core::ResearchState`). */
+export type ResearchState = "on" | "off" | "needs_consent" | "budget_used" | "stopped" | "unsupported_provider" | "provider_refused" | "needs_key";
+
+/**  A project's web research with the numbers behind it (`hotend_core::ResearchStatus`). */
+export type ResearchStatus = {
+	state: ResearchState,
+	/**  The state in one plain sentence, with what to do about it. */
+	message: string,
+	search: boolean,
+	fetch: boolean,
+	searches_used: number,
+	searches_cap: number,
+	fetches_used: number,
+	fetches_cap: number,
+	searches_per_turn: number,
+	fetches_per_turn: number,
+	billed_searches: number,
+	search_fee_micro_usd: number,
+	/**  Bytes of web results kept in the project's conversation, and their cap. */
+	result_bytes: number,
+	result_bytes_cap: number,
+	result_tokens_estimate: number,
+	acknowledged: boolean,
+	project: ProjectResearch,
+	source: SearchSource,
+	service_host: string,
+	key_present: boolean,
+	keyless: boolean,
 };
 
 /**

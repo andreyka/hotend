@@ -49,6 +49,11 @@
 //!   only: for the source chosen in the settings and no other, after the core's explanation
 //!   for that source (who receives the queries; the words `hotend research on` prints) was
 //!   shown in the same dialog ([`research_text`]), and only for [`Answer::Confirm`].
+//! - A web research cap is raised the same way, through [`confirm_research_caps`] only: a
+//!   change that raises any cap above what holds now is shown in the same dialog, with the
+//!   caps from what to what and what a raised cap costs ([`research_caps_text`]), and goes
+//!   to the core's `research_caps_set` only for [`Answer::Confirm`]. A change that only
+//!   lowers caps needs no dialog.
 //! - One confirmation at a time, and no review of any job while a dialog is open
 //!   ([`ReviewLock`]): otherwise the window could replace the reviewed delivery behind an
 //!   open dialog and the person's answer would apply to something they were not shown.
@@ -61,9 +66,9 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 
 use hotend_core::{
-    ApiError, ConfirmationAuthority, Core, DeliveryChoice, EditableProject, PrintJob, PrintReview,
-    PrinterCertificate, PrinterLanSetup, ProjectDestination, ProjectReview, SearchSource,
-    SearchSourceOption, SliceSummary,
+    ApiError, CapChange, ConfirmationAuthority, Core, DeliveryChoice, EditableProject, PrintJob,
+    PrintReview, PrinterCertificate, PrinterLanSetup, ProjectDestination, ProjectReview,
+    ResearchCaps, ResearchStatus, SearchSource, SearchSourceOption, SliceSummary,
 };
 
 use crate::shell::LanSetup;
@@ -547,6 +552,87 @@ pub fn research_text(source: SearchSource, key_present: bool) -> ConfirmationTex
         title: format!("Agree to web research through {receiver}?"),
         body: hotend_core::research::consent_explanation(source, key_present),
         confirm_label: "Agree".to_owned(),
+        cancel_label: "Cancel".to_owned(),
+    }
+}
+
+// ---- raising a web research cap ---------------------------------------------------------
+
+/// The outcome of [`confirm_research_caps`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ResearchCapsAnswer {
+    /// Whether the caps were changed: always for a change that only lowers them; for one
+    /// that raises a cap, only when the person confirmed in the native dialog.
+    pub changed: bool,
+    /// The project's research status afterwards.
+    pub status: ResearchStatus,
+}
+
+/// Changes a project's web research caps. A change that only lowers caps (or changes
+/// nothing) goes to the core at once. One that raises any cap above what holds now is shown
+/// in the native dialog, with each cap from what to what and what a raised cap costs, and
+/// goes to the core only when the person confirms there. Refused before any dialog when the
+/// values are past the hard ceilings, and, for a raise, when this shell has nobody to ask.
+pub(crate) async fn confirm_research_caps(
+    core: &Core,
+    prompt: &Arc<dyn ConfirmationPrompt>,
+    can_ask: bool,
+    lock: &ReviewLock,
+    project_id: &str,
+    caps: ResearchCaps,
+) -> Result<ResearchCapsAnswer, ApiError> {
+    caps.validate().map_err(|message| ApiError::InvalidInput {
+        message,
+        next_step: "Choose a value within the limits shown.".to_owned(),
+    })?;
+    let status = core.research_status(project_id).await?;
+    if !caps.raises(&status) {
+        let changed = !caps.changes(&status).is_empty();
+        let status = core.research_caps_set(project_id, caps).await?;
+        return Ok(ResearchCapsAnswer { changed, status });
+    }
+    if !can_ask {
+        return Err(ApiError::NotConfigured {
+            message: "this Hotend has no window to ask in, so it cannot raise a web research \
+                      limit"
+                .to_owned(),
+            next_step: "Raise it in the Hotend application, or with `hotend research limit` \
+                        at a terminal."
+                .to_owned(),
+        });
+    }
+    let _open = lock.try_hold()?;
+    let text = Arc::new(research_caps_text(&caps.changes(&status)));
+    let (asker, asked) = (Arc::clone(prompt), Arc::clone(&text));
+    let answer = tokio::task::spawn_blocking(move || asker.ask(&asked))
+        .await
+        .unwrap_or(Answer::Cancel);
+    if answer != Answer::Confirm {
+        return Ok(ResearchCapsAnswer {
+            changed: false,
+            status: core.research_status(project_id).await?,
+        });
+    }
+    let status = core.research_caps_set(project_id, caps).await?;
+    Ok(ResearchCapsAnswer {
+        changed: true,
+        status,
+    })
+}
+
+/// The dialog for raising web research caps: each cap that changes, from what to what, and
+/// what a raised cap costs (`hotend_core::RAISED_CAP_COST`, the window's sentence beside it).
+pub fn research_caps_text(changes: &[CapChange]) -> ConfirmationText {
+    let mut body: Vec<String> = changes
+        .iter()
+        .map(|change| format!("{}: from {} to {}", change.label, change.from, change.to))
+        .collect();
+    body.push(String::new());
+    body.push(hotend_core::RAISED_CAP_COST.to_owned());
+    ConfirmationText {
+        title: "Raise web research limits?".to_owned(),
+        body: body.join("\n"),
+        confirm_label: "Raise".to_owned(),
         cancel_label: "Cancel".to_owned(),
     }
 }

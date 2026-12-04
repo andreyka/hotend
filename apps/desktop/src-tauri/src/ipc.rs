@@ -21,15 +21,16 @@ use hotend_core::{
     DeliveryChoice, DoctorReport, EditableProject, EngineResult, ExportFormat, ExportedFile,
     GaugeExport, GaugeReading, HandOffStatus, LanPrinterStatus, Preparation, PrepareOptions,
     PrintJob, PrintOutcomeInput, PrintReview, PrinterInfo, Project, ProjectDestination,
-    ProjectDetail, ProjectReview, ProviderKind, Question, RenderedView, SearchService,
-    SearchSource, SearchSourceOption, Settings, SliceOutcome, SlicerInstallation, Snapshot,
-    SnapshotExport, Version, VersionDetail,
+    ProjectDetail, ProjectReview, ProviderKind, Question, RenderedView, ResearchCaps,
+    ResearchStatus, SearchService, SearchSource, SearchSourceOption, Settings, SliceOutcome,
+    SlicerInstallation, Snapshot, SnapshotExport, Version, VersionDetail,
 };
 use serde_json::Value;
 use tauri::ipc::Channel;
 
 use crate::confirm::{
-    CertificateConfirmation, PrintConfirmation, ProjectConfirmation, ResearchConsentAnswer,
+    CertificateConfirmation, PrintConfirmation, ProjectConfirmation, ResearchCapsAnswer,
+    ResearchConsentAnswer,
 };
 use crate::events::ShellEvent;
 use crate::shell::{LanSetup, MessageStarted, Shell};
@@ -289,6 +290,13 @@ shell_commands! {
     fn research_consent_ask(source: Wire<SearchSource, w::SearchSource>) -> Wire<ResearchConsentAnswer, w::ResearchConsentAnswer>;
     /// Withdraws the agreement to web research.
     fn research_consent_withdraw() -> ();
+    /// A project's web research: its state, and what it used and has left of each cap.
+    fn research_status(project_id: String) -> Wire<ResearchStatus, w::ResearchStatus>;
+    /// Changes a project's web research caps. Lowering applies at once; raising shows
+    /// Hotend's own dialog, outside the page, and applies only if the person confirms there.
+    fn research_caps_set(project_id: String, caps: Wire<ResearchCaps, w::ResearchCaps>) -> Wire<ResearchCapsAnswer, w::ResearchCapsAnswer>;
+    /// The one line about web research limits that moved to new defaults, once; null after.
+    fn research_limits_notice() -> Option<String>;
     /// Stores a search service's API key. Write-only: no command returns a key.
     fn search_key_set(service: Wire<SearchService, w::SearchService>, key: String) -> ();
     /// Removes a search service's API key.

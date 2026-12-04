@@ -1786,3 +1786,133 @@ async fn an_editable_project_is_handed_over_only_through_the_native_prompt() {
     assert_eq!(placed, 0);
     assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
 }
+
+/// A web research cap is raised only in the native dialog, which shows each cap from what to
+/// what and what it costs; lowering applies at once. The window cannot say "confirmed", a
+/// shell without a dialog refuses a raise, and the core's own setter is no command of the
+/// window.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_research_cap_is_raised_only_in_the_native_dialog() {
+    let fx = fixture().await;
+    let shell = &fx.shell;
+    let project = call(shell, "project_create", json!({"name": "Grinder stand"})).await;
+    let project_id = project["id"].as_str().unwrap().to_owned();
+    let status = call(shell, "research_status", json!({"projectId": project_id})).await;
+    assert_eq!(status["searches_cap"], 20, "{status}");
+    assert_eq!(status["fetches_per_turn"], 6, "{status}");
+    assert_eq!(status["searches_used"], 0, "{status}");
+
+    // Lowering: no dialog.
+    let answer = call(
+        shell,
+        "research_caps_set",
+        json!({"projectId": project_id, "caps": {"searches_per_project": 8,
+               "searches_per_message": 4}}),
+    )
+    .await;
+    assert_eq!(answer["changed"], true, "{answer}");
+    assert_eq!(answer["status"]["searches_cap"], 8);
+    assert_eq!(answer["status"]["searches_per_turn"], 4);
+    assert_eq!(fx.prompt.times_asked(), 0);
+
+    // The command takes the project and the caps, nothing else.
+    for extra in [
+        json!({"projectId": project_id, "caps": {"searches_per_project": 40}, "confirmed": true}),
+        json!({"projectId": project_id, "caps": {"searches_per_project": 40, "ok": true}}),
+        json!({"caps": {"searches_per_project": 40}}),
+    ] {
+        assert!(
+            matches!(
+                ipc::dispatch(shell, "research_caps_set", extra.clone()).await,
+                Err(DispatchError::BadArguments { .. })
+            ),
+            "{extra}"
+        );
+    }
+    for name in ["research_set", "research_caps_confirm", "research_limit"] {
+        assert!(
+            matches!(
+                ipc::dispatch(shell, name, json!({"projectId": project_id})).await,
+                Err(DispatchError::UnknownCommand(_))
+            ),
+            "{name}"
+        );
+    }
+    // Past the ceilings: refused before any dialog.
+    for caps in [
+        json!({"searches_per_message": 11}),
+        json!({"fetches_per_project": 201}),
+    ] {
+        let error = refused(
+            shell,
+            "research_caps_set",
+            json!({"projectId": project_id, "caps": caps}),
+        )
+        .await;
+        assert_eq!(kind(&error), "invalid_input", "{error:?}");
+    }
+    assert_eq!(fx.prompt.times_asked(), 0);
+
+    // Raising: the dialog. Cancel changes nothing.
+    fx.prompt.will_answer(Answer::Cancel);
+    let raise = json!({"projectId": project_id, "caps": {"searches_per_project": 40,
+                       "fetches_per_message": 10}});
+    let answer = call(shell, "research_caps_set", raise.clone()).await;
+    assert_eq!(answer["changed"], false, "{answer}");
+    assert_eq!(answer["status"]["searches_cap"], 8);
+    assert_eq!(answer["status"]["fetches_per_turn"], 6);
+    let shown = fx.prompt.last();
+    assert_eq!(shown.title, "Raise web research limits?");
+    assert_eq!(shown.confirm_label, "Raise");
+    assert_eq!(
+        shown.body,
+        format!(
+            "Page reads per message: from 6 to 10\nSearches in this project: from 8 to 40\n\n{}",
+            hotend_core::RAISED_CAP_COST
+        )
+    );
+
+    // A shell that cannot draw the dialog refuses a raise and still lowers.
+    let unused = Arc::new(ScriptedPrompt::default());
+    let headless = Shell::new(
+        Ok(fx.core.clone()),
+        Desktop {
+            prompt: unused.clone(),
+            can_confirm: false,
+            pickers: fx.pickers.clone(),
+            links: fx.links.clone(),
+        },
+    );
+    let error = refused(&headless, "research_caps_set", raise.clone()).await;
+    assert_eq!(kind(&error), "not_configured");
+    let lowered = call(
+        &headless,
+        "research_caps_set",
+        json!({"projectId": project_id, "caps": {"searches_per_project": 6}}),
+    )
+    .await;
+    assert_eq!(lowered["status"]["searches_cap"], 6);
+    assert_eq!(unused.times_asked(), 0);
+
+    // The confirming button: raised.
+    fx.prompt.will_answer(Answer::Confirm);
+    let answer = call(shell, "research_caps_set", raise).await;
+    assert_eq!(answer["changed"], true, "{answer}");
+    assert_eq!(answer["status"]["searches_cap"], 40);
+    assert_eq!(answer["status"]["fetches_per_turn"], 10);
+    assert_eq!(fx.prompt.times_asked(), 2);
+
+    // Saving the settings from the window never changes a cap.
+    let mut forged = call(shell, "settings_get", json!({})).await;
+    forged["research"]["fetches_per_project"] = json!(200);
+    call(shell, "settings_set", json!({"settings": forged})).await;
+    let after = call(shell, "research_status", json!({"projectId": project_id})).await;
+    assert_eq!(after["searches_cap"], 40);
+    assert_eq!(after["fetches_cap"], 12);
+
+    // Nothing moved in this fresh data folder: no notice.
+    assert_eq!(
+        call(shell, "research_limits_notice", json!({})).await,
+        Value::Null
+    );
+}

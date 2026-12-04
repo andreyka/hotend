@@ -141,16 +141,30 @@ function Ai() {
  */
 function WebResearch() {
   const location = useLocation();
-  const focus = (location.state as { focus?: unknown } | null)?.focus === "web-research";
+  const state = location.state as { focus?: unknown; from?: unknown } | null;
+  const focus = state?.focus === "web-research";
+  const projectId = projectOf(state?.from);
   const [section, setSection] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (focus && section) section.scrollIntoView?.({ block: "start" });
   }, [focus, section]);
   return (
     <div id="web-research" ref={setSection} data-testid="web-research" data-focus={focus || undefined}>
-      <ResearchSection />
+      <ResearchSection projectId={projectId} />
     </div>
   );
+}
+
+/** The project of the place Settings was opened from (`/hotend/p/<project>/...`), if any. */
+function projectOf(from: unknown): string | null {
+  if (typeof from !== "string") return null;
+  const found = /^\/hotend\/p\/([^/?#]+)/.exec(from);
+  if (!found?.[1]) return null;
+  try {
+    return decodeURIComponent(found[1]);
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -221,6 +221,28 @@ export const H = {
     turnOnNote: "Hotend explains where the searches go in a window of its own, and turns research on only if you agree there.",
     notAgreedNow: "You closed the dialog without agreeing. Research stays off.",
     turnOff: "Turn off",
+    limits: "Limits",
+    limitsNoProject:
+      "Open a project and come back here to see what its web research used and has left, and to change its limits.",
+    limitsUnavailable: "Not available in this window yet. Change them on the command line: hotend research limit.",
+    caps: {
+      searches_per_message: "Searches per message",
+      fetches_per_message: "Page reads per message",
+      searches_per_project: "Searches in this project",
+      fetches_per_project: "Page reads in this project",
+    },
+    used: (used: number, cap: number) => `${used} used, ${Math.max(cap - used, 0)} left of ${cap}.`,
+    perMessage: "Holds for every project.",
+    atCeiling: (ceiling: number) => `Already at its ceiling of ${ceiling}: it can only be lowered.`,
+    upTo: (ceiling: number) => `Up to ${ceiling}.`,
+    // The same sentence as the native dialog's (hotend_core::RAISED_CAP_COST).
+    raisedCost:
+      "Each search costs you about $0.01 in search fees, and each search or page read stays in the project's conversation and is read again with every later message.",
+    stored: "Web results kept",
+    storedUsed: (used: number, cap: number) => `${used} of ${cap} kB, read again with every message.`,
+    raiseNote: "Raising a limit asks in a window of Hotend's own, which says what it costs. Lowering applies at once.",
+    notRaised: "You closed the dialog without raising it. The limit stays as it was.",
+    noticeDismiss: "Dismiss",
     key: (service: string) => `${service} key`,
     keySaved: "Key saved · in this computer's keychain",
     keyMissing: "No key saved.",

@@ -677,6 +677,7 @@ async fn the_typescript_types_describe_what_the_core_sends() {
         "search_key_set",             // nothing
         "search_key_delete",          // nothing
         "search_key_status",          // a boolean
+        "research_limits_notice",     // a line or nothing
         // Needs a printer to look at; checked on the core's values below
         // (`the_printer_mirrors_describe_what_the_core_sends`).
         "printer_certificate_check",
@@ -978,6 +979,23 @@ async fn research_commands(c: &Checker<'_>) {
     c.ok::<Vec<w::SearchSourceOption>>("research_source_options", json!({}))
         .await;
     c_plain(c.shell, "research_consent_withdraw", json!({})).await;
+    let project = c_plain(c.shell, "project_create", json!({"name": "Research caps"})).await;
+    let project_id = project["id"].as_str().unwrap().to_owned();
+    c.ok::<w::ResearchStatus>("research_status", json!({"projectId": project_id}))
+        .await;
+    let caps = w::ResearchCaps {
+        searches_per_message: None,
+        fetches_per_message: None,
+        searches_per_project: Some(30),
+        fetches_per_project: Some(3),
+    };
+    let answer = c
+        .ok::<w::ResearchCapsAnswer>(
+            "research_caps_set",
+            json!({"projectId": project_id, "caps": arg(caps)}),
+        )
+        .await;
+    assert_eq!(answer["changed"], true, "{answer}");
     c_plain(
         c.shell,
         "search_key_status",

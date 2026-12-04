@@ -11,7 +11,10 @@ import type {
   CertificateConfirmation,
   LanPrinterStatus,
   PrinterLanSetup,
+  ResearchCaps,
+  ResearchCapsAnswer,
   ResearchConsentAnswer,
+  ResearchStatus,
   SearchService,
   SearchSource,
   SearchSourceOption,
@@ -47,7 +50,15 @@ export type PrinterShellEvent = Extract<ShellEvent, { channel: "printer" }>;
 
 // ---- where web research comes from (carried by the shell) -----------------------------
 
-export type { ResearchConsentAnswer, SearchService, SearchSource, SearchSourceOption } from "./bindings";
+export type {
+  ResearchCaps,
+  ResearchCapsAnswer,
+  ResearchConsentAnswer,
+  ResearchStatus,
+  SearchService,
+  SearchSource,
+  SearchSourceOption,
+} from "./bindings";
 
 // ---- the commands ---------------------------------------------------------------------
 
@@ -90,6 +101,16 @@ export interface PendingCommands {
   research_consent_ask(source: SearchSource): Promise<ResearchConsentAnswer>;
   /** Withdraws any agreement. Takes nothing away that the person did not give. */
   research_consent_withdraw(): Promise<null>;
+  /** A project's web research: what it used and has left of each cap. */
+  research_status(projectId: string): Promise<ResearchStatus>;
+  /**
+   * Changes web research caps. Lowering applies at once. Raising shows the shell's own native
+   * dialog with what a raised cap costs, and applies only when the person confirms there; the
+   * window never sends a confirmation.
+   */
+  research_caps_set(projectId: string, caps: ResearchCaps): Promise<ResearchCapsAnswer>;
+  /** The one line about web research limits that moved to new defaults, once; null after. */
+  research_limits_notice(): Promise<string | null>;
   /** Write-only: no command returns the key. */
   search_key_set(service: SearchService, key: string): Promise<null>;
   search_key_delete(service: SearchService): Promise<null>;
@@ -156,6 +177,9 @@ export function pendingCommands(client: CoreClient | null): PendingCommands {
     research_source_set: carried((core, source: SearchSource) => core.research_source_set(source)),
     research_consent_ask: carried((core, source: SearchSource) => core.research_consent_ask(source)),
     research_consent_withdraw: carried((core) => core.research_consent_withdraw()),
+    research_status: carried((core, projectId: string) => core.research_status(projectId)),
+    research_caps_set: carried((core, projectId: string, caps: ResearchCaps) => core.research_caps_set(projectId, caps)),
+    research_limits_notice: carried((core) => core.research_limits_notice()),
     search_key_set: carried((core, service: SearchService, key: string) => core.search_key_set(service, key)),
     search_key_delete: carried((core, service: SearchService) => core.search_key_delete(service)),
     search_key_status: carried((core, service: SearchService) => core.search_key_status(service)),
