@@ -776,6 +776,7 @@ mod tests {
                     unit: unit.to_owned(),
                     note: note.map(str::to_owned),
                     requirement: requirement.map(str::to_owned),
+                    name: None,
                 }
             };
         guessed.guesses = vec![
@@ -793,6 +794,7 @@ mod tests {
                 unit: String::new(),
                 note: None,
                 requirement: Some("sample_phone_usb_c".to_owned()),
+                name: None,
             },
             size("Tilt", 15.0, "deg", None, None),
         ];

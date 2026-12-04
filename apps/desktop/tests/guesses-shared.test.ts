@@ -20,14 +20,16 @@ const fixture = JSON.parse(
 ) as Fixture;
 
 describe("the guesses of the shared fixture", () => {
-  it("are the core's entries, in the core's order", () => {
+  it("are the core's entries, in the core's order, each size by its name", () => {
     const proof = proofOf(fixture.result);
     const window = proof.guesses.map((guess) => ({
+      name: guess.param,
       label: guess.label,
       value: guess.value,
       requirement: guess.line === null ? null : (guess.line.split(":")[1] ?? null),
     }));
     const core = fixture.entries.map((entry) => ({
+      name: entry.name ?? null,
       label: entry.label,
       value: entry.value === null || entry.value === undefined ? null : sized(entry.value, entry.unit ?? ""),
       requirement: entry.requirement ?? null,

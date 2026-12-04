@@ -20,6 +20,8 @@
 //!   [`LABEL_CHARS`], a requirement's note to [`NOTE_CHARS`], a question to
 //!   [`QUESTION_CHARS`]. A question is made readable as in the window (`readable`): ids in
 //!   quotes or backticks become words.
+//! - A guessed size names its parameter (`name`): what a report of a print and a proof of a guess
+//!   are keyed by. An entry with no size behind it has none.
 //! - A value is written with at most three decimals; degrees as "°", a count or a ratio with
 //!   no unit word ([`Guess::words`]). "deg" is only the stored unit's name.
 //! - The line of an entry is the same in the native confirmation, the Print review and the
@@ -111,6 +113,10 @@ pub struct Guess {
     /// guessed size no requirement lists.
     #[serde(default)]
     pub requirement: Option<String>,
+    /// The name of the guessed size (its parameter); `None` for a question with no size
+    /// behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl Guess {
@@ -182,12 +188,6 @@ fn number(value: f64) -> String {
 
 /// The guesses of `result`, in the order of the module's guarantees.
 pub fn guesses(result: &EngineResult) -> Vec<Guess> {
-    named(result).into_iter().map(|(_, guess)| guess).collect()
-}
-
-/// [`guesses`], each with the name of its guessed size (`None` for a question with no size
-/// behind it).
-pub(crate) fn named(result: &EngineResult) -> Vec<(Option<String>, Guess)> {
     let questions = result.questions.as_deref().unwrap_or_default();
     let unlisted_id = |requirement: &str, params: &[String]| {
         requirement
@@ -202,18 +202,16 @@ pub(crate) fn named(result: &EngineResult) -> Vec<(Option<String>, Guess)> {
     };
     let size = |name: &str, requirement: Option<&str>| {
         let spec = &result.param_specs[name];
-        (
-            Some(name.to_owned()),
-            Guess {
-                label: crate::research::plain(&spec.label, LABEL_CHARS),
-                value: Some(result.params.get(name).copied().unwrap_or(spec.default)),
-                unit: spec.unit.clone(),
-                note: requirement.and_then(|id| note_of(result, id)),
-                requirement: requirement.map(str::to_owned),
-            },
-        )
+        Guess {
+            label: crate::research::plain(&spec.label, LABEL_CHARS),
+            value: Some(result.params.get(name).copied().unwrap_or(spec.default)),
+            unit: spec.unit.clone(),
+            note: requirement.and_then(|id| note_of(result, id)),
+            requirement: requirement.map(str::to_owned),
+            name: Some(name.to_owned()),
+        }
     };
-    let mut out: Vec<(Option<String>, Guess)> = Vec::new();
+    let mut out: Vec<Guess> = Vec::new();
     let mut names: Vec<&str> = Vec::new();
     // The questions a requirement or a device asks, in the engine's order.
     for question in questions {
@@ -230,20 +228,18 @@ pub(crate) fn named(result: &EngineResult) -> Vec<(Option<String>, Guess)> {
             .collect();
         if sized.is_empty() {
             let text = readable(&crate::research::plain(&question.text, QUESTION_CHARS));
-            out.push((
-                None,
-                Guess {
-                    label: if text.is_empty() {
-                        question.requirement.replace('_', " ")
-                    } else {
-                        text
-                    },
-                    value: None,
-                    unit: String::new(),
-                    note: None,
-                    requirement: Some(question.requirement.clone()),
+            out.push(Guess {
+                label: if text.is_empty() {
+                    question.requirement.replace('_', " ")
+                } else {
+                    text
                 },
-            ));
+                value: None,
+                unit: String::new(),
+                note: None,
+                requirement: Some(question.requirement.clone()),
+                name: None,
+            });
             continue;
         }
         for name in sized {
@@ -495,6 +491,12 @@ mod tests {
             Some("the bump, to where the back is flat. Then")
         );
         assert_eq!(found[0].requirement.as_deref(), Some("camera_height"));
+        // Each guessed size carries its parameter's name.
+        let names: Vec<Option<&str>> = found.iter().map(|g| g.name.as_deref()).collect();
+        assert_eq!(
+            names,
+            [Some("cam_h"), Some("cam_w"), Some("slots"), Some("lip")]
+        );
         assert_eq!(found[1].note, None);
         assert_eq!(found[2].requirement, None);
         // The lines: the fixed ask after the size, the note after it, never "To measure:".
@@ -572,6 +574,7 @@ mod tests {
                 unit: if kind == 'a' { "" } else { "mm" }.to_owned(),
                 note: None,
                 requirement: (kind != 'u').then(|| format!("r{index}")),
+                name: None,
             })
             .collect()
     }
@@ -675,6 +678,7 @@ mod tests {
             unit: unit.into(),
             note: None,
             requirement: None,
+            name: None,
         };
         assert_eq!(guess("deg", 30.0).words().unwrap(), "Angle 30°");
         assert_eq!(guess("count", 4.0).words().unwrap(), "Angle 4");

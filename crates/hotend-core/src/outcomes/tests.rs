@@ -464,7 +464,7 @@ fn a_test_pieces_decision_holds_what_its_region_tries() {
         .unwrap()
         .push(json!({"requirement": "lid_fit", "text": "t", "guessed_params": ["lid_gap"]}));
     let result: EngineResult = serde_json::from_value(value).unwrap();
-    let whole = decision_of(&result, None, &guesses::named(&result), None);
+    let whole = decision_of(&result, None, &guesses::guesses(&result), None);
     let refs = |decision: &Decision| -> Vec<String> {
         report_rows(decision)
             .into_iter()
@@ -500,7 +500,7 @@ fn a_test_pieces_decision_holds_what_its_region_tries() {
             },
         ]
     );
-    let piece = decision_of(&result, Some("camera"), &guesses::named(&result), None);
+    let piece = decision_of(&result, Some("camera"), &guesses::guesses(&result), None);
     assert_eq!(piece.test_piece.as_deref(), Some("camera"));
     assert_eq!(refs(&piece), ["fit:camera_fit", "size:cam_w"]);
     // The hash: the same fit printed the same way, or with another class or size.

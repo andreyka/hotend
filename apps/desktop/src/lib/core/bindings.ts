@@ -563,6 +563,11 @@ export type Guess = {
 	 *  guessed size no requirement lists.
 	 */
 	requirement?: string | null,
+	/**
+	 *  The name of the guessed size (its parameter); absent for a question with no size
+	 *  behind it.
+	 */
+	name?: string | null,
 };
 
 /**  The hand-off as it is set up now, for the settings page (`hotend_core::HandOffStatus`). */

@@ -1,5 +1,5 @@
 {
-  "about": "One engine result read by the core (src/guesses.rs) and the window (apps/desktop/tests/guesses-shared.test.ts): both must list these entries in this order, show these lines and keep this bound. A synthetic case of 100 x 60 x 10 mm around the sample phone: a guessed size whose requirement has a note, three more guessed sizes requirements rest on, a requirement not met (its size comes with the unlisted ones), a requirement that is itself a guess, a fit not yet tried that cannot be checked, a checkable fit (a note, no entry), two questions of the sample phone's data word for word, and two guessed sizes no requirement lists. Four entries with no size behind them and four sizes a requirement rests on: the six lines take turns between them, the unlisted sizes are counted. `picks`: which entries of a list get a line, both sides building entry i from letter i of `kinds` (a: no size behind it, s: a guessed size a requirement rests on, u: a guessed size no requirement lists).",
+  "about": "One engine result read by the core (src/guesses.rs) and the window (apps/desktop/tests/guesses-shared.test.ts): both must list these entries in this order, show these lines and keep this bound. A synthetic case of 100 x 60 x 10 mm around the sample phone: a guessed size whose requirement has a note, three more guessed sizes requirements rest on, a requirement not met (its size comes with the unlisted ones), a requirement that is itself a guess, a fit not yet tried that cannot be checked, a checkable fit (a note, no entry), two questions of the sample phone's data word for word, and two guessed sizes no requirement lists. Four entries with no size behind them and four sizes a requirement rests on: the six lines take turns between them, the unlisted sizes are counted. Each entry names its guessed size (`name`, null for an entry with no size behind it). `picks`: which entries of a list get a line, both sides building entry i from letter i of `kinds` (a: no size behind it, s: a guessed size a requirement rests on, u: a guessed size no requirement lists).",
   "guess_lines": 6,
   "result": {
     "protocol": 0,
@@ -131,17 +131,17 @@
     ]
   },
   "entries": [
-    {"label": "Camera width", "value": 60.0, "unit": "mm", "note": "width of the bump, to where the back is flat", "requirement": "camera_opening"},
-    {"label": "Button width", "value": 9.0, "unit": "mm", "note": null, "requirement": "button_opening"},
-    {"label": "Strap slot of case (12 mm) was guessed. Please measure it.", "value": null, "unit": "", "note": null, "requirement": "strap_slot"},
-    {"label": "Nobody has measured the snug fit (snap lid) between case and lid on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.", "value": null, "unit": "", "note": null, "requirement": "lid_snap"},
-    {"label": "Port width", "value": 12.0, "unit": "mm", "note": null, "requirement": "port_opening"},
-    {"label": "Lens ring", "value": 18.0, "unit": "mm", "note": null, "requirement": "lens_ring"},
-    {"label": "Sample phone (invented): Does the camera plateau fit the case's opening? Its 60 × 20 mm top face, the shape of its ends and the blend around it are estimates; its height (2.5 mm) and what is on it are stated. Print the opening alone first, or measure the plateau with a caliper.", "value": null, "unit": "", "note": null, "requirement": "sample_phone_camera_plateau"},
-    {"label": "Sample phone (invented): Does a plug go into the USB-C receptacle with the case on? Its centreline is taken as 4.6 mm from the back; the sample gives the 4.6 mm without naming the face. Look at the phone before you print the bottom wall.", "value": null, "unit": "", "note": null, "requirement": "sample_phone_usb_c"},
-    {"label": "Camera height", "value": 20.0, "unit": "mm", "note": null, "requirement": null},
-    {"label": "Angle", "value": 30.0, "unit": "deg", "note": null, "requirement": null},
-    {"label": "Lip", "value": 2.0, "unit": "mm", "note": null, "requirement": null}
+    {"name": "cam_w", "label": "Camera width", "value": 60.0, "unit": "mm", "note": "width of the bump, to where the back is flat", "requirement": "camera_opening"},
+    {"name": "btn_w", "label": "Button width", "value": 9.0, "unit": "mm", "note": null, "requirement": "button_opening"},
+    {"name": null, "label": "Strap slot of case (12 mm) was guessed. Please measure it.", "value": null, "unit": "", "note": null, "requirement": "strap_slot"},
+    {"name": null, "label": "Nobody has measured the snug fit (snap lid) between case and lid on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.", "value": null, "unit": "", "note": null, "requirement": "lid_snap"},
+    {"name": "port_w", "label": "Port width", "value": 12.0, "unit": "mm", "note": null, "requirement": "port_opening"},
+    {"name": "ring_d", "label": "Lens ring", "value": 18.0, "unit": "mm", "note": null, "requirement": "lens_ring"},
+    {"name": null, "label": "Sample phone (invented): Does the camera plateau fit the case's opening? Its 60 × 20 mm top face, the shape of its ends and the blend around it are estimates; its height (2.5 mm) and what is on it are stated. Print the opening alone first, or measure the plateau with a caliper.", "value": null, "unit": "", "note": null, "requirement": "sample_phone_camera_plateau"},
+    {"name": null, "label": "Sample phone (invented): Does a plug go into the USB-C receptacle with the case on? Its centreline is taken as 4.6 mm from the back; the sample gives the 4.6 mm without naming the face. Look at the phone before you print the bottom wall.", "value": null, "unit": "", "note": null, "requirement": "sample_phone_usb_c"},
+    {"name": "cam_h", "label": "Camera height", "value": 20.0, "unit": "mm", "note": null, "requirement": null},
+    {"name": "angle", "label": "Angle", "value": 30.0, "unit": "deg", "note": null, "requirement": null},
+    {"name": "lip", "label": "Lip", "value": 2.0, "unit": "mm", "note": null, "requirement": null}
   ],
   "lines": [
     "To measure: Strap slot of case (12 mm) was guessed. Please measure it.",

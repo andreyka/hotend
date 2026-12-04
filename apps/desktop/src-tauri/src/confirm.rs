@@ -1878,6 +1878,7 @@ mod tests {
             unit: "mm".to_owned(),
             note: note.map(str::to_owned),
             requirement: requirement.map(str::to_owned),
+            name: None,
         }
     }
 
@@ -1889,6 +1890,7 @@ mod tests {
             unit: String::new(),
             note: None,
             requirement: Some(requirement.to_owned()),
+            name: None,
         }
     }
 

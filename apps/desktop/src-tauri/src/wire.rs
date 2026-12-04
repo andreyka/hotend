@@ -1648,6 +1648,10 @@ pub struct Guess {
     /// guessed size no requirement lists.
     #[serde(default)]
     pub requirement: Option<String>,
+    /// The name of the guessed size (its parameter); absent for a question with no size
+    /// behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// What `print_confirm` answers: whether the person confirmed in the native dialog, and

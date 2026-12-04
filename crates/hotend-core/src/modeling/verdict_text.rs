@@ -967,6 +967,7 @@ pub(crate) mod tests {
             unit: "mm".into(),
             note: note.map(Into::into),
             requirement: requirement.map(Into::into),
+            name: None,
         }
     }
 
@@ -1058,6 +1059,7 @@ pub(crate) mod tests {
                 unit: String::new(),
                 note: None,
                 requirement: Some("sample_phone_usb_c".into()),
+                name: None,
             },
         );
         guesses.push(crate::guesses::Guess {
@@ -1066,6 +1068,7 @@ pub(crate) mod tests {
             unit: String::new(),
             note: None,
             requirement: Some("sample_phone_camera_plateau".into()),
+            name: None,
         });
         let asked = guess_rows(&guesses).unwrap();
         assert_eq!(asked.len(), 7);

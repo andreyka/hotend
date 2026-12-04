@@ -388,8 +388,8 @@ pub fn fits_of(result: &EngineResult) -> Vec<DecisionFit> {
 }
 
 /// A guess of the list as the decision keeps it.
-fn decision_guess(name: Option<&str>, guess: &Guess) -> DecisionGuess {
-    match (name, guess.value) {
+fn decision_guess(guess: &Guess) -> DecisionGuess {
+    match (guess.name.as_deref(), guess.value) {
         (Some(name), Some(value)) => DecisionGuess::Size {
             name: name.to_owned(),
             label: guess.label.clone(),
@@ -411,14 +411,11 @@ fn decision_guess(name: Option<&str>, guess: &Guess) -> DecisionGuess {
 pub fn decision_of(
     result: &EngineResult,
     test_piece: Option<&str>,
-    shown: &[(Option<String>, Guess)],
+    shown: &[Guess],
     sticking: Option<BTreeMap<String, Value>>,
 ) -> Decision {
     let mut fits = fits_of(result);
-    let mut entries: Vec<DecisionGuess> = shown
-        .iter()
-        .map(|(name, guess)| decision_guess(name.as_deref(), guess))
-        .collect();
+    let mut entries: Vec<DecisionGuess> = shown.iter().map(decision_guess).collect();
     if let Some(piece) = test_piece {
         let tests: BTreeSet<&str> = result
             .test_pieces
@@ -500,7 +497,7 @@ pub(crate) fn decision_for(
     let record = store.slice(&job.project_id, job.version, &job.profile_hash)?;
     let piece = record.as_ref().and_then(test_piece_of);
     Ok(result_of(data, &job.project_id, job.version)
-        .map(|result| decision_of(&result, piece.as_deref(), &guesses::named(&result), None)))
+        .map(|result| decision_of(&result, piece.as_deref(), &guesses::guesses(&result), None)))
 }
 
 /// The rows of the report form for a decision: its fits, then its guesses.

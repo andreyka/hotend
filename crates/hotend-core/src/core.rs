@@ -1643,7 +1643,7 @@ impl Core {
         Ok(crate::outcomes::decision_of(
             &detail.result,
             piece.as_deref(),
-            &crate::guesses::named(&detail.result),
+            &crate::guesses::guesses(&detail.result),
             sticking,
         ))
     }
