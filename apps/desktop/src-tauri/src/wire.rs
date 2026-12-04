@@ -2142,6 +2142,19 @@ pub struct ResearchStatus {
     pub service_host: String,
     pub key_present: bool,
     pub keyless: bool,
+    /// What a cap above its default costs, for the chosen source and provider.
+    pub raised_cap_cost: String,
+    pub cap_defaults: CapNumbers,
+    pub cap_ceilings: CapNumbers,
+}
+
+/// One number for each cap a person changes (`hotend_core::CapNumbers`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct CapNumbers {
+    pub searches_per_message: u32,
+    pub fetches_per_message: u32,
+    pub searches_per_project: u32,
+    pub fetches_per_project: u32,
 }
 
 /// The caps `research_caps_set` changes (`hotend_core::ResearchCaps`); a missing one stays.

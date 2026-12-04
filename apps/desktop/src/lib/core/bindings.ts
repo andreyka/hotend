@@ -347,6 +347,14 @@ export type CalibrationUpdate = {
 	table: Value,
 };
 
+/**  One number for each cap a person changes (`hotend_core::CapNumbers`). */
+export type CapNumbers = {
+	searches_per_message: number,
+	fetches_per_message: number,
+	searches_per_project: number,
+	fetches_per_project: number,
+};
+
 export type CardRef = {
 	card: string,
 	args: { [key in string]: Value },
@@ -1448,6 +1456,10 @@ export type ResearchStatus = {
 	service_host: string,
 	key_present: boolean,
 	keyless: boolean,
+	/**  What a cap above its default costs, for the chosen source and provider. */
+	raised_cap_cost: string,
+	cap_defaults: CapNumbers,
+	cap_ceilings: CapNumbers,
 };
 
 /**

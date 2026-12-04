@@ -14,6 +14,7 @@ import { toApiError, type ApiError } from "@/lib/core";
 import {
   isNotAvailable,
   type PrinterLanSetup,
+  type CapNumbers,
   type ResearchCaps,
   type ResearchStatus,
   type SearchService,
@@ -471,13 +472,9 @@ function ServiceKey({
   );
 }
 
-// The web research caps: the defaults and the hard ceilings of hotend_core (settings.rs,
-// egress::research). Only the core decides; these say which field is above its default and
-// how far a field goes.
-const CAP_DEFAULTS = { searches_per_message: 10, fetches_per_message: 6, searches_per_project: 20, fetches_per_project: 12 } as const;
-type CapName = keyof typeof CAP_DEFAULTS;
-const PER_MESSAGE_CEILING = 10;
-const PER_PROJECT_CEILING = 200;
+// The four web research caps. Their defaults, ceilings and the cost of a raised one come
+// with the core's status; only the core decides.
+type CapName = keyof CapNumbers;
 const NO_CAPS: ResearchCaps = { searches_per_message: null, fetches_per_message: null, searches_per_project: null, fetches_per_project: null };
 
 function capsOf(status: ResearchStatus): Record<CapName, number> {
@@ -534,42 +531,45 @@ function ResearchLimits({ projectId }: { projectId: string }) {
     });
   };
 
-  const field = (name: CapName, min: number, ceiling: number, note: string | null) => (
-    <Row key={name} label={H.research.caps[name]} top>
-      <div className="space-y-1">
-        <NumberField
-          key={`${name}-${answers}`}
-          label={H.research.caps[name]}
-          stepper
-          min={min}
-          max={ceiling}
-          step={1}
-          value={caps[name]}
-          disabled={busy}
-          onValueCommitted={(value) => {
-            change(name, value);
-          }}
-          data-testid={`research-cap-${name}`}
-        />
-        {note ? <p className="t-caption text-app-text-2">{note}</p> : null}
-        <p className="t-caption text-app-text-2" data-testid={`research-cap-${name}-room`}>
-          {caps[name] >= ceiling ? H.research.atCeiling(ceiling) : H.research.upTo(ceiling)}
-        </p>
-        {caps[name] > CAP_DEFAULTS[name] ? (
-          <p className="t-caption max-w-[60ch] text-app-text-2" data-testid={`research-cap-${name}-cost`}>
-            {H.research.raisedCost}
+  const field = (name: CapName, min: number, note: string | null) => {
+    const ceiling = status.cap_ceilings[name];
+    return (
+      <Row key={name} label={H.research.caps[name]} top>
+        <div className="space-y-1">
+          <NumberField
+            key={`${name}-${answers}`}
+            label={H.research.caps[name]}
+            stepper
+            min={min}
+            max={ceiling}
+            step={1}
+            value={caps[name]}
+            disabled={busy}
+            onValueCommitted={(value) => {
+              change(name, value);
+            }}
+            data-testid={`research-cap-${name}`}
+          />
+          {note ? <p className="t-caption text-app-text-2">{note}</p> : null}
+          <p className="t-caption text-app-text-2" data-testid={`research-cap-${name}-room`}>
+            {caps[name] >= ceiling ? H.research.atCeiling(ceiling) : H.research.upTo(ceiling)}
           </p>
-        ) : null}
-      </div>
-    </Row>
-  );
+          {caps[name] > status.cap_defaults[name] ? (
+            <p className="t-caption max-w-[60ch] text-app-text-2" data-testid={`research-cap-${name}-cost`}>
+              {status.raised_cap_cost}
+            </p>
+          ) : null}
+        </div>
+      </Row>
+    );
+  };
 
   return (
     <div className="space-y-3" data-testid="research-limits">
-      {field("searches_per_message", 1, PER_MESSAGE_CEILING, H.research.perMessage)}
-      {field("fetches_per_message", 0, PER_MESSAGE_CEILING, H.research.perMessage)}
-      {field("searches_per_project", 1, PER_PROJECT_CEILING, H.research.used(status.searches_used, status.searches_cap))}
-      {field("fetches_per_project", 0, PER_PROJECT_CEILING, H.research.used(status.fetches_used, status.fetches_cap))}
+      {field("searches_per_message", 1, H.research.perMessage)}
+      {field("fetches_per_message", 0, H.research.perMessage)}
+      {field("searches_per_project", 1, H.research.used(status.searches_used, status.searches_cap))}
+      {field("fetches_per_project", 0, H.research.used(status.fetches_used, status.fetches_cap))}
       <Row label={H.research.stored}>
         <p className="t-ui text-app-text-2" data-testid="research-stored">
           {H.research.storedUsed(Math.round(status.result_bytes / 1024), Math.round(status.result_bytes_cap / 1024))}

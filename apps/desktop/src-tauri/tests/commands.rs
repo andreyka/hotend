@@ -1864,12 +1864,22 @@ async fn a_research_cap_is_raised_only_in_the_native_dialog() {
     let shown = fx.prompt.last();
     assert_eq!(shown.title, "Raise web research limits?");
     assert_eq!(shown.confirm_label, "Raise");
+    // The cost is the core's sentence for the chosen source, as the status carries it.
+    let cost = answer["status"]["raised_cap_cost"].as_str().unwrap();
+    assert!(
+        cost.contains("stays in the project's conversation"),
+        "{cost}"
+    );
     assert_eq!(
         shown.body,
         format!(
-            "Page reads per message: from 6 to 10\nSearches in this project: from 8 to 40\n\n{}",
-            hotend_core::RAISED_CAP_COST
+            "Page reads per message: from 6 to 10\nSearches in this project: from 8 to 40\n\n{cost}"
         )
+    );
+    assert_eq!(answer["status"]["cap_defaults"]["fetches_per_message"], 6);
+    assert_eq!(
+        answer["status"]["cap_ceilings"]["searches_per_project"],
+        200
     );
 
     // A shell that cannot draw the dialog refuses a raise and still lowers.

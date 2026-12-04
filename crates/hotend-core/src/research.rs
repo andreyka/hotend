@@ -200,7 +200,32 @@ pub struct ResearchStatus {
     pub key_present: bool,
     /// Whether the chosen service is used without a key (Keenable's keyless trial path).
     pub keyless: bool,
+    /// What a cap above its default costs, for the chosen source and provider
+    /// ([`raised_cap_cost`]): shown next to such a cap and in the confirmation that raises one.
+    pub raised_cap_cost: String,
+    /// The default of each cap: per message the built-in default, per project the default
+    /// every project follows (`Settings.research`).
+    pub cap_defaults: CapNumbers,
+    /// The hard ceiling of each cap.
+    pub cap_ceilings: CapNumbers,
 }
+
+/// One number for each of the four caps a person changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapNumbers {
+    pub searches_per_message: u32,
+    pub fetches_per_message: u32,
+    pub searches_per_project: u32,
+    pub fetches_per_project: u32,
+}
+
+/// The hard ceilings of the caps.
+pub const CAP_CEILINGS: CapNumbers = CapNumbers {
+    searches_per_message: crate::egress::research::MAX_USES_PER_TURN,
+    fetches_per_message: crate::egress::research::MAX_USES_PER_TURN,
+    searches_per_project: MAX_RESEARCH_PER_PROJECT,
+    fetches_per_project: MAX_RESEARCH_PER_PROJECT,
+};
 
 impl ResearchStatus {
     /// Whether a run gets a grant at all.
@@ -328,11 +353,43 @@ impl ResearchCaps {
     }
 }
 
-/// What a cap above its default costs the maker, in plain words: the same sentence in the
-/// window, next to such a cap, and in the confirmation that raises one.
-pub const RAISED_CAP_COST: &str = "Each search costs you about $0.01 in search fees, and each \
-     search or page read stays in the project's conversation and is read again with every \
-     later message.";
+/// What a cap above its default costs the maker, in plain words, for the chosen source: the
+/// provider's own search fee (from [`search_fee`]), or a search service's allowance, which
+/// is that service's own; and, for every source, that each result is read again with every
+/// later message. The window shows it next to such a cap, and the confirmation that raises
+/// one (in the window and at a terminal) shows it as written.
+pub fn raised_cap_cost(
+    provider: Option<ProviderKind>,
+    source: SearchSource,
+    key_present: bool,
+) -> String {
+    match source.service() {
+        Some(service) if service.keyless() && !key_present => format!(
+            "Each search and page read counts against {}'s free trial of 1,000 requests an \
+             hour, shared by everyone on this internet address, and stays in the project's \
+             conversation, where it is read again with every later message.",
+            service.label()
+        ),
+        Some(service) => format!(
+            "Each search and page read counts against your {} account's allowance, and stays \
+             in the project's conversation, where it is read again with every later message.",
+            service.label()
+        ),
+        None if source == SearchSource::BuiltIn && search_fee(provider, 1) > 0 => {
+            let cents = search_fee(provider, 1).div_ceil(10_000);
+            format!(
+                "Each search costs you about ${}.{:02} in search fees at your AI provider, and \
+                 each search or page read stays in the project's conversation and is read \
+                 again with every later message.",
+                cents / 100,
+                cents % 100
+            )
+        }
+        None => "Each search or page read stays in the project's conversation and is read \
+                 again with every later message."
+            .to_owned(),
+    }
+}
 
 /// Where the person raises a project's caps, as the notes block and the status name it.
 pub(crate) const RAISE_IN_SETTINGS: &str = "Settings (AI model, Web research)";
@@ -582,6 +639,14 @@ pub fn status_with_key_state(
         service_host: service.map_or_else(String::new, |s| s.host().to_owned()),
         key_present,
         keyless: service.is_some_and(SearchService::keyless) && key == SearchKeyState::Absent,
+        raised_cap_cost: raised_cap_cost(provider, source, key_present),
+        cap_defaults: CapNumbers {
+            searches_per_message: ResearchSettings::default().searches_per_turn,
+            fetches_per_message: ResearchSettings::default().fetches_per_turn,
+            searches_per_project: global.searches_per_project,
+            fetches_per_project: global.fetches_per_project,
+        },
+        cap_ceilings: CAP_CEILINGS,
     }
 }
 
@@ -3216,6 +3281,88 @@ mod tests {
     /// The used-up line names the cap that ran out, keeps the model off the web tools it
     /// covers, and gives it the place where the maker raises a cap; the status says the same
     /// to the person.
+    #[test]
+    fn the_cost_of_a_raised_cap_is_the_chosen_sources_own() {
+        let row_of = |settings: &Settings| {
+            let (_tmp, db, project) = store();
+            status(settings, &db.research_row(&project).unwrap())
+        };
+        let stays = "stays in the project's conversation";
+        // The provider's own search: its fee per search, from its rule.
+        let anthropic = settings(ProviderKind::Anthropic);
+        let built_in = row_of(&anthropic);
+        assert_eq!(
+            built_in.raised_cap_cost,
+            "Each search costs you about $0.01 in search fees at your AI provider, and each \
+             search or page read stays in the project's conversation and is read again with \
+             every later message."
+        );
+        assert_eq!(
+            built_in.raised_cap_cost,
+            raised_cap_cost(Some(ProviderKind::Anthropic), SearchSource::BuiltIn, false)
+        );
+        // A search service: its own allowance, never the provider's price.
+        for (source, key, words) in [
+            (
+                SearchSource::Tavily,
+                true,
+                "your Tavily account's allowance",
+            ),
+            (
+                SearchSource::Keenable,
+                true,
+                "your Keenable account's allowance",
+            ),
+            (
+                SearchSource::Keenable,
+                false,
+                "Keenable's free trial of 1,000 requests",
+            ),
+        ] {
+            for provider in [ProviderKind::Anthropic, ProviderKind::Ollama] {
+                let text = raised_cap_cost(Some(provider), source, key);
+                assert!(text.contains(words), "{text}");
+                assert!(text.contains(stays) && !text.contains('$'), "{text}");
+            }
+        }
+        let mut tavily = anthropic.clone();
+        tavily.research.source = SearchSource::Tavily;
+        let (_tmp, db, project) = store();
+        let through = status_with_key(&tavily, &db.research_row(&project).unwrap(), true);
+        assert!(through.raised_cap_cost.contains("Tavily"), "{through:?}");
+        // No search fee to name: only what stays in the conversation.
+        for (provider, source) in [
+            (Some(ProviderKind::Ollama), SearchSource::BuiltIn),
+            (None, SearchSource::BuiltIn),
+            (Some(ProviderKind::Anthropic), SearchSource::Off),
+        ] {
+            let text = raised_cap_cost(provider, source, false);
+            assert!(text.starts_with("Each search or page read stays"), "{text}");
+        }
+        // The defaults and the ceilings come with the status.
+        assert_eq!(
+            built_in.cap_defaults,
+            CapNumbers {
+                searches_per_message: 10,
+                fetches_per_message: 6,
+                searches_per_project: 20,
+                fetches_per_project: 12,
+            }
+        );
+        assert_eq!(
+            built_in.cap_ceilings,
+            CapNumbers {
+                searches_per_message: 10,
+                fetches_per_message: 10,
+                searches_per_project: 200,
+                fetches_per_project: 200,
+            }
+        );
+        let mut more = anthropic.clone();
+        more.research.searches_per_project = 30;
+        assert_eq!(row_of(&more).cap_defaults.searches_per_project, 30);
+    }
+
     #[test]
     fn the_used_up_line_says_which_cap_ran_out_and_where_it_is_raised() {
         let on = settings(ProviderKind::Anthropic);

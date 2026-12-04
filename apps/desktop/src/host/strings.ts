@@ -235,9 +235,6 @@ export const H = {
     perMessage: "Holds for every project.",
     atCeiling: (ceiling: number) => `Already at its ceiling of ${ceiling}: it can only be lowered.`,
     upTo: (ceiling: number) => `Up to ${ceiling}.`,
-    // The same sentence as the native dialog's (hotend_core::RAISED_CAP_COST).
-    raisedCost:
-      "Each search costs you about $0.01 in search fees, and each search or page read stays in the project's conversation and is read again with every later message.",
     stored: "Web results kept",
     storedUsed: (used: number, cap: number) => `${used} of ${cap} kB, read again with every message.`,
     raiseNote: "Raising a limit asks in a window of Hotend's own, which says what it costs. Lowering applies at once.",

@@ -466,6 +466,9 @@ describe("Settings, Web research", () => {
 
 describe("Settings, Web research limits", () => {
   const PROJECT_ID = "p-grinder";
+  // The core's sentence for the chosen source, as the status carries it: the window has no copy.
+  const COST =
+    "Each search and page read counts against Keenable's free trial of 1,000 requests an hour, shared by everyone on this internet address, and stays in the project's conversation, where it is read again with every later message.";
   const status = (change: Partial<ResearchStatus> = {}): ResearchStatus => ({
     state: "on",
     message: "Web research is on.",
@@ -496,6 +499,9 @@ describe("Settings, Web research limits", () => {
     service_host: "api.keenable.ai",
     key_present: false,
     keyless: true,
+    raised_cap_cost: COST,
+    cap_defaults: { searches_per_message: 10, fetches_per_message: 6, searches_per_project: 20, fetches_per_project: 12 },
+    cap_ceilings: { searches_per_message: 10, fetches_per_message: 10, searches_per_project: 200, fetches_per_project: 200 },
     ...change,
   });
   const NO_CAPS: ResearchCaps = { searches_per_message: null, fetches_per_message: null, searches_per_project: null, fetches_per_project: null };
@@ -543,7 +549,7 @@ describe("Settings, Web research limits", () => {
     );
     expect(screen.getByTestId("research-cap-fetches_per_message-room").textContent).toBe("Up to 10.");
     // Every cap at its default: no cost line.
-    expect(screen.queryByText(H.research.raisedCost)).toBeNull();
+    expect(screen.queryByText(COST)).toBeNull();
   });
 
   it("lowers a cap at once and leaves a raise to the shell's dialog", async () => {
@@ -577,13 +583,52 @@ describe("Settings, Web research limits", () => {
       standInPending({ research_source_options: vi.fn(options), research_status: vi.fn(() => Promise.resolve(status({ searches_cap: 40 }))), research_caps_set: set }),
       <ResearchSection projectId={PROJECT_ID} />,
     );
-    expect(screen.getByTestId("research-cap-searches_per_project-cost").textContent).toBe(H.research.raisedCost);
+    expect(screen.getByTestId("research-cap-searches_per_project-cost").textContent).toBe(COST);
     expect(screen.queryByTestId("research-cap-fetches_per_message-cost")).toBeNull();
     await commit(capField(H.research.caps.fetches_per_message), "9");
     expect(set).toHaveBeenCalledWith(PROJECT_ID, { ...NO_CAPS, fetches_per_message: 9 });
-    expect(screen.getByTestId("research-cap-fetches_per_message-cost").textContent).toBe(H.research.raisedCost);
+    expect(screen.getByTestId("research-cap-fetches_per_message-cost").textContent).toBe(COST);
     expect(screen.queryByTestId("research-cap-searches_per_project-cost")).toBeNull();
-    expect(H.research.raisedCost).toContain("about $0.01 in search fees");
+  });
+
+  it("takes the defaults, the ceilings and the cost from the core's status", async () => {
+    const own = "Each search costs you about $0.03 in search fees at your AI provider.";
+    await show(
+      standInPending({
+        research_source_options: vi.fn(options),
+        research_status: vi.fn(() =>
+          Promise.resolve(
+            status({
+              searches_cap: 25,
+              fetches_per_turn: 4,
+              raised_cap_cost: own,
+              cap_defaults: { searches_per_message: 10, fetches_per_message: 6, searches_per_project: 30, fetches_per_project: 12 },
+              cap_ceilings: { searches_per_message: 8, fetches_per_message: 4, searches_per_project: 50, fetches_per_project: 50 },
+            }),
+          ),
+        ),
+      }),
+      <ResearchSection projectId={PROJECT_ID} />,
+    );
+    // 25 is under this default of 30: no cost line.
+    expect(screen.queryByTestId("research-cap-searches_per_project-cost")).toBeNull();
+    expect(screen.getByTestId("research-cap-searches_per_project-room").textContent).toBe("Up to 50.");
+    expect(screen.getByTestId("research-cap-fetches_per_message-room").textContent).toBe(
+      "Already at its ceiling of 4: it can only be lowered.",
+    );
+    expect(screen.getByTestId("research-cap-searches_per_message-room").textContent).toBe(
+      "Already at its ceiling of 8: it can only be lowered.",
+    );
+    expect(screen.queryByText(own)).toBeNull();
+    cleanup();
+    await show(
+      standInPending({
+        research_source_options: vi.fn(options),
+        research_status: vi.fn(() => Promise.resolve(status({ searches_cap: 40, raised_cap_cost: own }))),
+      }),
+      <ResearchSection projectId={PROJECT_ID} />,
+    );
+    expect(screen.getByTestId("research-cap-searches_per_project-cost").textContent).toBe(own);
   });
 
   it("asks for a project when Settings was not opened from one", async () => {

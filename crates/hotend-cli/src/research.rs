@@ -536,11 +536,11 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
                 .await?;
             println!("project {}  {}", found.id, render::clean(&found.name));
             print!("{}", status_text(&status));
-            let defaults = core.settings_get().await?.research;
+            let defaults = status.cap_defaults;
             if status.searches_cap > defaults.searches_per_project
                 || status.fetches_cap > defaults.fetches_per_project
             {
-                println!("{}", hotend_core::RAISED_CAP_COST);
+                println!("{}", status.raised_cap_cost);
             }
             Ok(())
         }

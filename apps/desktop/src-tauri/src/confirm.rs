@@ -602,7 +602,10 @@ pub(crate) async fn confirm_research_caps(
         });
     }
     let _open = lock.try_hold()?;
-    let text = Arc::new(research_caps_text(&caps.changes(&status)));
+    let text = Arc::new(research_caps_text(
+        &caps.changes(&status),
+        &status.raised_cap_cost,
+    ));
     let (asker, asked) = (Arc::clone(prompt), Arc::clone(&text));
     let answer = tokio::task::spawn_blocking(move || asker.ask(&asked))
         .await
@@ -621,14 +624,15 @@ pub(crate) async fn confirm_research_caps(
 }
 
 /// The dialog for raising web research caps: each cap that changes, from what to what, and
-/// what a raised cap costs (`hotend_core::RAISED_CAP_COST`, the window's sentence beside it).
-pub fn research_caps_text(changes: &[CapChange]) -> ConfirmationText {
+/// what a raised cap costs (`ResearchStatus.raised_cap_cost`, the core's sentence for the
+/// chosen source, which the window shows beside such a cap).
+pub fn research_caps_text(changes: &[CapChange], cost: &str) -> ConfirmationText {
     let mut body: Vec<String> = changes
         .iter()
         .map(|change| format!("{}: from {} to {}", change.label, change.from, change.to))
         .collect();
     body.push(String::new());
-    body.push(hotend_core::RAISED_CAP_COST.to_owned());
+    body.push(cost.to_owned());
     ConfirmationText {
         title: "Raise web research limits?".to_owned(),
         body: body.join("\n"),

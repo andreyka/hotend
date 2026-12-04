@@ -51,6 +51,7 @@ export type PrinterShellEvent = Extract<ShellEvent, { channel: "printer" }>;
 // ---- where web research comes from (carried by the shell) -----------------------------
 
 export type {
+  CapNumbers,
   ResearchCaps,
   ResearchCapsAnswer,
   ResearchConsentAnswer,

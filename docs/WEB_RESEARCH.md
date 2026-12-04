@@ -215,9 +215,18 @@ to the default is stored as none, so it follows the default again. No agent tool
 note or model script reaches it, and `settings_set` from the window keeps the research
 settings as they are (`research_flow_tests.rs`, `nothing_a_run_says_or_writes_raises_a_cap`;
 the desktop's `a_research_cap_is_raised_only_in_the_native_dialog`). A cap above its
-default is shown with what it costs: "Each search costs you about $0.01 in search fees, and
-each search or page read stays in the project's conversation and is read again with every
-later message." (`research::RAISED_CAP_COST`).
+default is shown with what it costs, in the core's words for the chosen source and provider
+(`research::raised_cap_cost`, returned as `ResearchStatus.raised_cap_cost`): with the
+provider's own search its fee per search ("Each search costs you about $0.01 in search fees
+at your AI provider, and each search or page read stays in the project's conversation and is
+read again with every later message." for Anthropic); through a search service that
+service's own allowance ("Each search and page read counts against your Tavily account's
+allowance, and stays in the project's conversation, ...", or Keenable's free trial of 1,000
+requests an hour without a key); with no fee to name, only that each result stays in the
+conversation. The window, the native dialog and the command line show that one sentence.
+`ResearchStatus.cap_defaults` and `cap_ceilings` give each cap's default (per message the
+built-in default, per project the default every project follows) and its hard ceiling, so
+the window holds no copy of either.
 
 Per project, `ProjectResearch`: `enabled` (none follows `default_on`), `allowed_domains` or
 `blocked_domains` (lower-case host names with at least two labels; no scheme, port, path,
