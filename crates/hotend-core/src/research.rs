@@ -2306,7 +2306,7 @@ mod tests {
         assert_eq!(state(&on), ResearchState::On);
         let status_on = status(&on, &row());
         assert!(status_on.search && status_on.fetch && status_on.granted());
-        assert_eq!((status_on.searches_cap, status_on.fetches_cap), (8, 6));
+        assert_eq!((status_on.searches_cap, status_on.fetches_cap), (20, 12));
 
         // Not chosen, not supported, switched off, not agreed to: no grant, and a sentence.
         let mut none = on.clone();
@@ -2337,7 +2337,7 @@ mod tests {
 
         // The allowance: a used-up project gets no provider search any more (before, it
         // kept its entries and was only told not to search).
-        store.add_research_use(&project, 7, 5, 7, 1000).unwrap();
+        store.add_research_use(&project, 19, 11, 19, 1000).unwrap();
         assert_eq!(state(&on), ResearchState::On);
         // What is left is less than a message's caps: the run gets what is left.
         assert_eq!(run_allowance(&status(&on, &row())), (1, 1));
@@ -2352,23 +2352,24 @@ mod tests {
         let through_service = status(&service, &row());
         assert_eq!(through_service.state, ResearchState::BudgetUsed);
         assert!(through_service.search);
-        assert_eq!(used.search_fee_micro_usd, 80_000);
-        store.add_research_use(&project, 3, 0, 3, 0).unwrap();
+        assert_eq!(used.search_fee_micro_usd, 200_000);
+        // Stopped at the cap plus one message's searches (20 + 10).
+        store.add_research_use(&project, 10, 0, 10, 0).unwrap();
         let stopped = status(&on, &row());
         assert_eq!(stopped.state, ResearchState::Stopped);
         assert!(!stopped.granted());
         // The project's own cap lifts it again.
         store
-            .set_research_settings(&project, &json!({"searches_per_project": 30}))
+            .set_research_settings(&project, &json!({"searches_per_project": 40}))
             .unwrap();
         assert_eq!(state(&on), ResearchState::On);
-        // Result bytes count the same way.
+        // Result bytes count the same way: 768 kB, and stopped at half as much again.
         store
-            .add_research_use(&project, 0, 0, 0, 1536 * 1024)
+            .add_research_use(&project, 0, 0, 0, 768 * 1024)
             .unwrap();
         assert_eq!(state(&on), ResearchState::BudgetUsed);
         store
-            .add_research_use(&project, 0, 0, 0, 800 * 1024)
+            .add_research_use(&project, 0, 0, 0, 384 * 1024)
             .unwrap();
         assert_eq!(state(&on), ResearchState::Stopped);
     }
@@ -2393,7 +2394,7 @@ mod tests {
         let on = settings(ProviderKind::Anthropic);
         let planned = plan(&store, &on, &project, "run2").unwrap();
         let grant = planned.grant.unwrap();
-        assert_eq!((grant.searches_per_turn, grant.fetches_per_turn), (3, 2));
+        assert_eq!((grant.searches_per_turn, grant.fetches_per_turn), (10, 6));
         assert_eq!(
             planned.agent,
             json!({"search": true, "fetch": true, "cache_ttl": "1h", "notes": "", "shape": null,
@@ -2442,7 +2443,7 @@ mod tests {
         );
 
         // Close to the project's caps the run gets what is left, not a whole message's caps.
-        store.add_research_use(&project, 7, 5, 0, 0).unwrap();
+        store.add_research_use(&project, 19, 11, 0, 0).unwrap();
         let planned = plan(&store, &on, &project, "run6").unwrap();
         let grant = planned.grant.unwrap();
         assert_eq!((grant.searches_per_turn, grant.fetches_per_turn), (1, 1));
@@ -2972,7 +2973,7 @@ mod tests {
     fn the_notes_shown_are_kept_per_provider() {
         let (_tmp, store, project) = store();
         let anthropic = settings(ProviderKind::Anthropic);
-        store.add_research_use(&project, 8, 0, 8, 0).unwrap();
+        store.add_research_use(&project, 20, 0, 20, 0).unwrap();
         let first = plan(&store, &anthropic, &project, "run1").unwrap();
         let block = first.agent["notes"].as_str().unwrap().to_owned();
         assert!(block.contains("used up"), "{block}");
@@ -3010,7 +3011,7 @@ mod tests {
     fn a_shown_hash_without_its_provider_gives_the_notes_once_more() {
         let (_tmp, store, project) = store();
         let anthropic = settings(ProviderKind::Anthropic);
-        store.add_research_use(&project, 8, 0, 8, 0).unwrap();
+        store.add_research_use(&project, 20, 0, 20, 0).unwrap();
         let first = plan(&store, &anthropic, &project, "run1").unwrap();
         let block = first.agent["notes"].as_str().unwrap().to_owned();
         // As an older build stored it: the hash of the block alone.
@@ -3044,7 +3045,7 @@ mod tests {
         // The real order: plan, the run uses the allowance, the run is remembered, plan.
         let first = plan(&store, &on, &project, "run1").unwrap();
         assert_eq!(first.agent["notes"], "");
-        store.add_research_use(&project, 8, 0, 8, 0).unwrap();
+        store.add_research_use(&project, 20, 0, 20, 0).unwrap();
         remember_run(&store, &project, &first.shown, Some("0123456789abcdef")).unwrap();
         let second = plan(&store, &on, &project, "run2").unwrap();
         assert_eq!(second.status.state, ResearchState::BudgetUsed);
@@ -3561,7 +3562,7 @@ mod tests {
                 "stopped at the project's limit",
                 ResearchState::Stopped,
                 Box::new(|_, store, project| {
-                    store.add_research_use(project, 11, 0, 11, 4000).unwrap();
+                    store.add_research_use(project, 30, 0, 30, 4000).unwrap();
                 }),
             ),
         ];

@@ -77,8 +77,8 @@ research notes block of section 5, which holds no address and no text a page wro
   the agent's marker only an exact `cache_control` (`ephemeral`, optional `ttl` of `5m` or
   `1h`) is copied.
 - A run is held exactly to its grant: at most `searches_per_turn` searches and
-  `fetches_per_turn` fetches per message (defaults 3 and 2), or what the project has left of
-  `searches_per_project` / `fetches_per_project` (defaults 8 and 6) when that is less; the
+  `fetches_per_turn` fetches per message (defaults 10 and 6), or what the project has left of
+  `searches_per_project` / `fetches_per_project` (defaults 20 and 12) when that is less; the
   core works the grant out before each run (`research::run_allowance`). The egress keeps
   what the run has left of each kind: the grant less what it was charged.
 - `max_uses` lets the provider run exactly what is left. The provider counts `max_uses` per
@@ -164,14 +164,29 @@ Global, `Settings.research` (`settings.rs`):
 | `acknowledged_at_ms` | none | set by `research_consent` / `research_consent_for` only |
 | `source` | `built_in` | `built_in`, `keenable`, `tavily`, `off` (section 16) |
 | `acknowledged_source` | none | the source the agreement covers; none with an agreement means `built_in`; never `off` |
-| `searches_per_turn` | 3 | 1..=10 |
-| `fetches_per_turn` | 2 | 0..=10 |
-| `searches_per_project` | 8 | 1..=200 |
-| `fetches_per_project` | 6 | 0..=200 |
+| `searches_per_turn` | 10 | 1..=10 |
+| `fetches_per_turn` | 6 | 0..=10 |
+| `searches_per_project` | 20 | 1..=200 |
+| `fetches_per_project` | 12 | 0..=200 |
 | `max_content_tokens` | 6000 | 1000..=20000 |
 | `max_result_bytes` | 262144 | 16384..=2097152 |
-| `max_project_result_bytes` | 1572864 | |
+| `max_project_result_bytes` | 786432 (768 kB) | |
 | `cache_ttl` | `1h` | `5m`, `1h` |
+
+The per-message ceiling of 10 (`egress::research::MAX_USES_PER_TURN`) and the per-project
+ceiling of 200 (`settings::MAX_RESEARCH_PER_PROJECT`) are fixed; the gateway also allows at
+most 10 calls of `web_search` and 10 of `web_fetch` in one run, refused calls included.
+
+Settings stored by a build from before these defaults (3 searches and 2 page reads per message,
+8 and 6 per project, 1.5 MiB of stored results) are brought to them once, when the core opens
+the data folder (`Core::move_research_defaults`). The whole settings document is stored
+whenever any setting is saved, so an untouched default is stored as a number too: a cap that
+holds exactly its earlier default is taken for one and moves to today's default; any other
+value is the person's own and stays. One audit line (`settings` / `research_defaults`,
+`moved`) names the caps that moved, and the setting `research_defaults` (now 2) records that
+the stored settings follow today's defaults, so a cap the person sets to an earlier value
+afterwards is never moved. A project's own caps (`ProjectResearch`) are only ever set by the
+person and never move.
 
 Per project, `ProjectResearch`: `enabled` (none follows `default_on`), `allowed_domains` or
 `blocked_domains` (lower-case host names with at least two labels; no scheme, port, path,
@@ -195,8 +210,8 @@ With `source: off` the state is `off`. With `built_in` and a provider without it
 the state is `unsupported_provider`, and its sentence suggests Keenable. `needs_consent` means
 the agreement does not cover the chosen source (section 16).
 
-The caps are hard: the person is told "at most 3 searches and 2 page reads per message, 8 and 6
-per project" (with the defaults), and that is what runs. What this relies on: the provider binds
+The caps are hard: the person is told "at most 10 searches and 6 page reads per message, 20 and
+12 per project" (with the defaults), and that is what runs. What this relies on: the provider binds
 each thinking block to the conversation before it, the tool list included, and a changed tool
 list is a full rewrite of the prompt cache. Within a turn the tool list stays identical (section
 3, with the exceptions named there). It can change where a new turn starts:

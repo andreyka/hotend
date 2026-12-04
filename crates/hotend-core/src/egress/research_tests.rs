@@ -875,7 +875,8 @@ async fn a_broken_answer_with_an_earlier_calls_result_costs_all_it_allowed() {
 /// The project's caps hold exactly across runs: each run's grant is the per-message cap or
 /// what the project has left, the egress holds the run to it however the answers claim
 /// more, and once the project's searches are used up the next message gets no web tools.
-/// With the defaults: 3 + 3 + 2 searches and 2 + 2 + 2 fetches, then nothing.
+/// With the defaults (10 and 6 per message, 20 and 12 per project): 10 + 10 searches and
+/// 6 + 6 fetches, then nothing.
 #[tokio::test]
 async fn a_project_gets_exactly_its_caps_across_runs() {
     use crate::research::{ResearchState, plan};
@@ -916,7 +917,7 @@ async fn a_project_gets_exactly_its_caps_across_runs() {
             .token;
         // Two new turns, each answer claiming a whole message's allowance.
         for _ in 0..2 {
-            f.upstream.queue(usage_only(3, 2));
+            f.upstream.queue(usage_only(10, 6));
             send(&f.egress, request(&run_id, &token, "/v1/messages", &body))
                 .await
                 .0
@@ -924,9 +925,9 @@ async fn a_project_gets_exactly_its_caps_across_runs() {
         }
         f.egress.end_run(&run_id);
     }
-    assert_eq!(grants, [(3, 2), (3, 2), (2, 2)]);
+    assert_eq!(grants, [(10, 6), (10, 6)]);
     let row = f.store.research_row(&project).unwrap();
-    assert_eq!((row.searches, row.fetches), (8, 6));
+    assert_eq!((row.searches, row.fetches), (20, 12));
 }
 
 #[tokio::test]

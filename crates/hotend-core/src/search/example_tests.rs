@@ -905,7 +905,13 @@ async fn the_limits_hold_and_a_secondary_source_is_labelled_in_the_answer_and_st
     let Some(t) = open(name).await else {
         return;
     };
-    // The fourth search of a message is refused by the core and never sent.
+    // With 3 searches a message, the fourth is refused by the core and never sent. (At the
+    // default of 10, the gateway's own limit of 10 `web_search` calls a run is reached on
+    // the same call.)
+    let defaults = t.core.settings_get().await.unwrap();
+    let mut three = defaults.clone();
+    three.research.searches_per_turn = 3;
+    t.core.settings_set(three).await.unwrap();
     let greedy = t.project("greedy").await;
     let ran = t.say(&greedy, GREEDY).await;
     assert_eq!(ran.names(), ["web_search"; 4]);
@@ -913,6 +919,7 @@ async fn the_limits_hold_and_a_secondary_source_is_labelled_in_the_answer_and_st
     assert_eq!(oks, [true, true, true, false]);
     let (queries, _) = t.asked();
     assert_eq!(queries, ["query 0", "query 1", "query 2"]);
+    t.core.settings_set(defaults).await.unwrap();
 
     // A page of a model-sharing site is refused before anything is sent, although the maker
     // wrote its address.

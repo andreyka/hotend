@@ -66,13 +66,13 @@ impl Default for ResearchSettings {
             acknowledged_at_ms: None,
             source: SearchSource::BuiltIn,
             acknowledged_source: None,
-            searches_per_turn: 3,
-            fetches_per_turn: 2,
-            searches_per_project: 8,
-            fetches_per_project: 6,
+            searches_per_turn: 10,
+            fetches_per_turn: 6,
+            searches_per_project: 20,
+            fetches_per_project: 12,
             max_content_tokens: 6000,
             max_result_bytes: research::DEFAULT_RESULT_BYTES,
-            max_project_result_bytes: 1536 * 1024,
+            max_project_result_bytes: 768 * 1024,
             cache_ttl: "1h".to_owned(),
         }
     }
@@ -129,6 +129,49 @@ impl ResearchSettings {
 
 /// Most searches or fetches a project may be allowed.
 pub const MAX_RESEARCH_PER_PROJECT: u32 = 200;
+
+/// The setting that says which defaults of the research caps the stored settings follow.
+pub(crate) const RESEARCH_DEFAULTS_KEY: &str = "research_defaults";
+
+/// The defaults of the research caps now: 2 since the caps went from 3 searches and 2 page
+/// reads per message, 8 and 6 per project and 1.5 MiB of stored results to the defaults of
+/// [`ResearchSettings::default`].
+pub(crate) const RESEARCH_DEFAULTS: u64 = 2;
+
+/// The research caps whose default changed with [`RESEARCH_DEFAULTS`] 2: the field and its
+/// earlier default.
+const EARLIER_RESEARCH_DEFAULTS: [(&str, u64); 5] = [
+    ("searches_per_turn", 3),
+    ("fetches_per_turn", 2),
+    ("searches_per_project", 8),
+    ("fetches_per_project", 6),
+    ("max_project_result_bytes", 1536 * 1024),
+];
+
+/// Moves the research caps of a stored settings document that still hold their earlier
+/// default to today's default; a cap with any other value is the person's own and stays.
+/// The whole document is stored whenever any setting is saved, so an untouched default is
+/// stored as a number too: a cap that holds exactly the earlier default is taken for one.
+/// A cap that is missing already reads as today's default. Returns the caps it moved.
+pub(crate) fn move_research_defaults(stored: &mut serde_json::Value) -> Vec<&'static str> {
+    let now = serde_json::to_value(ResearchSettings::default()).unwrap_or_default();
+    let Some(research) = stored
+        .get_mut("research")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return Vec::new();
+    };
+    let mut moved = Vec::new();
+    for (field, earlier) in EARLIER_RESEARCH_DEFAULTS {
+        if research.get(field).and_then(serde_json::Value::as_u64) == Some(earlier)
+            && let Some(default) = now.get(field)
+        {
+            research.insert(field.to_owned(), default.clone());
+            moved.push(field);
+        }
+    }
+    moved
+}
 
 /// The nozzle sizes a person may say are fitted, in mm.
 pub const NOZZLE_DIAMETERS_MM: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
@@ -655,17 +698,21 @@ mod tests {
     }
 
     #[test]
-    fn research_limits_have_small_defaults_and_fixed_ranges() {
+    fn research_limits_have_their_defaults_and_fixed_ranges() {
         let research = ResearchSettings::default();
         assert!(research.default_on && research.acknowledged_at_ms.is_none());
         assert_eq!(
             (research.searches_per_turn, research.fetches_per_turn),
-            (3, 2)
+            (10, 6)
         );
         assert_eq!(
             (research.searches_per_project, research.fetches_per_project),
-            (8, 6)
+            (20, 12)
         );
+        assert_eq!(research.max_project_result_bytes, 768 * 1024);
+        // The per-message default is the hard ceiling; the per-project ones leave room.
+        assert_eq!(research.searches_per_turn, research::MAX_USES_PER_TURN);
+        assert!(research.searches_per_project < MAX_RESEARCH_PER_PROJECT);
         let bad = |change: &dyn Fn(&mut ResearchSettings)| {
             let mut settings = Settings::default();
             change(&mut settings.research);
@@ -681,6 +728,151 @@ mod tests {
         // Settings written before research existed still load.
         let old: Settings = serde_json::from_str(r#"{"max_turns": 5}"#).unwrap();
         assert_eq!(old.research, ResearchSettings::default());
+    }
+
+    #[test]
+    fn earlier_research_defaults_move_and_the_persons_own_caps_stay() {
+        // A document stored with every earlier default: all five caps move.
+        let mut stored = serde_json::json!({"max_turns": 5, "research": {
+            "searches_per_turn": 3, "fetches_per_turn": 2, "searches_per_project": 8,
+            "fetches_per_project": 6, "max_project_result_bytes": 1_572_864,
+            "cache_ttl": "5m"}});
+        assert_eq!(
+            move_research_defaults(&mut stored),
+            [
+                "searches_per_turn",
+                "fetches_per_turn",
+                "searches_per_project",
+                "fetches_per_project",
+                "max_project_result_bytes"
+            ]
+        );
+        let moved: Settings = serde_json::from_value(stored.clone()).unwrap();
+        let defaults = ResearchSettings::default();
+        assert_eq!(
+            moved.research,
+            ResearchSettings {
+                cache_ttl: "5m".to_owned(),
+                ..defaults.clone()
+            }
+        );
+        assert_eq!(moved.max_turns, 5);
+        // A second pass finds nothing to move.
+        assert!(move_research_defaults(&mut stored).is_empty());
+
+        // Values the person chose stay, beside an earlier default that moves.
+        let mut own = serde_json::json!({"research": {
+            "searches_per_turn": 2, "fetches_per_turn": 0, "searches_per_project": 8,
+            "fetches_per_project": 40, "max_project_result_bytes": 4_194_304}});
+        assert_eq!(move_research_defaults(&mut own), ["searches_per_project"]);
+        let own: Settings = serde_json::from_value(own).unwrap();
+        assert_eq!(
+            (
+                own.research.searches_per_turn,
+                own.research.fetches_per_turn,
+                own.research.searches_per_project,
+                own.research.fetches_per_project,
+                own.research.max_project_result_bytes
+            ),
+            (2, 0, 20, 40, 4_194_304)
+        );
+
+        // Nothing stored for research, or no settings shape at all: nothing to move.
+        for mut other in [
+            serde_json::json!({"max_turns": 5}),
+            serde_json::json!({"research": {}}),
+            serde_json::json!(null),
+        ] {
+            assert!(move_research_defaults(&mut other).is_empty());
+        }
+    }
+
+    /// A core on `dir` that starts no Python.
+    async fn core_on(dir: &std::path::Path) -> crate::core::Core {
+        crate::core::Core::open(crate::core::CoreConfig {
+            data_dir: Some(dir.join("data")),
+            secrets: crate::SecretBackend::Custom(std::sync::Arc::new(
+                crate::secrets::MemorySecretStore::default(),
+            )),
+            runtime: Some(crate::runtime::PythonRuntime {
+                python: dir.join("no-python"),
+                read_only: Vec::new(),
+            }),
+            config_dir: Some(dir.join("config")),
+            ..crate::core::CoreConfig::default()
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_core_moves_stored_earlier_defaults_once_and_never_a_later_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        // Settings stored by an earlier build: every research cap at its earlier default,
+        // except the per-message page reads the person had set to 4.
+        {
+            let data = crate::paths::DataDir::resolve(Some(&dir.path().join("data"))).unwrap();
+            let store = crate::store::Store::open(&data.db_path()).unwrap();
+            store
+                .set_setting(
+                    SETTINGS_KEY,
+                    &serde_json::json!({"max_turns": 7, "research": {
+                        "searches_per_turn": 3, "fetches_per_turn": 4,
+                        "searches_per_project": 8, "fetches_per_project": 6,
+                        "max_project_result_bytes": 1_572_864}}),
+                )
+                .unwrap();
+        }
+        let core = core_on(dir.path()).await;
+        let research = core.settings_get().await.unwrap().research;
+        assert_eq!(
+            (
+                research.searches_per_turn,
+                research.fetches_per_turn,
+                research.searches_per_project,
+                research.fetches_per_project,
+                research.max_project_result_bytes
+            ),
+            (10, 4, 20, 12, 768 * 1024)
+        );
+        assert_eq!(core.settings_get().await.unwrap().max_turns, 7);
+        let audit = core.audit_log(None, 10).await.unwrap();
+        let line = audit
+            .iter()
+            .find(|entry| entry.name == "research_defaults")
+            .unwrap();
+        assert_eq!(line.outcome, "moved");
+        assert_eq!(line.detail["moved"].as_array().unwrap().len(), 4);
+
+        // The person now sets a cap to an earlier default: it is theirs and stays, through
+        // the next start too.
+        let mut settings = core.settings_get().await.unwrap();
+        settings.research.searches_per_turn = 3;
+        settings.research.searches_per_project = 8;
+        core.settings_set(settings).await.unwrap();
+        drop(core);
+        let core = core_on(dir.path()).await;
+        let research = core.settings_get().await.unwrap().research;
+        assert_eq!(
+            (research.searches_per_turn, research.searches_per_project),
+            (3, 8)
+        );
+        drop(core);
+
+        // A new data folder has nothing to move and follows today's defaults from the start.
+        let fresh = tempfile::tempdir().unwrap();
+        let core = core_on(fresh.path()).await;
+        assert_eq!(
+            core.settings_get().await.unwrap().research,
+            ResearchSettings::default()
+        );
+        assert!(
+            core.audit_log(None, 10)
+                .await
+                .unwrap()
+                .iter()
+                .all(|entry| entry.name != "research_defaults")
+        );
     }
 
     #[test]

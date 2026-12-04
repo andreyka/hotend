@@ -471,7 +471,7 @@ impl Core {
             Arc::clone(&secrets),
             crate::printer_lan::config_dir(config.config_dir.as_deref()),
         ));
-        Ok(Self {
+        let core = Self {
             inner: Arc::new(Inner {
                 _data_lock: data_lock,
                 prints,
@@ -492,7 +492,9 @@ impl Core {
                 #[cfg(test)]
                 search_base_for_tests: Mutex::new(None),
             }),
-        })
+        };
+        core.move_research_defaults();
+        Ok(core)
     }
 
     /// Points the search services at a stand-in on loopback. Test builds only: a release
@@ -593,6 +595,45 @@ impl Core {
             }),
         });
         let _ = self.inner.store.set_setting(NOTE_KEY, &json!(note));
+    }
+
+    /// Brings stored settings from before the research caps' defaults changed to today's
+    /// defaults, once: a cap that holds its earlier default moves, one the person set stays
+    /// (`settings::move_research_defaults`), and one audit line names the caps that moved.
+    /// Afterwards the store says the settings follow today's defaults, so a cap the person
+    /// sets later to an earlier default is never moved. A write that fails leaves everything
+    /// as it was, and the next start tries again.
+    pub(crate) fn move_research_defaults(&self) {
+        use crate::settings::{RESEARCH_DEFAULTS, RESEARCH_DEFAULTS_KEY};
+        let store = &self.inner.store;
+        let Ok(follows) = store.setting(RESEARCH_DEFAULTS_KEY) else {
+            return;
+        };
+        if follows.and_then(|value| value.as_u64()) >= Some(RESEARCH_DEFAULTS) {
+            return;
+        }
+        let Ok(stored) = store.setting(SETTINGS_KEY) else {
+            return;
+        };
+        if let Some(mut stored) = stored {
+            let moved = crate::settings::move_research_defaults(&mut stored);
+            if !moved.is_empty() {
+                // Settings that would not load stay as they are, for the error that names them.
+                if serde_json::from_value::<Settings>(stored.clone()).is_err()
+                    || store.set_setting(SETTINGS_KEY, &stored).is_err()
+                {
+                    return;
+                }
+                let _ = store.audit(NewAudit {
+                    kind: "settings",
+                    name: "research_defaults".to_owned(),
+                    outcome: "moved".to_owned(),
+                    detail: json!({"moved": moved, "defaults": RESEARCH_DEFAULTS}),
+                    ..NewAudit::default()
+                });
+            }
+        }
+        let _ = store.set_setting(RESEARCH_DEFAULTS_KEY, &json!(RESEARCH_DEFAULTS));
     }
 
     /// The note of the last repair of the stored settings, until the settings are next

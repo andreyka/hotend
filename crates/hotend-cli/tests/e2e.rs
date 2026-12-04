@@ -2510,7 +2510,7 @@ fn web_research_is_switched_on_only_by_a_person_and_is_narrowed_and_shown() {
     assert_eq!(on["project"]["enabled"], true);
     assert_eq!(
         (on["searches_cap"].as_u64(), on["fetches_cap"].as_u64()),
-        (Some(8), Some(6))
+        (Some(20), Some(12))
     );
     // The second time nothing is asked.
     let again = run({
@@ -2572,7 +2572,7 @@ fn web_research_is_switched_on_only_by_a_person_and_is_narrowed_and_shown() {
     let text = ok(cli(&["research", "status"])).stdout;
     for piece in [
         "web research: on",
-        "searches: 0 of 2 used in this project (at most 3 per message)",
+        "searches: 0 of 2 used in this project (at most 10 per message)",
         "sites: no limit",
         "links inside fetched pages: not followed; fetched PDFs: not kept",
         "agreement that queries go to the AI provider: given",

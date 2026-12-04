@@ -262,7 +262,7 @@ async fn a_run_searches_records_a_number_and_the_maker_is_asked_about_it() {
     assert_eq!(seen[0].headers["x-api-key"], KEY);
     let sent: Value = serde_json::from_slice(&seen[0].body).unwrap();
     assert_eq!(sent["tools"][0]["type"], "web_search_20250305");
-    assert_eq!(sent["tools"][0]["max_uses"], 3);
+    assert_eq!(sent["tools"][0]["max_uses"], 10);
     assert_eq!(sent["tools"][1]["type"], "web_fetch_20250910");
     assert_eq!(sent["tools"][1]["max_content_tokens"], 6000);
     // The agent got the provider's answer, byte for byte.
@@ -639,8 +639,8 @@ async fn a_second_message_while_a_run_starts_is_busy_and_the_cap_holds() {
     let core = &f.core;
     core.research_consent(true).await.unwrap();
     let store = crate::store::Store::open(&f.tmp.path().join("hotend.db")).unwrap();
-    // One search of the project's eight is left.
-    store.add_research_use(&f.project_id, 7, 0, 7, 0).unwrap();
+    // One search of the project's twenty is left.
+    store.add_research_use(&f.project_id, 19, 0, 19, 0).unwrap();
     f.upstream.queue(transcript("search_turn"));
     let steps = json!({"steps": [{"params": ["research"]}, research_request()]}).to_string();
     let (first, second) = tokio::join!(
@@ -665,7 +665,7 @@ async fn a_second_message_while_a_run_starts_is_busy_and_the_cap_holds() {
         .expect("the run did not end");
     // The started run had one search; the project is at its cap and no further.
     let row = store.research_row(&f.project_id).unwrap();
-    assert_eq!(row.searches, 8);
+    assert_eq!(row.searches, 20);
     assert_eq!(
         core.research_status(&f.project_id).await.unwrap().state,
         ResearchState::BudgetUsed
