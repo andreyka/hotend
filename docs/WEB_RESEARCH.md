@@ -107,6 +107,11 @@ research notes block of section 5, which holds no address and no text a page wro
   tool then, and a fetch entry names no search entry. The value is lowered mid-turn (or the
   entry left out at 0) only when the conversation does not hold calls the run was charged
   for, or after an answer that could not be read, whose calls nobody can name.
+- The window's step line for such a call says the message's limit was reached ("Search
+  limit for this message reached. Send another message to search more.", and the same for
+  a page read) instead of "Could not search the web". It tells the two apart by one thing
+  only: whether the tool's summary equals the fixed code `max_uses_exceeded`. Nothing else
+  of a tool's summary is ever shown.
 - The top level of an Anthropic request is an allow list: `model`, `max_tokens`, `messages`,
   `system`, `tools`, `tool_choice`, `stream`, `thinking`, `output_config`, `metadata`,
   `cache_control`, `stop_sequences`. Any other field is refused with its name, with or

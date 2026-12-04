@@ -1,7 +1,9 @@
 // What a run of the agent looks like while it streams (DESIGN_SPEC 4.3.1). `reduceRun` is
 // pure: the store feeds it every run event of the open project, in order. The tool's own
 // `summary` is written for the AI and is never shown; the window writes each finished
-// step from the tool's name, its `ok` flag and the project as it is after the call.
+// step from the tool's name, its `ok` flag and the project as it is after the call. The one
+// exception is the provider's fixed code for a spent per-message limit on a web search or
+// page read step: the window keeps only whether the summary equals that code.
 import { agentEvent, type RunEvent } from "@/lib/core";
 import type { ResearchNeeded } from "@/lib/core/agent-events";
 
@@ -25,7 +27,15 @@ export type ToolStep = {
   note: string | null;
   state: "running" | "ok" | "refused";
   after: StepAfter | null;
+  /**
+   * A web search or page read the provider turned down because the message's limit for it
+   * was spent (its fixed code `max_uses_exceeded`). Nothing else of the summary is kept.
+   */
+  limitReached?: boolean;
 };
+
+/** The provider's fixed code for a web tool call past the message's limit. */
+const WEB_LIMIT_CODE = "max_uses_exceeded";
 
 export type RunStatus = "running" | "done" | "budget" | "cancelled" | "error";
 
@@ -156,7 +166,17 @@ export function reduceRun(run: RunState, event: RunEvent): RunState {
           return {
             ...run,
             tools: run.tools.map((tool) =>
-              tool.id === agent.toolCallId ? { ...tool, state: agent.ok ? "ok" : "refused" } : tool,
+              tool.id === agent.toolCallId
+                ? {
+                    ...tool,
+                    state: agent.ok ? "ok" : "refused",
+                    ...(!agent.ok &&
+                    (agent.name === "web_search" || agent.name === "web_fetch") &&
+                    agent.summary === WEB_LIMIT_CODE
+                      ? { limitReached: true }
+                      : {}),
+                  }
+                : tool,
             ),
           };
         case "usage":
@@ -291,10 +311,10 @@ function liveSteps(run: RunState): { id: string; text: string }[] {
         text = ok ? S.steps.snapshot : S.steps.snapshotFailed;
         break;
       case "web_search":
-        text = ok ? S.steps.searched : S.steps.searchFailed;
+        text = ok ? S.steps.searched : tool.limitReached ? S.steps.searchLimit : S.steps.searchFailed;
         break;
       case "web_fetch":
-        text = ok ? S.steps.fetched : S.steps.fetchFailed;
+        text = ok ? S.steps.fetched : tool.limitReached ? S.steps.fetchLimit : S.steps.fetchFailed;
         break;
       case "record_source":
         text = ok ? S.steps.sourced : S.steps.sourceFailed;

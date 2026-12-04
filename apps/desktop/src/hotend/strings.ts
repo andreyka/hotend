@@ -346,8 +346,10 @@ export const S = {
     snapshotFailed: "Could not save the snapshot",
     searched: "Searched the web",
     searchFailed: "Could not search the web",
+    searchLimit: "Search limit for this message reached. Send another message to search more.",
     fetched: "Read a web page",
     fetchFailed: "Could not read a web page",
+    fetchLimit: "Page-read limit for this message reached. Send another message to read more.",
     sourced: "Saved a source",
     sourceFailed: "Could not save a source",
     /** A tool this build of the window does not know yet. */
