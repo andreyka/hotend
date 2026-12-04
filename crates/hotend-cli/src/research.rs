@@ -238,7 +238,14 @@ pub fn web_number_lines(number: &WebNumber, indent: &str) -> String {
             evidence_words(&number.evidence)
         ));
     }
-    if number.state == "unconfirmed" {
+    if number.state == "unconfirmed" && hotend_core::research::is_use_key(&number.key) {
+        // How such products are usually made: a guess, with nothing of the thing to check.
+        line(format!(
+            "if it does not apply: `hotend research reject {0}`; to keep it as a guess: \
+             `hotend research confirm {0}`",
+            number.note
+        ));
+    } else if number.state == "unconfirmed" {
         line(format!(
             "after checking it against the real thing: `hotend research confirm {0}` or \
              `hotend research reject {0}`",
@@ -739,6 +746,25 @@ mod tests {
             "{lines}"
         );
         assert!(lines.contains("`hotend research confirm r2`"), "{lines}");
+        assert!(lines.contains("against the real thing"), "{lines}");
+
+        // A finding on how such products are made has nothing of the thing to check.
+        let finding = WebNumber {
+            key: "use_grips_lip".to_owned(),
+            url: "https://tools.example/clips".to_owned(),
+            quote: "Clips crack when the lip reaches past 2 mm".to_owned(),
+            evidence: "citation".to_owned(),
+            ..number
+        };
+        let lines = web_number_lines(&finding, "  ");
+        assert!(
+            lines.ends_with(
+                "  if it does not apply: `hotend research reject r2`; to keep it as a guess: \
+                 `hotend research confirm r2`\n"
+            ),
+            "{lines}"
+        );
+        assert!(!lines.contains("real thing"), "{lines}");
     }
 
     #[test]

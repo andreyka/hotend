@@ -44,6 +44,15 @@ pub const MAX_QUOTE_CHARS: usize = 200;
 /// The evidence of a note Hotend made itself, for a number the model set while it was
 /// reading the web without recording a page for it. Such a note has no address and no quote.
 pub const UNSOURCED: &str = "unsourced";
+/// The start of the key of a finding on how a kind of product holds, moves, carries or takes
+/// heat (the purpose search, docs/WEB_RESEARCH.md section 18). Such a note is a guess about
+/// products like this one, never a size of the maker's thing.
+pub const USE_KEY_PREFIX: &str = "use_";
+
+/// Whether a note's key marks a finding on how such products are made.
+pub fn is_use_key(key: &str) -> bool {
+    key.starts_with(USE_KEY_PREFIX)
+}
 /// Provenances a number from the web must not hide behind: a parameter tagged with one of
 /// them in a run that read the web, with no note, is asked about.
 const CLAIMED_PROVENANCES: [&str; 3] = ["measured", "standard", "calibrated"];
@@ -1850,8 +1859,8 @@ pub struct WebNumber {
 }
 
 /// The web numbers of a version: every note still in use, with the parameters that carry
-/// it. Parameters tagged `web` whose note is missing, rejected or replaced are reported
-/// through `problems`.
+/// it. Parameters tagged `web` whose note is missing, rejected or replaced, or is a finding on
+/// how such products are made (a `use_` key, a guess), are reported through `problems`.
 pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNumber>, Vec<String>) {
     let has_fit = result.questions.as_ref().is_some_and(|q| !q.is_empty())
         || result
@@ -1960,6 +1969,7 @@ pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNum
             });
             continue;
         }
+        let finding = is_use_key(&note.key);
         let checked = match note.evidence.as_str() {
             "page_text" => "Hotend found this sentence on the page.",
             "citation" => {
@@ -1972,6 +1982,12 @@ pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNum
             }
         };
         let mut text = match (built, tagged.is_empty(), params.is_empty()) {
+            // A finding on how such products are made is not a size of the thing: whether a
+            // parameter names it says nothing about it.
+            (_, _, true) if finding => format!(
+                "{what}: {}.",
+                with_unit(&number_text(note.value), &note.unit)
+            ),
             (_, _, true) => format!(
                 "{what}: {} was found on the web ({host}). No parameter of this version \
                  names it, so Hotend cannot tell whether the model uses it as a fixed size \
@@ -1983,6 +1999,11 @@ pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNum
                 params[0],
                 with_unit(&number_text(note.value), &note.unit),
                 with_unit(&number_text(built), &note.unit)
+            ),
+            _ if finding => format!(
+                "{what} (`{}`) is {}.",
+                params[0],
+                with_unit(&number_text(note.value), &note.unit)
             ),
             (_, true, _) => format!(
                 "{what} (`{}`) is {}, the value found on the web ({host}), although the \
@@ -1997,7 +2018,16 @@ pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNum
             ),
         };
         let _ = write!(text, " The page says: \"{}\". {checked}", note.quote);
-        if note.state == "unconfirmed" {
+        if finding {
+            text.push_str(&if note.state == "unconfirmed" {
+                format!(
+                    " This is how such products are usually made, from {host}: a guess, not a \
+                     measurement of your thing. Reject it if it does not apply."
+                )
+            } else {
+                " You kept it as a guess, not a measurement.".to_owned()
+            });
+        } else if note.state == "unconfirmed" {
             text.push_str(
                 " Nobody has confirmed it: check it against the real thing, then confirm or \
                  reject it.",
@@ -2028,15 +2058,24 @@ pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNum
     }
     let mut problems = Vec::new();
     for (name, spec) in &result.param_specs {
-        if spec.provenance != "web" || claimed.contains(name) {
+        if spec.provenance != "web" {
             continue;
         }
         let source = spec.source.as_deref().unwrap_or("");
-        let state = notes
-            .iter()
-            .find(|note| note.id == source)
-            .map(|n| n.state.as_str());
-        problems.push(match state {
+        let note = notes.iter().find(|note| note.id == source);
+        if claimed.contains(name) {
+            // A finding on how such products are made stays a guess: what is built on it is
+            // `guessed`, and the note belongs in the sources of `USE`.
+            if note.is_some_and(|n| is_use_key(&n.key)) {
+                problems.push(format!(
+                    "Parameter `{name}` is tagged as a web value, but its note {source} is a \
+                     finding on how such products are usually made, not a size of this thing: \
+                     tag `{name}` `guessed` and keep {source} in the sources of `USE`."
+                ));
+            }
+            continue;
+        }
+        problems.push(match note.map(|n| n.state.as_str()) {
             Some("rejected") => format!(
                 "Parameter `{name}` still uses a web value you rejected (note {source}). Give \
                  the assistant the right number."
@@ -3244,6 +3283,96 @@ mod tests {
             store.research_notes(&project).unwrap()[1].state,
             "unconfirmed"
         );
+    }
+
+    /// A finding on how such products are made (a `use_` key) is a guess about products like
+    /// this one: the person is not sent to check it against their thing, and a parameter that
+    /// carries it as a web value is a problem with the next step.
+    #[test]
+    fn a_purpose_finding_stays_a_guess() {
+        // One prefix: a key that merely starts with the letters is not a finding.
+        assert!(is_use_key("use_grips_lip") && !is_use_key("used_width"));
+        assert!(!is_use_key("user_shelf"));
+        let (_tmp, store, project) = researched();
+        record(
+            &store,
+            &project,
+            &args("use_grips_lip", 3.35, "mm", PAGE, "Lip height: 3.35 mm"),
+        )
+        .unwrap();
+        let lip = |provenance: &str| {
+            let mut spec = json!({"default": 3.35, "unit": "mm", "label": "Lip",
+                                  "provenance": provenance});
+            if provenance == "web" {
+                spec["source"] = json!("r1");
+            }
+            built(json!({ "lip": spec }))
+        };
+        let said = " This is how such products are usually made, from maker.example: a guess, \
+                    not a measurement of your thing. Reject it if it does not apply.";
+        // Built on it as a guess, the way the rule asks: one question, no problem.
+        let notes = store.research_notes(&project).unwrap();
+        let (numbers, problems) = web_numbers(&notes, &lip("guessed"));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(numbers[0].params, ["lip"]);
+        assert!(numbers[0].text.ends_with(said), "{}", numbers[0].text);
+        assert!(
+            numbers[0]
+                .text
+                .starts_with("Basket inner diameter (`lip`) is 3.35 mm.")
+        );
+        for never in ["against the real thing", "confirm", "although the model"] {
+            assert!(
+                !numbers[0].text.contains(never),
+                "{never}: {}",
+                numbers[0].text
+            );
+        }
+        // No parameter names it: still how such products are made.
+        let (numbers, _) = web_numbers(&notes, &built(json!({})));
+        assert_eq!(
+            numbers[0].text.split(" The page").next(),
+            Some("Basket inner diameter: 3.35 mm.")
+        );
+        assert!(numbers[0].text.ends_with(said), "{}", numbers[0].text);
+        // Tagged as a web value: a problem, with the next step.
+        let (numbers, problems) = web_numbers(&notes, &lip("web"));
+        assert_eq!(
+            problems,
+            [
+                "Parameter `lip` is tagged as a web value, but its note r1 is a finding on how \
+              such products are usually made, not a size of this thing: tag `lip` `guessed` \
+              and keep r1 in the sources of `USE`."
+            ]
+        );
+        assert!(numbers[0].text.ends_with(said), "{}", numbers[0].text);
+        let questions = web_questions(&notes, &lip("web"));
+        let about: Vec<&str> = questions.iter().map(|q| q.requirement.as_str()).collect();
+        assert_eq!(about, ["web:r1", "web:source"]);
+        // Kept by the person: a guess still, never a confirmed measurement.
+        store
+            .set_research_note_state(&project, "r1", "confirmed")
+            .unwrap();
+        let notes = store.research_notes(&project).unwrap();
+        let (numbers, problems) = web_numbers(&notes, &lip("web"));
+        assert!(
+            numbers[0]
+                .text
+                .ends_with(" You kept it as a guess, not a measurement."),
+            "{}",
+            numbers[0].text
+        );
+        assert_eq!(problems.len(), 1);
+        // Any other key reads as before.
+        record(
+            &store,
+            &project,
+            &args("rim", 70.0, "mm", PAGE, "Rim diameter: 70 mm"),
+        )
+        .unwrap();
+        let notes = store.research_notes(&project).unwrap();
+        let (numbers, _) = web_numbers(&notes, &built(json!({})));
+        assert!(numbers[1].text.contains("check it against the real thing"));
     }
 
     /// Regression: a number the model took from a page and tagged `measured` or `standard`
