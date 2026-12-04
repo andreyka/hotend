@@ -1105,9 +1105,11 @@ mod tests {
     #[test]
     fn no_argument_of_any_command_can_confirm_a_print() {
         // The only way to a confirmation is the terminal prompt. An option that sounds like
-        // a pre-approval must not exist anywhere in the command tree. (No argument can come
+        // a pre-approval must not exist anywhere in the command tree, except the `--yes` of
+        // the few commands listed below, none of which prints anything. (No argument can come
         // from an environment variable either: clap's `env` feature is not enabled.)
-        fn walk(command: &clap::Command, found: &mut Vec<String>) {
+        fn walk(command: &clap::Command, path: &str, found: &mut Vec<String>) {
+            let path = format!("{path} {}", command.get_name());
             for argument in command.get_arguments() {
                 let names: Vec<String> = argument
                     .get_long_and_visible_aliases()
@@ -1119,16 +1121,22 @@ mod tests {
                 for name in names {
                     let forbidden = ["yes", "y", "confirm", "approve", "force", "assume-yes"];
                     if forbidden.contains(&name.as_str()) {
-                        found.push(format!("{} --{name}", command.get_name()));
+                        found.push(format!("{path} --{name}").trim_start().to_owned());
                     }
                 }
             }
             for sub in command.get_subcommands() {
-                walk(sub, found);
+                walk(sub, &path, found);
             }
         }
         let mut found = Vec::new();
-        walk(&Cli::command(), &mut found);
+        walk(&Cli::command(), "", &mut found);
+        // Each of these asks at a terminal first; `--yes` says the person read what it does.
+        let allowed = [
+            "hotend research limit --yes",
+            "hotend research defaults --yes",
+        ];
+        found.retain(|name| !allowed.contains(&name.as_str()));
         assert!(found.is_empty(), "{found:?}");
         for extra in ["--yes", "-y", "--confirm", "--force"] {
             assert!(
