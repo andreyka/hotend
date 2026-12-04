@@ -71,7 +71,18 @@ pub async fn open_core(
     data_dir: Option<PathBuf>,
     secrets: SecretBackend,
 ) -> Result<Core, CliError> {
-    Ok(Core::open(core_config(data_dir, secrets)?).await?)
+    let core = Core::open(core_config(data_dir, secrets)?).await?;
+    tell_once(&core).await;
+    Ok(core)
+}
+
+/// Says once, on standard error, which web research limits moved to new defaults when the
+/// data folder was opened (`Core::research_limits_notice`); the window says it instead when
+/// it is opened first.
+async fn tell_once(core: &Core) {
+    if let Ok(Some(line)) = core.research_limits_notice().await {
+        eprintln!("{}", crate::render::clean(&line));
+    }
 }
 
 /// Finds the project a command names: an id, the unique start of an id, or a name. Without
@@ -164,7 +175,9 @@ pub async fn open_core_with_printer(
         printer,
         ..core_config(data_dir, SecretBackend::from_env())?
     };
-    Ok(Core::open(config).await?)
+    let core = Core::open(config).await?;
+    tell_once(&core).await;
+    Ok(core)
 }
 
 #[cfg(test)]

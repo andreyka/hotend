@@ -2977,3 +2977,43 @@ fn a_look_for_printers_is_refused_outside_one_to_thirty_seconds_before_anything_
         assert!(!tmp.path().join("hotend.db").exists());
     }
 }
+
+/// Settings stored by a build with the earlier web research defaults: the limits that still
+/// held them move to the new defaults, and the first command says so once, on standard error,
+/// with the earlier and the new numbers. A temporary data folder only.
+#[test]
+fn moved_research_limits_are_told_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    {
+        let dir = hotend_core::paths::DataDir::resolve(Some(&data)).unwrap();
+        let store = hotend_core::store::Store::open(&dir.db_path()).unwrap();
+        store
+            .set_setting(
+                "app",
+                &serde_json::json!({"research": {"searches_per_turn": 3, "fetches_per_turn": 2,
+                    "searches_per_project": 8, "fetches_per_project": 6,
+                    "max_project_result_bytes": 1_572_864}}),
+            )
+            .unwrap();
+    }
+    let data = data.to_str().unwrap();
+    let first = ok(hotend(&["--data-dir", data, "settings", "show"]));
+    assert!(
+        first.stderr.contains(
+            "Web research limits changed to the new defaults: searches per message from 3 to 10, \
+             page reads per message from 2 to 6, searches per project from 8 to 20, page reads \
+             per project from 6 to 12, and stored web results per project from 1536 kB to 768 \
+             kB. You can change them in Settings, AI model, Web research."
+        ),
+        "{}",
+        first.stderr
+    );
+    assert!(!first.stdout.contains("Web research limits changed"));
+    let second = ok(hotend(&["--data-dir", data, "settings", "show"]));
+    assert!(
+        !second.stderr.contains("Web research limits changed"),
+        "{}",
+        second.stderr
+    );
+}

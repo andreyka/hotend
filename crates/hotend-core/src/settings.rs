@@ -173,6 +173,80 @@ pub(crate) fn move_research_defaults(stored: &mut serde_json::Value) -> Vec<&'st
     moved
 }
 
+/// What the setting [`RESEARCH_DEFAULTS_KEY`] holds: the defaults the stored settings
+/// follow, the caps the move to them changed, and whether the person was told. It is a row
+/// of its own beside the settings document, which an older build reads unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ResearchDefaultsMark {
+    pub defaults: u64,
+    /// The caps that moved, by field name.
+    pub moved: Vec<String>,
+    /// Whether the one line about the move was shown, in the window or at a terminal.
+    pub notice_shown: bool,
+}
+
+impl ResearchDefaultsMark {
+    /// The stored value; a bare number is the defaults alone.
+    pub(crate) fn from_value(value: &serde_json::Value) -> Self {
+        match value.as_u64() {
+            Some(defaults) => Self {
+                defaults,
+                notice_shown: true,
+                ..Self::default()
+            },
+            None => serde_json::from_value(value.clone()).unwrap_or_default(),
+        }
+    }
+}
+
+/// The one line that tells the person which research caps moved to today's defaults, with
+/// the earlier and the new numbers, and where they are changed. `None` when none moved.
+pub(crate) fn research_defaults_notice(moved: &[String]) -> Option<String> {
+    let now = ResearchSettings::default();
+    let parts: Vec<String> = EARLIER_RESEARCH_DEFAULTS
+        .iter()
+        .filter(|(field, _)| moved.iter().any(|name| name == field))
+        .map(|&(field, earlier)| match field {
+            "searches_per_turn" => {
+                format!(
+                    "searches per message from {earlier} to {}",
+                    now.searches_per_turn
+                )
+            }
+            "fetches_per_turn" => {
+                format!(
+                    "page reads per message from {earlier} to {}",
+                    now.fetches_per_turn
+                )
+            }
+            "searches_per_project" => format!(
+                "searches per project from {earlier} to {}",
+                now.searches_per_project
+            ),
+            "fetches_per_project" => format!(
+                "page reads per project from {earlier} to {}",
+                now.fetches_per_project
+            ),
+            _ => format!(
+                "stored web results per project from {} kB to {} kB",
+                earlier / 1024,
+                now.max_project_result_bytes / 1024
+            ),
+        })
+        .collect();
+    let (last, rest) = parts.split_last()?;
+    let list = if rest.is_empty() {
+        last.clone()
+    } else {
+        format!("{}, and {last}", rest.join(", "))
+    };
+    Some(format!(
+        "Web research limits changed to the new defaults: {list}. You can change them in \
+         Settings, AI model, Web research."
+    ))
+}
+
 /// The nozzle sizes a person may say are fitted, in mm.
 pub const NOZZLE_DIAMETERS_MM: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
 
@@ -787,6 +861,59 @@ mod tests {
         }
     }
 
+    /// What the reader of the settings document at 87ff17e (the build before today's
+    /// research defaults) requires of it, written out as it was there: the document is read
+    /// from its own row (`app`) into `Settings`, whose structs refuse unknown fields, and
+    /// these ranges are checked. Nothing of that reader changed since; the ranges are kept
+    /// here as numbers so that a later change to the reader does not move them.
+    fn older_reader_accepts(document: &serde_json::Value) {
+        let settings: Settings = serde_json::from_value(document.clone()).unwrap();
+        settings.validate().unwrap();
+        let research = &settings.research;
+        assert!((1..=10).contains(&research.searches_per_turn));
+        assert!(research.fetches_per_turn <= 10);
+        assert!((1..=200).contains(&research.searches_per_project));
+        assert!(research.fetches_per_project <= 200);
+        assert!(
+            (research.max_result_bytes as u64..=64 * 1024 * 1024)
+                .contains(&research.max_project_result_bytes)
+        );
+        assert!((16 * 1024..=2 * 1024 * 1024).contains(&research.max_result_bytes));
+    }
+
+    /// Going back stays possible: the settings a build with today's defaults stores are read
+    /// by the build before it.
+    #[test]
+    fn the_previous_build_reads_settings_with_the_new_defaults() {
+        // A fixture of the document as today's build stores it, the moved caps included.
+        let stored = serde_json::json!({"max_turns": 7, "research": {
+            "default_on": true, "acknowledged_at_ms": null, "source": "built_in",
+            "acknowledged_source": null, "searches_per_turn": 10, "fetches_per_turn": 6,
+            "searches_per_project": 20, "fetches_per_project": 12,
+            "max_content_tokens": 6000, "max_result_bytes": 262_144,
+            "max_project_result_bytes": 786_432, "cache_ttl": "1h"}});
+        older_reader_accepts(&stored);
+        older_reader_accepts(&serde_json::to_value(Settings::default()).unwrap());
+        // The mark would be refused inside the document: it is never put there.
+        let mut with_mark = stored;
+        with_mark["research_defaults"] = serde_json::json!(2);
+        assert!(serde_json::from_value::<Settings>(with_mark).is_err());
+    }
+
+    #[test]
+    fn the_notice_names_only_what_moved() {
+        assert_eq!(research_defaults_notice(&[]), None);
+        assert_eq!(
+            research_defaults_notice(&["fetches_per_turn".to_owned()]).as_deref(),
+            Some(
+                "Web research limits changed to the new defaults: page reads per message \
+                 from 2 to 6. You can change them in Settings, AI model, Web research."
+            )
+        );
+        let mark = ResearchDefaultsMark::from_value(&serde_json::json!(2));
+        assert_eq!((mark.defaults, mark.notice_shown), (2, true));
+    }
+
     /// A core on `dir` that starts no Python.
     async fn core_on(dir: &std::path::Path) -> crate::core::Core {
         crate::core::Core::open(crate::core::CoreConfig {
@@ -844,6 +971,30 @@ mod tests {
         assert_eq!(line.outcome, "moved");
         assert_eq!(line.detail["moved"].as_array().unwrap().len(), 4);
 
+        // The person is told once, with the earlier and the new numbers of what moved.
+        assert_eq!(
+            core.research_limits_notice().await.unwrap().as_deref(),
+            Some(
+                "Web research limits changed to the new defaults: searches per message \
+                 from 3 to 10, searches per project from 8 to 20, page reads per project from \
+                 6 to 12, and stored web results per project from 1536 kB to 768 kB. You can \
+                 change them in Settings, AI model, Web research."
+            )
+        );
+        assert_eq!(core.research_limits_notice().await.unwrap(), None);
+
+        // The settings document itself carries no new key: the mark is a row of its own.
+        {
+            let data = crate::paths::DataDir::resolve(Some(&dir.path().join("data"))).unwrap();
+            let store = crate::store::Store::open(&data.db_path()).unwrap();
+            let document = store.setting(SETTINGS_KEY).unwrap().unwrap();
+            assert!(document.get("research_defaults").is_none());
+            older_reader_accepts(&document);
+            let mark = store.setting(RESEARCH_DEFAULTS_KEY).unwrap().unwrap();
+            assert_eq!(mark["defaults"], 2);
+            assert_eq!(mark["notice_shown"], true);
+        }
+
         // The person now sets a cap to an earlier default: it is theirs and stays, through
         // the next start too.
         let mut settings = core.settings_get().await.unwrap();
@@ -857,6 +1008,7 @@ mod tests {
             (research.searches_per_turn, research.searches_per_project),
             (3, 8)
         );
+        assert_eq!(core.research_limits_notice().await.unwrap(), None);
         drop(core);
 
         // A new data folder has nothing to move and follows today's defaults from the start.
@@ -866,6 +1018,7 @@ mod tests {
             core.settings_get().await.unwrap().research,
             ResearchSettings::default()
         );
+        assert_eq!(core.research_limits_notice().await.unwrap(), None);
         assert!(
             core.audit_log(None, 10)
                 .await

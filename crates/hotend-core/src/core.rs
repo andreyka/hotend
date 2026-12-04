@@ -601,22 +601,26 @@ impl Core {
     /// defaults, once: a cap that holds its earlier default moves, one the person set stays
     /// (`settings::move_research_defaults`), and one audit line names the caps that moved.
     /// Afterwards the store says the settings follow today's defaults, so a cap the person
-    /// sets later to an earlier default is never moved. A write that fails leaves everything
-    /// as it was, and the next start tries again.
+    /// sets later to an earlier default is never moved; it also keeps which caps moved, for
+    /// the one line that tells the person ([`Core::research_limits_notice`]). A write that
+    /// fails leaves everything as it was, and the next start tries again.
     pub(crate) fn move_research_defaults(&self) {
-        use crate::settings::{RESEARCH_DEFAULTS, RESEARCH_DEFAULTS_KEY};
+        use crate::settings::{RESEARCH_DEFAULTS, RESEARCH_DEFAULTS_KEY, ResearchDefaultsMark};
         let store = &self.inner.store;
         let Ok(follows) = store.setting(RESEARCH_DEFAULTS_KEY) else {
             return;
         };
-        if follows.and_then(|value| value.as_u64()) >= Some(RESEARCH_DEFAULTS) {
+        if follows.as_ref().is_some_and(|value| {
+            ResearchDefaultsMark::from_value(value).defaults >= RESEARCH_DEFAULTS
+        }) {
             return;
         }
         let Ok(stored) = store.setting(SETTINGS_KEY) else {
             return;
         };
+        let mut moved = Vec::new();
         if let Some(mut stored) = stored {
-            let moved = crate::settings::move_research_defaults(&mut stored);
+            moved = crate::settings::move_research_defaults(&mut stored);
             if !moved.is_empty() {
                 // Settings that would not load stay as they are, for the error that names them.
                 if serde_json::from_value::<Settings>(stored.clone()).is_err()
@@ -633,7 +637,32 @@ impl Core {
                 });
             }
         }
-        let _ = store.set_setting(RESEARCH_DEFAULTS_KEY, &json!(RESEARCH_DEFAULTS));
+        let mark = ResearchDefaultsMark {
+            defaults: RESEARCH_DEFAULTS,
+            notice_shown: moved.is_empty(),
+            moved: moved.into_iter().map(str::to_owned).collect(),
+        };
+        let _ = store.set_setting(RESEARCH_DEFAULTS_KEY, &json!(mark));
+    }
+
+    /// `research_limits_notice`: the one line that says which web research limits moved to
+    /// today's defaults when this data folder was opened, with the earlier and the new
+    /// numbers and where they are changed, the first time it is asked for; `None` ever
+    /// after, and when nothing moved. Asking records that it was shown, wherever that was:
+    /// the window or a terminal.
+    pub async fn research_limits_notice(&self) -> Result<Option<String>, CoreError> {
+        use crate::settings::{RESEARCH_DEFAULTS_KEY, ResearchDefaultsMark};
+        let store = &self.inner.store;
+        let Some(value) = store.setting(RESEARCH_DEFAULTS_KEY)? else {
+            return Ok(None);
+        };
+        let mut mark = ResearchDefaultsMark::from_value(&value);
+        if mark.notice_shown {
+            return Ok(None);
+        }
+        mark.notice_shown = true;
+        store.set_setting(RESEARCH_DEFAULTS_KEY, &json!(mark))?;
+        Ok(crate::settings::research_defaults_notice(&mark.moved))
     }
 
     /// The note of the last repair of the stored settings, until the settings are next

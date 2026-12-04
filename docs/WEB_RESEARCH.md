@@ -188,6 +188,19 @@ the stored settings follow today's defaults, so a cap the person sets to an earl
 afterwards is never moved. A project's own caps (`ProjectResearch`) are only ever set by the
 person and never move.
 
+The person is told once, in one line with the earlier and the new numbers of the caps that
+moved, for example "Web research limits changed to the new defaults: searches per message
+from 3 to 10, ..., and stored web results per project from 1536 kB to 768 kB. You can change
+them in Settings, AI model, Web research." The setting `research_defaults` holds
+`{"defaults": 2, "moved": [...], "notice_shown": false}` until the line is shown;
+`Core::research_limits_notice` returns it the first time and records that it was shown,
+whether the window asked (a banner) or the command line did (on standard error, by the first
+command that opens the data folder). Nothing moved, nothing is said.
+
+Going back to the build before these defaults stays possible: it reads the settings document
+alone (the row `app`), which carries no new key, and the new values are inside its ranges. It
+never reads the row `research_defaults`, and no store or schema version changed.
+
 Per project, `ProjectResearch`: `enabled` (none follows `default_on`), `allowed_domains` or
 `blocked_domains` (lower-case host names with at least two labels; no scheme, port, path,
 wildcard or IP address; at most 20; not both lists), `follow_links`, `allow_pdf`,
