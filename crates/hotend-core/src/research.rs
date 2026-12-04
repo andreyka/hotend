@@ -208,14 +208,16 @@ impl ResearchStatus {
         self.search
     }
 
-    /// Which of the project's caps is spent, if one is: its searches or the room for stored
-    /// web results (no more research at all), or else its page reads (searches are left).
-    /// Page reads a person set to 0 are no cap that ran out.
+    /// Which of the project's caps is spent, if one is: the room for stored web results or
+    /// its searches (no more research at all), or else its page reads (searches are left).
+    /// The room for stored results comes first, as in the search service's check before
+    /// every call: when it is full, raising the searches cap would not help. Page reads a
+    /// person set to 0 are no cap that ran out.
     pub fn spent(&self) -> Option<SpentCap> {
-        if self.searches_used >= self.searches_cap {
-            Some(SpentCap::Searches(self.searches_cap))
-        } else if self.result_bytes >= self.result_bytes_cap {
+        if self.result_bytes >= self.result_bytes_cap {
             Some(SpentCap::StoredResults(self.result_bytes_cap / 1024))
+        } else if self.searches_used >= self.searches_cap {
+            Some(SpentCap::Searches(self.searches_cap))
         } else if self.fetches_cap > 0
             && self.fetches_per_turn > 0
             && self.fetches_used >= self.fetches_cap
@@ -501,6 +503,7 @@ pub fn status_with_key_state(
     } else if row.searches >= searches_cap.saturating_add(global.searches_per_turn)
         || row.result_bytes >= bytes_cap.saturating_add(bytes_cap / 2)
     {
+        // Raising the searches cap helps only while the room for web results is not full.
         (
             ResearchState::Stopped,
             format!(
@@ -509,14 +512,15 @@ pub fn status_with_key_state(
                 row.searches,
                 row.result_bytes / 1024,
                 bytes_cap / 1024,
-                raise_words(row.searches >= searches_cap)
+                raise_words(row.result_bytes < bytes_cap)
             ),
         )
     } else if row.searches >= searches_cap || row.result_bytes >= bytes_cap {
-        let spent = if row.searches >= searches_cap {
-            format!("all {searches_cap} of its searches")
-        } else {
+        // The room for web results first, as in `spent` and the search service's check.
+        let spent = if row.result_bytes >= bytes_cap {
             format!("all {} kB of its room for web results", bytes_cap / 1024)
+        } else {
+            format!("all {searches_cap} of its searches")
         };
         (
             ResearchState::BudgetUsed,
@@ -527,7 +531,7 @@ pub fn status_with_key_state(
                 row.searches,
                 row.result_bytes / 1024,
                 bytes_cap / 1024,
-                raise_words(row.searches >= searches_cap)
+                raise_words(row.result_bytes < bytes_cap)
             ),
         )
     } else {
@@ -581,10 +585,11 @@ pub fn status_with_key_state(
     }
 }
 
-/// What the person can do about a spent allowance: raise the searches cap, or nothing in
-/// this project for the room for web results, which no setting of a project raises.
-fn raise_words(searches_spent: bool) -> String {
-    if searches_spent {
+/// What the person can do about a spent allowance: raise the searches cap while the room for
+/// web results has space, or nothing in this project once it is full, since no setting of a
+/// project raises that room.
+fn raise_words(room_left: bool) -> String {
+    if room_left {
         format!(
             "Raise this project's searches cap in {RAISE_IN_SETTINGS}, or with `hotend research \
              limit --searches`, to let it search again."
@@ -3267,6 +3272,46 @@ mod tests {
             "{}",
             status.message
         );
+
+        // Both spent: the full room for web results is named, everywhere, and no cap is
+        // offered to raise, since a higher searches cap would not help.
+        let (_tmp, db, project) = store();
+        db.add_research_use(&project, 20, 0, 20, 768 * 1024)
+            .unwrap();
+        let (status, notes) = notes_of(&db, &project);
+        assert_eq!(status.state, ResearchState::BudgetUsed);
+        assert_eq!(status.spent(), Some(SpentCap::StoredResults(768)));
+        assert!(
+            notes.ends_with(
+                "web research budget for this project is used up: its 768 kB of stored web \
+                 results are full. Do not call web_search or web_fetch; ask the maker for what \
+                 is missing"
+            ),
+            "{notes}"
+        );
+        assert!(
+            status.message.contains("all 768 kB of its room"),
+            "{}",
+            status.message
+        );
+        assert!(!status.message.contains("Settings"), "{}", status.message);
+        assert!(
+            !status.message.contains("searches cap"),
+            "{}",
+            status.message
+        );
+        // Stopped with both past their caps: the same.
+        let (_tmp, db, project) = store();
+        db.add_research_use(&project, 31, 0, 31, 1200 * 1024)
+            .unwrap();
+        let (status, notes) = notes_of(&db, &project);
+        assert_eq!(status.state, ResearchState::Stopped);
+        assert_eq!(status.spent(), Some(SpentCap::StoredResults(768)));
+        assert!(
+            notes.contains("768 kB of stored web results are full"),
+            "{notes}"
+        );
+        assert!(!status.message.contains("Settings"), "{}", status.message);
 
         // The project's page reads alone: searches go on, page reads do not.
         let (_tmp, db, project) = store();
