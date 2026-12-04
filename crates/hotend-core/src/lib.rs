@@ -96,7 +96,9 @@ pub mod printer_discovery {
     pub use hotend_printer::Serial;
     pub use hotend_printer::lan::discover::{Discovered, Suggestion, clean_untrusted_text};
 }
-pub use crate::outcomes::{Decision, PrintHistory, PrintOutcome, PrintOutcomeInput, ReportRow};
+pub use crate::outcomes::{
+    BaselineKept, Decision, PrintHistory, PrintOutcome, PrintOutcomeInput, ReportRow,
+};
 pub use crate::printer_lan::{
     CertificatePin, PrinterCertificate, PrinterLanAddress, PrinterLanSetup,
 };

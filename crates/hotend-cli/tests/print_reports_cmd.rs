@@ -85,3 +85,165 @@ fn the_sticking_history_is_shown_and_restarted() {
     assert!(!refused.status.success());
     assert!(text(&refused).contains("printer: "), "{}", text(&refused));
 }
+
+/// The invented shell's engine result: `cam_w` guessed under the slide fit `camera_fit`.
+fn shell_result() -> Value {
+    serde_json::json!({
+        "protocol": 0, "op": "build", "status": "ok", "error": null,
+        "params": {"cam_w": 60.0, "wall": 2.0},
+        "param_specs": {
+            "cam_w": {"default": 60.0, "min": 40.0, "max": 80.0, "unit": "mm",
+                      "label": "Camera width", "provenance": "guessed"},
+            "wall": {"default": 2.0, "min": 1.0, "max": 4.0, "unit": "mm",
+                     "label": "Wall", "provenance": "style"}
+        },
+        "checks": [{
+            "id": "contract", "status": "warn", "severity": "error", "message": "m",
+            "part": "case",
+            "data": {"requirement": "camera_fit", "requirement_kind": "reference_fit",
+                     "fit_class": "slide", "params": ["cam_w"], "met": true,
+                     "provenance": "guessed", "note": ""}
+        }],
+        "questions": [{"requirement": "camera_fit", "text": "Is the camera 60 mm wide?",
+                       "guessed_params": ["cam_w"]}]
+    })
+}
+
+/// A data folder with the shell as version 1 of a project, and one print job per status
+/// given, each of a real printer, with a decision whose plan had an outer 5 mm brim at
+/// level 1. Returns the job ids.
+fn seeded(data: &Path, statuses: &[&str]) -> Vec<String> {
+    use hotend_core::paths::DataDir;
+    use hotend_core::store::{NewVersion, SliceRecord, Store, VersionStatus};
+    let dir = DataDir::resolve(Some(data)).unwrap();
+    let store = Store::open(&dir.db_path()).unwrap();
+    let project = store.create_project("Shell").unwrap();
+    let staged = dir.jobs_dir().join("staged-shell");
+    std::fs::create_dir_all(&staged).unwrap();
+    std::fs::write(staged.join("model.py"), "shell").unwrap();
+    std::fs::write(staged.join("result.json"), shell_result().to_string()).unwrap();
+    std::fs::write(
+        staged.join("built_for.json"),
+        r#"{"printer_id": "bambu-x2d", "material_id": "pla-generic", "calibration_sha256": null}"#,
+    )
+    .unwrap();
+    store
+        .create_version(
+            &dir,
+            &project.id,
+            &staged,
+            NewVersion {
+                parent: None,
+                origin: "write_model_code".into(),
+                note: "shell".into(),
+                status: VersionStatus::Ok,
+                code_sha256: "00".into(),
+                params: Default::default(),
+            },
+        )
+        .unwrap();
+    let sticking = serde_json::json!({
+        "adhesion.level": 1, "adhesion.brim_kind": "outer", "adhesion.brim_width_mm": 5,
+        "first_layer.wall_speed_mm_s": 20, "first_layer.infill_speed_mm_s": 30,
+        "first_layer.bed_c": 65, "layers.bed_c": 60, "cooling.part_fan_off_layers": 3,
+        "cooling.aux_fan_first_layers_pct": 0, "cooling.aux_fan_max_pct": 30,
+        "shell.wall_loops": 3
+    });
+    let mut ids = Vec::new();
+    for (index, status) in statuses.iter().enumerate() {
+        let record = SliceRecord {
+            project_id: project.id.clone(),
+            version: 1,
+            profile_hash: format!("{index:016}"),
+            profile: "0.20mm".into(),
+            summary: serde_json::json!({}),
+            job: serde_json::json!({"plate": 1, "printer_id": "bambu-x2d",
+                                    "material": {"id": "pla-generic", "family": "PLA"},
+                                    "plate_type": "textured-pei", "nozzle_diameter_mm": 0.4}),
+            created_at_ms: 1,
+        };
+        store.put_slice(&record).unwrap();
+        let job = store.create_pending_print(&record, "ff", "").unwrap();
+        if *status != "pending" {
+            store
+                .update_print_job(
+                    &job.id,
+                    &["pending"],
+                    status,
+                    Some("export_to_folder"),
+                    &serde_json::json!({}),
+                )
+                .unwrap();
+        }
+        let decision = serde_json::json!({
+            "schema": 1, "test_piece": null,
+            "guesses": [{"key": "size", "name": "cam_w", "label": "Camera width", "value": 60.0,
+                         "unit": "mm", "requirement": "camera_fit"}],
+            "fits": [{"requirement": "camera_fit", "kind": "reference_fit", "fit_class": "slide",
+                      "label": "camera fit (slide fit)",
+                      "params": [{"name": "cam_w", "value": 60.0, "unit": "mm", "guessed": true}],
+                      "params_sha256": "0000000000000000"}],
+            "sticking": sticking
+        });
+        store
+            .set_print_decision(&job.id, &decision.to_string())
+            .unwrap();
+        ids.push(job.id);
+    }
+    ids
+}
+
+/// `hotend baseline keep --job` keeps the sticking settings of a print reported fine, and
+/// refuses a print with no fine report, naming the field.
+#[test]
+fn a_baseline_is_kept_from_a_print_reported_fine() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path();
+    let jobs = seeded(data, &["exported", "exported"]);
+    {
+        use hotend_core::paths::DataDir;
+        use hotend_core::store::{NewPrintOutcome, Store};
+        let dir = DataDir::resolve(Some(data)).unwrap();
+        let store = Store::open(&dir.db_path()).unwrap();
+        let job = store.print_job(&jobs[0]).unwrap();
+        store
+            .insert_print_outcome(&NewPrintOutcome {
+                job_id: job.id.clone(),
+                project_id: job.project_id.clone(),
+                version: 1,
+                slice_sha256: job.slice_sha256.clone(),
+                test_piece: None,
+                printer_id: "bambu-x2d".into(),
+                plate_type: Some("textured-pei".into()),
+                material_id: "pla-generic".into(),
+                nozzle_mm: 0.4,
+                calibration_sha256: None,
+                delivery: "export_to_folder".into(),
+                simulated: false,
+                outcome: "fine".into(),
+                defects: Vec::new(),
+                rows: Vec::new(),
+                words: String::new(),
+            })
+            .unwrap();
+    }
+    let kept = json(&hotend(
+        data,
+        &["baseline", "keep", "--job", &jobs[0], "--json"],
+    ));
+    assert_eq!(
+        kept["kept"]["source"],
+        "kept from a print reported good in Hotend"
+    );
+    assert_eq!(kept["kept"]["values"]["adhesion.brim_width_mm"], 5);
+    assert_eq!(kept["replaced"], Value::Null);
+    let shown = hotend(data, &["baseline", "show"]);
+    assert!(
+        text(&shown).contains("bambu-x2d / textured-pei / pla-generic"),
+        "{}",
+        text(&shown)
+    );
+    let refused = hotend(data, &["baseline", "keep", "--job", &jobs[1]]);
+    assert!(!refused.status.success());
+    assert!(text(&refused).contains("job: "), "{}", text(&refused));
+}

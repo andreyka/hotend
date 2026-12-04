@@ -2970,6 +2970,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `print_confirm` | a `&ConfirmationAuthority` (not data: section 8.2), `job_id`, `shown`: the text the dialog or terminal displayed | `PrintJob` as delivered: `starting`, `handed_off` or `exported` |
 | `print_cancel` | `job_id` | `PrintJob`: a pending job becomes `cancelled`; a job on the printer is stopped |
 | `print_decision` | `job_id` | `Option<Decision>`: what the job keeps from its confirmation (section 8.2, "Reports of a print"); `null` for a job that was never confirmed or has none |
+| `baseline_keep` | `job_id` | `BaselineKept {kept: ProvenBaseline, replaced}`: the sticking settings of the job's decision kept as the proven baseline of the printer, plate and material of its newest report, dated that report's day, `source` "kept from a print reported good in Hotend"; no value is typed. `invalid_input`, naming the field, unless the newest report says the print came out fine, it went to a real printer, it was the whole part on a chosen plate, and its decision holds sticking settings a baseline can hold (level 0 to 2, brim none or outer). Not a tool of the assistant |
 | `print_history` | `printer_id`, `plate_type`, `material_id` | `PrintHistory {printer_id, plate_type, material_id, min_level, proven_level, reports, newest_day, reset_at_ms, reset_day}`: the sticking history of that printer, plate and material (docs/PRINT_SETTINGS.md, "Print history"); `invalid_input` (naming the field) for an id that is not 1 to 64 lower-case letters, digits, dashes or underscores |
 | `print_history_reset` | the same three ids | `PrintHistory` after a restart: reports made before it no longer raise the sticking level; they are kept, and the restart is audited (`print`/`history_reset`). Not a tool of the assistant |
 | `print_outcome_record` | `job_id`, `PrintOutcomeInput {outcome, defects, rows, words}` | `PrintJob` with the report added (section 8.2, "Reports of a print"); `invalid_input`, naming the field first, for a report the job does not take. Not a tool of the assistant |
@@ -3421,6 +3422,7 @@ choosing a project, asking at the terminal and printing. Most commands take `--p
 | `print review <job> [--to simulated\|bambu-connect\|folder] [--out <dir>]` | `print_review`; confirms and sends nothing |
 | `print confirm <job> [--to ...] [--out <dir>] [--time-scale n]` | `print_review`, the terminal prompt, `print_confirm`, then the job's events until it ends |
 | `print cancel <job>` | `print_cancel` |
+| `baseline keep --job <job> [--json]` | `baseline_keep` |
 | `print history show --printer <id> --plate <id> --material <id> [--json]` | `print_history`: the floor the reports give, in fixed words |
 | `print history reset --printer <id> --plate <id> --material <id>` | `print_history_reset` |
 | `print project [--plate n] [--out <dir>] [--fake] [--json]` | `print_project_make` and where the project is; with `--out`, `print_project_review` for that folder, the terminal prompt and `print_project_deliver`. Opens nothing |

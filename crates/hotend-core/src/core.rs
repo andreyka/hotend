@@ -1695,6 +1695,32 @@ impl Core {
         }
     }
 
+    /// `baseline_keep`: keeps the sticking settings of a print the person reported fine as the
+    /// proven baseline of its printer, plate and material ([`crate::outcomes::baseline_of`]):
+    /// from the job's decision alone, dated the report's day, labelled
+    /// [`crate::outcomes::KEPT_SOURCE`]. Returns it with the baseline it replaced. No value is
+    /// typed; a refusal is `invalid_input` and names the field. Not a tool of the assistant.
+    pub async fn baseline_keep(
+        &self,
+        job_id: &str,
+    ) -> Result<crate::outcomes::BaselineKept, CoreError> {
+        let entry = match crate::outcomes::baseline_of(&self.inner.store, job_id) {
+            Ok(entry) => entry,
+            Err(crate::outcomes::OutcomeError::Invalid(message)) => {
+                return Err(CoreError::InvalidInput(message));
+            }
+            Err(crate::outcomes::OutcomeError::Store(error)) => return Err(invalid_input(error)),
+        };
+        let replaced = self.inner.modeler.baseline_set(entry.clone())?;
+        let kept = self
+            .inner
+            .modeler
+            .baselines()
+            .find(&entry.printer_id, &entry.plate_type, &entry.material_id)?
+            .unwrap_or(entry);
+        Ok(crate::outcomes::BaselineKept { kept, replaced })
+    }
+
     /// `print_history`: the sticking history of a printer, plate and material: the floor of
     /// the sticking level the person's reports of prints that did not stick or lifted give,
     /// how many reports and the newest day, and when it was last restarted

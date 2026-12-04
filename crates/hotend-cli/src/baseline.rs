@@ -82,6 +82,16 @@ pub enum BaselineCommand {
     /// Record the sticking settings of a print you reported as good, as the floor for later
     /// plans on the same printer, plate and material. Replaces an earlier one of the three.
     Set(Box<BaselineSet>),
+    /// Keep the sticking settings of a print you reported fine (`hotend print outcome <job>
+    /// --outcome fine`) as the proven baseline of its printer, plate and material. The
+    /// values come from what the print was confirmed with; none is typed.
+    Keep {
+        /// The print job's id.
+        #[arg(long)]
+        job: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// List the proven baselines of this data folder.
     Show {
         #[arg(long)]
@@ -249,6 +259,27 @@ pub async fn run(command: BaselineCommand, data_dir: Option<PathBuf>) -> Result<
             println!(
                 "later plans on this printer, plate and material are never less careful than this; \
                  `hotend plan explain` shows which values it set"
+            );
+            Ok(())
+        }
+        BaselineCommand::Keep { job, json } => {
+            let kept = core.baseline_keep(&job).await?;
+            if json {
+                return print_json(&kept);
+            }
+            print!("{}", render::clean(&baseline_text(&kept.kept)));
+            println!(
+                "{}",
+                if kept.replaced.is_some() {
+                    "kept as proven from that print; it replaces the earlier proven baseline of \
+                     this printer, plate and material"
+                } else {
+                    "kept as proven from that print"
+                }
+            );
+            println!(
+                "later plans on this printer, plate and material are never less careful than \
+                 this; `hotend plan explain` shows which values it set"
             );
             Ok(())
         }

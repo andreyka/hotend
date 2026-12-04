@@ -1175,3 +1175,146 @@ async fn the_sticking_history_counts_reports_of_prints_that_did_not_stay_down() 
         .unwrap_err();
     assert!(refusal(refused).starts_with("printer: "));
 }
+
+/// The eleven sticking settings of a plan, as a decision keeps them.
+fn sticking(brim_kind: &str, brim_width_mm: i64) -> BTreeMap<String, Value> {
+    BTreeMap::from([
+        ("adhesion.level".to_owned(), json!(1)),
+        ("adhesion.brim_kind".to_owned(), json!(brim_kind)),
+        ("adhesion.brim_width_mm".to_owned(), json!(brim_width_mm)),
+        ("first_layer.wall_speed_mm_s".to_owned(), json!(20)),
+        ("first_layer.infill_speed_mm_s".to_owned(), json!(30)),
+        ("first_layer.bed_c".to_owned(), json!(65)),
+        ("layers.bed_c".to_owned(), json!(60)),
+        ("cooling.part_fan_off_layers".to_owned(), json!(3)),
+        ("cooling.aux_fan_first_layers_pct".to_owned(), json!(0)),
+        ("cooling.aux_fan_max_pct".to_owned(), json!(30)),
+        ("shell.wall_loops".to_owned(), json!(3)),
+    ])
+}
+
+impl Fixture {
+    /// Writes a decision for a job of the shell with `sticking` settings (or none).
+    fn decide_sticking(&self, job: &str, sticking: Option<BTreeMap<String, Value>>) {
+        let result: EngineResult = serde_json::from_value(shell_result()).unwrap();
+        let decision = decision_of(&result, None, &guesses::guesses(&result), sticking);
+        assert!(
+            self.store()
+                .set_print_decision(job, &serde_json::to_string(&decision).unwrap())
+                .unwrap()
+        );
+    }
+}
+
+/// A print reported fine gives the proven baseline of its decision's sticking settings, for
+/// its printer, plate and material, dated the report's day; a second one replaces it. A
+/// simulated print, a test piece, a print with defects, a print that keeps no sticking
+/// settings and settings no baseline can hold (an inner brim) are refused, each by its field.
+#[tokio::test]
+async fn a_baseline_is_kept_from_the_decision_of_a_print_reported_fine() {
+    let f = fixture().await;
+    let v1 = f.version(&shell_result(), "pla-generic", None);
+    let job = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide_sticking(&job, Some(sticking("outer", 5)));
+    f.report(&job, "fine", &[], Vec::new()).await;
+    let kept = f.core.baseline_keep(&job).await.unwrap();
+    assert_eq!(kept.replaced, None);
+    let entry = &kept.kept;
+    assert_eq!(
+        (
+            entry.printer_id.as_str(),
+            entry.plate_type.as_str(),
+            entry.material_id.as_str(),
+            entry.source.as_str()
+        ),
+        ("bambu-x2d", "textured-pei", "pla-generic", KEPT_SOURCE)
+    );
+    assert_eq!(
+        serde_json::to_value(&entry.values).unwrap(),
+        serde_json::to_value(sticking("outer", 5)).unwrap()
+    );
+    let day = f.core.print_status(&job).await.unwrap().outcome.unwrap();
+    assert_eq!(entry.printed_on, proofs::day_of(day.created_at_ms));
+    assert_eq!(f.core.baseline_list().await.unwrap(), vec![entry.clone()]);
+    // A second print replaces it.
+    let wider = f.job(v1, "handed_off", Some("bambu_connect"), "pla-generic", None);
+    f.decide_sticking(&wider, Some(sticking("outer", 6)));
+    f.report(&wider, "fine", &[], Vec::new()).await;
+    let again = f.core.baseline_keep(&wider).await.unwrap();
+    assert_eq!(again.replaced.as_ref(), Some(entry));
+    assert_eq!(again.kept.values.brim_width_mm, 6);
+
+    let refused = |job: String| {
+        let core = &f.core;
+        async move { refusal(core.baseline_keep(&job).await.unwrap_err()) }
+    };
+    let simulated = f.job(
+        v1,
+        "finished",
+        Some("simulated_printer"),
+        "pla-generic",
+        None,
+    );
+    f.decide_sticking(&simulated, Some(sticking("outer", 5)));
+    f.report(&simulated, "fine", &[], Vec::new()).await;
+    assert!(refused(simulated).await.starts_with("job: "));
+    let piece = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        Some("camera"),
+    );
+    f.decide_sticking(&piece, Some(sticking("outer", 5)));
+    f.report(&piece, "fine", &[], Vec::new()).await;
+    assert!(refused(piece).await.starts_with("job: "));
+    let lifted = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide_sticking(&lifted, Some(sticking("outer", 5)));
+    f.report(&lifted, "defects", &["lifted"], Vec::new()).await;
+    assert!(refused(lifted).await.starts_with("job: "));
+    let unreported = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    assert!(refused(unreported).await.starts_with("job: "));
+    let blocked = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide_sticking(&blocked, None);
+    f.report(&blocked, "fine", &[], Vec::new()).await;
+    assert!(refused(blocked).await.starts_with("sticking: "));
+    let inner = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide_sticking(&inner, Some(sticking("inner", 5)));
+    f.report(&inner, "fine", &[], Vec::new()).await;
+    assert!(refused(inner).await.starts_with("sticking: "));
+    // Nothing refused touched the kept baseline.
+    assert_eq!(
+        f.core.baseline_list().await.unwrap(),
+        vec![again.kept.clone()]
+    );
+}

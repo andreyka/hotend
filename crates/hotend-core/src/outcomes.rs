@@ -847,6 +847,84 @@ pub(crate) fn shown_list(
 /// form's rows for.
 pub const LISTED_FORMS: usize = 3;
 
+/// The words a baseline kept from a print carries as its label.
+pub const KEPT_SOURCE: &str = "kept from a print reported good in Hotend";
+
+/// A proven baseline kept from a print, and the one it replaced.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BaselineKept {
+    pub kept: crate::modeling::ProvenBaseline,
+    #[serde(default)]
+    pub replaced: Option<crate::modeling::ProvenBaseline>,
+}
+
+/// The proven baseline the print job `job_id` gives: its decision's sticking settings, for the
+/// printer, plate and material of its newest report, dated that report's day. Refused
+/// (`OutcomeError::Invalid`, naming the field) unless the newest report says the print came
+/// out fine, it went to a real printer, it was the whole part on a chosen plate, and its
+/// decision holds sticking settings a baseline can hold (level 0 to 2, brim none or outer).
+/// The values come from the decision alone, never from the plan as it is now.
+pub(crate) fn baseline_of(
+    store: &Store,
+    job_id: &str,
+) -> Result<crate::modeling::ProvenBaseline, OutcomeError> {
+    let job = store.print_job(job_id)?;
+    let reports = store.print_outcomes_of_job(&job.id)?;
+    let invalid = |text: &str| OutcomeError::Invalid(text.to_owned());
+    let newest = reports.first().ok_or_else(|| {
+        invalid(
+            "job: a baseline is kept only from a print whose newest report says it printed fine",
+        )
+    })?;
+    if newest.outcome != "fine" {
+        return Err(invalid(
+            "job: a baseline is kept only from a print whose newest report says it printed fine",
+        ));
+    }
+    if newest.simulated {
+        return Err(invalid(
+            "job: a print on the simulated printer printed nothing, so it proves no sticking settings",
+        ));
+    }
+    if newest.test_piece.is_some() {
+        return Err(invalid(
+            "job: a test piece proves no sticking settings for the whole part; keep them from a \
+             print of the whole part",
+        ));
+    }
+    let Some(plate_type) = newest.plate_type.clone() else {
+        return Err(invalid("job: the print was sliced without a chosen plate"));
+    };
+    let sticking = stored_decision(store, &job)?
+        .and_then(|decision| decision.sticking)
+        .ok_or_else(|| {
+            invalid(
+                "sticking: this print keeps no sticking settings (its plan was blocked or no \
+                 longer the plate's plan when it was confirmed, or it was confirmed before \
+                 Hotend kept them)",
+            )
+        })?;
+    let values: crate::modeling::BaselineFields =
+        serde_json::from_value(Value::Object(sticking.into_iter().collect())).map_err(|_| {
+            invalid("sticking: this print's sticking settings are not ones a baseline holds")
+        })?;
+    let entry = crate::modeling::ProvenBaseline {
+        printer_id: newest.printer_id.clone(),
+        plate_type,
+        material_id: newest.material_id.clone(),
+        printed_on: proofs::day_of(newest.created_at_ms),
+        source: KEPT_SOURCE.to_owned(),
+        values,
+        recorded_at_ms: 0,
+    };
+    entry.to_input().map_err(|error| {
+        OutcomeError::Invalid(format!(
+            "sticking: these sticking settings cannot be a proven baseline: {error}"
+        ))
+    })?;
+    Ok(entry)
+}
+
 #[cfg(test)]
 mod tests;
 
