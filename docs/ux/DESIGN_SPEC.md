@@ -895,6 +895,18 @@ does not state reads "not stated": a file from the stand-in slicer states no tem
 carries the warning that it contains no moves. Grams here and in the dialog keep one
 decimal, as the core read them.
 
+**What it is for, and how the thing sits.** Under the guesses: the version's use line as the
+core wrote it (`PrintReview.use_brief`, a note; none without `USE`), then, with or without
+`USE`, the heading "Fits" and one line per pocket for a real thing (`PrintReview.fits`):
+"Sample phone: loose, drops in with room around it; nothing holds it in.", then "Shape checks
+only: grip force, strength, wear and fusing are not computed." A hold pocket reads "Sample
+phone: hold, a lip reaches over it; the lip springs on cuts." (or "the shell grips by
+stretching", "a frame comes off to let it in", "nothing lets it in"). In the use line here, a
+need met on a guess that a person's own report of a print proves reads `(checked as drawn;
+your print of <day> agrees)`. The CLI prints the same lines. They stop nothing; the native
+confirmation does not show them. The report form's row of a hold fit reads "Grip: <fit>
+(hold fit)".
+
 **Send to.** One radio row per way the build can deliver (`printers_list`, the entries with
 `enabled`), with the first sentence of what it cannot do:
 
@@ -1152,9 +1164,12 @@ Worst first: problems, then numbers to measure, then notes, then "Ready to print
 ### 5.2 The Proof list
 
 Header: "PROOF" and a count, "10 of 15": the lines that pass out of the lines shown. Each
-group's header carries its own count the same way ("2 of 5"). The engine returns one result
-per check per part (38 for the two-part cable box); the list shows one line per kind of
-check, in three groups, failing lines first.
+group's header carries its own count the same way ("2 of 5"). Where the header says how
+many there are to measure, it says the number of 5.1, the verdict's, for every version. A line
+that asks for a measurement whose guesses a report of a print all proves is a note: "Proven by
+a print.", in the words of Sizes. The engine returns one result per check per part (38 for
+the two-part cable box); the list shows one line per kind of check, in three groups, failing
+lines first.
 
 | Group | Lines | From |
 | --- | --- | --- |
@@ -1253,6 +1268,27 @@ There is no link, because there is nothing to open.
 has not written down what this product must do.", and the quiet button `Ask Hotend to write
 it down`, which fills the composer with "Write down what this product must do." and does not
 send.
+
+**What it is for.** Every version that built has one line at the top of "What it must do",
+contract or not, about the script's `USE` (PROTOCOL.md section 4.1, "What a product is for").
+It is a note, `(!)`, grey, and never counted: an old project keeps its verdict and its counts.
+
+- With `USE`, the title is the core's use line, word for word (`hotend_core::purpose`, pinned
+  by `tests/purpose-shared.test.ts`): `For: "keeps the phone safe in a bag" (case). Needs:
+  holds it firmly (not checked by Hotend yet), comes off by hand (not checked by Hotend yet).
+  Material: TPU, grips by stretching: "soft: the shell stretches on". Based on: example.org
+  (unconfirmed).` The maker's words are always in double quotes. Opened, it says "Shape checks
+  only: grip force, strength, wear and fusing are not computed." No need is ever shown as
+  plainly met: a need a check read says how far, `(checked as drawn; rests on a guess)`, `(not
+  met as drawn)`, `(not decided yet)` or, for "holds it firmly" without a holding fit,
+  `(no holding fit in the model)`; "comes off by hand" met by the lip adds `(comes off by the
+  spring cuts)` or `(comes off once the frame is taken off)`, and a split frame whose
+  fastening nothing declares adds `(the frame's fastening is not checked by Hotend)`. A brief
+  whose way for the family is not what was built ends with "The brief's way for <family> is
+  not what was built." The other needs say `(not checked by Hotend yet)`.
+- Without `USE`: "Hotend has not written down what this part is for." Opened, the quiet button
+  `Ask Hotend to add it` fills the composer with "Write down what this product is for and what
+  it needs." and does not send.
 
 **Skipped checks** are listed last in their group in `--app-text-3` with the engine's reason,
 and do not count. A group whose results are all skipped is left out ("How parts fit" for a

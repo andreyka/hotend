@@ -84,6 +84,11 @@ WSL2. There is no installer yet.
   listed in the print review and the confirmation, with what to measure. Nothing is blocked.
 - Devices of your own: a device you own can be described in a file in the `devices` folder
   of Hotend's data folder. Hotend checks the file before it is used.
+- What a product is for: a script can say what the product is for and what it needs
+  (`USE`); the Proof list, the print review and the command line show it, each need marked
+  as not checked by Hotend yet. The print review also names the fit class of every pocket for
+  a real thing ("loose, drops in with room around it; nothing holds it in"), with or without
+  it. These are shape checks only: grip force, strength, wear and fusing are not computed.
 - Test pieces: a region of a part can be printed alone first, to try an opening that rests
   on a guess. With the real Bambu Studio, a test piece of a synthetic shape has been sliced
   after its whole part, checked like any file and reviewed; none has been printed yet.

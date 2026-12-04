@@ -230,8 +230,9 @@ Rules the engine enforces:
   that does not validate is a `model_error` whose message names the bad field
   (`CONTRACT is not valid: requirements.0.cavity_min.size.1: Input should be a valid number`)
   and whose `line` is the assignment; the type is `ContractError`, `AssemblyError`,
-  `PrintError` or `TestPiecesError`. A declaration that names a part `build` did not return is
-  the same error, raised after the build.
+  `PrintError`, `TestPiecesError` or `UseError`. A declaration that names a part `build` did
+  not return is the same error, raised after the build, and so is a `USE` whose `holds` names
+  nothing the build used.
   - `CONTRACT`: what the product must do (section 4.1).
   - `ASSEMBLY = {"lid": {"mate": "box.rim", "note": "snaps on"}}`: per part, the part it mates
     with, written `<part>` or `<part>.<feature>` (the feature is a free label). It is validated
@@ -242,6 +243,9 @@ Rules the engine enforces:
   - `TEST_PIECES = {"camera": {"part": "case", "around": "sample_phone.camera_plateau"}}`:
     regions of a part to print alone first, to try an opening that rests on a guess (section
     4.1, "Test pieces").
+  - `USE = {"kind": "case", "purpose": "keeps the phone safe in a bag", "needs": ["grips"]}`:
+    what the product is for and what it needs (section 4.1, "What a product is for"). A script
+    without it builds as before.
 
 ## 3. Engine worker
 
@@ -592,6 +596,21 @@ when it is). The pieces that are offered are written as `test_pieces.brep` and
 Each piece that is not offered is also a check `test_piece` of severity `warning`, status
 `warn` (a note), with `data.piece` and `data.reason`, when `checks.enabled` is set and
 `checks.only` is not. Neither key is present for a script without `TEST_PIECES`.
+
+A build of a script with `USE` (section 4.1, "What a product is for") has `use_brief`, written
+after the checks whether or not they ran: `kind`, `purpose` (cut at 120 characters, `null`
+without one) and `purpose_cut`, `holds` (`null` without one), `needs` (one entry per declared
+need, in order: `need`, `state` and `by`; `state` is `not_checked`, `met_on_guess`, `not_met`,
+`question` or `no_check`, never a plain `met`, and `by` the row that decided it or `null`; see
+"Honest needs" in section 4.1), `family` (the family of the request's material, `null` when
+it names none), `material` (the entry of `USE.material` for that family: `way`, `why` cut at
+120 and `why_cut`; `null` when there is none), `families` (the families `USE.material` names),
+`sources` (as declared), and, when the build made a pocket for `holds`, `built` (how it holds
+the thing: `stretch`, `spring_cuts`, `split_frame` or `none`) and `frame_fastening`
+(`not_checked`, only for a split frame whose fastening nothing declares). The key is absent for a script without `USE`; such a script adds
+no check row either. The core keeps of `sources` only the research notes of the project and
+fills `hosts` (core only: the hosts of their pages) when it reads the version
+(`hotend_core::purpose::resolve_sources`).
 
 A build that made a pocket for a reference file asks about it by itself, contract or not
 (`hotend_engine.checks.reference_fit.reference_questions`; same three keys, `guessed_params`
@@ -954,7 +973,9 @@ Requirement kinds (`kind` selects the fields; unknown keys are rejected): `cavit
 `outer_max` (`part`, `size` [x, y, z]), `wall_min` (`part`, `value`), `dimension` (`part`,
 `name`, `value`, `tolerance` default 0.1), `fit` (`card`, `between` two different parts,
 `fit_class`), `reference_fit` (`reference`: the name of a reference of the request or the id
-of a component; optional `fit_class`: `cradle`, `stretch`, `loose`, `slide` or `snug`),
+of a component; optional `fit_class`: `cradle`, `stretch`, `loose`, `slide`, `snug` or `hold`;
+a `hold` requirement lists the sizes of its lip in `params`, else "a hold fit lists the size
+of its lip in params"),
 `standoff` (`part`, `reference`, `side`: `+x` ... `-z` in the reference's own frame, `value`:
 the least stand-off in mm; optional `at_most`, `feature`: a proud feature of a component,
 `region`: two corners `[[a0, b0], [a1, b1]]` across the side, the lower first, at least 1 mm
@@ -1123,6 +1144,109 @@ show the whole version's. A test piece's job is checked, reviewed and confirmed 
 slice, and above 0.20 (a design choice) says so ("The test piece takes 26 % of the full
 print's time."), without blocking. The assistant's `slice` tool is unchanged.
 
+#### What a product is for
+
+A script may say what the product is for and what it needs, as data
+(`hotend_fit.contract.parse_use`, the engine's `hotend_engine.use_brief`; the recipe is
+`hotend_fit.capabilities.use_brief`, which `read_docs` "use brief" finds):
+
+```python
+USE = {
+    "kind": "case", "purpose": "keeps the phone safe in a bag", "holds": "sample_phone",
+    "needs": ["grips", "removable"],
+    "material": {"TPU": {"way": "stretch", "why": "soft: the shell stretches on"},
+                 "PLA": {"way": "spring_cuts", "why": "stiff: the lip springs"}},
+    "sources": ["r1"],
+}
+```
+
+It is output of the script's author, so it is held like `TEST_PIECES`: closed lists, bounded
+counts and sizes, unknown keys refused, every text one plain line.
+
+- `kind` (required): `case`, `holder`, `stand`, `clip`, `enclosure`, `bracket`,
+  `articulated` or `other`.
+- `purpose`: one plain line in the maker's words (no control, format or separator character),
+  at most 2,000 characters; it is shown cut to 117 characters and "..." when it is longer than
+  120 (`purpose_cut`).
+- `holds`: a name, the reference or component the part fits around. After the build it must
+  be a reference with a pocket or a component the build used; otherwise a `model_error` of
+  type `UseError`: "USE holds <name>, which is neither a reference nor a component the build
+  used".
+- `needs`: at most 5, each once: `grips`, `removable`, `moves`, `carries`, `heat`. A script
+  whose `needs` list `grips` while a pocket for `holds` has fit `loose` or `cradle` is a
+  `model_error` of type `UseError` (a contradiction within the script; only that version is
+  refused): "a holding fit never resolves to the loose class: USE says grips, so pocket
+  <name> for <ref> needs fit "hold", not <class>".
+- `material`: per family the build branches on (`PLA`, `PETG`, `ABS`, `ASA`, `TPU`, the
+  families of `hotend_fit.materials`), `way` (`stretch`, `spring_cuts`, `split_frame` or
+  `none`) and `why` (a plain line, cut as `purpose`). `USE` is a literal and cannot follow the
+  build's branch on its material, so the engine takes the entry of the build's family.
+- `sources`: at most 8 ids of research notes (`r` and one to six digits), each once. Only the
+  core knows the project's notes: it keeps an id only when the project has that note, and
+  names the others to the assistant. When the notes cannot be read, the sources stay as
+  declared, no host is shown and no id is named as missing. In a run with web research, a need
+  no card or recipe settles leads to one purpose search; its findings are notes keyed
+  `use_<need>_...`, always guesses, and are listed here (docs/WEB_RESEARCH.md section 18).
+
+**Honest needs.** A need is never shown as plainly met, and never as met without a check.
+`grips` is read from the contract row of a `hold` requirement for `holds` (section 4.6):
+`met_on_guess` when it is met (its margin is a guess), `not_met`, or `question` when the row
+is not decided; `no_check` when the contract was checked and has no such requirement.
+`removable` is read from the pocket row for `holds`: for a `hold` pocket by its way
+(`stretch`: the lip's stretch passes; `spring_cuts`: the bend passes at the tightest gap,
+`question` when it passes only as drawn, `no_check` when it cannot be worked out;
+`split_frame`: met, since the frame is named `removable`; no way: `not_met`),
+for another pocket by its clear way out; `no_check` without a pocket. `moves`, `carries` and
+`heat` are `not_checked`, and so is a need whose check did not run. `by` names the row that
+decided it (`contract:<id>`, `pocket:<name>/<way>`). Each state is at most `met_on_guess`
+until a person's own report of a print proves the guess.
+
+**What a person sees** (`hotend_core::purpose`, the window's `proof.ts` and `PrintPanel.tsx`,
+one fixture for both: `tests/fixtures/purpose.json`). Outside text is one plain line, inside
+double quotes, with every double quote in it turned into a single one.
+
+- The use line: `For: "<purpose>" (<kind>).`, then ` Needs: <need> <state>, ...` with the
+  needs in words (`holds it firmly`, `comes off by hand`, `moves`, `carries a load`, `takes
+  heat`) and each state in words: ` (not checked by Hotend yet)`, ` (checked as drawn; rests
+  on a guess)` (for `removable` followed by ` (comes off by the spring cuts)` or ` (comes off
+  once the frame is taken off)`), ` (not met as drawn)`, ` (not decided yet)`, and
+  for `grips` without a holding fit ` (no holding fit in the model)`; in the Print review a
+  need met on a guess that a person's report proves reads ` (checked as drawn; your print of
+  <day> agrees)`. A split frame whose fastening is not declared adds ` (the frame's fastening
+  is not checked by Hotend)` after `removable` (else `grips`). Then ` Material: <family>,
+  <way in words>: "<why>".` and, when the brief's way is not what was built, ` The brief's
+  way for <family> is not what was built.`; or, when the brief gives entries but none for the
+  build's family, ` The brief gives no reason for <family>.`; then ` Based on: <hosts>
+  (unconfirmed).` for the kept notes. It heads the
+  Proof list's "What it must do" as a note that is not counted, with "Shape checks only: grip
+  force, strength, wear and fusing are not computed." Without `USE` that line is "Hotend has
+  not written down what this part is for.", also not counted, so no older version changes its
+  verdict; its button `Ask Hotend to add it` fills the composer with "Write down what this
+  product is for and what it needs.".
+- The Print review (`PrintReview.use_brief`, the use line, and `PrintReview.fits`) and the
+  CLI's review: the use line, then under "Fits" one line per `reference_fit` pocket row, for a
+  reference object or the body of a bought device, with or without `USE`:
+  `<thing>: <class>, <meaning>.` (`loose`: drops in with room around it; nothing holds it in.
+  `slide`: slides in with a small gap; nothing holds it in. `snug`: goes in with almost no
+  gap; only friction holds it. `stretch`: a flexible shell stretched over it grips it.
+  `cradle`: a soft thing rests in it with room to spare. `hold`: a lip reaches over it; then
+  by its way: the shell grips by stretching, the lip springs on cuts, a frame comes off to let
+  it in, or nothing lets it in; `resolved_as` says which class drew it.) A row without a class
+  Hotend knows
+  says "the class was not recorded for this version". Then the limits sentence above. At most
+  32 lines. The openings of `port_cutout` are not listed. Nothing here stops a print, and the
+  native confirmation is unchanged.
+- The assistant's build report (`write_model_code`, `set_parameter`), after the check table:
+  `use: none declared; add USE (read_docs "use brief")` without `USE`, otherwise
+  `use: <kind> for "<purpose>"; needs: <need> <state>, ...` (`not checked yet`, `met as
+  drawn, rests on a guess`, `NOT met`, `a question`, `no holding fit found`), then
+  `; material <family>: <way>, "<why>"` (and `; USE says <way> for <family>, the build made
+  <built>` when they differ) or `; no reason given for <family>`, then
+  `; source <id> is not a research note of this project` for each id the core dropped.
+
+**Limits.** The checks are of shape only: grip force, strength, wear and the fusing of joints
+are not computed. The held check (section 4.6) is geometry, not force.
+
 ### 4.2 Calibration table and fit resolver
 
 `calibration/<printer-id>.json`: per material and nozzle, measured offsets from the fit coupon:
@@ -1238,11 +1362,12 @@ card.checks()                            # -> list of fit_pairs checks the engin
 
 Cards: `snap_lid`, `peg_hole` (press or slide), `screw_boss` (self-tapping screw or heat-set
 insert, standard sizes from bd_warehouse), `snap_hook`, `standoff` (a screw boss with a foot);
-and two cards with a single half, `vent_grid` and `port_cutout`: they shape one part, make no
+and three cards with a single half, `vent_grid`, `port_cutout` and `spring_lip`: they shape one part, make no
 joint (`half_b` is None, there is no `apply_b`) and declare no fit pairs, so they are not
 registered on the resolver, never declared to the worker (`restore_cards` refuses them) and have
 no engine gauge; `gauge_set()` is one coupon. The checks every part gets verify them, and
-`reference_fit` the keep-outs of a component feature `port_cutout` cuts for.
+`reference_fit` the keep-outs of a component feature `port_cutout` cuts for and the slots of
+`spring_lip`, which it records on its pocket (section 4.6).
 
 Rules: a card takes no clearance argument; `at` is where the card's frame sits in the model (a
 build123d `Location` or `Plane`, or an `(x, y, z)` position; default the origin) and may differ
@@ -1280,6 +1405,7 @@ print preparation and the undeclared-joint search use them. `cards.list_cards()`
 | `standoff(screw="M3", kind="self_tap", *, height=8.0, plate=2.4, ctx, base="fillet", fillet=None, insert=None, maker="CNCKitchen")` | `standoff` / `plate` | those of `screw_boss`, whose tables and pairs it uses; the held part is printed (a bought board is not half B yet); `base`: `fillet` (concave, radius `fillet`, default the post's wall, at most `height`), `gussets` (four ribs as thick as the post's wall, reaching out by the post's radius at the material's `max_overhang_deg`) or `plain` | those of `screw_boss` |
 | `vent_grid(size, wall, opening, *, ctx, pattern="slots", web=None)` | `wall` / none | `pattern` `slots` (along Y; longer than the 20 mm bridge they are split by a tie of one web, a design choice; at most 8 mm wide, the round-hole ceiling of print-rules.toml) or `hex` (flats along X, so with Y up the roofs are short bridges and 30 degree slopes, which the print rules allow without support though the `overhangs` check still lists them; the flat at most 20 mm); `web` default and minimum the material's thinnest wall (`wall_mm[0]`), at least one nozzle width; `opening` at least two nozzle widths; only whole openings, centred, at most 400 (counted before any is drawn); refused off a flat face of exactly `wall`. `count`, `open_area`, `open_ratio` | none |
 | `port_cutout(component, feature, wall, *, ctx, fit="loose", flare=0.0, inward=1.0)` | `wall` / none | a component's feature (section 4.7): its outline grown by the `fit` clearance (`loose`, `slide`, `snug`; recorded with the component), from `inward` inside the face to `wall` beyond it, the maker's keep-out cut as stated; `flare` (0 to under 60 degrees, the `min_wall` check's 30 degree wedge) widens the opening and keep-out outside the face and needs material around it. `apply_a` refuses a cut that removes nothing or does not go through, and records `cut_extent` | none |
+| `spring_lip(pocket, wall, *, ctx, cut_depth, cuts=4, cut_width=1.0)` | `wall` / none | the spring cuts of a stiff `hold` pocket (section 4.6): `cuts` slots (2 to 12; four go one to each corner, the only layout whose bend is worked out; another count is spread along the outline) of `cut_width` (at least the material's thinnest wall) through the wall from the part's rim down `cut_depth`, from 6 mm inside the thing's outline to past the wall; `apply_a` cuts them where the pocket sits (with four slots it also clears, above the thing's far end, what reaches inside the pocket's wall line in the four corner bands) and records them on the pocket (its declaration's `spring_lip`: the numbers and per slot its point on the outline and its outward direction, in the pocket's frame), which the worker reads as untrusted data and checks on the solid. Refused: a pocket whose fit is not `hold` ('spring_lip needs a pocket with fit "hold"'), TPU ('spring_lip: TPU holds by stretch; leave the cuts out'), a family without a snap strain, ABS, ASA or a filled filament ('spring_lip: <family> has no spring strain Hotend knows; split the frame (name it in removable) or print in TPU'), a cut deeper than the wall is high ('spring_lip: cut_depth <d> mm is deeper than the wall is high (<h> mm)') | none |
 
 ### 4.4 The `fit_pairs` check
 
@@ -1442,7 +1568,7 @@ component (`ctx.component(id).reference`, section 4.7). `hotend_fit.reference.Re
 - `pocket(fit, ctx=ctx, shape=..., direction=..., removable=..., name=...)`: a `Pocket`.
 
 A pocket is the joint between a printed part and a real thing. It takes no clearance: `fit`
-is `cradle`, `stretch` (section 4.8), `loose`, `slide` or `snug`, and the gap comes from the
+is `cradle`, `stretch` (section 4.8), `loose`, `slide`, `snug` or `hold` (below), and the gap comes from the
 fit resolver for the thing's largest extent with only the printed side compensated
 (`printed_peg=False`). Shrinkage is applied as a scale of the whole room (`1 + xy_shrink`),
 the offsets as a uniform gap; `pocket.gap` is the drawn gap at the widest point and
@@ -1500,7 +1626,61 @@ whose source states tolerances `thing_tolerance`, and for a stretch fit
   (`2 * lip / narrowest width <= stretch_strain`); a shell with no lip is a `warn`;
 - a pocket that was never placed, whose clearance is not the resolver's, or that could not be
   rebuilt is a `fail`; a fit that does not keep its class across the printer's spread, and a
-  guessed stretch interference, are a `warn` that asks for the gauge.
+  guessed stretch interference, are a `warn` that asks for the gauge;
+- `hold`: the class has no numbers of its own; the resolver draws it as
+  `stretch` in a flexible family and as `snug` in any other (`resolved_as` on the clearance and
+  the row), and the check above runs for that class. Then the held check reads the lip
+  (`data.held`): at 240 stations around the thing's outline, by rays inward at five heights
+  0.05 to 2.0 mm past its far end, up to 6 mm (design choices, reported in the data), the
+  reach R of the material that starts at the outline; each station is in a band (`+x`, `-x`,
+  `+y`, `-y`, or a corner `+x+y` ... where it lies in the outer fifth of the outline's extent
+  along both axes). What is left past the loosest printed gap is `R + g0 - 2 G_l` (g0 the
+  drawn gap, G_l the loosest printed one); a station counts when that is at least the
+  margin (`HOLD_MARGIN_MM`: 0.8 flexible, 0.3 stiff, guessed), a band holds when a quarter of
+  its stations count (`HOLD_MIN_SHARE` 0.25, guessed), and the thing is held on two opposite
+  sides or all four corners (`held_by`); a stiff hold with spring cuts counts opposite sides
+  only. The outline is `verified` when the reference's provenance is measured or standard.
+  The lip is read on every part, a removable frame's included;
+- the trapped verdict of a stiff `hold` gives way only when its pocket has spring cuts
+  (`cards.spring_lip`) that are all found cut on the solid, each in a corner band with each
+  side between two of them one band, no lip is left over a corner band at the tightest
+  printed gap (the four-slot `spring_lip` clears the corner bands inside the pocket's wall
+  line above the thing), and only when every part in the way is the part that carries the
+  cuts. Each slot is probed from above at three points across the wall (near its inner face,
+  its middle, near its outer face), the declared wall and, when the measured wall is thicker
+  by more than 0.05 mm, again across the measured one (`slot_span_mm`); its bottom is the
+  highest material found, so a groove in the middle of the wall or a slot cut through only
+  part of it is no cut, and a slot whose bottom is not below the thing's far end
+  is not cut. Each side bends as an arm from its root, the higher of the highest slot bottom
+  and the pocket's floor, up to the lip underside, the thing's far end: `L = z_lip - z_root`
+  (`arm_mm`, `z_root_mm`, `root_by` `slot` or `floor`). Its wall t is the thickest reading
+  at a quarter, half and three quarters along each side and at three heights between root
+  and lip, or the declared wall when that is thicker; a side whose wall no ray finds leaves
+  the bend not worked out ("the wall could not be measured"), as does lip over a corner band
+  ("the lip reaches over the corners, where the wall is curved and this estimate does not
+  hold; keep the lip on the straight sides"). The bend `1.5 t y / L^2` is held against the
+  family's snap strain (PLA 0.02, PETG 0.04, guessed) in three states (`state`): it passes
+  with y the lip's reach at the tightest printed gap, and the row says "the thing goes on by
+  the spring cuts: ..."; it passes only with y the reach as drawn (`y_drawn_mm`,
+  `strain_drawn`), and the trapped failure becomes a caution, "Whether the thing goes in is
+  not decided: the spring cuts bend X % as drawn and Y % at the tightest gap this printer may
+  print; <family> is taken to allow Z % (a guess). Print the lip test piece or calibrate the
+  printer", so the row is a `warn`; or it fails as drawn too. Otherwise the
+  trapped problem and the message stay word for word, and the reason is a caution (the bend,
+  then advice by the arm's root: "Cut deeper than L mm below the lip, make the lip shallower
+  or the wall thinner" when a slot bottom sets it, "The arm already reaches the pocket's
+  floor: make the lip shallower or the wall thinner" when the floor does; slots not cut, "the spring cuts are not all at the corners, so Hotend cannot work out the
+  bend"; with neither cuts nor a frame what would let the thing in). A stiff hold whose thing
+  goes in once a frame (a part named `removable`) is off says "what keeps the frame on is
+  not checked by Hotend" (`data.frame_fastening`) unless a `fit` requirement or a card's joint
+  joins the frame to another part.
+
+The contract row of a `hold` requirement is read from its pocket's `held` (`data.hold`): met,
+a `warn` whose message says the lip reaches past the thing by at least the margin beyond the
+loosest gap and rests on a guess (the margin's question, always asked for a hold); a `fail`
+only where no guessed number decides it, a verified outline whose lip reaches past the
+loosest gap nowhere it must, or a pocket row that fails; otherwise not decided, a `warn` that
+says the lip reaches less than the guessed margin or that the outline is a guess.
 
 The range sampler (section 4.5) reads the request's references from the model's folder and
 runs `reference_fit` with its other error checks. The `docs` op finds short recipes for all of
@@ -1680,7 +1860,8 @@ nozzle only on the X2D. `ctx.fit.material` gives the same object to a model.
 Two fit classes are for a printed part around a real thing; they are in
 `hotend_fit.fit.REFERENCE_FIT_CLASSES`, the feature cards do not offer them, and both are
 `guessed` until the pocket's gauge has been printed (the sources are in comments beside the
-numbers):
+numbers). A third, `hold`, has none of its own and is drawn as one of these or `snug`
+(section 4.6):
 
 | class   | printed gap aimed for, per side | window          | meaning                                  |
 | ------- | ------------------------------- | --------------- | ---------------------------------------- |
