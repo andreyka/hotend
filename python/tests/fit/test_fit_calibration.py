@@ -269,6 +269,7 @@ def test_unusable_gauge_readings_are_refused(tmp_path, readings, kwargs, fragmen
 
 def test_every_card_says_what_to_measure_on_its_gauge():
     from hotend_fit import cards
+    from hotend_fit.components import use_component
 
     r = resolver()
     made = {
@@ -283,6 +284,9 @@ def test_every_card_says_what_to_measure_on_its_gauge():
     single = {
         "vent_grid": cards.vent_grid(size=(20.0, 10.0), wall=2.0, opening=2.5, ctx=r),
         "port_cutout": cards.port_cutout("sample_phone", "usb_c", wall=2.0, ctx=r),
+        "spring_lip": cards.spring_lip(
+            use_component(r, "sample_phone").reference.pocket("hold", ctx=r), 1.6,
+            cut_depth=9.0, ctx=r),
     }
     assert set(made) | set(single) == set(cards.CARDS)
     for kind, card in single.items():

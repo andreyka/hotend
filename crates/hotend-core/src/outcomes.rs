@@ -397,7 +397,10 @@ pub fn fits_of(result: &EngineResult) -> Vec<DecisionFit> {
         let params_sha256 = fit_hash(kind, fit_class.as_deref(), &params);
         params.truncate(MAX_FIT_PARAMS);
         let words = guesses::readable(&requirement.replace('_', " "));
-        let label = match &fit_class {
+        let label = match fit_class.as_deref() {
+            // A holding fit's report row is its grip ("Grip: ... (hold fit)"): the label is
+            // not part of the hash.
+            Some("hold") => format!("Grip: {words} (hold fit)"),
             Some(class) => format!("{words} ({class} fit)"),
             None => words,
         };

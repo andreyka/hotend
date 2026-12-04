@@ -190,13 +190,14 @@ def test_cards_take_no_clearance_arguments():
     banned = ("clearance", "gap", "tolerance", "offset", "interference", "play", "allowance")
     listing = cards.list_cards()
     assert [entry["name"] for entry in listing] == [
-        "snap_lid", "peg_hole", "screw_boss", "snap_hook", "standoff", "vent_grid", "port_cutout"]
+        "snap_lid", "peg_hole", "screw_boss", "snap_hook", "standoff", "vent_grid", "port_cutout",
+        "spring_lip"]
     for entry in listing:
         card = cards.CARDS[entry["name"]]
         names = [n for n in inspect.signature(card.__init__).parameters if n != "self"]
         assert "ctx" in names and not [n for n in names if any(word in n for word in banned)]
         assert entry["summary"].startswith(entry["name"]) and "_shared" not in entry["signature"]
-        # A card with a single half (vent_grid, port_cutout) has one port.
+        # A card with a single half (vent_grid, port_cutout, spring_lip) has one port.
         assert entry["ports"] == [card.half_a] + ([card.half_b] if card.half_b else [])
     assert cards.snap_lid is cards.SnapLid and cards.peg_hole is cards.PegHole
     with pytest.raises(fit.FitError, match="pass ctx"):

@@ -110,6 +110,20 @@ FLEXIBLE_FAMILIES = tuple(name for name, facts in _FACTS.items() if facts.flexib
 # filament (carbon or glass fibre) is stiffer and breaks sooner, so it gets none.
 SNAP_STRAIN: dict[str, float] = {"PLA": 0.02, "PETG": 0.04}
 SNAP_STRAIN_PROVENANCE = "guessed"
+# HOLD_SOURCE. A `hold` fit's lip must still reach past the thing by this much (mm) when the
+# thing sits as far over as the loosest printed gap lets it, by kind of family: guessed;
+# adjusted from print reports. A flexible lip gives way under a pull, so it needs more.
+HOLD_MARGIN_MM: dict[str, float] = {"flexible": 0.8, "stiff": 0.3}
+HOLD_MARGIN_PROVENANCE = "guessed"
+# A band of the rim holds when at least this share of its stations reaches that far: guessed,
+# so that a single nub does not count and a lip that tapers out along a side does.
+HOLD_MIN_SHARE = 0.25
+HOLD_MIN_SHARE_PROVENANCE = "guessed"
+
+
+def hold_margin(flexible: bool) -> float:
+    """How far a `hold` lip must reach past the loosest gap (mm), guessed (HOLD_SOURCE)."""
+    return HOLD_MARGIN_MM["flexible" if flexible else "stiff"]
 # Fill codes: a word of the stated family or of the id, with any percentage after it
 # (PLA-CF, PA6-GF, pla-cf, petg-gf30), makes a filament filled whatever the other field says.
 FILL_CODES = ("cf", "gf")

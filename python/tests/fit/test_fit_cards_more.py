@@ -851,6 +851,16 @@ def test_every_cards_docstring_example_builds_on_a_centred_box_and_passes_the_ch
         namespace["base"] = Pos(0, 0, -8) * Box(30, 30, 2, align=TOP)
         namespace["floor"] = -8.0
         namespace["lid"] = Box(30, 30, 2.4, align=BOTTOM)
+    if name == "spring_lip":
+        # A box around the sample phone with the room of a hold pocket cut from it.
+        from types import SimpleNamespace
+
+        from hotend_fit.components import use_component
+
+        pocket = use_component(r, "sample_phone").reference.pocket("hold", ctx=r, name="phone")
+        namespace["pocket"] = pocket
+        namespace["case"] = pocket.cut(Pos(0, 0, -1.6) * Box(84, 134, 14, align=BOTTOM))
+        namespace["p"] = SimpleNamespace(wall=1.6, cut_depth=9.0)
     if name == "port_cutout":
         namespace["phone"] = None
         example = docstring_example(cards.CARDS[name]).replace(
@@ -1271,14 +1281,15 @@ def test_a_contract_that_names_the_card_under_the_standoff_kind_gets_a_hint():
 def test_every_card_is_listed_with_its_halves_and_documents_every_argument():
     listing = {entry["name"]: entry for entry in cards.list_cards()}
     assert list(listing) == ["snap_lid", "peg_hole", "screw_boss", "snap_hook", "standoff",
-                             "vent_grid", "port_cutout"]
+                             "vent_grid", "port_cutout", "spring_lip"]
+    assert listing["spring_lip"]["ports"] == ["wall"] and listing["spring_lip"]["half_b"] is None
     assert listing["vent_grid"]["ports"] == ["wall"] and listing["vent_grid"]["half_b"] is None
     assert listing["port_cutout"]["ports"] == ["wall"]
     assert listing["snap_hook"]["ports"] == ["catch", "hook"]
     assert listing["standoff"]["ports"] == ["standoff", "plate"]
     import inspect
 
-    for name in ("snap_hook", "standoff", "vent_grid", "port_cutout"):
+    for name in ("snap_hook", "standoff", "vent_grid", "port_cutout", "spring_lip"):
         doc = listing[name]["doc"]
         # The gateway shows at most 1500 characters of a card's documentation.
         assert len(doc) < 1500, name

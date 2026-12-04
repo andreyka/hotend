@@ -1637,3 +1637,136 @@ async fn no_baseline_offer_while_the_baselines_file_cannot_be_read() {
         None
     );
 }
+
+/// An invented case whose lip holds the sample phone: its `hold` fit
+/// `grip` rests on the guessed lip and wall, its margin is the question, the lip has a test
+/// piece, and its brief says grips is met as drawn on a guess by that fit's row.
+fn hold_result() -> Value {
+    json!({
+        "protocol": 0, "op": "build", "status": "ok", "error": null,
+        "params": {"lip": 1.4, "wall": 1.2},
+        "param_specs": {
+            "lip": {"default": 1.4, "min": 0.8, "max": 2.0, "unit": "mm",
+                    "label": "Lip", "provenance": "guessed"},
+            "wall": {"default": 1.2, "min": 1.0, "max": 1.6, "unit": "mm",
+                     "label": "Wall", "provenance": "guessed"},
+        },
+        "checks": [{
+            "id": "contract", "status": "warn", "severity": "error", "message": "m",
+            "part": "case",
+            "data": {"requirement": "grip", "requirement_kind": "reference_fit",
+                     "fit_class": "hold", "params": ["lip", "wall"], "met": true,
+                     "provenance": "guessed", "note": ""}
+        }],
+        "questions": [{
+            "requirement": "grip",
+            "text": "The 0.3 mm the lip must reach past the gap is a guess for PLA. Print the \
+                     lip test piece and say whether the thing stays in, is too tight or too loose.",
+            "guessed_params": ["lip", "wall"]
+        }],
+        "test_pieces": [{
+            "name": "lip", "piece": "case_lip", "label": "Lip", "part": "case",
+            "tests": ["grip"], "volume": 900.0, "contact_mm2": 80.0,
+            "same_orientation": true, "up": null, "ok": true, "reason": ""
+        }],
+        "use_brief": {
+            "kind": "case", "purpose": null, "purpose_cut": false, "holds": "sample_phone",
+            "needs": [{"need": "grips", "state": "met_on_guess", "by": "contract:grip"}],
+            "family": "PLA", "material": {"way": "spring_cuts", "why": "stiff", "why_cut": false},
+            "families": ["PLA"], "sources": [], "built": "spring_cuts"
+        }
+    })
+}
+
+/// Grips stays met as drawn on a guess until a person's own report of
+/// a real print says the hold fit fits, printed with the same sizes, printer and material:
+/// then the use line says that print of that day agrees. The same version for another
+/// material has nothing proven and keeps the guess.
+#[tokio::test]
+async fn a_hold_reported_right_says_so_in_the_use_line_for_its_material_only() {
+    let f = fixture().await;
+    let result: EngineResult = serde_json::from_value(hold_result()).unwrap();
+    let use_line = |proven: &[ProvenGuess]| crate::purpose::review_of(&result, proven).0.unwrap();
+    let v1 = f.version(&hold_result(), "pla-generic", None);
+    let job = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&job, &hold_result());
+    let before = f.core.version_get(&f.project, v1).await.unwrap().proven;
+    assert!(use_line(&before).contains("holds it firmly (checked as drawn; rests on a guess)"));
+    f.report(&job, "fine", &[], vec![answer("fit:grip", "fits", None)])
+        .await;
+    let v2 = f.version(&hold_result(), "pla-generic", None);
+    assert_eq!(f.proven(v2).await, ["lip", "wall"]);
+    let proven = f.core.version_get(&f.project, v2).await.unwrap().proven;
+    let day = proven[0].day.clone();
+    let line = use_line(&proven);
+    assert!(
+        line.contains(&format!(
+            "holds it firmly (checked as drawn; your print of {day} agrees)"
+        )),
+        "{line}"
+    );
+    assert!(!line.contains("rests on a guess"));
+    // Built for PETG, with PETG chosen: the PLA print proves nothing, the guess stands.
+    let petg = f.version(&hold_result(), "petg-generic", None);
+    let mut settings = f.core.settings_get().await.unwrap();
+    settings.material.id = "petg-generic".into();
+    settings.material.family = "PETG".into();
+    f.core.settings_set(settings).await.unwrap();
+    let proven = f.core.version_get(&f.project, petg).await.unwrap().proven;
+    assert!(proven.is_empty());
+    let line = use_line(&proven);
+    assert!(line.contains("(checked as drawn; rests on a guess)") && !line.contains("agrees"));
+}
+
+/// The decision row of a hold fit is its grip ("Grip: ... (hold fit)"), hashed as the hold
+/// fit; a report that it is too loose lists the guessed lip and wall it rests on and offers
+/// the lip's test piece.
+#[tokio::test]
+async fn a_hold_fit_is_the_grip_row_and_too_loose_reopens_its_lip_and_wall() {
+    let result: EngineResult = serde_json::from_value(hold_result()).unwrap();
+    let decision = decision_of(&result, None, &guesses::guesses(&result), None);
+    let grip = &decision.fits[0];
+    assert_eq!(grip.label, "Grip: grip (hold fit)");
+    assert_eq!(
+        grip.params_sha256,
+        fit_hash("reference_fit", Some("hold"), &grip.params)
+    );
+    let f = fixture().await;
+    let v1 = f.version(&hold_result(), "pla-generic", None);
+    let job = f.job(
+        v1,
+        "exported",
+        Some("export_to_folder"),
+        "pla-generic",
+        None,
+    );
+    f.decide(&job, &hold_result());
+    f.report(
+        &job,
+        "defects",
+        &["wrong_size"],
+        vec![answer("fit:grip", "too_loose", None)],
+    )
+    .await;
+    let shown = f.core.print_status(&job).await.unwrap();
+    assert_eq!(shown.fit_followups.len(), 1, "{:?}", shown.fit_followups);
+    let followup = &shown.fit_followups[0];
+    assert_eq!(
+        (followup.requirement.as_str(), followup.answer.as_str()),
+        ("grip", "too_loose")
+    );
+    let names: Vec<&str> = followup
+        .sizes
+        .iter()
+        .map(|size| size.name.as_str())
+        .collect();
+    assert_eq!(names, ["lip", "wall"]);
+    let piece = followup.test_piece.clone().expect("the lip's piece");
+    assert_eq!((piece.name.as_str(), piece.label.as_str()), ("lip", "Lip"));
+}

@@ -11,7 +11,11 @@ copy of the reference):
   named `removable` stands in its way (a trapped thing fails);
 - a `stretch` fit is in a flexible material, holds at least half of the thing's rim, and
   the lip it is pushed past is not deeper than the material stretches. A stretch fit in a
-  rigid material fails with the reason in plain words.
+  rigid material fails with the reason in plain words;
+- a `hold` fit is checked as the class it was drawn with, then its lip is read per band of
+  the rim (`data.held`); its trapped verdict gives way only to spring cuts at the corners
+  whose bend passes at the tightest gap, and a split frame says that what keeps it on is not
+  checked unless a fit declares it (`hotend_fit.reference._verify_hold`).
 
 Per component the model used (`hotend_fit.components`), placed where its pocket is:
 - no part collides with a feature that stands proud of the body (a button, the camera);
@@ -34,7 +38,7 @@ from ..context import MissingFit
 from .base import ERROR, FAIL, PASS, WARN, CheckEnv, CheckResult
 
 ID = "reference_fit"
-REFERENCE_CLASSES = ("stretch", "cradle")
+REFERENCE_CLASSES = ("stretch", "cradle", "hold")
 MAX_REACH_MM = 1000.0
 
 
@@ -201,7 +205,43 @@ def pocket_reports(env: CheckEnv) -> list:
 
             env.pocket_cache = verify_pockets(
                 [(part.name, part.shape) for part in env.parts], resolver)
+            for report in env.pocket_cache:
+                _frame_fastening(env, report)
     return env.pocket_cache
+
+
+# What keeps a split frame on is never shown as checked unless declared.
+FRAME_NOT_CHECKED = "what keeps the frame on is not checked by Hotend"
+
+
+def _frame_fastening(env: CheckEnv, report: Any) -> None:
+    """A stiff `hold` whose thing goes in once a frame (a part named `removable`) is off
+    says that what keeps the frame on is not checked, unless the model declares a fit
+    between a frame part and another part: a `fit` requirement of the contract, or a card's
+    joint between them."""
+    held = report.data.get("held")
+    if not held or held.get("way") != "split_frame":
+        return
+    frames = set(report.pocket.removable)
+    fastened = any(
+        requirement.kind == "fit" and frames & set(requirement.between)
+        and set(requirement.between) - frames
+        for requirement in getattr(env.contract, "requirements", ()))
+    if not fastened:
+        from .fit_pairs import fit_report
+
+        try:
+            found = fit_report(env)
+            joints = found.joints if found is not None else []
+        except Exception:  # noqa: BLE001 - fit_pairs reports its own failure
+            joints = []
+        for joint in joints:
+            hosts = {joint.hosts.get("a"), joint.hosts.get("b")} - {None}
+            if hosts & frames and hosts - frames:
+                fastened = True
+    report.data["frame_fastening"] = "declared" if fastened else "not_checked"
+    if not fastened:
+        report.cautions.append(FRAME_NOT_CHECKED)
 
 
 def reference_questions(ctx: Any, contract: Any = None) -> list[dict]:

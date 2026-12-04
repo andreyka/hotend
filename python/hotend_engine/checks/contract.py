@@ -299,14 +299,63 @@ def _reference_fit(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
         return False, f"the model has no {what}", data
     failed = [r for r in reports if not r.ok]
     if failed:
+        if requirement.fit_class == "hold":
+            data["hold"] = {"verdict": "pocket_fails", "reference": requirement.reference}
         return False, (f"the {what} ('{failed[0].pocket.name}') is there but fails "
                        "`reference_fit` (see that result)"), data
+    if requirement.fit_class == "hold":
+        return _held(requirement, reports[0], data)
     first = reports[0].pocket
     gap = (f"{first.clearance.target:.2f} mm free per side once printed"
            if first.clearance.target >= 0 else
            f"{-first.clearance.target:.2f} mm of grip per side once printed")
     return True, (f"{len(reports)} {first.fit} pocket(s) for '{requirement.reference}' keep "
                   f"{gap}, as the fit resolver asked, and the way in and out is clear"), data
+
+
+def _held(requirement, report, data: dict) -> tuple[bool | None, str, dict]:
+    """A `hold` requirement read from its pocket's held check, never failing on a guess:
+    met (on a guess) when the lip holds past the margin on a verified outline; NOT met only
+    where no guessed number decides it, a verified outline whose lip does not reach past the
+    loosest gap at all; otherwise not decided, with the reason."""
+    held = report.data.get("held") or {}
+    verdict = held.get("verdict")
+    margin, words = held.get("margin_mm", 0.0), held.get("held_words", "")
+    data["hold"] = {"verdict": verdict, "reference": requirement.reference,
+                    "held_by": held.get("held_by"), "outline": held.get("outline"),
+                    "margin_mm": margin, "way": held.get("way"), "pocket": report.pocket.name}
+    if verdict == "held":
+        return True, (f"the lip reaches past the thing by at least {margin:g} mm beyond the "
+                      f"loosest gap on {words}"), data
+    touching = held.get("touching_bands") or []
+    if verdict == "short":
+        reach = max((row["overlap_loose_mm"] for row in held.get("bands", [])
+                     if row["band"] in touching and row["overlap_loose_mm"] is not None),
+                    default=0.0)
+        return None, (f"the lip reaches past the loosest gap by {reach:.2f} mm on "
+                      f"{' and '.join(touching)}, under the {margin:g} mm margin, which is a "
+                      "guess; print the lip test piece to try it"), data
+    if verdict == "not_held":
+        missing = [row["band"] for row in held.get("bands", [])
+                   if row["kind"] == "side" and not (row["overlap_loose_mm"] or 0) > 1e-6]
+        return False, (f"the lip does not reach past the loosest gap on "
+                       f"{', '.join(missing) or 'enough of the rim'}; a holding fit needs two "
+                       "opposite sides or all four corners"), data
+    return None, (f"The thing's outline is a guess, so the lip cannot be judged yet: as drawn "
+                  f"it holds on {words}. Measure the thing, or print the lip test piece."), data
+
+
+def hold_question(env: CheckEnv, requirement) -> str:
+    """The question of a `hold` requirement: the margin its lip must reach is a guess for the
+    build's family."""
+    from hotend_fit.materials import hold_margin
+
+    resolver = env.ctx.fit
+    facts = resolver.material
+    family = facts.family or resolver.material_family or "this material"
+    return (f"The {hold_margin(facts.flexible):g} mm the lip must reach past the gap is a guess "
+            f"for {family}. Print the lip test piece and say whether the thing stays in, is "
+            "too tight or too loose.")
 
 
 def _first_hit(solid, origin: np.ndarray, direction: np.ndarray, reach: float) -> float | None:
@@ -509,6 +558,7 @@ def contract_questions(env: CheckEnv) -> list[dict]:
     questions = [question.model_dump(mode="json")
                  for question in open_questions(env.contract, env.param_specs, env.params,
                                                 unlisted=False)]
+    _hold_questions(env, questions)
     asked = {question["requirement"] for question in questions}
     # A fit is only as sure as the clearances it was drawn with. On a printer that was
     # never calibrated the resolver hands out guessed ones, so the requirement rests on a
@@ -537,6 +587,31 @@ def contract_questions(env: CheckEnv) -> list[dict]:
         questions.append({"requirement": question.requirement, "text": question.text,
                           "guessed_params": list(question.guessed_params)})
     return questions
+
+
+def _hold_questions(env: CheckEnv, questions: list[dict]) -> None:
+    """Every `hold` requirement asks that its margin is a guess, in place of what the contract
+    alone would ask, with the guessed sizes it lists: a hold row is never a plain pass while
+    the margin is a guess."""
+    from ..context import MissingFit
+
+    if isinstance(env.ctx.fit, MissingFit):
+        return
+    specs = env.param_specs or {}
+    for requirement in env.contract.requirements:
+        if requirement.kind != "reference_fit" or requirement.fit_class != "hold":
+            continue
+        text = hold_question(env, requirement)
+        if requirement.note.strip():
+            text = f"{text} Note: {requirement.note.strip()}"
+        guessed = [name for name in requirement.params
+                   if specs.get(name, {}).get("provenance") == "guessed"]
+        entry = {"requirement": requirement.id, "text": text, "guessed_params": guessed}
+        at = next((i for i, q in enumerate(questions) if q["requirement"] == requirement.id), None)
+        if at is None:
+            questions.append(entry)
+        else:
+            questions[at] = {**entry, "guessed_params": questions[at]["guessed_params"] or guessed}
 
 
 def _clearance_provenances(env: CheckEnv, requirement) -> set[str]:
@@ -571,6 +646,21 @@ def _clearance_provenances(env: CheckEnv, requirement) -> set[str]:
     return found
 
 
+def _hold_row(label: str, met: bool | None, text: str, question: dict | None,
+              hold: dict) -> tuple[str, str]:
+    """The status and message of a `hold` requirement: FAIL only where no
+    guessed number decides it (the pocket fails, or a verified outline whose lip reaches past
+    the loosest gap nowhere it must); met on a guess is a WARN with the margin's question;
+    anything else is not decided, a WARN with the reason and the question."""
+    asked = f" It rests on a guess: {question['text']}" if question else ""
+    if hold["verdict"] in ("pocket_fails", "not_held") and met is False:
+        return FAIL, f"{label} is not met: {text}."
+    if met:
+        return WARN, f"{label} is met: {text}.{asked}"
+    ending = "" if text.endswith(".") else "."
+    return WARN, f"{label} is not decided: {text}{ending}{asked}"
+
+
 def contract(env: CheckEnv) -> list[CheckResult]:
     if not env.options.contract and "contract" not in (env.options.only or ()):
         return []  # not asked for: no result at all, so older callers see no new line
@@ -599,6 +689,13 @@ def contract(env: CheckEnv) -> list[CheckResult]:
                if requirement.kind in ("fit", "reference_fit") else {}),
         })
         label = f"Requirement '{requirement.id}' ({requirement.provenance})"
+        hold = data.get("hold") if crashed is None else None
+        if hold is not None:
+            status, message = _hold_row(label, met, text, question, hold)
+            results.append(CheckResult(
+                "contract", status, ERROR, message, parts[0] if len(parts) == 1 else None, data,
+            ))
+            continue
         if met is None and crashed is None:
             # Not checkable: said, with the reason, and never counted as checked.
             data = {**data, "not_checkable": True, "reason": text}

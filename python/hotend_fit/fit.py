@@ -71,6 +71,12 @@ is not printed by this printer, so only the printed side is compensated
 the clearance out for any material, and the `reference_fit` check fails a stretch fit in a
 rigid one with a plain explanation, so the result says what is wrong instead of the build
 dying on an exception.
+
+The `hold` class (`HOLD`) is a reference class without numbers of its own: a part around a
+real thing whose lip reaches over it. The resolver draws it with the `stretch` numbers in a
+flexible family and with the `snug` numbers in any other (or an unknown) one
+(`resolved_class`); the clearance keeps `fit_class` "hold" and says which in `resolved_as`.
+How far the lip must reach past the gap is `materials.HOLD_MARGIN_MM`, guessed.
 """
 
 from __future__ import annotations
@@ -168,8 +174,28 @@ REFERENCE_FIT_CLASSES: dict[str, FitClassSpec] = {
                            "a soft thing dropped into a rigid holder with visible room",
                            (0.50, 0.0), None, "would squeeze the thing"),
 }
-# Every class the resolver answers: the printed-pair classes and the reference classes.
+# Every class with numbers of its own: the printed-pair classes and the reference classes.
 ALL_FIT_CLASSES: dict[str, FitClassSpec] = {**FIT_CLASSES, **REFERENCE_FIT_CLASSES}
+# The holding fit around a real thing: drawn as `stretch` in a flexible family and as `snug`
+# in any other (`resolved_class`).
+HOLD = "hold"
+HOLD_RESOLVES = {"flexible": "stretch", "stiff": "snug"}
+# Every class the resolver answers.
+RESOLVED_CLASSES = (*ALL_FIT_CLASSES, HOLD)
+
+
+def resolved_class(fit_class: str, flexible: bool) -> str:
+    """The class whose numbers draw `fit_class`: itself, or for `hold` the class its family
+    takes (`HOLD_RESOLVES`)."""
+    if fit_class != HOLD:
+        return fit_class
+    return HOLD_RESOLVES["flexible" if flexible else "stiff"]
+
+
+def spec_of(clearance: Any) -> FitClassSpec:
+    """The numbers a clearance was drawn with: its class's, or for `hold` its resolved
+    class's."""
+    return ALL_FIT_CLASSES[getattr(clearance, "resolved_as", None) or clearance.fit_class]
 # A hole drawn to a maker's datasheet must print within this of the datasheet gap, per side.
 DATASHEET_WINDOW_MM = 0.10
 ROBUSTNESS_TOLERANCE_MM = 1e-9
@@ -214,6 +240,9 @@ class Clearance:
     # The quantities of the calibration entry that were measured on this printer, in the
     # order of `calibration.QUANTITIES`; empty for the guessed defaults.
     measured: tuple[str, ...] = ()
+    # For a `hold` clearance: the class whose numbers drew it (`stretch` or `snug`); None for
+    # every other class.
+    resolved_as: str | None = None
 
     @property
     def diametral(self) -> float:
@@ -301,9 +330,9 @@ class FitResolver:
         per-side gap a part's maker specifies (a heat-set insert's hole); it is for feature
         cards that read it from a standards table, never for a number typed into a model.
         """
-        if fit_class not in ALL_FIT_CLASSES:
+        if fit_class not in RESOLVED_CLASSES:
             raise FitError(
-                f"unknown fit class {fit_class!r}; choose from {', '.join(ALL_FIT_CLASSES)}"
+                f"unknown fit class {fit_class!r}; choose from {', '.join(RESOLVED_CLASSES)}"
             )
         if axis not in ("xy", "z"):
             raise FitError(f"axis must be 'xy' or 'z', got {axis!r}")
@@ -314,7 +343,8 @@ class FitResolver:
         if not printed_hole and not printed_peg:
             raise FitError("a fit between two bought parts has nothing to resolve")
         calibration = self.calibration
-        spec = ALL_FIT_CLASSES[fit_class]
+        resolved = resolved_class(fit_class, self.material.flexible)
+        spec = ALL_FIT_CLASSES[resolved]
         if datasheet_gap is None:
             target = spec.target(float(nominal), calibration.min_clearance.value)
             target_source = "class"
@@ -357,6 +387,7 @@ class FitResolver:
             offsets_provenance=self.provenance,
             target_provenance=target_provenance,
             measured=self.measured_quantities,
+            resolved_as=resolved if fit_class == HOLD else None,
         )
         self.issued.append(record)
         return record
@@ -387,7 +418,7 @@ class FitResolver:
         """Whether the pair drawn with `clearance` still is its fit class on the tightest and
         on the loosest printer: `ok`, the printed gap per extreme, the acceptance `window`
         and, when not ok, a `reason`. The drawing is never changed; see the module doc."""
-        spec = ALL_FIT_CLASSES[clearance.fit_class]
+        spec = spec_of(clearance)
         if clearance.target_source == "datasheet":
             low = clearance.target - DATASHEET_WINDOW_MM
             high = clearance.target + DATASHEET_WINDOW_MM
@@ -481,7 +512,7 @@ class FitResolver:
             return
         for raw in loose[:MAX_REPORTED_LOOSE]:
             known = (isinstance(raw, dict) and set(raw) == {"fit_class", "nominal", "axis"}
-                     and raw["fit_class"] in ALL_FIT_CLASSES and raw["axis"] in ("xy", "z")
+                     and raw["fit_class"] in RESOLVED_CLASSES and raw["axis"] in ("xy", "z")
                      and _is_number(raw["nominal"]))
             self.reported_loose.append(
                 {"fit_class": raw["fit_class"], "nominal": float(raw["nominal"]),

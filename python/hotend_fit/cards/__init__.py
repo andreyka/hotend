@@ -2,8 +2,9 @@
 
 Each card builds both mating halves of one joint from one definition, exposes named ports,
 emits its own smallest test gauge and declares the fit pairs the engine verifies. Cards take
-no clearance arguments: every gap comes from `ctx.fit`. Two cards have a single half and make
-no joint (`vent_grid`, `port_cutout`): they shape one part and declare no fit pairs.
+no clearance arguments: every gap comes from `ctx.fit`. Three cards have a single half and
+make no joint (`vent_grid`, `port_cutout`, `spring_lip`): they shape one part and declare no
+fit pairs.
 
     from hotend_fit import cards
     card = cards.snap_lid(opening=(80, 60), wall=2.0, ctx=ctx)
@@ -21,6 +22,7 @@ from .port_cutout import PortCutout
 from .screw_boss import ScrewBoss
 from .snap_hook import SnapHook
 from .snap_lid import SnapLid
+from .spring_lip import SpringLip
 from .standoff import Standoff
 from .vent_grid import VentGrid
 
@@ -31,10 +33,12 @@ snap_hook = SnapHook
 standoff = Standoff
 vent_grid = VentGrid
 port_cutout = PortCutout
+spring_lip = SpringLip
 
 CARDS: dict[str, type[Card]] = {
     "snap_lid": SnapLid, "peg_hole": PegHole, "screw_boss": ScrewBoss, "snap_hook": SnapHook,
     "standoff": Standoff, "vent_grid": VentGrid, "port_cutout": PortCutout,
+    "spring_lip": SpringLip,
 }
 
 
@@ -150,6 +154,7 @@ def restore_cards(resolver: Any, declarations: Any) -> list[str]:
 
 __all__ = [
     "CARDS", "Card", "CardError", "Gauge", "PegHole", "Port", "PortCutout", "ScrewBoss",
-    "SnapHook", "SnapLid", "Standoff", "VentGrid", "list_cards", "peg_hole", "port_cutout",
-    "restore_cards", "screw_boss", "snap_hook", "snap_lid", "standoff", "vent_grid",
+    "SnapHook", "SnapLid", "SpringLip", "Standoff", "VentGrid", "list_cards", "peg_hole",
+    "port_cutout", "restore_cards", "screw_boss", "snap_hook", "snap_lid", "spring_lip",
+    "standoff", "vent_grid",
 ]

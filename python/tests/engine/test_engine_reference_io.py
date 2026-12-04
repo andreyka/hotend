@@ -277,7 +277,7 @@ def test_the_docs_op_finds_the_capability_summaries():
     # A checkout may hold a component file of its own beside the sample that ships.
     offered = capabilities.bought_components()
     assert set(offered) == {"components"} and "sample_phone" in offered["components"]
-    assert set(capabilities.reference_fit_classes()) == {"stretch", "cradle"}
+    assert set(capabilities.reference_fit_classes()) == {"stretch", "cradle", "hold"}
     assert capabilities.reference_fit_gauges() == {"height": 5.0, "wall": 2.0}
     assert capabilities.leaning_lips_and_stand_off()["contract_kind"] == "standoff"
     assert any(entry["flexible"] for entry in capabilities.flexible_materials()["materials"])

@@ -53,6 +53,10 @@ card for a thing that is not printed:
   except parts named `removable`, such as a lid), and for a `stretch` fit that the
   material is flexible, that the pocket grips at least half of the thing's rim and that
   the lip it is pushed past is not deeper than the material stretches.
+- A `hold` pocket (a lip that reaches over the thing) is drawn as `stretch` in a flexible
+  family and as `snug` in a stiff one; the check reads its lip per band of the rim and holds
+  the thing on two opposite sides or all four corners, and in a stiff family lets it in only
+  through `cards.spring_lip` cuts whose bend passes, or a frame named `removable`.
 - `pocket.gauge()` is the smallest print that tests the fit before the product is printed:
   a ring that the thing must drop through (`cradle`) or a thin band of the pocket's rim
   that must stretch over the thing and stay on (`stretch`).
@@ -80,12 +84,12 @@ from typing import Any
 
 import numpy as np
 
-from .fit import ALL_FIT_CLASSES, Clearance, FitError, FitResolver, resolver_of
+from .fit import HOLD, Clearance, FitError, FitResolver, resolver_of, spec_of
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}\Z")
 KINDS = ("rigid", "soft")
 SHAPES = ("silhouette", "hull", "cylinder", "box")
-POCKET_FITS = ("cradle", "stretch", "loose", "slide", "snug")
+POCKET_FITS = ("cradle", "stretch", "loose", "slide", "snug", "hold")
 AXES = {"+x": (1.0, 0.0, 0.0), "-x": (-1.0, 0.0, 0.0), "+y": (0.0, 1.0, 0.0),
         "-y": (0.0, -1.0, 0.0), "+z": (0.0, 0.0, 1.0), "-z": (0.0, 0.0, -1.0)}
 
@@ -115,6 +119,42 @@ MAX_DECLARED_POCKETS = 64
 # test ring first", https://qidi3d.com/blogs/print-lab/tpu-phone-cases) and their wall.
 GAUGE_HEIGHT_MM = 5.0
 GAUGE_WALL_MM = 2.0
+# The held check of a `hold` fit (`_verify_hold`). Design choices, reported in the data: the
+# lip is read at these heights past the thing's far end, by rays inward from the thing's
+# outline as far as HOLD_PROBE_MM; a station lies in a corner band when it is in the outer
+# fifth of the outline's extent along both axes, otherwise in the side its normal faces.
+HOLD_HEIGHTS_MM = (0.05, 0.5, 1.0, 1.5, 2.0)
+HOLD_PROBE_MM = 6.0
+HOLD_CORNER_SHARE = 0.8
+HOLD_SIDES = ("+x", "-x", "+y", "-y")
+HOLD_CORNERS = ("+x+y", "+x-y", "-x+y", "-x-y")
+HOLD_BANDS = HOLD_SIDES + HOLD_CORNERS
+HOLD_PAIRS = (("+x", "-x"), ("+y", "-y"))
+# A ray starts this far outside the outline, so a face that lies on it is found (mm).
+HOLD_EPS_MM = 1e-4
+# How finely a part is meshed for the held check's rays: (mm, radians).
+HOLD_MESH = (0.002, 0.1)
+# A declared spring_lip: at most this many slots, each given by 4 numbers.
+MAX_SPRING_CUTS = 12
+MAX_SPRING_MM = 1000.0
+# The sentences of the held check and of spring_lip, shared with the contract check.
+NOT_AT_CORNERS = ("the spring cuts are not all at the corners, so Hotend cannot work out "
+                  "the bend")
+CORNER_LIP = ("the lip reaches over the corners, where the wall is curved and this estimate "
+              "does not hold; keep the lip on the straight sides")
+WALL_NOT_MEASURED = "the wall could not be measured"
+# Where a slot is probed across the wall (shares of the declared wall, from its inner face):
+# near the inner face, in the middle, near the outer face; the highest bottom found counts.
+SLOT_PROBE_SHARES = (0.15, 0.5, 0.85)
+# The slots are probed again across the measured wall when it is thicker than the declared
+# one by more than this (mm).
+SLOT_SPAN_TOLERANCE_MM = 0.05
+# Where an arm's wall is measured: shares along its side band, and shares of the arm's height
+# between its root and the lip; the thickest reading counts.
+WALL_STATIONS = (0.25, 0.5, 0.75)
+WALL_LEVELS = (0.25, 0.5, 0.75)
+# Lip shorter than this past the outline does not count (mm).
+HOLD_TOLERANCE_MM = 1e-6
 
 
 class ReferenceProblem(ValueError):
@@ -892,8 +932,10 @@ class Pocket:
 
     `fit` is `cradle` (a soft thing dropped into a rigid holder, generous room), `stretch`
     (a flexible shell that grips a rigid thing; the material must be flexible), or one of
-    the clearance classes `loose`, `slide`, `snug` for a rigid thing in a rigid part.
-    `shape` is `silhouette`, `hull`, `cylinder` or `box`; `direction` the way the thing is
+    the clearance classes `loose`, `slide`, `snug` for a rigid thing in a rigid part, or
+    `hold` (a part whose lip reaches over the thing and keeps it in: drawn as `stretch` in a
+    flexible family, as `snug` in a stiff one, which needs `cards.spring_lip` cuts or a frame
+    named in `removable` to let the thing in). `shape` is `silhouette`, `hull`, `cylinder` or `box`; `direction` the way the thing is
     taken out, in the reference's frame; `removable` names parts that are taken off first
     (a lid): they may close the way out but must still stay out of the room.
 
@@ -948,6 +990,10 @@ class Pocket:
         self.top_gap = max(self.offset, 0.0)
         self.at: Any = None
         self.through: bool | None = None
+        # The spring cuts of a `hold` pocket (`cards.spring_lip`): cuts, cut_depth, cut_width,
+        # wall and `at` (per slot its point on the outline and its outward direction, in the
+        # pocket's own frame), or None.
+        self.spring_lip: dict | None = None
         self._declare = _declare
         if name is None:
             name = f"pocket_{len(self.resolver.pockets) + 1}"
@@ -963,6 +1009,12 @@ class Pocket:
             self.resolver.references.setdefault(reference.name, reference)
 
     # ---- numbers ---------------------------------------------------------------------
+
+    @property
+    def drawn_as(self) -> str:
+        """The class whose numbers draw this pocket: its fit, or for `hold` the class its
+        family takes (`stretch` or `snug`)."""
+        return self.clearance.resolved_as or self.fit
 
     @property
     def gap(self) -> float:
@@ -1087,7 +1139,7 @@ class Pocket:
             raise ReferenceProblem(str(exc)) from exc
         frame = self._placed(at)
         if through is None:
-            through = self.fit != "stretch"
+            through = self.fit not in ("stretch", HOLD)
         sweep = 0.0
         if through:
             rotation, translation = _matrix_of(frame)
@@ -1120,14 +1172,17 @@ class Pocket:
 
     def declaration(self) -> dict:
         """The pocket as plain JSON data, for a process that verifies it without having
-        run the model: which reference, fit, shape and direction, the removable parts and
-        where it was placed (12 numbers, or null when it never was)."""
+        run the model: which reference, fit, shape and direction, the removable parts, where
+        it was placed (12 numbers, or null when it never was) and its spring cuts (null
+        without)."""
         from .cards.base import frame_to_json
 
         return {
             "pocket": self.name, **self._args(), "removable": list(self.removable),
             "frame": None if self.at is None else frame_to_json(self.at),
             "through": bool(self.through),
+            "spring_lip": None if self.spring_lip is None else {
+                **self.spring_lip, "at": [list(slot) for slot in self.spring_lip["at"]]},
         }
 
     # ---- the gauge -------------------------------------------------------------------
@@ -1163,7 +1218,7 @@ class Pocket:
         box = ring.bounding_box()
         ring = Pos(-box.min.X, -(box.min.Y + box.max.Y) / 2, -box.min.Z) * ring
         what = ("the thing must drop through the ring without being squeezed"
-                if self.fit != "stretch" else
+                if self.drawn_as != "stretch" else
                 "the band must stretch over the thing and stay on when it is shaken")
         dimensions = [
             {"id": f"inside_{axis}", "half": "ring", "feature": "hole", "drawn": float(width),
@@ -1220,7 +1275,8 @@ def restore_pockets(resolver: FitResolver, declarations: Any) -> list[str]:
     if len(declarations) > MAX_DECLARED_POCKETS:
         problems.append(f"{len(declarations)} pockets were declared; only the first "
                         f"{MAX_DECLARED_POCKETS} are verified")
-    keys = {"pocket", "reference", "fit", "shape", "direction", "removable", "frame", "through"}
+    keys = {"pocket", "reference", "fit", "shape", "direction", "removable", "frame", "through",
+            "spring_lip"}
     for index, raw in enumerate(declarations[:MAX_DECLARED_POCKETS]):
         label = f"declared pocket {index + 1}"
         try:
@@ -1246,9 +1302,36 @@ def restore_pockets(resolver: FitResolver, declarations: Any) -> list[str]:
             if raw["frame"] is not None:
                 pocket.at = frame_from_json(raw["frame"])
             pocket.through = raw["through"]
+            pocket.spring_lip = _restored_spring(raw["spring_lip"])
         except Exception as exc:  # noqa: BLE001 - untrusted data may break a pocket anywhere
             problems.append(f"{label} could not be rebuilt: {str(exc)[:200]}")
     return problems
+
+
+def _restored_spring(raw: Any) -> dict | None:
+    """A pocket's declared spring cuts, read as untrusted data: null, or the card's numbers
+    and per slot four finite numbers. Where the slots really are is found on the solids."""
+    if raw is None:
+        return None
+
+    def number(value: Any) -> bool:
+        return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value) and abs(value) <= MAX_SPRING_MM)
+
+    keys = {"cuts", "cut_depth", "cut_width", "wall", "at"}
+    if not isinstance(raw, dict) or set(raw) != keys:
+        raise ReferenceProblem("its spring cuts are not a spring_lip declaration")
+    cuts, at = raw["cuts"], raw["at"]
+    if (not isinstance(cuts, int) or isinstance(cuts, bool) or not 2 <= cuts <= MAX_SPRING_CUTS
+            or not isinstance(at, list) or len(at) != cuts
+            or not all(isinstance(slot, list) and len(slot) == 4 and all(map(number, slot))
+                       for slot in at)
+            or not all(number(raw[key]) and raw[key] > 0
+                       for key in ("cut_depth", "cut_width", "wall"))):
+        raise ReferenceProblem("its spring cuts are malformed")
+    return {"cuts": cuts, "cut_depth": float(raw["cut_depth"]),
+            "cut_width": float(raw["cut_width"]), "wall": float(raw["wall"]),
+            "at": [tuple(float(v) for v in slot) for slot in at]}
 
 
 # --------------------------------------------------------------------------------------
@@ -1281,7 +1364,7 @@ class PocketReport:
         if self.problems:
             return f"{what} is not proven: " + "; ".join(self.problems) + "."
         target, drawn = pocket.clearance.target, pocket.offset
-        if pocket.fit != "stretch":
+        if pocket.drawn_as != "stretch":
             said = (f"{what} keeps {target:.2f} mm free all round once printed (drawn "
                     f"{drawn:.2f} mm larger per side plus {100 * pocket.shrink:.1f} % for "
                     "shrinkage, from the fit resolver)")
@@ -1294,6 +1377,8 @@ class PocketReport:
                 said += f" once {', '.join(repr(p) for p in pocket.removable)} is off"
         if self.data.get("grip_coverage") is not None:
             said += f"; it holds {100 * self.data['grip_coverage']:.0f} % of the rim"
+        if self.data.get("goes_on"):
+            said += f"; the thing {self.data['goes_on']}"
         if self.cautions:
             said += ". But: " + "; ".join(self.cautions)
         return said + "."
@@ -1304,7 +1389,10 @@ class PocketReport:
             "kind": "pocket", "pocket": pocket.name, "reference": pocket.reference.name,
             "reference_kind": pocket.reference.kind,
             "reference_provenance": pocket.reference.provenance,
-            "fit_class": pocket.fit, "shape": pocket.shape, "direction": list(pocket.direction),
+            "fit_class": pocket.fit,
+            **({"resolved_as": pocket.clearance.resolved_as}
+               if pocket.clearance.resolved_as else {}),
+            "shape": pocket.shape, "direction": list(pocket.direction),
             "removable": list(pocket.removable), "nominal": pocket.nominal,
             "expected": pocket.clearance.gap, "target": pocket.clearance.target,
             "offset": pocket.offset, "scale": pocket.scale,
@@ -1414,7 +1502,7 @@ def verify_pocket(pocket: Pocket, parts: list[tuple[str, Any]]) -> PocketReport:
     part). See the module documentation for what is proven."""
     report = PocketReport(pocket)
     resolver, data = pocket.resolver, report.data
-    spec = ALL_FIT_CLASSES[pocket.fit]
+    spec = spec_of(pocket.clearance)
     facts = resolver.material
     robustness = resolver.robustness(pocket.clearance)
     data.update({"robustness": robustness, "material_flexible": facts.flexible,
@@ -1490,22 +1578,37 @@ def verify_pocket(pocket: Pocket, parts: list[tuple[str, Any]]) -> PocketReport:
         data["path_clear"] = not blocked
         trapped = [entry for entry in blocked
                    if entry["part"] not in {i["part"] for i in intrusions}]
-        if trapped:
+        # The lip is read on every part, a removable frame's included: it holds while on.
+        held = _verify_hold(pocket, report, parts, frame, facts) if pocket.fit == HOLD else None
+        springs = _springs_on(held, trapped) if trapped and held is not None else None
+        if springs == "passes":
+            # A stiff lip on corner spring cuts whose bend passes at the tightest gap lets the
+            # thing in; nothing else changes the trapped verdict.
+            data["goes_on"] = held["bound"]["said"]
+        elif springs == "not_decided":
+            # The bend passes as drawn but not at the tightest gap this printer may print:
+            # whether the thing goes in is not decided, which is no failure on a guess.
+            report.cautions.append(held["bound"]["reason"])
+        elif trapped:
             worst = max(trapped, key=lambda entry: entry["volume"])
             report.problems.append(
                 f"the thing is trapped: '{worst['part']}' has {worst['volume']:.1f} mm3 of "
                 f"material in its way out along {_direction_words(pocket.direction)} (an "
                 "undercut or a rim narrower than the thing). Open the pocket along that "
                 "direction, or name a part that is taken off first in `removable`")
+            if held is not None:
+                report.cautions += _hold_cautions(pocket, held, resolver)
     else:
         _verify_stretch(pocket, report, staying, frame, sweep, facts)
+        if pocket.fit == HOLD:
+            _verify_hold(pocket, report, parts, frame, facts)
 
     if not robustness["ok"]:
         (report.problems if robustness["offsets_provenance"] == "calibrated"
          and pocket.clearance.target_provenance != "guessed" else report.cautions).append(
             f"across this printer's spread the fit is not sure ({robustness['reason']}); "
             "print the pocket's gauge before the product")
-    elif pocket.clearance.provenance == "guessed" and pocket.fit == "stretch":
+    elif pocket.clearance.provenance == "guessed" and pocket.drawn_as == "stretch":
         report.cautions.append(
             "the stretch fit's interference is a guess until its gauge (a 5 mm band of the "
             "rim) has been printed and tried on the thing")
@@ -1530,6 +1633,431 @@ def verify_pocket(pocket: Pocket, parts: list[tuple[str, Any]]) -> PocketReport:
             f"the size of '{pocket.reference.label}' is {pocket.reference.provenance}, not "
             "measured")
     return report
+
+
+def _outline_stations(polygons: list[np.ndarray], count: int) -> tuple[np.ndarray, np.ndarray]:
+    """`count` points spread evenly along counter-clockwise outlines, and at each the unit
+    normal pointing out of the outline."""
+    segments = np.concatenate([
+        np.stack([polygon, np.roll(polygon, -1, axis=0)], axis=1) for polygon in polygons])
+    vectors = segments[:, 1] - segments[:, 0]
+    lengths = np.linalg.norm(vectors, axis=1)
+    keep = lengths > 1e-12
+    segments, vectors, lengths = segments[keep], vectors[keep], lengths[keep]
+    edges = np.concatenate([[0.0], np.cumsum(lengths)])
+    marks = (np.arange(count) + 0.5) * edges[-1] / count
+    index = np.clip(np.searchsorted(edges, marks, side="right") - 1, 0, len(segments) - 1)
+    t = (marks - edges[index]) / lengths[index]
+    points = segments[index, 0] + t[:, None] * vectors[index]
+    normals = np.column_stack([vectors[index, 1], -vectors[index, 0]]) / lengths[index][:, None]
+    return points, normals
+
+
+def _band(point: Any, normal: Any, bounds: tuple[float, float, float, float]) -> str:
+    """The band of the rim a point of the outline belongs to: a corner (`+x+y` ...) when it
+    lies in the outer part of the outline's extent along both axes (HOLD_CORNER_SHARE),
+    otherwise the side (`+x` ...) its outward normal faces most."""
+    x0, y0, x1, y1 = bounds
+    u = (point[0] - (x0 + x1) / 2) / max((x1 - x0) / 2, 1e-9)
+    v = (point[1] - (y0 + y1) / 2) / max((y1 - y0) / 2, 1e-9)
+    if abs(u) >= HOLD_CORNER_SHARE and abs(v) >= HOLD_CORNER_SHARE:
+        return f"{'+' if u > 0 else '-'}x{'+' if v > 0 else '-'}y"
+    if abs(normal[0]) >= abs(normal[1]):
+        return "+x" if normal[0] > 0 else "-x"
+    return "+y" if normal[1] > 0 else "-y"
+
+
+def _local_solids(parts: list, to_local: np.ndarray, translation: np.ndarray) -> list:
+    """The parts as (name, manifold3d.Manifold) in the pocket's own frame, meshed
+    finely (HOLD_MESH) with the vertices OCCT doubles along face edges welded."""
+    import manifold3d
+
+    solids = []
+    for name, shape in parts:
+        for solid in shape.solids():
+            vertices, triangles = solid.tessellate(*HOLD_MESH)
+            points = np.array([tuple(v) for v in vertices], dtype=np.float64)
+            corners = np.array(triangles, dtype=np.int64).reshape(-1, 3)
+            span = float(np.ptp(points, axis=0).max()) or 1.0
+            keys = np.round(points / (span * 1e-9)).astype(np.int64)
+            unique, inverse = np.unique(keys, axis=0, return_inverse=True)
+            welded = np.zeros((len(unique), 3))
+            welded[inverse.ravel()] = points
+            tri = inverse.ravel()[corners]
+            tri = tri[(tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 0] != tri[:, 2])]
+            local = (welded - translation) @ to_local.T
+            candidate = manifold3d.Manifold(manifold3d.Mesh64(
+                vert_properties=np.ascontiguousarray(local, dtype=np.float64),
+                tri_verts=np.ascontiguousarray(tri, dtype=np.uint64)))
+            if candidate.status() != manifold3d.Error.NoError or candidate.is_empty():
+                raise ReferenceProblem(f"'{name}' could not be meshed for the held check")
+            solids.append((name, candidate))
+    return solids
+
+
+def _run(solids: list, origin: np.ndarray, direction: np.ndarray) -> tuple[float, str | None]:
+    """The length of the run of material that starts at `origin` along `direction` (0 in
+    air), and the part it is in: rays on the meshes of `_local_solids`."""
+    start = origin - direction * HOLD_EPS_MM
+    end = origin + direction * 1000.0
+    best, owner = 0.0, None
+    for name, solid in solids:
+        hits = [(float(np.dot(np.asarray(hit.position) - start, direction)),
+                 float(np.dot(np.asarray(hit.normal), direction)))
+                for hit in solid.ray_cast(tuple(map(float, start)), tuple(map(float, end)))]
+        hits.sort()
+        if not hits:
+            continue
+        run = None
+        if hits[0][1] > 1e-9:  # the first face is left: the start is in the material
+            run = hits[0][0]
+        elif hits[0][0] <= 2 * HOLD_EPS_MM:  # material starts at the outline
+            run = next((d for d, facing in hits[1:] if facing > 1e-9), None)
+        if run is not None and run - HOLD_EPS_MM > best:
+            best, owner = run - HOLD_EPS_MM, name
+    return min(best, HOLD_PROBE_MM), owner
+
+
+def _first_material(solids: list, origin: np.ndarray, direction: np.ndarray) -> tuple[float, float, str] | None:
+    """Where a ray from `origin` (in air) first enters material and leaves it again:
+    (distance in, distance out, part), or None when it meets none."""
+    found = None
+    for name, solid in solids:
+        hits = sorted(
+            (float(np.dot(np.asarray(hit.position) - origin, direction)),
+             float(np.dot(np.asarray(hit.normal), direction)))
+            for hit in solid.ray_cast(tuple(map(float, origin)),
+                                      tuple(map(float, origin + direction * 1000.0))))
+        entry = next(((i, d) for i, (d, facing) in enumerate(hits) if facing < -1e-9), None)
+        if entry is None:
+            continue
+        out = next((d for d, facing in hits[entry[0] + 1:] if facing > 1e-9), entry[1])
+        if found is None or entry[1] < found[0]:
+            found = (entry[1], out, name)
+    return found
+
+
+def _hold_words(held_by: str | None, bands: list[str]) -> str:
+    """How a lip holds, in the words of the contract row: two opposite sides, all four corners,
+    or neither."""
+    if held_by == "opposite_sides":
+        return f"two opposite sides ({bands[0]} and {bands[1]})"
+    if held_by == "corners":
+        return "all four corners"
+    return "neither two opposite sides nor all four corners"
+
+
+def _held_by(holds: dict[str, bool], corners_count: bool) -> tuple[str | None, list[str]]:
+    for a, b in HOLD_PAIRS:
+        if holds[a] and holds[b]:
+            return "opposite_sides", [a, b]
+    if corners_count and all(holds[band] for band in HOLD_CORNERS):
+        return "corners", list(HOLD_CORNERS)
+    return None, []
+
+
+def _verify_hold(pocket: Pocket, report: PocketReport, parts: list, frame: Any,
+                 facts: Any) -> dict:
+    """The held check of a `hold` fit, per band of the rim (docs/PROTOCOL.md section 4.6):
+    how far the lip reaches over the thing at each of GRIP_STATIONS stations, what of it is
+    left past the loosest printed gap, which bands hold by share, whether the thing is held
+    (two opposite sides, or all four corners), whether its outline is verified, and the
+    bound that lets the thing in. Stored as `held` in the pocket's data and returned."""
+    from .materials import (
+        HOLD_MARGIN_PROVENANCE,
+        HOLD_MIN_SHARE,
+        HOLD_MIN_SHARE_PROVENANCE,
+        hold_margin,
+    )
+
+    local, data = pocket._frame, report.data
+    rotation, translation = _matrix_of(frame)
+    to_local = local.rotation @ rotation.T
+    polygons = [p for p in (np.array(q) for q in local.base.to_polygons())
+                if len(p) >= 3 and _signed_area(p) > 0]
+    stations, normals = _outline_stations(polygons, GRIP_STATIONS)
+    bands = [_band(s, n, local.bounds) for s, n in zip(stations, normals, strict=True)]
+    solids = _local_solids(parts, to_local, translation)
+    reach = np.zeros(len(stations))
+    for height in HOLD_HEIGHTS_MM:
+        z = local.z1 + height
+        for index, (point, normal) in enumerate(zip(stations, normals, strict=True)):
+            run, _ = _run(solids, np.array([point[0], point[1], z]),
+                          np.array([-normal[0], -normal[1], 0.0]))
+            reach[index] = max(reach[index], run)
+    printed = data["robustness"]["printed"].values()
+    drawn, tight, loose = pocket.clearance.gap, min(printed), max(printed)
+    margin = hold_margin(facts.flexible)
+    overlap = reach + drawn - 2.0 * loose
+    spring = pocket.spring_lip
+    cut = not facts.flexible and spring is not None
+    rows, holds, touches = [], {}, {}
+    for band in HOLD_BANDS:
+        mine = np.array([b == band for b in bands])
+        count = int(mine.sum())
+        share = float((overlap[mine] >= margin - 1e-9).mean()) if count else 0.0
+        touching = float((overlap[mine] > 1e-6).mean()) if count else 0.0
+        holds[band] = count > 0 and share >= HOLD_MIN_SHARE - 1e-12
+        touches[band] = count > 0 and touching >= HOLD_MIN_SHARE - 1e-12
+        rows.append({
+            "band": band, "kind": "side" if band in HOLD_SIDES else "corner",
+            "stations": count, "share": share,
+            "reach_min_mm": float(reach[mine].min()) if count else 0.0,
+            "reach_max_mm": float(reach[mine].max()) if count else 0.0,
+            "overlap_loose_mm": float(overlap[mine].max()) if count else None,
+            "holds": holds[band]})
+    held_by, held_bands = _held_by(holds, corners_count=not cut)
+    touched_by, touched_bands = _held_by(touches, corners_count=not cut)
+    outline = ("verified" if pocket.reference.provenance in ("measured", "standard", "verified")
+               else "guessed")
+    if outline == "guessed":
+        verdict = "guessed_outline"
+    elif held_by:
+        verdict = "held"
+    elif touched_by:
+        verdict = "short"
+    else:
+        verdict = "not_held"
+    way = ("stretch" if facts.flexible else "spring_cuts" if spring is not None
+           else "split_frame" if pocket.removable else "none")
+    family = facts.family or pocket.resolver.material_family or "this material"
+    held = {
+        "family": family, "flexible": facts.flexible, "way": way,
+        "margin_mm": margin, "margin_provenance": HOLD_MARGIN_PROVENANCE,
+        "min_share": HOLD_MIN_SHARE, "min_share_provenance": HOLD_MIN_SHARE_PROVENANCE,
+        "corner_share": HOLD_CORNER_SHARE,
+        "gap_drawn_mm": drawn, "gap_tight_mm": tight, "gap_loose_mm": loose,
+        "probe": {"heights_mm": list(HOLD_HEIGHTS_MM), "reach_cap_mm": HOLD_PROBE_MM,
+                  "stations": len(stations)},
+        "bands": rows, "held_by": held_by, "held_bands": held_bands,
+        "held_words": _hold_words(held_by, held_bands),
+        "touching_bands": touched_bands, "outline": outline, "verdict": verdict,
+        # On the sides: a ray from a corner station can run along the next side's lip.
+        "reach_max_mm": max((float(r) for r, b in zip(reach, bands, strict=True)
+                             if b in HOLD_SIDES), default=0.0),
+        "bound": None,
+    }
+    if facts.flexible:
+        strain, limit = data.get("stretch_strain"), data.get("stretch_limit")
+        held["bound"] = {"kind": "stretch", "strain": strain, "limit": limit,
+                         "ok": None if strain is None or limit is None else strain <= limit}
+    elif spring is not None:
+        held["bound"] = _spring_bound(pocket, spring, stations, normals, bands, reach,
+                                      (drawn, tight), solids, family)
+    data["held"] = held
+    return held
+
+
+def _slot_bottom(solids: list, origin: np.ndarray, start: float, floor: float) -> tuple[float, str | None]:
+    """The height of the first material below `origin` (x, y) on a ray from `start` straight
+    down, and the part it is in; `floor` when the ray meets none."""
+    found = _first_material(solids, np.array([origin[0], origin[1], start]),
+                            np.array([0.0, 0.0, -1.0]))
+    return (floor, None) if found is None else (start - found[0], found[2])
+
+
+def _side_order(band: str, indices: list[int], stations: np.ndarray) -> list[int]:
+    """The stations of a side band in their order along the side."""
+    axis = 1 if band in ("+x", "-x") else 0
+    return sorted(indices, key=lambda i: float(stations[i][axis]))
+
+
+def _spring_bound(pocket: Pocket, spring: dict, stations: np.ndarray, normals: np.ndarray,
+                  bands: list[str], reach: np.ndarray, gaps: tuple[float, float],
+                  solids: list, family: str) -> dict:
+    """Whether the spring cuts let the thing in. Every declared slot must lie in a corner band
+    and every arm between two slots be one side. Each slot is probed from above at three
+    points across the wall, the declared one or the measured one when that is thicker, and
+    its bottom is the highest material found (a groove in the middle of the wall, or a slot
+    cut through only part of it, is no cut); a slot whose bottom is not below the thing's far end is not
+    cut. The arm bends from its root, the higher of the highest slot bottom and the pocket's
+    floor, up to the lip underside, the thing's far end: L = z_lip - z_root. Its wall t is
+    the thickest reading at three stations along each arm and three heights between root and
+    lip, or the declared wall when that is thicker; an arm whose wall no ray finds leaves the
+    bend unknown, as does lip left over a corner band. The bend 1.5 t y / L^2 is read with y
+    the lip's reach at the tightest printed gap (passes), else as drawn (not decided), against
+    the family's snap strain (guessed); failing as drawn, it fails."""
+    from .materials import SNAP_STRAIN_PROVENANCE, snap_strain
+
+    local, resolver = pocket._frame, pocket.resolver
+    drawn, tight = gaps
+    slots = [tuple(slot) for slot in spring["at"]]
+    slot_bands = [_band(slot[:2], slot[2:], local.bounds) for slot in slots]
+    nearest = [int(np.argmin(np.linalg.norm(stations - np.array(slot[:2]), axis=1)))
+               for slot in slots]
+    order = sorted(range(len(slots)), key=lambda k: nearest[k])
+    arms: list[str | None] = []
+    count = len(stations)
+    for k, here in enumerate(order):
+        start, stop = nearest[here], nearest[order[(k + 1) % len(order)]]
+        between = [(start + step) % count for step in range(1, (stop - start) % count or count)]
+        sides = {bands[i] for i in between} - set(HOLD_CORNERS)
+        arms.append(sides.pop() if len(sides) == 1 else None)
+    at_corners = (len(slots) >= 2 and all(band in HOLD_CORNERS for band in slot_bands)
+                  and all(arm is not None for arm in arms))
+    boxes = [solid.bounding_box() for _, solid in solids]
+    start = max(box[5] for box in boxes) + 1.0  # where the rays down begin, above everything
+    floor = min(box[2] for box in boxes) - 1.0
+    z_lip = local.z1
+
+    def probe_slots(span: float) -> tuple[list, list, list]:
+        """Per slot its bottom (the highest material at three points across `span` from the
+        wall's inner face), the rim beside it, and the parts the probes met."""
+        bottoms, rims, met = [], [], []
+        for u, v, du, dv in slots:
+            point, out = np.array([u, v]), np.array([du, dv])
+            highest = floor
+            for share in SLOT_PROBE_SHARES:
+                bottom, part = _slot_bottom(solids, point + out * (pocket.offset + span * share),
+                                            start, floor)
+                highest = max(highest, bottom)
+                if part is not None:
+                    met.append(part)  # the part the slot is cut into
+            bottoms.append(highest)
+            # The rim beside the slot, for its depth as cut from there.
+            middle = point + out * (pocket.offset + span / 2)
+            along = np.array([-dv, du]) * (spring["cut_width"] / 2 + 0.5)
+            beside = [_slot_bottom(solids, middle + sign * along, start, floor)[0] for sign in (1, -1)]
+            rims.append(max(beside) if max(beside) > floor else None)
+        return bottoms, rims, met
+
+    def measure_walls(z_root: float, arm_mm: float) -> tuple[list, list, list]:
+        """The wall readings along and up each arm, the arms no ray found, and the parts met."""
+        walls, unmeasured, met = [], [], []
+        for arm in sorted({arm for arm in arms if arm is not None}):
+            mine = _side_order(arm, [i for i, band in enumerate(bands) if band == arm], stations)
+            found_here = []
+            for share in WALL_STATIONS:
+                i = mine[round(share * (len(mine) - 1))]
+                point, normal = stations[i], normals[i]
+                for level in WALL_LEVELS:
+                    origin = np.array([point[0] - normal[0] * HOLD_PROBE_MM,
+                                       point[1] - normal[1] * HOLD_PROBE_MM,
+                                       z_root + level * arm_mm])
+                    found = _first_material(solids, origin, np.array([normal[0], normal[1], 0.0]))
+                    if found is not None:
+                        found_here.append(found[1] - found[0])
+                        met.append(found[2])
+            walls += found_here
+            if not found_here:
+                unmeasured.append(arm)
+        return walls, unmeasured, met
+
+    # The slots are probed across the declared wall, then again across the measured one when
+    # that is thicker: a slot that does not open the whole wall is no cut.
+    span = spring["wall"]
+    while True:
+        bottoms, rims, carriers = probe_slots(span)
+        slot_root = max(bottoms) if bottoms else floor
+        z_root = max(slot_root, local.z0)
+        root_by = "slot" if slot_root >= local.z0 else "floor"
+        arm_mm = z_lip - z_root
+        walls, unmeasured, wall_parts = measure_walls(z_root, arm_mm)
+        wall_measured = max(walls) if walls else 0.0
+        if wall_measured > span + SLOT_SPAN_TOLERANCE_MM and span == spring["wall"]:
+            span = wall_measured
+            continue
+        break
+    carriers += wall_parts
+    uncut = [k for k, bottom in enumerate(bottoms) if not bottom < z_lip - GRIP_PROBE_MM]
+    wall = max(wall_measured, spring["wall"])
+    sides = [i for i, band in enumerate(bands) if band in HOLD_SIDES]
+    corners = [i for i, band in enumerate(bands) if band in HOLD_CORNERS]
+    y_tight = max(0.0, float((reach[sides] + drawn - tight).max())) if sides else 0.0
+    y_drawn = max(0.0, float(reach[sides].max())) if sides else 0.0
+    # Lip left over a corner at the tightest gap: where a lip starts at the outline there.
+    corner_lip = any(reach[i] > HOLD_TOLERANCE_MM and reach[i] + drawn - tight > HOLD_TOLERANCE_MM
+                     for i in corners)
+    limit = snap_strain({"id": resolver.material_id, "family": resolver.material_family})
+    carrier = max(set(carriers), key=carriers.count) if carriers else None
+    computable = arm_mm > GRIP_PROBE_MM
+    strain = 1.5 * wall * y_tight / arm_mm ** 2 if computable else None
+    strain_drawn = 1.5 * wall * y_drawn / arm_mm ** 2 if computable else None
+    bound = {
+        "kind": "spring_cuts", "slots": [
+            {"at": [slot[0], slot[1]], "band": band, "bottom_mm": bottom,
+             "cut_depth_measured_mm": None if rim is None else rim - bottom}
+            for slot, band, bottom, rim in zip(slots, slot_bands, bottoms, rims, strict=True)],
+        "arms": arms, "at_corners": at_corners, "uncut_slots": len(uncut),
+        "z_lip_mm": z_lip, "z_root_mm": z_root, "root_by": root_by, "arm_mm": arm_mm,
+        "y_tight_mm": y_tight, "y_drawn_mm": y_drawn, "corner_lip": corner_lip,
+        "wall_mm": wall, "wall_measured_mm": wall_measured, "wall_declared_mm": spring["wall"],
+        "wall_unmeasured": unmeasured, "slot_span_mm": span,
+        "cut_depth_declared_mm": spring["cut_depth"],
+        "strain": strain, "strain_drawn": strain_drawn, "limit": limit,
+        "limit_provenance": SNAP_STRAIN_PROVENANCE, "carrier": carrier,
+        "state": None, "ok": None, "reason": None, "said": None,
+    }
+    if uncut:
+        bound["ok"] = False
+        bound["reason"] = (f"spring_lip declares {len(slots)} cuts but {len(uncut)} of them are "
+                           f"not in {carrier or 'the part'}; cut them with apply_a")
+    elif not at_corners:
+        bound["reason"] = NOT_AT_CORNERS
+    elif not computable:
+        bound["reason"] = ("the spring cuts end no lower than the lip, so Hotend cannot work out "
+                           "the bend")
+    elif unmeasured:
+        bound["reason"] = WALL_NOT_MEASURED
+    elif limit is None:
+        bound["reason"] = (f"{family} has no spring strain Hotend knows, so its lip cannot "
+                           "spring: split the frame (a part named in removable) or print in TPU.")
+    elif corner_lip:
+        bound["reason"] = CORNER_LIP
+    elif strain <= limit + 1e-12:
+        bound["state"], bound["ok"] = "passes", True
+        bound["said"] = (f"goes on by the spring cuts: {100 * strain:.1f} % bend at the "
+                         f"tightest gap, under {100 * limit:g} % for {family} (a guess)")
+    elif strain_drawn <= limit + 1e-12:
+        bound["state"] = "not_decided"
+        bound["reason"] = (f"Whether the thing goes in is not decided: the spring cuts bend "
+                           f"{100 * strain_drawn:.1f} % as drawn and {100 * strain:.1f} % at the "
+                           f"tightest gap this printer may print; {family} is taken to allow "
+                           f"{100 * limit:g} % (a guess). Print the lip test piece or calibrate "
+                           "the printer")
+    else:
+        bound["state"], bound["ok"] = "fails", False
+        # Cutting deeper helps only while the slots end above the pocket's floor.
+        advice = ("The arm already reaches the pocket's floor: make the lip shallower or the "
+                  "wall thinner" if root_by == "floor" else
+                  f"Cut deeper than {arm_mm:.1f} mm below the lip, make the lip shallower or "
+                  "the wall thinner")
+        bound["reason"] = (f"the spring cuts bend {100 * strain:.1f} % at the tightest gap; "
+                           f"{family} is taken to allow {100 * limit:g} % (a guess). {advice}")
+    return bound
+
+
+def _springs_on(held: dict, trapped: list[dict]) -> str | None:
+    """How spring cuts change a trapped verdict: "passes" lets the thing in, "not_decided"
+    turns the failure into a caution, None leaves it. Only for a stiff hold whose cuts are all
+    at the corners and all found cut, with no lip left over a corner, whose bend was worked
+    out, and only when every part in the way is the part that carries the cuts."""
+    bound = held.get("bound") or {}
+    if (not held["flexible"] and held["way"] == "spring_cuts"
+            and bound.get("kind") == "spring_cuts" and bound.get("at_corners") is True
+            and bound.get("uncut_slots") == 0 and bound.get("corner_lip") is False
+            and bound.get("carrier") is not None
+            and all(entry["part"] == bound["carrier"] for entry in trapped)
+            and bound.get("state") in ("passes", "not_decided")):
+        return bound["state"]
+    return None
+
+
+def _hold_cautions(pocket: Pocket, held: dict, resolver: FitResolver) -> list[str]:
+    """What a trapped stiff hold adds as cautions beside the unchanged trapped problem: why
+    its spring cuts did not let the thing in, or, with neither cuts nor a frame, what would."""
+    from .materials import snap_strain
+
+    bound = held.get("bound") or {}
+    if bound.get("kind") == "spring_cuts":
+        return [bound["reason"]] if bound.get("reason") else []
+    if held["way"] != "none":
+        return []
+    if snap_strain({"id": resolver.material_id, "family": resolver.material_family}) is None:
+        return [(f"{held['family']} has no spring strain Hotend knows, so its lip cannot "
+                 "spring: split the frame (a part named in removable) or print in TPU.")]
+    return [(f"A stiff lip that reaches {held['reach_max_mm']:.2f} mm would crack or never go "
+             "on; add spring cuts, split the frame, or print in TPU.")]
 
 
 def _verify_stretch(pocket: Pocket, report: PocketReport, staying: list, frame: Any,
