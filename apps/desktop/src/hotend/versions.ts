@@ -1,6 +1,6 @@
 // What changed between two versions (DESIGN_SPEC 4.3.1 "Version markers", 5.5). Sizes
 // come from the versions' params; parts and proof need both engine results.
-import type { EngineResult, PartSummary, Version } from "@/lib/core";
+import type { EngineResult, PartSummary, ProvenGuess, Version } from "@/lib/core";
 
 import { dimensions, sized, weight } from "./format";
 import { countsText, proofOf, standing, statusLine, type Proof } from "./proof";
@@ -114,13 +114,14 @@ export function versionLabel(
   return `v${version.number} · ${versionOrigin(version, parent, result)}`;
 }
 
-/** The lines under a marker in the conversation: at most three. */
+/** The lines under a marker in the conversation: at most three. `proven`: the guesses of the
+ *  version a person's own report of a print proves, left out as the Proof list leaves them. */
 export function markerLines(
   before: { version: Version; result: EngineResult | null | undefined } | null,
-  after: { version: Version; result: EngineResult | null | undefined },
+  after: { version: Version; result: EngineResult | null | undefined; proven?: readonly ProvenGuess[] },
 ): string[] {
   if (!after.result) return [];
-  if (!before) return [statusLine(proofOf(after.result)).text];
+  if (!before) return [statusLine(proofOf(after.result, after.proven ?? [])).text];
   const diff = diffVersions(before, after);
   const lines: string[] = [];
   if (after.version.origin !== "set_parameter") {

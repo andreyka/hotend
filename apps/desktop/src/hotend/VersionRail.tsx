@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { Button } from "@/components/ui/button";
-import type { EngineResult, Version } from "@/lib/core";
+import type { EngineResult, ProvenGuess, Version } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { useHotend, useNow } from "./context";
@@ -54,6 +54,7 @@ function Card({
   before,
   result,
   beforeResult,
+  proven,
   current,
   onStage,
   now,
@@ -64,6 +65,8 @@ function Card({
   before: Version | null;
   result: EngineResult | undefined;
   beforeResult: EngineResult | undefined;
+  /** The guesses of this version a person's own report of a print proves (the store's `proven`). */
+  proven: readonly ProvenGuess[];
   current: number | null;
   onStage: number | null;
   now: number;
@@ -72,7 +75,7 @@ function Card({
   onUse(): void;
 }) {
   const diff = diffVersions(before ? { version: before, result: beforeResult } : null, { version, result });
-  const proof = proofOf(result);
+  const proof = proofOf(result, proven);
   const first = before === null;
   const firstSizes = first ? sizesOf(result).slice(0, 6) : [];
   const isCurrent = version.number === current;
@@ -159,6 +162,7 @@ export function VersionRail({ stage, projectId }: { stage: Stage; projectId: str
   const navigate = useNavigate();
   const detail = useHotend((state) => state.project);
   const results = useHotend((state) => state.results);
+  const provenOf = useHotend((state) => state.proven);
   const look = useHotend((state) => state.look);
   // On Print the stage shows the version that is printed, which the design may have left behind.
   const printJob = useHotend((state) => (stage === "print" ? shownJob(state) : null));
@@ -331,6 +335,7 @@ export function VersionRail({ stage, projectId }: { stage: Stage; projectId: str
               before={shownBefore}
               result={results[shown.number]}
               beforeResult={shownBefore ? results[shownBefore.number] : undefined}
+              proven={provenOf[shown.number] ?? []}
               current={current}
               onStage={onStage}
               now={now}

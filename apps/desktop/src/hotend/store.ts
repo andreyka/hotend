@@ -554,7 +554,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         ]);
         const card: CardInfo = {
           version: project.current_version,
-          status: detail ? statusLine(proofOf(detail.result)) : null,
+          status: detail ? statusLine(proofOf(detail.result, detail.proven ?? [])) : null,
           printing: jobs.find((job) => ACTIVE_JOB.has(job.status)) ?? null,
         };
         set((state) => ({ cards: { ...state.cards, [project.id]: card } }));

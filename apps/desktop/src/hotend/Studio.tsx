@@ -416,7 +416,7 @@ export function Studio() {
                 {stage === "design" ? (
                   <div className="space-y-4">
                     <Sizes result={result} readOnly={look} proven={onStage === null ? [] : (provenOf[onStage] ?? [])} />
-                    <Proof result={result} rows={shownRows} />
+                    <Proof result={result} rows={shownRows} proven={onStage === null ? [] : (provenOf[onStage] ?? [])} />
                   </div>
                 ) : stage === "prepare" ? (
                   <PreparePanel />

@@ -72,6 +72,9 @@ export type VerdictInput = Pick<
   | "wantReview"
   | "printers"
 > & {
+  /** The guesses of each version a person's own report of a print proves (the store's
+   *  `proven`): the verdict counts the guesses the Proof list counts. */
+  proven?: HotendState["proven"];
   /** A provider is chosen and has its key. */
   canTalk: boolean;
   /** The maker's last message was stopped before Hotend built anything. */
@@ -84,7 +87,8 @@ export type VerdictInput = Pick<
 
 function current(input: VerdictInput): { number: number | null; proof: Proof } {
   const number = input.project?.project.current_version ?? null;
-  return { number, proof: proofOf(number === null ? null : input.results[number]) };
+  const proven = number === null ? [] : (input.proven?.[number] ?? []);
+  return { number, proof: proofOf(number === null ? null : input.results[number], proven) };
 }
 
 function running(input: VerdictInput): Verdict | null {

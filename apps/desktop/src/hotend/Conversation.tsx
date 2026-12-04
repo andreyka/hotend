@@ -11,7 +11,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useHost, usePending } from "@/host/core-context";
 import { canTalk } from "@/host/store";
 import { H } from "@/host/strings";
-import type { ApiError, EngineResult, ProjectDetail, TranscriptEntry, Version } from "@/lib/core";
+import type { ApiError, EngineResult, ProjectDetail, ProvenGuess, TranscriptEntry, Version } from "@/lib/core";
 import type { ResearchNeeded } from "@/lib/core/agent-events";
 import { cn } from "@/lib/utils";
 
@@ -114,22 +114,26 @@ function VersionMarker({
   version,
   detail,
   results,
+  provenOf,
   onStage,
   onLook,
 }: {
   version: Version;
   detail: ProjectDetail;
   results: Record<number, EngineResult>;
+  /** The store's `proven`: the guesses of each version a report of a print proves. */
+  provenOf: Record<number, ProvenGuess[]>;
   onStage: boolean;
   onLook(): void;
 }) {
   const parent = versionOf(detail, version.parent);
   const result = results[version.number];
+  const proven = provenOf[version.number] ?? [];
   const lines = markerLines(
     parent ? { version: parent, result: results[parent.number] } : null,
-    { version, result },
+    { version, result, proven },
   );
-  const first = !parent && result ? statusLine(proofOf(result)) : null;
+  const first = !parent && result ? statusLine(proofOf(result, proven)) : null;
   return (
     <button
       type="button"
@@ -537,6 +541,7 @@ export function Conversation({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
   const detail = useHotend((state) => state.project);
   const results = useHotend((state) => state.results);
+  const provenOf = useHotend((state) => state.proven);
   const run = useHotend((state) => state.run);
   const sent = useHotend((state) => state.sent);
   const sendError = useHotend((state) => state.sendError);
@@ -575,6 +580,7 @@ export function Conversation({ projectId }: { projectId: string }) {
         version={version}
         detail={detail}
         results={results}
+        provenOf={provenOf}
         onStage={stage === version.number}
         onLook={() => {
           void lookAt(version.number);

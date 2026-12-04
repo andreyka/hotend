@@ -102,6 +102,7 @@ export function useVerdictInput(): VerdictInput {
       confirming: s.confirming,
       wantReview: s.wantReview,
       printers: s.printers,
+      proven: s.proven,
     })),
   );
   // A first message that was stopped before anything was built: known from the run, or

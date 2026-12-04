@@ -4,13 +4,18 @@
 // both sides.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import type { EngineResult, Guess, ProvenGuess } from "@/lib/core";
+import type { EngineResult, Guess, ProvenGuess, Version } from "@/lib/core";
 import { sized } from "@/hotend/format";
 import { GUESS_LINES, guessLine, shownGuesses } from "@/hotend/inspector/PrintPanel";
-import { proofOf } from "@/hotend/proof";
+import { countsText, proofOf, statusLine } from "@/hotend/proof";
+import { createHotendStore } from "@/hotend/store";
 import { S } from "@/hotend/strings";
+import { designVerdict, type VerdictInput } from "@/hotend/verdict";
+import { markerLines } from "@/hotend/versions";
+
+import { cableBoxClient } from "./cable-box";
 
 type Picks = { kinds: string; picked: number[]; more: number };
 type Fixture = {
@@ -90,5 +95,124 @@ describe("which guesses of a long list get a line", () => {
       ).toEqual(pick.picked);
       expect(more, pick.kinds).toBe(pick.more);
     }
+  });
+});
+
+// The Proof list leaves out the guesses a person's own report of a print proves. Every other
+// place in the window that counts a version's guesses is given the same proven list, the
+// store's, and counts as the Proof list does; what is a problem is not a guess and stays.
+describe("every place in the window that counts a version's guesses", () => {
+  // The fixture's version without its requirement that is not met, so that what it asks
+  // for is the guesses.
+  const settled: EngineResult = {
+    ...fixture.result,
+    checks: (fixture.result.checks ?? []).filter(
+      (check) => !(check.id === "contract" && (check.data as { met?: unknown }).met === false),
+    ),
+  };
+  const version = { number: 1, origin: "write_model_code", parent: null, params: {}, created_at_ms: 0, note: null } as unknown as Version;
+  const proven = fixture.proven;
+  const panel = proofOf(settled, proven);
+
+  it("count what the Proof list counts once a print proves some", () => {
+    expect(panel.problems).toBe(0);
+    expect(proofOf(settled).toMeasure).toBeGreaterThan(panel.toMeasure);
+    expect(panel.toMeasure).toBeGreaterThan(0);
+    // The first marker in the conversation.
+    expect(markerLines(null, { version, result: settled, proven })).toEqual([S.card.toMeasure(panel.toMeasure)]);
+    // The verdict bar.
+    const input = {
+      project: { project: { current_version: 1 }, versions: [version] },
+      results: { 1: settled },
+      proven: { 1: proven },
+      look: null,
+      run: null,
+      rebuild: null,
+      refused: null,
+      rebuildError: null,
+      canTalk: true,
+      now: 0,
+    } as unknown as VerdictInput;
+    const first = panel.guesses[0];
+    const said = designVerdict(input);
+    expect(said?.sentence).toBe(
+      first?.value ? S.verdict.firstGuess(first.label, first.value, panel.toMeasure) : S.verdict.guesses(panel.toMeasure),
+    );
+    expect(said?.primary?.label).toBe(S.verdict.measure(panel.toMeasure));
+  });
+
+  it("give the project card the same count, from the proven list version_get returns", async () => {
+    const store = createHotendStore(
+      cableBoxClient({ version_get: vi.fn(() => Promise.resolve({ version, result: settled, proven, dir: "/data" })) }),
+    );
+    await store.getState().loadProjects();
+    const cards = Object.values(store.getState().cards);
+    expect(cards.map((card) => card.status)).toEqual([statusLine(panel)]);
+    expect(cards[0]?.status?.text).toBe(S.card.toMeasure(panel.toMeasure));
+  });
+
+  it("give the Proof panel's header the verdict bar's number to measure, and a line a print proves to the notes", () => {
+    // A print proves every guess of the version, as the person's reports would.
+    const everyGuess = proofOf(settled).guesses.map((guess) => ({
+      guess: {
+        name: guess.param,
+        label: guess.label,
+        value: null,
+        unit: "",
+        note: null,
+        requirement: guess.line === null ? null : (guess.line.split(":")[1] ?? null),
+      },
+      day: "2026-12-01",
+      test_piece: null,
+      delivery: "export_to_folder",
+      version: 1,
+    })) as unknown as ProvenGuess[];
+    const asking = (lines: ReturnType<typeof proofOf>["groups"]) =>
+      lines.flatMap((group) => group.lines).filter((line) => line.status === "warn" && !line.unmet);
+    const none = proofOf(settled);
+    for (const [name, list] of [["none", []], ["some", proven], ["every", everyGuess]] as const) {
+      for (const result of [settled, fixture.result]) {
+        const proof = proofOf(result, list);
+        // The header says what the verdict bar says: the same number to measure, the same notes.
+        expect(proof.counts.measure, name).toBe(proof.toMeasure);
+        expect(proof.counts.note, name).toBe(proof.notes);
+        const header = countsText(proof.counts);
+        if (proof.toMeasure > 0) expect(header, name).toContain(`${String(proof.toMeasure)} to measure`);
+        else expect(header, name).not.toContain("to measure");
+        // Problems and what blocks Prepare do not move.
+        expect([proof.problems, proof.blocking], name).toEqual([proofOf(result).problems, proofOf(result).blocking]);
+      }
+    }
+    // Every guess proven: no line is left to measure; each that asked is a note, in Sizes' words.
+    const every = proofOf(settled, everyGuess);
+    expect(every.toMeasure).toBe(0);
+    expect(countsText(every.counts)).not.toContain("to measure");
+    const asked = asking(none.groups).filter((line) => line.icon === "question");
+    expect(asked.length).toBeGreaterThan(0);
+    const after = new Map(asking(every.groups).map((line) => [line.key, line]));
+    for (const line of asked) {
+      expect(after.get(line.key)).toMatchObject({ icon: "note", fixed: `${S.sizes.provenTitle}.`, asksMeasurement: false });
+    }
+    expect(every.notes).toBe(none.notes + asked.length);
+    expect(designVerdict({
+      project: { project: { current_version: 1 }, versions: [version] },
+      results: { 1: settled },
+      proven: { 1: everyGuess },
+      look: null,
+      run: null,
+      rebuild: null,
+      refused: null,
+      rebuildError: null,
+      canTalk: true,
+      now: 0,
+    } as unknown as VerdictInput)?.sentence).toBe(S.verdict.readyNotes(every.notes));
+  });
+
+  it("leave the problem and blocking counts as they were", () => {
+    const all = proofOf(fixture.result);
+    const left = proofOf(fixture.result, proven);
+    expect([left.problems, left.blocking]).toEqual([all.problems, all.blocking]);
+    expect(left.problems).toBeGreaterThan(0);
+    expect(markerLines(null, { version, result: fixture.result, proven })).toEqual([S.card.problems(all.problems)]);
   });
 });
