@@ -309,6 +309,7 @@ impl CoreSliceBackend {
                 .map(|renders| PlatePreviews {
                     iso: renders.iso.clone(),
                     top: renders.top.clone(),
+                    thumbnails: renders.thumbnails.clone(),
                 }),
         };
         Ok((slicer, job))

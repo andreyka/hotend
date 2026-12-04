@@ -141,6 +141,12 @@ pub enum LintSeverity {
 /// material or calibration than it is printed for.
 pub const BUILT_FOR_OTHER: &str = "built_for_other";
 
+/// The fact line the review shows when the sliced file's plate previews were drawn by
+/// Hotend (the default: the slicer draws none headless). A quiet fact, not a warning: the
+/// CLI review and the confirmation dialog write it in these words, the window as its
+/// "Plate previews" fact.
+pub const PLATE_PREVIEWS_BY_HOTEND: &str = "Plate previews: drawn by Hotend";
+
 /// The code of the review's warning that the size of the fitted nozzle is assumed, not
 /// known: the person did not set it (the slice record's `job.nozzle_size_set`).
 pub const NOZZLE_SIZE_ASSUMED: &str = "nozzle_size_assumed";
@@ -291,6 +297,11 @@ pub struct PrintReview {
     pub review_text: String,
     /// What the linter found that does not block.
     pub warnings: Vec<LintFinding>,
+    /// True when the sliced file's plate previews were drawn by Hotend (its slice carries
+    /// `hotend_made_previews`). Shown as a quiet fact ([`PLATE_PREVIEWS_BY_HOTEND`]), not
+    /// among the warnings.
+    #[serde(default)]
+    pub plate_previews_by_hotend: bool,
     /// The spools the printer would use; empty for a hand-off or an export.
     pub spools: Vec<SpoolChoice>,
     /// Numbers of this version that were found on the web and that nobody has confirmed,
@@ -726,7 +737,7 @@ pub enum NotImportableReason {
     /// The plate preview is missing, Hotend-made previews are on now, and the slice was
     /// made without them (before they were switched on): slicing again adds them.
     SliceBeforePreviews,
-    /// The plate preview is missing and Hotend-made previews are off.
+    /// The plate preview is missing and the person chose the slicer's own previews.
     PreviewsOff,
     /// Something else is missing (or previews were asked for and still are not there).
     Other,
@@ -769,9 +780,10 @@ pub(crate) fn not_importable(
             NotImportableReason::PreviewsOff,
             format!(
                 "Bambu Connect cannot import this slice: it lacks the plate preview \
-                 `{preview}`, which Bambu Studio on Linux cannot draw without a display. \
-                 Switch on Hotend-made plate previews in Settings and slice again, then \
-                 hand it off. Nothing was saved or sent."
+                 `{preview}`, which Bambu Studio on Linux cannot draw without a display, and \
+                 the slicer's own plate previews were chosen. Choose Hotend-made plate \
+                 previews (`hotend settings set --previews hotend-made`) and slice again, \
+                 then hand it off. Nothing was saved or sent."
             ),
         ),
         _ => (
@@ -847,11 +859,13 @@ fn nozzle_size_assumed(declared: &DeclaredJob, record_job: &Value) -> Option<Lin
     })
 }
 
-/// The notice that the sliced file's plate previews were made by Hotend, when its slice
-/// says so: the person sees, before confirming, that the pictures Bambu Connect and the
-/// printer show are not Bambu Studio's.
-fn hotend_made_previews(summary: &SliceSummary) -> Option<LintFinding> {
-    slice_notice(summary, crate::gateway::HOTEND_MADE_PREVIEWS)
+/// Whether the sliced file's plate previews were drawn by Hotend, as its slice records:
+/// the review shows it as a fact line, since that is the default and nothing to act on.
+fn hotend_made_previews(summary: &SliceSummary) -> bool {
+    summary
+        .warnings
+        .iter()
+        .any(|warning| warning.code == crate::gateway::HOTEND_MADE_PREVIEWS)
 }
 
 /// The warning that support material reaches the edge of the reach, when the slice says
@@ -882,13 +896,11 @@ fn slice_notice(summary: &SliceSummary, code: &str) -> Option<LintFinding> {
 /// linter can report many.
 fn review_warnings(
     edge: Option<LintFinding>,
-    previews: Option<LintFinding>,
     built_for_other: Option<LintFinding>,
     lint: impl Iterator<Item = LintFinding>,
     nozzle_size_assumed: Option<LintFinding>,
 ) -> Vec<LintFinding> {
     edge.into_iter()
-        .chain(previews)
         .chain(built_for_other)
         .chain(lint)
         .chain(nozzle_size_assumed)
@@ -1534,7 +1546,7 @@ impl PrintService {
                     record.job.get("previews").and_then(Value::as_str) == Some("hotend_made");
                 return Err(not_importable(
                     missing,
-                    self.settings()?.previews,
+                    self.settings()?.previews_effective(),
                     sliced_with_previews,
                 ));
             }
@@ -1580,11 +1592,11 @@ impl PrintService {
             review_text: checked.summary().review_text(),
             warnings: review_warnings(
                 supports_at_edge(&summary),
-                hotend_made_previews(&summary),
                 built_for_other,
                 checked.lint().findings.iter().map(Into::into),
                 nozzle_size_assumed(checked.declared(), &record.job),
             ),
+            plate_previews_by_hotend: hotend_made_previews(&summary),
             spools,
             delivery: delivery.clone(),
             web_numbers: Vec::new(),
@@ -2329,8 +2341,10 @@ mod review_order_tests {
         }
     }
 
+    /// Hotend-made plate previews are the default: the review records them as a fact, and
+    /// they are neither a warning nor counted among the warnings.
     #[test]
-    fn the_hotend_made_previews_notice_comes_before_many_lint_findings() {
+    fn hotend_made_previews_are_a_fact_of_the_review_not_a_warning() {
         let summary: SliceSummary = serde_json::from_value(serde_json::json!({
             "status": "ok", "output": "output/plate_1.gcode.3mf", "sha256": "ab",
             "time_s": 60.0, "filament": [], "layers": 1,
@@ -2342,37 +2356,32 @@ mod review_order_tests {
             "slicer": {"name": "BambuStudio", "version": "02.09.01.70"}
         }))
         .expect("a slice summary");
+        assert!(hotend_made_previews(&summary));
         let lint: Vec<LintFinding> = (0..8).map(|i| finding(&format!("lint_{i}"))).collect();
         let warnings = review_warnings(
             supports_at_edge(&summary),
-            hotend_made_previews(&summary),
             Some(finding("built_for_other")),
             lint.into_iter(),
             Some(finding("nozzle_size_assumed")),
         );
-        assert_eq!(warnings.len(), 11);
-        assert_eq!(warnings[0].code, "hotend_made_previews");
-        assert!(
-            warnings[0]
-                .message
-                .starts_with("plate previews made by Hotend")
-        );
-        assert_eq!(warnings[1].code, "built_for_other");
-        assert_eq!(warnings[10].code, "nozzle_size_assumed");
-        // A slice without Hotend-made previews has no such notice.
+        assert_eq!(warnings.len(), 10);
+        assert!(warnings.iter().all(|w| w.code != "hotend_made_previews"));
+        assert_eq!(warnings[0].code, "built_for_other");
+        assert_eq!(warnings[9].code, "nozzle_size_assumed");
+        // A slice without Hotend-made previews has no such fact.
         let plain: SliceSummary = serde_json::from_value(serde_json::json!({
             "status": "ok", "output": "o", "sha256": "ab", "time_s": 1.0,
             "filament": [], "layers": 1, "warnings": [],
             "slicer": {"name": "BambuStudio", "version": "02.09.01.70"}
         }))
         .expect("a slice summary");
-        assert!(hotend_made_previews(&plain).is_none());
+        assert!(!hotend_made_previews(&plain));
         assert!(supports_at_edge(&plain).is_none());
     }
 
     /// Support material at the edge: the slice's warning is the first of the review's
-    /// own, before the previews notice and many lint findings, word for word; the core puts
-    /// the plan's `supports_on` sentence before it.
+    /// own, before many lint findings, word for word; the core puts the plan's
+    /// `supports_on` sentence before it.
     #[test]
     fn the_supports_at_edge_warning_comes_first_among_many() {
         let edge = "support material reaches the front (low Y) edge (1.39 mm from it) of the \
@@ -2391,16 +2400,10 @@ mod review_order_tests {
         }))
         .expect("a slice summary");
         let lint: Vec<LintFinding> = (0..8).map(|i| finding(&format!("lint_{i}"))).collect();
-        let warnings = review_warnings(
-            supports_at_edge(&summary),
-            hotend_made_previews(&summary),
-            None,
-            lint.into_iter(),
-            None,
-        );
+        let warnings = review_warnings(supports_at_edge(&summary), None, lint.into_iter(), None);
         let codes: Vec<&str> = warnings.iter().map(|w| w.code.as_str()).collect();
-        assert_eq!(&codes[..2], ["supports_at_edge", "hotend_made_previews"]);
-        assert_eq!(warnings.len(), 10);
+        assert_eq!(&codes[..2], ["supports_at_edge", "lint_0"]);
+        assert_eq!(warnings.len(), 9);
         assert_eq!(warnings[0].message, edge);
         assert_eq!(warnings[0].severity, LintSeverity::Warning);
     }

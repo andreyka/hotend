@@ -287,18 +287,11 @@ async fn a_confirmed_job_runs_on_the_simulated_printer_to_the_end() {
     // this nozzle size that prints nothing, and says so.
     let codes: Vec<&str> = review.warnings.iter().map(|w| w.code.as_str()).collect();
     // The nozzle size is assumed (there is no setting for the fitted nozzle yet), and the
-    // review says so. The slice carries Hotend-made plate previews (the fixture's setting),
-    // and that notice comes first.
-    assert_eq!(
-        codes,
-        ["hotend_made_previews", "no_moves", "nozzle_size_assumed"]
-    );
-    assert!(
-        review.warnings[0]
-            .message
-            .starts_with("plate previews made by Hotend")
-    );
-    assert!(review.warnings[2].message.contains("0.4 mm nozzle"));
+    // review says so. The slice carries Hotend-made plate previews (the fixture's setting):
+    // a fact of the review, not a warning.
+    assert_eq!(codes, ["no_moves", "nozzle_size_assumed"]);
+    assert!(review.plate_previews_by_hotend);
+    assert!(review.warnings[1].message.contains("0.4 mm nozzle"));
     assert_eq!(
         (review.summary.estimated_seconds, review.summary.layers),
         (Some(0), None)

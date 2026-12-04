@@ -614,6 +614,10 @@ pub struct Plate {
     pub threemf: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub views: BTreeMap<String, String>,
+    /// The plate's thumbnails by name (`plates/<index>/thumbnails/<name>.png`), when they
+    /// were drawn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub thumbnails: BTreeMap<String, String>,
     /// The print facts of the plate's pieces, in the order of `items`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facts: Option<Value>,
@@ -953,6 +957,10 @@ pub struct Preparation {
     /// The plan of each plate when the version was prepared.
     pub plans: Vec<PlatePlanSummary>,
     pub dir: String,
+    /// The colour the plates' thumbnails were drawn in (`#rrggbb`); absent in a layout
+    /// made without them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_colour: Option<String>,
 }
 
 /// A part of the bed that pieces and their brims stay off, in bed coordinates (mm).
@@ -1595,6 +1603,10 @@ pub struct PrintReview {
     /// dialog shows it as it is; the window may show it too, and cannot confirm with it.
     pub review_text: String,
     pub warnings: Vec<LintFinding>,
+    /// True when the sliced file's plate previews were drawn by Hotend: a quiet fact, not a
+    /// warning.
+    #[serde(default)]
+    pub plate_previews_by_hotend: bool,
     pub spools: Vec<SpoolChoice>,
     /// Numbers of this version found on the web that nobody has confirmed, with their page
     /// and quote (docs/WEB_RESEARCH.md).
@@ -1983,10 +1995,16 @@ pub struct Settings {
     /// settings sent without it clear it.
     #[serde(default)]
     pub handoff_folder: Option<String>,
-    /// Where a sliced file's plate previews come from: `slicer` (the default) or
-    /// `hotend_made`. Settings sent without it go back to `slicer`.
+    /// Where a sliced file's plate previews come from, when the person chose
+    /// (`previews_chosen`): `slicer` or `hotend_made`. Chosen only with the setting command:
+    /// `settings_set` keeps the core's, whatever is sent here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previews: Option<PreviewsMode>,
+    /// Whether the person chose `previews` (with `hotend settings set --previews`). Until
+    /// then Hotend-made previews are used, whatever `previews` says. `settings_set` keeps
+    /// the core's, whatever is sent here.
+    #[serde(default)]
+    pub previews_chosen: bool,
 }
 
 /// The settings' `previews`.

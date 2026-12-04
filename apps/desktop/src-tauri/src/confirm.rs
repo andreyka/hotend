@@ -1155,6 +1155,11 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
     if let Some(chamber) = summary.max_chamber_c {
         lines.push(format!("{CHAMBER_UP_TO}: {}", degrees(chamber)));
     }
+    // Hotend-made plate previews are the default: a fact line among the facts, not a
+    // warning.
+    if review.plate_previews_by_hotend {
+        lines.push(hotend_core::printing::PLATE_PREVIEWS_BY_HOTEND.to_owned());
+    }
     let warnings: Vec<&str> = review
         .warnings
         .iter()
@@ -1328,34 +1333,41 @@ mod tests {
         );
     }
 
-    /// The core puts the notice that the plate previews are Hotend's first among the
-    /// warnings; the dialog, which shows only the first few, shows it with many others.
+    /// Hotend-made plate previews are the default: the dialog shows them as a fact line
+    /// among the facts, before and apart from the warnings, even among many warnings.
     #[test]
-    fn the_hotend_made_previews_notice_is_shown_among_many_warnings() {
+    fn hotend_made_previews_are_a_fact_line_not_a_warning() {
         let mut real = review(serde_json::json!({"kind": "bambu_connect"}), false);
+        let without = confirmation_text("Keychain", &real, false);
+        assert!(!without.body.contains("Plate previews"), "{}", without.body);
+        real.plate_previews_by_hotend = true;
         let lint = real.warnings[0].clone();
-        let mut notice = lint.clone();
-        notice.code = "hotend_made_previews".to_owned();
-        notice.message =
-            "plate previews made by Hotend: the slicer drew no plate preview".to_owned();
-        real.warnings = std::iter::once(notice)
-            .chain((0..8).map(|i| {
+        real.warnings = (0..8)
+            .map(|i| {
                 let mut other = lint.clone();
                 other.code = format!("lint_{i}");
                 other.message = format!("lint finding {i}");
                 other
-            }))
+            })
             .collect();
-        assert!(real.warnings.len() > WARNING_LINES);
         let text = confirmation_text("Keychain", &real, false);
         assert!(
-            text.body.contains(
-                "Warning: plate previews made by Hotend: the slicer drew no plate preview"
-            ),
+            text.body.contains("\nPlate previews: drawn by Hotend\n"),
             "{}",
             text.body
         );
-        assert!(!text.body.contains("lint finding 7"), "{}", text.body);
+        assert!(
+            !text.body.contains("Warning: Plate previews"),
+            "{}",
+            text.body
+        );
+        assert!(
+            !text.body.contains("Warning: plate previews"),
+            "{}",
+            text.body
+        );
+        let fact = text.body.find("Plate previews").unwrap();
+        assert!(fact < text.body.find("Warning: lint finding 0").unwrap());
     }
 
     /// The plan's sentence on supports is in the native dialog before its yes, whole, as the

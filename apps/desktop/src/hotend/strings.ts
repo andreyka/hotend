@@ -730,6 +730,8 @@ export const S = {
       reach_unchecked: "The slicer did not confirm the nozzle's reach",
       unverified_printer_facts: "X2D limits not confirmed on a real printer",
     } as Record<string, string>,
+    // The slice's plate previews were drawn by Hotend, the default: a quiet line, no tag.
+    previewsByHotend: "Plate previews drawn by Hotend.",
     // What the two amber tags mean for the maker, said once under them.
     tagsNote: "Time and weight may be off until Hotend has been tried on a real X2D. Nothing for you to do.",
     sliceFailedPlain: "Slicing failed.",
@@ -765,6 +767,10 @@ export const S = {
       bedUpTo: "Bed up to",
       // Shown only for a file that heats the chamber, as in the dialog.
       chamberUpTo: "Chamber up to",
+      // The dialog writes "Plate previews: drawn by Hotend" (PLATE_PREVIEWS_BY_HOTEND in
+      // hotend-core): a fact, not a warning.
+      platePreviews: "Plate previews",
+      drawnByHotend: "drawn by Hotend",
     },
     readFromFile: "Read from the sliced file.",
     placeholder: "This file is a placeholder from the stand-in slicer. It can only run on the simulated printer.",

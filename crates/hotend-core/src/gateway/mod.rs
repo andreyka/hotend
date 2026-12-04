@@ -1292,14 +1292,20 @@ impl Gateway {
                 max: item.bbox.max,
             })
             .collect();
-        // Hotend-made plate previews, when the person asked for them and the layout drew
-        // both renders. Without them the slicer's own previews (if any) are all.
-        let plate_previews = match settings.previews {
+        // Hotend-made plate previews, unless the person chose the slicer's own, when the
+        // layout drew both renders: its thumbnails when it drew them (a layout made before
+        // them has the two views only). Without them the slicer's own previews (if any)
+        // are all.
+        let plate_previews = match settings.previews_effective() {
             PreviewsMode::Slicer => None,
             PreviewsMode::HotendMade => preparation
                 .plate_view(plate, "iso")
                 .zip(preparation.plate_view(plate, "top"))
-                .map(|(iso, top)| PlateRenders { iso, top }),
+                .map(|(iso, top)| PlateRenders {
+                    iso,
+                    top,
+                    thumbnails: preparation.plate_thumbnails(plate),
+                }),
         };
         // A changed plan, or another nozzle, is another slice in a folder of its own; so is
         // a slice with Hotend-made previews (the hash of a slice without them is unchanged).
@@ -1309,8 +1315,13 @@ impl Gateway {
             "plan_sha256": plan_sha256,
             "nozzle_diameter_mm": nozzle_diameter_mm,
         });
-        if plate_previews.is_some() {
+        if let Some(renders) = &plate_previews {
             identity["previews"] = json!("hotend_made");
+            // Pictures drawn as thumbnails, in a colour, are another slice than the scaled
+            // views of an older layout.
+            if renders.thumbnails.is_some() {
+                identity["thumbnail_colour"] = json!(preparation.thumbnail_colour);
+            }
         }
         // A test piece is another slice, in a folder of its own; a slice of the whole version
         // keeps the hash it always had.

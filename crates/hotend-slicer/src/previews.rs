@@ -7,9 +7,10 @@
 //! does not help. A Wayland compositor inside the sandbox would need `AF_UNIX` sockets,
 //! which the sandbox denies the slicer.
 //!
-//! What: when the setting asks for it (off by default), the plate's own renders that
-//! Hotend's engine drew when it laid the plate out are scaled to the sizes Bambu Studio
-//! writes, and put into the sliced file. This happens before the file is hashed, checked
+//! What: unless the person chose the slicer's own previews, the plate's thumbnails that
+//! Hotend's engine drew when it laid the plate out (in the filament colour, at the sizes
+//! Bambu Studio writes) are put into the sliced file. A layout made before the thumbnails
+//! has only the engine's diagnostic views; those are then scaled to the sizes instead. This happens before the file is hashed, checked
 //! and recorded, so the hash, the G-code check, the proof and the review are all of the
 //! file with the previews. The result carries the warning [`WARNING_CODE`], whose text
 //! begins with [`WARNING_TEXT`].
@@ -30,9 +31,9 @@
 //! Names and sizes measured from a sliced file Bambu Studio 02.09.01.70 made on Windows
 //! (2026-11-17): `plate_<n>.png`, `plate_no_light_<n>.png`, `top_<n>.png` and
 //! `pick_<n>.png` are 512 x 512, `plate_<n>_small.png` 128 x 128, all 8-bit RGBA, stored
-//! uncompressed directly after `[Content_Types].xml`. Hotend has no unlit render and no
-//! object-id picture: `plate_no_light_<n>.png` is the iso view and `pick_<n>.png` the top
-//! view.
+//! uncompressed directly after `[Content_Types].xml`. Hotend has no object-id picture:
+//! `pick_<n>.png` is the top thumbnail. From the diagnostic views of an older layout,
+//! `plate_no_light_<n>.png` is the iso view and `pick_<n>.png` the top view.
 
 use std::io::{BufReader, Cursor, Read, Seek, Write};
 use std::path::Path;
@@ -68,29 +69,81 @@ pub fn warning_message() -> String {
     )
 }
 
-/// The preview entries for plate `plate` and the render each is made from.
-fn entries(plate: u32) -> [(String, View, u32); 5] {
+/// The preview entries for plate `plate` and the picture each is made from.
+fn entries(plate: u32) -> [(String, Picture, u32); 5] {
     [
-        (format!("Metadata/plate_{plate}.png"), View::Iso, LARGE),
+        (format!("Metadata/plate_{plate}.png"), Picture::Plate, LARGE),
         (
             format!("Metadata/plate_{plate}_small.png"),
-            View::Iso,
+            Picture::Small,
             SMALL,
         ),
         (
             format!("Metadata/plate_no_light_{plate}.png"),
-            View::Iso,
+            Picture::NoLight,
             LARGE,
         ),
-        (format!("Metadata/top_{plate}.png"), View::Top, LARGE),
-        (format!("Metadata/pick_{plate}.png"), View::Top, LARGE),
+        (format!("Metadata/top_{plate}.png"), Picture::Top, LARGE),
+        (format!("Metadata/pick_{plate}.png"), Picture::Top, LARGE),
     ]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum View {
-    Iso,
+enum Picture {
+    Plate,
+    Small,
+    NoLight,
     Top,
+}
+
+/// The pictures the previews are made from.
+struct Sources {
+    plate: Rgba,
+    small: Rgba,
+    no_light: Rgba,
+    top: Rgba,
+}
+
+impl Sources {
+    /// From the diagnostic views of a layout made before the thumbnails: the iso view for
+    /// the plate pictures, the top view for the top and pick pictures.
+    fn from_views(iso: Rgba, top: Rgba) -> Self {
+        Self {
+            plate: iso.clone(),
+            small: iso.clone(),
+            no_light: iso,
+            top,
+        }
+    }
+
+    /// Reads the thumbnails, or the two views when there are none.
+    fn load(previews: &PlatePreviews) -> Result<Self, SlicerError> {
+        Ok(match &previews.thumbnails {
+            Some(thumbnails) => Self {
+                plate: Rgba::load(&thumbnails.plate)?,
+                small: Rgba::load(&thumbnails.small)?,
+                no_light: Rgba::load(&thumbnails.no_light)?,
+                top: Rgba::load(&thumbnails.top)?,
+            },
+            None => Self::from_views(Rgba::load(&previews.iso)?, Rgba::load(&previews.top)?),
+        })
+    }
+
+    /// The preview `picture` at `side` x `side`: a source of that size as it is, any other
+    /// scaled.
+    fn picture(&self, picture: Picture, side: u32) -> Rgba {
+        let source = match picture {
+            Picture::Plate => &self.plate,
+            Picture::Small => &self.small,
+            Picture::NoLight => &self.no_light,
+            Picture::Top => &self.top,
+        };
+        if source.width == side && source.height == side {
+            source.clone()
+        } else {
+            source.scaled(side)
+        }
+    }
 }
 
 /// Puts previews made from `previews` into the sliced file at `path` for plate `plate`,
@@ -101,11 +154,10 @@ pub fn add(
     previews: &PlatePreviews,
     limits: &OutputLimits,
 ) -> Result<bool, SlicerError> {
-    // The renders first: a missing or broken render changes nothing.
-    let iso = Rgba::load(&previews.iso)?;
-    let top = Rgba::load(&previews.top)?;
+    // The pictures first: a missing or broken one changes nothing.
+    let sources = Sources::load(previews)?;
     let original = read_capped(path, limits.max_file_bytes)?;
-    let Some(rebuilt) = rebuild(&original, plate, &iso, &top, limits)? else {
+    let Some(rebuilt) = rebuild(&original, plate, &sources, limits)? else {
         return Ok(false);
     };
     let part = path.with_extension("previews.part");
@@ -131,8 +183,7 @@ pub fn add(
 fn rebuild(
     original: &[u8],
     plate: u32,
-    iso: &Rgba,
-    top: &Rgba,
+    sources: &Sources,
     limits: &OutputLimits,
 ) -> Result<Option<Vec<u8>>, SlicerError> {
     let mut reader = Cursor::new(original);
@@ -148,10 +199,9 @@ fn rebuild(
         return Ok(None);
     }
     let mut pictures = Vec::new();
-    for (name, view, side) in &wanted {
+    for (name, picture, side) in &wanted {
         if archive.index_for_name(name).is_none() {
-            let source = if *view == View::Iso { iso } else { top };
-            pictures.push((name.clone(), source.scaled(*side).encode()?));
+            pictures.push((name.clone(), sources.picture(*picture, *side).encode()?));
         }
     }
     let gcode = format!("Metadata/plate_{plate}.gcode");
@@ -567,8 +617,8 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
-    fn renders() -> (Rgba, Rgba) {
-        (
+    fn renders() -> Sources {
+        Sources::from_views(
             Rgba::decode(&render(768, 768, png::ColorType::Rgb, &[10, 20, 30])).unwrap(),
             Rgba::decode(&render(768, 768, png::ColorType::Rgb, &[40, 50, 60])).unwrap(),
         )
@@ -605,8 +655,8 @@ mod tests {
     #[test]
     fn previews_are_added_with_bambu_studios_names_sizes_and_index_lines() {
         let original = sliced(&[]);
-        let (iso, top) = renders();
-        let rebuilt = rebuild(&original, 1, &iso, &top, &OutputLimits::default())
+        let sources = renders();
+        let rebuilt = rebuild(&original, 1, &sources, &OutputLimits::default())
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -698,8 +748,8 @@ mod tests {
             writer.write_all(content).unwrap();
         }
         let original = writer.finish().unwrap().into_inner();
-        let (iso, top) = renders();
-        let rebuilt = rebuild(&original, 1, &iso, &top, &OutputLimits::default())
+        let sources = renders();
+        let rebuilt = rebuild(&original, 1, &sources, &OutputLimits::default())
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -716,9 +766,9 @@ mod tests {
     #[test]
     fn a_file_with_the_slicers_own_preview_is_not_touched() {
         let original = sliced(&[("Metadata/plate_1.png", b"the slicer's own")]);
-        let (iso, top) = renders();
+        let sources = renders();
         assert!(
-            rebuild(&original, 1, &iso, &top, &OutputLimits::default())
+            rebuild(&original, 1, &sources, &OutputLimits::default())
                 .unwrap()
                 .is_none()
         );
@@ -733,6 +783,7 @@ mod tests {
         let previews = PlatePreviews {
             iso: iso_path,
             top: top_path,
+            thumbnails: None,
         };
         assert!(!add(&path, 1, &previews, &OutputLimits::default()).unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), original);
@@ -741,8 +792,8 @@ mod tests {
     #[test]
     fn a_preview_of_another_kind_already_there_is_kept_and_not_doubled() {
         let original = sliced(&[("Metadata/top_1.png", b"kept")]);
-        let (iso, top) = renders();
-        let rebuilt = rebuild(&original, 1, &iso, &top, &OutputLimits::default())
+        let sources = renders();
+        let rebuilt = rebuild(&original, 1, &sources, &OutputLimits::default())
             .unwrap()
             .unwrap();
         let all = names(&rebuilt);
@@ -768,6 +819,7 @@ mod tests {
         let previews = PlatePreviews {
             iso: iso_path.clone(),
             top: top_path,
+            thumbnails: None,
         };
         let refused = add(&path, 1, &previews, &OutputLimits::default()).unwrap_err();
         assert_eq!(refused.code(), "unusable_output");
@@ -785,6 +837,50 @@ mod tests {
         assert!(!dir.path().join("plate_2.gcode.previews.part").exists());
         // Added once; a second run finds the slicer's (here: the first run's) preview.
         assert!(!add(&path, 1, &previews, &OutputLimits::default()).unwrap());
+    }
+
+    #[test]
+    fn thumbnails_become_the_previews_as_they_are_and_the_views_are_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plate_1.gcode.3mf");
+        let original = sliced(&[]);
+        std::fs::write(&path, &original).unwrap();
+        let file = |name: &str, side: u32, colour: [u8; 4]| {
+            let at = dir.path().join(format!("{name}.png"));
+            std::fs::write(&at, render(side, side, png::ColorType::Rgba, &colour)).unwrap();
+            at
+        };
+        let thumbnails = hotend_core::modeling::PlateThumbnails {
+            plate: file("plate", 512, [200, 100, 50, 255]),
+            small: file("plate_small", 128, [201, 101, 51, 128]),
+            no_light: file("plate_no_light", 512, [202, 102, 52, 255]),
+            top: file("top", 512, [0, 0, 0, 0]),
+        };
+        // The views are not there at all: with thumbnails they are not read.
+        let previews = PlatePreviews {
+            iso: dir.path().join("missing-iso.png"),
+            top: dir.path().join("missing-top.png"),
+            thumbnails: Some(thumbnails),
+        };
+        assert!(add(&path, 1, &previews, &OutputLimits::default()).unwrap());
+        let rebuilt = std::fs::read(&path).unwrap();
+        for (name, side, first) in [
+            ("Metadata/plate_1.png", 512, [200, 100, 50, 255]),
+            ("Metadata/plate_1_small.png", 128, [201, 101, 51, 128]),
+            ("Metadata/plate_no_light_1.png", 512, [202, 102, 52, 255]),
+            ("Metadata/top_1.png", 512, [0, 0, 0, 0]),
+            ("Metadata/pick_1.png", 512, [0, 0, 0, 0]),
+        ] {
+            let picture = Rgba::decode(&read(&rebuilt, name)).unwrap();
+            assert_eq!((picture.width, picture.height), (side, side), "{name}");
+            assert_eq!(&picture.pixels[..4], &first, "{name}");
+            assert_eq!(header(&read(&rebuilt, name)), (side, side, 8, 6), "{name}");
+        }
+        // The slicer's own picture, when there is one, still wins over the thumbnails.
+        let own = sliced(&[("Metadata/plate_1.png", b"the slicer's own")]);
+        std::fs::write(&path, &own).unwrap();
+        assert!(!add(&path, 1, &previews, &OutputLimits::default()).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), own);
     }
 
     #[test]

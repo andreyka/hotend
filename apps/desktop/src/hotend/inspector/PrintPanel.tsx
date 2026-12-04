@@ -192,6 +192,8 @@ function ReviewFacts({ review, standIn }: { review: PrintReview; standIn: boolea
         {summary.max_bed_c === null && standIn ? null : <Fact label={S.print.facts.bedUpTo}>{degrees(summary.max_bed_c)}</Fact>}
         {/* Most files heat no chamber: the row is there when the file does, as in the dialog. */}
         {summary.max_chamber_c === null ? null : <Fact label={S.print.facts.chamberUpTo}>{degrees(summary.max_chamber_c)}</Fact>}
+        {/* The default, said as a fact in the dialog's words; not a warning. */}
+        {review.plate_previews_by_hotend ? <Fact label={S.print.facts.platePreviews}>{S.print.facts.drawnByHotend}</Fact> : null}
       </dl>
       {warnings.length > 0 ? (
         <div className="space-y-1 pt-4">

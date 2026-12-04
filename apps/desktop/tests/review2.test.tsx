@@ -530,6 +530,9 @@ describe("a slice made before Hotend-made plate previews were switched on", () =
         nozzle_diameter_mm: null,
         spool: { slot: "1", colour: null, silk: false },
         previews,
+        // Chosen: until the person chooses, Hotend-made previews are used whatever
+        // `previews` says.
+        previews_chosen: true,
       }),
     ) as never;
   const outdated = {
@@ -599,6 +602,18 @@ describe("a slice made before Hotend-made plate previews were switched on", () =
     expect(prepareVerdict({ ...input, previews: "slicer" })).toMatchObject({ primary: { label: "Review print" } });
   });
 
+  it("says Hotend drew the previews in a quiet line, not an amber tag", async () => {
+    await open({ settings_get: settingsWith("hotend_made") }, <PreparePanel />, {
+      slice: slice(1, "sha", ["hotend_made_previews"]),
+      preparation: null,
+    });
+    expect(screen.getByTestId("previews-by-hotend").textContent).toBe("Plate previews drawn by Hotend.");
+    expect(screen.getByTestId("slice-summary").textContent).not.toMatch(/hotend.made.previews|plate previews made by Hotend/i);
+    cleanup();
+    await open({ settings_get: settingsWith("hotend_made") }, <PreparePanel />, { slice: slice(1), preparation: null });
+    expect(screen.queryByTestId("previews-by-hotend")).toBeNull();
+  });
+
   it("is not marked once the slice has the previews, or while previews are off", async () => {
     await open({ settings_get: settingsWith("hotend_made") }, <PreparePanel />, { slice: withPreviews(slice(1), "hotend_made"), preparation: null });
     expect(screen.getByTestId("slice-summary")).toBeTruthy();
@@ -657,6 +672,17 @@ describe("the guesses before a print (the review said only how many numbers were
     for (const word of [/will fit/i, /\bfine\b/i, /\bok\b/i, /\bsafe\b/i]) {
       expect(screen.getByTestId("review").textContent).not.toMatch(word);
     }
+  });
+
+  it("states Hotend-made plate previews as a fact of the review, not a warning", async () => {
+    const drawn = { ...review([]), plate_previews_by_hotend: true } as PrintReview;
+    await open({}, <PrintPanel />, { slice: slice(1), preparation: plates(1), review: drawn, wantReview: true });
+    const facts = screen.getByTestId("review-facts").textContent;
+    expect(facts).toContain("Plate previews");
+    expect(facts).toContain("drawn by Hotend");
+    cleanup();
+    await open({}, <PrintPanel />, { slice: slice(1), preparation: plates(1), review: review([]), wantReview: true });
+    expect(screen.getByTestId("review-facts").textContent).not.toContain("Plate previews");
   });
 
   it("shows no guess line for a version without guesses", async () => {

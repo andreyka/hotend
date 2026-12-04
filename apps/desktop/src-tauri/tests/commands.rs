@@ -365,6 +365,8 @@ async fn only_the_native_prompt_confirms_a_print() {
         [
             &format!("Time: about {time}, {layers} layers"),
             &format!("Filament: PLA, {grams:.1} g, main nozzle, AMS 1 slot 1 (PLA Basic, white)"),
+            // The default: a fact line among the facts, not a warning.
+            "Plate previews: drawn by Hotend",
             "",
             "This file is a placeholder from the stand-in slicer. It can only run on the \
              simulated printer.",
@@ -598,6 +600,27 @@ async fn paths_keys_and_links_are_the_shells_not_the_windows() {
     call(shell, "settings_set", json!({"settings": without})).await;
     let after = call(shell, "settings_get", json!({})).await;
     assert_eq!(after["research"], before["research"], "{after}");
+
+    // Where the plate previews come from is chosen only with the setting command: a window
+    // save that sends another choice, a choice marked made, or no such fields, changes
+    // neither, and one that changes something else leaves them as they were.
+    assert_eq!(before["previews_chosen"], false, "{before}");
+    let mut forged = before.clone();
+    forged["previews"] = json!("hotend_made");
+    forged["previews_chosen"] = json!(true);
+    call(shell, "settings_set", json!({"settings": forged})).await;
+    let after = call(shell, "settings_get", json!({})).await;
+    assert_eq!(after["previews"], before["previews"], "{after}");
+    assert_eq!(after["previews_chosen"], false, "{after}");
+    let mut other = before.clone();
+    other.as_object_mut().unwrap().remove("previews");
+    other.as_object_mut().unwrap().remove("previews_chosen");
+    other["max_turns"] = json!(7);
+    call(shell, "settings_set", json!({"settings": other})).await;
+    let after = call(shell, "settings_get", json!({})).await;
+    assert_eq!(after["max_turns"], 7, "{after}");
+    assert_eq!(after["previews"], before["previews"], "{after}");
+    assert_eq!(after["previews_chosen"], false, "{after}");
 
     // The words on the picker are Hotend's: a title the interface does not have is not
     // shown, one it has is.

@@ -21,7 +21,7 @@ import { ApiErrorCard, SectionLabel, StatusIcon } from "../bits";
 import { useHotend } from "../context";
 import { area, duration, partWords, plain, sentence, weight } from "../format";
 import { proofOf } from "../proof";
-import { currentSlice, slicedBeforePreviews, slicedPlate } from "../store";
+import { currentSlice, previewsEffective, slicedBeforePreviews, slicedPlate } from "../store";
 import { S } from "../strings";
 import { readable } from "../proof";
 import { useStudioUi } from "../ui";
@@ -282,7 +282,7 @@ function SliceSection() {
   const version = state.project?.project.current_version ?? null;
   const shown = slice && slice.record.version === version ? slice : null;
   const stale = shown !== null && currentSlice(state) === null;
-  const previews = useHost((host) => host.settings?.previews ?? null);
+  const previews = useHost((host) => previewsEffective(host.settings));
   // Made before Hotend-made previews were switched on: Bambu Connect cannot import it.
   const outdated = !stale && slicedBeforePreviews(shown, previews);
   const failure = sliceFailure(state);
@@ -290,7 +290,8 @@ function SliceSection() {
   const summary = shown?.summary;
   const codes = new Set(summary?.warnings.map((warning) => warning.code));
   const grams = summary?.filament.reduce((sum, use) => sum + use.grams, 0) ?? 0;
-  const quiet = new Set(["time_unknown", "layers_unknown", "filament_use_unknown"]);
+  // Hotend-made previews are the default: a quiet line below, not an amber tag.
+  const quiet = new Set(["time_unknown", "layers_unknown", "filament_use_unknown", "hotend_made_previews"]);
   const plates = state.preparation?.plates.length ?? 1;
   // What the layout says hangs in the air, over every piece as it lies now.
   const hanging = (state.preparation?.checks ?? []).reduce((sum, check) => sum + hangingArea(check), 0);
@@ -398,6 +399,11 @@ function SliceSection() {
                       </Badge>
                     ),
                   )}
+                {codes.has("hotend_made_previews") ? (
+                  <p className="t-caption text-app-text-2" data-testid="previews-by-hotend">
+                    {S.prepare.previewsByHotend}
+                  </p>
+                ) : null}
                 {codes.has("demo_profile") || codes.has("unverified_printer_facts") ? (
                   <p className="t-caption text-app-text-2" data-testid="tags-note">
                     {S.prepare.tagsNote}

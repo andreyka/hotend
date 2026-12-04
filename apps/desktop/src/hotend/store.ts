@@ -21,6 +21,7 @@ import {
   type ProvenGuess,
   type Project,
   type ProjectDetail,
+  type Settings,
   type ShellEvent,
   type PrintRows,
   type SliceOutcome,
@@ -281,7 +282,16 @@ export function currentSlice(state: Pick<HotendState, "slice" | "sliceStale" | "
 }
 
 /**
- * True when Hotend-made plate previews are on (`previews`, the settings' value) and the
+ * Where the plate previews come from now: the person's choice (`previews` with
+ * `previews_chosen`), or Hotend-made ones until they choose. Null without settings.
+ */
+export function previewsEffective(settings: Settings | null | undefined): PreviewsMode | null {
+  if (!settings) return null;
+  return settings.previews_chosen ? (settings.previews ?? "slicer") : "hotend_made";
+}
+
+/**
+ * True when Hotend-made plate previews are on (`previews`, their effective source) and the
  * slice was made without them, before they were switched on: Bambu Connect cannot import
  * it, and slicing again adds them. A slice records the settings' `previews` it was made
  * with (`job.previews`); an older record that carries the warning `hotend_made_previews`

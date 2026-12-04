@@ -93,8 +93,27 @@ pub struct Preparation {
     /// have changed since: `print_plan_get` gives the plan as it is now.
     #[serde(default)]
     pub plans: Vec<PlatePlanSummary>,
+    /// The colour the plates' thumbnails were drawn in (`#rrggbb`), when they were drawn:
+    /// a layout made while Hotend-made plate previews are used. `None` in a preparation
+    /// made without them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_colour: Option<String>,
     /// The folder that holds `prepare.json` and the plates.
     pub dir: PathBuf,
+}
+
+/// The thumbnails of a plate as files: the pictures a sliced file carries, drawn by
+/// Hotend's engine when the plate was laid out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlateThumbnails {
+    /// 512 x 512, lit: `plate_<n>.png`.
+    pub plate: PathBuf,
+    /// 128 x 128, the same picture: `plate_<n>_small.png`.
+    pub small: PathBuf,
+    /// 512 x 512, flat colour: `plate_no_light_<n>.png`.
+    pub no_light: PathBuf,
+    /// 512 x 512, from above: `top_<n>.png` and `pick_<n>.png`.
+    pub top: PathBuf,
 }
 
 /// The plan of one plate, in short.
@@ -122,6 +141,32 @@ impl Preparation {
     pub fn plate_view(&self, index: u32, view: &str) -> Option<PathBuf> {
         let plate = self.plates.iter().find(|plate| plate.index == index)?;
         Some(self.dir.join(plate.views.get(view)?))
+    }
+
+    /// The thumbnails of plate `index`, when the layout drew all of them.
+    pub fn plate_thumbnails(&self, index: u32) -> Option<PlateThumbnails> {
+        let plate = self.plates.iter().find(|plate| plate.index == index)?;
+        let file = |name: &str| Some(self.dir.join(plate.thumbnails.get(name)?));
+        Some(PlateThumbnails {
+            plate: file("plate")?,
+            small: file("plate_small")?,
+            no_light: file("plate_no_light")?,
+            top: file("top")?,
+        })
+    }
+
+    /// Whether the preparation has the thumbnails the settings ask for: none are needed
+    /// unless Hotend-made previews are used; then every plate with pieces has all of them,
+    /// drawn in the spool's colour as it is now.
+    pub fn has_thumbnails_for(&self, settings: &crate::settings::Settings) -> bool {
+        settings.previews_effective() != crate::settings::PreviewsMode::HotendMade
+            || (self.thumbnail_colour.as_deref()
+                == Some(settings.spool.thumbnail_colour().as_str())
+                && self
+                    .plates
+                    .iter()
+                    .filter(|plate| !plate.items.is_empty())
+                    .all(|plate| self.plate_thumbnails(plate.index).is_some()))
     }
 
     /// Whether the preparation was made for the print settings: in two passes, with the
@@ -486,11 +531,17 @@ impl Modeler {
                 )
             })
             .collect();
+        // The plate thumbnails, drawn in the spool's colour, when Hotend-made previews are
+        // used: the second pass draws them with the layout.
+        let thumbnail_colour = (settings.previews_effective()
+            == crate::settings::PreviewsMode::HotendMade)
+            .then(|| settings.spool.thumbnail_colour());
         let request = EngineRequest::Prepare(PrepareRequest {
             stage: Some(PrepareStage::Plate),
             clearance: Some(clearance),
             supports_room,
             orientations: pinned,
+            thumbnail_color: thumbnail_colour.clone(),
             ..base
         });
         let job = self.jobs.run(scope, &request, files).await?;
@@ -541,6 +592,7 @@ impl Modeler {
             margin_mm: Some(plan::PRINT_MARGIN_MM),
             keepouts,
             plans: Vec::new(),
+            thumbnail_colour,
             dir: staging.clone(),
         };
         // The plan of every plate, from that plate's own facts.
@@ -573,8 +625,9 @@ impl Modeler {
                 .map_err(io_error(&staged))
                 .and_then(|()| {
                     stage_plates(&job, &stored.plates, &staged, |plate, kind| match kind {
-                        None => plate.threemf.clone().map(PathBuf::from),
-                        Some(view) => plate.views.get(view).map(PathBuf::from),
+                        PlateFile::ThreeMf => plate.threemf.clone().map(PathBuf::from),
+                        PlateFile::View(view) => plate.views.get(view).map(PathBuf::from),
+                        PlateFile::Thumbnail(name) => plate.thumbnails.get(name).map(PathBuf::from),
                     })
                     .map_err(ModelingError::Job)
                 })
@@ -680,10 +733,14 @@ impl Modeler {
         let export = tokio::task::spawn_blocking(move || {
             let files = stage_plates(&job, &job.result.plates, &destination, |plate, kind| {
                 let index = plate.index;
-                Some(PathBuf::from(match kind {
-                    None => format!("gauge-plate-{index}.3mf"),
-                    Some(view) => format!("gauge-plate-{index}-{view}.png"),
-                }))
+                match kind {
+                    PlateFile::ThreeMf => Some(PathBuf::from(format!("gauge-plate-{index}.3mf"))),
+                    PlateFile::View(view) => {
+                        Some(PathBuf::from(format!("gauge-plate-{index}-{view}.png")))
+                    }
+                    // A gauge request asks for none; none is copied.
+                    PlateFile::Thumbnail(_) => None,
+                }
             })?;
             Ok::<_, JobError>(GaugeExport {
                 gauges: job.result.gauges.clone(),
@@ -838,14 +895,22 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), ModelingError> {
 /// Copies the 3MF and the pictures of every plate out of a job folder. `target` names the
 /// file inside `root` for a plate's 3MF (`None`) or one of its views; the paths the child
 /// reported were already checked against the fixed layout when the result was parsed.
+/// A file of a plate that the engine wrote.
+#[derive(Debug, Clone, Copy)]
+enum PlateFile<'a> {
+    ThreeMf,
+    View(&'a str),
+    Thumbnail(&'a str),
+}
+
 fn stage_plates(
     job: &FinishedJob,
     plates: &[Plate],
     root: &Path,
-    target: impl Fn(&Plate, Option<&str>) -> Option<PathBuf>,
+    target: impl Fn(&Plate, PlateFile<'_>) -> Option<PathBuf>,
 ) -> Result<Vec<GaugeFile>, JobError> {
     let mut files = Vec::new();
-    let mut copy = |plate: &Plate, kind: Option<&str>, source: &str, max: u64| {
+    let mut copy = |plate: &Plate, kind: PlateFile<'_>, source: &str, max: u64| {
         let Some(relative) = target(plate, kind) else {
             return Ok(());
         };
@@ -862,7 +927,7 @@ fn stage_plates(
             })?;
         }
         job.copy_artifact(source, &path, max)?;
-        if kind.is_some() {
+        if !matches!(kind, PlateFile::ThreeMf) {
             let head = std::fs::read(&path).map_err(|source| JobError::Io {
                 path: path.clone(),
                 source,
@@ -875,7 +940,11 @@ fn stage_plates(
         }
         files.push(GaugeFile {
             plate: plate.index,
-            kind: kind.unwrap_or("3mf").to_owned(),
+            kind: match kind {
+                PlateFile::ThreeMf => "3mf".to_owned(),
+                PlateFile::View(view) => view.to_owned(),
+                PlateFile::Thumbnail(name) => format!("thumbnail_{name}"),
+            },
             path,
         });
         Ok(())
@@ -884,12 +953,17 @@ fn stage_plates(
         let index = plate.index;
         let threemf = format!("plates/{index}/plate.3mf");
         if expect_path(plate.threemf.as_ref(), &threemf, false)? {
-            copy(plate, None, &threemf, MAX_GEOMETRY_BYTES)?;
+            copy(plate, PlateFile::ThreeMf, &threemf, MAX_GEOMETRY_BYTES)?;
         }
         for (view, reported) in &plate.views {
             let expected = format!("plates/{index}/views/{view}.png");
             expect_path(Some(reported), &expected, true)?;
-            copy(plate, Some(view), &expected, MAX_PNG_BYTES)?;
+            copy(plate, PlateFile::View(view), &expected, MAX_PNG_BYTES)?;
+        }
+        for (name, reported) in &plate.thumbnails {
+            let expected = format!("plates/{index}/thumbnails/{name}.png");
+            expect_path(Some(reported), &expected, true)?;
+            copy(plate, PlateFile::Thumbnail(name), &expected, MAX_PNG_BYTES)?;
         }
     }
     Ok(files)

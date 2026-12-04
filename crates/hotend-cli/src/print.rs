@@ -190,6 +190,10 @@ pub fn shown_text(review: &PrintReview) -> String {
             spool.slot, spool.material, spool.nozzle_id, spool.ams_unit, spool.tray, spool.loaded
         ));
     }
+    // Hotend-made plate previews are the default: a fact line, not a warning.
+    if review.plate_previews_by_hotend {
+        line(hotend_core::printing::PLATE_PREVIEWS_BY_HOTEND.to_owned());
+    }
     line(String::new());
     line(CHECKED_HEADING.to_owned());
     // Not cleaned and not indented: the text as the printer layer wrote it.

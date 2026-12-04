@@ -772,7 +772,13 @@ impl Modeler {
     ) -> Result<Preparation, ModelingError> {
         let settings = self.settings()?;
         match self.preparation_of(project_id, number, test_piece)? {
-            Some(found) if found.is_current_for(&settings) => Ok(found),
+            // A layout without the thumbnails the previews need now (or drawn in another
+            // colour) is laid out again too: it is the layout job that draws them.
+            Some(found)
+                if found.is_current_for(&settings) && found.has_thumbnails_for(&settings) =>
+            {
+                Ok(found)
+            }
             stale => {
                 let options = stale.map_or_else(
                     || PrepareOptions {

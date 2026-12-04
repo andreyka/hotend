@@ -7,7 +7,7 @@ import { canTalk } from "@/host/store";
 
 import { rememberedRun } from "./run";
 import { createHotendStore, type HotendState, type HotendStore } from "./store";
-import { ACTIVE_JOB } from "./store";
+import { ACTIVE_JOB, previewsEffective } from "./store";
 import type { VerdictInput } from "./verdict";
 
 const HotendContext = createContext<HotendStore | null>(null);
@@ -114,7 +114,7 @@ export function useVerdictInput(): VerdictInput {
     return last !== undefined && rememberedRun(last.run_id)?.status === "cancelled";
   });
   const talk = useHost(canTalk);
-  const previews = useHost((host) => host.settings?.previews ?? null);
+  const previews = useHost((host) => previewsEffective(host.settings));
   const counting = state.rebuild !== null || state.jobs.some((job) => job.status === "starting" && ACTIVE_JOB.has(job.status));
   const now = useNow(counting);
   return useMemo(() => ({ ...state, canTalk: talk, now, stoppedEmpty, previews }), [state, talk, now, stoppedEmpty, previews]);

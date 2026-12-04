@@ -280,7 +280,7 @@ Prepare stage (row 3 of the Design table applies here too, first):
 | 6 | No slicer can run | `triangle-alert` | No slicer is set up, so there is no time or weight yet. | Open Settings |
 | 7 | The last slice failed | `circle-x` | (one sentence for the code, 4.4) | Slice again |
 | 8 | Changed since the last slice | `triangle-alert` | Changed since the last slice. | Slice again |
-| 8a | Sliced without plate previews while Hotend-made previews are on in Settings (a slice made before they were switched on) | `triangle-alert` | Sliced before Hotend drew plate previews. | Slice again (quiet: Review print) |
+| 8a | Sliced without plate previews while Hotend-made previews are used (the settings' choice, or no choice yet: a slice made before they were used) | `triangle-alert` | Sliced before Hotend drew plate previews. | Slice again (quiet: Review print) |
 | 9 | Not sliced | `circle-check` | Fits on one plate. (or "Fits on 2 plates. Showing plate 1.") | Slice |
 | 10 | Sliced | `circle-check` | Sliced: 59 min · 28 g | Review print (quiet, when the core offers a test piece: Test the camera opening first (about 4 g)) |
 | 10a | A test piece is sliced | `circle-check` | Test piece of the camera opening sliced: 12 min · 4 g | Review print (quiet: Back to the whole part, when the core holds a current slice of it; otherwise Slice the whole part) |
@@ -840,7 +840,7 @@ There is no Slice button in the inspector: the verdict bar carries it.
 | Slicing | Verdict "Slicing plate 1"; a 2 px line in the heat colours runs along the top edge of the stage; the summary area keeps its height so nothing jumps. A slice cannot be stopped in this milestone |
 | Sliced | The summary as drawn |
 | Changed since the slice (copies, a turn, the quality, or the material in Settings) | The summary stays at 60 % opacity under "Changed since this slice." |
-| Sliced before Hotend-made plate previews were switched on (the slice record's `job.previews` is not `hotend_made` and it has no `hotend_made_previews` warning) | The summary under "Sliced before Hotend drew plate previews. Slice again to hand it to Bambu Connect." |
+| Sliced before Hotend-made plate previews were used (the slice record's `job.previews` is not `hotend_made` and it has no `hotend_made_previews` warning) | The summary under "Sliced before Hotend drew plate previews. Slice again to hand it to Bambu Connect." |
 | No slicer can run (`not_configured`, `slicer_not_installed`) | "No slicer is set up, so there is no time or weight yet." |
 | The slice failed | One sentence by code, with the code as a monospace caption: `slicer_timeout` "The slicer took too long and was stopped."; `out_of_reach` "A piece lies outside the nozzle's reach."; `material_not_allowed` "This material cannot be printed on that nozzle."; `slicer_version_refused` "This slicer version is too old to be run safely."; any other: the core's sentence |
 | The version has a problem | The part as in Design, an empty inspector with "Prepare opens when the part has no problems." |

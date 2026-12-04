@@ -219,13 +219,18 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
                 )
             );
             println!(
-                "plate previews:     {}",
-                match settings.previews {
+                "plate previews:     {}{}",
+                match settings.previews_effective() {
                     hotend_core::PreviewsMode::Slicer =>
                         "the slicer's own (none from a headless Linux Bambu Studio; \
                          `hotend settings set --previews hotend-made`)",
                     hotend_core::PreviewsMode::HotendMade =>
-                        "made by Hotend from its plate renders when the slicer drew none",
+                        "made by Hotend in the spool's colour when the slicer drew none",
+                },
+                if settings.previews_chosen {
+                    ""
+                } else {
+                    " (not chosen: `hotend settings set --previews slicer|hotend-made`)"
                 }
             );
             println!("turns per message:  {}", settings.max_turns);
@@ -378,6 +383,7 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
             }
             if let Some(previews) = previews {
                 settings.previews = previews.into();
+                settings.previews_chosen = true;
             }
             // Settings the core refuses leave them as they were before this command, the
             // slicer chosen above included: nothing was saved yet.

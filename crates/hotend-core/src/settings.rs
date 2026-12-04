@@ -136,6 +136,11 @@ pub const NOZZLE_DIAMETERS_MM: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
 /// The colour a spool is assumed to have until the person says (a neutral grey).
 pub const ASSUMED_SPOOL_COLOUR: &str = "#898989";
 
+/// The colour the plate thumbnails are drawn in until the person says what the spool's is:
+/// a lighter neutral grey than [`ASSUMED_SPOOL_COLOUR`], so that the shading of the faces
+/// reads.
+pub const THUMBNAIL_NEUTRAL_COLOUR: &str = "#a6a6a6";
+
 /// The one spool the print settings plan with (`setup.spools`). Its
 /// material is the material of the settings; version 1 has one spool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +169,19 @@ impl SpoolSettings {
     /// The colour planned with: the person's, or the assumed grey.
     pub fn colour_or_assumed(&self) -> &str {
         self.colour.as_deref().unwrap_or(ASSUMED_SPOOL_COLOUR)
+    }
+
+    /// The colour the plate thumbnails are drawn in: the person's, checked here as
+    /// `#rrggbb` and written in lower case, or [`THUMBNAIL_NEUTRAL_COLOUR`] when they have
+    /// not said or what is stored is not such a colour. Only this string reaches the engine.
+    pub fn thumbnail_colour(&self) -> String {
+        self.colour
+            .as_deref()
+            .and_then(hotend_settings::model::Colour::parse)
+            .map_or_else(
+                || THUMBNAIL_NEUTRAL_COLOUR.to_owned(),
+                |colour| colour.to_string().to_ascii_lowercase(),
+            )
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -225,10 +243,14 @@ pub struct Settings {
     /// a hand-off and must be a folder on a Windows drive (`/mnt/<drive letter>/...`); on
     /// other systems `None` means `<data-root>/handoff`.
     pub handoff_folder: Option<PathBuf>,
-    /// Where the plate previews of a sliced file come from ([`PreviewsMode`]). The
-    /// slicer's own (none, from a headless Linux Bambu Studio) unless the person asks for
-    /// previews made by Hotend.
+    /// Where the plate previews of a sliced file come from ([`PreviewsMode`]), when the
+    /// person chose ([`Self::previews_chosen`]). Read it through
+    /// [`Self::previews_effective`].
     pub previews: PreviewsMode,
+    /// Whether the person chose `previews` with the setting command. Until they do,
+    /// Hotend-made previews are used whatever `previews` says: settings are stored whole,
+    /// so a stored `slicer` alone cannot tell a choice from the old default.
+    pub previews_chosen: bool,
 }
 
 /// Where the plate previews (`Metadata/plate_<n>.png` and its companions) of a sliced
@@ -240,10 +262,23 @@ pub enum PreviewsMode {
     /// Only what the slicer drew; nothing is added (the default).
     #[default]
     Slicer,
-    /// When the slicer drew none, Hotend puts its own renders of the plate into the
-    /// sliced file before it is checked, labelled "plate previews made by Hotend" in the
-    /// slice's warnings, the review and the confirmation.
+    /// When the slicer drew none, Hotend puts its own thumbnails of the plate into the
+    /// sliced file before it is checked. The slice records it as the warning
+    /// `hotend_made_previews`; the review and the confirmation state it as a fact line
+    /// ("Plate previews: drawn by Hotend"), not a warning.
     HotendMade,
+}
+
+impl Settings {
+    /// Where the plate previews come from now: the person's choice, or Hotend-made ones
+    /// when they have not chosen.
+    pub fn previews_effective(&self) -> PreviewsMode {
+        if self.previews_chosen {
+            self.previews
+        } else {
+            PreviewsMode::HotendMade
+        }
+    }
 }
 
 impl Default for Settings {
@@ -268,6 +303,7 @@ impl Default for Settings {
             spool: SpoolSettings::default(),
             handoff_folder: None,
             previews: PreviewsMode::Slicer,
+            previews_chosen: false,
         }
     }
 }
@@ -572,6 +608,50 @@ mod tests {
         assert_eq!(old.spool, SpoolSettings::default());
         old.validate().unwrap();
         assert!(serde_json::from_str::<Settings>(r#"{"spool": {"brand": "x"}}"#).is_err());
+    }
+
+    #[test]
+    fn hotends_plate_previews_are_used_until_the_person_chooses() {
+        // Nothing chosen: whatever `previews` says, Hotend-made ones are used.
+        let settings = Settings::default();
+        assert!(!settings.previews_chosen);
+        assert_eq!(settings.previews_effective(), PreviewsMode::HotendMade);
+        // A settings file from before the choice existed stores `slicer` and no choice.
+        let old: Settings = serde_json::from_str(r#"{"previews": "slicer"}"#).unwrap();
+        assert_eq!(
+            (old.previews, old.previews_chosen),
+            (PreviewsMode::Slicer, false)
+        );
+        assert_eq!(old.previews_effective(), PreviewsMode::HotendMade);
+        // An explicit choice either way is kept, through a save and a load too.
+        for chosen in [PreviewsMode::Slicer, PreviewsMode::HotendMade] {
+            let settings = Settings {
+                previews: chosen,
+                previews_chosen: true,
+                ..Settings::default()
+            };
+            let loaded: Settings =
+                serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+            assert_eq!(loaded.previews_effective(), chosen);
+        }
+    }
+
+    #[test]
+    fn the_thumbnail_colour_is_a_checked_rrggbb_or_a_neutral_grey() {
+        let mut spool = SpoolSettings::default();
+        assert_eq!(spool.thumbnail_colour(), THUMBNAIL_NEUTRAL_COLOUR);
+        spool.colour = Some("#D03A2F".into());
+        assert_eq!(spool.thumbnail_colour(), "#d03a2f");
+        // Settings refuse such a colour on save; one stored all the same never reaches
+        // the engine.
+        for stored in ["grey", "#d03a2", "#d03a2f; x", "url(#a)", ""] {
+            spool.colour = Some(stored.into());
+            assert_eq!(
+                spool.thumbnail_colour(),
+                THUMBNAIL_NEUTRAL_COLOUR,
+                "{stored}"
+            );
+        }
     }
 
     #[test]

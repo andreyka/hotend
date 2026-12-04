@@ -848,6 +848,11 @@ export type Plate = {
 	items: PlateItem[],
 	threemf?: string | null,
 	views?: { [key in string]: string },
+	/**
+	 *  The plate's thumbnails by name (`plates/<index>/thumbnails/<name>.png`), when they
+	 *  were drawn.
+	 */
+	thumbnails?: { [key in string]: string },
 	/**  The print facts of the plate's pieces, in the order of `items`. */
 	facts?: Value | null,
 	/**  How the plate was laid out. */
@@ -916,6 +921,11 @@ export type Preparation = {
 	/**  The plan of each plate when the version was prepared. */
 	plans: PlatePlanSummary[],
 	dir: string,
+	/**
+	 *  The colour the plates' thumbnails were drawn in (`#rrggbb`); absent in a layout
+	 *  made without them.
+	 */
+	thumbnail_colour?: string | null,
 };
 
 export type PrepareOptions = {
@@ -1056,6 +1066,11 @@ export type PrintReview = {
 	 */
 	review_text: string,
 	warnings: LintFinding[],
+	/**
+	 *  True when the sliced file's plate previews were drawn by Hotend: a quiet fact, not a
+	 *  warning.
+	 */
+	plate_previews_by_hotend?: boolean,
 	spools: SpoolChoice[],
 	/**
 	 *  Numbers of this version found on the web that nobody has confirmed, with their page
@@ -1505,10 +1520,17 @@ export type Settings = {
 	 */
 	handoff_folder?: string | null,
 	/**
-	 *  Where a sliced file's plate previews come from: `slicer` (the default) or
-	 *  `hotend_made`. Settings sent without it go back to `slicer`.
+	 *  Where a sliced file's plate previews come from, when the person chose
+	 *  (`previews_chosen`): `slicer` or `hotend_made`. Chosen only with the setting command:
+	 *  `settings_set` keeps the core's, whatever is sent here.
 	 */
 	previews?: PreviewsMode | null,
+	/**
+	 *  Whether the person chose `previews` (with `hotend settings set --previews`). Until
+	 *  then Hotend-made previews are used, whatever `previews` says. `settings_set` keeps
+	 *  the core's, whatever is sent here.
+	 */
+	previews_chosen?: boolean,
 };
 
 /**

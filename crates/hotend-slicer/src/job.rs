@@ -57,10 +57,14 @@ pub struct SliceJob {
 /// plate previews of a sliced file are made when the slicer wrote none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatePreviews {
-    /// The isometric view: `plate_<n>.png`, `plate_<n>_small.png`, `plate_no_light_<n>.png`.
+    /// The isometric view: `plate_<n>.png`, `plate_<n>_small.png`, `plate_no_light_<n>.png`,
+    /// when there are no thumbnails.
     pub iso: PathBuf,
-    /// The view from above: `top_<n>.png` and `pick_<n>.png`.
+    /// The view from above: `top_<n>.png` and `pick_<n>.png`, when there are no thumbnails.
     pub top: PathBuf,
+    /// The plate's thumbnails, drawn for the previews: when given, each preview is its
+    /// thumbnail as it is (`pick_<n>.png` is the top one) and the two views are not read.
+    pub thumbnails: Option<hotend_core::modeling::PlateThumbnails>,
 }
 
 /// One filament slot and the nozzle it is routed to.

@@ -263,8 +263,8 @@ impl From<&CoreError> for ApiError {
                                 "Slice again, then hand it to Bambu Connect. "
                             }
                             NotImportableReason::PreviewsOff => {
-                                "Open Settings, choose Hotend-made plate previews, and slice \
-                                 again. "
+                                "Choose Hotend-made plate previews (`hotend settings set \
+                                 --previews hotend-made`) and slice again. "
                             }
                             NotImportableReason::Other => "",
                         };
@@ -397,12 +397,14 @@ mod tests {
             message,
             "Bambu Connect cannot import this slice: it lacks the plate preview \
              `Metadata/plate_1.png`, which Bambu Studio on Linux cannot draw without a \
-             display. Switch on Hotend-made plate previews in Settings and slice again, then \
-             hand it off. Nothing was saved or sent."
+             display, and the slicer's own plate previews were chosen. Choose Hotend-made \
+             plate previews (`hotend settings set --previews hotend-made`) and slice again, \
+             then hand it off. Nothing was saved or sent."
         );
         assert_eq!(
             next_step,
-            "Open Settings, choose Hotend-made plate previews, and slice again. Other ways: \
+            "Choose Hotend-made plate previews (`hotend settings set --previews hotend-made`) \
+             and slice again. Other ways: \
              make the editable Bambu Studio project, or save the file to a folder or a USB \
              drive."
         );

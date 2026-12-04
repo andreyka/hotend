@@ -619,9 +619,16 @@ fn the_demo_runs_end_to_end_and_leaves_valid_artefacts() {
         .iter()
         .map(|w| w["code"].as_str().unwrap())
         .collect();
+    // The demo keeps the default settings: Hotend-made plate previews, recorded with the
+    // slice.
     assert_eq!(
         warnings,
-        ["fake_slicer", "demo_profile", "unverified_printer_facts"]
+        [
+            "fake_slicer",
+            "hotend_made_previews",
+            "demo_profile",
+            "unverified_printer_facts"
+        ]
     );
     let sliced = PathBuf::from(slice["sliced_file"].as_str().unwrap());
     assert!(sliced.starts_with(out.join("data")), "{}", sliced.display());
@@ -695,7 +702,7 @@ fn the_demo_runs_end_to_end_and_leaves_valid_artefacts() {
         );
         assert_eq!(entry.detail["project_id"], project_id);
         assert_eq!(entry.detail["sha256"], sha256.as_str());
-        assert_eq!(entry.detail["previews_added_by_hotend"], false);
+        assert_eq!(entry.detail["previews_added_by_hotend"], true);
     }
     assert!(count("job") >= 6, "{} engine jobs", count("job"));
     let agent: Vec<_> = audit.iter().filter(|entry| entry.kind == "agent").collect();
@@ -1743,6 +1750,31 @@ fn a_version_is_changed_measured_prepared_and_printed_only_after_yes_at_a_termin
     let bad = run(at(&["prepare", "--copies", "lid=two"]));
     assert_eq!(bad.code, 2, "{}", bad.stderr);
 
+    // Until the person chooses, Hotend-made plate previews are used. Another setting leaves
+    // the choice unmade: only `--previews` makes it. The slicer's own are chosen here, so
+    // that the slices below are made without plate previews until Hotend-made ones are
+    // chosen again further down.
+    let unchosen = ok(at(&["settings", "show"]));
+    assert!(
+        unchosen
+            .stdout
+            .contains("plate previews:     made by Hotend in the spool's colour when the slicer drew none (not chosen"),
+        "{}",
+        unchosen.stdout
+    );
+    let other = json_of(at(&["settings", "set", "--effort", "medium", "--json"]));
+    assert_eq!(other["previews_chosen"], false, "{other}");
+    let set = json_of(at(&["settings", "set", "--previews", "slicer", "--json"]));
+    assert_eq!(set["previews"], "slicer");
+    assert_eq!(set["previews_chosen"], true);
+    // And once made, another setting keeps it.
+    let other = json_of(at(&["settings", "set", "--effort", "high", "--json"]));
+    assert_eq!(
+        (&other["previews"], &other["previews_chosen"]),
+        (&serde_json::json!("slicer"), &serde_json::json!(true)),
+        "{other}"
+    );
+
     // slice: the stand-in slices that plate.
     let sliced = json_of(at(&["slice", "--fake", "--json"]));
     assert_eq!(
@@ -2056,7 +2088,8 @@ fn a_version_is_changed_measured_prepared_and_printed_only_after_yes_at_a_termin
         one_lid
     );
     // A sliced file without the plate preview is not handed to Bambu Connect: its import
-    // dialog would accept it and then import nothing.
+    // dialog would accept it and then import nothing. The slicer's own previews were chosen
+    // before the first slice (above), so these slices have none.
     let job = json_of(at(&["print", "propose", "--json"]));
     let no_preview = job["id"].as_str().unwrap().to_owned();
     let refused = run(at(&[
@@ -2067,11 +2100,12 @@ fn a_version_is_changed_measured_prepared_and_printed_only_after_yes_at_a_termin
         "bambu-connect",
     ]));
     assert_ne!(refused.code, 0, "{}", refused.stdout);
-    // With previews off, the refusal says to switch them on and slice again.
+    // With the slicer's own previews chosen, the refusal says to choose Hotend-made ones
+    // and slice again.
     for part in [
         "Bambu Connect cannot import this slice",
         "Metadata/plate_1.png",
-        "Switch on Hotend-made plate previews in Settings and slice again",
+        "Choose Hotend-made plate previews (`hotend settings set --previews hotend-made`) and slice again",
     ] {
         assert!(refused.stderr.contains(part), "{part}: {}", refused.stderr);
     }
@@ -2123,7 +2157,10 @@ fn a_version_is_changed_measured_prepared_and_printed_only_after_yes_at_a_termin
     let third = job["id"].as_str().unwrap().to_owned();
     let review = ok(at(&["print", "review", &third, "--to", "bambu-connect"]));
     assert!(
-        review.stdout.contains("plate previews made by Hotend"),
+        review
+            .stdout
+            .contains("\nPlate previews: drawn by Hotend\n")
+            && !review.stdout.contains("hotend_made_previews (line"),
         "{}",
         review.stdout
     );
@@ -2353,7 +2390,9 @@ fn a_version_is_changed_measured_prepared_and_printed_only_after_yes_at_a_termin
             .all(|entry| !entry["detail"].to_string().contains(data)),
         "{slices:?}"
     );
-    assert_eq!(names("prepare").len(), 2);
+    // Two layouts asked for, and one more before the slice with Hotend-made previews: the
+    // layout made while the slicer's own were chosen has no thumbnails.
+    assert_eq!(names("prepare").len(), 3);
     assert_eq!(names("calibration"), ["bambu-x2d"]);
     assert_eq!(names("gauge").len(), 1);
     assert!(names("version").contains(&"revert"));

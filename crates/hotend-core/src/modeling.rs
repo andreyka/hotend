@@ -49,7 +49,7 @@ pub use plan::{
 };
 pub use plates::{
     Calibration, CalibrationUpdate, GaugeExport, GaugeFile, MAX_COPIES, PlatePlanSummary,
-    Preparation, PrepareOptions,
+    PlateThumbnails, Preparation, PrepareOptions,
 };
 pub use printability::{
     BaselineId, Blocked, Brim, Judged, MadeFor, PartBlocked, PartLine, Printability, SlicerCheck,

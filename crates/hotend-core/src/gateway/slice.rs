@@ -72,13 +72,17 @@ pub const HOTEND_MADE_PREVIEWS: &str = "hotend_made_previews";
 /// it next to `supports_on`.
 pub const SUPPORTS_AT_EDGE: &str = "supports_at_edge";
 
-/// Hotend's own renders of a prepared plate (`prepare/plates/<n>/views/`).
+/// Hotend's own renders of a prepared plate (`prepare/plates/<n>/views/` and
+/// `prepare/plates/<n>/thumbnails/`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlateRenders {
     /// The isometric view.
     pub iso: PathBuf,
     /// The view from above.
     pub top: PathBuf,
+    /// The plate's thumbnails, when the layout drew them: then they are the previews, as
+    /// they are, and the two views above are not used.
+    pub thumbnails: Option<crate::modeling::PlateThumbnails>,
 }
 
 /// A slicer program the backend knows, found on this machine or not, for the settings

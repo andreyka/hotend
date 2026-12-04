@@ -606,11 +606,12 @@ struct SettingsSet {
     /// again (under WSL a folder must then be chosen before a hand-off).
     #[arg(long)]
     clear_handoff_folder: bool,
-    /// Where a sliced file's plate previews come from: `slicer` (only what the slicer
-    /// draws; the Linux Bambu Studio draws none headless) or `hotend-made` (when the
-    /// slicer drew none, Hotend's own renders of the plate are put into the file before
-    /// it is checked, and the review says "plate previews made by Hotend"). Bambu
-    /// Connect does not import a file without a plate preview.
+    /// Where a sliced file's plate previews come from: `hotend-made` (used until you
+    /// choose: when the slicer drew none, Hotend's own pictures of the plate, in the
+    /// spool's colour, are put into the file before it is checked, and the review says
+    /// "Plate previews: drawn by Hotend") or `slicer` (only what the slicer draws; the
+    /// Linux Bambu Studio draws none headless). Bambu Connect does not import a file
+    /// without a plate preview.
     #[arg(long, value_enum, value_name = "SOURCE")]
     previews: Option<PreviewsArg>,
     /// The printer's IP address on your network, for reading its status (read-only):

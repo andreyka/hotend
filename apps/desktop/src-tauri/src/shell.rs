@@ -600,6 +600,11 @@ impl Shell {
         // (`research_consent_ask`); a page that could write it would switch research on by
         // itself. The core's current research settings are kept whatever the window sends.
         settings.research = current.research.clone();
+        // Where the plate previews come from is chosen only with the setting command
+        // (`hotend settings set --previews`); the window has no such choice. A window save
+        // keeps the core's choice and whether one was made, whatever it sends.
+        settings.previews = current.previews;
+        settings.previews_chosen = current.previews_chosen;
         for (kind, program) in &settings.slicer_executables {
             if current.slicer_executables.get(kind) != Some(program) {
                 self.grants.check(Picked::Program, program)?;
