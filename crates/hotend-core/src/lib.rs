@@ -113,7 +113,8 @@ pub use crate::printing::{
     SpoolChoice, TemperatureReading, TrayInfo,
 };
 pub use crate::research::{
-    ProjectResearch, ResearchState, ResearchStatus, SearchSourceOption, WebNumber,
+    CapChange, ProjectResearch, RAISED_CAP_COST, ResearchCaps, ResearchState, ResearchStatus,
+    SearchSourceOption, WebNumber,
 };
 pub use crate::runtime::PythonRuntime;
 pub use crate::search::{SearchService, SearchSource};

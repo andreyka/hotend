@@ -2572,13 +2572,24 @@ fn web_research_is_switched_on_only_by_a_person_and_is_narrowed_and_shown() {
     let text = ok(cli(&["research", "status"])).stdout;
     for piece in [
         "web research: on",
-        "searches: 0 of 2 used in this project (at most 10 per message)",
+        "searches in this project: 0 used, 2 left of 2 (at most 10 per message)",
+        "page reads in this project: 0 used, 0 left of 0 (at most 6 per message)",
+        "web results kept in this project: 0 of 768 kB",
         "sites: no limit",
         "links inside fetched pages: not followed; fetched PDFs: not kept",
         "agreement that queries go to the AI provider: given",
     ] {
         assert!(text.contains(piece), "{piece}\n{text}");
     }
+    // A cap raised above its default comes with what it costs; lowering says nothing of it.
+    let raised = ok(cli(&["research", "limit", "--searches", "40"])).stdout;
+    assert!(raised.contains("0 used, 40 left of 40"), "{raised}");
+    assert!(
+        raised.contains("Each search costs you about $0.01 in search fees"),
+        "{raised}"
+    );
+    let lowered = ok(cli(&["research", "limit", "--searches", "2"])).stdout;
+    assert!(!lowered.contains("costs you"), "{lowered}");
     ok(cli(&["research", "pdf", "on"]));
     ok(cli(&["research", "links", "on"]));
     let loose = state("on");

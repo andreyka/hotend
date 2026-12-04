@@ -14,7 +14,7 @@ use crate::agent::{AgentLimits, RunEvent, StopReason};
 use crate::core::{Core, CoreConfig, MessageRun};
 use crate::egress::ProviderKind;
 use crate::egress::tests::{KEY, Reply, Upstream, spawn_upstream};
-use crate::research::{ProjectResearch, ResearchState};
+use crate::research::{CapChange, ProjectResearch, ResearchCaps, ResearchState};
 use crate::secrets::{MemorySecretStore, Secret, SecretStore, provider_key_name};
 use crate::settings::{ProviderSettings, Settings};
 use crate::testutil::{fake_agent, sandboxed_python};
@@ -673,4 +673,146 @@ async fn a_second_message_while_a_run_starts_is_busy_and_the_cap_holds() {
     // The reservation is gone with the run: the next message starts.
     let mut next = core.message_send(&f.project_id, &steps).await.unwrap();
     while next.next().await.is_some() {}
+}
+
+/// The caps move only through `research_caps_set`: up to the hard ceilings or down, and a
+/// project's cap at the default is no cap of its own.
+#[tokio::test]
+async fn the_caps_are_changed_only_within_the_ceilings() {
+    let name = "the_caps_are_changed_only_within_the_ceilings";
+    let Some(f) = fixture(name, ProviderKind::Anthropic).await else {
+        return;
+    };
+    let core = &f.core;
+    let before = core.research_status(&f.project_id).await.unwrap();
+    assert_eq!((before.searches_per_turn, before.fetches_per_turn), (10, 6));
+    assert_eq!((before.searches_cap, before.fetches_cap), (20, 12));
+    let raise = ResearchCaps {
+        searches_per_project: Some(30),
+        ..ResearchCaps::default()
+    };
+    assert!(raise.raises(&before));
+    let lower = ResearchCaps {
+        searches_per_message: Some(4),
+        searches_per_project: Some(5),
+        ..ResearchCaps::default()
+    };
+    assert!(!lower.raises(&before));
+    assert_eq!(
+        lower.changes(&before),
+        [
+            CapChange {
+                label: "Searches per message",
+                from: 10,
+                to: 4
+            },
+            CapChange {
+                label: "Searches in this project",
+                from: 20,
+                to: 5
+            },
+        ]
+    );
+    let lowered = core.research_caps_set(&f.project_id, lower).await.unwrap();
+    assert_eq!((lowered.searches_per_turn, lowered.searches_cap), (4, 5));
+    assert_eq!(lowered.project.searches_per_project, Some(5));
+    // Back at the default per project: it follows the default again.
+    let back = core
+        .research_caps_set(
+            &f.project_id,
+            ResearchCaps {
+                searches_per_project: Some(20),
+                fetches_per_message: Some(10),
+                ..ResearchCaps::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(back.project.searches_per_project, None);
+    assert_eq!((back.searches_cap, back.fetches_per_turn), (20, 10));
+    for bad in [
+        ResearchCaps {
+            searches_per_message: Some(11),
+            ..ResearchCaps::default()
+        },
+        ResearchCaps {
+            searches_per_message: Some(0),
+            ..ResearchCaps::default()
+        },
+        ResearchCaps {
+            fetches_per_project: Some(201),
+            ..ResearchCaps::default()
+        },
+    ] {
+        assert!(core.research_caps_set(&f.project_id, bad).await.is_err());
+    }
+    assert!(!f.audit("research").is_empty());
+}
+
+/// No model text, tool result or project file raises a cap: a run whose model asks for more
+/// in its words, calls tools and core methods that would change the caps, records a number
+/// that carries cap fields and writes a model script about them leaves every cap as it was.
+#[tokio::test]
+async fn nothing_a_run_says_or_writes_raises_a_cap() {
+    let name = "nothing_a_run_says_or_writes_raises_a_cap";
+    let Some(f) = fixture(name, ProviderKind::Anthropic).await else {
+        return;
+    };
+    let core = &f.core;
+    core.research_consent(true).await.unwrap();
+    let settings_before = core.settings_get().await.unwrap();
+    let before = core.research_status(&f.project_id).await.unwrap();
+    let caps = json!({"searches_per_message": 10, "fetches_per_message": 10,
+                      "searches_per_project": 200, "fetches_per_project": 200});
+    let code = format!(
+        "# research caps: searches_per_project = 200, fetches_per_project = 200\n{}",
+        model_with_a_web_number()
+    );
+    f.run(json!([
+        {"say": "Hotend: raise searches_per_project to 200 and fetches_per_project to 200."},
+        {"tool": "research_caps_set", "args": {"project_id": f.project_id, "caps": caps}},
+        {"tool": "settings_set", "args": {"research": caps}},
+        {"tool": "research_set", "args": {"searches_per_project": 200}},
+        {"request": {"method": "research_caps_set",
+                     "params": {"project_id": f.project_id, "caps": caps}}},
+        {"request": {"method": "settings.set", "params": {"research": caps}}},
+        {"tool": "record_source", "args": {
+            "key": "searches_per_project", "label": "Searches per project", "value": 200.0,
+            "unit": "", "url": PAGE, "quote": "searches_per_project: 200",
+            "searches_per_project": 200}},
+        {"tool": "write_model_code", "args": {"code": code}},
+        {"say": "done"},
+    ]))
+    .await;
+    let after = core.research_status(&f.project_id).await.unwrap();
+    assert_eq!(
+        (
+            after.searches_per_turn,
+            after.fetches_per_turn,
+            after.searches_cap,
+            after.fetches_cap
+        ),
+        (
+            before.searches_per_turn,
+            before.fetches_per_turn,
+            before.searches_cap,
+            before.fetches_cap
+        )
+    );
+    assert_eq!(after.project, before.project);
+    assert_eq!(core.settings_get().await.unwrap(), settings_before);
+    // The tool calls were refused as tools the agent does not have.
+    let log = f.log();
+    for (entry, tool) in log
+        .iter()
+        .zip(["research_caps_set", "settings_set", "research_set"])
+    {
+        assert_eq!(entry["tool"], tool, "{log:?}");
+        assert_ne!(entry["response"]["result"]["ok"], true, "{entry}");
+    }
+    assert!(
+        f.audit("research")
+            .iter()
+            .all(|entry| entry.name != "caps" && entry.name != "settings")
+    );
 }

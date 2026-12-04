@@ -14,8 +14,8 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use hotend_core::{
-    Core, ProjectResearch, ResearchLogEntry, ResearchNote, ResearchState, ResearchStatus,
-    SearchSource, SecretBackend, WebNumber,
+    Core, ProjectResearch, ResearchCaps, ResearchLogEntry, ResearchNote, ResearchState,
+    ResearchStatus, SearchSource, SecretBackend, WebNumber,
 };
 use serde_json::Value;
 
@@ -115,15 +115,21 @@ pub fn status_text(status: &ResearchStatus) -> String {
         String::new()
     };
     line(format!(
-        "searches: {} of {} used in this project (at most {} per message){fee}",
-        status.searches_used, status.searches_cap, status.searches_per_turn
+        "searches in this project: {} used, {} left of {} (at most {} per message){fee}",
+        status.searches_used,
+        status.searches_cap.saturating_sub(status.searches_used),
+        status.searches_cap,
+        status.searches_per_turn
     ));
     line(format!(
-        "pages fetched: {} of {} (at most {} per message)",
-        status.fetches_used, status.fetches_cap, status.fetches_per_turn
+        "page reads in this project: {} used, {} left of {} (at most {} per message)",
+        status.fetches_used,
+        status.fetches_cap.saturating_sub(status.fetches_used),
+        status.fetches_cap,
+        status.fetches_per_turn
     ));
     line(format!(
-        "web content in the conversation: {} of {} kB, about {} tokens that are read again \
+        "web results kept in this project: {} of {} kB, about {} tokens that are read again \
          with every message",
         status.result_bytes / 1024,
         status.result_bytes_cap / 1024,
@@ -517,15 +523,25 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
                     "say what to change: --searches <number> or --fetches <number>",
                 ));
             }
-            change(&core, &project, |settings| {
-                if searches.is_some() {
-                    settings.searches_per_project = searches;
-                }
-                if fetches.is_some() {
-                    settings.fetches_per_project = fetches;
-                }
-            })
-            .await?;
+            let found = app::find_project(&core, project.project.as_deref()).await?;
+            let status = core
+                .research_caps_set(
+                    &found.id,
+                    ResearchCaps {
+                        searches_per_project: searches,
+                        fetches_per_project: fetches,
+                        ..ResearchCaps::default()
+                    },
+                )
+                .await?;
+            println!("project {}  {}", found.id, render::clean(&found.name));
+            print!("{}", status_text(&status));
+            let defaults = core.settings_get().await?.research;
+            if status.searches_cap > defaults.searches_per_project
+                || status.fetches_cap > defaults.fetches_per_project
+            {
+                println!("{}", hotend_core::RAISED_CAP_COST);
+            }
             Ok(())
         }
         ResearchCommand::Defaults {

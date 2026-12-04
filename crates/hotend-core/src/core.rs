@@ -32,7 +32,7 @@ use crate::printing::{
     PrinterInfo, PrinterOptions, ProjectDestination, ProjectReview,
 };
 use crate::research::{KeyUnreadable, SearchKeyState};
-use crate::research::{ProjectResearch, ResearchStatus, SearchSourceOption};
+use crate::research::{ProjectResearch, ResearchCaps, ResearchStatus, SearchSourceOption};
 use crate::runtime::{PythonRuntime, RuntimeError};
 use crate::search::{SearchClient, SearchService, SearchSource, search_key_name};
 use crate::secrets::{
@@ -2582,6 +2582,59 @@ impl Core {
             name: "settings".to_owned(),
             outcome: "ok".to_owned(),
             detail: json!(project),
+            ..NewAudit::default()
+        });
+        self.research_status(project_id).await
+    }
+
+    /// `research_caps_set`: changes the web research caps per message (for every project)
+    /// and of one project, up to the hard ceilings or down. A cap of the project set to the
+    /// default per project is stored as no cap of its own, so it follows the default. Only a
+    /// person's own action may call this: the desktop shell asks in its native confirmation
+    /// for any value that raises a cap, and the command line takes it from the person at a
+    /// terminal. No agent tool, request or project file reaches it.
+    pub async fn research_caps_set(
+        &self,
+        project_id: &str,
+        caps: ResearchCaps,
+    ) -> Result<ResearchStatus, CoreError> {
+        caps.validate().map_err(CoreError::InvalidInput)?;
+        let before = self.research_status(project_id).await?;
+        let mut settings = self.inner.modeler.settings()?;
+        if caps.searches_per_message.is_some() || caps.fetches_per_message.is_some() {
+            if let Some(value) = caps.searches_per_message {
+                settings.research.searches_per_turn = value;
+            }
+            if let Some(value) = caps.fetches_per_message {
+                settings.research.fetches_per_turn = value;
+            }
+            self.save_settings(&settings)?;
+        }
+        if caps.searches_per_project.is_some() || caps.fetches_per_project.is_some() {
+            let mut project = before.project.clone();
+            let own = |value: u32, default: u32| (value != default).then_some(value);
+            if let Some(value) = caps.searches_per_project {
+                project.searches_per_project = own(value, settings.research.searches_per_project);
+            }
+            if let Some(value) = caps.fetches_per_project {
+                project.fetches_per_project = own(value, settings.research.fetches_per_project);
+            }
+            project.validate().map_err(CoreError::InvalidInput)?;
+            self.inner
+                .store
+                .set_research_settings(project_id, &json!(project))?;
+        }
+        let changes: Vec<serde_json::Value> = caps
+            .changes(&before)
+            .iter()
+            .map(|change| json!({"cap": change.label, "from": change.from, "to": change.to}))
+            .collect();
+        let _ = self.inner.store.audit(NewAudit {
+            project_id: Some(project_id.to_owned()),
+            kind: "research",
+            name: "caps".to_owned(),
+            outcome: "ok".to_owned(),
+            detail: json!({"changes": changes}),
             ..NewAudit::default()
         });
         self.research_status(project_id).await

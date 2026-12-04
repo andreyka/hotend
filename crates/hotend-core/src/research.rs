@@ -238,6 +238,100 @@ pub enum SpentCap {
     PageReads(u32),
 }
 
+/// The caps a person changes for a project's web research: per message (they hold for
+/// every project, `Settings.research`) and for this project (`ProjectResearch`). A missing
+/// value stays as it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ResearchCaps {
+    pub searches_per_message: Option<u32>,
+    pub fetches_per_message: Option<u32>,
+    pub searches_per_project: Option<u32>,
+    pub fetches_per_project: Option<u32>,
+}
+
+/// One cap a [`ResearchCaps`] changes: its name for the person, and from what to what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapChange {
+    pub label: &'static str,
+    pub from: u32,
+    pub to: u32,
+}
+
+impl ResearchCaps {
+    /// Checks the values against the hard ceilings: 1 to 10 searches and 0 to 10 page reads
+    /// per message, 1 to 200 searches and 0 to 200 page reads per project.
+    pub fn validate(&self) -> Result<(), String> {
+        let message = crate::egress::research::MAX_USES_PER_TURN;
+        let fits = |value: Option<u32>, range: std::ops::RangeInclusive<u32>| {
+            value.is_none_or(|value| range.contains(&value))
+        };
+        if !fits(self.searches_per_message, 1..=message)
+            || !fits(self.fetches_per_message, 0..=message)
+        {
+            return Err(format!(
+                "searches per message must be between 1 and {message}, page reads per message \
+                 between 0 and {message}"
+            ));
+        }
+        if !fits(self.searches_per_project, 1..=MAX_RESEARCH_PER_PROJECT)
+            || !fits(self.fetches_per_project, 0..=MAX_RESEARCH_PER_PROJECT)
+        {
+            return Err(format!(
+                "searches per project must be between 1 and {MAX_RESEARCH_PER_PROJECT}, page \
+                 reads per project between 0 and {MAX_RESEARCH_PER_PROJECT}"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The caps this changes, against a project's status now, in a fixed order.
+    pub fn changes(&self, status: &ResearchStatus) -> Vec<CapChange> {
+        [
+            (
+                "Searches per message",
+                self.searches_per_message,
+                status.searches_per_turn,
+            ),
+            (
+                "Page reads per message",
+                self.fetches_per_message,
+                status.fetches_per_turn,
+            ),
+            (
+                "Searches in this project",
+                self.searches_per_project,
+                status.searches_cap,
+            ),
+            (
+                "Page reads in this project",
+                self.fetches_per_project,
+                status.fetches_cap,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(label, to, from)| {
+            to.filter(|to| *to != from)
+                .map(|to| CapChange { label, from, to })
+        })
+        .collect()
+    }
+
+    /// Whether this raises any cap above what holds now: only the person's own confirmation
+    /// may do that.
+    pub fn raises(&self, status: &ResearchStatus) -> bool {
+        self.changes(status)
+            .iter()
+            .any(|change| change.to > change.from)
+    }
+}
+
+/// What a cap above its default costs the maker, in plain words: the same sentence in the
+/// window, next to such a cap, and in the confirmation that raises one.
+pub const RAISED_CAP_COST: &str = "Each search costs you about $0.01 in search fees, and each \
+     search or page read stays in the project's conversation and is read again with every \
+     later message.";
+
 /// Where the person raises a project's caps, as the notes block and the status name it.
 pub(crate) const RAISE_IN_SETTINGS: &str = "Settings (AI model, Web research)";
 
