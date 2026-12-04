@@ -524,6 +524,97 @@ describe("the report in the Print panel", () => {
     expect(baseline_keep).toHaveBeenCalledWith("job-1");
   });
 
+  // Once the core answered the command, the report or the kept settings are saved: a failing
+  // read after it goes to the window's general error, never to the form as a refusal.
+  describe("a read after a saved report or kept settings that fails", () => {
+    const provenOf = (name: string): ProvenGuess => ({
+      guess: { name, label: name, value: 60, unit: "mm", note: null, requirement: null },
+      day: "2026-12-01",
+      test_piece: null,
+      delivery: "export_to_folder",
+      version: 1,
+    });
+    const fine = { id: "o", outcome: "fine", defects: [], rows: [], words: "", simulated: false, test_piece: null, created_at_ms: 1 };
+    const offered = job({
+      outcome: fine,
+      outcomes_count: 1,
+      baseline_offer: { printer_id: "bambu-x2d", plate_type: "textured-pei", material_id: "pla-generic", replaces: null },
+    } as Partial<PrintJob>);
+
+    /** A core where, once the command answered, `failing` rejects: version 1, or the jobs. */
+    function failingAfter(failing: "version_get" | "print_jobs", start: PrintJob) {
+      const base = cableBoxClient();
+      let answered = false;
+      let jobs = [start];
+      const now: Record<number, ProvenGuess[]> = { 1: [provenOf("width")] };
+      const save = () => {
+        answered = true;
+        // The saved report proves the depth and no longer the width, for version 1 too.
+        now[1] = [provenOf("depth")];
+      };
+      const print_outcome_record = vi.fn(() => {
+        save();
+        jobs = [offered];
+        return Promise.resolve(offered);
+      });
+      const baseline_keep = vi.fn(() => {
+        save();
+        return Promise.resolve({ kept: {}, replaced: null });
+      });
+      const client = cableBoxClient({
+        version_get: ((project: string, number: number) =>
+          answered && failing === "version_get" && number === 1
+            ? Promise.reject(new Error("version 1 could not be read"))
+            : base.version_get(project, number).then((detail) => ({ ...detail, proven: now[number] ?? [] }))) as never,
+        print_jobs: vi.fn(() => (answered && failing === "print_jobs" ? Promise.reject(new Error("the jobs could not be read")) : Promise.resolve(jobs))),
+        print_outcome_record: print_outcome_record as never,
+        baseline_keep: baseline_keep as never,
+      });
+      return { client, print_outcome_record, baseline_keep };
+    }
+
+    const older = (store: HotendStore) => store.getState().proven[1]?.map((entry) => entry.guess.name);
+
+    it.each(["version_get", "print_jobs"] as const)("closes the form as saved when %s fails after print_outcome_record", async (failing) => {
+      const core = failingAfter(failing, job());
+      const store = await panel(core.client);
+      expect(older(store)).toEqual(["width"]);
+      fireEvent.click(screen.getByTestId("report-outcome-fine"));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("report-send"));
+        await settled();
+        await settled();
+      });
+      expect(core.print_outcome_record).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("report-form")).toBeNull();
+      expect(screen.getByTestId("report-summary")).toBeTruthy();
+      expect(screen.queryByTestId("report-refused")).toBeNull();
+      expect(store.getState().error).not.toBeNull();
+      // Never the list from before the report: dropped when it could not be read, else the new one.
+      expect(older(store)).not.toEqual(["width"]);
+      expect(older(store)).toEqual(failing === "version_get" ? undefined : ["depth"]);
+    });
+
+    it.each(["version_get", "print_jobs"] as const)("shows the settings as kept when %s fails after baseline_keep", async (failing) => {
+      const core = failingAfter(failing, offered);
+      const store = await panel(core.client);
+      expect(older(store)).toEqual(["width"]);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("baseline-keep"));
+        await settled();
+        await settled();
+      });
+      expect(core.baseline_keep).toHaveBeenCalledTimes(1);
+      const offer = screen.getByTestId("baseline-offer");
+      expect(offer.textContent).toContain(S.print.report.kept);
+      expect(within(offer).queryByTestId("baseline-keep")).toBeNull();
+      expect(screen.queryByTestId("report-refused")).toBeNull();
+      expect(store.getState().error).not.toBeNull();
+      expect(older(store)).not.toEqual(["width"]);
+      expect(older(store)).toEqual(failing === "version_get" ? undefined : ["depth"]);
+    });
+  });
+
   it("asks nothing under a print the file check rejected", async () => {
     await panel(cableBoxClient({ print_jobs: vi.fn(() => Promise.resolve([job({ status: "rejected", reportable: false, report_rows: [] })])) }));
     expect(screen.queryByTestId("report-form")).toBeNull();
@@ -593,6 +684,39 @@ describe("what a report changes for the versions the window holds", () => {
     await store.getState().recordOutcome("job-1", { outcome: "fine", defects: [], rows: [], words: null });
     await settled();
     expect(store.getState().proven[1]?.map((entry) => entry.guess.name)).toEqual(["depth"]);
+  });
+
+  it("keeps the current version's views until the reads after a saved report replace them", async () => {
+    const now: Record<number, ProvenGuess[]> = { 2: [provenOf("width", "2026-12-01")] };
+    // While `holding`, every read waits until it is let go.
+    let holding = false;
+    const waiting: (() => void)[] = [];
+    const base = changing(now);
+    const store = createHotendStore(
+      changing(now, {
+        version_get: ((project: string, number: number) =>
+          holding
+            ? new Promise<void>((resolve) => {
+                waiting.push(resolve);
+              }).then(() => base.version_get(project, number))
+            : base.version_get(project, number)) as never,
+        print_outcome_record: vi.fn(() => Promise.resolve(job())) as never,
+        print_jobs: vi.fn(() => Promise.resolve([job()])),
+      }),
+    );
+    await store.getState().openProject(PROJECT);
+    await settled();
+    holding = true;
+    now[2] = [provenOf("depth", "2026-12-02")];
+    const saving = store.getState().recordOutcome("job-1", { outcome: "fine", defects: [], rows: [], words: null });
+    await settled();
+    // The reads are running: version 2 still shows what was read before.
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(store.getState().proven[2]?.map((entry) => entry.guess.name)).toEqual(["width"]);
+    holding = false;
+    for (const resolve of waiting) resolve();
+    await saving;
+    expect(store.getState().proven[2]?.map((entry) => entry.guess.name)).toEqual(["depth"]);
   });
 
   it("reads every version's views again when the project is opened again, as after Settings", async () => {

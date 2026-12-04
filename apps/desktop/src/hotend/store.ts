@@ -393,7 +393,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
     // A version's result never changes; what the core shows of it (its print rows and the
     // guesses a report of a print proves) can change for every version at once. Those views
-    // are read with the result, and read again once they were forgotten (`forgetViews`).
+    // are read with the result, and read again once a failed read dropped them (`forgetViews`).
     const readResult = async (projectId: string, number: number) => {
       if (get().results[number] !== undefined && get().proven[number] !== undefined && isOpen(projectId)) return;
       const detail = await client.version_get(projectId, number);
@@ -414,14 +414,42 @@ export function createHotendStore(client: CoreClient): HotendStore {
           proven: { ...state.proven, [number]: detail.proven ?? [] },
         }));
     };
-    // One rule for the views of every held version: forgotten whenever they may have changed
+    // One rule for the views of every held version: replaced whenever they may have changed
     // for all versions at once (a saved report, kept sticking settings, the settings changed
-    // while the project was left), then read again, so no version shows a claim the core no
-    // longer makes.
+    // while the project was left), so no version shows a claim the core no longer makes.
+    // Every version is read first, each read on its own; then the rows and proofs are set in
+    // one step from what was read, so the shown version's rows never go blank while the reads
+    // run. A version whose read failed is dropped from both, and read again when it is looked
+    // at; the failure goes where the store's other read failures go. Never rejects.
     const forgetViews = async (projectId: string) => {
-      set({ printRows: {}, proven: {} });
-      const versions = get().project?.versions ?? [];
-      await Promise.all(versions.map((version) => readResult(projectId, version.number)));
+      const asked = (get().project?.versions ?? []).map((version) => version.number);
+      const read = await Promise.all(
+        asked.map((number) =>
+          client.version_get(projectId, number).then(
+            (detail) => ({ number, detail }),
+            (thrown: unknown) => {
+              fail(thrown);
+              return { number, detail: null };
+            },
+          ),
+        ),
+      );
+      if (!isOpen(projectId)) return;
+      set((state) => {
+        // A version that came after the reads began was read on its own: it stays.
+        const later = <T>(map: Record<number, T>): Record<number, T> =>
+          Object.fromEntries(Object.entries(map).filter(([number]) => !asked.includes(Number(number))));
+        const results = { ...state.results };
+        const printRows = later(state.printRows);
+        const proven = later(state.proven);
+        for (const { number, detail } of read) {
+          if (detail === null) continue;
+          results[number] = detail.result;
+          printRows[number] = detail.print_rows ?? null;
+          proven[number] = detail.proven ?? [];
+        }
+        return { results, printRows, proven };
+      });
     };
     const readMesh = async (projectId: string, number: number) => {
       if (get().meshes[number] !== undefined) return;
@@ -754,11 +782,10 @@ export function createHotendStore(client: CoreClient): HotendStore {
           const known = get().runs[projectId];
           const kept = known && ["running", "error", "budget"].includes(known.status) ? known : null;
           set({ ...EMPTY_PROJECT, run: kept });
-        } else {
-          // Opened again (back from Settings, say): what the core shows of each version may
-          // have changed with the settings; the views are read again below.
-          set({ printRows: {}, proven: {} });
         }
+        // Opened again (back from Settings, say), what the core shows of each version may have
+        // changed with the settings: every version's views are read again below and replace
+        // the ones held (`forgetViews`), which stay on screen until then.
         try {
           const detail = await client.project_get(projectId);
           const taken = get().run ?? resumed(detail);
@@ -778,7 +805,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
             () => undefined,
           );
           await Promise.all([
-            ...detail.versions.map((version) => readResult(projectId, version.number)),
+            forgetViews(projectId),
             ...(current === null ? [] : [readMesh(projectId, current)]),
             readLayout(projectId),
             readJobs(projectId),
@@ -1089,11 +1116,17 @@ export function createHotendStore(client: CoreClient): HotendStore {
         }
       },
 
+      // Only a refusal of the command itself rejects, and reaches the form as a refusal. Once
+      // the core has answered, the report or the kept settings are saved: what is read again
+      // after it fails like any other read of the store (`fail`), and never as a refusal.
       async recordOutcome(jobId, report) {
-        await client.print_outcome_record(jobId, report);
+        const saved = await client.print_outcome_record(jobId, report);
         const projectId = openId();
         if (projectId === undefined) return;
-        await readJobs(projectId);
+        // The core answers with the job as it is now: its summary shows even when the jobs
+        // cannot be read again.
+        if (saved.project_id === projectId) set((state) => ({ jobs: state.jobs.map((known) => (known.id === saved.id ? saved : known)) }));
+        await readJobs(projectId).catch(fail);
         await forgetViews(projectId);
       },
 
@@ -1101,7 +1134,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         await client.baseline_keep(jobId);
         const projectId = openId();
         if (projectId === undefined) return;
-        await readJobs(projectId);
+        await readJobs(projectId).catch(fail);
         await forgetViews(projectId);
       },
 
