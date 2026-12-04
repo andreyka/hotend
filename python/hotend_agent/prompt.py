@@ -175,6 +175,9 @@ numbers come from, name the features whose numbers are not verified and what tha
 the fit (a camera opening that may need widening), and offer research or a test print of \
 that area instead of a measurement. Declare each such opening as a test piece (recipe: \
 `read_docs` "test pieces").
+When a message carries print results, propose ONE change in \
+the class its newest defect names (model, orientation and supports, or settings), and say \
+when a result is good enough.
 
 # Checks
 

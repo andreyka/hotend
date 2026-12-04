@@ -291,6 +291,8 @@ struct Inner {
     starting: Mutex<std::collections::HashSet<String>>,
     /// The printer and material brief each (project, provider kind) history has seen.
     brief_shown: Mutex<crate::brief::ShownBriefs>,
+    /// The print results blocks each project's history with each provider has seen.
+    results_shown: Mutex<crate::brief::ShownBriefs>,
     /// The stand-in search service of a test.
     #[cfg(test)]
     search_base_for_tests: Mutex<Option<String>>,
@@ -303,6 +305,10 @@ impl Inner {
 
     fn brief_shown(&self) -> std::sync::MutexGuard<'_, crate::brief::ShownBriefs> {
         self.brief_shown.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn results_shown(&self) -> std::sync::MutexGuard<'_, crate::brief::ShownBriefs> {
+        self.results_shown.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     fn starting(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
@@ -482,6 +488,7 @@ impl Core {
                 runs: Mutex::new(HashMap::new()),
                 starting: Mutex::new(std::collections::HashSet::new()),
                 brief_shown: Mutex::new(crate::brief::ShownBriefs::default()),
+                results_shown: Mutex::new(crate::brief::ShownBriefs::default()),
                 #[cfg(test)]
                 search_base_for_tests: Mutex::new(None),
             }),
@@ -2820,6 +2827,23 @@ impl Core {
             Some(note) => format!("{text}\n\n{note}"),
             None => text.to_owned(),
         };
+        // The print results of the current version's line, as the person reported them: given
+        // when this project's history with this provider has not seen them as they are now.
+        let results = project.current_version.and_then(|version| {
+            crate::outcomes::results_block(&inner.store, &project.id, version)
+                .ok()
+                .flatten()
+        });
+        let results_hash = results.as_deref().map(crate::brief::hash);
+        let results_fresh = results_hash.as_deref().is_some_and(|hash| {
+            !inner
+                .results_shown()
+                .seen(&project.id, provider.kind.as_str(), hash)
+        });
+        let user_text = match results.filter(|_| results_fresh) {
+            Some(block) => format!("{user_text}\n\n{block}"),
+            None => user_text,
+        };
         // The printer and material brief: given when this project's history with this
         // provider has not seen it as it is now. The agent puts it last on the message.
         let brief = self.brief_now().ok();
@@ -3006,6 +3030,12 @@ impl Core {
                         if let (Some(hash), Some(inner)) = (&brief_hash, weak.upgrade()) {
                             inner
                                 .brief_shown()
+                                .mark(&project_id, provider.kind.as_str(), hash);
+                        }
+                        // And the print results it was given.
+                        if let (Some(hash), Some(inner)) = (&results_hash, weak.upgrade()) {
+                            inner
+                                .results_shown()
                                 .mark(&project_id, provider.kind.as_str(), hash);
                         }
                         // The model has now seen the notes it was given, and the next run

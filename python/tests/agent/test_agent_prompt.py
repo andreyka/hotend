@@ -82,7 +82,8 @@ def test_the_prompt_stays_short() -> None:
     # 2026-12-03 (the value chosen with the test pieces): the one sentence that tells
     # the assistant to declare a test piece for a guessed opening (79 characters, 15042);
     # how to declare it is in the recipe `read_docs` "test pieces" finds, and nothing was
-    # cut to make room.
+    # cut to make room. The sentence on print results (one change in the class of the newest
+    # defect, and when a result is good enough) fits under it: 15222 on 2026-12-03.
     assert 4000 < len(SYSTEM_PROMPT) < 15500, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
@@ -522,3 +523,14 @@ def test_the_prompt_reads_the_gateways_words() -> None:
     for phrase in ("needs support", "lies flat on the bed", "NOT CHECKABLE contract",
                    "This printer is not calibrated"):
         assert phrase in answers, phrase
+
+
+def test_print_results_get_one_change_in_the_class_of_their_newest_defect() -> None:
+    # The core may append the person's print results to a message ("[Print results of this
+    # version line ..."): one change, in the class the newest defect names, and a word on
+    # when a result is good enough.
+    text = " ".join(SYSTEM_PROMPT.split())
+    sentence = ("When a message carries print results, propose ONE change in the class its newest "
+                "defect names (model, orientation and supports, or settings), and say when a "
+                "result is good enough.")
+    assert sentence in text

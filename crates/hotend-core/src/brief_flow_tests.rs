@@ -160,3 +160,116 @@ async fn a_refused_provider_switch_leaves_the_shown_brief_alone() {
     f.run(log()).await;
     assert_eq!(f.brief(), Value::Null);
 }
+
+impl Fixture {
+    /// The text of the newest user message of the stored conversation.
+    fn last_user_text(&self) -> String {
+        let store = crate::store::Store::open(&self.tmp.path().join("hotend.db")).unwrap();
+        let (_, history) = store.history(&self.project_id).unwrap().unwrap();
+        history
+            .iter()
+            .rev()
+            .find(|entry| entry["role"] == "user")
+            .and_then(|entry| entry["content"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// A version of an invented shell and an exported print job of it; returns the job.
+    fn exported_job(&self) -> String {
+        let store = self.core.store_for_tests();
+        let data = crate::paths::DataDir::resolve(Some(self.tmp.path())).unwrap();
+        let staged = data.jobs_dir().join("staged-shell");
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::write(staged.join("model.py"), "shell").unwrap();
+        std::fs::write(
+            staged.join("result.json"),
+            json!({"protocol": 0, "op": "build", "status": "ok", "error": null,
+                   "params": {"cam_w": 60.0},
+                   "param_specs": {"cam_w": {"default": 60.0, "min": 40.0, "max": 80.0,
+                       "unit": "mm", "label": "Camera width", "provenance": "guessed"}}})
+            .to_string(),
+        )
+        .unwrap();
+        let version = store
+            .create_version(
+                &data,
+                &self.project_id,
+                &staged,
+                crate::store::NewVersion {
+                    parent: None,
+                    origin: "write_model_code".into(),
+                    note: "shell".into(),
+                    status: crate::store::VersionStatus::Ok,
+                    code_sha256: "00".into(),
+                    params: Default::default(),
+                },
+            )
+            .unwrap();
+        let record = crate::store::SliceRecord {
+            project_id: self.project_id.clone(),
+            version: version.number,
+            profile_hash: "0000000000000001".into(),
+            profile: "0.20mm".into(),
+            summary: json!({}),
+            job: json!({"plate": 1, "printer_id": "bambu-x2d",
+                        "material": {"id": "pla-generic", "family": "PLA"},
+                        "plate_type": "textured-pei", "nozzle_diameter_mm": 0.4}),
+            created_at_ms: 1,
+        };
+        store.put_slice(&record).unwrap();
+        let job = store.create_pending_print(&record, "ff", "").unwrap();
+        store
+            .update_print_job(
+                &job.id,
+                &["pending"],
+                "exported",
+                Some("export_to_folder"),
+                &json!({}),
+            )
+            .unwrap();
+        job.id
+    }
+
+    async fn report(&self, job: &str, outcome: &str, defects: &[&str]) {
+        self.core
+            .print_outcome_record(
+                job,
+                crate::outcomes::PrintOutcomeInput {
+                    outcome: outcome.into(),
+                    defects: defects.iter().map(|defect| (*defect).to_owned()).collect(),
+                    rows: Vec::new(),
+                    words: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+}
+
+/// The print results of the version line go with the next message once; the message after
+/// it, with no new report, carries none; a new report sends the block again.
+#[tokio::test]
+async fn print_results_go_with_a_message_once_and_again_after_a_new_report() {
+    let Some(f) =
+        fixture("print_results_go_with_a_message_once_and_again_after_a_new_report").await
+    else {
+        return;
+    };
+    f.run(log()).await;
+    assert!(!f.last_user_text().contains(crate::outcomes::RESULTS_HEADER));
+    let job = f.exported_job();
+    f.report(&job, "defects", &["lifted"]).await;
+    f.run(log()).await;
+    let first = f.last_user_text();
+    assert!(first.contains(crate::outcomes::RESULTS_HEADER), "{first}");
+    assert!(first.contains("printed with defects"), "{first}");
+    f.run(log()).await;
+    assert!(!f.last_user_text().contains(crate::outcomes::RESULTS_HEADER));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    f.report(&job, "fine", &[]).await;
+    f.run(log()).await;
+    let again = f.last_user_text();
+    assert!(again.contains(crate::outcomes::RESULTS_HEADER), "{again}");
+    assert!(again.contains("printed fine"), "{again}");
+}
