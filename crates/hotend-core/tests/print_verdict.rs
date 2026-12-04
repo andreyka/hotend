@@ -314,7 +314,7 @@ const LEFT_OUT: [&str; 13] = [
 
 /// How many models the equality test judges: every other test model, the other scenario and
 /// every recipe.
-const JUDGED: usize = 40;
+const JUDGED: usize = 41;
 
 /// Every model of the test models, the scenarios and the recipes, with whether the
 /// equality test leaves it out.
