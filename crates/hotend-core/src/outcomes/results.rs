@@ -68,7 +68,7 @@ fn delivery_words(delivery: &str) -> &'static str {
 }
 
 /// One report as one line of the block.
-fn result_line(store: &Store, report: &PrintOutcomeRecord) -> String {
+pub(super) fn result_line(store: &Store, report: &PrintOutcomeRecord) -> String {
     let id = |text: &str| crate::research::plain(text, 64);
     let piece = match &report.test_piece {
         Some(name) => format!("test piece {}", id(name)),

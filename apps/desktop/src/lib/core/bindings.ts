@@ -192,8 +192,12 @@ export const commands = {
 	search_key_status: (service: SearchService, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("search_key_status", { service }, options),
 	/**  What this machine has and lacks. Works even when the core could not start. */
 	doctor_report: (skipSelfTests: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DoctorReport>("doctor_report", { skipSelfTests }, options),
-	/**  Sends a message to the agent. The run's events arrive on the event stream. */
-	message_send: (projectId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<MessageStarted>("message_send", { projectId, text }, options),
+	/**
+	 *  Sends a message to the agent. The run's events arrive on the event stream. With
+	 *  `answers` (a report's id) the message must be that report's fix proposal, byte for
+	 *  byte, and the run is linked to the report.
+	 */
+	message_send: (projectId: string, text: string, answers: string | null, options?: InvokeOptions) => __TAURI_INVOKE<MessageStarted>("message_send", { projectId, text, answers }, options),
 	/**  Asks a run to stop. False when no such run is in progress. */
 	run_cancel: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("run_cancel", { runId }, options),
 	/**  The system's folder picker. Null when the person cancelled. */
@@ -219,6 +223,21 @@ export type AmsInfo = {
 	nozzle_id: number | null,
 	drying_minutes_left: number | null,
 	trays: TrayInfo[],
+};
+
+/**
+ *  The report of an earlier print a version was made to answer
+ *  (`hotend_core::outcomes::AnsweredReport`).
+ */
+export type AnsweredReport = {
+	report_id: string,
+	job_id: string,
+	/**  The version the report was about. */
+	version: number,
+	outcome: string,
+	defects: string[],
+	/**  The day of the report, `2026-12-04`. */
+	day: string,
 };
 
 /**  Why a command failed: what happened (`message`) and what the maker can do (`next_step`). */
@@ -546,6 +565,19 @@ export type FitFollowup = {
 	answer: string,
 	sizes: FollowupSize[],
 	test_piece?: TestPieceRef | null,
+};
+
+/**  The fix proposal under a print report (`hotend_core::outcomes::FixRequest`). */
+export type FixRequest = {
+	/**  The report the message answers. */
+	report_id: string,
+	/**  The message exactly as it is sent. */
+	message: string,
+	/**
+	 *  True when a fit the report calls too tight or too loose rests on a guessed size it
+	 *  does not measure: the measure rows and the test piece come first.
+	 */
+	measure_first: boolean,
 };
 
 /**  A guessed size a fit reported too tight or too loose rests on: one measure row. */
@@ -947,6 +979,11 @@ export type PrintJob = {
 	 *  core would keep them.
 	 */
 	baseline_offer?: BaselineOffer | null,
+	/**
+	 *  The fix proposal under the newest report: the message to send as the person sees it
+	 *  before it goes; absent when the report asks for none.
+	 */
+	fix_request?: FixRequest | null,
 };
 
 export type PrintJobDetail = {
@@ -1047,6 +1084,8 @@ export type PrintReview = {
 	 *  `null` for the other deliveries.
 	 */
 	handoff?: HandOffTarget | null,
+	/**  The report of an earlier print this version was made to answer; absent otherwise. */
+	answers?: AnsweredReport | null,
 };
 
 /**

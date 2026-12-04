@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { AmsList, Swatch } from "../Ams";
 import { ErrorCard, PathText, SectionLabel, SimTag, StatusIcon } from "../bits";
 import { useHotend, useVerdictInput } from "../context";
-import { duration, sentence, weightExact } from "../format";
+import { duration, plainLine, sentence, weightExact } from "../format";
 import { handoffDetail, handoffOf } from "../handoff";
 import { proofOf } from "../proof";
 import { ACTIVE_JOB, currentSlice, slicedPlate, type DeliveryKind } from "../store";
@@ -584,6 +584,16 @@ function ReviewPanel() {
       ) : null}
       <section aria-labelledby="review-title">
         <SectionLabel id="review-title">{S.print.review}</SectionLabel>
+        {review.answers ? (
+          <p className="t-ui pb-1 text-app-text" data-testid="review-answers">
+            {S.print.answers(
+              review.answers.version,
+              plainLine(review.answers.day, 10),
+              S.print.report.outcomes[review.answers.outcome] ?? review.answers.outcome,
+              review.answers.defects.map((id) => S.print.report.defects.find(([token]) => token === id)?.[1] ?? id).join(", "),
+            )}
+          </p>
+        ) : null}
         {review.test_piece ? (
           <div className="space-y-1 pb-1" data-testid="review-test-piece">
             <p className="t-ui text-app-text">{S.print.testPiece(review.test_piece.piece.label, review.test_piece.piece.part)}</p>
@@ -770,6 +780,7 @@ function Report({ job }: { job: PrintJob }) {
   const recordOutcome = useHotend((state) => state.recordOutcome);
   const keepBaseline = useHotend((state) => state.keepBaseline);
   const sliceTestPiece = useHotend((state) => state.sliceTestPiece);
+  const askFix = useHotend((state) => state.askFix);
   // The job as the list has it: the list carries the report form's rows of the newest job.
   const listed = jobs.find((one) => one.id === job.id) ?? job;
   return (
@@ -777,7 +788,7 @@ function Report({ job }: { job: PrintJob }) {
       job={listed}
       jobs={jobs.some((one) => one.id === job.id) ? jobs : [job, ...jobs]}
       result={result}
-      actions={{ record: recordOutcome, keep: keepBaseline, sliceTestPiece }}
+      actions={{ record: recordOutcome, keep: keepBaseline, sliceTestPiece, askFix }}
     />
   );
 }

@@ -1,7 +1,7 @@
 // How a print came out (PROTOCOL 8.2, "Reports of a print"; DESIGN_SPEC 4.7): the question
 // under a print whose file left Hotend, the person's answer, what follows a fit reported too
-// tight or too loose, the offer to keep the sticking settings of a print reported fine, and
-// the earlier prints that have no report yet. Every action comes in as a function: these
+// tight or too loose, the fix proposal after a report of a bad print, the offer to keep the
+// sticking settings of a print reported fine, and the earlier prints that have no report yet. Every action comes in as a function: these
 // parts call no command of their own, and nothing here starts, stops or blocks a print.
 import { useState } from "react";
 
@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { NumberField } from "@/components/ui/number-field";
 import { RadioGroup, RadioRow } from "@/components/ui/radio-group";
 import { Segmented } from "@/components/ui/segmented";
-import type { EngineResult, PrintJob } from "@/lib/core";
+import type { EngineResult, FixRequest, PrintJob } from "@/lib/core";
 
 import { SectionLabel, StatusIcon } from "../bits";
 import { plainLine, sized } from "../format";
@@ -41,6 +41,8 @@ export type ReportActions = {
   record(jobId: string, report: ReportInput): Promise<unknown>;
   keep(jobId: string): Promise<unknown>;
   sliceTestPiece(name: string): Promise<unknown>;
+  /** Sends a report's fix proposal as it is; rejects with the core's refusal. */
+  askFix(fix: FixRequest): Promise<unknown>;
 };
 
 /** The core's refusal as one line: its own message, which names the field. */
@@ -298,6 +300,97 @@ export function FitFollowups({ job, result, onSliceTestPiece }: { job: PrintJob;
   );
 }
 
+/**
+ * The fix proposal under the newest report (`PrintJob.fix_request`, from the core alone): one
+ * button opens the message as Hotend wrote it, in full, and only "Send" sends it, unchanged,
+ * through the chat's own send. When a wrong fit rests on a guessed size that was not
+ * measured, the measure rows and the test piece above come first and this says so. Nothing
+ * here is reachable by the assistant: only a person's press sends.
+ */
+export function FixOffer({ job, onAsk }: { job: PrintJob; onAsk: ReportActions["askFix"] }) {
+  const [open, setOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const fix = job.fix_request;
+  if (!fix) return null;
+  const done = sent === fix.report_id;
+  return (
+    <section className="space-y-2" data-testid="fix-offer">
+      <p className="t-ui-strong">{S.print.report.fix.title}</p>
+      {fix.measure_first ? (
+        <p className="t-ui flex gap-2 text-app-text-2" data-testid="fix-measure-first">
+          <StatusIcon kind="question" className="mt-px" />
+          <span className="min-w-0 flex-1">{S.print.report.fix.measureFirst}</span>
+        </p>
+      ) : null}
+      {done ? (
+        <p className="t-ui" role="status" data-testid="fix-sent">
+          {S.print.report.fix.sent}
+        </p>
+      ) : open ? (
+        <div className="space-y-2" data-testid="fix-preview">
+          <p className="t-caption text-app-text-2">{S.print.report.fix.preview}</p>
+          <pre className="t-ui max-h-64 overflow-auto whitespace-pre-wrap rounded border border-app-line p-2" data-testid="fix-message">
+            {fix.message}
+          </pre>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={sending}
+              onClick={() => {
+                setSending(true);
+                setRefused(null);
+                void onAsk(fix)
+                  .then(() => {
+                    setSent(fix.report_id);
+                    setOpen(false);
+                  })
+                  .catch((error: unknown) => {
+                    setRefused(refusalText(error));
+                  })
+                  .finally(() => {
+                    setSending(false);
+                  });
+              }}
+              data-testid="fix-send"
+            >
+              {sending ? S.print.report.fix.sending : S.print.report.fix.send}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={sending}
+              onClick={() => {
+                setOpen(false);
+                setRefused(null);
+              }}
+              data-testid="fix-cancel"
+            >
+              {S.print.report.fix.cancel}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="t-caption text-app-text-2">{S.print.report.fix.help}</p>
+          <Button
+            variant={fix.measure_first ? "outline" : "default"}
+            size="sm"
+            onClick={() => {
+              setOpen(true);
+            }}
+            data-testid="fix-ask"
+          >
+            {S.print.report.fix.ask}
+          </Button>
+        </>
+      )}
+      <Refused text={refused} />
+    </section>
+  );
+}
+
 /** The offer to keep the sticking settings of a print reported fine as proven, from the core
  *  alone (`PrintJob.baseline_offer`: present exactly when keeping them would be taken),
  *  naming the proven settings it would replace when there are some. */
@@ -476,6 +569,7 @@ export function PrintReport({
         />
       )}
       {reported && !correcting ? <FitFollowups job={job} result={result} onSliceTestPiece={actions.sliceTestPiece} /> : null}
+      {reported && !correcting ? <FixOffer job={job} onAsk={actions.askFix} /> : null}
       {reported && !correcting ? <BaselineOffer job={job} onKeep={actions.keep} /> : null}
       <OlderReports jobs={jobs} onRecord={actions.record} />
     </div>

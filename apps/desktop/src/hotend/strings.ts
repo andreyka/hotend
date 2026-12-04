@@ -939,7 +939,23 @@ export const S = {
         export_to_folder: "saved to a folder",
         simulated_printer: "on the simulated printer",
       } as Record<string, string>,
+      // The fix proposal under a report (`hotend_core::outcomes::FixRequest`): one message,
+      // built by Hotend, shown in full before it is sent.
+      fix: {
+        title: "Ask the assistant for a fix",
+        help: "Hotend writes one message with this report and asks for one change in the class of what went wrong. You see it before it is sent.",
+        measureFirst: "A fit here rests on a guessed size you have not measured. Measuring it, or printing its test piece, beats a guess: try that first if you can.",
+        ask: "Ask for a fix",
+        preview: "This message goes to the assistant, and with it to your AI provider:",
+        send: "Send",
+        sending: "Sending…",
+        cancel: "Cancel",
+        sent: "Sent. The assistant's answer is in the chat; a new version names this report in its print review.",
+      },
     },
+    // The report of an earlier print a version was made to answer (`PrintReview.answers`).
+    answers: (version: number, day: string, outcome: string, defects: string) =>
+      `This version answers your report of v${version} (${day}): ${outcome.toLowerCase()}${defects ? `: ${defects}` : ""}.`,
     blocked: {
       gcode_rejected: "Hotend stopped this file before it reached the printer.",
       no_spool: "The job needs a material that no loaded spool matches.",

@@ -1061,7 +1061,16 @@ answers, the words in quotes) and no form; `Correct the report` brings the form 
 print takes more reports. A fit reported too tight or too loose is followed by the guessed
 sizes it rests on, as the measure rows of Sizes, and the region of its test piece with the
 test piece offer's own `Test first`, which slices it as a test piece always is (it prints
-nothing). A whole part on a real printer reported fine is followed by "Keep these sticking
+nothing). A report of a real print with defects, a failure or a fit too tight or too loose is
+followed by "Ask the assistant for a fix", one `caption` line on what it does, and `Ask for a
+fix`; when a wrong fit rests on a guessed size that was not measured, a question line above
+says measuring it or printing its test piece beats a guess, and the button is the outline
+kind. The button opens the core's message in full, in a bordered read-only block under "This
+message goes to the assistant, and with it to your AI provider:", with `Send` and `Cancel`;
+only `Send` sends it, unchanged, through the chat's own send, and a refusal shows in the inline
+error style with the message still open. The Print review of a version made to answer a report
+names it first: "This version answers your report of v1 (2026-12-04): printed with defects:
+stringing." A whole part on a real printer reported fine is followed by "Keep these sticking
 settings as proven", the printer, plate and material, the proven settings it would replace
 when there are some, and `Keep as proven`. Under the newest job, up to three earlier prints of
 a real printer without a report get one compact row each ("v1, 2026-12-01, saved to a folder",

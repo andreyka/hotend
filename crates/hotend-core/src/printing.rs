@@ -325,6 +325,11 @@ pub struct PrintReview {
     /// `None` for the other deliveries.
     #[serde(default)]
     pub handoff: Option<HandOffTarget>,
+    /// The person's report of an earlier print that the run which made this version was
+    /// sent to answer (the fix proposal of the Print panel); `None` otherwise. Show it with
+    /// the title of the confirmation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<crate::outcomes::AnsweredReport>,
 }
 
 /// The Bambu Connect hand-off as it is set up now, for the settings page.
@@ -537,6 +542,12 @@ pub struct PrintJob {
     /// chosen plate, settings a baseline can hold); only where the report rows are filled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_offer: Option<crate::outcomes::BaselineOffer>,
+    /// The fix proposal under the newest report, when it says the print had defects, failed
+    /// or a fit came out too tight or too loose (never for the simulated printer): the
+    /// message to send, as the person sees it before it goes. Only where the report rows are
+    /// filled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_request: Option<crate::outcomes::FixRequest>,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -553,6 +564,7 @@ impl From<PendingPrintJob> for PrintJob {
             report_rows: Vec::new(),
             fit_followups: Vec::new(),
             baseline_offer: None,
+            fix_request: None,
             detail: serde_json::from_value(job.detail).unwrap_or_default(),
             id: job.id,
             project_id: job.project_id,
@@ -1582,6 +1594,7 @@ impl PrintService {
             fits: Vec::new(),
             test_piece: None,
             handoff: handoff_target,
+            answers: None,
         };
         self.reviews().insert(
             id.to_owned(),

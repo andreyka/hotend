@@ -700,9 +700,17 @@ impl Shell {
     // ---- the agent ----------------------------------------------------------------------
 
     /// Sends a message to the agent. The run's events arrive on the event stream.
-    pub async fn message_send(&self, project_id: String, text: String) -> Outcome<MessageStarted> {
+    pub async fn message_send(
+        &self,
+        project_id: String,
+        text: String,
+        answers: Option<String>,
+    ) -> Outcome<MessageStarted> {
         // Dropping the run's own stream does not stop the run.
-        let run = self.core()?.message_send(&project_id, &text).await?;
+        let run = self
+            .core()?
+            .message_send_answering(&project_id, &text, answers.as_deref())
+            .await?;
         Ok(MessageStarted { run_id: run.run_id })
     }
 

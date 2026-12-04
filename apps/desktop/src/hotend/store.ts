@@ -10,6 +10,7 @@ import {
   type CoreClient,
   type DeliveryChoice,
   type EngineResult,
+  type FixRequest,
   type Preparation,
   type PrepareOptions,
   type PreviewsMode,
@@ -176,6 +177,12 @@ export type HotendState = {
   closeProject(): void;
   /** `measured` names the size a measurement in the message is for (Sizes, "To measure"). */
   sendMessage(text: string, measured?: NotApplied): Promise<void>;
+  /**
+   * Sends a report's fix proposal, as the core built it and the person saw it, through the
+   * same send; the core checks it is that report's current proposal. Rejects when it was not
+   * sent, with the core's refusal.
+   */
+  askFix(fix: FixRequest): Promise<void>;
   cancelRun(): Promise<void>;
   lookAt(version: number | null): Promise<void>;
   useVersion(version: number): Promise<void>;
@@ -327,6 +334,29 @@ export function createHotendStore(client: CoreClient): HotendStore {
     };
     const openId = () => get().project?.project.id;
     const isOpen = (projectId: string) => openId() === projectId;
+
+    // One way to send a message, for the composer and for a report's fix proposal
+    // (`answers`: the report's id). Answers the refusal when it was not sent.
+    const send = async (text: string, measured: NotApplied | undefined, answers: string | null): Promise<ApiError | null> => {
+      const projectId = openId();
+      if (projectId === undefined) return null;
+      measuring = measured ? { ...measured, versions: get().project?.versions.length ?? 0 } : null;
+      set({ sent: text, lastMessage: text, sendError: null, error: null, look: null, refused: null, rebuildError: null, notApplied: null });
+      try {
+        const { run_id } = await client.message_send(projectId, text, answers);
+        noteLiveRun(projectId, run_id);
+        // The first events may have arrived before this answer did.
+        if (get().runs[projectId]?.runId !== run_id) putRun(projectId, startRun(run_id, projectId));
+        return null;
+      } catch (thrown) {
+        // The message was not sent: the composer takes it back (Conversation.tsx), so
+        // that nothing the maker typed is lost.
+        measuring = null;
+        const error = toApiError(thrown);
+        set({ sent: null, sendError: error });
+        return error;
+      }
+    };
 
     // The open project's run and its entry in `runs` are one thing.
     const putRun = (projectId: string, run: RunState | null) => {
@@ -823,21 +853,12 @@ export function createHotendStore(client: CoreClient): HotendStore {
       },
 
       async sendMessage(text, measured) {
-        const projectId = openId();
-        if (projectId === undefined) return;
-        measuring = measured ? { ...measured, versions: get().project?.versions.length ?? 0 } : null;
-        set({ sent: text, lastMessage: text, sendError: null, error: null, look: null, refused: null, rebuildError: null, notApplied: null });
-        try {
-          const { run_id } = await client.message_send(projectId, text);
-          noteLiveRun(projectId, run_id);
-          // The first events may have arrived before this answer did.
-          if (get().runs[projectId]?.runId !== run_id) putRun(projectId, startRun(run_id, projectId));
-        } catch (thrown) {
-          // The message was not sent: the composer takes it back (Conversation.tsx), so
-          // that nothing the maker typed is lost.
-          measuring = null;
-          set({ sent: null, sendError: toApiError(thrown) });
-        }
+        await send(text, measured, null);
+      },
+
+      async askFix(fix) {
+        const refused = await send(fix.message, undefined, fix.report_id);
+        if (refused) throw refused;
       },
 
       async cancelRun() {

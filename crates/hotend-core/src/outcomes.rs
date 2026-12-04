@@ -49,6 +49,11 @@ mod results;
 pub use results::{
     MAX_RESULT_LINES, MAX_RESULTS_BYTES, RESULTS_CUT, RESULTS_HEADER, results_block,
 };
+mod fixes;
+pub use fixes::{
+    AnsweredReport, FIX_ASK, FIX_AUDIT_KIND, FIX_AUDIT_NAME, FIX_HEADER, FIX_MEASURE_FIRST,
+    FixError, FixRequest, answered_by, checked_fix, fix_of, measure_first, wants_fix,
+};
 mod proofs;
 pub use history::{ADHESION_DEFECTS, MAX_HISTORY_LEVEL, PrintHistory, floor_of, history_of};
 pub use proofs::{
@@ -818,8 +823,15 @@ pub(crate) fn shown(store: &Store, data: &DataDir, job: PendingPrintJob, full: b
             .is_some_and(|newest| newest.outcome == "fine"))
     .then(|| baseline_offer(store, data, &job.id))
     .flatten();
+    // The fix proposal under the newest report, where the Print panel shows the report.
+    let fix_request = if full {
+        fixes::fix_of(store, &reports)
+    } else {
+        None
+    };
     let mut shown = PrintJob::from(job);
     shown.baseline_offer = baseline_offer;
+    shown.fix_request = fix_request;
     shown.outcome = reports.first().map(PrintOutcome::from);
     shown.fit_followups = fit_followups;
     shown.outcomes_count = u32::try_from(reports.len()).unwrap_or(u32::MAX);
@@ -979,6 +991,8 @@ pub(crate) fn baseline_of(
     Ok(entry)
 }
 
+#[cfg(test)]
+mod fix_tests;
 #[cfg(test)]
 mod tests;
 

@@ -1560,6 +1560,14 @@ impl Core {
         }
         // A test piece: which one, and its share of the whole version's print time.
         review.test_piece = self.review_test_piece(&review);
+        // The report of an earlier print this version was made to answer, if any.
+        review.answers = crate::outcomes::answered_by(
+            &self.inner.store,
+            &review.job.project_id,
+            review.job.version,
+        )
+        .ok()
+        .flatten();
         Ok(review)
     }
 
@@ -2771,6 +2779,22 @@ impl Core {
         project_id: &str,
         text: &str,
     ) -> Result<MessageRun, CoreError> {
+        self.message_send_answering(project_id, text, None).await
+    }
+
+    /// `message_send` with `answers`: when it names a report of a print, the message must be
+    /// that report's fix proposal ([`crate::outcomes::FixRequest`]) byte for byte (after the
+    /// trim every message gets) and the report the newest of its job; anything else is
+    /// refused with `invalid_input` and nothing is sent. The run is then linked to the
+    /// report (one audit entry, [`crate::outcomes::FIX_AUDIT_NAME`]), so that the print
+    /// review of a version it makes names the report it answers. Only a person's press in the
+    /// window sends one: no tool of the assistant reaches this.
+    pub async fn message_send_answering(
+        &self,
+        project_id: &str,
+        text: &str,
+        answers: Option<&str>,
+    ) -> Result<MessageRun, CoreError> {
         // The person's wait starts here: settings, the grant, the history and starting the
         // agent are part of the run's time.
         let wait_started = std::time::Instant::now();
@@ -2782,6 +2806,18 @@ impl Core {
             )));
         }
         let project = inner.store.project(project_id)?;
+        let answered = match answers {
+            None => None,
+            Some(report_id) => {
+                match crate::outcomes::checked_fix(&inner.store, &project.id, report_id, text) {
+                    Ok(report) => Some(report),
+                    Err(crate::outcomes::FixError::Invalid(message)) => {
+                        return Err(CoreError::InvalidInput(message));
+                    }
+                    Err(crate::outcomes::FixError::Store(error)) => return Err(error.into()),
+                }
+            }
+        };
         let settings = inner.modeler.settings()?;
         let provider = settings.provider.clone().ok_or_else(|| {
             CoreError::NotConfigured(
@@ -2874,6 +2910,26 @@ impl Core {
             max_output_tokens: grant.max_output_tokens,
             brief: brief.filter(|_| brief_fresh),
         };
+        // The link to the report this message answers is written before the run starts: a
+        // version the run makes can then always be traced to it.
+        if let Some(report) = &answered
+            && let Err(error) = inner.store.audit(NewAudit {
+                project_id: Some(project.id.clone()),
+                run_id: Some(run_id.clone()),
+                kind: crate::outcomes::FIX_AUDIT_KIND,
+                name: crate::outcomes::FIX_AUDIT_NAME.to_owned(),
+                args_sha256: Some(crate::util::sha256_hex(text.as_bytes())),
+                outcome: "ok".to_owned(),
+                detail: json!({
+                    "report": report.id,
+                    "job": report.job_id,
+                    "version": report.version,
+                }),
+            })
+        {
+            inner.egress.end_run(&run_id);
+            return Err(error.into());
+        }
         let run = match inner.supervisor.start(request, sender.clone()) {
             Ok(run) => run,
             Err(error) => {

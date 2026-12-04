@@ -246,6 +246,74 @@ impl Store {
         Ok(record)
     }
 
+    /// One report by its id; `None` when there is none.
+    pub fn print_outcome(&self, id: &str) -> Result<Option<PrintOutcomeRecord>, StoreError> {
+        self.lock()
+            .query_row(
+                &format!("{OUTCOME_COLUMNS} WHERE id = ?1"),
+                [id],
+                outcome_row,
+            )
+            .optional()?
+            .map(outcome)
+            .transpose()
+    }
+
+    /// The report the run that made version `version` of a project was sent to answer: the
+    /// run is the one of the version's first successful `version` audit entry (a person's
+    /// own change has no run), and the report is named by that run's first
+    /// [`crate::outcomes::FIX_AUDIT_NAME`] entry. `None` when either is missing.
+    pub fn fix_request_of_version(
+        &self,
+        project_id: &str,
+        version: u32,
+    ) -> Result<Option<String>, StoreError> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT run_id, detail_json FROM audit WHERE project_id = ?1 AND kind = 'version' \
+             AND outcome = 'ok' AND run_id IS NOT NULL AND name <> 'revert' ORDER BY id",
+        )?;
+        let rows = statement.query_map([project_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut run = None;
+        for row in rows {
+            let (run_id, detail) = row?;
+            let made = serde_json::from_str::<serde_json::Value>(&detail)
+                .ok()
+                .and_then(|detail| detail.get("version").and_then(serde_json::Value::as_u64))
+                == Some(u64::from(version));
+            if made {
+                run = Some(run_id);
+                break;
+            }
+        }
+        let Some(run_id) = run else {
+            return Ok(None);
+        };
+        let detail: Option<String> = connection
+            .query_row(
+                "SELECT detail_json FROM audit WHERE project_id = ?1 AND run_id = ?2 \
+                 AND kind = ?3 AND name = ?4 AND outcome = 'ok' ORDER BY id LIMIT 1",
+                params![
+                    project_id,
+                    run_id,
+                    crate::outcomes::FIX_AUDIT_KIND,
+                    crate::outcomes::FIX_AUDIT_NAME
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(detail
+            .and_then(|detail| serde_json::from_str::<serde_json::Value>(&detail).ok())
+            .and_then(|detail| {
+                detail
+                    .get("report")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            }))
+    }
+
     /// The reports of one print job, newest first.
     pub fn print_outcomes_of_job(
         &self,

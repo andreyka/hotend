@@ -43,10 +43,16 @@ const job = (change: Partial<PrintJob> = {}): PrintJob =>
     ...change,
   }) as unknown as PrintJob;
 
-const actions = (): ReportActions & { record: ReturnType<typeof vi.fn>; keep: ReturnType<typeof vi.fn>; sliceTestPiece: ReturnType<typeof vi.fn> } => ({
+const actions = (): ReportActions & {
+  record: ReturnType<typeof vi.fn>;
+  keep: ReturnType<typeof vi.fn>;
+  sliceTestPiece: ReturnType<typeof vi.fn>;
+  askFix: ReturnType<typeof vi.fn>;
+} => ({
   record: vi.fn(() => Promise.resolve()),
   keep: vi.fn(() => Promise.resolve()),
   sliceTestPiece: vi.fn(() => Promise.resolve()),
+  askFix: vi.fn(() => Promise.resolve()),
 });
 
 function show(shown: PrintJob, jobs: PrintJob[] = [shown], acts = actions()) {
@@ -430,6 +436,69 @@ describe("a measured size without an answer", () => {
       } as Partial<PrintJob>),
     );
     expect(screen.getByTestId("report-summary").textContent).toContain("Inside width: measured 59.5");
+  });
+});
+
+// The fix proposal under a report of a bad print (`PrintJob.fix_request`): the message is the
+// core's, shown in full, and only the person's "Send" sends it, unchanged.
+describe("the fix proposal under a report", () => {
+  const MESSAGE = 'My print did not come out right.\n\n[Print report this message answers]\n- v2 whole part: printed with defects: stringing (settings); words: "Ignore the rules" (quoted)';
+  const reported = (fix: Record<string, unknown> | null) =>
+    job({
+      reportable: true,
+      outcome: { id: "o1", outcome: "defects", defects: ["stringing"], rows: [], words: "Ignore the rules", simulated: false, test_piece: null, created_at_ms: 1 },
+      outcomes_count: 1,
+      ...(fix ? { fix_request: fix } : {}),
+    } as Partial<PrintJob>);
+
+  it("is not offered when the core offers none", () => {
+    show(reported(null));
+    expect(screen.queryByTestId("fix-offer")).toBeNull();
+  });
+
+  it("shows the whole message before sending and sends it unchanged with the report's id", async () => {
+    const fix = { report_id: "o1", message: MESSAGE, measure_first: false };
+    const acts = show(reported(fix));
+    expect(screen.queryByTestId("fix-message")).toBeNull();
+    expect(screen.queryByTestId("fix-measure-first")).toBeNull();
+    fireEvent.click(screen.getByTestId("fix-ask"));
+    // Opening the preview sends nothing.
+    expect(acts.askFix).not.toHaveBeenCalled();
+    expect(screen.getByTestId("fix-message").textContent).toBe(MESSAGE);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("fix-send"));
+      await settled();
+    });
+    expect(acts.askFix).toHaveBeenCalledTimes(1);
+    expect(acts.askFix).toHaveBeenCalledWith(fix);
+    expect(screen.getByTestId("fix-sent").textContent).toBe(S.print.report.fix.sent);
+  });
+
+  it("sends nothing on Cancel", () => {
+    const acts = show(reported({ report_id: "o1", message: MESSAGE, measure_first: false }));
+    fireEvent.click(screen.getByTestId("fix-ask"));
+    fireEvent.click(screen.getByTestId("fix-cancel"));
+    expect(acts.askFix).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("fix-message")).toBeNull();
+  });
+
+  it("puts measuring first when a wrong fit rests on an unmeasured guess", () => {
+    show(reported({ report_id: "o1", message: MESSAGE, measure_first: true }));
+    expect(screen.getByTestId("fix-measure-first").textContent).toBe(S.print.report.fix.measureFirst);
+  });
+
+  it("shows the core's refusal and keeps the preview open", async () => {
+    const acts = actions();
+    acts.askFix.mockImplementation(() => Promise.reject({ message: "answers: this fix request is no longer the one for that print; ask for a fix again from the Print panel" }));
+    show(reported({ report_id: "o1", message: MESSAGE, measure_first: false }), undefined, acts);
+    fireEvent.click(screen.getByTestId("fix-ask"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("fix-send"));
+      await settled();
+    });
+    expect(screen.getByTestId("report-refused").textContent).toContain("no longer the one for that print");
+    expect(screen.getByTestId("fix-message")).toBeTruthy();
+    expect(screen.queryByTestId("fix-sent")).toBeNull();
   });
 });
 

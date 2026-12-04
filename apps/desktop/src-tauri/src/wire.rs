@@ -1379,6 +1379,36 @@ pub struct PrintJob {
     /// core would keep them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_offer: Option<BaselineOffer>,
+    /// The fix proposal under the newest report: the message to send as the person sees it
+    /// before it goes; absent when the report asks for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_request: Option<FixRequest>,
+}
+
+/// The fix proposal under a print report (`hotend_core::outcomes::FixRequest`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct FixRequest {
+    /// The report the message answers.
+    pub report_id: String,
+    /// The message exactly as it is sent.
+    pub message: String,
+    /// True when a fit the report calls too tight or too loose rests on a guessed size it
+    /// does not measure: the measure rows and the test piece come first.
+    pub measure_first: bool,
+}
+
+/// The report of an earlier print a version was made to answer
+/// (`hotend_core::outcomes::AnsweredReport`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct AnsweredReport {
+    pub report_id: String,
+    pub job_id: String,
+    /// The version the report was about.
+    pub version: u32,
+    pub outcome: String,
+    pub defects: Vec<String>,
+    /// The day of the report, `2026-12-04`.
+    pub day: String,
 }
 
 /// A report of how a print came out, as the window sends it
@@ -1590,6 +1620,9 @@ pub struct PrintReview {
     /// `null` for the other deliveries.
     #[serde(default)]
     pub handoff: Option<HandOffTarget>,
+    /// The report of an earlier print this version was made to answer; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<AnsweredReport>,
 }
 
 /// Where a hand-off places the file, and what then opens it

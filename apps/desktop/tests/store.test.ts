@@ -176,4 +176,23 @@ describe("the Hotend store", () => {
     expect(store.getState().lastMessage).toBe("Hello");
     expect(store.getState().run).toBeNull();
   });
+
+  it("sends a typed message as answering no report, and a fix proposal with its report", async () => {
+    const message_send = vi.fn().mockResolvedValue({ run_id: "r1" });
+    const store = createHotendStore(cableBoxClient({ message_send }));
+    await store.getState().openProject(PROJECT);
+    await store.getState().sendMessage("Make it taller");
+    expect(message_send).toHaveBeenLastCalledWith(PROJECT, "Make it taller", null);
+    await store.getState().askFix({ report_id: "o1", message: "Please propose ONE change", measure_first: false });
+    expect(message_send).toHaveBeenLastCalledWith(PROJECT, "Please propose ONE change", "o1");
+    expect(store.getState().sent).toBe("Please propose ONE change");
+  });
+
+  it("rejects a fix proposal the core refuses, with its refusal", async () => {
+    const refusal: ApiError = { kind: "invalid_input", message: "answers: this fix request is no longer the one for that print", next_step: "Ask for a fix again." };
+    const store = createHotendStore(cableBoxClient({ message_send: vi.fn().mockRejectedValue(refusal) }));
+    await store.getState().openProject(PROJECT);
+    await expect(store.getState().askFix({ report_id: "o1", message: "x", measure_first: false })).rejects.toEqual(refusal);
+    expect(store.getState().run).toBeNull();
+  });
 });

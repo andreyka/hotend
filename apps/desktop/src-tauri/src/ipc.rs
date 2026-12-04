@@ -299,8 +299,10 @@ shell_commands! {
     fn doctor_report(skip_self_tests: bool) -> Wire<DoctorReport, w::DoctorReport>;
 
     // ---- the agent ----
-    /// Sends a message to the agent. The run's events arrive on the event stream.
-    fn message_send(project_id: String, text: String) -> Wire<MessageStarted, w::MessageStarted>;
+    /// Sends a message to the agent. The run's events arrive on the event stream. With
+    /// `answers` (a report's id) the message must be that report's fix proposal, byte for
+    /// byte, and the run is linked to the report.
+    fn message_send(project_id: String, text: String, answers: Option<String>) -> Wire<MessageStarted, w::MessageStarted>;
     /// Asks a run to stop. False when no such run is in progress.
     fn run_cancel(run_id: String) -> bool;
 
