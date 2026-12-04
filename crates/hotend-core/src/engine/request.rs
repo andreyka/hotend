@@ -9,6 +9,9 @@ use super::PROTOCOL_VERSION;
 
 /// The view names the engine can render.
 pub const VIEW_NAMES: [&str; 7] = ["iso", "front", "back", "left", "right", "top", "bottom"];
+/// The thumbnails of a plate, when a prepare request names a `thumbnail_color`: the
+/// pictures of a sliced file (512 x 512 but `plate_small`, 128 x 128; RGBA).
+pub const THUMBNAIL_NAMES: [&str; 4] = ["plate", "plate_small", "plate_no_light", "top"];
 
 /// One request to the engine worker. Serialises to the exact JSON of PROTOCOL.md section 3.2.
 ///
@@ -407,6 +410,11 @@ pub struct PrepareRequest {
     /// Boxes on the bed that pieces and brims stay off, at most [`MAX_KEEPOUTS`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keepouts: Vec<Keepout>,
+    /// The filament colour of the print job, `#rrggbb`: every plate then also gets its
+    /// thumbnails ([`THUMBNAIL_NAMES`]) drawn in it. Only
+    /// [`crate::settings::SpoolSettings::thumbnail_colour`] is sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_color: Option<String>,
 }
 
 impl Default for PrepareRequest {
@@ -428,6 +436,7 @@ impl Default for PrepareRequest {
             supports_room: None,
             anchor: None,
             keepouts: Vec::new(),
+            thumbnail_color: None,
         }
     }
 }

@@ -274,6 +274,10 @@ class _PlateRequest(_Request):
     # `centre`: the pieces of a plate are moved together to the middle of the reach.
     anchor: Anchor = "front_left"
     keepouts: tuple[Keepout, ...] = Field(default=(), max_length=16)
+    # The filament colour of the print job, `#rrggbb`. When given, every plate also gets
+    # its thumbnails (render.render_thumbnails) in that colour: the pictures a sliced file
+    # carries for the printer and Bambu Connect.
+    thumbnail_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
 
     @model_validator(mode="after")
     def _distinct_keepouts(self) -> _PlateRequest:

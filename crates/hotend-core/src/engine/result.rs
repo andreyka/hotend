@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{PROTOCOL_VERSION, VIEW_NAMES};
+use super::{PROTOCOL_VERSION, THUMBNAIL_NAMES, VIEW_NAMES};
 use crate::util::{is_model_name, truncate};
 
 const MAX_PARAMS: usize = 64;
@@ -478,6 +478,10 @@ pub struct Plate {
     /// `plates/<index>/views/<view>.png` by view name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub views: BTreeMap<String, String>,
+    /// `plates/<index>/thumbnails/<name>.png` by thumbnail name ([`THUMBNAIL_NAMES`]), when
+    /// the request named a `thumbnail_color`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub thumbnails: BTreeMap<String, String>,
     /// The print facts of the pieces of this plate, in the order of `items`: the object the
     /// rules read for the plate (`hotend_settings::facts::PlateFacts`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1134,6 +1138,13 @@ impl EngineResult {
                     return invalid("a plate view was not reported at its fixed path");
                 }
             }
+            for (name, path) in &plate.thumbnails {
+                if !THUMBNAIL_NAMES.contains(&name.as_str())
+                    || *path != format!("plates/{}/thumbnails/{name}.png", plate.index)
+                {
+                    return invalid("a plate thumbnail was not reported at its fixed path");
+                }
+            }
         }
         for piece in &mut self.unplaced {
             if !is_piece_name(&piece.name) || !is_piece_name(&piece.part) {
@@ -1519,6 +1530,26 @@ mod tests {
         let mut wrong_view = plate(1, "plates/1/plate.3mf", "lid");
         wrong_view["views"] = json!({"top": "plates/1/views/iso.png"});
         assert!(parse(with("plates", json!([wrong_view]))).is_err());
+        // Thumbnails: the four names only, each at its fixed path.
+        let mut thumbnails = plate(1, "plates/1/plate.3mf", "lid");
+        thumbnails["thumbnails"] = json!({"plate": "plates/1/thumbnails/plate.png",
+            "plate_small": "plates/1/thumbnails/plate_small.png"});
+        assert_eq!(
+            parse(with("plates", json!([thumbnails]))).unwrap().plates[0]
+                .thumbnails
+                .len(),
+            2
+        );
+        for wrong in [
+            json!({"plate": "plates/1/thumbnails/top.png"}),
+            json!({"plate": "plates/2/thumbnails/plate.png"}),
+            json!({"pick": "plates/1/thumbnails/pick.png"}),
+            json!({"plate": "../plate.png"}),
+        ] {
+            let mut bad = plate(1, "plates/1/plate.3mf", "lid");
+            bad["thumbnails"] = wrong.clone();
+            assert!(parse(with("plates", json!([bad]))).is_err(), "{wrong}");
+        }
 
         let questions = json!([{"requirement": "holds_strip", "text": "t".repeat(100_000),
             "guessed_params": ["width"]}]);

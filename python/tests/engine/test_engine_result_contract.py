@@ -85,6 +85,7 @@ KNOWN_USES: dict[tuple[str, str], str] = {
 OTHER_VALUES: dict[tuple[str, str], str] = {
     ("export_formats", "artifacts['stl'][part.name]"): "a map by part name, not an object",
     ("_write_plates", "plate['views'][view]"): "a map by view name, not an object",
+    ("_write_plates", "plate['thumbnails'][name]"): "a map by thumbnail name, not an object",
 }
 
 

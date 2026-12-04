@@ -214,6 +214,8 @@ def ops(tmp_path_factory, builds) -> dict[str, Job]:
 PLATE_OPS: dict[str, tuple[str | None, dict]] = {
     "prepare_cable_box": ("cable_box_asked", {
         "op": "prepare", "views": ["top"], "view_size": SMALL_VIEW}),
+    "prepare_thumbnails": ("cable_box_asked", {
+        "op": "prepare", "views": [], "threemf": False, "thumbnail_color": "#d03a2f"}),
     "prepare_twelve_lids": ("cable_box_asked", {
         "op": "prepare", "parts": ["lid"], "copies": {"lid": 12}, "nozzles": {"lid": 0},
         "views": []}),

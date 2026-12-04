@@ -432,6 +432,9 @@
         1.5
       ],
       "threemf": "plates/1/plate.3mf",
+      "thumbnails": {
+        "plate": "plates/1/thumbnails/plate.png"
+      },
       "views": {
         "top": "plates/1/views/top.png"
       }

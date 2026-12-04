@@ -912,7 +912,7 @@ def _write_plates(placed: list, printer, request, job_dir: Path, result: dict,
     from . import printfacts
     from .export import write_plate_3mf
     from .plate3mf import PlateFileError, check_names
-    from .render import render_view
+    from .render import render_thumbnails, render_view
 
     if request.threemf:
         # Piece names are the one text that reaches a plate file, and the slicer copies
@@ -927,6 +927,8 @@ def _write_plates(placed: list, printer, request, job_dir: Path, result: dict,
     count = max((p.plate for p in placed), default=0)
     plates = []
     timings["export_s"] = timings["views_s"] = 0.0
+    if request.thumbnail_color is not None:
+        timings["thumbnails_s"] = 0.0
     for number in range(1, count + 1):
         members = [p for p in placed if p.plate == number]
         folder = job_dir / PLATES_DIR / str(number)
@@ -974,9 +976,20 @@ def _write_plates(placed: list, printer, request, job_dir: Path, result: dict,
                 (folder / "views" / f"{view}.png").write_bytes(png)
                 plate["views"][view] = f"{PLATES_DIR}/{number}/views/{view}.png"
             timings["views_s"] += time.perf_counter() - started
+        if request.thumbnail_color is not None and meshes:
+            started = time.perf_counter()
+            (folder / "thumbnails").mkdir(exist_ok=True)
+            plate["thumbnails"] = {}
+            pictures = render_thumbnails(meshes, request.thumbnail_color)
+            for name, png in pictures.items():
+                (folder / "thumbnails" / f"{name}.png").write_bytes(png)
+                plate["thumbnails"][name] = f"{PLATES_DIR}/{number}/thumbnails/{name}.png"
+            timings["thumbnails_s"] += time.perf_counter() - started
         plates.append(plate)
     timings["export_s"] = round(timings["export_s"], 3)
     timings["views_s"] = round(timings["views_s"], 3)
+    if "thumbnails_s" in timings:
+        timings["thumbnails_s"] = round(timings["thumbnails_s"], 3)
     return plates
 
 

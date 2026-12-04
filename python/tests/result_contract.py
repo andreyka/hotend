@@ -31,6 +31,7 @@ PATTERNS = {
     "short_id": re.compile(r"[A-Za-z0-9_:]{1,64}\Z"),
     "color": re.compile(r"#[0-9a-fA-F]{6}\Z"),
     "view": re.compile(r"(iso|front|back|left|right|top|bottom)\Z"),
+    "thumbnail": re.compile(r"(plate|plate_small|plate_no_light|top)\Z"),
     "path": re.compile(r".{1,200}\Z"),
     "text": re.compile(r"", re.DOTALL),
 }

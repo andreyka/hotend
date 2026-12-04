@@ -99,6 +99,7 @@ impl Contract {
         if let Some((key, item)) = map(spec) {
             let key = match key {
                 "view" => "top",
+                "thumbnail" => "plate",
                 "piece" => "lid.1",
                 "text" => "key",
                 "name" => "lid",
@@ -395,6 +396,7 @@ fn entry(path: &str, value: Value, n: usize) -> Value {
             value["index"] = json!(n + 1);
             value["threemf"] = Value::Null;
             value["views"] = json!({});
+            value["thumbnails"] = json!({});
         }
         _ => {}
     }

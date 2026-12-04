@@ -178,6 +178,8 @@ def test_the_plate_ops_parse_with_their_defaults():
     assert prepare.parts is None and prepare.copies == {} and prepare.nozzles == {}
     assert (prepare.gap, prepare.margin, prepare.threemf) == (5.0, 2.0, True)
     assert prepare.views == ("iso", "top") and prepare.view_size == (768, 768)
+    assert prepare.thumbnail_color is None
+    assert parse_request({"op": "prepare", "thumbnail_color": "#D03a2f"}).thumbnail_color == "#D03a2f"
     full = parse_request({
         "op": "prepare", "context": X2D_CONTEXT, "parts": ["lid"], "copies": {"lid": 12},
         "nozzles": {"lid": 0}, "orientations": {"lid": {"up": "-z"}}, "gap": 3, "margin": 0,
@@ -205,6 +207,10 @@ def test_the_plate_ops_parse_with_their_defaults():
         {"op": "prepare", "views": ["sideways"]},
         {"op": "prepare", "view_size": [16, 16]},
         {"op": "prepare", "plate": 2},
+        {"op": "prepare", "thumbnail_color": "red"},
+        {"op": "prepare", "thumbnail_color": "#d03a2"},
+        {"op": "prepare", "thumbnail_color": "#d03a2f\n"},
+        {"op": "prepare", "thumbnail_color": "url(#x)"},
         {"op": "gauge", "cards": []},
         {"op": "gauge", "cards": [{"card": ""}]},
         {"op": "gauge", "cards": [{"card": "peg_hole", "at": [0, 0, 0]}]},

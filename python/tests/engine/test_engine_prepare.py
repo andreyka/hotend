@@ -368,6 +368,25 @@ def test_the_plate_views_show_the_bed_and_the_parts(plates):
     assert job.files() >= {"plates/1/plate.3mf", "plates/1/views/top.png", "result.json"}
 
 
+def test_a_plate_gets_its_thumbnails_only_when_a_colour_is_named(plates):
+    job = plates["prepare_thumbnails"]
+    result = ok(job)
+    (plate,) = result["plates"]
+    assert plate["thumbnails"] == {
+        name: f"plates/1/thumbnails/{name}.png"
+        for name in ("plate", "plate_small", "plate_no_light", "top")}
+    for name, side in (("plate", 512), ("plate_small", 128), ("plate_no_light", 512),
+                       ("top", 512)):
+        image = Image.open(io.BytesIO((job.dir / plate["thumbnails"][name]).read_bytes()))
+        assert (image.size, image.mode) == ((side, side), "RGBA"), name
+    assert "thumbnails_s" in result["timings"]
+    # Without a colour there are none, and no time is spent on them.
+    (plain,) = ok(plates["prepare_cable_box"])["plates"]
+    assert "thumbnails" not in plain
+    assert "thumbnails_s" not in plates["prepare_cable_box"].result["timings"]
+    assert not any("thumbnails" in path for path in plates["prepare_cable_box"].files())
+
+
 def test_twelve_lids_on_the_auxiliary_nozzle_split_into_plates_right_of_its_limit(plates):
     job = plates["prepare_twelve_lids"]
     result = ok(job)
