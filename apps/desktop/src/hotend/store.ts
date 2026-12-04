@@ -391,8 +391,11 @@ export function createHotendStore(client: CoreClient): HotendStore {
       }, wait);
     };
 
+    // A version's result never changes; what the core shows of it (its print rows and the
+    // guesses a report of a print proves) can change for every version at once. Those views
+    // are read with the result, and read again once they were forgotten (`forgetViews`).
     const readResult = async (projectId: string, number: number) => {
-      if (get().results[number] !== undefined && isOpen(projectId)) return;
+      if (get().results[number] !== undefined && get().proven[number] !== undefined && isOpen(projectId)) return;
       const detail = await client.version_get(projectId, number);
       if (isOpen(projectId))
         set((state) => ({
@@ -410,6 +413,15 @@ export function createHotendStore(client: CoreClient): HotendStore {
           printRows: { ...state.printRows, [number]: detail.print_rows ?? null },
           proven: { ...state.proven, [number]: detail.proven ?? [] },
         }));
+    };
+    // One rule for the views of every held version: forgotten whenever they may have changed
+    // for all versions at once (a saved report, kept sticking settings, the settings changed
+    // while the project was left), then read again, so no version shows a claim the core no
+    // longer makes.
+    const forgetViews = async (projectId: string) => {
+      set({ printRows: {}, proven: {} });
+      const versions = get().project?.versions ?? [];
+      await Promise.all(versions.map((version) => readResult(projectId, version.number)));
     };
     const readMesh = async (projectId: string, number: number) => {
       if (get().meshes[number] !== undefined) return;
@@ -742,6 +754,10 @@ export function createHotendStore(client: CoreClient): HotendStore {
           const known = get().runs[projectId];
           const kept = known && ["running", "error", "budget"].includes(known.status) ? known : null;
           set({ ...EMPTY_PROJECT, run: kept });
+        } else {
+          // Opened again (back from Settings, say): what the core shows of each version may
+          // have changed with the settings; the views are read again below.
+          set({ printRows: {}, proven: {} });
         }
         try {
           const detail = await client.project_get(projectId);
@@ -1078,14 +1094,15 @@ export function createHotendStore(client: CoreClient): HotendStore {
         const projectId = openId();
         if (projectId === undefined) return;
         await readJobs(projectId);
-        const current = get().project?.project.current_version ?? null;
-        if (current !== null) await readRows(projectId, current);
+        await forgetViews(projectId);
       },
 
       async keepBaseline(jobId) {
         await client.baseline_keep(jobId);
         const projectId = openId();
-        if (projectId !== undefined) await readJobs(projectId);
+        if (projectId === undefined) return;
+        await readJobs(projectId);
+        await forgetViews(projectId);
       },
 
       async stopPrint(jobId) {

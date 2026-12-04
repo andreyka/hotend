@@ -9,7 +9,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CoreContext, HostProvider } from "@/host/core-context";
-import type { PrintJob, ProvenGuess } from "@/lib/core";
+import type { PrintJob, ProvenGuess, SliceOutcome } from "@/lib/core";
 import { HotendProvider, useHotend, useHotendStore } from "@/hotend/context";
 import { PrintPanel, ProvenGuesses, provenLine } from "@/hotend/inspector/PrintPanel";
 import { FitFollowups, PrintReport, type ReportActions } from "@/hotend/inspector/PrintReport";
@@ -524,8 +524,13 @@ describe("the report in the Print panel", () => {
     expect(baseline_keep).toHaveBeenCalledWith("job-1");
   });
 
-  it("asks nothing under a print that is still pending", async () => {
+  it("asks nothing under a print the file check rejected", async () => {
     await panel(cableBoxClient({ print_jobs: vi.fn(() => Promise.resolve([job({ status: "rejected", reportable: false, report_rows: [] })])) }));
+    expect(screen.queryByTestId("report-form")).toBeNull();
+  });
+
+  it("asks nothing under a print that is still pending", async () => {
+    await panel(cableBoxClient({ print_jobs: vi.fn(() => Promise.resolve([job({ status: "pending", reportable: false, report_rows: [] })])) }));
     expect(screen.queryByTestId("report-form")).toBeNull();
   });
 });
@@ -552,3 +557,77 @@ describe("the proven guesses of a version", () => {
     expect(store.getState().proven[current]).toEqual(proven);
   });
 });
+
+describe("what a report changes for the versions the window holds", () => {
+  const provenOf = (name: string, day: string): ProvenGuess => ({
+    guess: { name, label: name, value: 60, unit: "mm", note: null, requirement: null },
+    day,
+    test_piece: null,
+    delivery: "export_to_folder",
+    version: 1,
+  });
+
+  /** A client whose versions' proven lists and rows are what `now` says when asked. */
+  function changing(now: Record<number, ProvenGuess[]>, extra: Partial<ReturnType<typeof cableBoxClient>> = {}) {
+    const base = cableBoxClient();
+    return cableBoxClient({
+      version_get: ((project: string, number: number) =>
+        base.version_get(project, number).then((detail) => ({ ...detail, proven: now[number] ?? [] }))) as never,
+      ...extra,
+    });
+  }
+
+  it("shows an older version's proven list as the core gives it after a saved report", async () => {
+    const now: Record<number, ProvenGuess[]> = { 1: [provenOf("width", "2026-12-01")] };
+    const store = createHotendStore(
+      changing(now, {
+        print_outcome_record: vi.fn(() => Promise.resolve(job())) as never,
+        print_jobs: vi.fn(() => Promise.resolve([job()])),
+      }),
+    );
+    await store.getState().openProject(PROJECT);
+    await settled();
+    expect(store.getState().proven[1]?.map((entry) => entry.guess.name)).toEqual(["width"]);
+    // The report reopens the width and proves the depth, for version 1 too.
+    now[1] = [provenOf("depth", "2026-12-02")];
+    await store.getState().recordOutcome("job-1", { outcome: "fine", defects: [], rows: [], words: null });
+    await settled();
+    expect(store.getState().proven[1]?.map((entry) => entry.guess.name)).toEqual(["depth"]);
+  });
+
+  it("reads every version's views again when the project is opened again, as after Settings", async () => {
+    const now: Record<number, ProvenGuess[]> = { 1: [provenOf("width", "2026-12-01")] };
+    const store = createHotendStore(changing(now));
+    await store.getState().openProject(PROJECT);
+    await settled();
+    now[1] = [];
+    await store.getState().openProject(PROJECT);
+    await settled();
+    expect(store.getState().proven[1]).toEqual([]);
+  });
+
+  it("keeps a version's proven list as the core gives it after a slice of it", async () => {
+    const now: Record<number, ProvenGuess[]> = {};
+    const store = createHotendStore(
+      changing(now, {
+        slice_run: vi.fn(() =>
+          Promise.resolve({
+            record: { project_id: PROJECT, version: 2, profile_hash: "h", profile: "p", summary: null, job: {}, created_at_ms: 1 },
+            summary: { status: "ok", output: "a.gcode.3mf", sha256: "s", time_s: 60, filament: [], layers: 4, warnings: [], slicer: { name: "x", version: "1" } },
+            preparation: null,
+            output_path: "/data/a.gcode.3mf",
+          } as unknown as SliceOutcome),
+        ),
+      }),
+    );
+    await store.getState().openProject(PROJECT);
+    await settled();
+    expect(store.getState().proven[2]).toEqual([]);
+    // The core now claims a guess for version 2; the slice reads its rows and proofs again.
+    now[2] = [provenOf("width", "2026-12-03")];
+    await store.getState().sliceNow();
+    await settled();
+    expect(store.getState().proven[2]?.map((entry) => entry.guess.name)).toEqual(["width"]);
+  });
+});
+
