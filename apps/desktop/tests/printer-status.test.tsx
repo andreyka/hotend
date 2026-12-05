@@ -61,6 +61,7 @@ const status = (change: Partial<LanPrinterStatus> = {}): LanPrinterStatus => ({
   reports: 4,
   job_id: JOB.id,
   matched_name: "Print_2-v2",
+  matched_by: "file",
   connected: true,
   ended: null,
   ...change,
@@ -161,6 +162,18 @@ describe("the printer status of a handed-off print", () => {
     expect(screen.getByTestId("followed-problems").textContent).toContain("The nozzle temperature is abnormal");
     expect(screen.getByTestId("followed-problems").textContent).toContain("0300_0100_0001_0002");
     expect(facts).toContain(S.print.followed.fromPrinter);
+    expect(screen.queryByTestId("followed-by-name")).toBeNull();
+  });
+
+  it("says a job matched only by its name may not be the checked file", async () => {
+    await show(
+      standInPending({
+        printer_lan_get: vi.fn(() => Promise.resolve(setup())),
+        printer_watch_latest: vi.fn(() => Promise.resolve(status({ matched_by: "name", matched_name: "Print_2-v2-0a1b2c3d" }))),
+      }),
+    );
+    expect(screen.getByTestId("followed").getAttribute("data-state")).toBe("following");
+    expect(screen.getByTestId("followed-by-name").textContent).toBe(S.print.followed.byNameOnly);
   });
 
   it("follows the printer's reports as they come, and says when a report is not this job's", async () => {

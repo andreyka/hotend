@@ -58,6 +58,11 @@ export function FollowedFacts({ status }: { status: LanPrinterStatus }) {
         <Fact label={F.bed}>{F.temperature(status.bed.current_c, status.bed.target_c)}</Fact>
         {status.chamber.current_c !== null ? <Fact label={F.chamber}>{F.temperature(status.chamber.current_c, status.chamber.target_c)}</Fact> : null}
       </dl>
+      {status.matched_by === "name" ? (
+        <p className="t-ui text-app-text-2" data-testid="followed-by-name">
+          {F.byNameOnly}
+        </p>
+      ) : null}
       {state.problems.length > 0 ? (
         <div className="space-y-1" data-testid="followed-problems">
           <p className="t-ui text-app-text-2">{F.problems}</p>

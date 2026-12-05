@@ -306,7 +306,7 @@ impl PrintService {
         }
         let SliceDeclaration { declared, .. } = self.declaration(slice, &summary)?;
         let project = self.shared.store.project(&slice.project_id)?;
-        let name = job_name(&project.name, slice.version);
+        let name = job_name(&project.name, slice.version, "");
         let checked = self
             .check_file(
                 version_dir.join("slice").join(&slice.profile_hash),
@@ -342,7 +342,7 @@ impl PrintService {
     ) -> Result<CheckedJob, PrintError> {
         let SliceDeclaration { declared, .. } = self.declaration(slice, test)?;
         let project = self.shared.store.project(&slice.project_id)?;
-        let name = job_name(&project.name, slice.version);
+        let name = job_name(&project.name, slice.version, "");
         let checked = self
             .check_file(project_dir, test.output.clone(), name, declared)
             .await?

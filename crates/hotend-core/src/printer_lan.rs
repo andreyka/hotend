@@ -724,7 +724,7 @@ mod tests {
 
     use super::*;
     use crate::core::{Core, CoreConfig, SecretBackend};
-    use crate::printing::{CoreEvent, PrintEvent, PrintJobDetail};
+    use crate::printing::{CoreEvent, MatchedBy, PrintEvent, PrintJobDetail};
     use crate::runtime::PythonRuntime;
     use crate::secrets::MemorySecretStore;
     use crate::store::{NewVersion, SliceRecord, VersionStatus};
@@ -1007,6 +1007,16 @@ mod tests {
 
     /// A job handed off to Bambu Connect whose placed file is `path`.
     fn handed_off_job(core: &Core, path: &str, version: u32) -> String {
+        handed_off_job_with_layers(core, path, version, None)
+    }
+
+    /// A job handed off to Bambu Connect, its checked file having `layers` layers.
+    fn handed_off_job_with_layers(
+        core: &Core,
+        path: &str,
+        version: u32,
+        layers: Option<u32>,
+    ) -> String {
         let store = core.store_for_tests();
         let data = crate::paths::DataDir::resolve(Some(core.data_dir())).unwrap();
         let project = match store.list_projects().unwrap().into_iter().next() {
@@ -1046,6 +1056,7 @@ mod tests {
             message: Some("saved to the hand-off folder".into()),
             path: Some(path.into()),
             link: Some("bambu-connect://import-file?path=x".into()),
+            layers,
             ..PrintJobDetail::default()
         };
         store
@@ -1136,6 +1147,7 @@ mod tests {
         assert_eq!(running.state.progress_percent, Some(40));
         assert_eq!(running.state.remaining_minutes, Some(25));
         assert_eq!(running.matched_name.as_deref(), Some("Box-v3-0123abcd"));
+        assert_eq!(running.matched_by, Some(MatchedBy::File));
         assert_eq!(printer[1].bed.current_c, Some(55.0));
         assert_eq!(printer[1].chamber.current_c, Some(31.0));
         assert_eq!(
@@ -1286,5 +1298,215 @@ mod tests {
         );
         assert!(!shown.contains(CODE));
         assert_eq!(core.printer_lan_key_status().await.unwrap(), "secret_store");
+    }
+
+    const HASH_A: &str = "00112233445566778899aabbccddeeff";
+    const HASH_B: &str = "ffeeddccbbaa99887766554433221100";
+
+    /// The `job_id` of every `Printer` event of a session.
+    fn printer_jobs(seen: &[CoreEvent]) -> Vec<Option<String>> {
+        seen.iter()
+            .filter_map(|event| match event {
+                CoreEvent::Printer { status } => Some(status.job_id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The messages of the job's `Status` events in a session.
+    fn status_messages(seen: &[CoreEvent], job_id: &str) -> Vec<String> {
+        seen.iter()
+            .filter_map(|event| match event {
+                CoreEvent::Print {
+                    job_id: id,
+                    event: PrintEvent::Status { job },
+                    ..
+                } if id == job_id => job.detail.message.clone(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_job_is_followed_by_its_label_when_the_layer_counts_do_not_disagree() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        core.printer_lan_key_set(CODE.into()).await.unwrap();
+        core.printer_lan_set("192.168.1.50", SERIAL).await.unwrap();
+        // The printer was seen once (2026-12-04) reporting a hand-off by its label alone,
+        // without the hash of the placed file's name.
+        let path = format!("/mnt/d/Models/Hotend/Tray-v2-0a1b2c3d-{HASH_A}.gcode.3mf");
+        let job_id = handed_off_job_with_layers(&core, &path, 1, Some(40));
+        let mut events = core.events();
+
+        // Equal layer counts: matched by the name, and the words say how.
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Tray-v2-0a1b2c3d", "mc_percent": 10, "layer_num": 4,
+                "total_layer_num": 40}}"#,
+        ])))
+        .unwrap();
+        let seen = until_ended(&mut events).await;
+        let running = seen
+            .iter()
+            .find_map(|event| match event {
+                CoreEvent::Printer { status } if status.connected => Some(status.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(running.job_id.as_deref(), Some(job_id.as_str()));
+        assert_eq!(running.matched_by, Some(MatchedBy::Name));
+        let message = core
+            .print_status(&job_id)
+            .await
+            .unwrap()
+            .detail
+            .message
+            .unwrap();
+        assert!(
+            message.contains(
+                "matched only by the job name `Tray-v2-0a1b2c3d` and its layer count (40)"
+            ) && message.contains("the print may not be the checked file")
+                && !message.contains("matched by the job name"),
+            "{message}"
+        );
+
+        // Unequal layer counts: not this job, only the printer's status.
+        let before = core.print_status(&job_id).await.unwrap();
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Tray-v2-0a1b2c3d", "mc_percent": 20,
+                "total_layer_num": 41}}"#,
+        ])))
+        .unwrap();
+        let seen = until_ended(&mut events).await;
+        assert!(printer_jobs(&seen).iter().all(Option::is_none));
+        assert!(status_messages(&seen, &job_id).is_empty());
+        assert_eq!(core.print_status(&job_id).await.unwrap(), before);
+
+        // The printer's count unknown: matched on the name alone, and the words say so; a
+        // later report with an unequal count ends the match and says why.
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Tray-v2-0a1b2c3d", "mc_percent": 30}}"#,
+            r#"{"print": {"command": "push_status", "total_layer_num": 41,
+                "mc_percent": 31}}"#,
+            r#"{"print": {"command": "push_status", "mc_percent": 32}}"#,
+        ])))
+        .unwrap();
+        let seen = until_ended(&mut events).await;
+        assert_eq!(
+            printer_jobs(&seen),
+            [Some(job_id.clone()), None, None, None],
+            "matched, released by the unequal count, then the printer's status only"
+        );
+        let messages = status_messages(&seen, &job_id);
+        assert!(
+            messages.iter().any(|m| m.contains(
+                "matched only by the job name `Tray-v2-0a1b2c3d` alone (the layer counts could \
+                 not be compared)"
+            )),
+            "{messages:?}"
+        );
+        let job = core.print_status(&job_id).await.unwrap();
+        assert_eq!(job.status, "handed_off");
+        assert_eq!(
+            job.detail.message.as_deref(),
+            Some(
+                "no longer followed: the printer's job `Tray-v2-0a1b2c3d` has 41 layers and \
+                 the checked file has 40, so it is not this job"
+            )
+        );
+        assert_eq!(messages.last(), job.detail.message.as_ref());
+        assert_eq!(
+            job.detail.progress_percent,
+            Some(30),
+            "nothing after the release"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_label_matches_one_recent_job_only_and_never_stands_for_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        core.printer_lan_key_set(CODE.into()).await.unwrap();
+        core.printer_lan_set("192.168.1.50", SERIAL).await.unwrap();
+        let mut events = core.events();
+
+        // Older than 14 days: the label no longer matches; the full name still does.
+        let old = handed_off_job_with_layers(
+            &core,
+            &format!("/h/Lamp-v1-11223344-{HASH_A}.gcode.3mf"),
+            1,
+            Some(10),
+        );
+        let fifteen_days = 15 * 24 * 60 * 60 * 1000;
+        core.store_for_tests()
+            .set_print_job_created_for_tests(&old, now_ms() - fifteen_days)
+            .unwrap();
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Lamp-v1-11223344", "total_layer_num": 10}}"#,
+        ])))
+        .unwrap();
+        assert!(
+            printer_jobs(&until_ended(&mut events).await)
+                .iter()
+                .all(Option::is_none)
+        );
+        let full = format!(
+            r#"{{"print": {{"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Lamp-v1-11223344-{HASH_A}", "total_layer_num": 10}}}}"#
+        );
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[full.as_str()])))
+            .unwrap();
+        let seen = until_ended(&mut events).await;
+        let matched: Vec<_> = seen
+            .iter()
+            .filter_map(|event| match event {
+                CoreEvent::Printer { status } if status.connected => {
+                    Some((status.job_id.clone(), status.matched_by))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(matched, [(Some(old.clone()), Some(MatchedBy::File))]);
+
+        // Two recent jobs with the same label: neither is claimed.
+        let first = handed_off_job_with_layers(
+            &core,
+            &format!("/h/Cup-v1-55667788-{HASH_A}.gcode.3mf"),
+            2,
+            Some(12),
+        );
+        let second = handed_off_job_with_layers(
+            &core,
+            &format!("/h/Cup-v1-55667788-{HASH_B}.gcode.3mf"),
+            3,
+            Some(12),
+        );
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Cup-v1-55667788", "total_layer_num": 12}}"#,
+        ])))
+        .unwrap();
+        let seen = until_ended(&mut events).await;
+        assert!(printer_jobs(&seen).iter().all(Option::is_none));
+        for job_id in [&first, &second] {
+            assert_eq!(core.print_status(job_id).await.unwrap().detail.phase, None);
+        }
+
+        // A label is not a placed name: one job whose label is the printer's whole name
+        // with a hash on it is not matched by a name that only begins the same.
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Cup-v1", "total_layer_num": 12}}"#,
+        ])))
+        .unwrap();
+        assert!(
+            printer_jobs(&until_ended(&mut events).await)
+                .iter()
+                .all(Option::is_none)
+        );
     }
 }

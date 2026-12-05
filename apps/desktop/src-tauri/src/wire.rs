@@ -1408,6 +1408,9 @@ pub struct PrintJobDetail {
     pub opened: Option<bool>,
     /// What was asked to open it.
     pub opener: Option<String>,
+    /// The checked file's layer count, kept at a hand-off to compare with what a printer
+    /// reports.
+    pub layers: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]
@@ -1840,9 +1843,21 @@ pub struct LanPrinterStatus {
     /// The handed-off job these reports were matched to; `null`: the printer's status only.
     pub job_id: Option<String>,
     pub matched_name: Option<String>,
+    /// How the reports were tied to the job, when they were.
+    pub matched_by: Option<MatchedBy>,
     pub connected: bool,
     /// Why the session ended, once it did.
     pub ended: Option<String>,
+}
+
+/// How a printer's report was tied to a handed-off job (`hotend_core::MatchedBy`): by the
+/// placed file's name, hash included, or by the job's label alone (the print may then not be
+/// the checked file).
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchedBy {
+    File,
+    Name,
 }
 
 // ---- editable Bambu Studio projects ------------------------------------------------------

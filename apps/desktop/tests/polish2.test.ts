@@ -50,7 +50,7 @@ const job = (status: string, version: number, simulated = true): PrintJob =>
     delivery: "simulated_printer",
     created_at_ms: 1,
     updated_at_ms: 2,
-    detail: { simulated, phase: "printing", headline: null, progress_percent: 52, remaining_minutes: 102, message: "The simulated print cancelled; nothing was printed.", problems: [], findings: [], link: null, path: null, windows_path: null, opened: null, opener: null },
+    detail: { simulated, phase: "printing", headline: null, progress_percent: 52, remaining_minutes: 102, message: "The simulated print cancelled; nothing was printed.", problems: [], findings: [], link: null, path: null, windows_path: null, opened: null, opener: null, layers: null },
   }) as PrintJob;
 
 describe("the Print stage while the design moves on (the plate was empty at 52 %)", () => {

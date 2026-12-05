@@ -744,6 +744,8 @@ export type LanPrinterStatus = {
 	/**  The handed-off job these reports were matched to; `null`: the printer's status only. */
 	job_id: string | null,
 	matched_name: string | null,
+	/**  How the reports were tied to the job, when they were. */
+	matched_by: MatchedBy | null,
 	connected: boolean,
 	/**  Why the session ended, once it did. */
 	ended: string | null,
@@ -770,6 +772,13 @@ export type LintFinding = {
 };
 
 export type LintSeverity = "error" | "warning";
+
+/**
+ *  How a printer's report was tied to a handed-off job (`hotend_core::MatchedBy`): by the
+ *  placed file's name, hash included, or by the job's label alone (the print may then not be
+ *  the checked file).
+ */
+export type MatchedBy = "file" | "name";
 
 export type MaterialContext = {
 	id: string,
@@ -1037,6 +1046,11 @@ export type PrintJobDetail = {
 	opened: boolean | null,
 	/**  What was asked to open it. */
 	opener: string | null,
+	/**
+	 *  The checked file's layer count, kept at a hand-off to compare with what a printer
+	 *  reports.
+	 */
+	layers: number | null,
 };
 
 /**  A report of how a print came out, as the person made it. */

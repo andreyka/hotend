@@ -1001,6 +1001,8 @@ export const S = {
       notThisJobDetail: (name: string | null) =>
         name ? `The printer reports another job: ${name}.` : "The printer reports no job Hotend handed off.",
       notFollowing: "Hotend is not listening to the printer.",
+      byNameOnly:
+        "Matched only by the name Hotend gave this job, without the file's full hash: this print may not be the checked file.",
       follow: "Follow the printer",
       waiting: "Listening. The printer has not reported yet.",
       notAvailable: "Printer status is not available in this window yet.",

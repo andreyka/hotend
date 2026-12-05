@@ -2,12 +2,22 @@
 //! ([`crate::printer_lan`]), and the handed-off job they belong to.
 //!
 //! Guarantees:
-//! - A report is tied to a Hotend job only when the name the printer reports for its job
-//!   (`subtask_name` when it gives one, else the stem of the file it prints) is exactly,
-//!   case included, the name of the file a Bambu Connect hand-off placed, and exactly one
-//!   handed-off job has that name. The file's name carries its hash, so two jobs share it
-//!   only when they hand off the same file. Anything else is the printer's status, shown as
-//!   such and never claimed as Hotend's job.
+//! - A report is tied to a Hotend job in one of two ways, by the name the printer reports
+//!   for its job (`subtask_name` when it gives one, else the stem of the file it prints),
+//!   compared exactly, case included:
+//!   - by its file ([`MatchedBy::File`]): the name is that of the file a Bambu Connect
+//!     hand-off placed, and exactly one handed-off job has it. The file's name carries its
+//!     hash, so two jobs share it only when they hand off the same file;
+//!   - by its name ([`MatchedBy::Name`]): no placed file has the name, but it is the label
+//!     Hotend gave exactly one handed-off job of the last [`NAME_MATCH_DAYS`] days (the
+//!     placed file's name without its `-<32 hex>` hash). Bambu software was seen once
+//!     (2026-12-04) to report a job by `<label>.3mf`, the hash dropped. When the printer
+//!     reports a total layer count and the checked file's is known, the two must be equal;
+//!     unequal is no match, and a later report that makes them unequal ends the match.
+//!     Unknown on either side leaves the match on the name alone, and its words say so. A
+//!     name match is never called the checked file.
+//!
+//!   Anything else is the printer's status, shown as such and never claimed as Hotend's job.
 //! - Once a session's follower matched a job it stays with it: a later report naming
 //!   another job is shown as the printer's status only and neither updates that job nor
 //!   moves the match to another one.
@@ -34,6 +44,19 @@ use crate::util::truncate;
 const HANDED_OFF: &str = "handed_off";
 /// Most handed-off jobs looked at for a match, newest first.
 const MATCH_WINDOW: u32 = 200;
+/// How many days back a job is matched by its label alone.
+pub(crate) const NAME_MATCH_DAYS: i64 = 14;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// How a printer's report was tied to a handed-off job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchedBy {
+    /// The name of the file the hand-off placed, hash included.
+    File,
+    /// The job's label alone, without the file's hash (and its layer count, when known).
+    Name,
+}
 
 /// A temperature and its target, °C.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -68,6 +91,8 @@ pub struct LanPrinterStatus {
     pub job_id: Option<String>,
     /// The name that matched, when one did.
     pub matched_name: Option<String>,
+    /// How it matched, when one did.
+    pub matched_by: Option<MatchedBy>,
     /// Whether the session with the printer is up.
     pub connected: bool,
     /// Why it ended, once it did.
@@ -87,6 +112,14 @@ pub(crate) fn job_key(text: &str) -> Option<String> {
     (!stem.is_empty()).then(|| stem.to_owned())
 }
 
+/// The label Hotend gave a job: its placed file's name (a [`job_key`]) without the trailing
+/// `-` and 32 hex digits of the file's hash. `None` for a name without that hash.
+pub(crate) fn label_of(key: &str) -> Option<&str> {
+    let (label, hash) = key.rsplit_once('-')?;
+    (!label.is_empty() && hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then_some(label)
+}
+
 /// The name the printer reports for its job: `subtask_name` when it gives one, else the
 /// stem of `gcode_file`. Never both: a report is matched by one name only.
 fn reported_key(status: &PrinterStatus) -> Option<String> {
@@ -100,8 +133,16 @@ fn reported_key(status: &PrinterStatus) -> Option<String> {
 struct Matched {
     job_id: String,
     name: String,
+    by: MatchedBy,
+    /// The checked file's layer count, when the hand-off kept it.
+    file_layers: Option<u32>,
     tracker: JobTracker,
     ended: bool,
+}
+
+/// Whether two layer counts leave a name match standing: equal, or either unknown.
+fn layers_agree(printer: Option<u32>, file: Option<u32>) -> bool {
+    !matches!((printer, file), (Some(printer), Some(file)) if printer != file)
 }
 
 /// Turns a printer's reports into [`LanPrinterStatus`] values and, for a report matched to
@@ -132,8 +173,18 @@ impl Follower {
         if self.matched.is_none()
             && let Some(name) = &name
         {
-            self.matched = self.find(name);
+            self.matched = self.find(name, status.total_layers);
             newly = self.matched.is_some();
+        }
+        // A name match whose layer counts turn out unequal ends: the print is not that job.
+        let unequal = self.matched.as_ref().is_some_and(|matched| {
+            matched.by == MatchedBy::Name
+                && !matched.ended
+                && name.as_deref() == Some(matched.name.as_str())
+                && !layers_agree(status.total_layers, matched.file_layers)
+        });
+        if unequal && let Some(matched) = self.matched.take() {
+            self.release(&matched, status.total_layers);
         }
         // Once matched, this follower stays with that job for the session: a report naming
         // another job (or none) is the printer's status only. It neither changes the matched
@@ -146,7 +197,7 @@ impl Follower {
         let mut shown = None;
         if ours && let Some(mut matched) = self.matched.take() {
             self.follow(&mut matched, status, &state, newly, ended.as_deref());
-            shown = Some((matched.job_id.clone(), matched.name.clone()));
+            shown = Some((matched.job_id.clone(), matched.name.clone(), matched.by));
             self.matched = Some(matched);
         }
         let view = LanPrinterStatus {
@@ -168,8 +219,9 @@ impl Follower {
                 target_c: status.chamber.target,
             },
             reports: status.reports,
-            matched_name: shown.as_ref().map(|(_, name)| name.clone()),
-            job_id: shown.map(|(job_id, _)| job_id),
+            matched_name: shown.as_ref().map(|(_, name, _)| name.clone()),
+            matched_by: shown.as_ref().map(|(_, _, by)| *by),
+            job_id: shown.map(|(job_id, _, _)| job_id),
             connected,
             ended,
             state,
@@ -180,30 +232,82 @@ impl Follower {
         view
     }
 
-    /// The one handed-off job whose placed file has exactly the name `name` (case
-    /// included); none when no job or more than one has.
-    fn find(&self, name: &str) -> Option<Matched> {
+    /// The handed-off job `name` belongs to (case included): the one whose placed file has
+    /// exactly that name; else, when no placed file has it, the one job of the last
+    /// [`NAME_MATCH_DAYS`] days whose label it is, provided the layer counts agree
+    /// (`printer_layers` against the checked file's). None when no job or more than one has.
+    fn find(&self, name: &str, printer_layers: Option<u32>) -> Option<Matched> {
         let jobs = self
             .shared
             .store
             .print_jobs_with_status(HANDED_OFF, MATCH_WINDOW)
             .ok()?;
-        let mut found = jobs.into_iter().filter_map(|job| {
-            let detail: PrintJobDetail = serde_json::from_value(job.detail.clone()).ok()?;
-            let placed = detail.path.as_ref()?.file_name()?.to_str()?.to_owned();
-            let placed = job_key(&placed)?;
-            (placed == name).then_some((job.id, placed))
-        });
-        let (job_id, name) = found.next()?;
-        if found.next().is_some() {
+        let placed: Vec<(String, i64, String, Option<u32>)> = jobs
+            .into_iter()
+            .filter_map(|job| {
+                let detail: PrintJobDetail = serde_json::from_value(job.detail.clone()).ok()?;
+                let placed = detail.path.as_ref()?.file_name()?.to_str()?.to_owned();
+                Some((job.id, job.created_at_ms, job_key(&placed)?, detail.layers))
+            })
+            .collect();
+        let by_file: Vec<_> = placed.iter().filter(|(_, _, key, _)| key == name).collect();
+        let (found, by) = if by_file.is_empty() {
+            let since = crate::util::now_ms() - NAME_MATCH_DAYS * DAY_MS;
+            let by_name: Vec<_> = placed
+                .iter()
+                .filter(|(_, at, key, _)| *at >= since && label_of(key) == Some(name))
+                .collect();
+            (by_name, MatchedBy::Name)
+        } else {
+            (by_file, MatchedBy::File)
+        };
+        let [(job_id, _, _, file_layers)] = found.as_slice() else {
+            return None;
+        };
+        if by == MatchedBy::Name && !layers_agree(printer_layers, *file_layers) {
             return None;
         }
         Some(Matched {
-            job_id,
-            name,
+            job_id: job_id.clone(),
+            name: name.to_owned(),
+            by,
+            file_layers: *file_layers,
             tracker: JobTracker::new(),
             ended: false,
         })
+    }
+
+    /// Ends a name match whose layer counts turned out unequal: the job's detail says so,
+    /// and the reports are the printer's status from here on.
+    fn release(&self, matched: &Matched, printer_layers: Option<u32>) {
+        let Ok(job) = self.shared.store.print_job(&matched.job_id) else {
+            return;
+        };
+        let mut detail: PrintJobDetail =
+            serde_json::from_value(job.detail.clone()).unwrap_or_default();
+        detail.message = Some(format!(
+            "no longer followed: the printer's job `{}` has {} layers and the checked file \
+             has {}, so it is not this job",
+            truncate(&matched.name, 120),
+            printer_layers.map_or_else(|| "an unknown number of".to_owned(), |n| n.to_string()),
+            matched
+                .file_layers
+                .map_or_else(|| "an unknown number".to_owned(), |n| n.to_string()),
+        ));
+        if let Ok((job, true)) = self.shared.store.update_print_job(
+            &job.id,
+            &[HANDED_OFF],
+            HANDED_OFF,
+            None,
+            &json!(detail),
+        ) {
+            self.shared.emit(
+                &job,
+                PrintEvent::Status {
+                    job: Box::new(self.shared.shown(job.clone())),
+                },
+            );
+        }
     }
 
     fn follow(
@@ -266,11 +370,26 @@ impl Follower {
         detail.headline = Some(state.headline.clone());
         detail.progress_percent = state.progress_percent;
         detail.remaining_minutes = state.remaining_minutes;
-        let source = format!(
-            "followed from the printer's own status reports, matched by the job name `{}`; \
-             Hotend did not start this print and sends the printer nothing",
-            truncate(&matched.name, 120)
-        );
+        let source = match matched.by {
+            MatchedBy::File => format!(
+                "followed from the printer's own status reports, matched by the job name `{}`; \
+                 Hotend did not start this print and sends the printer nothing",
+                truncate(&matched.name, 120)
+            ),
+            MatchedBy::Name => {
+                let layers = match (status.total_layers, matched.file_layers) {
+                    (Some(layers), Some(_)) => format!(" and its layer count ({layers})"),
+                    _ => " alone (the layer counts could not be compared)".to_owned(),
+                };
+                format!(
+                    "followed from the printer's own status reports, matched only by the job \
+                     name `{}`{layers}: the name Hotend gave this job, without the file's full \
+                     hash, so the print may not be the checked file; Hotend did not start this \
+                     print and sends the printer nothing",
+                    truncate(&matched.name, 120)
+                )
+            }
+        };
         detail.message = Some(match (&outcome, session_ended) {
             (Some(JobOutcome::Finished), _) => {
                 format!("the printer reports this job finished ({source})")
@@ -311,6 +430,44 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_is_the_placed_name_without_its_hash() {
+        let hash = "0123456789abcdef0123456789ABCDEF";
+        assert_eq!(label_of(&format!("Box-v3-{hash}")), Some("Box-v3"));
+        assert_eq!(
+            label_of(&format!("Box-v3-0a1b2c3d-{hash}")),
+            Some("Box-v3-0a1b2c3d")
+        );
+        assert_eq!(label_of("Box-v3"), None, "no hash: not a placed name");
+        assert_eq!(label_of(&format!("Box-v3-{}", &hash[1..])), None);
+        assert_eq!(label_of(&format!("-{hash}")), None);
+        assert_eq!(label_of(&format!("Box-{}", "g".repeat(32))), None);
+    }
+
+    #[test]
+    fn a_new_label_carries_eight_hex_of_the_file_hash() {
+        let sha = "0A1B2C3D4E5F60718293a4b5c6d7e8f90A1B2C3D4E5F60718293a4b5c6d7e8f9";
+        assert_eq!(crate::printing::job_name("Box", 3, sha), "Box-v3-0a1b2c3d");
+        assert_eq!(
+            crate::printing::job_name("My box!", 1, sha),
+            "My_box_-v1-0a1b2c3d"
+        );
+        assert_eq!(
+            crate::printing::job_name("Box", 3, ""),
+            "Box-v3",
+            "project files keep their names"
+        );
+    }
+
+    #[test]
+    fn layer_counts_agree_when_equal_or_either_is_unknown() {
+        assert!(layers_agree(Some(40), Some(40)));
+        assert!(layers_agree(None, Some(40)));
+        assert!(layers_agree(Some(40), None));
+        assert!(layers_agree(None, None));
+        assert!(!layers_agree(Some(40), Some(41)));
+    }
 
     #[test]
     fn a_job_is_known_by_its_file_name_without_folders_and_ending() {

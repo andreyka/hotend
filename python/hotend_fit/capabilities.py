@@ -63,7 +63,7 @@ def use_contract() -> dict:
     TEST_PIECES name), `measure` (a guessed, web or measured PARAMS size the maker measures)
     or `cannot_check` (why, one line the maker reads). A requirement of kind dimension is no
     proof. A caveat is answered by `handled_by` (a characteristic id) or `accepted` (why it
-    does not matter here). At most 12 characteristics and 8 caveats; each text one plain line.
+    does not matter here). At most 12 characteristics and 12 caveats; each text one plain line.
     Every build reports each characteristic's state (checked, on_guess, not_met, question,
     not_checked, to_test, to_measure, measured, cannot_check, not_declared) with the next
     step: keep the open ones in mind and settle them. A tie that does not resolve is a model

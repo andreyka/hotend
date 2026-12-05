@@ -1331,6 +1331,20 @@ impl Store {
             .collect()
     }
 
+    /// Moves a print job's creation time, for tests of time windows.
+    #[cfg(test)]
+    pub(crate) fn set_print_job_created_for_tests(
+        &self,
+        id: &str,
+        created_at_ms: i64,
+    ) -> Result<(), StoreError> {
+        self.lock().execute(
+            "UPDATE pending_print_jobs SET created_at_ms = ?2 WHERE id = ?1",
+            params![id, created_at_ms],
+        )?;
+        Ok(())
+    }
+
     /// One print job.
     pub fn print_job(&self, id: &str) -> Result<PendingPrintJob, StoreError> {
         let row = self

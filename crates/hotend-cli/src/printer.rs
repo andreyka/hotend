@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use clap::Subcommand;
 use hotend_core::{
-    Core, CoreEvent, LanPrinterStatus, PrinterCertificate, PrinterLanSetup, SecretBackend,
+    Core, CoreEvent, LanPrinterStatus, MatchedBy, PrinterCertificate, PrinterLanSetup,
+    SecretBackend,
 };
 use zeroize::Zeroizing;
 
@@ -249,6 +250,12 @@ pub fn status_lines(status: &LanPrinterStatus) -> Vec<String> {
         .as_deref()
         .map_or_else(|| "none reported".to_owned(), render::clean);
     lines.push(match (&status.job_id, &status.matched_name) {
+        (Some(id), Some(name)) if status.matched_by == Some(MatchedBy::Name) => format!(
+            "job:       {job} (the Hotend job {id} handed off to Bambu Connect, matched only by \
+             the name `{}` it was given, without the file's full hash: the print may not be \
+             the checked file)",
+            render::clean(name)
+        ),
         (Some(id), Some(name)) => format!(
             "job:       {job} (the Hotend job {id} handed off to Bambu Connect, matched by the \
              name `{}`)",
@@ -746,6 +753,7 @@ mod tests {
             reports: 3,
             job_id: job_id.map(str::to_owned),
             matched_name: job_id.map(|_| "box-v3".to_owned()),
+            matched_by: job_id.map(|_| MatchedBy::File),
             connected: true,
             ended: None,
         }
@@ -768,5 +776,27 @@ mod tests {
             "{other}"
         );
         assert!(other.contains("chamber: not reported yet"), "{other}");
+    }
+
+    #[test]
+    fn a_job_matched_by_its_name_alone_says_the_print_may_not_be_the_checked_file() {
+        let by_file = status_lines(&status(Some("0192-job"))).join("\n");
+        assert!(
+            !by_file.contains("may not be the checked file"),
+            "{by_file}"
+        );
+        let mut named = status(Some("0192-job"));
+        named.matched_by = Some(MatchedBy::Name);
+        named.matched_name = Some("box-v3-\u{1b}[2J0a1b2c3d".into());
+        let lines = status_lines(&named).join("\n");
+        assert!(
+            lines.contains("matched only by the name `box-v3-")
+                && lines.contains(
+                    "0a1b2c3d` it was given, without the file's full hash: the print may not \
+                     be the checked file"
+                ),
+            "{lines}"
+        );
+        assert!(!lines.contains('\u{1b}'));
     }
 }

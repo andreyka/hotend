@@ -43,7 +43,7 @@ mod followed;
 mod project;
 
 pub(crate) use followed::Follower;
-pub use followed::{LanPrinterStatus, NozzleReading, TemperatureReading};
+pub use followed::{LanPrinterStatus, MatchedBy, NozzleReading, TemperatureReading};
 pub use project::{
     EditableProject, PROJECT_TO_BAMBU_STUDIO, PROJECT_TO_FOLDER, ProjectDestination, ProjectReview,
 };
@@ -509,6 +509,9 @@ pub struct PrintJobDetail {
     pub opened: Option<bool>,
     /// What was asked to open the link ([`LinkOpener::describe`]).
     pub opener: Option<String>,
+    /// The checked file's layer count, kept at a hand-off to compare with what a printer
+    /// reports ([`followed`]).
+    pub layers: Option<u32>,
 }
 
 /// A print job: proposed by the agent or the user, then confirmed by a person or not.
@@ -1502,7 +1505,7 @@ impl PrintService {
         } = self.declaration(&record, &summary)?;
         let output_dir = version_dir.join("slice").join(&job.profile_hash);
         let project = store.project(&job.project_id)?;
-        let name = job_name(&project.name, job.version);
+        let name = job_name(&project.name, job.version, &job.slice_sha256);
         let started = std::time::Instant::now();
         let checked = self
             .check_file(output_dir, summary.output.clone(), name, declared)
@@ -1933,6 +1936,7 @@ impl PrintService {
                 let confirmation =
                     confirmation(authority, ConfirmationRequest::hand_off(&checked), shown)?;
                 let folder = review.handoff.ok_or(PrintError::NotReviewed)?;
+                let checked_layers = checked.summary().layers;
                 self.shared.claim(id, kind)?;
                 // The checked bytes are placed, read again, and only then is the link made:
                 // the link names the file that passed the check and was shown.
@@ -2012,6 +2016,7 @@ impl PrintService {
                     windows_path,
                     opened: Some(opened),
                     opener: Some(described),
+                    layers: checked_layers,
                     ..PrintJobDetail::default()
                 };
                 let mut audit = audit;
@@ -2139,8 +2144,10 @@ pub(crate) fn layout_time(version_dir: &std::path::Path, test_piece: Option<&str
     preparation.get("created_at_ms").and_then(Value::as_i64)
 }
 
-/// A file name for the printer from the project's name: ASCII letters, digits, `-` and `_`.
-fn job_name(project: &str, version: u32) -> String {
+/// The label of a job: from the project's name (ASCII letters, digits, `-` and `_`), its
+/// version and the first 8 hex digits of the sliced file's SHA-256, so that a printer which
+/// reports the label without the file's full hash still names this job and no other version.
+fn job_name(project: &str, version: u32, sha256: &str) -> String {
     let mut slug: String = project
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -2149,7 +2156,17 @@ fn job_name(project: &str, version: u32) -> String {
     if slug.trim_matches('_').is_empty() {
         slug = "hotend".to_owned();
     }
-    format!("{slug}-v{version}")
+    let short: String = sha256
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(8)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if short.is_empty() {
+        format!("{slug}-v{version}")
+    } else {
+        format!("{slug}-v{version}-{short}")
+    }
 }
 
 /// The first loaded tray of an AMS that feeds the filament's nozzle and holds its material.
