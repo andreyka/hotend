@@ -74,6 +74,8 @@ class Answer(NamedTuple):
     rows: list[dict]
     guesses: tuple[str, ...] = ()
     next: str | None = None
+    # Why the requirement cannot be checked at all (a heat limit for TPU): `cannot_check`.
+    cannot: str | None = None
 
 
 NOTHING = Answer(None, [])
@@ -178,10 +180,39 @@ def _room(checks: list[dict], requirement: Any) -> Answer:
     return Answer(True if all(value is True for value in proven) else None, rows)
 
 
+def _heat(checks: list[dict], requirement: Any) -> Answer:
+    """A heat limit: cannot be checked without a number for the material; else its `met`,
+    resting on the guessed limit, the guessed peak of the place and, when the request did
+    not say it, the assumed place."""
+    row = _contract_row(checks, requirement.id)
+    heat = _data(row).get("heat") if row is not None else None
+    if not isinstance(heat, dict):
+        return NOTHING
+    if heat.get("cannot"):
+        return Answer(None, [row], cannot=str(heat["cannot"]))
+    guesses = []
+    if heat.get("limit_source") is None:
+        guesses.append(f"the heat limit of {heat.get('family')} is a guess")
+    guesses.append(f"the heat {heat.get('place_words')} is a guess")
+    assumed = heat.get("place_from") == "assumed"
+    if assumed:
+        guesses.append(f"the place of use is assumed: {heat.get('place_words')}")
+    met = _data(row).get("met")
+    if met is False:
+        step = (f"choose a material that takes the heat {heat.get('place_words')}, or say "
+                "where it is really used")
+    elif assumed:
+        step = f"ask the maker where it is used; Hotend assumed {heat.get('place_words')}"
+    else:
+        step = "a print used there settles it"
+    return Answer(met, [row], tuple(guesses), step)
+
+
 # requirement kind -> aspect -> reader; `None` is the requirement's own `met`.
 READERS: dict[str, dict[str | None, Reader]] = {
     "reference_fit": {None: _own, "hold": _hold, "way_out": _way_out,
                       "keep_outs": _keep_outs, "room": _room},
+    "heat_limit": {None: _heat},
 }
 
 
@@ -278,13 +309,17 @@ def _requirement_state(item: Any, requirement: Any, checks: list[dict], specs: d
     answer = reader(requirement.kind, proof.aspect)(checks, requirement)
     if not answer.rows:
         return NOT_CHECKED, None, answer.next or "run the checks with the contract"
+    if answer.cannot is not None:
+        return CANNOT_CHECK, by, answer.cannot
     if answer.met is False:
-        return NOT_MET, by, f"change the model: {requirement.id} is not met"
+        return NOT_MET, by, answer.next or f"change the model: {requirement.id} is not met"
     if answer.met is None:
         return QUESTION, by, answer.next or f"settle {requirement.id}: see its question"
     body = _body_unverified(requirement, checks, proof.aspect)
     if not _guesses(requirement, answer, specs, body, proof.aspect):
         return CHECKED, by, None
+    if requirement.kind == "heat_limit":
+        return ON_GUESS, by, answer.next
     piece = _piece_for(requirement.id, test_pieces)
     if piece is not None:
         return ON_GUESS, by, f"print test piece {piece}"
@@ -350,6 +385,17 @@ def contract_rows(use: Any, family: str, checks: list[dict], specs: dict, contra
         caveats.append({"id": caveat.id, "what": what, "what_cut": what_cut,
                         "answer": "handled_by" if caveat.handled_by else "accepted",
                         "ref": caveat.handled_by, "why": why, "why_cut": why_cut})
+    proven = {item.proof.requirement for item in use.characteristics}
+    for requirement in requirements.values():
+        if (requirement.kind == "heat_limit" and requirement.place_from == "assumed"
+                and requirement.id in proven):
+            from hotend_fit.materials import PLACES
+
+            caveats.append({
+                "id": f"place_{requirement.id}"[:32], "answer": "accepted", "ref": None,
+                "what": f"Where it is used: {PLACES[requirement.place].words}",
+                "what_cut": False, "why_cut": False,
+                "why": "assumed: the request did not say where it is used"})
     for gap in missing(use, family, requirements):
         what, what_cut = clip_use_text(gap["what"])
         if gap["item"] == "characteristic" and gap.get("declared"):

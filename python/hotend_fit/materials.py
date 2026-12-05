@@ -121,6 +121,72 @@ HOLD_MIN_SHARE = 0.25
 HOLD_MIN_SHARE_PROVENANCE = "guessed"
 
 
+# HEAT_SOURCE. The temperature (degrees C) up to which a printed part of each family keeps
+# its shape under its own weight and a light load, by family: guessed, each with its reason.
+# Hotend keeps no datasheet of a filament, so none is a published figure (`source` None); a
+# figure read from a datasheet would carry its source. Equal to a place's peak counts as met.
+@dataclass(frozen=True)
+class HeatLimit:
+    """A family's heat limit in degrees C, guessed with its reason (HEAT_SOURCE). A CONTRACT
+    requirement compares it with the place of use: hotend_fit.contract.HeatLimit."""
+
+    limit_c: float
+    why: str
+    source: str | None = None
+    provenance: str = "guessed"
+
+
+HEAT_LIMITS: dict[str, HeatLimit] = {
+    "PLA": HeatLimit(50, "PLA softens near its glass transition, about 55 to 60 C; 50 C "
+                         "leaves room for a light load"),
+    "PETG": HeatLimit(70, "PETG softens near its glass transition, about 80 C; 70 C leaves "
+                          "room for a light load"),
+    "ABS": HeatLimit(90, "ABS softens near its glass transition, about 100 C; 90 C leaves "
+                         "room for a light load"),
+    "ASA": HeatLimit(90, "ASA softens near its glass transition, about 100 C; 90 C leaves "
+                         "room for a light load"),
+}
+# Families with no number, and why: the row cannot be checked.
+HEAT_NO_LIMIT: dict[str, str] = {
+    "TPU": ("TPU is soft at room temperature already, so no single temperature says when a "
+            "TPU part stops keeping its shape"),
+}
+HEAT_FILLED = "Hotend has no heat figure for a filled filament"
+HEAT_UNKNOWN = "Hotend has no heat figure for this material"
+
+
+# The hottest a part gets at each place of use (degrees C), guessed, each with its reason.
+@dataclass(frozen=True)
+class Place:
+    words: str
+    peak_c: float
+    why: str
+    provenance: str = "guessed"
+
+
+PLACES: dict[str, Place] = {
+    "indoors": Place("indoors", 30, "a living room in summer seldom passes 30 C"),
+    "sunny_window": Place("behind a sunny window", 50,
+                          "a dark part in the sun behind glass"),
+    "outdoors_shade": Place("outdoors in the shade", 40, "summer shade in a warm climate"),
+    "outdoors_sun": Place("outdoors in the sun", 60, "a dark part in summer sun"),
+    "car_cabin": Place("in a car", 70, "the cabin of a closed car in summer sun"),
+    "car_dashboard": Place("on a car dashboard", 90,
+                           "a dashboard under the windscreen in summer sun"),
+}
+
+
+def heat_limit(material: Any = None, family: str = "") -> HeatLimit | str:
+    """The heat limit of a request's material (HEAT_SOURCE), or why there is none: TPU, a
+    filled filament, a family the table does not know."""
+    facts = material_facts(material, family)
+    if is_filled(material, family):
+        return HEAT_FILLED
+    if facts.family in HEAT_NO_LIMIT:
+        return HEAT_NO_LIMIT[facts.family]
+    return HEAT_LIMITS.get(facts.family, HEAT_UNKNOWN)
+
+
 def hold_margin(flexible: bool) -> float:
     """How far a `hold` lip must reach past the loosest gap (mm), guessed (HOLD_SOURCE)."""
     return HOLD_MARGIN_MM["flexible" if flexible else "stiff"]

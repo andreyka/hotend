@@ -1019,7 +1019,10 @@ of its lip in params"),
 `standoff` (`part`, `reference`, `side`: `+x` ... `-z` in the reference's own frame, `value`:
 the least stand-off in mm; optional `at_most`, `feature`: a proud feature of a component,
 `region`: two corners `[[a0, b0], [a1, b1]]` across the side, the lower first, at least 1 mm
-apart, given as the two coordinates other than the side's axis, in the reference's frame).
+apart, given as the two coordinates other than the side's axis, in the reference's frame),
+`heat_limit` (`place`: `indoors`, `sunny_window`, `outdoors_shade`, `outdoors_sun`,
+`car_cabin` or `car_dashboard`; `place_from`: `said` when the request names where the part is
+used, else `assumed`; names no part and no size, and is never a question to measure).
 Every requirement has `id` (unique, `[a-z][a-z0-9_]{0,31}`), `provenance`, and
 optionally `params` (names of the model's PARAMS its numbers come from) and `note`. Parts named
 by a requirement must be listed in `parts`.
@@ -1078,6 +1081,16 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   nothing holds the thing on that side, or outside `value` ... `at_most`.
 - `dimension`: not measured (a dimension named in words has no location on the solid): always
   not checkable.
+- `heat_limit`: the build's material's heat limit against the hottest its place of use gets
+  (`hotend_fit.materials.HEAT_LIMITS` and `PLACES`), equal counting as met; `data.heat`:
+  `place`, `place_words`, `place_peak_c`, `place_why`, `place_from`, and `family`,
+  `limit_c`, `limit_why`, `limit_source`. Every figure is a guess with its reason (PLA 50,
+  PETG 70, ABS and ASA 90 degrees C; indoors 30, behind a sunny window 50, outdoors in the
+  shade 40, in the sun 60, in a car 70, on a car dashboard 90); a figure read from a datasheet
+  would carry its source, and Hotend keeps none. TPU (soft at room temperature already), a
+  filled filament and a family the table does not know have no number: not checkable, with
+  the reason in `data.heat.cannot`. Not met is a warning, never a failure: the material is
+  the person's choice and the model cannot change it.
 `data` also has `requirement` (the id), `requirement_kind`, `provenance`, `params`, `parts`,
 `met` (true, false, or null when not measured), `question` and `note` (the requirement's), and
 for a `fit` or `reference_fit` its `fit_class` as declared (null for a `reference_fit` that
@@ -1250,6 +1263,15 @@ The state of a characteristic comes from its proof alone, the same for every kin
 - a measurement: `to_measure` while the size is guessed or from the web, `measured` once it
   is measured;
 - `cannot_check`: `cannot_check`.
+A `heat_limit` proof reads its own row: met is `on_guess` (its figures are guesses; with an
+assumed place the next step asks the maker where it is used), not met is `not_met` (choose a
+material that takes the heat, or say where it is really used), no number is `cannot_check`
+with the reason. An assumed place that a characteristic rests on is added to the caveats as an
+assumption the maker reads: `place_<id>`, "Where it is used: <place>", answered `accepted`,
+"assumed: the request did not say where it is used". The cards of case, stand, bracket, clip,
+holder and enclosure offer the optional characteristic `takes_heat` ("Keeps its shape where
+it is used"), proven by a `heat_limit` requirement or `cannot_check`; a card's heat caveat
+may be handled by it.
 No state says met, holds, fits or passes. The core adds `proven_by_print` and
 `not_met_by_print` from a person's own report of a print.
 

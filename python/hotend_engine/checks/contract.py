@@ -538,6 +538,33 @@ def _dimension(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
                   "so"), {}
 
 
+def _heat_limit(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
+    """The build's material's heat limit against the hottest the place of use gets; both are
+    guesses with their reason (or a published figure with its source), and an assumed place
+    is a guess too. Equal counts as met. No number for TPU, a filled filament or a family the
+    table does not know: not checkable, with the reason."""
+    from hotend_fit.materials import PLACES, heat_limit
+
+    resolver = env.ctx.fit
+    place = PLACES[requirement.place]
+    limit = heat_limit(resolver.material_id or None, resolver.material_family or "")
+    heat = {"place": requirement.place, "place_words": place.words,
+            "place_peak_c": place.peak_c, "place_why": place.why,
+            "place_from": requirement.place_from}
+    where = place.words + (" (assumed)" if requirement.place_from == "assumed" else "")
+    if isinstance(limit, str):
+        return None, f"{limit}, so its heat {where} cannot be compared", {
+            "heat": {**heat, "cannot": limit}}
+    family = resolver.material.family or "this material"
+    heat.update({"family": family, "limit_c": limit.limit_c, "limit_why": limit.why,
+                 "limit_source": limit.source})
+    met = limit.limit_c >= place.peak_c
+    said = "keeps" if met else "does NOT keep"
+    return met, (f"{family} {said} its shape {where}: it takes about {limit.limit_c:g} C "
+                 f"(a guess: {limit.why}), the place gets up to about {place.peak_c:g} C "
+                 f"(a guess: {place.why})"), {"heat": heat}
+
+
 def _no_measure(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     return None, (f"Hotend has no measurement for a requirement of kind "
                   f"`{requirement.kind}`"), {}
@@ -545,7 +572,7 @@ def _no_measure(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
 
 _MEASURES = {"cavity_min": _cavity_min, "outer_max": _outer_max, "wall_min": _wall_min,
              "fit": _fit, "dimension": _dimension, "reference_fit": _reference_fit,
-             "standoff": _standoff}
+             "standoff": _standoff, "heat_limit": _heat_limit}
 
 
 def contract_questions(env: CheckEnv) -> list[dict]:
@@ -721,6 +748,8 @@ def contract(env: CheckEnv) -> list[CheckResult]:
             message = f"Not checkable: {label.lower()} cannot be checked: {text}."
         elif met:
             status, message = PASS, f"{label} is met: {text}."
+        elif requirement.kind == "heat_limit":
+            status, message = WARN, f"{label} is NOT met: {text}."
         else:
             status, message = FAIL, f"{label} is not met: {text}."
         results.append(CheckResult(

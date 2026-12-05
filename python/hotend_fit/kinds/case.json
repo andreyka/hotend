@@ -76,6 +76,17 @@
         }
       ],
       "report": "With the device in, did the screen and the camera stay clear of a flat table, face down and face up?"
+    },
+    {
+      "id": "takes_heat",
+      "what": "Keeps its shape where it is used",
+      "proof_forms": [
+        {
+          "requirement": "heat_limit"
+        }
+      ],
+      "cannot_check_allowed": true,
+      "report": "Did it keep its shape where you use it, without bending or sagging?"
     }
   ],
   "caveats": [

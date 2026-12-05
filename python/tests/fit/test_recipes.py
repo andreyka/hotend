@@ -194,12 +194,17 @@ def test_the_recipe_builds_in_the_worker_and_no_check_fails(built, name, family)
     assert all(c["status"] == "pass" for c in pairs)
     contract = [c for c in result["checks"] if c["id"] == "contract"
                 and c["status"] != "skipped"]
-    assert len(contract) == (1 if name in ("box_screw_lid", "device_case") else 0)
     if name == "device_case":
         # A hold rests on a guessed margin: never a plain pass, never a fail on a guess.
-        assert [c["status"] for c in contract] == ["warn"]
-        assert "It rests on a guess: The 0.3 mm the lip must reach" in contract[0]["message"]
+        # Its heat limit indoors is met for PLA and PETG, and not checkable for TPU.
+        grip = [c for c in contract if c["data"]["requirement"] == "grip"]
+        heat = [c for c in contract if c["data"]["requirement"] == "heat"]
+        assert [c["status"] for c in grip] == ["warn"]
+        assert "It rests on a guess: The 0.3 mm the lip must reach" in grip[0]["message"]
+        assert [c["status"] for c in heat] == ([] if family == "TPU" else ["pass"])
+        assert len(contract) == len(grip) + len(heat)
     else:
+        assert len(contract) == (1 if name == "box_screw_lid" else 0)
         assert all("is met" in c["message"] for c in contract)
     unverified = [c for c in result["checks"] if c["id"] == "fit_pairs"
                   and c["data"].get("kind") == "unverified"]

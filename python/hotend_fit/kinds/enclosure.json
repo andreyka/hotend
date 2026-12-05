@@ -78,6 +78,17 @@
         }
       ],
       "report": "Did the box feel firm when you held it?"
+    },
+    {
+      "id": "takes_heat",
+      "what": "Keeps its shape where it is used",
+      "proof_forms": [
+        {
+          "requirement": "heat_limit"
+        }
+      ],
+      "cannot_check_allowed": true,
+      "report": "Did it keep its shape where you use it, without bending or sagging?"
     }
   ],
   "caveats": [

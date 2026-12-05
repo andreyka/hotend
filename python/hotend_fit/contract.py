@@ -233,8 +233,33 @@ class Standoff(_Requirement):
                 f"(at least {self.value:g} mm{upper})")
 
 
+# The places of use a heat limit names (`hotend_fit.materials.PLACES`; a test holds the two
+# together).
+HeatPlace = Literal["indoors", "sunny_window", "outdoors_shade", "outdoors_sun", "car_cabin",
+                    "car_dashboard"]
+
+
+class HeatLimit(_Requirement):
+    """Keeps its shape where it is used: the material's heat limit against the hottest the
+    place of use gets. `place_from` is `said` when the request names where it is used, else
+    `assumed`: an assumed place is a guess the assistant says to the maker. Names no part
+    and no size. A card's characteristic takes_heat is proven by it:
+
+        {"id": "heat", "kind": "heat_limit", "place": "indoors", "place_from": "assumed",
+         "provenance": "guessed"}
+
+    Places: indoors, sunny_window, outdoors_shade, outdoors_sun, car_cabin, car_dashboard."""
+
+    kind: Literal["heat_limit"]
+    place: HeatPlace
+    place_from: Literal["said", "assumed"]
+
+    def subject(self) -> str:
+        return f"the heat where it is used ({self.place.replace('_', ' ')})"
+
+
 Requirement = Annotated[
-    CavityMin | OuterMax | WallMin | Dimension | Fit | ReferenceFit | Standoff,
+    CavityMin | OuterMax | WallMin | Dimension | Fit | ReferenceFit | Standoff | HeatLimit,
     Field(discriminator="kind")
 ]
 
@@ -649,6 +674,8 @@ def open_questions(contract: Contract, param_specs: dict[str, dict] | None = Non
     specs = param_specs or {}
     questions = []
     for requirement in contract.requirements:
+        if isinstance(requirement, HeatLimit):
+            continue
         guessed = tuple(
             name for name in requirement.params
             if specs.get(name, {}).get("provenance") == "guessed"
