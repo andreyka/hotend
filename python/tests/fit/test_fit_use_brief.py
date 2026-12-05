@@ -36,7 +36,7 @@ def test_one_valid_use_gives_the_brief_of_the_protocol():
         "material": {"way": "stretch", "why": "soft: the shell stretches on", "why_cut": False},
         "families": ["TPU", "PLA"],
         "sources": ["r1"],
-        "built": None, "frame_fastening": None,
+        "built": None, "frame_fastening": None, "characteristics": [], "caveats": [],
     }
     with pytest.raises(ValidationError, match="colour"):
         contract.parse_use({**USE, "colour": "red"})
@@ -46,7 +46,7 @@ def test_one_valid_use_gives_the_brief_of_the_protocol():
     assert use_brief(contract.parse_use({"kind": "stand"}), None) == {
         "kind": "stand", "purpose": None, "purpose_cut": False, "holds": None, "needs": [],
         "family": None, "material": None, "families": [], "sources": [],
-        "built": None, "frame_fastening": None}
+        "built": None, "frame_fastening": None, "characteristics": [], "caveats": []}
 
 
 @pytest.mark.parametrize("change", [

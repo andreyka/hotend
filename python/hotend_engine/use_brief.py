@@ -100,9 +100,12 @@ def _built(holds: str | None, checks: list[dict]) -> tuple[str | None, bool]:
     return held.get("way"), data.get("frame_fastening") == "not_checked"
 
 
-def use_brief(use: Any, material: Any, checks: list[dict] | None = None) -> dict:
+def use_brief(use: Any, material: Any, checks: list[dict] | None = None,
+              specs: dict | None = None, contract: Any = None, test_pieces: Any = None) -> dict:
     """The `use_brief` of a result, from a validated USE, the request's material and the
-    result's check rows (as JSON)."""
+    result's check rows (as JSON). For a USE written as the use contract it carries the
+    `characteristics` and `caveats` (`hotend_engine.use_contract`), read with the script's
+    PARAMS specs, CONTRACT and TEST_PIECES."""
     from hotend_fit.contract import clip_use_text
     from hotend_fit.materials import material_facts
 
@@ -124,6 +127,12 @@ def use_brief(use: Any, material: Any, checks: list[dict] | None = None) -> dict
             state, by = _removable(use.holds, rows)
         needs.append({"need": need, "state": state, "by": by})
     built, frame_unchecked = _built(use.holds, rows)
+    characteristics, caveats = [], []
+    if use.is_contract:
+        from .use_contract import contract_rows
+
+        characteristics, caveats = contract_rows(use, family, rows, specs or {}, contract,
+                                                 test_pieces)
     return {
         "kind": use.kind,
         "purpose": purpose,
@@ -136,4 +145,6 @@ def use_brief(use: Any, material: Any, checks: list[dict] | None = None) -> dict
         "sources": list(use.sources),
         "built": built,
         "frame_fastening": NOT_CHECKED if frame_unchecked else None,
+        "characteristics": characteristics,
+        "caveats": caveats,
     }

@@ -398,7 +398,19 @@ def _print_notes(model, ctx) -> dict:
     if not isinstance(ctx.fit, MissingFit) and ctx.fit.pockets:
         # The pockets of this build, so the gauge op can make their test prints.
         notes["pockets"] = [pocket.declaration() for pocket in ctx.fit.pockets]
-        notes["components"] = sorted(ctx.fit.components)
+        notes["components"] = sorted(name for name, component in ctx.fit.components.items()
+                                     if component.origin != "declared")
+        things = [component for component in ctx.fit.components.values()
+                  if component.origin == "declared"]
+        if things:
+            # A gauge of a pocket for a declared thing rebuilds it from these sizes.
+            used = {entry[0] for thing in things for entry in thing.resolved.values() if entry}
+            notes["things"] = [thing.declaration for thing in things]
+            notes["thing_params"] = {
+                "values": {name: ctx.fit.param_values[name] for name in sorted(used)},
+                "specs": {name: {key: ctx.fit.param_specs[name].get(key)
+                                 for key in ("provenance", "unit", "source")}
+                          for name in sorted(used)}}
     return notes
 
 
@@ -447,6 +459,8 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         check_declared_parts,
         check_use_grips,
         check_use_holds,
+        check_use_parts,
+        check_use_required,
         load_model,
         merge_params,
         rule_error,
@@ -474,6 +488,13 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         except ValueError as exc:
             raise rule_error(model, "ParameterError", str(exc), model.params_line) from None
         result["params"] = dict(params)
+        if request.checks.require_use:
+            # A write by the assistant: the script must carry the use contract.
+            from hotend_fit.materials import material_facts
+
+            material = request.context.material
+            check_use_required(
+                model, material_facts(material).family if material is not None else "")
     except ModelError as exc:
         result["status"], result["error"] = "model_error", exc.to_json()
         return result
@@ -517,12 +538,15 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
     _remove(job_dir / INDEX_NAME)
     try:
         check_declared_parts(model, [part.name for part in parts])
+        check_use_parts(model, [part.name for part in parts])
     except ModelError as exc:
         result["status"], result["error"] = "model_error", exc.to_json()
         return result
     from .context import MissingFit
 
     if record.fits is not None and not isinstance(ctx.fit, MissingFit):
+        # Things the model declared are rebuilt from this process's own sizes.
+        ctx.fit.set_params(params, model.param_specs)
         ctx.fit.restore(record.fits)
     if model.use is not None:
         # USE `holds` names what the part fits around: a reference or a component this
@@ -659,7 +683,8 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         from .use_brief import use_brief
 
         result["use_brief"] = use_brief(model.use, request.context.material,
-                                        result.get("checks"))
+                                        result.get("checks"), model.param_specs,
+                                        model.contract, model.test_pieces)
 
     if tessellation is not None:
         ghosts = []
@@ -1322,6 +1347,12 @@ def run_gauge(request, job_dir: Path, timings: dict) -> dict:
                 use_component(ctx.fit, component_id)
             except ComponentError as exc:
                 problems.append(str(exc))
+        if notes.get("things"):
+            from hotend_fit.components.declared import restore_things
+
+            given = notes.get("thing_params") or {}
+            problems += restore_things(ctx.fit, notes["things"], given.get("values") or {},
+                                       given.get("specs") or {})
     else:
         unknown = [str(index + 1) for index, ref in enumerate(request.cards)
                    if ref.card not in CARDS and ref.card != "pocket"]

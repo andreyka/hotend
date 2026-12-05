@@ -79,6 +79,24 @@ class BuildContext:
 
         return use_component(self.fit, component_id)
 
+    def thing(self, name: str, *, width: str, height: str, depth: str,
+              corner_radius: str | None = None, edge_radius: str | None = None,
+              label: str | None = None, kind: str | None = None) -> Any:
+        """A thing the part holds or fits that is neither an installed component nor a
+        reference file, declared by the NAMES of PARAMS sizes (`ctx.thing("phone",
+        width="phone_w", height="phone_h", depth="phone_d", corner_radius="phone_r")`):
+        each size's standing is its parameter's provenance; `edge_radius=None` leaves the
+        rounding of the edges unknown, never zero. Its body is a reference pockets can be
+        made for, like a component's. See `hotend_fit.components.declared`."""
+        if isinstance(self.fit, MissingFit):
+            raise FitUnavailable(
+                "ctx.thing needs the hotend_fit package, which is not installed in this engine")
+        from hotend_fit.components import declare_thing
+
+        return declare_thing(self.fit, name, width=width, height=height, depth=depth,
+                             corner_radius=corner_radius, edge_radius=edge_radius,
+                             label=label, kind=kind)
+
     @property
     def declared_fits(self) -> list:
         """The mating pairs the feature cards declared during the build (may be empty)."""

@@ -42,6 +42,61 @@ def reference_objects() -> dict:
     return {"shapes": list(SHAPES), "fits": list(POCKET_FITS)}
 
 
+def use_contract() -> dict:
+    """How to write USE as the use contract: what the part must do, each tied to a proof,
+    and the known ways such a part fails, each answered. Write it first, before the shape.
+
+        USE = {"kind": "holder", "purpose": "keeps the block on the desk", "holds": "block",
+               "characteristics": [
+                   {"id": "room_all_round", "what": "The block sits with room all round",
+                    "feature": "pocket", "part": "tray",
+                    "proof": {"requirement": "seat", "aspect": "room"}},
+                   {"id": "sized", "what": "The pocket is cut to the real block",
+                    "feature": "pocket", "proof": {"measure": "block_height"}},
+                   {"id": "drop", "what": "Takes a knock", "feature": "walls",
+                    "proof": {"cannot_check": "nothing in Hotend tests a knock"}}],
+               "caveats": [{"id": "dust", "what": "Dust gathers in the pocket",
+                            "accepted": "it is wiped clean"}]}
+
+    A proof is exactly one of `requirement` (a CONTRACT requirement, with an optional
+    `aspect`: for reference_fit `hold`, `way_out`, `keep_outs` or `room`), `test_piece` (a
+    TEST_PIECES name), `measure` (a guessed, web or measured PARAMS size the maker measures)
+    or `cannot_check` (why, one line the maker reads). A requirement of kind dimension is no
+    proof. A caveat is answered by `handled_by` (a characteristic id) or `accepted` (why it
+    does not matter here). At most 12 characteristics and 8 caveats; each text one plain line.
+    Every build reports each characteristic's state (checked, on_guess, not_met, question,
+    not_checked, to_test, to_measure, measured, cannot_check, not_declared) with the next
+    step: keep the open ones in mind and settle them. A tie that does not resolve is a model
+    error. Returns the limits and the aspects.
+    """
+    from .contract import MAX_USE_CAVEATS, MAX_USE_CHARACTERISTICS, USE_ASPECTS
+
+    return {"characteristics": MAX_USE_CHARACTERISTICS, "caveats": MAX_USE_CAVEATS,
+            "aspects": {kind: list(aspects) for kind, aspects in USE_ASPECTS.items()}}
+
+
+def declared_things() -> dict:
+    """Declare a thing: a device that is not installed (no device file), or any object the
+    part holds or fits that has no reference file, is declared from sizes of PARAMS; never
+    draw its room by hand.
+
+        PARAMS = {"phone_w": {"default": 70, "provenance": "measured", "label": "Phone width"},
+                  ...}
+        phone = ctx.thing("phone", width="phone_w", height="phone_h", depth="phone_d",
+                          corner_radius="phone_r", edge_radius=None)
+        pocket = phone.reference.pocket("hold", ctx=ctx, name="phone")
+
+    Each size is a parameter NAME: its provenance (measured, guessed, web with its note, or
+    standard) is the size's standing and its question. These sizes do not count against the
+    few sliders. `edge_radius=None` leaves the edge rounding unknown (asked for, never zero).
+    The thing is a component: its pockets are checked by reference_fit, and the check rebuilds
+    it from the same parameters. Returns the sizes and their bounds in mm.
+    """
+    from .components.declared import MAX_SIZE_MM, MIN_SIZE_MM, THING_SIZES
+
+    return {"sizes": list(THING_SIZES), "min_mm": MIN_SIZE_MM, "max_mm": MAX_SIZE_MM}
+
+
 def bought_components() -> dict:
     """How to build a part around a bought device (a phone) whose shape comes from the
     maker's drawing: `hotend_fit.components`.

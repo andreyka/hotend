@@ -135,7 +135,7 @@ def test_the_brief_comes_back_with_the_build_s_family(jobs):
                       for need in USE["needs"]],
             "family": family, "material": {"way": way, "why": why, "why_cut": False},
             "families": ["TPU", "PLA"], "sources": ["r1", "r9"], "built": "none",
-            "frame_fastening": None,
+            "frame_fastening": None, "characteristics": [], "caveats": [],
         }
     petg = jobs["PETG"].result["use_brief"]
     assert petg["family"] == "PETG" and petg["material"] is None

@@ -340,6 +340,8 @@ def _load_declarations(model: LoadedModel, tree: ast.Module) -> None:
         model.declaration_lines[name] = node.lineno
     if model.test_pieces is not None:
         _check_tests_named(model)
+    if model.use is not None:
+        _check_use_ties(model)
 
 
 def piece_question_id(around: str) -> str:
@@ -364,6 +366,106 @@ def _check_tests_named(model: LoadedModel) -> None:
                 "a size in PARAMS nor a requirement of CONTRACT",
                 model.declaration_lines.get("TEST_PIECES"),
             )
+
+
+# The provenances of a size a measurement by the maker settles.
+MEASURABLE = ("guessed", "web", "measured")
+
+
+def _use_error(model: LoadedModel, message: str) -> ModelError:
+    return _rule_error(model, "UseError", message, model.declaration_lines.get("USE"))
+
+
+def _check_use_ties(model: LoadedModel) -> None:
+    """The use contract's ties within the script: every proof names a requirement of CONTRACT
+    (and an aspect its kind has), a piece of TEST_PIECES or a measurable size of PARAMS, and
+    every caveat handled by a characteristic of this USE. These depend on the script alone, so
+    they are model errors on every build."""
+    from hotend_fit.contract import USE_ASPECTS
+
+    use = model.use
+    if use.needs and use.is_contract:
+        raise _use_error(model, "USE lists both needs and characteristics; write "
+                                "characteristics only")
+    requirements = {r.id: r for r in model.contract.requirements} if model.contract else {}
+    pieces = set(model.test_pieces.pieces) if model.test_pieces else set()
+    for item in use.characteristics:
+        proof, at = item.proof, f"USE characteristic {item.id}"
+        if proof.requirement is not None:
+            requirement = requirements.get(proof.requirement)
+            if requirement is None:
+                raise _use_error(model, f"{at}: proof requirement {proof.requirement} is not a "
+                                        "requirement of CONTRACT")
+            if requirement.kind == "dimension":
+                raise _use_error(model, f"{at}: requirement {proof.requirement} is of kind "
+                                        "dimension, which nothing measures; prove it by a check, "
+                                        "a test piece or a measurement")
+            if proof.aspect is not None:
+                aspects = USE_ASPECTS.get(requirement.kind, ())
+                if proof.aspect not in aspects:
+                    raise _use_error(model, (
+                        f"{at}: requirement {proof.requirement} is of kind {requirement.kind}, "
+                        f"which has no aspect {proof.aspect}; "
+                        + (f"its aspects are {', '.join(aspects)}" if aspects
+                           else "prove it by the requirement itself")))
+                if proof.aspect == "hold" and requirement.fit_class != "hold":
+                    raise _use_error(model, (
+                        f"{at}: aspect hold reads a requirement with fit_class hold; "
+                        f"{proof.requirement} has {requirement.fit_class or 'none'}"))
+        elif proof.test_piece is not None and proof.test_piece not in pieces:
+            raise _use_error(model, f"{at}: proof test_piece {proof.test_piece} is not a piece of "
+                                    "TEST_PIECES")
+        elif proof.measure is not None:
+            spec = model.param_specs.get(proof.measure)
+            if spec is None:
+                raise _use_error(model, f"{at}: proof measure {proof.measure} is not a parameter "
+                                        "of PARAMS")
+            provenance = spec.get("provenance")
+            if provenance == "style":
+                raise _use_error(model, f"{at}: parameter {proof.measure} is a style choice; a "
+                                        "measurement proves only a guessed, web or measured "
+                                        "size")
+            if provenance not in MEASURABLE:
+                raise _use_error(model, (
+                    f"{at}: parameter {proof.measure} is {provenance}, which a measurement by "
+                    "the maker does not settle; a measurement proves only a guessed, web or "
+                    "measured size"))
+    ids = {item.id for item in use.characteristics}
+    for caveat in use.caveats:
+        if caveat.handled_by is not None and caveat.handled_by not in ids:
+            raise _use_error(model, f"USE caveat {caveat.id}: handled_by {caveat.handled_by} is "
+                                    "not a characteristic of this USE")
+
+
+def check_use_parts(model: LoadedModel, part_names: list[str]) -> None:
+    """Raise ModelError when a characteristic of USE names a part `build` did not return."""
+    if model.use is None:
+        return
+    for item in model.use.characteristics:
+        if item.part is not None and item.part not in part_names:
+            raise _use_error(model, f"USE characteristic {item.id}: part {item.part} is not a "
+                                    "part build returns")
+
+
+REQUIRE_USE_TEXT = (
+    "Declare USE with at least one characteristic: what the part must do, what in the model "
+    "delivers it, and how that is proven (read_docs \"use contract\")")
+
+
+def check_use_required(model: LoadedModel, family: str) -> None:
+    """On a write by the assistant (the request's `checks.require_use`): USE must be the use
+    contract with at least one characteristic, and a kind with a card must declare everything
+    the card requires (`hotend_fit.kinds.missing`). Raises ModelError."""
+    use = model.use
+    if use is None or not use.characteristics:
+        raise _rule_error(model, "UseError", REQUIRE_USE_TEXT,
+                          model.declaration_lines.get("USE") or model.params_line)
+    from hotend_fit.kinds import card_error
+
+    requirements = {r.id: r for r in model.contract.requirements} if model.contract else {}
+    message = card_error(use, family, requirements)
+    if message:
+        raise _use_error(model, message)
 
 
 def check_declared_parts(model: LoadedModel, part_names: list[str]) -> None:
@@ -445,6 +547,10 @@ def run_build(
 ) -> Any:
     """Execute the script and call build(p, ctx). Returns whatever build returned."""
     namespace: dict[str, Any] = {"__name__": "hotend_model", "__file__": model.filename}
+    set_params = getattr(getattr(ctx, "fit", None), "set_params", None)
+    if callable(set_params):
+        # `ctx.thing` reads the sizes of a declared thing from these, by parameter name.
+        set_params(params, model.param_specs)
     try:
         with capture.capturing():
             exec(model.code, namespace)  # noqa: S102 - running the model is this module's job

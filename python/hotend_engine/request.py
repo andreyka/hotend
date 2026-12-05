@@ -147,6 +147,9 @@ class CheckOptions(_Strict):
     contract: bool = False
     # Look for faces of two parts that face each other closely outside any declared fit.
     undeclared_joints: bool = False
+    # A write by the assistant: USE must be the use contract with at least one
+    # characteristic, and everything the kind's card requires (`check_use_required`).
+    require_use: bool = False
 
 
 class Limits(_Open):

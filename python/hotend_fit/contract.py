@@ -456,14 +456,100 @@ class UseMaterial(_Strict):
         return self
 
 
+# The use contract (docs/PROTOCOL.md section 4.1, "The use contract"): what the part must do,
+# each tied to a proof, and the known ways such a part fails, each answered.
+MAX_USE_CHARACTERISTICS = 12
+MAX_USE_CAVEATS = 8
+# The aspects of a requirement a proof may name, by requirement kind: one answer of the
+# requirement's rows each (hotend_engine.use_brief reads them). Without an aspect a proof
+# reads the requirement's own `met`.
+USE_ASPECTS: dict[str, tuple[str, ...]] = {
+    "reference_fit": ("hold", "way_out", "keep_outs", "room"),
+}
+UseAspect = Literal["hold", "way_out", "keep_outs", "room"]
+
+
+def _plain(value: str | None, what: str) -> None:
+    if value is not None and not _plain_line(value):
+        raise ValueError(f"{what} must be plain text on one line")
+
+
+class UseProof(_Strict):
+    """How a characteristic is proven: exactly one of a CONTRACT requirement (optionally one
+    `aspect` of it), a TEST_PIECES piece, a PARAMS size the maker settles by measuring, or
+    `cannot_check` with the reason, shown to the maker."""
+
+    requirement: Name | None = None
+    aspect: UseAspect | None = None
+    test_piece: Name | None = None
+    measure: Name | None = None
+    cannot_check: UseText | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> UseProof:
+        given = [key for key in ("requirement", "test_piece", "measure", "cannot_check")
+                 if getattr(self, key) is not None]
+        if len(given) != 1:
+            raise ValueError("a proof is exactly one of requirement, test_piece, measure or "
+                             "cannot_check")
+        if self.aspect is not None and self.requirement is None:
+            raise ValueError("an aspect goes only with a requirement")
+        _plain(self.cannot_check, "cannot_check")
+        return self
+
+    @property
+    def kind(self) -> str:
+        return next(key for key in ("requirement", "test_piece", "measure", "cannot_check")
+                    if getattr(self, key) is not None)
+
+
+class UseCharacteristic(_Strict):
+    """One thing the part must do: `what` (one plain line), `feature` (what in the model
+    delivers it), optionally the `part` it is in, and its `proof`."""
+
+    id: Name
+    what: UseText
+    feature: UseText
+    part: Name | None = None
+    proof: UseProof
+
+    @model_validator(mode="after")
+    def _plain_texts(self) -> UseCharacteristic:
+        _plain(self.what, "what")
+        _plain(self.feature, "feature")
+        return self
+
+
+class UseCaveat(_Strict):
+    """A known way such a part fails: `what`, and exactly one of `handled_by` (a
+    characteristic of this USE) or `accepted` (one plain line why it does not matter here)."""
+
+    id: Name
+    what: UseText
+    handled_by: Name | None = None
+    accepted: UseText | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> UseCaveat:
+        if (self.handled_by is None) == (self.accepted is None):
+            raise ValueError("a caveat is answered by exactly one of handled_by or accepted")
+        _plain(self.what, "what")
+        _plain(self.accepted, "accepted")
+        return self
+
+
 class UseBrief(_Strict):
     """USE of a model script: the kind of product, its purpose in the maker's words, the
-    thing it fits around, its needs, and per material family how it holds."""
+    thing it fits around, per material family how it holds, and either the use contract
+    (`characteristics` and `caveats`) or, in scripts written before it, `needs`."""
 
     kind: UseKind
     purpose: UseText | None = None
     holds: Name | None = None
     needs: tuple[UseNeed, ...] = Field(default=(), max_length=MAX_USE_NEEDS)
+    characteristics: tuple[UseCharacteristic, ...] = Field(
+        default=(), max_length=MAX_USE_CHARACTERISTICS)
+    caveats: tuple[UseCaveat, ...] = Field(default=(), max_length=MAX_USE_CAVEATS)
     material: dict[UseFamily, UseMaterial] = Field(default_factory=dict)
     sources: tuple[NoteId, ...] = Field(default=(), max_length=MAX_USE_SOURCES)
 
@@ -475,7 +561,18 @@ class UseBrief(_Strict):
             raise ValueError("a source is listed twice")
         if self.purpose is not None and not _plain_line(self.purpose):
             raise ValueError("purpose must be plain text on one line")
+        ids = [c.id for c in self.characteristics]
+        if len(set(ids)) != len(ids):
+            raise ValueError("a characteristic id is listed twice")
+        caveats = [c.id for c in self.caveats]
+        if len(set(caveats)) != len(caveats):
+            raise ValueError("a caveat id is listed twice")
         return self
+
+    @property
+    def is_contract(self) -> bool:
+        """True for a USE written as the use contract (characteristics or caveats)."""
+        return bool(self.characteristics or self.caveats)
 
 
 def parse_use(raw: Any) -> UseBrief:

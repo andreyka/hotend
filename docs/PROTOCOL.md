@@ -433,6 +433,10 @@ gets the results it always got:
   and add `questions` to the result. `checks.only` may name `contract` instead.
 - `undeclared_joints`: look for joints made without a feature card (`fit_pairs` results with
   `data.kind` = `undeclared`, section 4.4).
+- `require_use`: the build is of a script the assistant just wrote. Its `USE` must be the use
+  contract with at least one characteristic, and a kind with a card must declare all the
+  card requires (section 4.1, "The use contract"); otherwise a `model_error` of type
+  `UseError`. Rebuilds of stored versions, slider moves and sweeps leave it off.
 
 `model.parts.json` is `{"protocol": 0, "parts": [{"name", "color"}], "print": {"orientations":
 {part: [x, y, z]}, "fits": [...]}}`. `print` is what print preparation needs besides the solids:
@@ -607,7 +611,17 @@ it names none), `material` (the entry of `USE.material` for that family: `way`, 
 120 and `why_cut`; `null` when there is none), `families` (the families `USE.material` names),
 `sources` (as declared), and, when the build made a pocket for `holds`, `built` (how it holds
 the thing: `stretch`, `spring_cuts`, `split_frame` or `none`) and `frame_fastening`
-(`not_checked`, only for a split frame whose fastening nothing declares). The key is absent for a script without `USE`; such a script adds
+(`not_checked`, only for a split frame whose fastening nothing declares). A `USE` written as
+the use contract (section 4.1, "The use contract") adds `characteristics` and `caveats` and
+has empty `needs`. A characteristic row has `id`, `what` and `what_cut`, `feature` and
+`feature_cut`, `part`, `proof` (`kind`: `requirement`, `test_piece`, `measure` or
+`cannot_check`; `ref`, the requirement, piece or parameter, `null` for `cannot_check`;
+`aspect`), `state`, `by` (the row that decided it) and `next` (the next step in words, `null`
+when there is none). A caveat row has `id`, `what`, `what_cut`, `answer` (`handled_by`,
+`accepted` or `not_declared`), `ref` (the characteristic that handles it), `why` (the
+accepted reason) and `why_cut`. What the kind's card requires and the `USE` leaves out is a
+row of its own with `feature`, `part` and `proof` `null`, state `not_declared` and `by`
+`card:<kind>`; a caveat it leaves out has answer `not_declared`. The key is absent for a script without `USE`; such a script adds
 no check row either. The core keeps of `sources` only the research notes of the project and
 fills `hosts` (core only: the hosts of their pages) when it reads the version
 (`hotend_core::purpose::resolve_sources`).
@@ -1169,6 +1183,88 @@ show the whole version's. A test piece's job is checked, reviewed and confirmed 
 slice, and above 0.20 (a design choice) says so ("The test piece takes 26 % of the full
 print's time."), without blocking. The assistant's `slice` tool is unchanged.
 
+#### The use contract
+
+`USE` is the use contract: what the part must do, each tied to a way of proving it, and the
+known ways such a part fails, each answered. It is written beside `kind`, `purpose`,
+`holds`, `material` and `sources` (below, "What a product is for") in place of `needs`:
+
+```python
+USE = {
+    "kind": "holder", "purpose": "keeps the block on the desk", "holds": "block",
+    "characteristics": [
+        {"id": "room_all_round", "what": "The block sits with room all round",
+         "feature": "pocket", "part": "tray",
+         "proof": {"requirement": "seat", "aspect": "room"}},
+        {"id": "sized", "what": "The pocket is cut to the real block", "feature": "pocket",
+         "proof": {"measure": "block_height"}},
+        {"id": "drop", "what": "Takes a knock", "feature": "walls",
+         "proof": {"cannot_check": "nothing in Hotend tests a knock"}}],
+    "caveats": [{"id": "dust", "what": "Dust gathers in the pocket",
+                 "accepted": "it is wiped clean"}],
+}
+```
+
+- `characteristics`: at most 12, each `id` (a name, once), `what` (what the part must do),
+  `feature` (what in the model delivers it), optional `part` (a part `build` returns) and
+  `proof`, exactly one of: `requirement` (a requirement of `CONTRACT`, with an optional
+  `aspect`), `test_piece` (a piece of `TEST_PIECES`), `measure` (a size of `PARAMS` the
+  maker settles by measuring) or `cannot_check` (why, shown to the maker).
+- `caveats`: at most 8, each `id`, `what` (a known way such a part fails) and exactly one of
+  `handled_by` (a characteristic of this `USE`) or `accepted` (why it does not matter here,
+  shown to the maker).
+- Texts are one plain line each, cut for showing at 120 characters like `purpose`.
+- An aspect reads one answer of a requirement's rows (`hotend_engine.use_contract.READERS`).
+  `reference_fit`: `hold` (the hold verdict of a `hold` requirement), `way_out` (the pocket's
+  way out, or for a holding lip how the thing gets past it), `keep_outs` (the component's
+  keep-outs and proud features against the parts) and `room` (the room free all round).
+  Without an aspect the proof reads the requirement's own `met`.
+
+Ties within the script are `model_error`s of type `UseError` on every build: "USE
+characteristic <id>: proof requirement <r> is not a requirement of CONTRACT"; "... requirement
+<r> is of kind dimension, which nothing measures; prove it by a check, a test piece or a
+measurement"; "... requirement <r> is of kind <k>, which has no aspect <a>; ..."; "... aspect
+hold reads a requirement with fit_class hold; <r> has <class>"; "... proof test_piece <t> is
+not a piece of TEST_PIECES"; "... proof measure <p> is not a parameter of PARAMS"; "...
+parameter <p> is a style choice; a measurement proves only a guessed, web or measured size"
+(standard and calibrated sizes have their own sentence); "... part <x> is not a part build
+returns"; "USE caveat <id>: handled_by <c> is not a characteristic of this USE"; "USE lists
+both needs and characteristics; write characteristics only".
+
+The state of a characteristic comes from its proof alone, the same for every kind:
+- a requirement: `checked` when its row reads as met and nothing under it is a guess (not the
+  requirement's own tag, not a size it names, not the check's own margin as a hold's, not a
+  clearance whose calibration is assumed, no open question on it); `on_guess` when it reads
+  as met and something under it is a guess; `not_met`; `question` when the row is not
+  decided; `not_checked` when there is no row to read (the check did not run). The next step
+  of an `on_guess` row names the test piece whose `tests` include the requirement, else the
+  guessed sizes to measure, else the fit gauge;
+- a test piece: `to_test`;
+- a measurement: `to_measure` while the size is guessed or from the web, `measured` once it
+  is measured;
+- `cannot_check`: `cannot_check`.
+No state says met, holds, fits or passes. The core adds `proven_by_print` from a person's own
+report of a print.
+
+On a write by the assistant (`checks.require_use`, section 3.2) the script must carry the
+use contract with at least one characteristic: "Declare USE with at least one
+characteristic: what the part must do, what in the model delivers it, and how that is proven
+(read_docs "use contract")". A script written before the use contract (with `needs`) builds
+on every other request exactly as it did.
+
+**Kind cards.** `python/hotend_fit/kinds/<kind>.json`, one per kind but `other`, data only
+(`hotend_fit.kinds.KindCard`): what the kind is, the characteristics a `USE` of that kind
+must declare with the proofs that count for each, optional ones, caveats per material
+family, the usual way per family, the recipes and cards to start from, the test piece worth
+declaring, what a review looks at and the question a print report asks per characteristic.
+A `USE` whose kind has a card must list every required characteristic with a proof the card
+accepts and answer every caveat that applies to the build's family. On a write by the
+assistant what is missing is a `UseError` that names all of it ("USE of kind <kind> leaves
+out what its card requires: characteristic <id> (<what>) proven by <forms>; caveat <id>
+(<what>) answered by handled_by or accepted. Read the card: read_docs "kind <kind>""); on
+every other build it is a `not_declared` row of the brief, so a card that changes never
+breaks a stored version.
+
 #### What a product is for
 
 A script may say what the product is for and what it needs, as data
@@ -1714,6 +1810,33 @@ this in `hotend_fit.capabilities` (`reference_objects`, `bought_components`,
 `leaning_lips_and_stand_off`).
 
 ### 4.7 Components
+
+**Declared things.** A thing the part holds or fits that is neither a component nor a
+reference file is declared by the model from sizes of `PARAMS` (`ctx.thing`,
+`hotend_fit.components.declared`):
+
+```python
+phone = ctx.thing("phone", width="phone_w", height="phone_h", depth="phone_d",
+                  corner_radius="phone_r", edge_radius=None)
+pocket = phone.reference.pocket("hold", ctx=ctx, name="phone")
+```
+
+Each size is the name of a parameter, never a number: the parameter's provenance is the
+size's standing (`measured`, `guessed`, `web` or `standard`; a style or calibrated parameter
+is refused), its slider shows it, a guessed size is a question through the parameter, a web
+size names its research note. These sizes do not count against the few sliders a model
+offers, like web numbers. `edge_radius=None` leaves the rounding of the edges unknown, never
+zero, and the thing asks for it; a parameter of 0 states square edges. `corner_radius`
+(`None`: square) rounds the outline's corners. Sizes run from 1 to 600 mm, a corner radius to
+half the smaller side, an edge radius to half the depth; at most 8 things a build. The thing
+is a component of origin `declared` (source kind `model_parameter`, one source per
+parameter), built through the same envelope and checks as a device file, reported under
+`components`, and its pockets are checked by `reference_fit` like any other. The build's
+declarations carry `things` (`{"name", "label", "kind", "sizes": {size: parameter name or
+null}}`); the check rebuilds each from those names with its own values and specs of the
+parameters, so nothing but names crosses from the model's process. A device a maker owns that
+Hotend has no file of is declared as a thing; it is never drawn by hand, since a room drawn
+by hand is checked by nothing.
 
 A bought device is data, one JSON file per component in `python/hotend_fit/components/`
 (`<id>.json`, schema 1; the format is documented in the package's docstring and enforced by

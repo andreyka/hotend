@@ -246,6 +246,12 @@ def load_print_notes(job_dir: Path) -> dict:
         notes["pockets"] = raw["pockets"]
     if isinstance(raw.get("components"), list):
         notes["components"] = [c for c in raw["components"] if isinstance(c, str)][:32]
+    if isinstance(raw.get("things"), list) and isinstance(raw.get("thing_params"), dict):
+        params = raw["thing_params"]
+        values, specs = params.get("values"), params.get("specs")
+        if isinstance(values, dict) and isinstance(specs, dict):
+            notes["things"] = raw["things"][:8]
+            notes["thing_params"] = {"values": values, "specs": specs}
     return notes
 
 

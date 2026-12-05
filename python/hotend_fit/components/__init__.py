@@ -123,8 +123,13 @@ DATA_DIR = Path(__file__).resolve().parent
 # The components that ship with Hotend; any other file in DATA_DIR is local to the checkout.
 SHIPPED = ("sample_phone",)
 # Where a component's file comes from: shipped with Hotend, a file of this checkout beside
-# them, or the device folder of this computer (the core's checked copy in the job).
-ORIGINS = ("shipped", "checkout", "device_folder")
+# them, the device folder of this computer (the core's checked copy in the job), or a thing
+# the model declared from sizes of PARAMS (`hotend_fit.components.declared`).
+ORIGINS = ("shipped", "checkout", "device_folder", "declared")
+# The one kind of source of a declared thing: a parameter of the model, whose provenance the
+# thing's numbers carry.
+MODEL_PARAMETER = "model_parameter"
+DECLARED_SOURCE_KEYS = {"title", "kind", "note"}
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}\Z")
 PROVENANCES = ("measured", "standard", "calibrated", "guessed", "style")
 PROVEN_PROVENANCES = ("measured", "standard", "calibrated")
@@ -1220,10 +1225,17 @@ class Component:
         if not isinstance(sources, dict) or not sources:
             raise ComponentError("a component needs at least one source")
         kinds = SOURCE_KINDS + (SAMPLE_SOURCE_KINDS if origin == "shipped" else ())
+        if origin == "declared":
+            kinds = (MODEL_PARAMETER,)
         for key, source in sources.items():
             if not isinstance(source, dict) or source.get("kind") not in kinds:
                 raise ComponentError(f"sources.{key}: the kind must be one of {', '.join(kinds)}")
-            if source["kind"] == PERSON_MEASURED:
+            if source["kind"] == MODEL_PARAMETER:
+                if (set(source) != DECLARED_SOURCE_KEYS
+                        or not all(isinstance(v, str) for v in source.values())):
+                    raise ComponentError(f"sources.{key}: a parameter source has a title, a "
+                                         "kind and a note")
+            elif source["kind"] == PERSON_MEASURED:
                 if (set(source) != PERSON_SOURCE_KEYS
                         or not all(isinstance(v, str) for v in source.values())
                         or not source["title"].strip() or not source["instrument"].strip()
@@ -1559,6 +1571,13 @@ def load_component(component_id: str) -> Component:
     return Component(raw, component_id)
 
 
+def declare_thing(ctx: Any, name: Any, **sizes: Any) -> Any:
+    """`ctx.thing(...)`: a thing declared by sizes of PARAMS (`hotend_fit.components.declared`)."""
+    from .declared import declare_thing as declare
+
+    return declare(ctx, name, **sizes)
+
+
 def use_component(ctx: Any, component_id: str) -> Component:
     """The component `component_id` of a build (`ctx.component(id)` calls this): loaded
     once per build and registered on the fit resolver, so the build's declarations name it
@@ -1612,6 +1631,7 @@ __all__ = [
     "Shape",
     "catalogue_entry",
     "check_device_file",
+    "declare_thing",
     "device_ids",
     "list_components",
     "load_component",

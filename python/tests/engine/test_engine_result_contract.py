@@ -358,6 +358,7 @@ def scanned() -> dict[str, set[str]]:
     gauge_dimensions |= dicts_with(one(FIT / "reference.py", "Pocket.gauge_set"), "drawn")
     gauge = _worker("run_gauge")
     brief = one(ENGINE / "use_brief.py", "use_brief")
+    use_rows = one(ENGINE / "use_contract.py", "contract_rows")
     boxes = set().union(*(returned(f) for f in _functions(ENGINE / "parts.py", "bbox_json")))
     return {
         "result": worker_result_keys(),
@@ -398,6 +399,9 @@ def scanned() -> dict[str, set[str]]:
         "use_brief": returned(brief),
         "use_need": dicts_with(brief, "need"),
         "use_material": dicts_with(brief, "way"),
+        "use_characteristic": dicts_with(use_rows, "feature_cut"),
+        "use_proof": dicts_with(use_rows, "aspect"),
+        "use_caveat": dicts_with(use_rows, "answer"),
     }
 
 

@@ -280,6 +280,10 @@ class FitResolver:
         # the model asks for them. Pockets register themselves like cards do.
         self.references: dict = {}
         self.components: dict = {}
+        # The build's parameter values and specs (`set_params`): `ctx.thing` reads a declared
+        # thing's sizes from them by name, and the check rebuilds it from its own.
+        self.param_values: dict = {}
+        self.param_specs: dict = {}
         self.pockets: list = []
         self.issued: list[Clearance] = []
         # Feature cards register themselves and their mating pairs here during the build.
@@ -454,6 +458,11 @@ class FitResolver:
             "reason": "; ".join(problems),
         }
 
+    def set_params(self, values: dict, specs: dict) -> None:
+        """The parameter values and specs of the build this resolver serves."""
+        self.param_values = dict(values)
+        self.param_specs = {name: dict(spec) for name, spec in specs.items()}
+
     def declarations(self) -> dict:
         """What this build declared, as plain JSON data for a process that verifies it
         without having run the model: the cards (`Card.declaration()`) and the clearances
@@ -470,11 +479,19 @@ class FitResolver:
         # exactly what it always did.
         if self.pockets:
             declared["pockets"] = [pocket.declaration() for pocket in self.pockets]
-        if self.components:
+        from .components import Component
+
+        bought = {name: component for name, component in self.components.items()
+                  if component.origin != "declared"}
+        if bought:
             declared["components"] = [
                 {"id": name, "features": sorted(component.used_features)}
-                for name, component in self.components.items()
+                for name, component in bought.items()
             ]
+        things = [component.declaration for component in self.components.values()
+                  if isinstance(component, Component) and component.origin == "declared"]
+        if things:
+            declared["things"] = things
         return declared
 
     def covered_clearances(self) -> set[int]:
@@ -496,10 +513,15 @@ class FitResolver:
         self.restored = True
         if (not isinstance(declarations, dict)
                 or not {"cards", "loose"} <= set(declarations)
-                <= {"cards", "loose", "pockets", "components"}):
+                <= {"cards", "loose", "pockets", "components", "things"}):
             self.restore_problems.append("the declared fits are malformed")
             return
         self.restore_problems += restore_cards(self, declarations["cards"])
+        if "things" in declarations:
+            from .components.declared import restore_things
+
+            # Things first: a pocket may be made for one.
+            self.restore_problems += restore_things(self, declarations["things"])
         if "components" in declarations or "pockets" in declarations:
             from .reference import restore_components, restore_pockets
 
