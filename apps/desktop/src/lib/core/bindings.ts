@@ -2004,6 +2004,9 @@ export type UseProof = {
 	ref: string | null,
 	/**  `hold`, `way_out`, `keep_outs` or `room`, for a requirement. */
 	aspect: string | null,
+	/**  Why it cannot be checked, for `cannot_check`: the model's words, one plain line. */
+	why: string | null,
+	why_cut: boolean,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

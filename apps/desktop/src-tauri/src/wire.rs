@@ -814,6 +814,9 @@ pub struct UseProof {
     pub reference: Option<String>,
     /// `hold`, `way_out`, `keep_outs` or `room`, for a requirement.
     pub aspect: Option<String>,
+    /// Why it cannot be checked, for `cannot_check`: the model's words, one plain line.
+    pub why: Option<String>,
+    pub why_cut: bool,
 }
 
 /// A caveat of the use contract (`hotend_core::engine::UseCaveat`).

@@ -572,7 +572,9 @@
         "proof": {
           "aspect": "hold",
           "kind": "requirement",
-          "ref": "lid"
+          "ref": "lid",
+          "why": "lid",
+          "why_cut": true
         },
         "state": "checked",
         "what": "lid",

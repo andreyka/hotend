@@ -132,7 +132,9 @@
     "use_proof": {
       "kind": "one_of:requirement,test_piece,measure,cannot_check",
       "ref": "name|null",
-      "aspect": "one_of:hold,way_out,keep_outs,room|null"
+      "aspect": "one_of:hold,way_out,keep_outs,room|null",
+      "why": "text|null",
+      "why_cut": "bool"
     },
     "use_caveat": {
       "id": "name",
@@ -365,7 +367,7 @@
     "use_brief.families": 5,
     "use_brief.sources": 8,
     "use_brief.characteristics": 20,
-    "use_brief.caveats": 20,
+    "use_brief.caveats": 24,
     "question.guessed_params": 64,
     "component.features": 64,
     "component.used_features": 64,

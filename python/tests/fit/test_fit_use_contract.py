@@ -194,8 +194,8 @@ def test_the_card_rule_names_what_is_left_out(tmp_path, card):
         check_use_required(model, "PLA")
     assert caught.value.message == (
         "USE of kind holder leaves out what its card requires: characteristic holds (Keeps "
-        "the block in) proven by a reference_fit requirement with fit_class hold (aspect "
-        "hold); characteristic comes_out (Lets the block out by hand) proven by a "
+        "the block in) is proven in a way the card does not take; prove it by a "
+        "reference_fit requirement with fit_class hold (aspect hold); characteristic comes_out (Lets the block out by hand) proven by a "
         "reference_fit requirement (aspect way_out) or a test piece; caveat short_lip (A "
         "short lip lets go) answered by handled_by or accepted; caveat stiff (Stiff plastic "
         "does not stretch) answered by handled_by or accepted. Read the card: read_docs "
@@ -214,12 +214,14 @@ def test_on_other_builds_what_is_left_out_is_a_row_of_its_own(tmp_path, card):
     model = load(tmp_path, with_proof({"requirement": "room"}))
     rows, caveats = contract_rows(model.use, "PLA", [], model.param_specs, model.contract,
                                   model.test_pieces)
+    # holds is declared with a proof the card does not take: its own row says so, once.
     assert [(row["id"], row["state"]) for row in rows] == [
-        ("holds", NOT_CHECKED), ("holds", NOT_DECLARED), ("comes_out", NOT_DECLARED)]
-    assert rows[1]["by"] == "card:holder" and rows[1]["what"] == "Keeps the block in"
+        ("holds", NOT_DECLARED), ("comes_out", NOT_DECLARED)]
+    assert rows[0]["by"] == "card:holder" and rows[0]["what"] == "Keeps the block in"
+    assert rows[0]["next"].endswith(": the card does not take this proof")
     assert [(c["id"], c["answer"]) for c in caveats] == [
         ("short_lip", NOT_DECLARED), ("stiff", NOT_DECLARED)]
-    assert open_lines({"characteristics": rows})[1] == "holds not declared (card:holder)"
+    assert open_lines({"characteristics": rows})[0] == "holds not declared (card:holder)"
 
 
 def test_a_broken_card_is_refused():
@@ -304,7 +306,8 @@ def test_each_aspect_reads_only_its_own_rows(tmp_path):
                                path_clear=True)) == NOT_CHECKED
     assert read("room", row("reference_fit", **pocket, clearance_proven=True)) == CHECKED
     assert read("room", row("reference_fit", **pocket, clearance_proven=False)) == NOT_MET
-    keep = {"kind": "component", "component": "block", "placed": True, "pocket": "p"}
+    keep = {"kind": "component", "component": "block", "placed": True, "pocket": "p",
+            "keep_outs_examined": 2, "keep_outs_not_handled": []}
     base = row("reference_fit", **pocket, path_clear=True)
     assert read("keep_outs", base, row("reference_fit", **keep, collisions=[],
                                        keep_outs_covered=[])) == CHECKED
@@ -405,3 +408,159 @@ def test_the_check_rebuilds_a_thing_from_its_own_parameters():
     broken = resolver()
     broken.restore({**declared, "things": [{"name": "block", "sizes": {}}]})
     assert broken.restore_problems
+
+
+# ---- the readers, row by row ---------------------------------------------------------------
+
+POCKET = {"kind": "pocket", "reference": "block", "pocket": "p", "fit_class": "slide",
+          "provenance": "calibrated", "offsets_provenance": "calibrated",
+          "target_provenance": "calibrated"}
+FIRM = {"lip": {"provenance": "measured"}}
+
+
+def firm_room(tmp_path):
+    model, reqs = requirements(tmp_path)
+    return model, {**reqs, "room": reqs["room"].model_copy(update={"provenance": "measured"})}
+
+
+def test_keep_outs_not_examined_is_not_checked_and_one_waiting_is_a_question(tmp_path):
+    model, reqs = firm_room(tmp_path)
+    proof = contract.UseProof(requirement="room", aspect="keep_outs")
+    base = row("reference_fit", **POCKET, path_clear=True)
+    keep = {"kind": "component", "component": "block", "placed": True, "pocket": "p",
+            "collisions": [], "keep_outs_covered": [], "keep_outs_not_handled": []}
+    # No feature with a keep-out was examined: nothing was checked.
+    assert state(model, reqs, proof, [base, row("reference_fit", **keep,
+                                                keep_outs_examined=0)], FIRM)[0] == NOT_CHECKED
+    # A covered keep-out of a feature the model never asked for waits for a decision.
+    waiting = row("reference_fit", **{**keep, "keep_outs_not_handled": [
+        {"feature": "side_button", "part": "body", "volume": 2.0},
+        {"feature": "camera", "part": "body", "volume": 1.0}]}, keep_outs_examined=3)
+    assert state(model, reqs, proof, [base, waiting], FIRM) == (
+        QUESTION, "contract:room/keep_outs",
+        "open the keep-outs of camera, side_button or decide that they may be covered")
+    # A collision, or a keep-out the model asked for that is covered: not met.
+    hit = row("reference_fit", **{**keep, "collisions": [{"feature": "x", "volume": 1.0}]},
+              keep_outs_examined=1)
+    covered = row("reference_fit", **{**keep, "keep_outs_covered": [{"feature": "x"}]},
+                  keep_outs_examined=1)
+    for checks in ([base, hit], [base, covered], [base, hit, waiting]):
+        assert state(model, reqs, proof, checks, FIRM)[0] == NOT_MET
+    clear = row("reference_fit", **keep, keep_outs_examined=1)
+    assert state(model, reqs, proof, [base, clear], FIRM)[0] == CHECKED
+
+
+def test_the_way_out_of_a_held_pocket_follows_its_way(tmp_path):
+    model, reqs = firm_room(tmp_path)
+    proof = contract.UseProof(requirement="room", aspect="way_out")
+
+    def read(**data):
+        return state(model, reqs, proof, [row("reference_fit", **POCKET, **data)], FIRM)
+
+    # Stretch and spring cuts by their bend at the tightest gap.
+    assert read(held={"way": "stretch", "bound": {"ok": True}})[0] == CHECKED
+    assert read(held={"way": "spring_cuts", "bound": {"ok": False}})[0] == NOT_MET
+    assert read(held={"way": "stretch", "bound": {"state": "not_decided"}})[0] == QUESTION
+    assert read(held={"way": "stretch", "bound": {}})[0] == NOT_CHECKED
+    # An unknown way does not let the thing out.
+    assert read(held={"way": "press"}, path_clear=True)[0] == NOT_MET
+    assert read(held={"way": None}, path_clear=True)[0] == NOT_MET
+    # A split frame: met on a guess, as the old reading had it, unless the path is blocked.
+    for clear in (True, None):
+        assert read(held={"way": "split_frame"}, path_clear=clear,
+                    frame_fastening="not_checked")[0] == ON_GUESS
+    assert read(held={"way": "split_frame"}, path_clear=False,
+                frame_fastening="declared")[0] == NOT_MET
+    # A pocket that is not held goes by its path; an unread path is not checked.
+    assert read(path_clear=True)[0] == CHECKED
+    assert read(path_clear=None)[0] == NOT_CHECKED
+
+
+def test_a_split_frame_says_what_its_row_carries():
+    from hotend_engine.use_contract import _way_out
+
+    req = type("R", (), {"reference": "block", "fit_class": "slide"})()
+    for fastening, clear, words in (
+            ("declared", True, "split frame: the thing goes in once the frame is off; what "
+             "keeps the frame on is declared, not checked by Hotend"),
+            ("not_checked", None, "split frame: the thing goes in once the frame is off (its "
+             "path out is not read); what keeps the frame on is not checked")):
+        answer = _way_out([row("reference_fit", **POCKET, held={"way": "split_frame"},
+                               path_clear=clear, frame_fastening=fastening)], req)
+        assert answer.met is True and answer.guesses == (words,)
+
+
+def test_a_size_of_the_reference_that_is_not_verified_is_a_guess(tmp_path):
+    model, reqs = firm_room(tmp_path)
+    bare = {**reqs, "room": reqs["room"].model_copy(update={"params": []})}
+    specs = {**FIRM, "bw": {"provenance": "guessed", "label": "Block width"}}
+    proof = contract.UseProof(requirement="room", aspect="room")
+    pocket = {**POCKET, "clearance_proven": True}
+    assert state(model, bare, proof, [row("reference_fit", **pocket, body_unverified=[])],
+                 specs)[0] == CHECKED
+    assert state(model, bare, proof, [row("reference_fit", **pocket,
+                                          body_unverified=["bw"])], specs) == (
+        ON_GUESS, "contract:room/room", "measure Block width")
+    # A size with no parameter (an edge not given) is named by its place on the reference.
+    # A size with no parameter (an edge not given) is named by its place on the reference,
+    # for an aspect that reads the edge; the room does not.
+    assert state(model, bare, proof, [row("reference_fit", **pocket,
+                                          body_unverified=["bw", "edge_radius"])], specs)[2] == (
+        "measure Block width")
+    hold = contract.UseProof(requirement="room", aspect="way_out")
+    assert state(model, bare, hold, [row("reference_fit", **pocket, path_clear=True,
+                                         body_unverified=["edge_radius"])], specs) == (
+        ON_GUESS, "contract:room/way_out", "measure the edge_radius of block")
+
+
+def test_an_optional_characteristic_takes_only_a_proof_the_card_takes(tmp_path, card):
+    whole = {"kind": "holder", "characteristics": [
+        {**CHAR, "proof": {"requirement": "grip", "aspect": "hold"}},
+        {"id": "comes_out", "what": "out", "feature": "open top",
+         "proof": {"test_piece": "strip"}},
+        {"id": "drop", "what": "Takes a knock", "feature": "walls",
+         "proof": {"measure": "lip"}}],
+        "caveats": [{"id": "short_lip", "what": "x", "handled_by": "holds"}]}
+    model = load(tmp_path, whole)
+    with pytest.raises(ModelError) as caught:
+        check_use_required(model, "TPU")
+    assert caught.value.message == (
+        "USE of kind holder leaves out what its card requires: characteristic drop (Takes a "
+        "knock) is proven in a way the card does not take; prove it by cannot_check with why. "
+        "Read the card: read_docs \"kind holder\"")
+    rows, _ = contract_rows(model.use, "TPU", [], model.param_specs, model.contract,
+                            model.test_pieces)
+    drop = next(r for r in rows if r["id"] == "drop")
+    assert drop["state"] == NOT_DECLARED and drop["by"] == "card:holder"
+    assert drop["next"] == "prove it by cannot_check with why: the card does not take this proof"
+    assert [r["id"] for r in rows] == ["holds", "comes_out", "drop"]
+    # Left out, an optional characteristic is no gap.
+    whole["characteristics"] = whole["characteristics"][:2]
+    check_use_required(load(tmp_path, whole), "TPU")
+
+
+def test_a_cannot_check_proof_carries_its_why(tmp_path):
+    model = load(tmp_path, with_proof({"cannot_check": "w" * 400}))
+    rows, _ = contract_rows(model.use, "PLA", [], model.param_specs, model.contract,
+                            model.test_pieces)
+    proof = rows[0]["proof"]
+    assert proof["kind"] == "cannot_check" and proof["ref"] is None
+    assert proof["why_cut"] is True and 0 < len(proof["why"]) < 400
+    model = load(tmp_path, with_proof({"requirement": "grip", "aspect": "hold"}))
+    rows, _ = contract_rows(model.use, "PLA", [], model.param_specs, model.contract,
+                            model.test_pieces)
+    assert rows[0]["proof"]["why"] is None and rows[0]["proof"]["why_cut"] is False
+
+
+def test_twelve_caveats_are_taken_and_a_thirteenth_refused():
+    caveats = [{"id": f"c{i}", "what": "w", "accepted": "fine"} for i in range(12)]
+    assert len(use(caveats=caveats).caveats) == 12
+    with pytest.raises(ValidationError):
+        use(caveats=[*caveats, {"id": "c12", "what": "w", "accepted": "fine"}])
+
+
+def test_caveats_without_a_characteristic_get_the_plain_error(tmp_path, card):
+    value = {"kind": "holder", "caveats": [{"id": "short_lip", "what": "x", "accepted": "ok"}]}
+    with pytest.raises(ModelError) as caught:
+        check_use_required(load(tmp_path, value), "PLA")
+    assert caught.value.message == REQUIRE_USE_TEXT

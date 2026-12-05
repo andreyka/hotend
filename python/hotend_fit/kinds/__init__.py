@@ -207,21 +207,30 @@ def list_kinds() -> dict:
 
 def missing(use: Any, family: str, requirements: dict) -> list[dict]:
     """What a USE leaves out of its kind's card, as entries `{"item": "characteristic" |
-    "caveat", "id", "what", "forms"}` (forms: the proofs that count, in words). Empty for a
-    kind without a card and for a USE written before the use contract (needs)."""
+    "caveat", "id", "what", "forms", "declared"?}` (forms: the proofs that count, in words;
+    declared: the characteristic is there, proven by a form the card does not take, which
+    for an optional one is the only way it is a gap). Empty for a kind without a card and
+    for a USE written before the use contract (needs)."""
     card = card_for(use.kind)
     if card is None or not use.is_contract:
         return []
     declared = {item.id: item for item in use.characteristics}
     found = []
-    for wanted in card.required:
+
+    def taken(wanted: CardCharacteristic, item: Any) -> bool:
+        return (any(form.accepts(item.proof, requirements) for form in wanted.proof_forms)
+                or (wanted.cannot_check_allowed and item.proof.cannot_check is not None))
+
+    # A required one must be there with a proof the card takes; an optional one, when the
+    # USE declares it, the same.
+    for wanted, required in ([(w, True) for w in card.required]
+                             + [(w, False) for w in card.optional]):
         item = declared.get(wanted.id)
-        ok = item is not None and (
-            any(form.accepts(item.proof, requirements) for form in wanted.proof_forms)
-            or (wanted.cannot_check_allowed and item.proof.cannot_check is not None))
-        if not ok:
+        if item is None and not required:
+            continue
+        if item is None or not taken(wanted, item):
             found.append({"item": "characteristic", "id": wanted.id, "what": wanted.what,
-                          "forms": wanted.forms_words()})
+                          "forms": wanted.forms_words(), "declared": item is not None})
     answered = {caveat.id for caveat in use.caveats}
     for caveat in card.caveats:
         if caveat.applies(family) and caveat.id not in answered:
@@ -235,7 +244,9 @@ def card_error(use: Any, family: str, requirements: dict) -> str:
     gaps = missing(use, family, requirements)
     if not gaps:
         return ""
-    items = [f"characteristic {gap['id']} ({gap['what']}) proven by {gap['forms']}"
+    items = [(f"characteristic {gap['id']} ({gap['what']}) is proven in a way the card does "
+              f"not take; prove it by {gap['forms']}" if gap.get("declared") else
+              f"characteristic {gap['id']} ({gap['what']}) proven by {gap['forms']}")
              if gap["item"] == "characteristic" else
              f"caveat {gap['id']} ({gap['what']}) answered by handled_by or accepted"
              for gap in gaps]

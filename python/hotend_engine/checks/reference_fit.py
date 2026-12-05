@@ -129,7 +129,9 @@ def _component_results(component: Any, pockets: list, parts: list, reach: float)
                         (covered_used if feature.id in used else covered_other).append(
                             {"feature": feature.id, "part": name, "volume": volume})
         entry = {**data, "placed": True, "pocket": pocket.name, "collisions": collisions,
-                 "keep_outs_covered": covered_used, "keep_outs_not_handled": covered_other}
+                 "keep_outs_covered": covered_used, "keep_outs_not_handled": covered_other,
+                 "keep_outs_examined": sum(1 for f in component.features.values()
+                                           if f.keep_outs)}
         problems, cautions = [], []
         if collisions:
             worst = max(collisions, key=lambda c: c["volume"])
@@ -207,7 +209,36 @@ def pocket_reports(env: CheckEnv) -> list:
                 [(part.name, part.shape) for part in env.parts], resolver)
             for report in env.pocket_cache:
                 _frame_fastening(env, report)
+                report.data["body_unverified"] = _body_unverified(resolver, report.pocket)
     return env.pocket_cache
+
+
+def _body_unverified(resolver: Any, pocket: Any) -> list[str]:
+    """The sizes of the pocket's reference that are not verified, read from this process's
+    own rebuilt copy: for a declared thing the parameters of its guessed or web sizes (and
+    `edge_radius` when its rounding is unknown), for a component the names of its body
+    numbers that are not verified, for a reference file whose provenance is not firm its
+    name. Empty when every size is verified."""
+    from hotend_fit.components.declared import DeclaredThing
+
+    reference = pocket.reference
+    for component in (getattr(resolver, "components", None) or {}).values():
+        if component.reference is not reference and component.id != reference.name:
+            continue
+        if isinstance(component, DeclaredThing):
+            found = [entry[0] for size, entry in component.resolved.items()
+                     if entry is not None and entry[2] in ("guessed", "web")]
+            return found + ([] if component.edge_known else ["edge_radius"])
+        names = []
+        for datum in component._body_numbers():
+            if not datum.proven:
+                name = datum.path.split(".")[-1]
+                if name not in names:
+                    names.append(name)
+        return names
+    if reference.provenance in ("measured", "standard", "verified"):
+        return []
+    return [reference.name]
 
 
 # What keeps a split frame on is never shown as checked unless declared.

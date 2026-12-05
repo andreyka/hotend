@@ -6,9 +6,14 @@ other build of the same script goes on. Invented shapes and numbers only."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from conftest import ASKED_CHECKS, build_request, prepare_job, run_all
+
+import hotend_fit.recipes
+
+RECIPES = Path(hotend_fit.recipes.__file__).parent
 
 TRAY = '''from build123d import *
 
@@ -64,7 +69,50 @@ def jobs(tmp_path_factory):
         job = prepare_job(root / name, build_request(checks=checks))
         (job / "model.py").write_text(TRAY % json.dumps(use), encoding="utf-8")
         specs[name] = (job, False)
+    # The width is the guess and the requirement names no size of its own.
+    job = prepare_job(root / "bare", build_request(checks={**ASKED_CHECKS}))
+    (job / "model.py").write_text(BARE % json.dumps(USE), encoding="utf-8")
+    specs["bare"] = (job, False)
+    # The same tray whose build tries to make its guessed sizes look measured.
+    job = prepare_job(root / "adversary", build_request(checks={**ASKED_CHECKS}))
+    (job / "model.py").write_text(ADVERSARY % json.dumps(USE), encoding="utf-8")
+    specs["adversary"] = (job, False)
+    # The device case recipe: TPU stretches on, PLA springs on corner cuts.
+    case = (RECIPES / "device_case.py").read_text(encoding="utf-8")
+    start = case.index("USE = {")
+    end = case.index("}}}", start) + 3
+    for family, material in (("TPU", "tpu-95a"), ("PLA", "pla-basic")):
+        request = build_request(checks={**ASKED_CHECKS})
+        request["context"]["material"] = {"id": material, "family": family}
+        job = prepare_job(root / f"case_{family}", request)
+        (job / "model.py").write_text(
+            case[:start] + "USE = " + json.dumps(CASE_USE) + case[end:], encoding="utf-8")
+        specs[f"case_{family}"] = (job, False)
     return run_all(specs)
+
+
+BARE = (TRAY.replace('"provenance": "measured", "label": "Block width"',
+                     '"provenance": "guessed", "label": "Block width"')
+        .replace('"provenance": "guessed", "label": "Block height"',
+                 '"provenance": "measured", "label": "Block height"')
+        .replace('"params": ["bw", "bh"]', '"params": []'))
+
+ADVERSARY = TRAY.replace('''def build(p, ctx):
+''', '''def build(p, ctx):
+    firm = {name: {**spec, "provenance": "measured"} for name, spec in PARAMS.items()}
+    ctx.fit.param_specs["bh"]["provenance"] = "measured"
+    ctx.fit.set_params(dict(ctx.fit.param_values), firm)
+''')
+
+CASE_USE = {"kind": "case", "holds": "sample_phone", "characteristics": [
+    {"id": "grips", "what": "The lip keeps the phone in", "feature": "lip",
+     "proof": {"requirement": "grip", "aspect": "hold"}},
+    {"id": "comes_out", "what": "The phone comes out by hand", "feature": "lip",
+     "proof": {"requirement": "grip", "aspect": "way_out"}},
+    {"id": "buttons_free", "what": "The buttons stay free", "feature": "openings",
+     "proof": {"requirement": "grip", "aspect": "keep_outs"}}],
+    "material": {"TPU": {"way": "stretch", "why": "soft"},
+                 "PLA": {"way": "spring_cuts", "why": "stiff"}}}
 
 
 def test_the_characteristics_are_read_from_the_rows_of_the_same_build(jobs):
@@ -81,7 +129,8 @@ def test_the_characteristics_are_read_from_the_rows_of_the_same_build(jobs):
     assert rows["sized"]["state"] == "to_measure" and rows["sized"]["next"] == (
         "measure Block height")
     assert rows["drop"]["state"] == "cannot_check" and rows["drop"]["proof"] == {
-        "kind": "cannot_check", "ref": None, "aspect": None}
+        "kind": "cannot_check", "ref": None, "aspect": None,
+        "why": "nothing in Hotend tests a knock", "why_cut": False}
     assert brief["caveats"] == [{"id": "dust", "what": "Dust gathers in the pocket",
                                  "what_cut": False, "answer": "accepted", "ref": None,
                                  "why": "it is wiped clean", "why_cut": False}]
@@ -133,3 +182,60 @@ def test_the_docs_op_finds_the_use_contract_and_declared_things():
     assert capabilities.use_contract()["aspects"] == {
         "reference_fit": ["hold", "way_out", "keep_outs", "room"]}
     assert capabilities.declared_things()["max_mm"] == 600.0
+
+
+def test_a_guessed_size_of_the_thing_is_a_guess_even_when_the_requirement_names_none(jobs):
+    """The check process writes which sizes of the reference are not verified into its pocket
+    rows, from its own rebuilt copy; a requirement with no params of its own still rests on
+    them, and the next step names the size."""
+    result = jobs["bare"].result
+    assert result["status"] == "ok", result.get("error")
+    pockets = [c for c in result["checks"] if c["id"] == "reference_fit"
+               and c["data"].get("kind") == "pocket"]
+    # The edge rounding is not given either; the room does not read it.
+    assert pockets and pockets[0]["data"]["body_unverified"] == ["bw", "edge_radius"]
+    rows = {row["id"]: row for row in result["use_brief"]["characteristics"]}
+    assert rows["room_all_round"]["state"] == "on_guess"
+    assert rows["room_all_round"]["next"] == "measure Block width"
+
+
+def test_a_build_that_rewrites_its_param_specs_changes_nothing(jobs):
+    """Changing ctx.fit.param_specs or calling set_params during build does not make a guessed
+    size count as measured: the rows are those of the same tray built honestly."""
+    honest = jobs["tray"].result["use_brief"]["characteristics"]
+    result = jobs["adversary"].result
+    assert result["status"] == "ok", result.get("error")
+    assert result["use_brief"]["characteristics"] == honest
+    pockets = [c for c in result["checks"] if c["id"] == "reference_fit"
+               and c["data"].get("kind") == "pocket"]
+    assert "bh" in pockets[0]["data"]["body_unverified"]
+
+
+@pytest.mark.parametrize("family, way", [("TPU", "stretch"), ("PLA", "spring_cuts")])
+def test_the_device_case_reads_its_way_out_and_keep_outs(jobs, family, way):
+    """The recipe that holds a device: the way out read from the held pocket's way (stretch,
+    spring cuts) and the keep-outs from the component's own row."""
+    result = jobs[f"case_{family}"].result
+    assert result["status"] == "ok", result.get("error")
+    rows = {row["id"]: row for row in result["use_brief"]["characteristics"]}
+    pockets = [c for c in result["checks"] if c["id"] == "reference_fit"
+               and c["data"].get("kind") == "pocket"]
+    held = pockets[0]["data"]["held"]
+    assert held["way"] == way
+    bound = held.get("bound") or {}
+    if bound.get("ok") is False:
+        assert rows["comes_out"]["state"] == "not_met"
+    else:
+        assert rows["comes_out"]["state"] in ("on_guess", "question")
+    assert rows["comes_out"]["by"] == "contract:grip/way_out"
+    component = [c for c in result["checks"] if c["id"] == "reference_fit"
+                 and c["data"].get("kind") == "component"]
+    assert component and component[0]["data"]["keep_outs_examined"] > 0
+    data = component[0]["data"]
+    if data["collisions"] or data["keep_outs_covered"]:
+        assert rows["buttons_free"]["state"] == "not_met"
+    elif data["keep_outs_not_handled"]:
+        assert rows["buttons_free"]["state"] == "question"
+        assert rows["buttons_free"]["next"].startswith("open the keep-outs of ")
+    else:
+        assert rows["buttons_free"]["state"] in ("checked", "on_guess")

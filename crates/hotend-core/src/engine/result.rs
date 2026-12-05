@@ -293,8 +293,8 @@ pub const USE_ASPECTS: [&str; 4] = ["hold", "way_out", "keep_outs", "room"];
 pub const CAVEAT_ANSWERS: [&str; 3] = ["handled_by", "accepted", "not_declared"];
 /// The most characteristic rows: the script's 12 and what a card requires that it leaves out.
 const MAX_USE_CHARACTERISTICS: usize = 20;
-/// The most caveat rows: the script's 8 and a card's 12.
-const MAX_USE_CAVEATS: usize = 20;
+/// The most caveat rows: the script's 12 and a card's 12.
+const MAX_USE_CAVEATS: usize = 24;
 /// What a split frame's fastening may be said to be: never checked.
 pub const USE_FASTENING: [&str; 1] = ["not_checked"];
 /// The longest text of a brief, in characters (the engine cuts at this many).
@@ -388,6 +388,11 @@ pub struct UseProof {
     /// One of [`USE_ASPECTS`], for a requirement.
     #[serde(deserialize_with = "required_nullable")]
     pub aspect: Option<String>,
+    /// Why it cannot be checked, for `cannot_check`: the model's words, one plain line.
+    #[serde(deserialize_with = "required_nullable")]
+    pub why: Option<String>,
+    /// Whether the engine cut `why`.
+    pub why_cut: bool,
 }
 
 /// A caveat of the use contract and how it is answered.
@@ -1137,6 +1142,9 @@ impl EngineResult {
             row.feature = row.feature.as_deref().map(text);
             row.by = row.by.as_deref().map(|by| crate::research::plain(by, 80));
             row.next = row.next.as_deref().map(text);
+            if let Some(proof) = &mut row.proof {
+                proof.why = proof.why.as_deref().map(text);
+            }
         }
         for caveat in &mut brief.caveats {
             caveat.what = text(&caveat.what);

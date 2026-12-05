@@ -459,7 +459,7 @@ class UseMaterial(_Strict):
 # The use contract (docs/PROTOCOL.md section 4.1, "The use contract"): what the part must do,
 # each tied to a proof, and the known ways such a part fails, each answered.
 MAX_USE_CHARACTERISTICS = 12
-MAX_USE_CAVEATS = 8
+MAX_USE_CAVEATS = 12
 # The aspects of a requirement a proof may name, by requirement kind: one answer of the
 # requirement's rows each (hotend_engine.use_brief reads them). Without an aspect a proof
 # reads the requirement's own `met`.
