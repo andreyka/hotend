@@ -228,9 +228,9 @@ async fn a_run_searches_records_a_number_and_the_maker_is_asked_about_it() {
             record(58.5, "https://evil.example/specs", "an inner diameter of 58.5 mm"),
             record(60.0, PAGE, "an inner diameter of 58.5 mm"),
             record(58.5, PAGE, "an inner diameter of 58.5 mm"),
-            {"tool": "write_model_code", "args": {"code": model_with_a_web_number()}},
+            {"tool": "write_model_code", "args": {"code": crate::purpose::with_test_use(&model_with_a_web_number())}},
             {"tool": "set_parameter", "args": {"name": "height", "value": 41.0}},
-            {"tool": "write_model_code", "args": {"code": model_with_a_claimed_number()}},
+            {"tool": "write_model_code", "args": {"code": crate::purpose::with_test_use(&model_with_a_claimed_number())}},
             {"shape": "0123456789abcdef"},
         ]))
         .await;

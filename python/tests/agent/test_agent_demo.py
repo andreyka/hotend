@@ -162,17 +162,18 @@ def _engine_version(folder: Path, code: str, sliced: bool) -> dict[str, Any]:
 
 
 def _counts(checks: list[dict[str, Any]]) -> str:
-    """The gateway's summary line of a build's checks."""
-    count = {status: sum(c["status"] == status for c in checks)
+    """The gateway's summary line of a build's checks: a requirement that cannot be checked
+    counts as that, whatever the status of its row."""
+    count = {status: sum(c["status"] == status and not _not_checkable(c) for c in checks)
              for status in ("fail", "warn", "pass", "skipped")}
     unknown = sum(_not_checkable(c) for c in checks)
     return (f"checks: {count['fail']} fail, {count['warn']} warn, {count['pass']} pass, "
-            f"{count['skipped'] - unknown} skipped"
+            f"{count['skipped']} skipped"
             + (f", {unknown} not checkable" if unknown else ""))
 
 
 def _not_checkable(check: dict[str, Any]) -> bool:
-    return check["status"] == "skipped" and check["data"].get("not_checkable") is True
+    return check["data"].get("not_checkable") is True
 
 
 def test_the_real_engine_says_what_the_recorded_answers_say(tmp_path: Path) -> None:

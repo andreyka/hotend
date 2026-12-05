@@ -736,16 +736,10 @@ impl Gateway {
                 // are new.
                 let before =
                     current.and_then(|number| self.modeler.version_detail(project_id, number).ok());
+                // The assistant's script: its USE must be the use contract.
                 let mut report = self
                     .modeler
-                    .build_version(
-                        &scope,
-                        project_id,
-                        &text("code"),
-                        Default::default(),
-                        "write_model_code",
-                        &text("note"),
-                    )
+                    .build_version_by_assistant(&scope, project_id, &text("code"), &text("note"))
                     .await?;
                 detail["status"] = json!(report.result.status.as_str());
                 detail["version"] = json!(report.version.as_ref().map(|v| v.number));

@@ -384,7 +384,7 @@ async fn after_a_failed_run_the_next_message_is_told_what_it_left_and_goes_on() 
     let crashed = f
         .send(json!([
             {"say": "building"},
-            {"tool": "write_model_code", "args": {"code": BOX_MODEL}},
+            {"tool": "write_model_code", "args": {"code": crate::purpose::with_test_use(BOX_MODEL)}},
             {"exit": 3}
         ]))
         .await;
@@ -489,7 +489,7 @@ async fn a_crashed_engine_worker_is_restarted_once_and_the_person_is_told() {
     };
     let events = collect(
         f.send(json!([
-            {"tool": "write_model_code", "args": {"code": ABORT_ONCE}},
+            {"tool": "write_model_code", "args": {"code": crate::purpose::with_test_use(ABORT_ONCE)}},
             {"say": "built"}
         ]))
         .await,
@@ -532,7 +532,7 @@ const SLOW_MODEL: &str = "import time\nfrom build123d import *\nPARAMS = {}\n\
     def build(p, ctx):\n    time.sleep(600)\n    return Box(20, 20, 10)\n";
 
 fn slow_build() -> Value {
-    json!({"tool": "write_model_code", "args": {"code": SLOW_MODEL}, "wait": false})
+    json!({"tool": "write_model_code", "args": {"code": crate::purpose::with_test_use(SLOW_MODEL)}, "wait": false})
 }
 
 impl Fixture {

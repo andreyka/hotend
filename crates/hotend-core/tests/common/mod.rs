@@ -86,6 +86,15 @@ pub fn fixtures() -> PathBuf {
 }
 
 /// A model script from the engine's own test models.
+/// A use contract of kind other, for a script the scripted assistant writes: the core
+/// builds an assistant's script only with one.
+pub const TEST_USE: &str = r#"USE = {"kind": "other", "purpose": "a part for a test", "characteristics": [{"id": "holds", "what": "Holds together", "feature": "body", "proof": {"cannot_check": "nothing in Hotend tests it"}}]}"#;
+
+/// `code` with [`TEST_USE`] after it.
+pub fn with_use(code: &str) -> String {
+    format!("{code}\n{TEST_USE}\n")
+}
+
 pub fn model(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../python/tests/models")

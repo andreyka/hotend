@@ -622,6 +622,45 @@ impl Modeler {
         origin: &str,
         note: &str,
     ) -> Result<BuildReport, ModelingError> {
+        self.build_version_as(scope, project_id, code, params, origin, note, false)
+            .await
+    }
+
+    /// `build_version` for a script the assistant wrote (`write_model_code`): its
+    /// `USE` must be the use contract, with at least one characteristic and everything its
+    /// kind's card asks for (the engine's `require_use`); otherwise it is a model error that
+    /// says what to declare. A person's own script, a parameter change, a rebuild and a sweep
+    /// are not held to it: a stored version never breaks on a card that changed.
+    pub async fn build_version_by_assistant(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        code: &str,
+        note: &str,
+    ) -> Result<BuildReport, ModelingError> {
+        self.build_version_as(
+            scope,
+            project_id,
+            code,
+            BTreeMap::new(),
+            "write_model_code",
+            note,
+            true,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn build_version_as(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        code: &str,
+        params: BTreeMap<String, f64>,
+        origin: &str,
+        note: &str,
+        require_use: bool,
+    ) -> Result<BuildReport, ModelingError> {
         if code.len() > MAX_CODE_BYTES {
             return Err(ModelingError::Invalid(format!(
                 "the model script is larger than {MAX_CODE_BYTES} bytes"
@@ -651,7 +690,10 @@ impl Modeler {
             params,
             context,
             outputs,
-            checks: CheckOptions::product(),
+            checks: CheckOptions {
+                require_use,
+                ..CheckOptions::product()
+            },
             orient: Some(BuildOrient {
                 margin: PRINT_MARGIN_MM,
                 copies: BTreeMap::new(),

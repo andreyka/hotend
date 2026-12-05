@@ -328,6 +328,14 @@ pub fn report_line(brief: Option<&UseBrief>, dropped: &[String]) -> String {
 /// line per caveat answered by `accepted`, with its why. A caveat handled by a characteristic
 /// shows through that characteristic. The model's words are quoted as data. Empty when there
 /// is nothing open and nothing assumed.
+/// `code` with a use contract of kind other after it, for a script a test's assistant
+/// writes: the core builds an assistant's script only with one.
+#[cfg(test)]
+pub(crate) fn with_test_use(code: &str) -> String {
+    const TEST_USE: &str = r#"USE = {"kind": "other", "purpose": "a part for a test", "characteristics": [{"id": "holds", "what": "Holds together", "feature": "body", "proof": {"cannot_check": "nothing in Hotend tests it"}}]}"#;
+    format!("{code}\n{TEST_USE}\n")
+}
+
 pub fn contract_block(brief: &UseBrief) -> String {
     let mut open = Vec::new();
     for row in &brief.characteristics {

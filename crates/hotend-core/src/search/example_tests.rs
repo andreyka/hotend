@@ -163,8 +163,9 @@ fn read(body: &[u8]) -> Request {
 /// A box that uses web numbers: `params` is the body of its `PARAMS`.
 fn model(params: &str) -> Value {
     json!({"note": "first", "code": format!(
-        "from build123d import *\n\nPARAMS = {{{params}}}\n\n\ndef build(p, ctx):\n    \
-         return {{\"box\": Pos(0, 0, 20) * Box(100, 60, 40)}}\n"
+        "from build123d import *\n\nPARAMS = {{{params}}}\n\nUSE = {{\"kind\": \"other\", \
+         \"purpose\": \"does what the maker asked\", \"characteristics\": [{STAYS}]}}\n\n\n\
+         def build(p, ctx):\n    return {{\"box\": Pos(0, 0, 20) * Box(100, 60, 40)}}\n"
     )})
 }
 

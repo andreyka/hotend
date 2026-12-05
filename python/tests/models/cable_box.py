@@ -47,6 +47,18 @@ CONTRACT = {
     ],
 }
 
+# What the box is for, and what in the model proves each part of it.
+USE = {"kind": "other", "purpose": "hides a power strip on a desk, its cables passing out",
+       "characteristics": [
+    {"id": "holds_strip", "what": "The power strip fits inside", "feature": "box",
+     "proof": {"requirement": "holds_power_strip"}},
+    {"id": "cables_pass", "what": "The cables pass through the slot", "feature": "cable slot",
+     "proof": {"measure": "cable"}},
+    {"id": "lid_stays", "what": "The lid snaps on and stays", "feature": "snap lid",
+     "proof": {"requirement": "lid_snaps"}},
+    {"id": "lid_locks", "what": "One screw locks the lid", "feature": "screw boss",
+     "proof": {"requirement": "lid_screwed"}}]}
+
 FLOOR = 2.0
 LID = 2.4
 CORNER = 3.0

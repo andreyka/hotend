@@ -55,11 +55,11 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
     };
     let core = &t.core;
     let project = core.project_create("Cable box").await.unwrap();
-    let box_code = common::model("lidded_box.py");
+    let box_code = common::with_use(&common::model("lidded_box.py"));
     let steps = json!([
         {"say": "Designing the box. "},
         {"tool": "set_parameter", "args": {"name": "width", "value": 100}},
-        {"tool": "write_model_code", "args": {"code": common::model("broken_exception.py"), "note": "first try"}},
+        {"tool": "write_model_code", "args": {"code": common::with_use(&common::model("broken_exception.py")), "note": "first try"}},
         {"tool": "write_model_code", "args": {"code": box_code, "note": "lidded box"}},
         {"tool": "set_parameter", "args": {"name": "width", "value": 100}},
         {"tool": "set_parameter", "args": {"name": "width", "value": 9999}},
@@ -680,7 +680,12 @@ async fn gateway_policy_slicing_and_print_proposals() {
     let session = RunSession::new("run-e", &project.id);
     let small =
         "from build123d import *\nPARAMS = {}\ndef build(p, ctx):\n    return Box(20, 20, 10)\n";
-    let built = call(&session, "write_model_code", json!({"code": small})).await;
+    let built = call(
+        &session,
+        "write_model_code",
+        json!({"code": common::with_use(small)}),
+    )
+    .await;
     assert!(
         built.text_content().starts_with("status: ok\nversion: 1"),
         "{built:?}"
@@ -915,7 +920,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
     // A version that failed an error-severity check is not sliced and not proposed.
     let failing = core.project_create("thin wall").await.unwrap();
     let session = RunSession::new("run-thin", &failing.id);
-    let thin = common::model("broken_thin_wall.py");
+    let thin = common::with_use(&common::model("broken_thin_wall.py"));
     let built = call(&session, "write_model_code", json!({"code": thin})).await;
     assert!(
         built.text_content().starts_with("status: check_error"),
@@ -1630,7 +1635,7 @@ async fn the_look_reviews_views_count_against_no_cap_and_never_as_a_refusal() {
         .call(
             &session,
             "write_model_code",
-            json!({"code": common::model("box.py")}),
+            json!({"code": common::with_use(&common::model("box.py"))}),
         )
         .await;
     assert!(built.text_content().contains("status: ok"), "{built:?}");
@@ -1870,7 +1875,7 @@ async fn a_run_leaves_a_timeline_of_its_steps_and_their_durations() {
     let project = core.project_create("Tray").await.unwrap();
     let steps = json!([
         {"say": "Building the tray. "},
-        {"tool": "write_model_code", "args": {"code": common::model("box.py"), "note": "tray"}},
+        {"tool": "write_model_code", "args": {"code": common::with_use(&common::model("box.py")), "note": "tray"}},
         {"tool": "no_such_tool_<script>", "args": {}},
         {"tool": "slice", "args": {"profile": "0.20mm Standard"}},
         {"tool": "propose_print", "args": {"note": "ready"}},
@@ -1953,7 +1958,7 @@ async fn a_timeline_that_cannot_be_written_never_fails_a_run() {
     }
     let steps = json!([
         {"say": "Building. "},
-        {"tool": "write_model_code", "args": {"code": common::model("box.py"), "note": "tray"}},
+        {"tool": "write_model_code", "args": {"code": common::with_use(&common::model("box.py")), "note": "tray"}},
         {"say": "Done."}
     ]);
     let run = core
@@ -1988,7 +1993,7 @@ async fn a_job_notice_before_the_first_words_is_not_the_first_text() {
         def build(p, ctx):\n    if not os.path.exists('restart.json'):\n        os.abort()\n\
         \x20   return Box(10, 10, 10)\n";
     let steps = json!([
-        {"tool": "write_model_code", "args": {"code": abort_once, "note": "cube"}},
+        {"tool": "write_model_code", "args": {"code": common::with_use(abort_once), "note": "cube"}},
         {"say": "Built."}
     ]);
     let run = core

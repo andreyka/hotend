@@ -72,7 +72,7 @@ async fn a_case_for_a_shipped_device_goes_through_the_core_to_plates_files_and_g
 
     // ---- build: the agent's tool call, as in the window ----
     let session = RunSession::new("run-component", id);
-    let code = json!({"code": common::model(CASE), "note": "case"});
+    let code = json!({"code": common::with_use(&common::model(CASE)), "note": "case"});
     let outcome = core
         .gateway()
         .call(&session, "write_model_code", code)

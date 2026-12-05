@@ -436,7 +436,8 @@ gets the results it always got:
 - `require_use`: the build is of a script the assistant just wrote. Its `USE` must be the use
   contract with at least one characteristic, and a kind with a card must declare all the
   card requires (section 4.1, "The use contract"); otherwise a `model_error` of type
-  `UseError`. Rebuilds of stored versions, slider moves and sweeps leave it off.
+  `UseError`. The core sets it on `write_model_code` only; a person's own script, a
+  parameter change, rebuilds of stored versions, slider moves and sweeps leave it off.
 
 `model.parts.json` is `{"protocol": 0, "parts": [{"name", "color"}], "print": {"orientations":
 {part: [x, y, z]}, "fits": [...]}}`. `print` is what print preparation needs besides the solids:
