@@ -93,12 +93,12 @@ fn the_cards_give_the_views_and_what_to_look_for() {
 #[test]
 fn the_input_is_the_version_alone() {
     let result = result();
-    let text = input_text(&result, &[], &[]);
+    let text = input_text(&result, &[], &[], &[]);
     assert!(
         text.starts_with("Kind: case. Purpose: \"keeps the phone in\".\n"),
         "{text}"
     );
-    let table = use_table(result.use_brief.as_deref().unwrap(), &[]).unwrap();
+    let table = use_table(result.use_brief.as_deref().unwrap(), &[], &[]).unwrap();
     for line in table.lines() {
         assert!(text.contains(&line), "{line}");
     }
@@ -120,7 +120,7 @@ fn the_input_is_the_version_alone() {
 
     let mut bare = result.clone();
     bare.use_brief = None;
-    let text = input_text(&bare, &[], &[]);
+    let text = input_text(&bare, &[], &[], &[]);
     assert!(text.starts_with("Kind: other. The model declares no use contract.\n"));
     assert!(text.contains("Pictures: iso, front, top;"));
     assert!(!text.contains("Look for"));
@@ -140,7 +140,7 @@ fn the_sections_cut_through_the_centre() {
 #[test]
 fn the_hash_follows_the_input() {
     let result = result();
-    let text = input_text(&result, &[], &[]);
+    let text = input_text(&result, &[], &[], &[]);
     let hash = input_hash("p1", 2, &result, &text);
     assert_eq!(hash, input_hash("p1", 2, &result, &text));
     assert_ne!(hash, input_hash("p1", 3, &result, &text));
@@ -353,7 +353,7 @@ fn the_doubts_are_shown_quoted_and_counted() {
 #[test]
 fn the_use_line_counts_the_doubts() {
     let brief = contract_brief();
-    let table = use_table(&brief, &[]).unwrap();
+    let table = use_table(&brief, &[], &[]).unwrap();
     let one = DesignReview::of(
         &record("ok", vec![finding("general", "risk", "x", None)]),
         None,
@@ -524,7 +524,7 @@ fn the_maker_is_heard_in_their_own_words() {
         ]
     );
     assert!(maker_asked(&transcript, 10).is_empty());
-    let text = input_text(&result(), &[], &asked);
+    let text = input_text(&result(), &[], &[], &asked);
     assert!(
         text.contains(&format!(
             "{ASKED_HEADING}\n- \"A case for my phone, with a 'lip'.\"\n- \"Make it thinner\"\n"

@@ -40,7 +40,7 @@ use crate::paths::DataDir;
 use crate::printing::PrintJob;
 use crate::store::{
     MAX_OUTCOMES_PER_JOB, NewPrintOutcome, OutcomeAnswer, PendingPrintJob, PrintOutcomeRecord,
-    SliceRecord, Store, StoreError,
+    PrintedFacts, SliceRecord, Store, StoreError,
 };
 use crate::util::sha256_hex;
 
@@ -58,8 +58,9 @@ pub use fixes::{
 mod proofs;
 pub use history::{ADHESION_DEFECTS, MAX_HISTORY_LEVEL, PrintHistory, floor_of, history_of};
 pub use proofs::{
-    FitFollowup, FollowupSize, PROVEN_LABEL, ProofContext, Proofs, ProvenGuess, guesses_with,
-    is_proven, proven_lines, proven_questions, report_day, without_proven,
+    FitFollowup, FollowupSize, PROVEN_LABEL, PrintedRow, ProofContext, Proofs, ProvenGuess,
+    guesses_with, is_proven, printed_with, proven_lines, proven_questions, report_day,
+    without_proven,
 };
 
 /// The layout version of a stored [`Decision`].
@@ -82,6 +83,13 @@ pub const MAX_MEASURED: f64 = 10_000.0;
 pub const OUTCOMES: [&str; 4] = ["fine", "defects", "failed", "not_printed"];
 /// The answers about a fit or a guess.
 pub const ANSWERS: [&str; 4] = ["fits", "too_tight", "too_loose", "not_tried"];
+/// The answers about a characteristic of the printed version: it did it, it did not, or it
+/// was not tried.
+pub const USE_ANSWERS: [&str; 3] = ["yes", "no", "not_tried"];
+/// How a report's row names a characteristic: `use:<id>`.
+pub const USE_PREFIX: &str = "use:";
+/// The longest question the report form asks about a characteristic.
+pub const USE_QUESTION_CHARS: usize = 200;
 
 /// The class of the one change a defect asks for.
 pub const CLASS_MODEL: &str = "model";
@@ -595,6 +603,59 @@ pub fn report_rows(decision: &Decision) -> Vec<ReportRow> {
     fits.chain(guesses).collect()
 }
 
+/// A characteristic of the printed version as the report form asks about it (`use:<id>`,
+/// kind `use`, the question as its label), with what it was when it was printed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UseRow {
+    pub row: ReportRow,
+    pub facts: PrintedFacts,
+}
+
+/// The question the report asks about a characteristic: its kind card's own question for that
+/// row, or a plain one for a row the card does not know (one the assistant added, or a part of
+/// kind other).
+pub fn use_question(kind: &str, id: &str, what: &str) -> String {
+    crate::review::card_question(kind, id)
+        .unwrap_or_else(|| format!("Did the part do this: {}?", crate::purpose::quoted(what)))
+}
+
+/// The characteristics the report form asks about for a print of `result`: every row of its
+/// use contract for the whole part, and for a test piece only the rows proven by printing
+/// that piece. None for a version without a use contract.
+pub fn use_rows(result: &EngineResult, test_piece: Option<&str>) -> Vec<UseRow> {
+    let Some(brief) = result.use_brief.as_deref() else {
+        return Vec::new();
+    };
+    brief
+        .characteristics
+        .iter()
+        .filter(|row| match test_piece {
+            None => true,
+            Some(piece) => row.proof.as_ref().is_some_and(|proof| {
+                proof.kind == "test_piece" && proof.reference.as_deref() == Some(piece)
+            }),
+        })
+        .take(MAX_DECISION_ENTRIES)
+        .map(|row| UseRow {
+            row: ReportRow {
+                reference: format!("{USE_PREFIX}{}", crate::research::plain(&row.id, 32)),
+                kind: "use".to_owned(),
+                label: crate::research::plain(
+                    &use_question(&brief.kind, &row.id, &row.what),
+                    USE_QUESTION_CHARS,
+                ),
+                value: None,
+                unit: String::new(),
+            },
+            facts: PrintedFacts {
+                what: row.what.clone(),
+                what_sha256: hash16(&row.what),
+                state: row.state.clone(),
+            },
+        })
+        .collect()
+}
+
 /// The person's words as they are kept: one plain line of at most [`MAX_WORDS`] characters,
 /// double quotes turned into single ones.
 pub fn kept_words(words: &str) -> String {
@@ -610,10 +671,12 @@ pub struct CheckedReport {
     pub words: String,
 }
 
-/// Checks a report against the job's decision. Each refusal names its field first.
+/// Checks a report against the job's decision and the characteristics its form asked about
+/// (`uses`). Each refusal names its field first.
 pub fn check_report(
     input: &PrintOutcomeInput,
     decision: &Decision,
+    uses: &[UseRow],
 ) -> Result<CheckedReport, String> {
     let outcome = input.outcome.as_str();
     if !OUTCOMES.contains(&outcome) {
@@ -661,6 +724,7 @@ pub fn check_report(
         .iter()
         .map(DecisionFit::reference)
         .chain(decision.guesses.iter().map(DecisionGuess::reference))
+        .chain(uses.iter().map(|used| used.row.reference.clone()))
         .collect();
     let mut rows: Vec<OutcomeAnswer> = Vec::new();
     for row in &input.rows {
@@ -674,7 +738,15 @@ pub fn check_report(
         if rows.iter().any(|seen| seen.reference == row.reference) {
             return Err("rows: an entry is answered twice".to_owned());
         }
-        if !ANSWERS.contains(&row.answer.as_str()) {
+        let used = uses.iter().find(|used| used.row.reference == row.reference);
+        if used.is_some() {
+            if !USE_ANSWERS.contains(&row.answer.as_str()) {
+                return Err(format!(
+                    "rows: an answer about a characteristic must be one of {}",
+                    USE_ANSWERS.join(", ")
+                ));
+            }
+        } else if !ANSWERS.contains(&row.answer.as_str()) {
             return Err(format!(
                 "rows: an answer must be one of {}",
                 ANSWERS.join(", ")
@@ -690,7 +762,10 @@ pub fn check_report(
                 ));
             }
         }
-        rows.push(row.clone());
+        rows.push(OutcomeAnswer {
+            printed: used.map(|used| used.facts.clone()),
+            ..row.clone()
+        });
     }
     Ok(CheckedReport {
         outcome: outcome.to_owned(),
@@ -749,9 +824,13 @@ pub(crate) fn record(
         fits: Vec::new(),
         sticking: None,
     });
-    let checked = check_report(input, &decision).map_err(OutcomeError::Invalid)?;
     let record = store.slice(&job.project_id, job.version, &job.profile_hash)?;
     let (printer_id, plate_type, material_id, nozzle_mm, test_piece) = job_facts(record.as_ref());
+    // The characteristics the form asked about, as the printed version has them.
+    let uses = result_of(data, &job.project_id, job.version)
+        .map(|result| use_rows(&result, test_piece.as_deref()))
+        .unwrap_or_default();
+    let checked = check_report(input, &decision, &uses).map_err(OutcomeError::Invalid)?;
     let calibration_sha256 = data
         .version_dir(&job.project_id, job.version)
         .ok()
@@ -800,7 +879,7 @@ pub(crate) fn shown(store: &Store, data: &DataDir, job: PendingPrintJob, full: b
     let mut fit_followups = Vec::new();
     if wants_rows || wants_followups {
         let stored = stored_decision(store, &job).ok().flatten();
-        let result = (stored.is_none() || wants_followups)
+        let result = (stored.is_none() || wants_followups || wants_rows)
             .then(|| result_of(data, &job.project_id, job.version))
             .flatten();
         let decision = stored.or_else(|| {
@@ -811,6 +890,10 @@ pub(crate) fn shown(store: &Store, data: &DataDir, job: PendingPrintJob, full: b
         if let Some(decision) = decision {
             if wants_rows {
                 report_rows = self::report_rows(&decision);
+                if let Some(result) = &result {
+                    let uses = use_rows(result, decision.test_piece.as_deref());
+                    report_rows.extend(uses.into_iter().map(|used| used.row));
+                }
             }
             if let (true, Some(newest)) = (wants_followups, reports.first()) {
                 fit_followups = proofs::followups(newest, &decision, result.as_ref());
@@ -1014,6 +1097,8 @@ pub(crate) fn baseline_of(
     Ok(entry)
 }
 
+#[cfg(test)]
+mod answer_tests;
 #[cfg(test)]
 mod fix_tests;
 #[cfg(test)]

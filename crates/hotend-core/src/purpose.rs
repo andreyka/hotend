@@ -594,7 +594,7 @@ pub struct UseTable {
 pub struct UseTableRow {
     /// The characteristic's id, one plain line.
     pub id: String,
-    /// One of the engine's characteristic states, or `proven_by_print`.
+    /// One of the engine's characteristic states, `proven_by_print` or `not_met_by_print`.
     pub state: String,
     /// Whether it is open: neither checked, measured nor proven by a print.
     pub open: bool,
@@ -644,7 +644,7 @@ impl UseTable {
 /// measured, then proven by a print. A state this build does not know goes with not checked.
 pub fn state_rank(state: &str) -> u8 {
     match state {
-        "not_met" => 0,
+        "not_met" | "not_met_by_print" => 0,
         "question" | "not_declared" => 1,
         "to_test" => 2,
         "to_measure" => 3,
@@ -671,6 +671,7 @@ fn table_state_words(state: &str, day: Option<&str>) -> String {
         "cannot_check" => "not checkable by Hotend".to_owned(),
         "not_declared" => "not declared in the model".to_owned(),
         "proven_by_print" => format!("your print of {} agrees", plain(day.unwrap_or("?"), 10)),
+        "not_met_by_print" => format!("NOT met by your print of {}", plain(day.unwrap_or("?"), 10)),
         _ => "in a state this Hotend does not know".to_owned(),
     }
 }
@@ -736,9 +737,15 @@ fn bounded(mut lines: Vec<String>) -> Vec<String> {
 }
 
 /// The use table of a brief whose script declares the use contract, with the guesses a
-/// person's own report of a print proves; `None` for a `USE` of the older form (needs), which
-/// keeps its use line alone.
-pub fn use_table(brief: &UseBrief, proven: &[ProvenGuess]) -> Option<UseTable> {
+/// person's own report of a print proves and what their reports say about each
+/// characteristic (`printed`): a yes shows the row as agreed by that print and a no as not met
+/// by it, whatever its state on the model. `None` for a `USE` of the older form (needs),
+/// which keeps its use line alone.
+pub fn use_table(
+    brief: &UseBrief,
+    proven: &[ProvenGuess],
+    printed: &[crate::outcomes::PrintedRow],
+) -> Option<UseTable> {
     if brief.characteristics.is_empty() {
         return None;
     }
@@ -746,11 +753,20 @@ pub fn use_table(brief: &UseBrief, proven: &[ProvenGuess]) -> Option<UseTable> {
         .characteristics
         .iter()
         .map(|row| {
-            let day = proven_row_day(row, proven);
-            let state = if day.is_some() {
-                "proven_by_print".to_owned()
-            } else {
-                row.state.clone()
+            let (state, day) = match printed.iter().find(|said| said.id == row.id) {
+                Some(said) if said.answer == "yes" => {
+                    ("proven_by_print".to_owned(), Some(said.day.as_str()))
+                }
+                Some(said) => ("not_met_by_print".to_owned(), Some(said.day.as_str())),
+                None => {
+                    let day = proven_row_day(row, proven);
+                    let state = if day.is_some() {
+                        "proven_by_print".to_owned()
+                    } else {
+                        row.state.clone()
+                    };
+                    (state, day)
+                }
             };
             let open = !matches!(state.as_str(), "checked" | "measured" | "proven_by_print");
             let mut line = quoted(&row.what);
@@ -1163,7 +1179,7 @@ pub(crate) mod tests {
     /// why; counts for the native confirmation. No row says the part fits or holds.
     #[test]
     fn the_use_table_puts_open_rows_first_and_quotes_the_models_words() {
-        let table = use_table(&contract_brief(), &[]).unwrap();
+        let table = use_table(&contract_brief(), &[], &[]).unwrap();
         let ids: Vec<&str> = table.rows.iter().map(|row| row.id.as_str()).collect();
         assert_eq!(ids, ["walls", "thick", "grips", "flat", "comes_out"]);
         let lines: Vec<&str> = table.rows.iter().map(|row| row.line.as_str()).collect();
@@ -1211,7 +1227,7 @@ pub(crate) mod tests {
         assert_eq!(table.lines()[0], format!("{USE_TABLE_HEADING}:"));
         assert_eq!(table.lines().last().unwrap(), USE_TABLE_LIMITS);
         // The older form has no table: its use line stays alone.
-        assert_eq!(use_table(&all_needs(), &[]), None);
+        assert_eq!(use_table(&all_needs(), &[], &[]), None);
     }
 
     /// A person's own report of a print that proves the guess a row rests on: the row says
@@ -1225,7 +1241,7 @@ pub(crate) mod tests {
              "version": 2}
         ]))
         .unwrap();
-        let table = use_table(&contract_brief(), &proven).unwrap();
+        let table = use_table(&contract_brief(), &proven, &[]).unwrap();
         let states: Vec<&str> = table.rows.iter().map(|row| row.state.as_str()).collect();
         assert_eq!(
             states,
@@ -1267,7 +1283,7 @@ pub(crate) mod tests {
             .collect();
         let caveat = brief.caveats[1].clone();
         brief.caveats = vec![caveat; 30];
-        let table = use_table(&brief, &[]).unwrap();
+        let table = use_table(&brief, &[], &[]).unwrap();
         assert_eq!(table.rows.len(), MAX_TABLE_ROWS);
         assert_eq!((table.rows_more, table.characteristics), (6, 30));
         assert_eq!(table.assumptions.len(), MAX_TABLE_ROWS);

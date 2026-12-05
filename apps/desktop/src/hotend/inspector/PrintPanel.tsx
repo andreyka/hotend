@@ -531,6 +531,7 @@ export function fitLine(fit: ReviewFit): string {
 export function rowKindOf(row: UseTableRow): StatusKind {
   switch (row.state) {
     case "not_met":
+    case "not_met_by_print":
       return "problem";
     case "question":
     case "not_declared":

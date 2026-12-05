@@ -824,6 +824,7 @@ fn outcome_row(row: &str) -> Result<hotend_core::OutcomeAnswer, CliError> {
         reference: reference.trim().to_owned(),
         answer: token(answer),
         measured,
+        printed: None,
     })
 }
 

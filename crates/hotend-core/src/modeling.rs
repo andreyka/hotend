@@ -534,6 +534,33 @@ impl Modeler {
         crate::outcomes::guesses_with(result, &proofs, context.as_ref())
     }
 
+    /// What people's own reports of prints say about the characteristics of version `number`
+    /// ([`crate::outcomes::printed_with`]): a print of a version of the same shape (the same
+    /// code and parameters) counts.
+    pub fn printed_of(
+        &self,
+        project_id: &str,
+        number: u32,
+        result: &EngineResult,
+    ) -> Vec<crate::outcomes::PrintedRow> {
+        let context = self.proof_context(project_id, number);
+        if context.is_none() || result.use_brief.is_none() {
+            return Vec::new();
+        }
+        let proofs = crate::outcomes::Proofs::load(&self.store, &self.data, project_id);
+        let shown = self.store.version(project_id, number).ok();
+        let same_shape = |other: u32| {
+            other == number
+                || match (&shown, self.store.version(project_id, other).ok()) {
+                    (Some(shown), Some(other)) => {
+                        shown.code_sha256 == other.code_sha256 && shown.params == other.params
+                    }
+                    _ => false,
+                }
+        };
+        crate::outcomes::printed_with(result, &proofs, context.as_ref(), &same_shape)
+    }
+
     fn proof_context(
         &self,
         project_id: &str,

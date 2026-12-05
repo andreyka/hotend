@@ -882,3 +882,46 @@ describe("what a report changes for the versions the window holds", () => {
   });
 });
 
+describe("a characteristic of the use contract", () => {
+  const USE = { ref: "use:comes_out", kind: "use", label: "Could you take the device out by hand without forcing it?", value: null, unit: "" };
+
+  it("is answered Yes, No or Not tried, sent by its reference, and shown in the summary", async () => {
+    const acts = show(job({ report_rows: [...ROWS, USE] }));
+    fireEvent.click(screen.getByTestId("report-outcome-fine"));
+    const row = within(screen.getByTestId("report-row-use:comes_out"));
+    expect(row.getByText(USE.label)).toBeTruthy();
+    expect(row.queryByText(S.print.report.answers.too_tight ?? "")).toBeNull();
+    expect(row.getByText(S.print.report.answers.yes ?? "")).toBeTruthy();
+    expect(row.getByText(S.print.report.answers.not_tried ?? "")).toBeTruthy();
+    expect(screen.queryByTestId("report-measured-use:comes_out")).toBeNull();
+    fireEvent.click(row.getByText(S.print.report.answers.no ?? ""));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("report-send"));
+      await settled();
+    });
+    expect(acts.record).toHaveBeenCalledWith("job-1", {
+      outcome: "fine",
+      defects: [],
+      rows: [{ ref: "use:comes_out", answer: "no" }],
+      words: null,
+    });
+    cleanup();
+    show(
+      job({
+        report_rows: [...ROWS, USE],
+        outcome: {
+          id: "o",
+          outcome: "fine",
+          defects: [],
+          rows: [{ ref: "use:comes_out", answer: "no", printed: { what: "The phone comes out by hand", what_sha256: "ab", state: "checked" } }],
+          words: null,
+          simulated: false,
+          test_piece: null,
+          created_at_ms: 1,
+        },
+        outcomes_count: 1,
+      } as unknown as Partial<PrintJob>),
+    );
+    expect(screen.getByTestId("report-summary").textContent).toContain(`${USE.label}: No`);
+  });
+});

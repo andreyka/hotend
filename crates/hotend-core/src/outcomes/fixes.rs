@@ -79,16 +79,16 @@ pub struct AnsweredReport {
     pub day: String,
 }
 
-/// Whether a report asks for a fix: defects, failed, or a wrong fit or size; never a print of
-/// the simulated printer.
+/// Whether a report asks for a fix: defects, failed, a wrong fit or size, or a characteristic
+/// the print did not do; never a print of the simulated printer.
 pub fn wants_fix(report: &PrintOutcomeRecord) -> bool {
     !report.simulated
         && (matches!(report.outcome.as_str(), "defects" | "failed")
             || (report.outcome != "not_printed"
-                && report
-                    .rows
-                    .iter()
-                    .any(|row| matches!(row.answer.as_str(), "too_tight" | "too_loose"))))
+                && report.rows.iter().any(|row| {
+                    matches!(row.answer.as_str(), "too_tight" | "too_loose")
+                        || (row.reference.starts_with(super::USE_PREFIX) && row.answer == "no")
+                })))
 }
 
 /// Whether a fit or size the report calls too tight or too loose rests on a guessed size the

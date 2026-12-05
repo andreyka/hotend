@@ -477,6 +477,7 @@ enum PrintCommand {
         /// How a fit or a guess of the print turned out (repeat): `<ref>=<answer>`, the
         /// answer fits, too-tight, too-loose or not-tried, a guessed size's measured value
         /// after `@`, for example `fit:camera_fit=too-tight` or `size:cam_w=too-tight@59.5`.
+        /// A characteristic of the use contract is `use:<id>=yes`, `no` or `not-tried`.
         /// `hotend print status <job> --json` lists the refs (`report_rows`).
         #[arg(long = "row", value_name = "REF=ANSWER")]
         rows: Vec<String>,

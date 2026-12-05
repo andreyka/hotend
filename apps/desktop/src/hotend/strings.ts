@@ -948,6 +948,8 @@ export const S = {
         too_tight: "Too tight",
         too_loose: "Too loose",
         not_tried: "Not tried",
+        yes: "Yes",
+        no: "No",
       } as Record<string, string>,
       measured: "Measured",
       words: "In your own words (one line, optional)",

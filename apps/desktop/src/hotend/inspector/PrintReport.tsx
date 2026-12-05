@@ -26,7 +26,9 @@ export const OLDER_ROWS = 3;
 
 const OUTCOMES = ["fine", "defects", "failed", "not_printed"] as const;
 const ANSWERS = ["fits", "too_tight", "too_loose", "not_tried"] as const;
-type Answer = (typeof ANSWERS)[number];
+/** The answers about a characteristic of the use contract (a row of kind `use`). */
+const USE_ANSWERS = ["yes", "no", "not_tried"] as const;
+type Answer = (typeof ANSWERS)[number] | (typeof USE_ANSWERS)[number];
 
 /** A report as the core takes it (`hotend_core::outcomes::PrintOutcomeInput`). */
 export type ReportInput = {
@@ -166,7 +168,11 @@ export function ReportForm({ job, onRecord, onCancel }: { job: PrintJob; onRecor
                 onChange={(answer) => {
                   setAnswers({ ...answers, [row.ref]: answer });
                 }}
-                segments={ANSWERS.map((answer) => ({ value: answer, label: S.print.report.answers[answer], name: `${row.ref}=${answer}` }))}
+                segments={(row.kind === "use" ? USE_ANSWERS : ANSWERS).map((answer) => ({
+                  value: answer,
+                  label: S.print.report.answers[answer],
+                  name: `${row.ref}=${answer}`,
+                }))}
               />
               {/* A measured value goes only with a guessed size, in its unit. */}
               {row.kind === "size" ? (

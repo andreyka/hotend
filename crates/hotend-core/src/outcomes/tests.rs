@@ -169,6 +169,7 @@ fn answer(reference: &str, answer: &str, measured: Option<f64>) -> OutcomeAnswer
         reference: reference.into(),
         answer: answer.into(),
         measured,
+        printed: None,
     }
 }
 

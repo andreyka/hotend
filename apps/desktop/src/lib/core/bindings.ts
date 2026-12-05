@@ -875,6 +875,11 @@ export type OutcomeAnswer = {
 	answer: string,
 	/**  What the person measured on the print, in the guess's unit; only on a size. */
 	measured?: number | null,
+	/**
+	 *  On an answer about a characteristic (`use:<id>`): what it was when it was printed.
+	 *  The core's own facts; it sets them whatever the window sends.
+	 */
+	printed?: PrintedFacts | null,
 };
 
 export type ParamSpec = {
@@ -1233,6 +1238,13 @@ export type Printability = {
 	made_for?: VerdictMadeFor | null,
 };
 
+/**  A characteristic of the printed version as a report keeps it. */
+export type PrintedFacts = {
+	what: string,
+	what_sha256: string,
+	state: string,
+};
+
 /**  The sliced file of the print of a snapshot's version (`hotend_core::PrintedFile`). */
 export type PrintedFile = {
 	job_id: string,
@@ -1499,7 +1511,10 @@ export type ReplacedBaseline = {
 /**  One row of the report form: a fit or a guess of the job's decision. */
 export type ReportRow = {
 	ref: string,
-	/**  `fit`, `size` or `question`. */
+	/**
+	 *  `fit`, `size`, `question`, or `use` (a characteristic, `use:<id>`, whose label is the
+	 *  question; answered `yes`, `no` or `not_tried`).
+	 */
 	kind: string,
 	label: string,
 	value?: number | null,

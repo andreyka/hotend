@@ -115,6 +115,21 @@ impl Core {
         ))
     }
 
+    /// The use table of version `version` of a project, with the guesses a person's own
+    /// report of a print proves (`proven`) and what their reports say about each
+    /// characteristic; `None` without a use contract.
+    pub(crate) fn use_table_of(
+        &self,
+        project_id: &str,
+        version: u32,
+        result: &EngineResult,
+        proven: &[crate::outcomes::ProvenGuess],
+    ) -> Option<crate::purpose::UseTable> {
+        let brief = result.use_brief.as_deref()?;
+        let printed = self.inner.modeler.printed_of(project_id, version, result);
+        crate::purpose::use_table(brief, proven, &printed)
+    }
+
     /// What the print review offers: whether a review can run for the provider chosen now,
     /// and whether the person turned reviews on for it.
     pub(crate) fn review_offer(settings: &Settings) -> Option<ReviewOffer> {
@@ -139,7 +154,8 @@ impl Core {
         let built = self.inner.store.version(project_id, version).ok()?;
         let transcript = self.inner.store.transcript(project_id).ok()?;
         let asked = review::maker_asked(&transcript, built.created_at_ms);
-        let text = review::input_text(result, proven, &asked);
+        let printed = self.inner.modeler.printed_of(project_id, version, result);
+        let text = review::input_text(result, proven, &printed, &asked);
         review::shown(
             &stored,
             &review::input_hash(project_id, version, result, &text),
@@ -203,7 +219,8 @@ impl Core {
         let (_, proven) = inner.modeler.guesses_of(&project_id, version, &result);
         let transcript = inner.store.transcript(&project_id)?;
         let asked = review::maker_asked(&transcript, detail.version.created_at_ms);
-        let text = review::input_text(&result, &proven, &asked);
+        let printed = inner.modeler.printed_of(&project_id, version, &result);
+        let text = review::input_text(&result, &proven, &printed, &asked);
         let hash = review::input_hash(&project_id, version, &result, &text);
         let (views, _) = review::views_for(&result);
 

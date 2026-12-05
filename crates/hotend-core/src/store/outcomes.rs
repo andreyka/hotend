@@ -43,6 +43,21 @@ pub struct OutcomeAnswer {
     /// What the person measured on the print, in the guess's unit; only on a size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured: Option<f64>,
+    /// On an answer about a characteristic (`use:<id>`, answered `yes`, `no` or `not_tried`):
+    /// what the characteristic was when it was printed. Hotend's own facts from the printed
+    /// version, never the person's; set by the core whatever a caller sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printed: Option<PrintedFacts>,
+}
+
+/// A characteristic of the printed version as a report keeps it: its words, their hash
+/// (the first 16 hex digits of their SHA-256) and its state on the model then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintedFacts {
+    pub what: String,
+    pub what_sha256: String,
+    pub state: String,
 }
 
 /// A report to add, with everything copied from its job.
@@ -581,6 +596,7 @@ mod tests {
                 reference: "fit:camera_fit".into(),
                 answer: "too_tight".into(),
                 measured: None,
+                printed: None,
             }],
             words: "lid is stiff".into(),
         }

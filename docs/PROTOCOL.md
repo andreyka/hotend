@@ -1250,8 +1250,8 @@ The state of a characteristic comes from its proof alone, the same for every kin
 - a measurement: `to_measure` while the size is guessed or from the web, `measured` once it
   is measured;
 - `cannot_check`: `cannot_check`.
-No state says met, holds, fits or passes. The core adds `proven_by_print` from a person's own
-report of a print.
+No state says met, holds, fits or passes. The core adds `proven_by_print` and
+`not_met_by_print` from a person's own report of a print.
 
 On a write by the assistant (`checks.require_use`, section 3.2) the script must carry the
 use contract with at least one characteristic: "Declare USE with at least one
@@ -1369,14 +1369,17 @@ double quotes, with every double quote in it turned into a single one.
   for the older form, which keeps its use line alone, and nothing of it is stored). The window
   and the CLI's review show it after the use line: under "What it must do" one line per
   characteristic, `"<what>" (feature "<feature>"): <state>; <proof>` and `; next: <step>` while
-  it is open. The rows go not met first, then questions and rows not declared, then to test, to
+  it is open. The rows go not met by a print first, then not met, then questions and rows not declared, then to test, to
   measure, on a guess, not checked, cannot check, then checked and measured, then proven by a
   print. States in words: `NOT met on the model`, `waits on a question`, `not declared in the
   model`, `to test with a print`, `to measure`, `checked on the model, rests on a guess`, `not
   checked`, `not checkable by Hotend`, `checked on the model`, `the size is measured`, `your
-  print of <day> agrees`. The last is the core's `proven_by_print`: a person's own report of a
+  print of <day> agrees`, `NOT met by your print of <day>`. The last two are the core's
+  `proven_by_print` and `not_met_by_print`. `proven_by_print`: a person's own report of a
   print proves the guess a row on a guess rests on (by its requirement) or the size a row to
-  measure names. Proofs in words: `by the check of requirement <id>[, <aspect>]` (the hold, the
+  measure names, or the person answered yes about the row itself. `not_met_by_print`: they
+  answered no about the row itself, whatever its state on the model (section 8.2, "Reports of
+  a print", "Answers about a characteristic"). Proofs in words: `by the check of requirement <id>[, <aspect>]` (the hold, the
   way out, the openings kept free, the room around the thing), `by printing test piece <id>`,
   `by measuring <size>`, `Hotend cannot check it: "<why>"`, and for a row the card adds `the
   <kind> card asks for it`. Then under "Caveats" the unanswered ones (`"<what>": not answered in
@@ -3377,7 +3380,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `printers_list` | | `Vec<PrinterInfo {id, name, model, serial, simulated, state: PrinterState, deliveries: Vec<DeliveryInfo>}>`. `DeliveryInfo {kind, name, enabled, disabled_reason, sends_file, starts_print, controls_print, live_status, reports_result, can, cannot, cost, needs}` lists only the ways this build can deliver, by the `kind` a `DeliveryChoice` names (`simulated_printer`, `bambu_connect`, `export_to_folder`), each in the words of its own `capabilities()` (section 9, "Delivery"). A way that is not built, such as direct control of a real printer, has no entry. `bambu_connect` has `enabled: false` and a `disabled_reason` on every host while the hand-off folder chosen in the settings cannot be used (missing, not a folder, under WSL not on a Windows drive, a comma in its Windows path), and under WSL while none is chosen |
 | `print_propose` | `project_id`, `note`, `test_piece: Option<region>` | `PrintJob` with `status: "pending"`, bound to the SHA-256 of the current version's sliced file: the newest slice of the whole version, or with `test_piece` of that piece; never one of the other kind (section 4.1, "Test pieces") |
 | `print_jobs` | `project_id` | `Vec<PrintJob>`, newest first |
-| `print_status` | `job_id` | `PrintJob {id, project_id, version, slice_sha256, note, status, delivery, created_at_ms, updated_at_ms, detail: {simulated, phase, headline, progress_percent, remaining_minutes, message, problems, findings, link, path, layers, printer_end}, outcome?, outcomes_count?, reportable, asks_report?, report_rows?, fit_followups?, baseline_offer?, fix_request?}`. `outcome` is the newest report of how the print came out (`{id, outcome, defects, rows: [{ref, answer, measured?}], words, simulated, test_piece, created_at_ms}`) and `outcomes_count` how many there are (both absent before one); `reportable` is true while the job takes a report; `asks_report` is true when the window asks for a report of it now (section 8.2, "Reports of a print"); `report_rows` (`[{ref, kind: fit|size|question, label, value, unit}]`, only while it does) are the fits and guesses of its decision that a report can answer about; `fit_followups` (`[{requirement, label, answer, sizes: [{name, label, value, unit, measured}], test_piece}]`) say what follows each fit the newest report calls too tight or too loose; `fix_request` (`{report_id, message, measure_first, asked}`) is the fix proposal under the newest report (section 8.2). `print_jobs` fills `report_rows` and `fit_followups` only for the jobs the Print panel can show a form for: the newest job, and up to three more, the newest jobs of a real printer that take a report and have none; every other job of the list carries `outcome`, `outcomes_count` and `reportable` only. `print_status` of one job always fills them |
+| `print_status` | `job_id` | `PrintJob {id, project_id, version, slice_sha256, note, status, delivery, created_at_ms, updated_at_ms, detail: {simulated, phase, headline, progress_percent, remaining_minutes, message, problems, findings, link, path, layers, printer_end}, outcome?, outcomes_count?, reportable, asks_report?, report_rows?, fit_followups?, baseline_offer?, fix_request?}`. `outcome` is the newest report of how the print came out (`{id, outcome, defects, rows: [{ref, answer, measured?, printed?}], words, simulated, test_piece, created_at_ms}`) and `outcomes_count` how many there are (both absent before one); `reportable` is true while the job takes a report; `asks_report` is true when the window asks for a report of it now (section 8.2, "Reports of a print"); `report_rows` (`[{ref, kind: fit|size|question|use, label, value, unit}]`, only while it does) are the fits and guesses of its decision, and the characteristics of the printed version's use contract, that a report can answer about; `fit_followups` (`[{requirement, label, answer, sizes: [{name, label, value, unit, measured}], test_piece}]`) say what follows each fit the newest report calls too tight or too loose; `fix_request` (`{report_id, message, measure_first, asked}`) is the fix proposal under the newest report (section 8.2). `print_jobs` fills `report_rows` and `fit_followups` only for the jobs the Print panel can show a form for: the newest job, and up to three more, the newest jobs of a real printer that take a report and have none; every other job of the list carries `outcome`, `outcomes_count` and `reportable` only. `print_status` of one job always fills them |
 | `print_review` | `job_id`, `DeliveryChoice` (`{"kind": "simulated_printer"}`, `{"kind": "bambu_connect"}` or `{"kind": "export_to_folder", "folder"}`) | `PrintReview {job, delivery, simulated, printer, summary: PrintSummary, review_text, warnings, plate_previews_by_hotend, spools, test_piece, guesses, proven?}`: the confirmation summary and the text a person confirms, both computed from the sliced file (section 8.2); `test_piece` (`{piece: {name, label, part}, share_of_full_time, note}`) for a job sliced from a test piece, else `null`; `guesses` the version's guesses no report of a print proves and `proven` those one does (section 8.2, "Reports of a print") |
 | `print_confirm` | a `&ConfirmationAuthority` (not data: section 8.2), `job_id`, `shown`: the text the dialog or terminal displayed | `PrintJob` as delivered: `starting`, `handed_off` or `exported` |
 | `print_cancel` | `job_id` | `PrintJob`: a pending job becomes `cancelled`; a job on the printer is stopped |
@@ -4270,7 +4273,8 @@ hint for that report, never the report itself. `hotend_core::outcomes` holds the
   `fine` or `not_printed`, optional with `failed`; a defect named twice counts once. `rows`
   answer about the decision's entries by `ref` (`fit:<requirement>`, `size:<name>`,
   `question:<requirement>`): `fits`, `too_tight`, `too_loose` or `not_tried` (a missing row is
-  `not_tried`); none with `not_printed`, each entry once, and `measured` only on a guessed size,
+  `not_tried`), and about the characteristics of the use contract by `use:<id>`: `yes`, `no` or
+  `not_tried`; none with `not_printed`, each entry once, and `measured` only on a guessed size,
   a number above 0 and at most 10,000 in the size's unit. `words` is kept as one plain line of
   at most 200 characters with double quotes turned into single ones: the person's data, never
   part of a sentence of Hotend's. Each refusal is `invalid_input` and starts with the field's
@@ -4303,6 +4307,22 @@ hint for that report, never the report itself. `hotend_core::outcomes` holds the
   of the whole part, 2026-12-01)", or "of a test piece". In the assistant's list of questions
   a question whose guesses are all proven ends with " (proven by a print)" instead of being
   asked. Nothing here stops or allows a print.
+- **Answers about a characteristic.** The form asks about every characteristic of the
+  printed version's use contract (`report_rows` of kind `use`, `ref` `use:<id>`; for a test
+  piece's print only the rows proven by printing that piece), each with the kind card's own
+  question for that row (its `report` field), else "Did the part do this: "<what>"?" (a row
+  the assistant added, or a part of kind `other`); at most 200 characters. The core keeps
+  with each answer what the row was when it was printed (`printed: {what, what_sha256,
+  state}`), whatever the window sends. The print is the ground truth: the newest report that
+  answers `yes` or `no` about a characteristic, among the newest report of each print of the
+  project that went to a real printer and came out (`fine` or `defects`), of the printer,
+  material and nozzle of the version, with the calibration table too for a row proven by
+  measuring, of a version of the same shape (the same script and parameters), about the row
+  with the same words (`what_sha256`), sets its state in the use table: `yes` is
+  `proven_by_print` ("your print of <day> agrees"), `no` is `not_met_by_print` ("NOT met by
+  your print of <day>"), whatever the row's state on the model, a row checked on the model
+  included. Another script, parameters, printer, material, nozzle or wording takes nothing
+  from it. The design review's input shows the same states. No store version changes.
 - **Too tight or too loose.** For each fit the newest report calls `too_tight` or
   `too_loose`, the job's `fit_followups` list the guessed sizes the fit rests on among the
   guesses its decision kept (with the report's `measured` value), each to measure as in Sizes,
@@ -4315,7 +4335,10 @@ hint for that report, never the report itself. `hotend_core::outcomes` holds the
   through `parent`, for the newest report of each print (never another branch), newest first: "- v1 whole part, saved to a
   folder 2026-12-01, bambu-x2d textured-pei pla-generic: printed with defects: a corner or
   edge lifted off the plate (warping) (settings); fit camera_fit too tight; size cam_w too
-  tight, measured 59.5 mm; words: "lid is stiff" (quoted)". At most 8 lines and 2,048 bytes;
+  tight, measured 59.5 mm; use comes_out "The phone comes out by hand" answered no (the check
+  on the model had passed); words: "lid is stiff" (quoted)". An answer about a characteristic
+  quotes its words as printed; a no on a row the model had checked adds " (the check on the
+  model had passed)". At most 8 lines and 2,048 bytes;
   past either, whole lines are dropped and the last line says "- results cut". Ids are one
   plain line each; the person's words are one plain line in double quotes. The block goes only
   while the conversation of that project with that provider has not seen it as it is (its hash
@@ -4323,7 +4346,8 @@ hint for that report, never the report itself. `hotend_core::outcomes` holds the
   one change in the class the newest defect names, and say when a result is good enough.
   Reporting, keeping a baseline and the sticking history are never tools of the assistant.
 - **A fix in one action.** Under the newest report of a job of a real printer that says the
-  print had defects or failed, or calls a fit or size too tight or too loose, the job carries
+  print had defects or failed, calls a fit or size too tight or too loose, or answers no about
+  a characteristic, the job carries
   `fix_request {report_id, message, measure_first, asked}` (where the report rows are filled; never
   for the simulated printer, a fine print or a print that was never made). `message` is the
   core's own: "My print did not come out right. Please propose ONE change for the report

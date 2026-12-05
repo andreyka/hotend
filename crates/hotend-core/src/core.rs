@@ -1661,11 +1661,8 @@ impl Core {
             (review.use_brief, review.fits) =
                 crate::purpose::review_of(&detail.result, &review.proven);
             // The use contract row by row, when the script declares one.
-            review.use_table = detail
-                .result
-                .use_brief
-                .as_deref()
-                .and_then(|brief| crate::purpose::use_table(brief, &review.proven));
+            review.use_table =
+                self.use_table_of(project_id, version, &detail.result, &review.proven);
             // The design reviewer's doubts, while its input is this version's as built now.
             review.design_review =
                 self.design_review_of(project_id, version, &detail.result, &review.proven);

@@ -123,6 +123,29 @@ pub(super) fn result_line(store: &Store, report: &PrintOutcomeRecord) -> String 
         .iter()
         .filter(|row| row.answer != "not_tried" || row.measured.is_some())
     {
+        // A characteristic: its words as the printed version had them, quoted, and the answer;
+        // a no on a row the model had checked says so.
+        if let Some(name) = row.reference.strip_prefix(super::USE_PREFIX) {
+            let what = row
+                .printed
+                .as_ref()
+                .map(|facts| format!(" {}", crate::purpose::quoted(&facts.what)))
+                .unwrap_or_default();
+            line.push_str(&format!(
+                "; use {}{what} answered {}",
+                id(name),
+                id(&row.answer)
+            ));
+            if row.answer == "no"
+                && row
+                    .printed
+                    .as_ref()
+                    .is_some_and(|facts| facts.state == "checked")
+            {
+                line.push_str(" (the check on the model had passed)");
+            }
+            continue;
+        }
         let (kind, name) = row.reference.split_once(':').unwrap_or(("entry", ""));
         line.push_str(&format!("; {} {}", id(kind), id(name)));
         if row.answer != "not_tried" {

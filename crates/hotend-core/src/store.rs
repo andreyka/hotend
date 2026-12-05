@@ -27,7 +27,7 @@ use crate::util::{new_id, now_ms, truncate};
 
 pub use outcomes::{
     HistoryReset, MAX_DECISION_BYTES, MAX_OUTCOMES_PER_JOB, NewPrintOutcome, OutcomeAnswer,
-    PrintOutcomeRecord,
+    PrintOutcomeRecord, PrintedFacts,
 };
 pub use research::{
     MAX_LOG, MAX_SOURCES, NewResearchNote, ResearchLogEntry, ResearchNote, ResearchRow,

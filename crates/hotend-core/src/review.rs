@@ -79,6 +79,19 @@ pub const NO_DOUBTS: &str = "The reviewer raised no doubt. That is not a check."
 pub const REVIEW_LIMITS: &str =
     "Another model's doubts, not checks: they mark nothing as checked and stop no print.";
 
+/// The question a kind's card asks a person about characteristic `id` after a print (its
+/// `report`); `None` for a kind or a row the cards do not know.
+pub fn card_question(kind: &str, id: &str) -> Option<String> {
+    let (_, text) = CARDS.iter().find(|(name, _)| *name == kind)?;
+    let card: Value = serde_json::from_str(text).ok()?;
+    ["required", "optional"]
+        .iter()
+        .flat_map(|list| card[*list].as_array().cloned().unwrap_or_default())
+        .find(|row| row["id"].as_str() == Some(id))?["report"]
+        .as_str()
+        .map(str::to_owned)
+}
+
 /// The kind cards Hotend ships, as data: the review takes their views and look-for lines.
 const CARDS: [(&str, &str); 7] = [
     (
@@ -235,7 +248,12 @@ pub fn maker_asked(transcript: &[TranscriptEntry], built_at_ms: i64) -> Vec<Stri
     lines
 }
 
-pub fn input_text(result: &EngineResult, proven: &[ProvenGuess], asked: &[String]) -> String {
+pub fn input_text(
+    result: &EngineResult,
+    proven: &[ProvenGuess],
+    printed: &[crate::outcomes::PrintedRow],
+    asked: &[String],
+) -> String {
     let (views, look_for) = views_for(result);
     let mut out = String::new();
     match result.use_brief.as_deref() {
@@ -245,7 +263,7 @@ pub fn input_text(result: &EngineResult, proven: &[ProvenGuess], asked: &[String
                 out.push_str(&format!(" Purpose: {}.", quoted(purpose)));
             }
             out.push('\n');
-            match use_table(brief, proven) {
+            match use_table(brief, proven, printed) {
                 Some(table) => {
                     for line in table.lines() {
                         out.push_str(&line);

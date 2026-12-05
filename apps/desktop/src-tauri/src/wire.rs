@@ -1722,6 +1722,18 @@ pub struct OutcomeAnswer {
     /// What the person measured on the print, in the guess's unit; only on a size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured: Option<Num>,
+    /// On an answer about a characteristic (`use:<id>`): what it was when it was printed.
+    /// The core's own facts; it sets them whatever the window sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printed: Option<PrintedFacts>,
+}
+
+/// A characteristic of the printed version as a report keeps it.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct PrintedFacts {
+    pub what: String,
+    pub what_sha256: String,
+    pub state: String,
 }
 
 /// A report of how a print came out, as the person made it.
@@ -1744,7 +1756,8 @@ pub struct PrintOutcome {
 pub struct ReportRow {
     #[serde(rename = "ref")]
     pub reference: String,
-    /// `fit`, `size` or `question`.
+    /// `fit`, `size`, `question`, or `use` (a characteristic, `use:<id>`, whose label is the
+    /// question; answered `yes`, `no` or `not_tried`).
     pub kind: String,
     pub label: String,
     #[serde(default)]

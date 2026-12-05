@@ -139,6 +139,77 @@ impl Proofs {
     }
 }
 
+/// What a person's own report of a print says about a characteristic of a version: it did
+/// it (`yes`) or it did not (`no`), the day of the report and the version printed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrintedRow {
+    pub id: String,
+    pub answer: String,
+    pub day: String,
+    pub version: u32,
+}
+
+/// What the newest report that answers each characteristic of `result` says, by the same
+/// strict sameness as a proven guess: a print that came out (fine or with defects, never a
+/// simulated one), of the printer, material and nozzle the version was built for and the
+/// settings name now (`context`), with the calibration table too for a row proven by
+/// measuring, of a version of the same shape (`same_shape`: the same code and parameters),
+/// and an answer about the same characteristic with the same words. The print is the ground
+/// truth: its answer stands whatever the row's state on the model.
+pub fn printed_with(
+    result: &EngineResult,
+    proofs: &Proofs,
+    context: Option<&ProofContext>,
+    same_shape: &dyn Fn(u32) -> bool,
+) -> Vec<PrintedRow> {
+    let (Some(brief), Some(context)) = (result.use_brief.as_deref(), context) else {
+        return Vec::new();
+    };
+    let mut printed = Vec::new();
+    for row in &brief.characteristics {
+        let reference = format!(
+            "{}{}",
+            super::USE_PREFIX,
+            crate::research::plain(&row.id, 32)
+        );
+        let what = super::hash16(&row.what);
+        let sized = row
+            .proof
+            .as_ref()
+            .is_some_and(|proof| proof.kind == "measure");
+        let said = proofs.reports.iter().find_map(|(report, _)| {
+            let counts = matches!(report.outcome.as_str(), "fine" | "defects")
+                && report.printer_id == context.printer_id
+                && report.material_id == context.material_id
+                && same(report.nozzle_mm, context.nozzle_mm)
+                && (!sized || report.calibration_sha256 == context.calibration_sha256)
+                && same_shape(report.version);
+            if !counts {
+                return None;
+            }
+            report
+                .rows
+                .iter()
+                .find(|answer| {
+                    answer.reference == reference
+                        && matches!(answer.answer.as_str(), "yes" | "no")
+                        && answer
+                            .printed
+                            .as_ref()
+                            .is_some_and(|facts| facts.what_sha256 == what)
+                })
+                .map(|answer| PrintedRow {
+                    id: row.id.clone(),
+                    answer: answer.answer.clone(),
+                    day: day_of(report.created_at_ms),
+                    version: report.version,
+                })
+        });
+        printed.extend(said);
+    }
+    printed
+}
+
 /// What the newest report that speaks about a guess says.
 enum Said<'a> {
     Proven(&'a PrintOutcomeRecord),
