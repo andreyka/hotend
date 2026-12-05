@@ -101,9 +101,9 @@ WSL2. There is no installer yet.
   at least half of their straight length with no gap over 40%, or all four corners; where the
   lip ends on a rounded edge of the thing, the check says the hold rests on a guess and asks
   for the test piece), whether the material takes the heat of the place where the part is
-  used (a named place, or an assumed one the maker is asked about), and whether a stand stays
-  up with the thing on it, at a sparse and at a solid print, including a light tap on the
-  thing's face. Every threshold is a guess with its reason and is said as one. These are
+  used (a named place, or an assumed one the maker is told about and can change by naming
+  another place), and whether a stand stays up with the thing on it, at a sparse and at a
+  solid print, including a light tap on the thing's face. Every threshold is a guess with its reason and is said as one. These are
   shape and statics checks only: grip force, strength, friction, a soft material bending,
   wear and fusing are not computed, and no message promises that a part holds.
 - A second look by your own model (the design review): on your click, the model you chose
@@ -187,12 +187,15 @@ WSL2. There is no installer yet.
 
 **Updating and going back**
 
-This release changes the store in the data folder one way: once it has opened a data folder,
-an earlier release refuses that folder. To go back, restore a copy of the data folder made
-before the update. Otherwise stored data is read across builds: a build reads what it knows of
-data a newer build wrote and leaves the rest out; settings saved by an older build lose what it
-did not know, which comes back as its safe default in the newer build; a version made by a
-newer build may not rebuild in an older one.
+After this release has been used on a data folder, the previous release cannot read parts of
+it: the settings, versions that carry a use contract, print layouts and print reports written
+since. It shows errors instead of refusing the folder. To go back, restore a copy of the data
+folder made before the update.
+
+From this release on, stored data is read across builds: a build reads what it knows of data a
+newer build wrote and leaves the rest out; settings saved by an older build lose what it did
+not know, which comes back as its safe default in the newer build; a version made by a newer
+build may not rebuild in an older one.
 
 ## Quick start (Linux or WSL2, Ubuntu 24.04)
 
@@ -372,8 +375,9 @@ command could not run.
 - A design review, only when you click Review the design after agreeing to it, sends to the
   provider you chose, with your key: pictures and two sections of the version, your own
   messages in the project sent before the version was built (not the assistant's replies),
-  the kind of thing, its card, the use contract's rows, and the names and outcomes of the
-  checks and the parameters. Never the project's name, notes, script or files, research notes
+  the kind of thing, its card, the use contract's rows with their states (a state can come
+  from your own report of a print, such as "your print of that day agrees"), and the names
+  and outcomes of the checks and the parameters. Never the project's name, notes, script or files, research notes
   or tool results. The dialog says what one review costs.
 - The printer status listener talks to one printer on your own network, at the private
   address you set.

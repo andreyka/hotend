@@ -302,7 +302,9 @@ what it knows of the settings, a version's stored result, a print layout and a p
 that a newer build wrote, and leaves the rest out; every other error in stored data fails as
 before, and input from the engine, the agent or a caller is still refused on an unknown field.
 A change to the store's tables is one way: an older build refuses a data folder a newer one
-has opened, and going back means restoring a copy of the folder made before.
+has opened, and going back means restoring a copy of the folder made before. This release
+changed no table, but it stores fields that an earlier release reads strictly, so going back
+from it also means restoring a copy.
 
 Keys are not in the data folder. They live in the OS keychain or, if you choose, in the
 environment or in a file of your own that only the core reads.
