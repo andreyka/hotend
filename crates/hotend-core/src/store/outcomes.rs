@@ -149,7 +149,9 @@ fn outcome((mut record, defects, rows): OutcomeRow) -> Result<PrintOutcomeRecord
         source,
     };
     record.defects = serde_json::from_str(&defects).map_err(corrupt)?;
-    record.rows = serde_json::from_str(&rows).map_err(corrupt)?;
+    // Lenient: written by an earlier run, perhaps of a newer build (crate::stored); a
+    // report sent in is read strictly (crate::outcomes::PrintOutcomeInput).
+    record.rows = crate::stored::from_slice("a print report", rows.as_bytes()).map_err(corrupt)?;
     Ok(record)
 }
 

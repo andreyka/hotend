@@ -308,7 +308,8 @@ impl Modeler {
             _ => return Ok(None),
         }
         let bytes = std::fs::read(&path).map_err(io_error(&path))?;
-        let mut preparation: Preparation = serde_json::from_slice(&bytes)
+        // Lenient: stored by an earlier run, perhaps of a newer build (crate::stored).
+        let mut preparation: Preparation = crate::stored::from_slice("a prepare.json", &bytes)
             .map_err(|e| io_error(&path)(std::io::Error::other(e)))?;
         if preparation.options.test_piece.as_deref() != test_piece {
             return Ok(None);

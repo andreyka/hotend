@@ -172,6 +172,21 @@ How the core (`hotend-core`) keeps this:
   migration is one way: once a build with it has opened a data folder, an older build
   refuses that folder (it is newer than the older build understands).
 
+Stored data across builds. A new stored field has a serde default that is its safe value. An
+older build reads what it knows and leaves the rest out: at four places only, the settings row,
+a version's stored `result.json`, a preparation's `prepare.json` and the answers of a stored
+print report (`rows_json`), the core reads with its strict types first and, only when that
+fails on an unknown field, leaves that one key out at the path the error names and reads
+again, at most 64 times (`hotend_core::stored`). Any other error (a wrong type, a missing
+field, an unknown enumeration value, malformed JSON) fails exactly as the strict read does,
+and so does an unknown field past 64 or at a path that cannot be followed. A read that left
+keys out says so in one line on standard error, with the key paths cut and every character
+that is not visible ASCII replaced; it never reaches the assistant, the window or a reviewer.
+An older build that saves the settings drops what it did not know, and the dropped value comes
+back as its safe default in the newer build. A version made by a newer build may not rebuild in
+an older one. Input is not stored data: the engine's result in a job, the agent's messages, a
+report or settings sent in, and every other input refuse an unknown field as before.
+
 ## 2. Model script
 
 A model is one Python file. The agent writes it; the engine imports it inside the sandbox.

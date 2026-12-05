@@ -529,7 +529,8 @@ fn result_of(data: &DataDir, project_id: &str, version: u32) -> Option<EngineRes
     if !metadata.is_file() || metadata.len() > MAX_RESULT_BYTES {
         return None;
     }
-    serde_json::from_slice(&std::fs::read(&path).ok()?).ok()
+    // Lenient: the version's own stored copy, perhaps from a newer build (crate::stored).
+    crate::stored::from_slice("a version's result.json", &std::fs::read(&path).ok()?).ok()
 }
 
 /// The decision a job keeps from its confirmation, when it has one that reads.

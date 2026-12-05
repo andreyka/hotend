@@ -62,6 +62,7 @@ pub mod settings;
 pub mod snapshot;
 mod spare;
 pub mod store;
+mod stored;
 pub mod sweep;
 #[cfg(test)]
 mod testutil;

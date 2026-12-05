@@ -29,6 +29,7 @@ A transitive dependency has a line when its licence needs a note. Hotend is Apac
 | tempfile (Rust, hotend-sandbox, dev) | 3.27.0 | MIT OR Apache-2.0 | Throwaway job folders in the sandbox tests |
 | tokio (Rust, hotend-core) | 1.54.1 | MIT | Async runtime: child processes (engine jobs, the agent), timers, channels, the event broadcast |
 | serde, serde_json (Rust, hotend-core) | 1.0.229, 1.0.154 | MIT OR Apache-2.0 | Typed, strict parsing of engine results, tool arguments, JSON-RPC messages, settings |
+| serde_path_to_error (Rust, hotend-core) | 0.1.20 | MIT OR Apache-2.0 | The path of an unknown field in stored data a newer build wrote, so that this build reads it without that one key (`crate::stored`). Already in the lock through axum; no new crate |
 | thiserror (Rust, hotend-core) | 2.0.21 | MIT OR Apache-2.0 | Typed errors of every module |
 | rusqlite (Rust, hotend-core) | 0.43.0, feature bundled | MIT (bundled SQLite: public domain) | The store: projects, versions, messages, audit log, settings. Bundled so no system SQLite is needed |
 | uuid (Rust, hotend-core) | 1.29.3, feature v7 | Apache-2.0 OR MIT | UUIDv7 ids of projects, jobs and runs |

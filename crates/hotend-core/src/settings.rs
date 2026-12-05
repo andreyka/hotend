@@ -336,6 +336,12 @@ impl SpoolSettings {
     }
 }
 
+/// Reads the stored settings row. Settings written by a newer build read without the fields
+/// this build does not know (crate::stored); a save then writes the known fields only.
+pub(crate) fn from_stored(value: serde_json::Value) -> Result<Settings, serde_json::Error> {
+    crate::stored::from_value("the settings", value)
+}
+
 /// All user settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]

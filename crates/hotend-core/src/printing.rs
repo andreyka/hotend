@@ -1404,7 +1404,8 @@ impl PrintService {
     /// The user's settings as they are now.
     fn settings(&self) -> Result<Settings, PrintError> {
         match self.shared.store.setting(SETTINGS_KEY)? {
-            Some(value) => serde_json::from_value(value).map_err(|source| {
+            // Lenient: stored by an earlier run, perhaps of a newer build (crate::stored).
+            Some(value) => crate::settings::from_stored(value).map_err(|source| {
                 PrintError::Store(StoreError::Corrupt {
                     what: "the settings",
                     source,
