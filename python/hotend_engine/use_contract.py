@@ -202,7 +202,8 @@ def _heat(checks: list[dict], requirement: Any) -> Answer:
         step = (f"choose a material that takes the heat {heat.get('place_words')}, or say "
                 "where it is really used")
     elif assumed:
-        step = f"ask the maker where it is used; Hotend assumed {heat.get('place_words')}"
+        step = (f"tell the maker that {heat.get('place_words')} is assumed; they can name "
+                "another place")
     else:
         step = "a print used there settles it"
     return Answer(met, [row], tuple(guesses), step)

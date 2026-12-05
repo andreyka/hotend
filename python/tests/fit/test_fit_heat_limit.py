@@ -10,6 +10,7 @@ import typing
 import pytest
 from pydantic import ValidationError
 
+from hotend_engine import docs
 from hotend_engine.use_contract import (
     CANNOT_CHECK,
     NOT_MET,
@@ -79,7 +80,7 @@ def test_the_state_is_read_from_the_heat_row_alone():
 
     # Met, on an assumed place: on a guess, and the maker is asked where it is used.
     assert state([_row(True, **FIGURES)]) == (
-        ON_GUESS, "contract:heat", "ask the maker where it is used; Hotend assumed indoors")
+        ON_GUESS, "contract:heat", "tell the maker that indoors is assumed; they can name another place")
     # Met where the request said it: still on the guessed figures.
     said = {**FIGURES, "place_from": "said"}
     assert state([_row(True, **said)]) == (
@@ -113,6 +114,27 @@ def test_six_cards_offer_takes_heat_proven_by_the_heat_limit(kind):
     assert row.what == "Keeps its shape where it is used"
     assert [form.requirement for form in row.proof_forms] == ["heat_limit"]
     assert row.cannot_check_allowed and row.report.startswith("Did it keep its shape")
+
+
+def test_the_new_places_carry_their_peaks_and_reasons():
+    assert (PLACES["sunny_window"].peak_c, PLACES["dishwasher"].peak_c,
+            PLACES["steam"].peak_c) == (55, 75, 100)
+    assert PLACES["sunny_window"].why == "a dark part in direct sun behind glass passes 50 C"
+    assert PLACES["steam"].words == "in steam or boiling water"
+    assert PLACES["dishwasher"].words == "in a dishwasher"
+
+
+@pytest.mark.parametrize("query", ["heat limit", "heat_limit"])
+def test_the_docs_show_the_requirement_and_every_place(query):
+    # What takes_heat's proof form names, and the words a maker uses, both find the
+    # requirement with its example and the whole list of places: no failed write needed.
+    entries, _ = docs.build_index()
+    found = docs.search(entries, query, 3)
+    assert found[0]["name"] == "hotend_fit.contract.HeatLimit", [f["name"] for f in found]
+    words = " ".join(found[0]["doc"].split())
+    assert '{"id": "heat", "kind": "heat_limit", "place": "indoors", "place_from": "assumed",' in words
+    assert all(place in words for place in PLACES), words
+    assert not words.endswith("[...]")
 
 
 def test_articulated_has_no_takes_heat():

@@ -29,6 +29,7 @@ CASES = {
     "abs_dashboard": ("abs-basic", "ABS", "car_dashboard", "said"),
     "pla_car": ("pla-basic", "PLA", "car_cabin", "said"),
     "tpu": ("tpu-95a", "TPU", "indoors", "said"),
+    "pla_window": ("pla-basic", "PLA", "sunny_window", "said"),
 }
 
 
@@ -63,7 +64,7 @@ def test_met_indoors_rests_on_guesses_and_says_the_assumed_place(jobs):
     assert heat["limit_source"] is None and heat["place_from"] == "assumed"
     assert "a guess:" in row["message"] and "(assumed)" in row["message"]
     assert takes["state"] == "on_guess"
-    assert takes["next"] == "ask the maker where it is used; Hotend assumed indoors"
+    assert takes["next"] == "tell the maker that indoors is assumed; they can name another place"
     assert caveats["place_heat"]["answer"] == "accepted"
     assert caveats["place_heat"]["what"] == "Where it is used: indoors"
     assert result["questions"] == []
@@ -84,6 +85,15 @@ def test_not_met_in_a_car_warns_and_keeps_the_version(jobs):
     assert "is NOT met" in row["message"] and "does NOT keep its shape in a car" in row["message"]
     assert takes["state"] == "not_met"
     assert takes["next"].startswith("choose a material that takes the heat in a car")
+
+
+def test_pla_behind_a_sunny_window_is_not_met(jobs):
+    row, takes, _ = _parts(jobs["pla_window"].result)
+    heat = row["data"]["heat"]
+    assert (heat["limit_c"], heat["place_peak_c"]) == (50, 55)
+    assert row["data"]["met"] is False and row["status"] == "warn"
+    assert "does NOT keep its shape behind a sunny window" in row["message"]
+    assert takes["state"] == "not_met"
 
 
 def test_tpu_cannot_be_checked_with_its_reason(jobs):

@@ -39,7 +39,7 @@ MAX_DOC_CHARS = 1600
 MAX_KIND_DOC_CHARS = 3000
 # A recipe is read whole too: its docstring and its whole script, whose USE answers its kind's
 # card (characteristics and caveats). The core shows a recipe entry up to the same length.
-MAX_RECIPE_DOC_CHARS = 2400
+MAX_RECIPE_DOC_CHARS = 2800
 # A name that has a query word only in another form than typed, while another entry is named
 # for that word, counts this much of a name match (search). A design choice: half is enough
 # to put `Hole` before `Face.make_holes` for "make a hole" and moves nothing else on the

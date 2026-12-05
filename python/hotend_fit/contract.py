@@ -236,7 +236,7 @@ class Standoff(_Requirement):
 # The places of use a heat limit names (`hotend_fit.materials.PLACES`; a test holds the two
 # together).
 HeatPlace = Literal["indoors", "sunny_window", "outdoors_shade", "outdoors_sun", "car_cabin",
-                    "car_dashboard"]
+                    "car_dashboard", "dishwasher", "steam"]
 
 
 class HeatLimit(_Requirement):
@@ -248,7 +248,8 @@ class HeatLimit(_Requirement):
         {"id": "heat", "kind": "heat_limit", "place": "indoors", "place_from": "assumed",
          "provenance": "guessed"}
 
-    Places: indoors, sunny_window, outdoors_shade, outdoors_sun, car_cabin, car_dashboard."""
+    Places: indoors, sunny_window, outdoors_shade, outdoors_sun, car_cabin, car_dashboard,
+    dishwasher, steam."""
 
     kind: Literal["heat_limit"]
     place: HeatPlace

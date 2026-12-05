@@ -1021,7 +1021,7 @@ the least stand-off in mm; optional `at_most`, `feature`: a proud feature of a c
 `region`: two corners `[[a0, b0], [a1, b1]]` across the side, the lower first, at least 1 mm
 apart, given as the two coordinates other than the side's axis, in the reference's frame),
 `heat_limit` (`place`: `indoors`, `sunny_window`, `outdoors_shade`, `outdoors_sun`,
-`car_cabin` or `car_dashboard`; `place_from`: `said` when the request names where the part is
+`car_cabin`, `car_dashboard`, `dishwasher` or `steam`; `place_from`: `said` when the request names where the part is
 used, else `assumed`; names no part and no size, and is never a question to measure).
 Every requirement has `id` (unique, `[a-z][a-z0-9_]{0,31}`), `provenance`, and
 optionally `params` (names of the model's PARAMS its numbers come from) and `note`. Parts named
@@ -1085,8 +1085,9 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   (`hotend_fit.materials.HEAT_LIMITS` and `PLACES`), equal counting as met; `data.heat`:
   `place`, `place_words`, `place_peak_c`, `place_why`, `place_from`, and `family`,
   `limit_c`, `limit_why`, `limit_source`. Every figure is a guess with its reason (PLA 50,
-  PETG 70, ABS and ASA 90 degrees C; indoors 30, behind a sunny window 50, outdoors in the
-  shade 40, in the sun 60, in a car 70, on a car dashboard 90); a figure read from a datasheet
+  PETG 70, ABS and ASA 90 degrees C; indoors 30, behind a sunny window 55, outdoors in the
+  shade 40, in the sun 60, in a car 70, on a car dashboard 90, in a dishwasher 75, in steam
+  or boiling water 100); a figure read from a datasheet
   would carry its source, and Hotend keeps none. TPU (soft at room temperature already), a
   filled filament and a family the table does not know have no number: not checkable, with
   the reason in `data.heat.cannot`. Not met is a warning, never a failure: the material is

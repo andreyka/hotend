@@ -45,7 +45,7 @@ BUILD_LIMIT_S = 60.0
 # The gateway shows at most this much of one recipe entry (render.rs, docs_report; the
 # index's MAX_RECIPE_DOC_CHARS): a recipe's USE answers its kind's card and does not fit the
 # 1,500 of an API entry.
-SHOWN_CHARS = 2400
+SHOWN_CHARS = 2800
 # The checks a print of the product asks for (the engine tests' ASKED_CHECKS).
 PRODUCT_CHECKS = {"enabled": True, "min_wall": 0.8, "verify_determinism": False,
                   "orientation": "prepared", "contract": True, "undeclared_joints": True}

@@ -1,5 +1,5 @@
 """Device case: a lip holds it (fit "hold"); TPU stretches on, PLA/PETG spring
-on corner cuts.
+on corner cuts, ABS/ASA need a split frame.
 Tags: phone case, grip, lip
 """
 
@@ -15,18 +15,18 @@ CONTRACT = {"name": "case", "parts": ["case"], "requirements": [
     {"id": "heat", "kind": "heat_limit", "place": "indoors", "place_from": "assumed",
      "provenance": "guessed"}]}
 USE = {"kind": "case", "holds": "sample_phone", "characteristics": [
-    {"id": "grips", "what": "Lip holds it", "feature": "lip",
+    {"id": "grips", "what": "The lip keeps the phone in", "feature": "lip",
      "proof": {"requirement": "grip", "aspect": "hold"}},
-    {"id": "comes_out", "what": "Comes out by hand", "feature": "lip",
+    {"id": "comes_out", "what": "The phone comes out by hand", "feature": "lip",
      "proof": {"requirement": "grip", "aspect": "way_out"}},
-    {"id": "openings_free", "what": "Openings free", "feature": "openings",
+    {"id": "openings_free", "what": "Buttons and camera stay free", "feature": "openings",
      "proof": {"requirement": "grip", "aspect": "keep_outs"}},
-    {"id": "takes_heat", "what": "Keeps its shape", "feature": "walls",
+    {"id": "takes_heat", "what": "Keeps its shape where it is used", "feature": "walls",
      "proof": {"requirement": "heat"}}], "caveats": [
     {"id": "stiff_lip", "what": "A stiff lip cracks", "handled_by": "comes_out"},
-    {"id": "loose_over_time", "what": "TPU grows loose", "accepted": "reprinted"},
-    {"id": "lip_overhang", "what": "The lip overhangs", "accepted": "short"},
-    {"id": "heat_softens", "what": "Softens in heat", "handled_by": "takes_heat"}],
+    {"id": "loose_over_time", "what": "TPU grows loose", "accepted": "reprinted when loose"},
+    {"id": "lip_overhang", "what": "The lip overhangs", "accepted": "a short overhang"},
+    {"id": "heat_softens", "what": "PLA softens in heat", "handled_by": "takes_heat"}],
     "material": {"TPU": {"way": "stretch", "why": "soft"}, "PLA": {
         "way": "spring_cuts", "why": "stiff"}, "PETG": {"way": "spring_cuts", "why": "stiff"}}}
 TEST_PIECES = {"lip": {"part": "case", "tests": ["grip"], "box": {

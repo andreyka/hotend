@@ -166,13 +166,16 @@ class Place:
 
 PLACES: dict[str, Place] = {
     "indoors": Place("indoors", 30, "a living room in summer seldom passes 30 C"),
-    "sunny_window": Place("behind a sunny window", 50,
-                          "a dark part in the sun behind glass"),
+    "sunny_window": Place("behind a sunny window", 55,
+                          "a dark part in direct sun behind glass passes 50 C"),
     "outdoors_shade": Place("outdoors in the shade", 40, "summer shade in a warm climate"),
     "outdoors_sun": Place("outdoors in the sun", 60, "a dark part in summer sun"),
     "car_cabin": Place("in a car", 70, "the cabin of a closed car in summer sun"),
     "car_dashboard": Place("on a car dashboard", 90,
                            "a dashboard under the windscreen in summer sun"),
+    "dishwasher": Place("in a dishwasher", 75,
+                        "the hot cycle and drying of a dishwasher, about 60 to 75 C"),
+    "steam": Place("in steam or boiling water", 100, "water boils at 100 C"),
 }
 
 
