@@ -87,7 +87,7 @@ def test_the_prompt_stays_short() -> None:
     # sentence 88 characters, 15,310. The card spring_lip named in the card list (14
     # characters), 15,324. The USE sentence replaced by the rule of the use contract (read
     # the card of the kind first; 217 characters), 15,453; the how-to is in the docs
-    # ("use contract", "kind <kind>"). 15,600 since 2026-12-05, on the coordinator's word:
+    # ("use contract", "kind <kind>"). 15,600 since 2026-12-05, so that
     # the sentence names the kinds so that no list_kinds call stands between a message and
     # the model (312 characters, 15,548).
     assert 4000 < len(SYSTEM_PROMPT) < 15600, len(SYSTEM_PROMPT)
