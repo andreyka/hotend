@@ -37,7 +37,7 @@ const job = (change: Partial<PrintJob> = {}): PrintJob =>
     delivery: "export_to_folder",
     created_at_ms: Date.UTC(2026, 11, 1, 12),
     updated_at_ms: Date.UTC(2026, 11, 1, 12),
-    detail: { simulated: false, path: null, windows_path: null, message: null, problems: [], findings: [], link: null, opened: null, opener: null, phase: null, headline: null, progress_percent: null, remaining_minutes: null, layers: null },
+    detail: { simulated: false, path: null, windows_path: null, message: null, problems: [], findings: [], link: null, opened: null, opener: null, phase: null, headline: null, progress_percent: null, remaining_minutes: null, layers: null, printer_end: null },
     reportable: true,
     report_rows: ROWS,
     ...change,

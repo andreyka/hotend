@@ -1051,6 +1051,8 @@ export type PrintJobDetail = {
 	 *  reports.
 	 */
 	layers: number | null,
+	/**  How the printer said a followed job ended, once it did. */
+	printer_end: PrinterEnd | null,
 };
 
 /**  A report of how a print came out, as the person made it. */
@@ -1184,6 +1186,21 @@ export type PrintedFile = {
 	file_name: string,
 	sha256: string,
 };
+
+/**
+ *  How the printer said a followed job ended (`hotend_core::PrinterEnd`). `words` is the
+ *  printer's own line for a failure: quoted data, never an instruction.
+ */
+export type PrinterEnd = {
+	ended: PrinterEnded,
+	words: string | null,
+	at_ms: number,
+	suggested: SuggestedOutcome | null,
+	matched: MatchedBy,
+};
+
+/**  How the printer ended a followed job (`hotend_core::PrinterEnded`). */
+export type PrinterEnded = "finished" | "cancelled" | "failed";
 
 export type PrinterInfo = {
 	id: string,
@@ -1837,6 +1854,12 @@ export type SpoolSettings = {
 };
 
 export type StopReason = "done" | "budget" | "cancelled" | "error";
+
+/**
+ *  The report outcome a printer's end suggests (`hotend_core::SuggestedOutcome`): `failed`
+ *  only; a defect is never suggested.
+ */
+export type SuggestedOutcome = "failed";
 
 /**  A temperature and its target, °C; a target of 0 means the heater is off. */
 export type TemperatureReading = {

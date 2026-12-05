@@ -512,6 +512,41 @@ pub struct PrintJobDetail {
     /// The checked file's layer count, kept at a hand-off to compare with what a printer
     /// reports ([`followed`]).
     pub layers: Option<u32>,
+    /// How the printer said a followed job ended, once it did ([`followed`]).
+    pub printer_end: Option<PrinterEnd>,
+}
+
+/// How the printer ended a followed job: `finished`, `cancelled` or `failed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrinterEnded {
+    Finished,
+    Cancelled,
+    Failed,
+}
+
+/// The report outcome a printer's end suggests: `failed` for a failed print only. A defect
+/// is never suggested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestedOutcome {
+    Failed,
+}
+
+/// How the printer said a followed job ended, kept with the job so a print report can be
+/// asked for. Recorded once, when Hotend first learns of the end (a printer keeps reporting
+/// a finished job until the next one, so a later session does not move it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrinterEnd {
+    pub ended: PrinterEnded,
+    /// The printer's own words for a failure: one clipped, cleaned line, shown as quoted
+    /// data and never followed. `None` for a finished or cancelled job.
+    pub words: Option<String>,
+    /// When Hotend learned of the end.
+    pub at_ms: i64,
+    pub suggested: Option<SuggestedOutcome>,
+    /// How the reports were tied to the job.
+    pub matched: MatchedBy,
 }
 
 /// A print job: proposed by the agent or the user, then confirmed by a person or not.

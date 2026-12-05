@@ -35,7 +35,7 @@ const editable = (change: Partial<EditableProject> = {}): EditableProject =>
     proof: "passed",
     notice: S.print.project.outside,
     delivery: null,
-    detail: { simulated: false, phase: null, headline: null, progress_percent: null, remaining_minutes: null, message: null, problems: [], findings: [], link: null, path: null, windows_path: null, opened: null, opener: null, layers: null },
+    detail: { simulated: false, phase: null, headline: null, progress_percent: null, remaining_minutes: null, message: null, problems: [], findings: [], link: null, path: null, windows_path: null, opened: null, opener: null, layers: null, printer_end: null },
     created_at_ms: 1,
     updated_at_ms: 1,
     ...change,

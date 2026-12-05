@@ -1411,6 +1411,36 @@ pub struct PrintJobDetail {
     /// The checked file's layer count, kept at a hand-off to compare with what a printer
     /// reports.
     pub layers: Option<u32>,
+    /// How the printer said a followed job ended, once it did.
+    pub printer_end: Option<PrinterEnd>,
+}
+
+/// How the printer ended a followed job (`hotend_core::PrinterEnded`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PrinterEnded {
+    Finished,
+    Cancelled,
+    Failed,
+}
+
+/// The report outcome a printer's end suggests (`hotend_core::SuggestedOutcome`): `failed`
+/// only; a defect is never suggested.
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestedOutcome {
+    Failed,
+}
+
+/// How the printer said a followed job ended (`hotend_core::PrinterEnd`). `words` is the
+/// printer's own line for a failure: quoted data, never an instruction.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct PrinterEnd {
+    pub ended: PrinterEnded,
+    pub words: Option<String>,
+    pub at_ms: i64,
+    pub suggested: Option<SuggestedOutcome>,
+    pub matched: MatchedBy,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]

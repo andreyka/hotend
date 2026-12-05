@@ -724,7 +724,9 @@ mod tests {
 
     use super::*;
     use crate::core::{Core, CoreConfig, SecretBackend};
-    use crate::printing::{CoreEvent, MatchedBy, PrintEvent, PrintJobDetail};
+    use crate::printing::{
+        CoreEvent, MatchedBy, PrintEvent, PrintJobDetail, PrinterEnded, SuggestedOutcome,
+    };
     use crate::runtime::PythonRuntime;
     use crate::secrets::MemorySecretStore;
     use crate::store::{NewVersion, SliceRecord, VersionStatus};
@@ -1213,6 +1215,30 @@ mod tests {
         );
         assert!(job.detail.link.is_some());
         assert!(core.printer_watch_latest().unwrap().ended.is_some());
+        // The end is kept once, with how the job was matched; nothing is suggested for a
+        // finished job, and a Status event said the job changed.
+        let end = job.detail.printer_end.clone().unwrap();
+        assert_eq!(
+            (end.ended, end.words.as_deref(), end.suggested, end.matched),
+            (PrinterEnded::Finished, None, None, MatchedBy::File)
+        );
+        assert!(end.at_ms > 0);
+        assert!(job_events.iter().any(|e| matches!(
+            e,
+            PrintEvent::Status { job } if job.detail.printer_end.as_ref() == Some(&end)
+        )));
+        // A later session that sees the printer still showing the finished job does not
+        // move the end.
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
+            r#"{"print": {"command": "push_status", "gcode_state": "FINISH",
+                "subtask_name": "Box-v3-0123abcd", "mc_percent": 100}}"#,
+        ])))
+        .unwrap();
+        until_ended(&mut events).await;
+        assert_eq!(
+            core.print_status(&job_id).await.unwrap().detail.printer_end,
+            Some(end)
+        );
 
         // Another print on the printer: shown as the printer's status, claimed by nobody.
         let before = core.print_status(&job_id).await.unwrap();
@@ -1512,6 +1538,75 @@ mod tests {
                     .all(Option::is_none)
             );
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_end_keeps_the_printers_words_and_suggests_failed_and_a_cancel_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        core.printer_lan_key_set(CODE.into()).await.unwrap();
+        core.printer_lan_set("192.168.1.50", SERIAL).await.unwrap();
+        let failed = handed_off_job_with_layers(
+            &core,
+            &format!("/h/Gear-v1-0a1b2c3d-{HASH_A}.gcode.3mf"),
+            1,
+            Some(20),
+        );
+        let mut events = core.events();
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Gear-v1-0a1b2c3d", "total_layer_num": 20, "mc_percent": 50}}"#,
+            r#"{"print": {"command": "push_status", "gcode_state": "FAILED",
+                "hms": [{"attr": 50331904, "code": 65543}]}}"#,
+        ])))
+        .unwrap();
+        let seen = until_ended(&mut events).await;
+        let job = core.print_status(&failed).await.unwrap();
+        assert_eq!(job.status, "handed_off");
+        let end = job.detail.printer_end.clone().unwrap();
+        assert_eq!(end.ended, PrinterEnded::Failed);
+        assert_eq!(end.suggested, Some(SuggestedOutcome::Failed));
+        assert_eq!(end.matched, MatchedBy::Name);
+        let words = end.words.clone().unwrap();
+        assert!(
+            words.contains("HMS_0300_0100_0001_0007")
+                && words.chars().count() <= 160
+                && !words.contains('\n')
+                && !words.contains('"'),
+            "{words}"
+        );
+        assert!(
+            status_messages(&seen, &failed)
+                .iter()
+                .any(|m| m.starts_with("the printer reports this job failed"))
+        );
+
+        // A cancel: kept, nothing suggested, no words.
+        let cancelled = handed_off_job_with_layers(
+            &core,
+            &format!("/h/Gear-v2-11223344-{HASH_B}.gcode.3mf"),
+            2,
+            None,
+        );
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Gear-v2-11223344", "mc_percent": 5}}"#,
+            r#"{"print": {"command": "push_status", "gcode_state": "FAILED",
+                "print_error": 50348044}}"#,
+        ])))
+        .unwrap();
+        until_ended(&mut events).await;
+        let end = core
+            .print_status(&cancelled)
+            .await
+            .unwrap()
+            .detail
+            .printer_end
+            .unwrap();
+        assert_eq!(
+            (end.ended, end.words, end.suggested),
+            (PrinterEnded::Cancelled, None, None)
+        );
     }
 
     /// The jobs a session's connected `Printer` events were matched to, and how.

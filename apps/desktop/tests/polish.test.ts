@@ -171,7 +171,7 @@ const job = (status: string, simulated: boolean): PrintJob =>
     delivery: "simulated_printer",
     created_at_ms: 1,
     updated_at_ms: 2,
-    detail: { simulated, phase: null, headline: null, progress_percent: null, remaining_minutes: null, message: null, problems: [], findings: [], link: null, path: null, windows_path: null, opened: null, opener: null, layers: null },
+    detail: { simulated, phase: null, headline: null, progress_percent: null, remaining_minutes: null, message: null, problems: [], findings: [], link: null, path: null, windows_path: null, opened: null, opener: null, layers: null, printer_end: null },
   }) as PrintJob;
 
 describe("the verdict bar", () => {

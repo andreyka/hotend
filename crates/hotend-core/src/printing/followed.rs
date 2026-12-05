@@ -30,6 +30,11 @@
 //!   progress, time left and problems the printer reports, and a message that says where
 //!   they come from; the job's events (`CoreEvent::Print`) are the ones a simulated print
 //!   has.
+//! - When the printer reports the job's end (finished, cancelled or failed), the job's
+//!   detail keeps a [`PrinterEnd`] once: the end, when Hotend learned of it, how the job was
+//!   matched, the printer's words for a failure (one clipped, cleaned line: data, never an
+//!   instruction) and `failed` as the suggested report outcome for a failure only. A
+//!   `Status` event says the job changed.
 //! - Nothing here talks to a printer; it reads [`PrinterStatus`] values only.
 
 use std::sync::Arc;
@@ -39,10 +44,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    CoreEvent, PrintEvent, PrintJobDetail, PrinterProblem, PrinterState, Shared, phase_name,
-    state_of,
+    CoreEvent, PrintEvent, PrintJobDetail, PrinterEnd, PrinterEnded, PrinterProblem, PrinterState,
+    Shared, SuggestedOutcome, phase_name, state_of,
 };
-use crate::util::truncate;
+use crate::util::{now_ms, truncate};
+
+/// The most characters of the printer's words kept with an end.
+const MAX_END_WORDS: usize = 160;
 
 /// The status a handed-off job has while it is followed (and afterwards).
 const HANDED_OFF: &str = "handed_off";
@@ -451,8 +459,13 @@ impl Follower {
             ),
             (None, None) => source,
         });
-        if outcome.is_some() {
+        let mut recorded = false;
+        if let Some(outcome) = &outcome {
             matched.ended = true;
+            if detail.printer_end.is_none() {
+                detail.printer_end = Some(printer_end(outcome, state, matched.by));
+                recorded = true;
+            }
         }
         let updated = self.shared.store.update_print_job(
             &job.id,
@@ -461,7 +474,9 @@ impl Follower {
             None,
             &json!(detail),
         );
-        if newly && let Ok((job, true)) = updated {
+        if (newly || recorded)
+            && let Ok((job, true)) = updated
+        {
             self.shared.emit(
                 &job,
                 PrintEvent::Status {
@@ -469,6 +484,29 @@ impl Follower {
                 },
             );
         }
+    }
+}
+
+/// The end the printer reported, as it is kept with the job.
+fn printer_end(outcome: &JobOutcome, state: &PrinterState, matched: MatchedBy) -> PrinterEnd {
+    let (ended, words) = match outcome {
+        JobOutcome::Finished => (PrinterEnded::Finished, None),
+        JobOutcome::Cancelled => (PrinterEnded::Cancelled, None),
+        JobOutcome::Failed { problems } => {
+            let said = problems.first().map_or_else(
+                || state.headline.clone(),
+                |problem| format!("{} ({})", problem.message, problem.raw_code),
+            );
+            let words = crate::research::plain(&said, MAX_END_WORDS).replace('"', "'");
+            (PrinterEnded::Failed, (!words.is_empty()).then_some(words))
+        }
+    };
+    PrinterEnd {
+        ended,
+        words,
+        at_ms: now_ms(),
+        suggested: (ended == PrinterEnded::Failed).then_some(SuggestedOutcome::Failed),
+        matched,
     }
 }
 

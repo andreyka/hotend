@@ -109,8 +109,9 @@ pub use crate::printing::{
     AmsInfo, CoreEvent, DeliveryChoice, DeliveryInfo, EditableProject, HandOffStatus,
     HandOffTarget, LanPrinterStatus, LintFinding, LintSeverity, MatchedBy, NozzleReading,
     PrintError, PrintEvent, PrintFilament, PrintJob, PrintJobDetail, PrintReview, PrintSummary,
-    PrinterInfo, PrinterOptions, PrinterProblem, PrinterRef, PrinterState, ProjectDestination,
-    ProjectReview, SpoolChoice, TemperatureReading, TrayInfo,
+    PrinterEnd, PrinterEnded, PrinterInfo, PrinterOptions, PrinterProblem, PrinterRef,
+    PrinterState, ProjectDestination, ProjectReview, SpoolChoice, SuggestedOutcome,
+    TemperatureReading, TrayInfo,
 };
 pub use crate::research::{
     CapChange, CapKind, CapNumbers, ProjectResearch, ResearchCaps, ResearchState, ResearchStatus,
