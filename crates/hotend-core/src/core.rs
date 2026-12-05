@@ -2291,7 +2291,9 @@ impl Core {
         ip: &str,
         serial: &str,
     ) -> Result<crate::printer_lan::PrinterLanSetup, CoreError> {
-        self.inner.lan.set_address(ip, serial)?;
+        let lan = Arc::clone(&self.inner.lan);
+        let (ip, serial) = (ip.to_owned(), serial.to_owned());
+        crate::printer_lan::blocking(move || lan.set_address(&ip, &serial)).await?;
         self.printer_lan_get().await
     }
 

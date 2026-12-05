@@ -5089,7 +5089,11 @@ more after 30 seconds; a second refusal in a row stops it, with words that say t
 refused the code twice and to read it again from the printer's screen. Any attempt that is
 not a refusal (a connection, or a failure of another kind) ends the run of refusals. A
 certificate that is not the printer's, or a setup it cannot use, stops it at once.
-`printer_watch_stop` stops it between attempts or during a session. Each change is
+`printer_watch_stop` stops it between attempts or during a session. Saving another address
+or serial (`printer_lan_set`) stops it first, with the reason that the address or serial
+changed, so a session to the old address is never shown as the printer now set up; the same
+pair saved again changes nothing. It starts again only once the new pair is linked (it needs
+its own confirmed certificate): the window starts it after the save when it is. Each change is
 `CoreEvent::PrinterLink {link}` (channel `printer_link`) and the setup's `link`:
 `PrinterLink {state: connecting | connected | not_connected | stopped, reason, retry_in_s}`,
 `reason` one plain line, `retry_in_s` the pause before the next attempt while

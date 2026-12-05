@@ -212,6 +212,9 @@ pub const REFUSED_RETRY_S: u64 = 30;
 pub const REFUSED_TWICE: &str = "the printer refused the access code twice in a row; read it again from the printer's screen and store it again. Hotend stopped trying";
 /// Why the supervisor stopped when the person stopped it.
 pub const STOPPED_BY_PERSON: &str = "Hotend stopped listening to the printer";
+/// Why the supervisor stopped when another address or serial was saved.
+pub const ADDRESS_CHANGED: &str =
+    "the printer's address or serial changed; Hotend listens again once that printer is linked";
 
 /// The pause before attempt `attempt` (from 0) after a drop or a failure.
 fn retry_after_s(attempt: usize) -> u64 {
@@ -436,6 +439,8 @@ impl StatusSource for ListenerSource {
 
 struct Watch {
     stop: Arc<AtomicBool>,
+    /// Why it was stopped, for the supervisor's last word.
+    why: Arc<Mutex<&'static str>>,
     thread: JoinHandle<()>,
 }
 
@@ -574,12 +579,19 @@ impl LanService {
 
     /// Saves the address and serial. A pin for another address or serial no longer applies
     /// (it is kept, and used again if they are set back).
+    /// Saves the printer's address and serial. Another pair than the one saved stops a
+    /// running listener first, so a session to the old address is never shown as the
+    /// printer now set up; listening starts again once the new pair is linked (it needs its
+    /// own confirmed certificate). Blocking: it may wait for the listener's thread.
     pub(crate) fn set_address(
         &self,
         ip: &str,
         serial: &str,
     ) -> Result<PrinterLanAddress, CoreError> {
         let address = PrinterLanAddress::new(ip, serial).map_err(CoreError::InvalidInput)?;
+        if self.address()?.as_ref() != Some(&address) {
+            self.stop_because(ADDRESS_CHANGED);
+        }
         self.store.set_setting(ADDRESS_KEY, &json!(address))?;
         self.audit(
             "address_set",
@@ -918,11 +930,13 @@ impl LanService {
         divisor: u64,
     ) -> Watch {
         let stop = Arc::new(AtomicBool::new(false));
+        let why = Arc::new(Mutex::new(STOPPED_BY_PERSON));
         let latest = Arc::clone(&self.latest);
         let link = Arc::clone(&self.link);
         let store = Arc::clone(&self.store);
         let thread = {
             let stop = Arc::clone(&stop);
+            let why = Arc::clone(&why);
             std::thread::spawn(move || {
                 let mut attempt = 0;
                 // Refusals in a row: any attempt that is not a refusal ends the run.
@@ -998,10 +1012,11 @@ impl LanService {
                     }
                 }
                 streak.end(&store, "stopped");
-                tell(&link, &follower, "stopped", Some(STOPPED_BY_PERSON), None);
+                let why = *lock(&why);
+                tell(&link, &follower, "stopped", Some(why), None);
             })
         };
-        Watch { stop, thread }
+        Watch { stop, why, thread }
     }
 
     /// Follows `source` until [`LanService::stop`] or until it ends; refused as already
@@ -1032,14 +1047,24 @@ impl LanService {
                 run_session(source, &mut follower, &latest, &stop, &store);
             })
         };
-        Watch { stop, thread }
+        Watch {
+            stop,
+            why: Arc::new(Mutex::new(STOPPED_BY_PERSON)),
+            thread,
+        }
     }
 
     /// Stops following; returns whether a session was running. Waits for it to end.
     pub(crate) fn stop(&self) -> bool {
+        self.stop_because(STOPPED_BY_PERSON)
+    }
+
+    /// Stops the listener, saying `why` as its last word.
+    fn stop_because(&self, why: &'static str) -> bool {
         let Some(watch) = lock(&self.watch).take() else {
             return false;
         };
+        *lock(&watch.why) = why;
         watch.stop.store(true, Ordering::SeqCst);
         let _ = watch.thread.join();
         true
@@ -1609,6 +1634,45 @@ mod tests {
             ("stopped", Some(STOPPED_BY_PERSON))
         );
         assert!(!lan.setup().unwrap().watching);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn saving_another_address_stops_the_listener_and_the_same_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        core.printer_lan_set("192.168.1.50", SERIAL).await.unwrap();
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let mut events = core.events();
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(VecDeque::new(), LinkFailure::Other)),
+            follower,
+            1,
+        )
+        .unwrap();
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if matches!(&event, CoreEvent::PrinterLink { link } if link.state == "not_connected") {
+                break;
+            }
+        }
+        // The same pair again: it goes on listening.
+        assert!(
+            core.printer_lan_set("192.168.1.50", SERIAL)
+                .await
+                .unwrap()
+                .watching
+        );
+        // Another pair: the listener stops first, and says why; the new pair is not linked
+        // (no certificate confirmed for it), so nothing starts it again.
+        let setup = core.printer_lan_set("192.168.1.51", SERIAL).await.unwrap();
+        assert!(!setup.watching && !setup.linked);
+        let after = links_until_stopped(&mut events).await;
+        assert_eq!(after.len(), 1, "{after:?}");
+        assert_eq!(after[0].reason.as_deref(), Some(ADDRESS_CHANGED));
+        assert_eq!(setup.link.unwrap().reason.as_deref(), Some(ADDRESS_CHANGED));
     }
 
     #[test]
