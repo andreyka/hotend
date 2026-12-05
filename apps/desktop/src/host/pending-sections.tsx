@@ -186,6 +186,15 @@ export function PrinterLanSection() {
   const read = async () => {
     apply(await fetchSetup());
   };
+  // After a mend in this card (address and serial, access code, certificate): a linked
+  // printer that nothing listens to is listened to again, without a window restart. The
+  // supervisor stops by itself on a refused code, a certificate or a setup it cannot use.
+  const listenIfLinked = async (setup: PrinterLanSetup) => {
+    show(setup);
+    if (!setup.linked || setup.watching) return;
+    await pending.printer_watch_start();
+    show(await pending.printer_lan_get());
+  };
 
   useEffect(() => {
     let gone = false;
@@ -217,7 +226,7 @@ export function PrinterLanSection() {
           onSubmit={(event) => {
             event.preventDefault();
             void run(async () => {
-              show(await pending.printer_lan_set(ip.trim(), serial.trim()));
+              await listenIfLinked(await pending.printer_lan_set(ip.trim(), serial.trim()));
             });
           }}
         >
@@ -272,7 +281,7 @@ export function PrinterLanSection() {
                 await run(async () => {
                   await pending.printer_lan_key_set(code);
                   stored = true;
-                  await read();
+                  await listenIfLinked(await pending.printer_lan_get());
                 });
                 return stored;
               }}
@@ -321,6 +330,7 @@ export function PrinterLanSection() {
                     const answer = await pending.printer_certificate_check();
                     show(answer.setup);
                     setDeclined(!answer.confirmed);
+                    if (answer.confirmed) await listenIfLinked(answer.setup);
                   });
                 }}
               >

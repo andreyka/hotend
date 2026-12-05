@@ -101,6 +101,70 @@ describe("Settings, Printer on your network", () => {
     expect(view.container.textContent).toBe("");
   });
 
+  it("listens again after a mend in this card when the printer is linked and nothing listens", async () => {
+    const ADDRESS = { ip: "192.168.1.40", serial: "S1234567" };
+    for (const [mend, watching, starts] of [
+      ["address", false, 1],
+      ["code", false, 1],
+      ["certificate", false, 1],
+      ["address", true, 0],
+      ["code", true, 0],
+      ["certificate", true, 0],
+    ] as const) {
+      // Before the mend the supervisor stopped by itself; after it the printer is linked.
+      let state = lan({ address: ADDRESS, trust: "pinned", access_code: "secret_store", link: { state: "stopped", reason: "refused twice", retry_in_s: null } });
+      const linked = () => ({ ...state, linked: true, watching });
+      const start = vi.fn(() => {
+        state = { ...state, watching: true, link: { state: "connecting", reason: null, retry_in_s: null } };
+        return Promise.resolve(null);
+      });
+      await show(
+        standInPending({
+          printer_lan_get: vi.fn(() => Promise.resolve(state)),
+          printer_lan_set: vi.fn(() => {
+            state = linked();
+            return Promise.resolve(state);
+          }),
+          printer_lan_key_set: vi.fn(() => {
+            state = linked();
+            return Promise.resolve(null);
+          }),
+          printer_certificate_check: vi.fn(() => {
+            state = linked();
+            return Promise.resolve({ confirmed: true, setup: state });
+          }),
+          printer_watch_start: start,
+        }),
+        <PrinterLanSection />,
+      );
+      if (mend === "address") {
+        await click(button("printer-lan-save"));
+      } else if (mend === "code") {
+        fireEvent.change(screen.getByTestId("printer-lan-code-field"), { target: { value: CODE } });
+        await click(button("printer-lan-code-save"));
+      } else {
+        await click(button("printer-lan-confirm"));
+      }
+      expect([mend, watching, start.mock.calls.length]).toEqual([mend, watching, starts]);
+      expect(screen.getByTestId("printer-lan-watching")).toBeTruthy();
+      cleanup();
+    }
+    // A mend that leaves the printer unlinked starts nothing.
+    const start = vi.fn(() => Promise.resolve(null));
+    await show(
+      standInPending({
+        printer_lan_get: vi.fn(() => Promise.resolve(lan())),
+        printer_lan_set: vi.fn(() => Promise.resolve(lan({ address: ADDRESS }))),
+        printer_watch_start: start,
+      }),
+      <PrinterLanSection />,
+    );
+    fireEvent.change(screen.getByTestId("printer-lan-ip"), { target: { value: ADDRESS.ip } });
+    fireEvent.change(screen.getByTestId("printer-lan-serial"), { target: { value: ADDRESS.serial } });
+    await click(button("printer-lan-save"));
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("calls the shell's own printer commands through the client", async () => {
     // No stand-in: the client's commands, as the window has them.
     const keySet = vi.fn(() => Promise.resolve(null));
