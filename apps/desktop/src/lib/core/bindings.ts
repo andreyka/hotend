@@ -1010,6 +1010,8 @@ export type PrintJob = {
 	outcomes_count?: number,
 	/**  Whether the job takes a report now. */
 	reportable?: boolean,
+	/**  Whether a report of the job is asked for now (`hotend_core::PrintJob::asks_report`). */
+	asks_report?: boolean,
 	/**  While it takes one: the fits and guesses a report can answer about. */
 	report_rows?: ReportRow[],
 	/**  What follows each fit the newest report says is too tight or too loose. */

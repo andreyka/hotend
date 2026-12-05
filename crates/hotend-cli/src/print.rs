@@ -351,6 +351,44 @@ fn job_line(job: &PrintJob) -> String {
     text
 }
 
+/// What the printer said about a followed job's end, its own words quoted and cleaned, and
+/// the question about how it came out while one is asked.
+pub fn printer_end_lines(job: &PrintJob) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(end) = &job.detail.printer_end {
+        let ended = match end.ended {
+            hotend_core::PrinterEnded::Finished => "finished",
+            hotend_core::PrinterEnded::Cancelled => "cancelled",
+            hotend_core::PrinterEnded::Failed => "failed",
+        };
+        let mut line = format!("the printer reports this job {ended}");
+        if let Some(words) = &end.words {
+            line.push_str(&format!(
+                ": \"{}\" (the printer's words)",
+                hotend_core::outcomes::kept_words(words)
+            ));
+        }
+        lines.push(line);
+    }
+    if job.asks_report {
+        let failed = job
+            .detail
+            .printer_end
+            .as_ref()
+            .is_some_and(|end| end.suggested == Some(hotend_core::SuggestedOutcome::Failed));
+        lines.push(format!(
+            "How did it come out? `hotend print outcome {} --outcome <fine|defects|failed|not-printed>`{}",
+            job.id,
+            if failed {
+                " (the printer reports a failure: --outcome failed)"
+            } else {
+                ""
+            }
+        ));
+    }
+    lines
+}
+
 /// Prints a job's events until it leaves `starting` and `printing`, and returns it.
 pub async fn follow(
     core: &Core,
@@ -638,6 +676,9 @@ pub async fn print(command: PrintCommand, data_dir: Option<PathBuf>) -> Result<(
             }
             for job in &jobs {
                 println!("{}", job_line(job));
+                for line in printer_end_lines(job) {
+                    println!("  {line}");
+                }
             }
             Ok(())
         }
@@ -940,6 +981,42 @@ async fn history(command: HistoryCommand, data_dir: Option<PathBuf>) -> Result<(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_printers_end_is_quoted_cleaned_and_asks_how_it_came_out() {
+        let mut job: PrintJob = serde_json::from_value(serde_json::json!({
+            "id": "job-1", "project_id": "p", "version": 2, "slice_sha256": "s", "note": "",
+            "status": "handed_off", "delivery": "bambu_connect", "created_at_ms": 1,
+            "updated_at_ms": 2,
+            "detail": {"printer_end": {"ended": "failed",
+                                       "words": "The nozzle \"clogged\"\n\u{1b}[2J again",
+                                       "at_ms": 3, "suggested": "failed", "matched": "name"}},
+            "asks_report": true
+        }))
+        .unwrap();
+        let lines = printer_end_lines(&job);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].starts_with("the printer reports this job failed: \"The nozzle 'clogged'")
+        );
+        assert!(
+            lines[0].ends_with("\" (the printer's words)"),
+            "{}",
+            lines[0]
+        );
+        assert!(!lines[0].contains('\n') && !lines[0].contains('\u{1b}'));
+        assert!(
+            lines[1].contains("hotend print outcome job-1")
+                && lines[1].contains("--outcome failed")
+        );
+        job.asks_report = false;
+        job.detail.printer_end.as_mut().unwrap().ended = hotend_core::PrinterEnded::Finished;
+        job.detail.printer_end.as_mut().unwrap().words = None;
+        assert_eq!(
+            printer_end_lines(&job),
+            ["the printer reports this job finished"]
+        );
+    }
 
     fn review(review_text: &str) -> PrintReview {
         serde_json::from_value(serde_json::json!({

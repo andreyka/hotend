@@ -838,7 +838,22 @@ pub(crate) fn shown(store: &Store, data: &DataDir, job: PendingPrintJob, full: b
     shown.outcomes_count = u32::try_from(reports.len()).unwrap_or(u32::MAX);
     shown.reportable = reportable;
     shown.report_rows = report_rows;
+    shown.asks_report = reportable && reports.is_empty() && printer_ended_lately(&shown.detail);
     shown
+}
+
+/// How many days after the printer reported a job's end a report of it is asked for.
+pub const ASK_REPORT_DAYS: i64 = 14;
+/// How many jobs of a project a report is asked for at once, newest first.
+pub const ASKED_REPORTS: usize = 3;
+
+/// Whether the printer reported the job's end within [`ASK_REPORT_DAYS`] days.
+fn printer_ended_lately(detail: &crate::printing::PrintJobDetail) -> bool {
+    let since = crate::util::now_ms() - ASK_REPORT_DAYS * 24 * 60 * 60 * 1000;
+    detail
+        .printer_end
+        .as_ref()
+        .is_some_and(|end| end.at_ms >= since)
 }
 
 /// The jobs of a list (newest first) as the facade shows them: every job with its newest
@@ -852,6 +867,7 @@ pub(crate) fn shown_list(
     jobs: Vec<PendingPrintJob>,
 ) -> Vec<PrintJob> {
     let mut forms = 0;
+    let mut asked = 0;
     let mut out = Vec::with_capacity(jobs.len());
     for (index, job) in jobs.into_iter().enumerate() {
         let brief = shown(store, data, job.clone(), false);
@@ -862,11 +878,17 @@ pub(crate) fn shown_list(
         if form && index > 0 {
             forms += 1;
         }
-        out.push(if form {
+        let mut shown_job = if form {
             shown(store, data, job, true)
         } else {
             brief
-        });
+        };
+        // A report is asked for the newest few printer ends only.
+        if shown_job.asks_report {
+            asked += 1;
+            shown_job.asks_report = asked <= ASKED_REPORTS;
+        }
+        out.push(shown_job);
     }
     out
 }

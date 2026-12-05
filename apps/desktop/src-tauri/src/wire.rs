@@ -1466,6 +1466,9 @@ pub struct PrintJob {
     /// Whether the job takes a report now.
     #[serde(default)]
     pub reportable: bool,
+    /// Whether a report of the job is asked for now (`hotend_core::PrintJob::asks_report`).
+    #[serde(default)]
+    pub asks_report: bool,
     /// While it takes one: the fits and guesses a report can answer about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub report_rows: Vec<ReportRow>,

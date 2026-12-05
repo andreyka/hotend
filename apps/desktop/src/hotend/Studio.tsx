@@ -15,6 +15,7 @@ import { Conversation } from "./Conversation";
 import { EXAMPLE_CODE } from "./example";
 import { PreparePanel } from "./inspector/PreparePanel";
 import { PrintPanel } from "./inspector/PrintPanel";
+import { ReportNotice } from "./inspector/PrintReport";
 import { Proof } from "./inspector/Proof";
 import { Sizes } from "./inspector/Sizes";
 import { proofOf } from "./proof";
@@ -103,6 +104,7 @@ export function Studio() {
   const detail = useHotend((state) => state.project);
   const results = useHotend((state) => state.results);
   const printRows = useHotend((state) => state.printRows);
+  const jobs = useHotend((state) => state.jobs);
   const provenOf = useHotend((state) => state.proven);
   const look = useHotend((state) => state.look);
   const error = useHotend((state) => state.error);
@@ -397,6 +399,15 @@ export function Studio() {
       </AnimatePresence>
       {layout.hideConversation ? null : <Handle column="conversation" />}
       <section className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="stage-column">
+        {loaded && stage !== "print" ? (
+          <ReportNotice
+            key={projectId}
+            jobs={jobs}
+            onOpen={() => {
+              void navigate(`/hotend/p/${projectId}/print`);
+            }}
+          />
+        ) : null}
         <Stage stage={stage} verdict={verdict} onAction={act} viewport={viewport} />
         {current !== null ? <VersionRail stage={stage} projectId={projectId} /> : null}
       </section>

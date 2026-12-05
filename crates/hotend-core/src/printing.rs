@@ -577,6 +577,12 @@ pub struct PrintJob {
     /// most reports a job takes.
     #[serde(default)]
     pub reportable: bool,
+    /// Whether the window and the terminal ask for a report of this job now: the printer
+    /// reported its end ([`PrintJobDetail::printer_end`]) within
+    /// [`crate::outcomes::ASK_REPORT_DAYS`] days, it takes a report and has none; in a list
+    /// only for the newest [`crate::outcomes::ASKED_REPORTS`] such jobs of the project.
+    #[serde(default)]
+    pub asks_report: bool,
     /// While it takes a report: the fits and guesses the report can answer about, from the
     /// job's decision. In a list only for the jobs the Print panel can show a form for
     /// ([`crate::outcomes::shown_list`]); `print_status` always fills it.
@@ -610,6 +616,7 @@ impl From<PendingPrintJob> for PrintJob {
             outcome: None,
             outcomes_count: 0,
             reportable: false,
+            asks_report: false,
             report_rows: Vec::new(),
             fit_followups: Vec::new(),
             baseline_offer: None,

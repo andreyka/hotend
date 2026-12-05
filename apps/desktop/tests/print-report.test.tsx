@@ -12,7 +12,7 @@ import { CoreContext, HostProvider } from "@/host/core-context";
 import type { PrintJob, ProvenGuess, SliceOutcome } from "@/lib/core";
 import { HotendProvider, useHotend, useHotendStore } from "@/hotend/context";
 import { PrintPanel, ProvenGuesses, provenLine } from "@/hotend/inspector/PrintPanel";
-import { FitFollowups, PrintReport, type ReportActions } from "@/hotend/inspector/PrintReport";
+import { FitFollowups, PrintReport, ReportNotice, type ReportActions } from "@/hotend/inspector/PrintReport";
 import { Sizes } from "@/hotend/inspector/Sizes";
 import { createHotendStore, type HotendStore } from "@/hotend/store";
 import { S } from "@/hotend/strings";
@@ -118,6 +118,54 @@ describe("the question how a print came out", () => {
       await settled();
     });
     expect(acts.record).toHaveBeenCalledWith("job-1", { outcome: "not_printed", defects: [], rows: [], words: null });
+  });
+});
+
+describe("a print the printer reported ended", () => {
+  const ended = (end: Record<string, unknown>, change: Partial<PrintJob> = {}) =>
+    job({
+      status: "handed_off",
+      delivery: "bambu_connect",
+      asks_report: true,
+      detail: { ...job().detail, printer_end: { at_ms: 1, matched: "file", words: null, suggested: null, ...end } },
+      ...change,
+    } as Partial<PrintJob>);
+
+  it("prefills Failed during the print for a failure and quotes the printer's words", async () => {
+    const acts = show(ended({ ended: "failed", suggested: "failed", words: "The nozzle is clogged (HMS_0300_0100_0001_0007)" }));
+    const said = screen.getByTestId("report-printer-end").textContent;
+    expect(said).toContain(S.print.report.printerSays.failed);
+    expect(said).toContain("\u201cThe nozzle is clogged (HMS_0300_0100_0001_0007)\u201d");
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("report-send"));
+      await settled();
+    });
+    expect(acts.record).toHaveBeenCalledWith("job-1", { outcome: "failed", defects: [], rows: [], words: null });
+  });
+
+  it("prefills nothing for a finished print and says the printer reports it finished", () => {
+    show(ended({ ended: "finished" }));
+    expect(screen.getByTestId("report-printer-end").textContent).toBe(S.print.report.printerSays.finished);
+    expect((screen.getByTestId("report-send") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("is asked about in a notice that opens the Print panel and closes for this visit", () => {
+    const onOpen = vi.fn();
+    const jobs = [ended({ ended: "finished" }, { id: "job-9", version: 4 }), ended({ ended: "failed", suggested: "failed" })];
+    const { unmount } = render(<ReportNotice jobs={jobs} onOpen={onOpen} />);
+    expect(screen.getByTestId("report-notice").textContent).toContain(S.print.report.notice(4, "finished"));
+    fireEvent.click(screen.getByTestId("report-notice-open"));
+    expect(onOpen).toHaveBeenCalledWith(jobs[0]);
+    // Not now closes it for this visit; at the next open it is back.
+    fireEvent.click(screen.getByTestId("report-notice-dismiss"));
+    expect(screen.queryByTestId("report-notice")).toBeNull();
+    unmount();
+    render(<ReportNotice jobs={jobs} onOpen={onOpen} />);
+    expect(screen.getByTestId("report-notice").textContent).toContain(S.print.report.notice(4, "finished"));
+    cleanup();
+    // No job that asks, no notice.
+    render(<ReportNotice jobs={[job()]} onOpen={onOpen} />);
+    expect(screen.queryByTestId("report-notice")).toBeNull();
   });
 });
 

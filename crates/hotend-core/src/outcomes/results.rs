@@ -146,6 +146,26 @@ pub(super) fn result_line(store: &Store, report: &PrintOutcomeRecord) -> String 
     if !report.words.is_empty() {
         line.push_str(&format!("; words: \"{}\" (quoted)", report.words));
     }
+    // How the printer said the job ended, when it was followed: beside the person's report
+    // only, never without one. The printer's words are its data.
+    let end = store.print_job(&report.job_id).ok().and_then(|job| {
+        serde_json::from_value::<crate::printing::PrintJobDetail>(job.detail)
+            .ok()?
+            .printer_end
+    });
+    if let Some(end) = end {
+        line.push_str(match end.ended {
+            crate::printing::PrinterEnded::Finished => "; the printer reported it finished",
+            crate::printing::PrinterEnded::Cancelled => "; the printer reported it cancelled",
+            crate::printing::PrinterEnded::Failed => "; the printer reported it failed",
+        });
+        if let Some(words) = &end.words {
+            line.push_str(&format!(
+                ": \"{}\" (quoted, the printer's words)",
+                super::kept_words(words)
+            ));
+        }
+    }
     line
 }
 

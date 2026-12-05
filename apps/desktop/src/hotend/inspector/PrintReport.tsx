@@ -65,7 +65,10 @@ const defectLabel = (id: string) => S.print.report.defects.find(([token]) => tok
 /** The form a person reports a print with. */
 export function ReportForm({ job, onRecord, onCancel }: { job: PrintJob; onRecord: ReportActions["record"]; onCancel?: () => void }) {
   const rows = job.report_rows ?? [];
-  const [outcome, setOutcome] = useState<string | null>(null);
+  const end = job.detail.printer_end ?? null;
+  // A failure the printer reported prefills "Failed during the print"; nothing else is
+  // prefilled, and never a defect.
+  const [outcome, setOutcome] = useState<string | null>(end?.suggested ?? null);
   const [defects, setDefects] = useState<string[]>([]);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [measured, setMeasured] = useState<Record<string, number | null>>({});
@@ -111,6 +114,12 @@ export function ReportForm({ job, onRecord, onCancel }: { job: PrintJob; onRecor
   return (
     <section className="space-y-3" aria-labelledby={`report-${job.id}`} data-testid="report-form">
       <SectionLabel id={`report-${job.id}`}>{S.print.report.title}</SectionLabel>
+      {end ? (
+        <div className="space-y-0.5" data-testid="report-printer-end">
+          <p className="t-ui">{S.print.report.printerSays[end.ended]}</p>
+          {end.words ? <p className="t-ui text-app-text-2">{S.print.report.printerWords(plainLine(end.words, 160))}</p> : null}
+        </div>
+      ) : null}
       <RadioGroup
         aria-labelledby={`report-${job.id}`}
         value={outcome ?? ""}
@@ -444,6 +453,46 @@ export function BaselineOffer({ job, onKeep }: { job: PrintJob; onKeep: ReportAc
       )}
       <Refused text={refused} />
     </section>
+  );
+}
+
+/** The job the window asks a report of now: the newest that asks one. */
+export function askedReport(jobs: readonly PrintJob[]): PrintJob | null {
+  return jobs.find((job) => job.asks_report && job.detail.printer_end) ?? null;
+}
+
+/** The one line that asks how a print the printer reported ended came out: shown when the
+ *  project opens, closed for this visit by "Not now", and its button opens the Print panel. */
+export function ReportNotice({ jobs, onOpen }: { jobs: readonly PrintJob[]; onOpen(job: PrintJob): void }) {
+  const [closed, setClosed] = useState<readonly string[]>([]);
+  const job = askedReport(jobs);
+  const end = job?.detail.printer_end ?? null;
+  if (!job || !end || closed.includes(job.id)) return null;
+  return (
+    <div className="t-ui flex items-start gap-3 border-b border-app-line bg-app-raised px-4 py-2" role="status" data-testid="report-notice">
+      <StatusIcon kind="note" className="mt-px" />
+      <span className="min-w-0 flex-1">{S.print.report.notice(job.version, end.ended)}</span>
+      <Button
+        variant="ghost"
+        size="sm"
+        data-testid="report-notice-open"
+        onClick={() => {
+          onOpen(job);
+        }}
+      >
+        {S.print.report.noticeOpen}
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        data-testid="report-notice-dismiss"
+        onClick={() => {
+          setClosed((now) => [...now, job.id]);
+        }}
+      >
+        {S.print.report.noticeDismiss}
+      </Button>
+    </div>
   );
 }
 

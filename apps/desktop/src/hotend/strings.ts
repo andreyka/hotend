@@ -937,6 +937,17 @@ export const S = {
       keep: "Keep as proven",
       kept: "Kept as proven.",
       olderTitle: "Earlier prints without a report",
+      // How the printer said a followed job ended (`PrintJobDetail.printer_end`): its own
+      // words, when it gave any, are its data and stand in quotes.
+      printerSays: {
+        finished: "The printer reports this job finished.",
+        cancelled: "The printer reports this job cancelled.",
+        failed: "The printer reports this job failed.",
+      } as Record<string, string>,
+      printerWords: (words: string) => `The printer\u2019s words: \u201c${words}\u201d`,
+      notice: (version: number, ended: string) => `The printer reports v${version} ${ended}. How did it come out?`,
+      noticeOpen: "Report",
+      noticeDismiss: "Not now",
       older: (version: number, day: string, how: string) => `v${version}, ${day}, ${how}`,
       report: "Report",
       notPrinted: "Not printed",
