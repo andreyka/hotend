@@ -1319,7 +1319,9 @@ def test_the_research_section_keeps_its_rules() -> None:
         "work from its excerpts and open no page for it",
         ("Skip it when the maker gave the sizes, when a plain part is asked for (a box "
          "100x60x40), when a change to a model is asked for, when a component settles the "
-         'matter, or when the notes hold a key starting with "example"'),
+         'matter, when the notes hold a key starting with "example"'),
+        # a kind with a card says how such a part is built: no example search for it
+        "or when the kind of `USE` has a card (`list_kinds`)",
         "It counts as a search: keep one for a fact the request needs",
         "It never replaces step 1's order for a number",
         ("when a search is refused go on without it and without the `web research is off:` "
@@ -1351,32 +1353,32 @@ def test_the_research_section_keeps_its_rules() -> None:
         assert f"`{name}`" not in RESEARCH_PROMPT, name
 
 
-def test_the_purpose_search_is_one_search_for_a_need_no_card_settles() -> None:
+def test_the_purpose_search_is_one_search_for_a_kind_without_a_card() -> None:
     text = " ".join(RESEARCH_PROMPT.split())
     start = text.index("- Purpose. ")
     purpose = text[start:text.index(" - ", start)]
     for rule in (
-        # when: a need of the brief that no card or recipe settles
-        "When a need of `USE` is one no card or recipe settles",
-        ('(grips in a stiff material without the `spring_lip` card or the "device case" '
-         "recipe, moves, carries, heat)"),
-        # what: one search, on how such products meet the need and fail
-        "make ONE search for how such products meet it and how they fail",
+        # when: a USE of kind other, the one kind no card covers
+        "For a `USE` of kind other (no card)",
+        # what: one search, on how such parts are built and fail
+        "make ONE search for how such parts are built and how they fail",
         # sizes do not say how a thing holds
         "even when the maker gave sizes",
-        # one search for several needs of the same brief
-        "one may cover several needs",
+        # what it is for: the characteristics and caveats of that USE
+        "write its characteristics and caveats from it and the request",
         # excerpts only, and what was taken said with its site, so that it is not searched
         # again although no note was recorded
         "Work from its excerpts only, open no page for it",
         "say in a line what you took from it, with its site",
-        # once per need
-        ("Skip it for a need that a note keyed `use_<need>_...` or an earlier answer of yours "
-         "covers"),
+        # once: the example search of the message stands for it, and so does a note or an
+        # earlier answer
+        "Skip it when this message's example search covered it,",
+        ("or when a note keyed `use_<characteristic>_...` or an earlier answer of yours "
+         "covers it"),
         # caps unchanged
         "It counts as a search.",
         # findings are guesses, not sizes to check against the thing, under keys that carry
-        # the need, listed in the brief
+        # the characteristic, listed in USE
         "Its findings are guesses, not sizes to check:",
         "record a number under such a key (`use_grips_reach`)",
         "tag what rests on it `guessed`",
@@ -1386,7 +1388,8 @@ def test_the_purpose_search_is_one_search_for_a_need_no_card_settles() -> None:
     # One prefix for the keys, the one the tool's description names: a key that merely starts
     # with the letters (used_width, user_shelf) is not one of them.
     assert '"use"' not in RESEARCH_PROMPT
-    assert set(re.findall(r"`(use[a-z_<]*)", purpose)) == {"use_<need", "use_grips_reach"}
+    assert set(re.findall(r"`(use[a-z_<]*)", purpose)) == {"use_<characteristic",
+                                                          "use_grips_reach"}
     # The rule on "how" still forbids modelling technique, fits and clearances, and lets
     # only how a kind of product holds, moves and fails through.
     assert "Do not search for how to model something, for fits or clearances" in text
@@ -1398,7 +1401,8 @@ def test_the_purpose_search_is_one_search_for_a_need_no_card_settles() -> None:
     assert "- Purpose." not in SYSTEM_PROMPT and "how they fail" not in SYSTEM_PROMPT
     # The tool's own description says the same about the keys and the guess.
     assert ("A finding on how a kind of product holds, moves, carries or fails goes under a "
-            "key starting with use_ and its need (use_grips_...) and stays a guess."
+            "key starting with use_ and the characteristic it is for (use_grips_...) and "
+            "stays a guess."
             ) in RESEARCH_TOOL["description"]
 
 

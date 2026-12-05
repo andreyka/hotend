@@ -102,6 +102,13 @@
      }
     },
     {
+     "name": "list_kinds",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
      "name": "list_print_profiles",
      "description": "(a description)",
      "input_schema": {
@@ -277,6 +284,13 @@
      }
     },
     {
+     "name": "list_kinds",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
      "name": "list_print_profiles",
      "description": "(a description)",
      "input_schema": {
@@ -445,6 +459,13 @@
     },
     {
      "name": "list_components",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
+     "name": "list_kinds",
      "description": "(a description)",
      "input_schema": {
       "type": "object"

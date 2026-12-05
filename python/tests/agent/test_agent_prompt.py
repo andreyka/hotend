@@ -85,34 +85,42 @@ def test_the_prompt_stays_short() -> None:
     # cut to make room. The sentence on print results (one change in the class of the newest
     # defect, and when a result is good enough) fits under it: 15222 on 2026-12-03. USE
     # sentence 88 characters, 15,310. The card spring_lip named in the card list (14
-    # characters), 15,324.
+    # characters), 15,324. The USE sentence replaced by the rule of the use contract (read
+    # the card of the kind first; 217 characters), 15,453; the how-to is in the docs
+    # ("use contract", "kind <kind>").
     assert 4000 < len(SYSTEM_PROMPT) < 15500, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
 
 
-USE_SENTENCE = (' Declare `USE` too: what the product is for and what it needs (`read_docs` '
-                '"use brief").')
+USE_SENTENCE = (' Before the shape, declare `USE` (`read_docs` "use contract"): call '
+                '`list_kinds` and read the card of its kind (`read_docs` "kind <kind>") first; '
+                'for kind other, write the characteristics and caveats from the request.')
 
 
-def test_the_prompt_asks_for_the_use_brief_and_its_recipe_is_found() -> None:
-    """One sentence asks for `USE` and points to its recipe, which
-    `read_docs` "use brief" finds first, whole and under the gateway's 1,500 bytes."""
+def test_the_prompt_asks_for_the_use_contract_from_the_card_and_its_docs_are_found() -> None:
+    """One sentence asks for `USE` as the use contract, before the shape, from the card of its
+    kind; `read_docs` "use contract" finds its how-to first, whole and under the gateway's
+    1,500 bytes, and "kind case" finds the card of the kind."""
     from hotend_engine import docs
 
-    assert len(USE_SENTENCE) == 88
+    assert len(USE_SENTENCE) == 217
     assert USE_SENTENCE in SYSTEM_PROMPT
-    assert len(SYSTEM_PROMPT) == 15324, len(SYSTEM_PROMPT)
+    assert len(SYSTEM_PROMPT) == 15453, len(SYSTEM_PROMPT)
+    # The old sentence, which asked for needs, is gone.
+    assert "what it needs" not in SYSTEM_PROMPT and '"use brief"' not in SYSTEM_PROMPT
     entries, _ = docs.build_index()
-    found = docs.search(entries, "use brief", 3)
-    assert found[0]["name"] == "hotend_fit.capabilities.use_brief"
+    found = docs.search(entries, "use contract", 3)
+    assert found[0]["name"] == "hotend_fit.capabilities.use_contract"
     doc = found[0]["doc"].strip()
     assert not doc.endswith("[...]")
     words = " ".join(doc.split())
-    assert "USE = {" in words and 'Hotend checks grips and removable on a pocket with fit "hold"' in words
+    assert "USE = {" in words and '"characteristics": [' in words and '"caveats": [' in words
+    assert '"needs"' not in words
     assert len(doc.encode()) <= 1500, len(doc.encode())
     for words in ("will hold", "will fit"):
         assert words not in doc
+    assert docs.search(entries, "kind case", 1)[0]["name"] == "hotend_fit.kinds.case"
 
 
 def test_a_guessed_size_gets_the_widest_range_the_design_survives() -> None:
@@ -129,7 +137,7 @@ def test_a_guessed_size_gets_the_widest_range_the_design_survives() -> None:
 
 
 def test_the_prompt_names_every_tool_in_the_registry_and_no_other() -> None:
-    assert len(OFFERED) == len(TOOL_SPECS) == 14
+    assert len(OFFERED) == len(TOOL_SPECS) == 15
     assert not OFFERED & VOCABULARY, "a tool shares its name with another word of the prompt"
     quoted = set(re.findall(r"`([a-z][a-z0-9_]*)`", SYSTEM_PROMPT))
     # A quoted lower-case name is a tool unless the engine, the fit library or a tool's own
@@ -564,10 +572,9 @@ def test_print_results_get_one_change_in_the_class_of_their_newest_defect() -> N
 
 def test_the_prompt_names_spring_lip_and_never_quotes_hold() -> None:
     """The card list names `spring_lip` (the only prompt text the hold fit adds, 14
-    characters, 15,324 in all), and the fit class hold is never quoted as a name: it is no
-    tool, and the vocabulary check would read a quoted lower-case word as one."""
+    characters), and the fit class hold is never quoted as a name: it is no tool, and the
+    vocabulary check would read a quoted lower-case word as one."""
     assert "`standoff`, `spring_lip`, and for one part only" in " ".join(SYSTEM_PROMPT.split())
-    assert len(SYSTEM_PROMPT) == 15324
     assert "`hold`" not in SYSTEM_PROMPT and "hold" not in VOCABULARY
 
 

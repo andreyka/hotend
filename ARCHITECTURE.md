@@ -160,7 +160,7 @@ sequenceDiagram
   reached over loopback without a key.
 - **Tools** are requests to the core's tool gateway, which executes them: `write_model_code`,
   `set_parameter`, `sweep_parameters`, `run_checks`, `render_views`, `measure`, `read_docs`,
-  `list_cards`, `list_components`, `list_print_profiles`, `print_plan`, `slice`,
+  `list_cards`, `list_components`, `list_kinds`, `list_print_profiles`, `print_plan`, `slice`,
   `propose_print`, `snapshot_model`, `record_source`, `web_search` and `web_fetch`. Each call
   is checked against its JSON Schema and against policy, and written to the audit log with
   a hash of its arguments and its outcome. Past a limit of refused calls in one run, further

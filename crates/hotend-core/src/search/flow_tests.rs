@@ -138,7 +138,7 @@ async fn a_local_model_researches_through_keenable_and_then_tavily() {
     let entries = log(&tmp, &project);
     assert_eq!(entries[0]["params"]["research"]["search"], false);
     assert!(entries[0]["params"]["research"].get("service").is_none());
-    assert_eq!(entries[0]["params"]["tools"].as_array().unwrap().len(), 14);
+    assert_eq!(entries[0]["params"]["tools"].as_array().unwrap().len(), 15);
     assert!(tool_text(&entries[1]).starts_with("\"unknown_tool\""));
     assert!(
         seen.lock().unwrap().is_empty(),
@@ -189,8 +189,8 @@ async fn a_local_model_researches_through_keenable_and_then_tavily() {
         .iter()
         .map(|tool| tool.as_str().unwrap())
         .collect();
-    assert_eq!(tools.len(), 17);
-    assert_eq!(&tools[14..], ["record_source", "web_search", "web_fetch"]);
+    assert_eq!(tools.len(), 18);
+    assert_eq!(&tools[15..], ["record_source", "web_search", "web_fetch"]);
     let found = tool_text(&entries[1]);
     assert!(
         found.starts_with("web_search: 1 result from Keenable"),

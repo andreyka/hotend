@@ -584,7 +584,7 @@ belong to the session: after a restart only the text and the version markers rem
 | `run_checks` | Checking it… | Checked it |
 | `render_views` | Looking at it… | Looked at 2 views |
 | `measure` | Measuring… | Measured it |
-| `read_docs`, `list_cards`, `list_components` | Reading the manual… | (not listed) |
+| `read_docs`, `list_cards`, `list_components`, `list_kinds` | Reading the manual… | (not listed) |
 | `slice` | Slicing… | Sliced: 59 min, 28 g · or: Could not slice |
 | `propose_print` | Getting a print ready for you to review… | (the card below) |
 

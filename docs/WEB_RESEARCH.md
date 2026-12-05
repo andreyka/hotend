@@ -441,7 +441,7 @@ sentences of `budget_used` and `stopped` name the spent cap and the same ways to
   The section's first sentence asks for what the run needs, one aimed query per fact, and
   says that each search or page costs the maker money (through a service: counts against the
   maker's allowance) and stays in the conversation.
-  `PROMPT_VERSION` is `2026-12-04.1`.
+  `PROMPT_VERSION` is `2026-12-04.2`.
 - The markers are `NativeTool(WebSearchTool)` and `NativeTool(WebFetchTool)` of the agent
   library, with the setting `anthropic_web_tools_allowed_callers=["direct"]`.
 - The three cache settings (tool definitions, instructions, messages) are set for every run
@@ -1135,8 +1135,10 @@ material and wall thickness suit. It works from the excerpts, opens no page for 
 or three lines what it took with the sites, and asks at most one real choice with a default; a
 measurement only the maker has may stand beside it.
 It does not search when the maker gave the sizes, for a plain part, for a change to a model,
-when a component settles the matter, or when the project already has an example: a research
-note whose key starts with "example", or an earlier answer of the conversation.
+when a component settles the matter, when the project already has an example (a research
+note whose key starts with "example", or an earlier answer of the conversation), or when the
+kind of `USE` has a card (`list_kinds`; PROTOCOL.md section 4.1, "Kind cards"): the card says
+how such a part is usually built and fails.
 
 - It changes nothing in the order for a number: component, then research, then the maker.
 - It is one of the message's searches (3 by default) and the project's (8 by default); the
@@ -1212,22 +1214,25 @@ shown by any of them.
 Prompt version 2026-12-03.7. The rule is in the research section of the instructions
 (`RESEARCH_PROMPT`), so a run without research is not told about it.
 
-### One look at how such a product holds and fails
+### One look at how such a part is built and fails
 
-When a need of the script's `USE` (PROTOCOL.md section 4.1, "What a product is for") is one no
-card or recipe settles, the assistant makes one search for how such products meet it and how
-they fail. Unsettled needs are a grip in a stiff material without the `spring_lip` card or the
-"device case" recipe, `moves`, `carries` and `heat`; a grip a flexible material settles by
-stretch is not searched for. One search may cover several such needs of the same brief. The
-search is made also when the maker gave sizes: sizes do not say how a thing holds. The
-assistant works from the excerpts only and opens no page for it, so no page of a model-sharing
-site is read (section 17), and says in a line what it took from the search, with its site.
+Prompt version 2026-12-04.2: the search is for a `USE` of kind other, the one kind without a
+card (PROTOCOL.md section 4.1, "Kind cards"); a kind with a card is built from its card, which
+already lists the characteristics, the proofs and the known ways such a part fails. For kind
+other the assistant makes one search for how such parts are built and how they fail and writes
+the characteristics and caveats of `USE` from it and the request. The search is made also when
+the maker gave sizes: sizes do not say how a thing holds. The assistant works from the excerpts
+only and opens no page for it, so no page of a model-sharing site is read (section 17), and
+says in a line what it took from the search, with its site. A run without research writes them
+from the request alone (the instructions' sentence on `USE`).
 
-It is skipped per need: for a need that a research note of the project already covers, under a
-key that starts with `use_` and that need (`use_grips_...`, `use_moves_...`, `use_carries_...`,
-`use_heat_...`), or that an earlier answer of the assistant's covers. The earlier answer counts
-because a search whose excerpts hold no number records no note; without it every later message
-would search again. A key that merely starts with the letters (`used_width`, `user_shelf`) is
+It is skipped when this message's example search covered it (an open-ended request of kind
+other makes the example search, which looks at the same things), when a research note of the
+project already covers it, under a key that starts with `use_` and the characteristic
+(`use_hangs_...`), or when an earlier answer of the assistant's covers it. The earlier answer
+counts because a search whose excerpts hold no number records no note; without it every later
+message would search again. A later message that adds a characteristic no note or answer
+covers makes one more. A key that merely starts with the letters (`used_width`, `user_shelf`) is
 not a use key: the prompt, the tool's description and the core all name the prefix `use_`.
 
 - The rule against searching for how to model something keeps forbidding modelling technique,
@@ -1235,12 +1240,13 @@ not a use key: the prompt, the tool's description and the core all name the pref
   kind of product holds, moves and fails, for the example search and the purpose search alike.
 - It is one of the message's searches (3 by default) and the project's (8 by default); the core
   counts and refuses it like any other, and the caps are unchanged; it is still one search at a
-  time. Nothing in the core knows that a search is a purpose search: that it happens once per
-  need, and not where a card settles the need or a use note or an earlier answer covers it, is
+  time. Nothing in the core knows that a search is a purpose search: that it happens once, for
+  kind other, and not where an example search, a use note or an earlier answer covers it, is
   the assistant's duty, held by the prompt, as for the example search.
 - What it finds is a guess, not a size to check against the thing; the bullet says so ("Its
   findings are guesses, not sizes to check"). A number taken from it goes through
-  `record_source` like any web number, under a key that starts with `use_` and its need, and is
+  `record_source` like any web number, under a key that starts with `use_` and the
+  characteristic, and is
   a question until the maker decides; what rests on it is tagged `guessed`, never `standard`.
   Its note ids go into the sources of `USE`, and the core keeps of those only this project's
   research notes (PROTOCOL.md section 4.1).
@@ -1279,18 +1285,26 @@ request of the message sends them again.
 This is an estimate; purpose searches were not measured with a real model, and no real
 research was run for this rule.
 
+With prompt version 2026-12-04.2 the bullet is about kind other instead of needs no card
+settles, and says the example search stands for it: 5,887 characters with the provider's
+search, 5,954 through a service before that sentence; the instructions of a run without
+research grow to 15,453 with the sentence on `USE` (section 4.1). The description of
+`record_source` says "the characteristic it is for" in place of "its need".
+
 ### Tests
 
 `search/example_tests.rs`, with the same stand-in model and search service as section 17: a
-stiff clip with its size given makes one purpose search, opens no page, records one note keyed
-`use_grips_lip_reach` from the excerpt and names it in the brief's sources (the core shows its
-host); the project's next message makes no search; a later message that adds carrying makes
-one search for that need alone and records `use_carries_arm`; a lid that moves over heat makes
-one search for both needs, finds no number and records nothing, says what it took with its
-site, and its next message makes no search; a grip in TPU makes none; an excerpt with a line
-break and words that try to instruct reaches the model as one line, and a label with a line
-break is stored as one; with one search left in the project, or one search a message, the
-example search takes it and the purpose search is refused and never sent. The stand-in reads
+bird feeder (kind other) with its size given makes one purpose search, opens no page, records
+one note keyed `use_hangs_hook` from the excerpt and names it in the sources of `USE` (the core
+shows its host); the project's next message makes no search; a later message that adds
+carrying makes one search for it and records `use_carries_arm`; a spoon rest makes one search,
+finds no number and records nothing, says what it took with its site, and its next message
+makes no search; a clip and a headphone holder (kinds with a card) make no purpose search and
+no example search; an open-ended bird bath makes its example search and no purpose search; an
+excerpt with a line break and words that try to instruct reaches the model as one line, and a
+label with a line break is stored as one; with one search left in the project the second
+purpose search is refused and never sent, and with one search a message the example search
+that stands for the purpose search stays within it. The stand-in reads
 the rule's own sentences, so each sentence taken out turns the test red.
 `tests/agent/test_agent_research.py` pins the rule's sentences, the one prefix, the narrowed
 sentence on "how" and the tool's description. `research.rs` tests that a `use_` note reads as

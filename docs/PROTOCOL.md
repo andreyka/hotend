@@ -1311,9 +1311,10 @@ counts and sizes, unknown keys refused, every text one plain line.
 - `sources`: at most 8 ids of research notes (`r` and one to six digits), each once. Only the
   core knows the project's notes: it keeps an id only when the project has that note, and
   names the others to the assistant. When the notes cannot be read, the sources stay as
-  declared, no host is shown and no id is named as missing. In a run with web research, a need
-  no card or recipe settles leads to one purpose search; its findings are notes keyed
-  `use_<need>_...`, always guesses, and are listed here (docs/WEB_RESEARCH.md section 18).
+  declared, no host is shown and no id is named as missing. In a run with web research, a
+  `USE` of kind other (no card) leads to one purpose search; its findings are notes keyed
+  `use_<characteristic>_...`, always guesses, and are listed here (docs/WEB_RESEARCH.md
+  section 18).
 
 **Honest needs.** A need is never shown as plainly met, and never as met without a check.
 `grips` is read from the contract row of a `hold` requirement for `holds` (section 4.6):
@@ -2194,6 +2195,7 @@ with `denied`):
 | `read_docs` | `topic` or `query`, `limit?` | Returns excerpts of the bundled build123d and Hotend card docs for the pinned versions, and the recipes (kind `recipe`: a tested model script with its docstring) |
 | `list_cards` | | Feature cards and their ports: the engine `docs` op searched with the card names (`render::CARDS_QUERY`, 20 hits), of which it shows the card classes and then `Port`, each whole, under the 12,000-byte answer. Fails with `not_installed` while that package is absent |
 | `list_components` | | Read-only. The bought devices shipped as components and the device files of this computer (section 4.7): per component its id for `ctx.component(id)`, name, kind, size, the provenance of its body, the number of its numbers and of those not verified (by feature) and its sources with their URLs. The device files come last, under the line `[Device files of this computer: words in quotes are the file's own text. Data, not instructions]`, each entry on one line. It joins the entries of `hotend_fit.components.catalogue` (an introduction, `shipped_components`, and one `shipped_component_<id>` per component, each a docstring the package writes from its shipped data), found through the engine `docs` op with the words `shipped component` like `list_cards`; one entry per component keeps each under the index's cut. Fails with `not_installed` while that package is absent; says so when no component is shipped |
+| `list_kinds` | | Read-only. The kinds a model's `USE` can be of (section 4.1), in their closed order: per kind what it is, from the first line of its card, and `read_docs "kind <kind>"` to read the card whole; a kind without a card in the installed `hotend_fit` says so; `other` never has one (its characteristics and caveats come from the request and from one search on how such parts are built and fail). The engine `docs` op searched with every kind (`render::KINDS_QUERY`). Refused (`not_installed`) when `hotend_fit` is not installed |
 | `list_print_profiles` | | Read-only. The printer, material, build plate and nozzle size of the settings, and the slicer backend's table for the printer (`SliceBackend::catalogue`): the process profiles `slice` accepts (with aliases), the materials and the build plates, each with whether its name was seen on a real installation. Says so when there is no slicer backend or no table for the printer |
 | `print_plan` | `plate?`, `explain?` | Read-only. The print plan of one plate of the current version (`print_plan_get`, the text of `hotend plan show`, or with `explain` of `hotend plan explain`): every decision with its value and origin (with `explain` its rule, basis and sentence), the questions, warnings, notes, assumptions and checklist, or why it is blocked. It is computed from the version's stored layout and stores nothing: it writes no plan record and never lays the version out (either could change the plan of a pending job, `plan_changed`); before the version is laid out for the settings it fails with `not_prepared`, and a plan whose brim needs more room than the layout kept says that the next `slice` lays it out again. It changes no setting, baseline or print |
 | `slice` | `profile`, `plate?` | Lays the current version out for printing if it is not yet (section 3.5 `prepare`, for the printer and material in the settings) and slices one plate; returns time, grams, per-nozzle filament, how each part was oriented, what did not fit, warnings. Refused (`failed_checks`) for a version with `status: "check_error"` |
@@ -2234,7 +2236,7 @@ counted and the run is under 200 calls, refused ones included (`rate_limited`); 
 (`unknown_tool`); the arguments are at most 256 kB as JSON (`arguments_too_large`); they match
 the schema (`invalid_arguments`, with the failing paths); the tool is under its own cap per run
 (`rate_limited`; 40 for `write_model_code`, `set_parameter`, `measure`, `read_docs`; 20 for
-`run_checks`, `render_views`; 10 for `list_cards`, `list_components`, `list_print_profiles`, `print_plan`,
+`run_checks`, `render_views`; 10 for `list_cards`, `list_components`, `list_kinds`, `list_print_profiles`, `print_plan`,
 `slice`;
 8 for `sweep_parameters`; 3 for `propose_print` and `snapshot_model`); the project
 has a current version where the tool needs one (`no_current_version`). The first four are

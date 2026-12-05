@@ -70,7 +70,7 @@ pub fn research_tool_spec() -> ToolSpec {
             parameter's spec as \"provenance\": \"web\", \"source\": \"<id>\". The maker \
             sees the value with its page and quote and is asked to confirm it. A finding on \
             how a kind of product holds, moves, carries or fails goes under a key starting with \
-            use_ and its need (use_grips_...) and stays a guess.",
+            use_ and the characteristic it is for (use_grips_...) and stays a guess.",
         input_schema: object(
             json!({
                 "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$",
@@ -110,6 +110,8 @@ pub fn research_tool_spec() -> ToolSpec {
 pub const SWEEP_PARAMETERS: &str = "sweep_parameters";
 /// The read-only tool that lists the bought devices shipped as components.
 pub const LIST_COMPONENTS: &str = "list_components";
+/// The read-only tool that lists the kinds a model's `USE` can be of and which have a card.
+pub const LIST_KINDS: &str = "list_kinds";
 /// The read-only tool that lists the slicer profiles, materials and plates.
 pub const LIST_PRINT_PROFILES: &str = "list_print_profiles";
 /// The read-only tool that shows a plate's print plan.
@@ -348,6 +350,16 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             requires_any_of: &[],
         },
         ToolSpec {
+            name: LIST_KINDS,
+            description: "List the kinds a model's USE can be of, with what each is and \
+                whether Hotend has a card for it. Read the card of the kind with read_docs \
+                \"kind <kind>\" before writing USE. Read-only.",
+            input_schema: object(json!({}), &[]),
+            max_calls_per_run: 10,
+            needs_current_version: false,
+            requires_any_of: &[],
+        },
+        ToolSpec {
             name: LIST_PRINT_PROFILES,
             description: "List what a slice can be made with on the printer in Hotend's \
                 settings: the process profiles `slice` accepts, the materials and build plates \
@@ -440,7 +452,7 @@ mod tests {
 
     /// Every tool an agent can ever be offered (the registry, the research tool and the two
     /// web tools), and whether it changes anything. A new tool must be added here on purpose.
-    const ALL_TOOLS: [(&str, bool); 17] = [
+    const ALL_TOOLS: [(&str, bool); 18] = [
         ("write_model_code", false),
         ("set_parameter", false),
         ("sweep_parameters", true),
@@ -450,6 +462,7 @@ mod tests {
         ("read_docs", true),
         ("list_cards", true),
         ("list_components", true),
+        ("list_kinds", true),
         ("list_print_profiles", true),
         ("print_plan", true),
         ("slice", false),
@@ -543,6 +556,7 @@ mod tests {
             if [
                 SWEEP_PARAMETERS,
                 LIST_COMPONENTS,
+                LIST_KINDS,
                 LIST_PRINT_PROFILES,
                 PRINT_PLAN,
             ]

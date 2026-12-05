@@ -888,6 +888,19 @@ impl Gateway {
                     &docs, &devices,
                 )))
             }
+            tools::LIST_KINDS => {
+                // The cards are the kind entries the installed hotend_fit writes from its own
+                // card files, read through the engine's docs index like the components.
+                let (versions, docs) = self.modeler.docs(&scope, render::KINDS_QUERY, 20).await?;
+                if versions.get("hotend_fit").is_none_or(Option::is_none) {
+                    return Ok(ToolOutcome::failure(
+                        "not_installed",
+                        "the feature-card library (hotend_fit) is not installed in this engine \
+                         runtime, so no kind cards are available",
+                    ));
+                }
+                Ok(ToolOutcome::text(render::kinds_report(&docs)))
+            }
             "slice" => {
                 let plate = args.get("plate").and_then(Value::as_u64).map(|p| p as u32);
                 match self

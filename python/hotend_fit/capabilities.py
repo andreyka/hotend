@@ -44,30 +44,27 @@ def reference_objects() -> dict:
 
 def use_contract() -> dict:
     """How to write USE as the use contract: what the part must do, each tied to a proof,
-    and the known ways such a part fails, each answered. Write it first, before the shape.
+    and the known ways such a part fails, each answered.
 
         USE = {"kind": "holder", "purpose": "keeps the block on the desk", "holds": "block",
                "characteristics": [
-                   {"id": "room_all_round", "what": "The block sits with room all round",
-                    "feature": "pocket", "part": "tray",
-                    "proof": {"requirement": "seat", "aspect": "room"}},
-                   {"id": "sized", "what": "The pocket is cut to the real block",
-                    "feature": "pocket", "proof": {"measure": "block_height"}},
+                   {"id": "room_all_round", "what": "Room all round the block",
+                    "feature": "pocket", "proof": {"requirement": "seat", "aspect": "room"}},
+                   {"id": "sized", "what": "Cut to the real block", "feature": "pocket",
+                    "proof": {"measure": "block_height"}},
                    {"id": "drop", "what": "Takes a knock", "feature": "walls",
-                    "proof": {"cannot_check": "nothing in Hotend tests a knock"}}],
+                    "proof": {"cannot_check": "no test for a knock"}}],
                "caveats": [{"id": "dust", "what": "Dust gathers in the pocket",
                             "accepted": "it is wiped clean"}]}
 
-    A proof is exactly one of `requirement` (a CONTRACT requirement, with an optional
-    `aspect`: for reference_fit `hold`, `way_out`, `keep_outs` or `room`), `test_piece` (a
-    TEST_PIECES name), `measure` (a guessed, web or measured PARAMS size the maker measures)
-    or `cannot_check` (why, one line the maker reads). A requirement of kind dimension is no
-    proof. A caveat is answered by `handled_by` (a characteristic id) or `accepted` (why it
-    does not matter here). At most 12 characteristics and 12 caveats; each text one plain line.
-    Every build reports each characteristic's state (checked, on_guess, not_met, question,
-    not_checked, to_test, to_measure, measured, cannot_check, not_declared) with the next
-    step: keep the open ones in mind and settle them. A tie that does not resolve is a model
-    error. Returns the limits and the aspects.
+    A proof is exactly one of `requirement` (a CONTRACT requirement, not a dimension, with an
+    optional `aspect`: for reference_fit `hold`, `way_out`, `keep_outs` or `room`),
+    `test_piece` (a TEST_PIECES name), `measure` (a guessed, web or measured PARAMS size the
+    maker measures) or `cannot_check` (why, one line). A caveat is answered by `handled_by`
+    (a characteristic id) or `accepted` (why it does not matter here). At most 12
+    characteristics and 12 caveats; each text one plain line. Each build reports every
+    characteristic's state and next step. A tie that does not resolve is a model error.
+    Returns the limits and the aspects.
     """
     from .contract import MAX_USE_CAVEATS, MAX_USE_CHARACTERISTICS, USE_ASPECTS
 

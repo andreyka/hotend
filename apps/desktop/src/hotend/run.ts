@@ -239,6 +239,7 @@ export function workLine(run: RunState): string {
     case "read_docs":
     case "list_cards":
     case "list_components":
+    case "list_kinds":
       return S.work.reading;
     case "slice":
       return S.work.slicing;
@@ -304,6 +305,7 @@ function liveSteps(run: RunState): { id: string; text: string }[] {
       case "read_docs":
       case "list_cards":
       case "list_components":
+      case "list_kinds":
         text = S.steps.read;
         break;
       case "sweep_parameters":

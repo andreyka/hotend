@@ -510,6 +510,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
             "read_docs",
             "list_cards",
             "list_components",
+            "list_kinds",
             "list_print_profiles",
             "print_plan",
             "slice",
@@ -1099,6 +1100,7 @@ fn valid_arguments(tool: &str, code: &str) -> Value {
         "read_docs" => json!({"query": "fillet"}),
         "list_cards" => json!({}),
         "list_components" => json!({}),
+        "list_kinds" => json!({}),
         "sweep_parameters" => json!({"params": [{"name": "width", "values": [40, 41]}]}),
         "list_print_profiles" => json!({}),
         "print_plan" => json!({"explain": true}),
@@ -1521,7 +1523,7 @@ async fn preparation_questions_gauges_and_calibration_through_the_facade() {
 }
 
 /// `record_source` exists only for a run with web research. For every other run the tool
-/// list is the registry's fourteen tools.
+/// list is the registry's fifteen tools.
 #[tokio::test]
 async fn record_source_exists_only_for_a_run_with_web_research() {
     let test = "record_source_exists_only_for_a_run_with_web_research";
@@ -1533,11 +1535,11 @@ async fn record_source_exists_only_for_a_run_with_web_research() {
     let args = json!({"key": "width", "label": "Width", "value": 80.5, "unit": "mm",
         "url": "https://maker.example/specs", "quote": "Width: 80.5 mm"});
 
-    assert_eq!(gateway.tool_specs().len(), 14);
-    assert_eq!(gateway.tool_specs_for(false).len(), 14);
+    assert_eq!(gateway.tool_specs().len(), 15);
+    assert_eq!(gateway.tool_specs_for(false).len(), 15);
     let with = gateway.tool_specs_for(true);
-    assert_eq!(with.len(), 15);
-    assert_eq!(with[14].name, "record_source");
+    assert_eq!(with.len(), 16);
+    assert_eq!(with[15].name, "record_source");
 
     // Without research the tool is unknown, like any made-up name, and counts as a refusal.
     let plain = RunSession::new("run-plain", &project.id);

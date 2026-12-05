@@ -558,6 +558,51 @@ pub fn card_listing(docs: Vec<DocEntry>) -> Vec<DocEntry> {
     listing
 }
 
+/// What `list_kinds` searches the docs index for: every kind card's entry has "kind" and its
+/// kind as its name words (`python/hotend_fit/kinds/__init__.py` QUERY, whose test checks
+/// that it finds every card of the installed hotend_fit among the first 20 hits).
+pub const KINDS_QUERY: &str = "kind case holder stand clip enclosure bracket articulated";
+const KIND_ENTRY: &str = "hotend_fit.kinds.";
+
+/// The result of `list_kinds`: one line per kind of `USE` in its closed order, with what it
+/// is from the first line of its card ("Kind <kind>: <what>") or that this installation has
+/// no card for it, then `other`, which never has one.
+pub fn kinds_report(docs: &[DocEntry]) -> String {
+    let mut out = String::from(
+        "The kinds a model's USE can be of. Before writing USE, read the card of its kind with \
+         read_docs \"kind <kind>\": the characteristics to declare with their proofs and the \
+         caveats to answer.\n",
+    );
+    for kind in crate::engine::USE_KINDS {
+        if kind == "other" {
+            out.push_str(
+                "- other: no card. Write the characteristics and caveats from the request and \
+                 from one search on how such parts are built and fail.\n",
+            );
+            continue;
+        }
+        let what = docs
+            .iter()
+            .find(|doc| doc.kind == "kind" && doc.name.strip_prefix(KIND_ENTRY) == Some(kind))
+            .and_then(|doc| doc.doc.lines().next())
+            .and_then(|line| line.strip_prefix(&format!("Kind {kind}: ")))
+            .map(|what| truncate(&what.replace(['\r', '\n'], " "), 300));
+        match what {
+            Some(what) => {
+                let _ = writeln!(out, "- {kind}: {what}. Card: read_docs \"kind {kind}\".");
+            }
+            None => {
+                let _ = writeln!(
+                    out,
+                    "- {kind}: no card in this installation; write its characteristics and \
+                     caveats as for other."
+                );
+            }
+        }
+    }
+    out
+}
+
 /// What `list_components` searches the docs index for: every entry of the catalogue module
 /// has these words in its name.
 pub const COMPONENTS_QUERY: &str = "shipped component";
@@ -1152,6 +1197,67 @@ mod tests {
         assert_eq!(num(29.443645), "29.444");
         assert_eq!(num(0.3), "0.3");
         assert_eq!(num(-0.0001), "0");
+    }
+
+    #[test]
+    fn the_kind_list_names_every_kind_in_order_with_its_card() {
+        let doc = |name: &str, kind: &str, text: &str| DocEntry {
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            module: "hotend_fit.kinds".to_owned(),
+            signature: String::new(),
+            doc: text.to_owned(),
+            score: 1.0,
+        };
+        let found = [
+            doc(
+                "hotend_fit.kinds.holder",
+                "kind",
+                "Kind holder: Keeps a thing\nRequired: x",
+            ),
+            doc(
+                "hotend_fit.kinds.case",
+                "kind",
+                "Kind case: Wraps a device\nRequired: x",
+            ),
+            // Not a card: another entry that matched the words.
+            doc(
+                "hotend_fit.recipes.stand",
+                "recipe",
+                "Kind stand: not a card",
+            ),
+        ];
+        let text = kinds_report(&found);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].contains("read_docs \"kind <kind>\""), "{text}");
+        assert_eq!(
+            lines[1],
+            "- case: Wraps a device. Card: read_docs \"kind case\"."
+        );
+        assert_eq!(
+            lines[2],
+            "- holder: Keeps a thing. Card: read_docs \"kind holder\"."
+        );
+        assert!(
+            lines[3].starts_with("- stand: no card in this installation"),
+            "{text}"
+        );
+        let kinds: Vec<&str> = lines[1..]
+            .iter()
+            .map(|line| line[2..].split(':').next().unwrap())
+            .collect();
+        assert_eq!(kinds, crate::engine::USE_KINDS);
+        assert!(
+            lines[8].starts_with("- other: no card. Write the characteristics"),
+            "{text}"
+        );
+        // Every kind but other is in the query, so its card is found.
+        for kind in crate::engine::USE_KINDS
+            .iter()
+            .filter(|kind| **kind != "other")
+        {
+            assert!(KINDS_QUERY.split(' ').any(|word| word == *kind), "{kind}");
+        }
     }
 
     #[test]

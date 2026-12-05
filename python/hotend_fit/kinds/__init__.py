@@ -28,6 +28,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from ..contract import USE_ASPECTS, USE_KINDS, UseAspect, UseWay
 
 DATA_DIR = Path(__file__).resolve().parent
+#: The words the gateway's `list_kinds` searches the docs index for (its KINDS_QUERY): "kind"
+#: and every kind with a card, each a name word of its card's entry.
+QUERY = "kind case holder stand clip enclosure bracket articulated"
 SCHEMA = 1
 MAX_CARD_BYTES = 64_000
 MAX_CARD_ERROR = 1000

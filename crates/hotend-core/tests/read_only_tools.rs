@@ -29,7 +29,7 @@ const CHANGING: [&str; 5] = [
     // Writes a snapshot's name and nothing else: no version, no file (tested below).
     "snapshot_model",
 ];
-const READ_ONLY: [&str; 9] = [
+const READ_ONLY: [&str; 10] = [
     "sweep_parameters",
     "run_checks",
     "render_views",
@@ -37,6 +37,7 @@ const READ_ONLY: [&str; 9] = [
     "read_docs",
     "list_cards",
     "list_components",
+    "list_kinds",
     "list_print_profiles",
     "print_plan",
 ];
@@ -50,6 +51,7 @@ fn arguments(tool: &str) -> Value {
         "read_docs" => json!({"query": "fillet"}),
         "list_cards" => json!({}),
         "list_components" => json!({}),
+        "list_kinds" => json!({}),
         "list_print_profiles" => json!({}),
         "print_plan" => json!({"explain": true}),
         other => panic!("add arguments for the read-only tool `{other}` to this test"),

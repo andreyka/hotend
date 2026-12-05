@@ -276,7 +276,7 @@ fn the_tool_specs_fixture_of_the_agent_tests_matches_the_registry() {
 }
 
 /// The same for the one tool a run with web research gets in addition. The registry of
-/// every other run stays the fourteen tools above.
+/// every other run stays the fifteen tools above.
 #[test]
 fn the_research_tool_fixture_of_the_agent_tests_matches_the_gateway() {
     let spec = serde_json::to_value(hotend_core::gateway::tools::research_tool_spec()).unwrap();
@@ -301,6 +301,6 @@ fn the_research_tool_fixture_of_the_agent_tests_matches_the_gateway() {
         .iter()
         .map(|tool| tool.name.to_owned())
         .collect();
-    assert_eq!(names.len(), 14);
+    assert_eq!(names.len(), 15);
     assert!(!names.iter().any(|name| name == "record_source"));
 }

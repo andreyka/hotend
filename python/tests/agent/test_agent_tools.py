@@ -94,13 +94,13 @@ def test_the_proxies_take_the_cores_tool_list_unchanged() -> None:
         assert definition.sequential is True, "tools change the current version: one at a time"
 
 
-def test_the_registry_is_the_fourteen_tools_of_this_milestone() -> None:
+def test_the_registry_is_the_fifteen_tools_of_this_milestone() -> None:
     """The fixture is written from the core's registry (its test `real_agent` fails when the
     two differ). The proxies need no knowledge of a tool: a new one only has to be listed."""
     assert [spec["name"] for spec in TOOL_SPECS] == [
         "write_model_code", "set_parameter", "sweep_parameters", "run_checks", "render_views",
-        "measure", "read_docs", "list_cards", "list_components", "list_print_profiles",
-        "print_plan", "slice", "propose_print", "snapshot_model"]
+        "measure", "read_docs", "list_cards", "list_components", "list_kinds",
+        "list_print_profiles", "print_plan", "slice", "propose_print", "snapshot_model"]
     for spec in TOOL_SPECS:
         assert set(spec) == {"name", "description", "input_schema"}
         assert spec["input_schema"]["type"] == "object"
@@ -116,6 +116,9 @@ def test_the_registry_is_the_fourteen_tools_of_this_milestone() -> None:
     assert described["list_components"].endswith("Read-only.")
     components = next(spec for spec in TOOL_SPECS if spec["name"] == "list_components")
     assert components["input_schema"]["properties"] == {}
+    # So does the kind list, which sends the assistant to the card before USE.
+    assert described["list_kinds"].endswith("Read-only.")
+    assert 'read_docs "kind <kind>" before writing USE' in described["list_kinds"]
 
 
 def test_the_new_result_texts_reach_the_model_whole() -> None:

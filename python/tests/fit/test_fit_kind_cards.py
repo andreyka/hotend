@@ -83,6 +83,22 @@ def test_a_use_that_declares_the_card_leaves_nothing_out_in_any_family(kind):
         assert left == {c.id for c in card.caveats if c.applies(family)}, family
 
 
+def test_the_list_kinds_query_finds_every_card_with_its_first_line():
+    """The gateway's `list_kinds` sends QUERY (its KINDS_QUERY) and keeps the entries of kind
+    `kind`; every card is among the 20 hits it asks for, and the first line of each is
+    "Kind <kind>: <what>", which the list shows."""
+    rust = Path(__file__).resolve().parents[3] / "crates/hotend-core/src/gateway/render.rs"
+    assert f'pub const KINDS_QUERY: &str = "{kinds.QUERY}";' in rust.read_text()
+    entries, _ = build_index()
+    hits = search(entries, kinds.QUERY, 20)
+    found = {hit["name"]: hit["doc"] for hit in hits if hit["kind"] == "kind"}
+    assert set(found) == {f"hotend_fit.kinds.{kind}" for kind in KINDS}
+    for kind in KINDS:
+        assert found[f"hotend_fit.kinds.{kind}"].splitlines()[0] == (
+            f"Kind {kind}: {kinds.cards()[kind].what}")
+    assert set(kinds.QUERY.split()) == {"kind", *KINDS}
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_read_docs_kind_finds_the_card_whole(kind):
     entries, _ = build_index()

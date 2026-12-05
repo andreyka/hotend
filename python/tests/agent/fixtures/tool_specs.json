@@ -271,6 +271,17 @@
     "name": "list_components"
   },
   {
+    "name": "list_kinds",
+    "description": "List the kinds a model's USE can be of, with what each is and whether Hotend has a card for it. Read the card of the kind with read_docs \"kind <kind>\" before writing USE. Read-only.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    }
+  },
+  {
     "description": "List what a slice can be made with on the printer in Hotend's settings: the process profiles `slice` accepts, the materials and build plates Hotend knows, and which material, build plate and nozzle size the settings name now. Read-only: only the maker changes the settings, in Hotend.",
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
