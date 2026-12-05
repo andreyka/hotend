@@ -14,7 +14,7 @@ use crate::agent::{AgentLimits, RunEvent, StopReason};
 use crate::core::{Core, CoreConfig, MessageRun};
 use crate::egress::ProviderKind;
 use crate::egress::tests::{KEY, Reply, Upstream, spawn_upstream};
-use crate::research::{CapChange, ProjectResearch, ResearchCaps, ResearchState};
+use crate::research::{CapChange, CapKind, ProjectResearch, ResearchCaps, ResearchState};
 use crate::secrets::{MemorySecretStore, Secret, SecretStore, provider_key_name};
 use crate::settings::{ProviderSettings, Settings};
 use crate::testutil::{fake_agent, sandboxed_python};
@@ -704,6 +704,7 @@ async fn the_caps_are_changed_only_within_the_ceilings() {
     assert_eq!(
         room.changes(&before),
         [CapChange {
+            kind: CapKind::Room,
             label: "Room for kept web results, in every project (kB)",
             from: 768,
             to: 1024
@@ -719,11 +720,13 @@ async fn the_caps_are_changed_only_within_the_ceilings() {
         lower.changes(&before),
         [
             CapChange {
+                kind: CapKind::Count,
                 label: "Searches per message, in every project",
                 from: 15,
                 to: 4
             },
             CapChange {
+                kind: CapKind::Count,
                 label: "Searches in this project",
                 from: 40,
                 to: 5

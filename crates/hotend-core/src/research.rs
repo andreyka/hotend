@@ -309,12 +309,61 @@ pub struct ResearchCaps {
     pub room_kb: Option<u32>,
 }
 
-/// One cap a [`ResearchCaps`] changes: its name for the person, and from what to what.
+/// What a [`CapChange`] moves: a count of searches or page reads, or the room for kept web
+/// results. What a raise costs is decided by this, never by the label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapKind {
+    Count,
+    Room,
+}
+
+/// One cap a [`ResearchCaps`] changes: what it is, its name for the person, and from what to
+/// what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapChange {
+    pub kind: CapKind,
     pub label: &'static str,
     pub from: u32,
     pub to: u32,
+}
+
+impl CapChange {
+    /// Whether this moves the cap up.
+    pub fn raises(&self) -> bool {
+        self.to > self.from
+    }
+}
+
+/// What raising `changes` costs, in plain words: `count_cost` (the chosen source's sentence)
+/// when a count is raised, the room's cost at its new size when the room is raised, both on
+/// two lines when both are. Empty when nothing is raised.
+pub fn raise_cost(changes: &[CapChange], count_cost: &str) -> String {
+    let counts = changes
+        .iter()
+        .any(|change| change.kind == CapKind::Count && change.raises());
+    let room = changes
+        .iter()
+        .find(|change| change.kind == CapKind::Room && change.raises());
+    [
+        counts.then(|| count_cost.to_owned()),
+        room.map(|change| room_cost(change.to)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// The plain refusal of a room for kept web results smaller than one web result may be
+/// (`research.max_result_bytes`), with both numbers. `None` when the room holds one.
+pub fn room_refusal(room_kb: u32, max_result_bytes: usize) -> Option<String> {
+    let largest = max_result_bytes.div_ceil(1024);
+    (u64::from(room_kb) * 1024 < max_result_bytes as u64).then(|| {
+        format!(
+            "a room of {room_kb} kB for kept web results is smaller than one web result may be \
+             ({largest} kB): choose a room of at least {largest} kB"
+        )
+    })
 }
 
 impl ResearchCaps {
@@ -356,35 +405,44 @@ impl ResearchCaps {
     pub fn changes(&self, status: &ResearchStatus) -> Vec<CapChange> {
         [
             (
+                CapKind::Count,
                 "Searches per message, in every project",
                 self.searches_per_message,
                 status.searches_per_turn,
             ),
             (
+                CapKind::Count,
                 "Page reads per message, in every project",
                 self.fetches_per_message,
                 status.fetches_per_turn,
             ),
             (
+                CapKind::Count,
                 "Searches in this project",
                 self.searches_per_project,
                 status.searches_cap,
             ),
             (
+                CapKind::Count,
                 "Page reads in this project",
                 self.fetches_per_project,
                 status.fetches_cap,
             ),
             (
+                CapKind::Room,
                 "Room for kept web results, in every project (kB)",
                 self.room_kb,
                 u32::try_from(status.result_bytes_cap / 1024).unwrap_or(u32::MAX),
             ),
         ]
         .into_iter()
-        .filter_map(|(label, to, from)| {
-            to.filter(|to| *to != from)
-                .map(|to| CapChange { label, from, to })
+        .filter_map(|(kind, label, to, from)| {
+            to.filter(|to| *to != from).map(|to| CapChange {
+                kind,
+                label,
+                from,
+                to,
+            })
         })
         .collect()
     }
@@ -2541,6 +2599,50 @@ mod tests {
     use super::*;
     use crate::paths::DataDir;
     use crate::settings::ProviderSettings;
+
+    /// The cost of a raise follows the kind of each cap raised, not its label.
+    #[test]
+    fn the_cost_of_a_raise_follows_the_kind_of_each_cap() {
+        let change = |kind, from, to| CapChange {
+            kind,
+            label: "any",
+            from,
+            to,
+        };
+        let count = change(CapKind::Count, 8, 40);
+        let room = change(CapKind::Room, 768, 1024);
+        assert_eq!(raise_cost(std::slice::from_ref(&count), "SOURCE"), "SOURCE");
+        assert_eq!(
+            raise_cost(std::slice::from_ref(&room), "SOURCE"),
+            room_cost(1024)
+        );
+        assert_eq!(
+            raise_cost(&[count.clone(), room], "SOURCE"),
+            format!("SOURCE\n{}", room_cost(1024))
+        );
+        // Lowered caps cost nothing.
+        assert_eq!(
+            raise_cost(
+                &[
+                    change(CapKind::Count, 40, 8),
+                    change(CapKind::Room, 1024, 768)
+                ],
+                "SOURCE"
+            ),
+            ""
+        );
+    }
+
+    /// A room smaller than one web result may be is refused in plain words, both numbers.
+    #[test]
+    fn a_room_below_one_result_is_refused_with_both_numbers() {
+        assert_eq!(room_refusal(512, 512 * 1024), None);
+        assert_eq!(
+            room_refusal(512, 768 * 1024).unwrap(),
+            "a room of 512 kB for kept web results is smaller than one web result may be \
+             (768 kB): choose a room of at least 768 kB"
+        );
+    }
 
     fn store() -> (tempfile::TempDir, Arc<Store>, String) {
         let tmp = tempfile::tempdir().unwrap();

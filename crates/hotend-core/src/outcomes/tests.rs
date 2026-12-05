@@ -1153,8 +1153,7 @@ async fn the_sticking_history_counts_reports_of_prints_that_did_not_stay_down() 
     f.report(&good, "fine", &[], Vec::new()).await;
     let kept = f.history().await;
     assert_eq!((kept.min_level, kept.proven_level), (3, Some(1)));
-    // A reset starts again; the reports stay.
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    // A reset starts again; the reports stay. The order of writing decides, not the clock.
     let reset = f
         .core
         .print_history_reset("bambu-x2d", "textured-pei", "pla-generic")

@@ -171,6 +171,7 @@ Global, `Settings.research` (`settings.rs`):
 | `max_content_tokens` | 6000 | 1000..=20000 |
 | `max_result_bytes` | 262144 | 16384..=2097152 |
 | `max_project_result_bytes` | 786432 (768 kB) | |
+| `cache_ttl` | `1h` | `5m`, `1h` |
 
 The room for kept web results can end research in a project before the counts do: a page read
 keeps up to about 25 kB (6000 tokens), so some 30 page reads fill 768 kB whatever searches are
@@ -182,8 +183,10 @@ research, through the same native confirmation, or with `hotend research default
 The confirmation says what it costs (`research::room_cost`): "Everything a project keeps from
 the web is read again with every later message: a full room of 1024 kB is about 262k tokens
 sent with each message. Lowering the room deletes nothing: a project that already keeps more
-stops researching, and what it kept stays in its conversation."
-| `cache_ttl` | `1h` | `5m`, `1h` |
+stops researching, and what it kept stays in its conversation." Raised together with a count,
+the confirmation shows both costs; the kind of each cap decides which (`research::raise_cost`).
+A room smaller than one web result may be (`max_result_bytes`) is refused before any
+confirmation, with both numbers (`research::room_refusal`).
 
 The per-message ceiling of 20 (`egress::research::MAX_USES_PER_TURN`) and the per-project
 ceiling of 200 (`settings::MAX_RESEARCH_PER_PROJECT`) are fixed rules of Hotend's own; the

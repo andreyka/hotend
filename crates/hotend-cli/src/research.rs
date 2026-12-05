@@ -18,8 +18,8 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use hotend_core::{
-    CapChange, Core, ProjectResearch, ResearchCaps, ResearchLogEntry, ResearchNote, ResearchState,
-    ResearchStatus, SearchSource, SecretBackend, WebNumber,
+    CapChange, CapKind, Core, ProjectResearch, ResearchCaps, ResearchLogEntry, ResearchNote,
+    ResearchState, ResearchStatus, SearchSource, SecretBackend, WebNumber,
 };
 use serde_json::Value;
 
@@ -374,7 +374,7 @@ fn typed_yes(text: &str, question: &str, refusal: &str) -> Result<bool, CliError
 /// Asks before a change that raises any cap in `changes`, unless the person typed `--yes`:
 /// true when the change may go ahead. Lowering never asks.
 fn raise_allowed(changes: &[CapChange], cost: &str, yes: bool) -> Result<bool, CliError> {
-    if yes || !changes.iter().any(|change| change.to > change.from) {
+    if yes || !changes.iter().any(CapChange::raises) {
         return Ok(true);
     }
     typed_yes(
@@ -386,6 +386,19 @@ fn raise_allowed(changes: &[CapChange], cost: &str, yes: bool) -> Result<bool, C
     )
 }
 
+/// Refuses a room for kept web results smaller than one web result may be, in plain words
+/// with both numbers, before anything is asked or changed.
+fn room_check(
+    research: &hotend_core::settings::ResearchSettings,
+    room_kb: Option<u32>,
+) -> Result<(), CliError> {
+    match room_kb.and_then(|kb| hotend_core::research::room_refusal(kb, research.max_result_bytes))
+    {
+        Some(refusal) => Err(CliError::setup(refusal)),
+        None => Ok(()),
+    }
+}
+
 /// The caps a change of the defaults for every project moves, from what to what.
 fn default_changes(
     research: &hotend_core::settings::ResearchSettings,
@@ -393,35 +406,44 @@ fn default_changes(
 ) -> Vec<CapChange> {
     [
         (
+            CapKind::Count,
             "Searches per message, in every project",
             caps[0],
             research.searches_per_turn,
         ),
         (
+            CapKind::Count,
             "Page reads per message, in every project",
             caps[1],
             research.fetches_per_turn,
         ),
         (
+            CapKind::Count,
             "Searches per project, for every project without its own cap",
             caps[2],
             research.searches_per_project,
         ),
         (
+            CapKind::Count,
             "Page reads per project, for every project without its own cap",
             caps[3],
             research.fetches_per_project,
         ),
         (
+            CapKind::Room,
             "Room for kept web results, in every project (kB)",
             caps[4],
             u32::try_from(research.max_project_result_bytes / 1024).unwrap_or(u32::MAX),
         ),
     ]
     .into_iter()
-    .filter_map(|(label, to, from)| {
-        to.filter(|to| *to != from)
-            .map(|to| CapChange { label, from, to })
+    .filter_map(|(kind, label, to, from)| {
+        to.filter(|to| *to != from).map(|to| CapChange {
+            kind,
+            label,
+            from,
+            to,
+        })
     })
     .collect()
 }
@@ -609,7 +631,9 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
                 ..ResearchCaps::default()
             };
             let before = core.research_status(&found.id).await?;
-            if !raise_allowed(&caps.changes(&before), &before.raised_cap_cost, yes)? {
+            let changes = caps.changes(&before);
+            let cost = hotend_core::research::raise_cost(&changes, &before.raised_cap_cost);
+            if !raise_allowed(&changes, &cost, yes)? {
                 println!("the limits stay as they are; nothing was changed");
                 return Ok(());
             }
@@ -647,7 +671,8 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
                     room_kb,
                 ],
             );
-            if changes.iter().any(|change| change.to > change.from) && !yes {
+            room_check(&settings.research, room_kb)?;
+            if changes.iter().any(CapChange::raises) && !yes {
                 // The core's sentence for the chosen source and provider, as Settings and
                 // `research limit` show it.
                 let source = settings.research.source;
@@ -655,20 +680,13 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
                     Some(service) => core.search_key_status(service).await.unwrap_or(false),
                     None => false,
                 };
-                let mut cost = hotend_core::research::raised_cap_cost(
+                let source_cost = hotend_core::research::raised_cap_cost(
                     settings.provider.as_ref().map(|provider| provider.kind),
                     source,
                     key_present,
                 );
-                if let Some(kb) = room_kb
-                    .filter(|kb| u64::from(*kb) * 1024 > settings.research.max_project_result_bytes)
-                {
-                    cost = format!(
-                        "{cost}
-{}",
-                        hotend_core::research::room_cost(kb)
-                    );
-                }
+                // A raised room costs its own words; raised counts, the source's.
+                let cost = hotend_core::research::raise_cost(&changes, &source_cost);
                 if !raise_allowed(&changes, &cost, false)? {
                     println!("the limits stay as they are; nothing was changed");
                     return Ok(());
@@ -809,11 +827,13 @@ mod tests {
         let text = raise_text(
             &[
                 CapChange {
+                    kind: CapKind::Count,
                     label: "Searches in this project",
                     from: 20,
                     to: 40,
                 },
                 CapChange {
+                    kind: CapKind::Count,
                     label: "Page reads in this project",
                     from: 12,
                     to: 3,
@@ -838,16 +858,19 @@ mod tests {
             changes,
             [
                 CapChange {
+                    kind: CapKind::Count,
                     label: "Searches per message, in every project",
                     from: 15,
                     to: 4
                 },
                 CapChange {
+                    kind: CapKind::Count,
                     label: "Searches per project, for every project without its own cap",
                     from: 40,
                     to: 30
                 },
                 CapChange {
+                    kind: CapKind::Room,
                     label: "Room for kept web results, in every project (kB)",
                     from: 768,
                     to: 1024
@@ -857,6 +880,41 @@ mod tests {
         // Lowering only, or the flag the person typed: nothing is asked.
         assert!(raise_allowed(&changes[..1], "cost", false).unwrap());
         assert!(raise_allowed(&changes, "cost", true).unwrap());
+    }
+
+    /// What `research defaults` shows as the cost of a raise: the room's own words for a
+    /// raised room, the source's for raised counts, both for both.
+    #[test]
+    fn the_cost_of_raised_defaults_follows_what_is_raised() {
+        let research = hotend_core::settings::ResearchSettings::default();
+        let cost =
+            |caps| hotend_core::research::raise_cost(&default_changes(&research, caps), "SOURCE");
+        let room = hotend_core::research::room_cost(1024);
+        assert_eq!(cost([None, None, None, None, Some(1024)]), room);
+        assert_eq!(cost([None, None, Some(60), None, None]), "SOURCE");
+        assert_eq!(
+            cost([Some(18), None, None, None, Some(1024)]),
+            format!("SOURCE\n{room}")
+        );
+        // A lowered room with a raised count: the source's cost alone.
+        assert_eq!(cost([None, None, Some(60), None, Some(512)]), "SOURCE");
+    }
+
+    /// A room smaller than one web result may be is refused before anything is asked, with
+    /// both numbers.
+    #[test]
+    fn a_room_below_one_result_is_refused_at_the_terminal() {
+        let research = hotend_core::settings::ResearchSettings {
+            max_result_bytes: 768 * 1024,
+            ..Default::default()
+        };
+        assert!(room_check(&research, None).is_ok());
+        assert!(room_check(&research, Some(768)).is_ok());
+        let refused = room_check(&research, Some(512)).unwrap_err().to_string();
+        assert!(
+            refused.contains("a room of 512 kB") && refused.contains("at least 768 kB"),
+            "{refused}"
+        );
     }
 
     #[test]

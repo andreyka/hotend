@@ -13,6 +13,10 @@
 //!   transaction.
 //! - The markers that restart the sticking history of a printer, plate and material
 //!   (`print_history_resets`) are only ever added as well.
+//! - Reports and markers of one printer, plate and material are ordered by their writing,
+//!   not by the clock alone: a marker's time is never before a report of its key, and a
+//!   report's time is always after the newest marker of its key. A clock that steps back, or
+//!   two writes in one millisecond, cannot put a report on the wrong side of a reset.
 
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -203,6 +207,7 @@ impl Store {
             what: "a print outcome",
             source,
         })?;
+        let mut record = record;
         let mut connection = self.lock();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let count: i64 = transaction.query_row(
@@ -210,6 +215,16 @@ impl Store {
             [&record.job_id],
             |row| row.get(0),
         )?;
+        // After the newest reset of its key, whatever the clock says.
+        let newest_reset: Option<i64> = transaction.query_row(
+            "SELECT MAX(created_at_ms) FROM print_history_resets WHERE printer_id = ?1 \
+             AND plate_type IS ?2 AND material_id = ?3",
+            params![record.printer_id, record.plate_type, record.material_id],
+            |row| row.get(0),
+        )?;
+        if let Some(reset) = newest_reset {
+            record.created_at_ms = record.created_at_ms.max(reset.saturating_add(1));
+        }
         if count >= MAX_OUTCOMES_PER_JOB as i64 {
             return Err(StoreError::Invalid(format!(
                 "this print already has {MAX_OUTCOMES_PER_JOB} reports, the most one print takes"
@@ -424,14 +439,25 @@ impl Store {
         plate_type: &str,
         material_id: &str,
     ) -> Result<HistoryReset, StoreError> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Never before a report or a reset of its key, whatever the clock says.
+        let newest: Option<i64> = transaction.query_row(
+            "SELECT MAX(at) FROM (SELECT created_at_ms AS at FROM print_outcomes \
+             WHERE printer_id = ?1 AND plate_type = ?2 AND material_id = ?3 \
+             UNION ALL SELECT created_at_ms FROM print_history_resets \
+             WHERE printer_id = ?1 AND plate_type = ?2 AND material_id = ?3)",
+            params![printer_id, plate_type, material_id],
+            |row| row.get(0),
+        )?;
         let reset = HistoryReset {
             id: new_id(),
             printer_id: printer_id.to_owned(),
             plate_type: plate_type.to_owned(),
             material_id: material_id.to_owned(),
-            created_at_ms: now_ms(),
+            created_at_ms: newest.map_or(now_ms(), |newest| now_ms().max(newest)),
         };
-        self.lock().execute(
+        transaction.execute(
             "INSERT INTO print_history_resets (id, printer_id, plate_type, material_id, \
              created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
@@ -442,6 +468,7 @@ impl Store {
                 reset.created_at_ms
             ],
         )?;
+        transaction.commit()?;
         Ok(reset)
     }
 
@@ -653,6 +680,67 @@ mod tests {
         }
         drop(connection);
         assert_eq!(store.print_outcomes_of_job(&job).unwrap(), vec![first]);
+    }
+
+    /// A reset is placed by the order of writing, not by the clock: a report written with a
+    /// clock an hour ahead stays before a reset written after it, and a report written after
+    /// a reset that carries a time an hour ahead counts after it.
+    #[test]
+    fn a_reset_and_its_reports_are_ordered_by_writing_not_by_the_clock() {
+        let ahead = now_ms() + 3_600_000;
+        let key = ("bambu-x2d", "textured-pei", "pla-generic");
+        let (_tmp, store, job) = fixture();
+        let new = report(&store, &job);
+        store
+            .lock()
+            .execute(
+                "INSERT INTO print_outcomes (id, job_id, project_id, version, slice_sha256, \
+                 test_piece, printer_id, plate_type, material_id, nozzle_mm, \
+                 calibration_sha256, delivery, simulated, outcome, defects_json, rows_json, \
+                 words, created_at_ms) VALUES ('o1', ?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, 0.4, \
+                 NULL, 'export_to_folder', 0, 'defects', '[\"lifted\"]', '[]', '', ?8)",
+                params![
+                    new.job_id,
+                    new.project_id,
+                    new.version,
+                    new.slice_sha256,
+                    key.0,
+                    key.1,
+                    key.2,
+                    ahead
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .print_outcomes_of_key(key.0, key.1, key.2, i64::MIN)
+                .unwrap()
+                .len(),
+            1
+        );
+        let reset = store.add_history_reset(key.0, key.1, key.2).unwrap();
+        assert!(reset.created_at_ms >= ahead);
+        assert!(
+            store
+                .print_outcomes_of_key(key.0, key.1, key.2, reset.created_at_ms)
+                .unwrap()
+                .is_empty()
+        );
+        let later = store.insert_print_outcome(&new).unwrap();
+        assert!(later.created_at_ms > reset.created_at_ms);
+        let after = store
+            .print_outcomes_of_key(key.0, key.1, key.2, reset.created_at_ms)
+            .unwrap();
+        assert_eq!(after, vec![later]);
+        // A second reset comes after the report, even with the clock behind both.
+        let again = store.add_history_reset(key.0, key.1, key.2).unwrap();
+        assert!(again.created_at_ms >= after[0].created_at_ms);
+        assert!(
+            store
+                .print_outcomes_of_key(key.0, key.1, key.2, again.created_at_ms)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// A decision is written once: a second write is answered with false and changes

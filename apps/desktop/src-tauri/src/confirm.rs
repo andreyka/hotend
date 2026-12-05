@@ -585,6 +585,16 @@ pub(crate) async fn confirm_research_caps(
         message,
         next_step: "Choose a value within the limits shown.".to_owned(),
     })?;
+    // A room smaller than one web result may be: refused in plain words, before any dialog.
+    if let Some(kb) = caps.room_kb {
+        let largest = core.settings_get().await?.research.max_result_bytes;
+        if let Some(message) = hotend_core::research::room_refusal(kb, largest) {
+            return Err(ApiError::InvalidInput {
+                message,
+                next_step: "Choose a larger room.".to_owned(),
+            });
+        }
+    }
     let status = core.research_status(project_id).await?;
     if !caps.raises(&status) {
         let changed = !caps.changes(&status).is_empty();
@@ -604,20 +614,7 @@ pub(crate) async fn confirm_research_caps(
     let _open = lock.try_hold()?;
     let changes = caps.changes(&status);
     // A raised room says what it costs at its new size; a raised count, the source's cost.
-    let room = caps
-        .room_kb
-        .filter(|kb| u64::from(*kb) * 1024 > status.result_bytes_cap);
-    let counts = changes
-        .iter()
-        .any(|change| change.to > change.from && !change.label.starts_with("Room"));
-    let cost = [
-        counts.then(|| status.raised_cap_cost.clone()),
-        room.map(hotend_core::research::room_cost),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join("\n");
+    let cost = hotend_core::research::raise_cost(&changes, &status.raised_cap_cost);
     let text = Arc::new(research_caps_text(&changes, &cost));
     let (asker, asked) = (Arc::clone(prompt), Arc::clone(&text));
     let answer = tokio::task::spawn_blocking(move || asker.ask(&asked))

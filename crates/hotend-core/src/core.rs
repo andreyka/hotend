@@ -2601,6 +2601,12 @@ impl Core {
         caps.validate().map_err(CoreError::InvalidInput)?;
         let before = self.research_status(project_id).await?;
         let mut settings = self.inner.modeler.settings()?;
+        if let Some(refusal) = caps
+            .room_kb
+            .and_then(|kb| crate::research::room_refusal(kb, settings.research.max_result_bytes))
+        {
+            return Err(CoreError::InvalidInput(refusal));
+        }
         if caps.searches_per_message.is_some()
             || caps.fetches_per_message.is_some()
             || caps.room_kb.is_some()

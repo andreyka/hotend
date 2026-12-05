@@ -1940,6 +1940,27 @@ async fn a_research_cap_is_raised_only_in_the_native_dialog() {
     .await;
     assert_eq!(answer["status"]["result_bytes_cap"], 768 * 1024);
     assert_eq!(fx.prompt.times_asked(), 3);
+    // A room smaller than one web result may be: a plain refusal with both numbers, before
+    // any dialog, and nothing changes.
+    // The largest result is not a window setting: set in the core as a terminal would.
+    let mut settings = fx.core.settings_get().await.unwrap();
+    settings.research.max_result_bytes = 768 * 1024;
+    fx.core.settings_set(settings).await.unwrap();
+    let error = refused(
+        shell,
+        "research_caps_set",
+        json!({"projectId": project_id, "caps": {"room_kb": 512}}),
+    )
+    .await;
+    assert_eq!(kind(&error), "invalid_input", "{error:?}");
+    let text = format!("{error:?}");
+    assert!(
+        text.contains("a room of 512 kB") && text.contains("at least 768 kB"),
+        "{text}"
+    );
+    assert_eq!(fx.prompt.times_asked(), 3);
+    let after = call(shell, "research_status", json!({"projectId": project_id})).await;
+    assert_eq!(after["result_bytes_cap"], 768 * 1024);
 
     // Saving the settings from the window never changes a cap.
     let mut forged = call(shell, "settings_get", json!({})).await;
