@@ -24,6 +24,16 @@
 //!   inherits the variable (see [`ACCESS_CODE_ENV`]).
 //! - The address and serial are not secrets and are stored on their own key (not in
 //!   [`crate::Settings`]); the pin is stored on another key that only `confirm` writes.
+//! - A printer is linked ([`PrinterLanSetup::linked`]) when its address and serial are set,
+//!   an access code is there (environment or secret store) and its certificate can be
+//!   checked (a pin for this address and serial, or the authorities file).
+//! - Following ([`LanService::start`]) is supervised: one subscribe-only session at a time;
+//!   after a drop or a failed attempt it tries again after 5, 10, 20, 40 and 80 seconds,
+//!   then every 5 minutes, and back from 5 seconds once a session brought a report. A
+//!   refused access code is tried once more after 30 seconds; a second refusal in a row
+//!   stops trying, and so does a certificate that is not the printer's, at once. Each
+//!   change is a [`PrinterLink`] (`CoreEvent::PrinterLink`), its reason one plain line.
+//!   The one-shot read ([`LanService::read`]) keeps its single attempt.
 //! - The core enables the printer layer's `lan-status` feature only, never `lan`: the
 //!   commanding transport (`LanPrinter`, command publishing, the FTPS upload and its
 //!   `suppaftp` client) is not compiled into the application. These two examples check it
@@ -41,7 +51,7 @@
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -173,6 +183,185 @@ pub struct PrinterLanSetup {
     pub access_code_store: SecretStoreKind,
     /// Whether the core is following the printer now.
     pub watching: bool,
+    /// Whether the printer is linked: address and serial, an access code (environment or
+    /// secret store) and a way to check its certificate (pin or authorities file).
+    pub linked: bool,
+    /// The state of the supervised connection, once following started.
+    pub link: Option<PrinterLink>,
+}
+
+/// The state of the supervised connection to the printer (`CoreEvent::PrinterLink`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrinterLink {
+    /// `connecting`, `connected`, `not_connected` (another attempt follows) or `stopped`
+    /// (no further attempt until the person starts again).
+    pub state: String,
+    /// Why it is not connected: one plain line, never the access code.
+    pub reason: Option<String>,
+    /// Seconds until the next attempt, while `not_connected`.
+    pub retry_in_s: Option<u64>,
+}
+
+/// The pauses before another attempt, in seconds, then [`RETRY_LATER_S`] after each.
+pub const RETRY_STEPS_S: [u64; 5] = [5, 10, 20, 40, 80];
+/// The pause between attempts once [`RETRY_STEPS_S`] are used up.
+pub const RETRY_LATER_S: u64 = 300;
+/// The pause before the one more try after a refused access code.
+pub const REFUSED_RETRY_S: u64 = 30;
+/// Why the supervisor stopped after two refusals in a row.
+pub const REFUSED_TWICE: &str = "the printer refused the access code twice in a row; read it again from the printer's screen and store it again. Hotend stopped trying";
+/// Why the supervisor stopped when the person stopped it.
+pub const STOPPED_BY_PERSON: &str = "Hotend stopped listening to the printer";
+
+/// The pause before attempt `attempt` (from 0) after a drop or a failure.
+fn retry_after_s(attempt: usize) -> u64 {
+    RETRY_STEPS_S.get(attempt).copied().unwrap_or(RETRY_LATER_S)
+}
+
+/// What kind of failure a connection attempt met, for the supervisor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinkFailure {
+    /// The printer refused the access code.
+    Refused,
+    /// The certificate is not the printer's (or cannot be checked): never retried.
+    Certificate,
+    /// Something only the person can change (address, code, trust): never retried.
+    Setup,
+    /// The printer could not be reached or dropped the attempt: retried with pauses.
+    Other,
+}
+
+/// A failed connection attempt: its kind and the error as the person reads it.
+#[derive(Debug)]
+pub(crate) struct LinkError {
+    pub(crate) failure: LinkFailure,
+    pub(crate) error: CoreError,
+}
+
+impl LinkError {
+    fn setup(error: CoreError) -> Self {
+        Self {
+            failure: LinkFailure::Setup,
+            error,
+        }
+    }
+}
+
+/// The kind of a printer-layer failure.
+fn failure_of(error: &LanError) -> LinkFailure {
+    match error {
+        LanError::AccessCodeRefused => LinkFailure::Refused,
+        LanError::Certificate(_) => LinkFailure::Certificate,
+        LanError::NoIssuers(_)
+        | LanError::NotAllowed(_)
+        | LanError::NotPrivate(_)
+        | LanError::NotAnAddress
+        | LanError::Profile(_) => LinkFailure::Setup,
+        _ => LinkFailure::Other,
+    }
+}
+
+/// Opens one session for the supervisor: the printer, or a script in tests.
+pub(crate) trait Connector: Send {
+    fn connect(&mut self) -> Result<Box<dyn StatusSource>, LinkError>;
+}
+
+/// Connects to the configured printer through the service, while it exists.
+struct LiveConnector {
+    lan: Weak<LanService>,
+    profile: PrinterProfile,
+}
+
+impl Connector for LiveConnector {
+    fn connect(&mut self) -> Result<Box<dyn StatusSource>, LinkError> {
+        let lan = self
+            .lan
+            .upgrade()
+            .ok_or_else(|| LinkError::setup(CoreError::Setup("Hotend is closing".to_owned())))?;
+        let listener = lan.listen_classified(&self.profile)?;
+        Ok(Box::new(ListenerSource(listener)))
+    }
+}
+
+/// How one session ended.
+enum SessionEnd {
+    /// Stopped by the person.
+    Stopped,
+    /// Ended by itself; `reported` when it brought at least one report.
+    Ended { why: String, reported: bool },
+}
+
+/// Follows `source` until it ends or `stop` is set: every report is matched and kept as the
+/// latest. Dropping the source ends the session (DISCONNECT).
+fn run_session(
+    mut source: Box<dyn StatusSource>,
+    follower: &mut Follower,
+    latest: &Mutex<Option<LanPrinterStatus>>,
+    stop: &AtomicBool,
+    store: &Store,
+) -> SessionEnd {
+    let mut after = 0;
+    let ended = loop {
+        if stop.load(Ordering::SeqCst) {
+            break None;
+        }
+        let update = source.wait(after, Duration::from_millis(250));
+        if update.status.reports > after || update.ended.is_some() {
+            after = update.status.reports;
+            let view = follower.observe(&update.status, update.connected, update.ended.clone());
+            *lock(latest) = Some(view);
+            if update.ended.is_some() {
+                break update.ended;
+            }
+        }
+    };
+    drop(source);
+    let _ = store.audit(NewAudit {
+        kind: "printer_lan",
+        name: "session_end".to_owned(),
+        outcome: "ok".to_owned(),
+        detail: json!({"why": ended.as_deref().map_or("stopped", |why| why)}),
+        ..NewAudit::default()
+    });
+    match ended {
+        None => SessionEnd::Stopped,
+        Some(why) => SessionEnd::Ended {
+            why,
+            reported: after > 0,
+        },
+    }
+}
+
+/// Records and sends a change of the link.
+fn tell(
+    link: &Mutex<Option<PrinterLink>>,
+    follower: &Follower,
+    state: &str,
+    reason: Option<&str>,
+    retry_in_s: Option<u64>,
+) {
+    let now = PrinterLink {
+        state: state.to_owned(),
+        reason: reason.map(|why| crate::research::plain(why, 300)),
+        retry_in_s,
+    };
+    *lock(link) = Some(now.clone());
+    follower.emit_link(now);
+}
+
+/// Waits `wait`, or less when `stop` is set; false when it was.
+fn pause(stop: &AtomicBool, wait: Duration) -> bool {
+    let until = std::time::Instant::now() + wait;
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        if now >= until {
+            return true;
+        }
+        std::thread::sleep((until - now).min(Duration::from_millis(50)));
+    }
 }
 
 /// Where the status reports come from: the LAN listener, or a scripted source in tests.
@@ -224,6 +413,8 @@ pub(crate) struct LanService {
     probed: Mutex<Option<PrinterCertificate>>,
     watch: Mutex<Option<Watch>>,
     latest: Arc<Mutex<Option<LanPrinterStatus>>>,
+    /// The state of the supervised connection.
+    link: Arc<Mutex<Option<PrinterLink>>>,
     /// Reads one environment variable (replaced in tests).
     env: EnvLookup,
 }
@@ -295,6 +486,7 @@ impl LanService {
             probed: Mutex::new(None),
             watch: Mutex::new(None),
             latest: Arc::new(Mutex::new(None)),
+            link: Arc::new(Mutex::new(None)),
             env: Box::new(|name| std::env::var(name).ok()),
         }
     }
@@ -468,13 +660,17 @@ impl LanService {
             "unconfirmed"
         };
         Ok(PrinterLanSetup {
-            address,
             trust: trust.to_owned(),
             ca_file: self.ca_file(),
             pin,
+            linked: address.is_some()
+                && matches!(self.access_code_source(), "environment" | "secret_store")
+                && trust != "unconfirmed",
+            address,
             access_code: self.access_code_source().to_owned(),
             access_code_store: self.secrets.kind(),
             watching: lock(&self.watch).as_ref().is_some_and(Watch::running),
+            link: lock(&self.link).clone(),
         })
     }
 
@@ -556,13 +752,32 @@ impl LanService {
     }
 
     /// Opens a session with the configured printer: address, certificate check and access
-    /// code are settled before anything is connected to.
+    /// code are settled before anything is connected to. Test builds only; the core uses
+    /// [`LanService::listen_classified`].
+    #[cfg(test)]
     fn listen(&self, profile: &PrinterProfile) -> Result<StatusListener, CoreError> {
-        let address = self.address()?.ok_or_else(not_set_up)?;
-        let (ip, serial) = address.parsed()?;
-        let (trust, mode) = self.trust(&address)?;
-        let code = self.access_code()?;
-        let target = ListenTarget::new(ip, serial, profile).map_err(|e| lan_error(&e))?;
+        self.listen_classified(profile)
+            .map_err(|failed| failed.error)
+    }
+
+    /// Opens a session with the configured printer: address, certificate check and access
+    /// code are settled before anything is connected to. A failure says its kind, for the
+    /// supervisor.
+    fn listen_classified(&self, profile: &PrinterProfile) -> Result<StatusListener, LinkError> {
+        let address = self
+            .address()
+            .and_then(|address| address.ok_or_else(not_set_up))
+            .map_err(LinkError::setup)?;
+        let (ip, serial) = address.parsed().map_err(LinkError::setup)?;
+        let (trust, mode) = self.trust(&address).map_err(|error| LinkError {
+            failure: LinkFailure::Certificate,
+            error,
+        })?;
+        let code = self.access_code().map_err(LinkError::setup)?;
+        let target = ListenTarget::new(ip, serial, profile).map_err(|e| LinkError {
+            failure: failure_of(&e),
+            error: lan_error(&e),
+        })?;
         let detail = json!({"ip": address.ip, "serial": address.serial, "trust": mode});
         match StatusListener::connect(
             target,
@@ -577,7 +792,10 @@ impl LanService {
             }
             Err(error) => {
                 self.audit("session_open", Err(&error.to_string()), detail);
-                Err(lan_error(&error))
+                Err(LinkError {
+                    failure: failure_of(&error),
+                    error: lan_error(&error),
+                })
             }
         }
     }
@@ -596,29 +814,144 @@ impl LanService {
         {
             return Ok(latest);
         }
-        let listener = self.listen(profile)?;
+        // One attempt only; a refused code may be a one-off, so the words say to try again.
+        let listener = self.listen_classified(profile).map_err(|failed| {
+            if failed.failure == LinkFailure::Refused {
+                CoreError::NotConfigured(format!("{}, or run it once more", failed.error))
+            } else {
+                failed.error
+            }
+        })?;
         let state = listener.wait_for_update(0, wait.min(Duration::from_secs(120)));
         let view = follower.observe(&state.status, state.connected, state.ended.clone());
         drop(listener);
         Ok(view)
     }
 
-    /// Follows the printer until [`LanService::stop`]: every report is matched and reported.
+    /// Follows the printer until [`LanService::stop`], supervised: every report is matched
+    /// and reported, and a dropped or failed session is tried again (module guarantees).
     ///
-    /// One lock is held from the check to the store, the connection included: of two
-    /// starts at the same time one connects and the other is refused as already running
-    /// (a `read` or `stop` meanwhile waits for the connection attempt, at most
-    /// [`hotend_printer::lan::CONNECT_TIMEOUT`] and the report wait).
+    /// What only the person can change (address, certificate check, access code) is checked
+    /// before anything is connected to and refused here; the connection itself is made by
+    /// the supervisor. One lock is held from the check to the store: of two starts at the
+    /// same time one starts and the other is refused as already running.
     pub(crate) fn start(
-        &self,
+        self: &Arc<Self>,
         profile: &PrinterProfile,
         follower: Follower,
     ) -> Result<(), CoreError> {
         let mut watch = lock(&self.watch);
         clear_ended(&mut watch)?;
-        let listener = self.listen(profile)?;
-        *watch = Some(self.spawn_watch(Box::new(ListenerSource(listener)), follower));
+        let address = self.address()?.ok_or_else(not_set_up)?;
+        address.parsed()?;
+        self.trust(&address)?;
+        drop(self.access_code()?);
+        let connector = LiveConnector {
+            lan: Arc::downgrade(self),
+            profile: profile.clone(),
+        };
+        *watch = Some(self.spawn_supervisor(Box::new(connector), follower, 1));
         Ok(())
+    }
+
+    /// [`LanService::start`] with a scripted connector and the pauses divided by `divisor`.
+    /// Test builds only.
+    #[cfg(test)]
+    pub(crate) fn start_supervised_with(
+        &self,
+        connector: Box<dyn Connector>,
+        follower: Follower,
+        divisor: u64,
+    ) -> Result<(), CoreError> {
+        let mut watch = lock(&self.watch);
+        clear_ended(&mut watch)?;
+        *watch = Some(self.spawn_supervisor(connector, follower, divisor));
+        Ok(())
+    }
+
+    /// Starts the supervisor thread: connects, follows, and after a drop or a failure tries
+    /// again by the rules of the module guarantees, until stopped or a failure that only the
+    /// person can mend. The caller holds the watch lock and stores the result under it.
+    fn spawn_supervisor(
+        &self,
+        mut connector: Box<dyn Connector>,
+        mut follower: Follower,
+        divisor: u64,
+    ) -> Watch {
+        let stop = Arc::new(AtomicBool::new(false));
+        let latest = Arc::clone(&self.latest);
+        let link = Arc::clone(&self.link);
+        let store = Arc::clone(&self.store);
+        let thread = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let mut attempt = 0;
+                let mut refused = 0;
+                tell(&link, &follower, "connecting", None, None);
+                loop {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let wait_s = match connector.connect() {
+                        Ok(source) => {
+                            refused = 0;
+                            tell(&link, &follower, "connected", None, None);
+                            match run_session(source, &mut follower, &latest, &stop, &store) {
+                                SessionEnd::Stopped => break,
+                                SessionEnd::Ended { why, reported } => {
+                                    if reported {
+                                        attempt = 0;
+                                    }
+                                    let wait = retry_after_s(attempt);
+                                    attempt += 1;
+                                    tell(&link, &follower, "not_connected", Some(&why), Some(wait));
+                                    wait
+                                }
+                            }
+                        }
+                        Err(LinkError {
+                            failure: LinkFailure::Refused,
+                            error,
+                        }) => {
+                            refused += 1;
+                            if refused >= 2 {
+                                tell(&link, &follower, "stopped", Some(REFUSED_TWICE), None);
+                                return;
+                            }
+                            let why = error.to_string();
+                            tell(
+                                &link,
+                                &follower,
+                                "not_connected",
+                                Some(&why),
+                                Some(REFUSED_RETRY_S),
+                            );
+                            REFUSED_RETRY_S
+                        }
+                        Err(LinkError {
+                            failure: LinkFailure::Certificate | LinkFailure::Setup,
+                            error,
+                        }) => {
+                            tell(&link, &follower, "stopped", Some(&error.to_string()), None);
+                            return;
+                        }
+                        Err(LinkError { error, .. }) => {
+                            let wait = retry_after_s(attempt);
+                            attempt += 1;
+                            let why = error.to_string();
+                            tell(&link, &follower, "not_connected", Some(&why), Some(wait));
+                            wait
+                        }
+                    };
+                    let wait = Duration::from_millis(wait_s * 1000 / divisor.max(1));
+                    if !pause(&stop, wait) {
+                        break;
+                    }
+                }
+                tell(&link, &follower, "stopped", Some(STOPPED_BY_PERSON), None);
+            })
+        };
+        Watch { stop, thread }
     }
 
     /// Follows `source` until [`LanService::stop`] or until it ends; refused as already
@@ -638,41 +971,15 @@ impl LanService {
 
     /// Starts the thread that follows `source`. The caller holds the watch lock and stores
     /// the result under it.
-    fn spawn_watch(&self, mut source: Box<dyn StatusSource>, mut follower: Follower) -> Watch {
+    #[cfg(test)]
+    fn spawn_watch(&self, source: Box<dyn StatusSource>, mut follower: Follower) -> Watch {
         let stop = Arc::new(AtomicBool::new(false));
         let latest = Arc::clone(&self.latest);
         let store = Arc::clone(&self.store);
         let thread = {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
-                let mut after = 0;
-                let ended = loop {
-                    if stop.load(Ordering::SeqCst) {
-                        break None;
-                    }
-                    let update = source.wait(after, Duration::from_millis(250));
-                    if update.status.reports > after || update.ended.is_some() {
-                        after = update.status.reports;
-                        let view = follower.observe(
-                            &update.status,
-                            update.connected,
-                            update.ended.clone(),
-                        );
-                        *lock(&latest) = Some(view);
-                        if update.ended.is_some() {
-                            break update.ended;
-                        }
-                    }
-                };
-                // Dropping the source ends the session (DISCONNECT).
-                drop(source);
-                let _ = store.audit(NewAudit {
-                    kind: "printer_lan",
-                    name: "session_end".to_owned(),
-                    outcome: "ok".to_owned(),
-                    detail: json!({"why": ended.as_deref().map_or("stopped", |why| why)}),
-                    ..NewAudit::default()
-                });
+                run_session(source, &mut follower, &latest, &stop, &store);
             })
         };
         Watch { stop, thread }
@@ -960,6 +1267,258 @@ mod tests {
                 },
             }
         }
+    }
+
+    /// One attempt of a scripted connector.
+    enum Attempt {
+        Fails(LinkFailure),
+        Session(&'static [&'static str]),
+    }
+
+    /// Connection attempts in order; past the script, an attempt fails as `then`.
+    struct ScriptedConnector(VecDeque<Attempt>, LinkFailure);
+
+    impl Connector for ScriptedConnector {
+        fn connect(&mut self) -> Result<Box<dyn StatusSource>, LinkError> {
+            let failure = match self.0.pop_front() {
+                Some(Attempt::Session(reports)) => return Ok(Box::new(Scripted::new(reports))),
+                Some(Attempt::Fails(failure)) => failure,
+                None => self.1,
+            };
+            let error = match failure {
+                LinkFailure::Refused => lan_error(&LanError::AccessCodeRefused),
+                LinkFailure::Certificate => lan_error(&LanError::Certificate(
+                    hotend_printer::lan::tls::CertificateProblem::Changed,
+                )),
+                _ => CoreError::NotConfigured("the printer cannot be reached (scripted)".into()),
+            };
+            Err(LinkError { failure, error })
+        }
+    }
+
+    /// The link changes until the supervisor stopped.
+    async fn links_until_stopped(
+        events: &mut tokio::sync::broadcast::Receiver<CoreEvent>,
+    ) -> Vec<PrinterLink> {
+        let mut seen = Vec::new();
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+                .await
+                .expect("the supervisor stops")
+                .unwrap();
+            if let CoreEvent::PrinterLink { link } = event {
+                let last = link.state == "stopped";
+                seen.push(link);
+                if last {
+                    return seen;
+                }
+            }
+        }
+    }
+
+    /// The pauses of the `not_connected` changes, in seconds.
+    fn pauses(links: &[PrinterLink]) -> Vec<u64> {
+        links
+            .iter()
+            .filter(|link| link.state == "not_connected")
+            .map(|link| link.retry_in_s.unwrap())
+            .collect()
+    }
+
+    const REPORT: &str = r#"{"print": {"command": "push_status", "gcode_state": "IDLE"}}"#;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_supervisor_waits_longer_after_each_failure_and_stops_at_a_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let mut events = core.events();
+        let script = (0..7).map(|_| Attempt::Fails(LinkFailure::Other)).collect();
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(script, LinkFailure::Certificate)),
+            follower,
+            1000,
+        )
+        .unwrap();
+        let links = links_until_stopped(&mut events).await;
+        assert_eq!(links[0].state, "connecting");
+        assert_eq!(pauses(&links), [5, 10, 20, 40, 80, 300, 300]);
+        assert!(
+            links
+                .iter()
+                .filter(|link| link.state == "not_connected")
+                .all(|link| link.reason.as_deref()
+                    == Some("the printer cannot be reached (scripted)"))
+        );
+        let last = links.last().unwrap();
+        assert!(
+            last.reason
+                .as_deref()
+                .unwrap()
+                .contains("not the one this printer had when it was paired"),
+            "{last:?}"
+        );
+        assert_eq!(last.retry_in_s, None);
+        assert_eq!(lan.setup().unwrap().link.as_ref(), Some(last));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_session_with_a_report_starts_the_pauses_again_from_five_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let mut events = core.events();
+        let script = VecDeque::from([
+            Attempt::Fails(LinkFailure::Other),
+            Attempt::Fails(LinkFailure::Other),
+            Attempt::Session(&[]),
+            Attempt::Fails(LinkFailure::Other),
+            Attempt::Session(&[REPORT]),
+            Attempt::Fails(LinkFailure::Other),
+        ]);
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(script, LinkFailure::Certificate)),
+            follower,
+            1000,
+        )
+        .unwrap();
+        let links = links_until_stopped(&mut events).await;
+        assert_eq!(pauses(&links), [5, 10, 20, 40, 5, 10]);
+        assert_eq!(
+            links
+                .iter()
+                .filter(|link| link.state == "connected")
+                .count(),
+            2
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_code_is_tried_once_more_and_a_second_refusal_in_a_row_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let mut events = core.events();
+
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let script = VecDeque::from([Attempt::Fails(LinkFailure::Refused)]);
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(script, LinkFailure::Refused)),
+            follower,
+            1000,
+        )
+        .unwrap();
+        let links = links_until_stopped(&mut events).await;
+        assert_eq!(pauses(&links), [REFUSED_RETRY_S]);
+        assert!(
+            links[1]
+                .reason
+                .as_deref()
+                .unwrap()
+                .contains("did not accept the access code")
+        );
+        assert_eq!(links.last().unwrap().reason.as_deref(), Some(REFUSED_TWICE));
+
+        // A refusal, a good session, a refusal: not two in a row, so it goes on.
+        lan.stop();
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let script = VecDeque::from([
+            Attempt::Fails(LinkFailure::Refused),
+            Attempt::Session(&[REPORT]),
+            Attempt::Fails(LinkFailure::Refused),
+        ]);
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(script, LinkFailure::Certificate)),
+            follower,
+            1000,
+        )
+        .unwrap();
+        let links = links_until_stopped(&mut events).await;
+        assert_eq!(pauses(&links), [REFUSED_RETRY_S, 5, REFUSED_RETRY_S]);
+        assert!(
+            links
+                .last()
+                .unwrap()
+                .reason
+                .as_deref()
+                .unwrap()
+                .contains("paired")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stop_ends_the_supervisor_between_attempts_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let mut events = core.events();
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(VecDeque::new(), LinkFailure::Other)),
+            follower,
+            1,
+        )
+        .unwrap();
+        // The first failure: a 5 second pause, cut short by Stop.
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if matches!(&event, CoreEvent::PrinterLink { link } if link.state == "not_connected") {
+                break;
+            }
+        }
+        let started = std::time::Instant::now();
+        assert!(lan.stop());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let link = lan.setup().unwrap().link.unwrap();
+        assert_eq!(
+            (link.state.as_str(), link.reason.as_deref()),
+            ("stopped", Some(STOPPED_BY_PERSON))
+        );
+        assert!(!lan.setup().unwrap().watching);
+    }
+
+    #[test]
+    fn a_printer_is_linked_with_an_address_a_code_and_a_way_to_check_its_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        let lan = service(dir.path());
+        assert!(!lan.setup().unwrap().linked);
+        lan.set_address("192.168.1.50", SERIAL).unwrap();
+        lan.set_access_code(CODE.into()).unwrap();
+        assert!(
+            !lan.setup().unwrap().linked,
+            "no pin and no authorities file"
+        );
+        let pin = CertificatePin {
+            ip: "192.168.1.50".into(),
+            serial: SERIAL.into(),
+            sha256: "ab".repeat(32),
+            subject: format!("CN={SERIAL}"),
+            confirmed_at_ms: 1,
+        };
+        lan.store.set_setting(PIN_KEY, &json!(pin)).unwrap();
+        assert!(lan.setup().unwrap().linked);
+        lan.delete_access_code().unwrap();
+        assert!(!lan.setup().unwrap().linked, "no access code");
+        lan.set_access_code(CODE.into()).unwrap();
+        lan.set_address("192.168.1.51", SERIAL).unwrap();
+        assert!(
+            !lan.setup().unwrap().linked,
+            "the pin is for another address"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_refuses_what_only_the_person_can_mend_before_connecting() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let error = core.printer_watch_start().await.unwrap_err().to_string();
+        assert!(error.contains("no printer address"), "{error}");
+        core.printer_lan_set("192.168.1.50", SERIAL).await.unwrap();
+        core.printer_lan_key_set(CODE.into()).await.unwrap();
+        let error = core.printer_watch_start().await.unwrap_err().to_string();
+        assert!(error.contains("Nothing was connected to"), "{error}");
+        assert!(!core.printer_lan_get().await.unwrap().watching);
     }
 
     /// A printer that stays connected and silent until the session is stopped.
@@ -1252,7 +1811,7 @@ mod tests {
             match event {
                 CoreEvent::Printer { status } => assert_eq!(status.job_id, None),
                 CoreEvent::Print { .. } => panic!("no job event for a print that is not ours"),
-                CoreEvent::Run { .. } => {}
+                CoreEvent::Run { .. } | CoreEvent::PrinterLink { .. } => {}
             }
         }
         assert_eq!(core.print_status(&job_id).await.unwrap(), before);
@@ -1272,7 +1831,7 @@ mod tests {
                 match event {
                     CoreEvent::Printer { status } => assert_eq!(status.job_id, None),
                     CoreEvent::Print { .. } => panic!("no job event for another name"),
-                    CoreEvent::Run { .. } => {}
+                    CoreEvent::Run { .. } | CoreEvent::PrinterLink { .. } => {}
                 }
             }
             assert_eq!(core.print_status(&job_id).await.unwrap(), before);

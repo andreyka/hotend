@@ -1838,6 +1838,31 @@ pub struct PrinterLanSetup {
     pub watching: bool,
     /// True when an access code is available (environment or secret store).
     pub access_code_present: bool,
+    /// Whether the printer is linked: address and serial, an access code, and a way to
+    /// check its certificate (pin or authorities file).
+    pub linked: bool,
+    /// The state of the supervised connection, once following started.
+    pub link: Option<PrinterLink>,
+}
+
+/// The state of the supervised connection to the printer (`hotend_core::PrinterLink`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct PrinterLink {
+    pub state: LinkState,
+    /// Why it is not connected: one plain line.
+    pub reason: Option<String>,
+    /// Seconds until the next attempt, while `not_connected`.
+    pub retry_in_s: Option<u64>,
+}
+
+/// `connecting`, `connected`, `not_connected` (another attempt follows) or `stopped`.
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkState {
+    Connecting,
+    Connected,
+    NotConnected,
+    Stopped,
 }
 
 /// What `printer_certificate_check` answers: whether the person confirmed the certificate
@@ -2526,6 +2551,10 @@ pub enum ShellEvent {
     /// What a printer followed over the local network reported (read-only).
     Printer {
         status: LanPrinterStatus,
+    },
+    /// A change of the supervised connection to the printer.
+    PrinterLink {
+        link: PrinterLink,
     },
     Lagged {
         missed: u64,

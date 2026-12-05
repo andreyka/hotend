@@ -144,6 +144,8 @@ describe("the Bambu Connect delivery says \"open\" only where Bambu Connect is o
       access_code_store: "keychain",
       watching: false,
       access_code_present: false,
+      linked: false,
+      link: null,
     } as const;
     const store = await open(
       {

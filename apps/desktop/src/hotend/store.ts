@@ -1245,7 +1245,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
           return;
         }
         // A printer's report is the printer status panel's (PrinterStatus.tsx), not a job's.
-        if (event.channel === "printer") return;
+        if (event.channel === "printer" || event.channel === "printer_link") return;
         // A run event, of the open project or of one the maker has left.
         const of = event.project_id;
         const known = get().runs[of];

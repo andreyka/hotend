@@ -103,7 +103,7 @@ pub use crate::outcomes::{
     BaselineKept, Decision, PrintHistory, PrintOutcome, PrintOutcomeInput, ReportRow,
 };
 pub use crate::printer_lan::{
-    CertificatePin, PrinterCertificate, PrinterLanAddress, PrinterLanSetup,
+    CertificatePin, PrinterCertificate, PrinterLanAddress, PrinterLanSetup, PrinterLink,
 };
 pub use crate::printing::{
     AmsInfo, CoreEvent, DeliveryChoice, DeliveryInfo, EditableProject, HandOffStatus,

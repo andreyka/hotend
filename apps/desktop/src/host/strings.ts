@@ -197,6 +197,8 @@ export const H = {
     forget: "Forget printer",
     forgetNote: "Forgets the address and serial. The access code stays until you remove it.",
     watching: "Hotend is listening to the printer now.",
+    stopListening: "Stop listening",
+    stopNote: "Hotend listens again the next time the window opens, or when you press Follow the printer.",
   },
   // Where web research comes from (Settings, AI model).
   research: {

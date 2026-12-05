@@ -673,6 +673,11 @@ pub enum CoreEvent {
     /// sends it anything). `status.job_id` names the handed-off job the report was matched
     /// to by its name; without one it is the printer's status, not claimed as a Hotend job.
     Printer { status: Box<LanPrinterStatus> },
+    /// A change of the supervised connection to the printer: connecting, connected, not
+    /// connected (with the plain reason and when it tries again) or stopped.
+    PrinterLink {
+        link: crate::printer_lan::PrinterLink,
+    },
 }
 
 /// Why a print command failed.

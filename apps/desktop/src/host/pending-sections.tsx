@@ -352,7 +352,26 @@ export function PrinterLanSection() {
           </div>
         </Row>
 
-        {setup?.watching ? <p className="t-ui text-app-text-2">{H.printerLan.watching}</p> : null}
+        {setup?.watching ? (
+          <div className="space-y-1" data-testid="printer-lan-watching">
+            <p className="t-ui text-app-text-2">{H.printerLan.watching}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={off}
+              data-testid="printer-lan-stop"
+              onClick={() => {
+                void run(async () => {
+                  await pending.printer_watch_stop();
+                  await read();
+                });
+              }}
+            >
+              {H.printerLan.stopListening}
+            </Button>
+            <p className="t-caption text-app-text-2">{H.printerLan.stopNote}</p>
+          </div>
+        ) : null}
         {setup?.address ? (
           <div className="space-y-1 border-t border-app-line pt-3">
             <Button
@@ -592,6 +611,28 @@ function ResearchLimits({ projectId }: { projectId: string }) {
       {error ? <ApiErrorCard error={error} /> : null}
     </div>
   );
+}
+
+/**
+ * Listening to a linked printer whenever the window is open: asked once when the window
+ * opens; starts the core's supervised, subscribe-only session when the printer is linked and
+ * nothing listens yet. Shows nothing: the printer chip and the Settings card say how it goes.
+ */
+export function PrinterListening() {
+  const pending = usePending();
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    Promise.resolve()
+      .then(() => pending.printer_lan_get())
+      .then((setup) => (setup.linked && !setup.watching ? pending.printer_watch_start() : null))
+      .catch(() => {
+        // A shell without the printer commands, or a setup only the person can mend: the
+        // Settings card says what is missing.
+      });
+  }, [pending]);
+  return null;
 }
 
 /**

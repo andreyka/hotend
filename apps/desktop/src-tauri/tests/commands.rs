@@ -1229,6 +1229,8 @@ impl hotend_desktop::confirm::CertificatePinning for LookedAtPrinter {
             access_code: "missing".to_owned(),
             access_code_store: hotend_core::SecretStoreKind::Memory,
             watching: false,
+            linked: false,
+            link: None,
         })
     }
 }

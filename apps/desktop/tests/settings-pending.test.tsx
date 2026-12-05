@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CoreContext, PendingContext } from "@/host/core-context";
-import { PrinterLanSection, ResearchLimitsNotice, ResearchSection } from "@/host/pending-sections";
+import { PrinterLanSection, PrinterListening, ResearchLimitsNotice, ResearchSection } from "@/host/pending-sections";
 import { H } from "@/host/strings";
 import {
   NOT_AVAILABLE,
@@ -57,7 +57,48 @@ describe("Settings, Printer on your network", () => {
     access_code_store: "keychain",
     watching: false,
     access_code_present: change.access_code === "environment" || change.access_code === "secret_store",
+    linked: false,
+    link: null,
     ...change,
+  });
+
+  it("stops listening when asked, and says when it listens again", async () => {
+    let state = lan({ address: { ip: "192.168.1.40", serial: "S1234567" }, trust: "pinned", access_code: "secret_store", linked: true, watching: true });
+    const stop = vi.fn(() => {
+      state = { ...state, watching: false };
+      return Promise.resolve(true);
+    });
+    await show(standInPending({ printer_lan_get: vi.fn(() => Promise.resolve(state)), printer_watch_stop: stop }), <PrinterLanSection />);
+    expect(screen.getByTestId("printer-lan-watching").textContent).toContain(H.printerLan.stopNote);
+    await click(button("printer-lan-stop"));
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("printer-lan-watching")).toBeNull();
+  });
+
+  it("listens to a linked printer once when the window opens, and never to one that is not", async () => {
+    for (const [setup, starts] of [
+      [lan({ linked: true }), 1],
+      [lan({ linked: true, watching: true }), 0],
+      [lan({ linked: false }), 0],
+    ] as const) {
+      const start = vi.fn(() => Promise.resolve(null));
+      const view = await show(
+        standInPending({ printer_lan_get: vi.fn(() => Promise.resolve(setup)), printer_watch_start: start }),
+        <PrinterListening />,
+      );
+      view.rerender(
+        <CoreContext value={fakeClient({})}>
+          <PendingContext value={null}>
+            <PrinterListening />
+          </PendingContext>
+        </CoreContext>,
+      );
+      expect(start).toHaveBeenCalledTimes(starts);
+      cleanup();
+    }
+    // A shell without the printer commands: nothing happens, nothing is shown.
+    const view = await show(standInPending({}), <PrinterListening />);
+    expect(view.container.textContent).toBe("");
   });
 
   it("calls the shell's own printer commands through the client", async () => {

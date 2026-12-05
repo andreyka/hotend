@@ -763,6 +763,9 @@ export type LanTrust =
 /**  A page outside the window that `open_link` may open in the system browser. */
 export type LinkId = "anthropic_keys" | "openai_keys" | "google_keys" | "openrouter_keys" | "ollama_download";
 
+/**  `connecting`, `connected`, `not_connected` (another attempt follows) or `stopped`. */
+export type LinkState = "connecting" | "connected" | "not_connected" | "stopped";
+
 export type LintFinding = {
 	severity: LintSeverity,
 	code: string,
@@ -1242,6 +1245,22 @@ export type PrinterLanSetup = {
 	watching: boolean,
 	/**  True when an access code is available (environment or secret store). */
 	access_code_present: boolean,
+	/**
+	 *  Whether the printer is linked: address and serial, an access code, and a way to
+	 *  check its certificate (pin or authorities file).
+	 */
+	linked: boolean,
+	/**  The state of the supervised connection, once following started. */
+	link: PrinterLink | null,
+};
+
+/**  The state of the supervised connection to the printer (`hotend_core::PrinterLink`). */
+export type PrinterLink = {
+	state: LinkState,
+	/**  Why it is not connected: one plain line. */
+	reason: string | null,
+	/**  Seconds until the next attempt, while `not_connected`. */
+	retry_in_s: number | null,
 };
 
 export type PrinterProblem = {
@@ -1660,7 +1679,9 @@ export type Settings = {
  */
 export type ShellEvent = { channel: "run"; run_id: string; project_id: string; event: RunEvent } | { channel: "print"; job_id: string; project_id: string; simulated: boolean; event: PrintEvent } | 
 /**  What a printer followed over the local network reported (read-only). */
-{ channel: "printer"; status: LanPrinterStatus } | { channel: "lagged"; missed: number };
+{ channel: "printer"; status: LanPrinterStatus } | 
+/**  A change of the supervised connection to the printer. */
+{ channel: "printer_link"; link: PrinterLink } | { channel: "lagged"; missed: number };
 
 /**  The build plate a file was sliced for. */
 export type SliceBed = {

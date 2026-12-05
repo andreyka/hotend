@@ -885,6 +885,8 @@ fn the_printer_mirrors_describe_what_the_core_sends() {
         access_code: "missing".to_owned(),
         access_code_store: hotend_core::SecretStoreKind::Environment,
         watching: false,
+        linked: false,
+        link: None,
     };
     let full = PrinterLanSetup {
         address: Some(PrinterLanAddress {
@@ -903,7 +905,23 @@ fn the_printer_mirrors_describe_what_the_core_sends() {
         access_code: "secret_store".to_owned(),
         access_code_store: hotend_core::SecretStoreKind::File,
         watching: true,
+        linked: true,
+        link: Some(hotend_core::PrinterLink {
+            state: "not_connected".to_owned(),
+            reason: Some("the printer cannot be reached".to_owned()),
+            retry_in_s: Some(20),
+        }),
     };
+    for state in ["connecting", "connected", "not_connected", "stopped"] {
+        let event = ShellEvent::from_core(CoreEvent::PrinterLink {
+            link: hotend_core::PrinterLink {
+                state: state.to_owned(),
+                reason: None,
+                retry_in_s: None,
+            },
+        });
+        same_through::<w::ShellEvent>("a link event", &serde_json::to_value(event).unwrap());
+    }
     for (confirmed, setup) in [(false, empty), (true, full)] {
         let setup = LanSetup::from_core(setup);
         same_through::<w::PrinterLanSetup>(

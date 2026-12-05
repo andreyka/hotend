@@ -449,6 +449,8 @@ async fn status(core: &Core, watch: bool, wait: u64, json: bool) -> Result<(), C
                         println!("{line}");
                     }
                     if status.ended.is_some() {
+                        // One session here: the window is the one that tries again.
+                        core.printer_watch_stop().await;
                         return Err(CliError::failed("the printer status connection ended"));
                     }
                 }

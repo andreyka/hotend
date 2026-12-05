@@ -196,6 +196,11 @@ impl Follower {
         }
     }
 
+    /// Sends a change of the supervised connection (`CoreEvent::PrinterLink`).
+    pub(crate) fn emit_link(&self, link: crate::printer_lan::PrinterLink) {
+        let _ = self.shared.events.send(CoreEvent::PrinterLink { link });
+    }
+
     /// Takes the status now (and whether the session is up) and reports it.
     pub(crate) fn observe(
         &mut self,

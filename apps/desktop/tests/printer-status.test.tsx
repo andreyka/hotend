@@ -39,6 +39,8 @@ const setup = (change: Partial<PrinterLanSetup> = {}): PrinterLanSetup => ({
   access_code_store: "keychain",
   watching: true,
   access_code_present: true,
+  linked: true,
+  link: null,
   ...change,
 });
 

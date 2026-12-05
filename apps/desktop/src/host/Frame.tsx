@@ -15,7 +15,7 @@ import type { Stage } from "@/hotend/verdict";
 import { BrandMark, Wordmark } from "./BrandMark";
 import { useCore } from "./core-context";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { ResearchLimitsNotice } from "./pending-sections";
+import { PrinterListening, ResearchLimitsNotice } from "./pending-sections";
 
 const MOD = typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "⌘" : "Ctrl";
 
@@ -136,6 +136,7 @@ export function Frame() {
         </div>
       </header>
       <ResearchLimitsNotice />
+      <PrinterListening />
       <main className="min-h-0 flex-1">
         <ErrorBoundary>
           <Outlet />
