@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "kind": "holder",
+  "what": "A pocket or cradle that a thing sits in and is taken out of: a tool, a remote, a block on a desk or a wall.",
+  "required": [
+    {
+      "id": "fits",
+      "what": "The thing fits in its place",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "aspect": "room"
+        },
+        {
+          "requirement": "cavity_min"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did the thing go into its place without forcing?"
+    },
+    {
+      "id": "comes_out",
+      "what": "The thing comes out by hand",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "aspect": "way_out"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Could you take it out easily by hand?",
+      "cannot_check_allowed": true
+    }
+  ],
+  "optional": [
+    {
+      "id": "stays",
+      "what": "The thing stays in when the holder is moved",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "fit_class": "hold",
+          "aspect": "hold"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did the thing stay in when you moved or tilted the holder?"
+    },
+    {
+      "id": "mounts",
+      "what": "The holder mounts where it goes",
+      "proof_forms": [
+        {
+          "requirement": "fit"
+        },
+        {
+          "measure": true
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did the holder mount firmly where you put it?"
+    }
+  ],
+  "caveats": [
+    {
+      "id": "first_layer_squeeze",
+      "what": "A squashed first layer narrows the pocket at its base",
+      "families": "all"
+    },
+    {
+      "id": "creep_under_load",
+      "what": "A part that carries a load all the time slowly bends",
+      "families": [
+        "PLA",
+        "PETG"
+      ]
+    }
+  ],
+  "start": {
+    "recipes": [
+      "divider_tray",
+      "magnet_pocket"
+    ],
+    "cards": [
+      "peg_hole"
+    ]
+  },
+  "test_piece": {
+    "for": "fits",
+    "what": "A thin slice of the pocket at its tightest place"
+  },
+  "review": {
+    "views": [
+      "iso",
+      "top",
+      "front"
+    ],
+    "sections": [
+      "across the pocket at its narrowest"
+    ],
+    "look_for": [
+      "room all round the thing, or a fit that says why not",
+      "an open way for the thing to come out",
+      "a base that sits flat on the plate"
+    ]
+  },
+  "search": "the size of the thing it holds, from its maker"
+}

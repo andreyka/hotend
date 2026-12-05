@@ -12,6 +12,11 @@ that builds at its defaults in PLA and PETG. Only the docstring is searched, not
 and the words of the recipe's name and of its `Tags:` line count as name words, so "keyhole"
 or "magnet pocket" finds the recipe and an API question is not answered with recipes. The
 same size cut applies.
+
+Kind cards. Each card of `hotend_fit.kinds` is one entry of kind `kind`, named
+`hotend_fit.kinds.<kind>`, whose name words are "kind" and the kind, so `read_docs "kind case"`
+finds it first; its `doc` is the card in plain words (`hotend_fit.kinds.card_text`), cut at
+MAX_KIND_DOC_CHARS.
 """
 
 from __future__ import annotations
@@ -29,6 +34,9 @@ PACKAGES = ("build123d", "bd_warehouse", "hotend_fit")
 DISTRIBUTIONS = {"build123d": "build123d", "bd_warehouse": "bd-warehouse",
                  "hotend_fit": "hotend-python"}
 MAX_DOC_CHARS = 1600
+# A kind card is read whole: what a USE of the kind must declare does not fit the cut of an
+# API entry. The core shows a kind entry up to the same length (gateway/render.rs).
+MAX_KIND_DOC_CHARS = 3000
 # A name that has a query word only in another form than typed, while another entry is named
 # for that word, counts this much of a name match (search). A design choice: half is enough
 # to put `Hole` before `Face.make_holes` for "make a hole" and moves nothing else on the
@@ -158,7 +166,27 @@ def build_index() -> tuple[list[Entry], dict[str, str | None]]:
                     entries.append(entry)
             else:
                 entries += _module_entries(module, package)
+        if package_name == "hotend_fit":
+            entries += _kind_entries()
     return entries, versions
+
+
+def _kind_entries() -> list[Entry]:
+    """One entry per kind card of the installed hotend_fit (none without the module)."""
+    try:
+        from hotend_fit.kinds import card_text, cards
+    except ImportError:
+        return []
+    entries = []
+    for kind, card in cards().items():
+        doc = card_text(card)
+        title = f"kind {kind}"
+        counts: dict[str, int] = {}
+        for token in tokens(doc):
+            counts[token] = counts.get(token, 0) + 1
+        entries.append(Entry(f"hotend_fit.kinds.{kind}", "kind", "hotend_fit.kinds", "", doc,
+                             frozenset(tokens(title)), counts, _words(title)))
+    return entries
 
 
 RECIPES = "hotend_fit.recipes"
@@ -227,15 +255,16 @@ def search(entries: list[Entry], query: str, limit: int) -> list[dict]:
                 score += weight
             score += rarity * min(entry.doc_tokens.get(token, 0), 3) / 3
         if score > 0:
-            if entry.kind in ("class", "function", "recipe"):
+            if entry.kind in ("class", "function", "recipe", "kind"):
                 score *= 1.25
             scored.append((score, entry))
     scored.sort(key=lambda pair: (-pair[0], pair[1].name))
     results = []
     for score, entry in scored[:limit]:
         doc = entry.doc
-        if len(doc) > MAX_DOC_CHARS:
-            doc = doc[:MAX_DOC_CHARS].rsplit("\n", 1)[0] + "\n[...]"
+        cut = MAX_KIND_DOC_CHARS if entry.kind == "kind" else MAX_DOC_CHARS
+        if len(doc) > cut:
+            doc = doc[:cut].rsplit("\n", 1)[0] + "\n[...]"
         results.append({
             "name": entry.name, "kind": entry.kind, "module": entry.module,
             "signature": entry.signature, "doc": doc, "score": round(score, 3),

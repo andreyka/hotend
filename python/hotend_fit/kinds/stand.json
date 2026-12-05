@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "kind": "stand",
+  "what": "A stand that holds a device or object up, often at an angle, on a desk or shelf.",
+  "required": [
+    {
+      "id": "seat",
+      "what": "The device rests in its slot",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "aspect": "room"
+        },
+        {
+          "requirement": "cavity_min"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did the device sit in the stand without wobbling?"
+    },
+    {
+      "id": "stable",
+      "what": "The stand does not tip with the device on it",
+      "proof_forms": [
+        {
+          "test_piece": true
+        },
+        {
+          "measure": true
+        }
+      ],
+      "report": "Did the stand stay put when you touched the screen?",
+      "cannot_check_allowed": true
+    }
+  ],
+  "optional": [
+    {
+      "id": "cable_reaches",
+      "what": "The cable reaches the device's port",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "aspect": "keep_outs"
+        },
+        {
+          "measure": true
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Could you plug the cable in with the device on the stand?"
+    }
+  ],
+  "caveats": [
+    {
+      "id": "narrow_base",
+      "what": "A narrow or light base tips over with a heavy device",
+      "families": "all"
+    },
+    {
+      "id": "lip_breaks_on_layers",
+      "what": "A front lip printed across its layers snaps off",
+      "families": "all"
+    },
+    {
+      "id": "soft_sags",
+      "what": "A soft material sags under the device's weight",
+      "families": [
+        "TPU"
+      ]
+    }
+  ],
+  "start": {
+    "recipes": [
+      "device_stand",
+      "cable_slot"
+    ]
+  },
+  "test_piece": {
+    "for": "seat",
+    "what": "The slot and lip alone, a short length of them"
+  },
+  "review": {
+    "views": [
+      "left",
+      "iso",
+      "front"
+    ],
+    "look_for": [
+      "the device's weight over the base, not past its edge",
+      "a lip that holds the device's bottom edge",
+      "a path for the cable to the port"
+    ]
+  },
+  "search": "the device's size and weight, and where its port is"
+}

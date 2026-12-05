@@ -181,8 +181,15 @@ CARD = {
 }
 
 
+@pytest.fixture(autouse=True)
+def no_shipped_cards(monkeypatch):
+    """These tests read the rules on invented kinds: no shipped card takes part unless a test
+    asks for the invented one (`card`)."""
+    monkeypatch.setattr(kinds, "cards", dict)
+
+
 @pytest.fixture
-def card(monkeypatch):
+def card(monkeypatch, no_shipped_cards):
     parsed = kinds.parse_card(CARD, "holder")
     monkeypatch.setattr(kinds, "cards", lambda: {"holder": parsed})
     return parsed

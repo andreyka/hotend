@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "kind": "articulated",
+  "what": "A part with joints that move: a print-in-place toy, a hinge, an articulated figure.",
+  "required": [
+    {
+      "id": "moves",
+      "what": "The joints move freely after printing",
+      "proof_forms": [
+        {
+          "requirement": "fit"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did every joint move after printing, without breaking?"
+    },
+    {
+      "id": "holds_pose",
+      "what": "The joints hold a pose",
+      "proof_forms": [
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did the joints stay where you put them?",
+      "cannot_check_allowed": true
+    }
+  ],
+  "caveats": [
+    {
+      "id": "fused_joints",
+      "what": "Joints printed too close fuse together",
+      "families": "all"
+    },
+    {
+      "id": "small_pins_snap",
+      "what": "Small pins snap at the layer lines",
+      "families": "all"
+    },
+    {
+      "id": "wears_loose",
+      "what": "Joints wear loose with play",
+      "families": [
+        "PLA",
+        "PETG"
+      ]
+    }
+  ],
+  "start": {
+    "recipes": [
+      "hinge_pin"
+    ],
+    "cards": [
+      "peg_hole"
+    ]
+  },
+  "test_piece": {
+    "for": "moves",
+    "what": "One joint alone, printed in place"
+  },
+  "review": {
+    "views": [
+      "iso",
+      "front",
+      "top"
+    ],
+    "sections": [
+      "through a joint"
+    ],
+    "look_for": [
+      "a gap round every pin all along it",
+      "pins along the layers where they can",
+      "nothing that only support could hold up inside a joint"
+    ]
+  },
+  "search": "how such a toy or hinge is usually jointed"
+}

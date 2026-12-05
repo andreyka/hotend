@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "kind": "bracket",
+  "what": "A part that mounts to something and carries a load: a shelf bracket, a mount for a light, a camera or a tool.",
+  "required": [
+    {
+      "id": "mounts",
+      "what": "The holes line up with what it mounts to",
+      "proof_forms": [
+        {
+          "requirement": "fit"
+        },
+        {
+          "measure": true
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did the screws go in where they should, without forcing?"
+    },
+    {
+      "id": "carries",
+      "what": "It carries its load without bending or breaking",
+      "proof_forms": [
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did it hold the load for a day without bending?",
+      "cannot_check_allowed": true
+    }
+  ],
+  "optional": [
+    {
+      "id": "walls",
+      "what": "The walls are thick enough around the holes",
+      "proof_forms": [
+        {
+          "requirement": "wall_min"
+        },
+        {
+          "measure": true
+        }
+      ],
+      "report": "Did the bracket stay firm around the screws?"
+    }
+  ],
+  "caveats": [
+    {
+      "id": "load_across_layers",
+      "what": "A load that pulls the layers apart splits the part",
+      "families": "all"
+    },
+    {
+      "id": "creep",
+      "what": "A part under load all the time slowly bends",
+      "families": [
+        "PLA",
+        "PETG"
+      ]
+    },
+    {
+      "id": "head_pulls_through",
+      "what": "A screw head pulls through a thin wall",
+      "families": "all"
+    }
+  ],
+  "start": {
+    "recipes": [
+      "keyhole_hanger",
+      "heat_set_insert",
+      "teardrop_hole"
+    ],
+    "cards": [
+      "screw_boss",
+      "peg_hole"
+    ]
+  },
+  "test_piece": {
+    "for": "mounts",
+    "what": "The mounting face with its holes"
+  },
+  "review": {
+    "views": [
+      "iso",
+      "front",
+      "left"
+    ],
+    "sections": [
+      "through a mounting hole"
+    ],
+    "look_for": [
+      "the load along the layers, not pulling them apart",
+      "material round every hole",
+      "a fillet where the arm meets the mount"
+    ]
+  },
+  "search": "the hole spacing and screw size of what it mounts to"
+}

@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "kind": "enclosure",
+  "what": "A box around a circuit board or other electronics, with a lid, mounts inside and openings for its ports.",
+  "required": [
+    {
+      "id": "board_fits",
+      "what": "The board fits on its mounts",
+      "proof_forms": [
+        {
+          "requirement": "fit"
+        },
+        {
+          "requirement": "reference_fit",
+          "aspect": "room"
+        },
+        {
+          "requirement": "cavity_min"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did the board drop onto its mounts and line up with the holes?"
+    },
+    {
+      "id": "lid_closes",
+      "what": "The lid closes and stays shut",
+      "proof_forms": [
+        {
+          "requirement": "fit"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did the lid close fully and stay shut?"
+    },
+    {
+      "id": "ports_open",
+      "what": "Every port lines up with its opening",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "aspect": "keep_outs"
+        },
+        {
+          "test_piece": true
+        },
+        {
+          "measure": true
+        }
+      ],
+      "report": "Could you plug every cable in with the board inside?"
+    }
+  ],
+  "optional": [
+    {
+      "id": "cooling",
+      "what": "The board stays cool enough inside",
+      "proof_forms": [
+        {
+          "measure": true
+        }
+      ],
+      "report": "Did the box stay cool to the touch while the board ran?",
+      "cannot_check_allowed": true
+    },
+    {
+      "id": "walls",
+      "what": "The walls are thick enough",
+      "proof_forms": [
+        {
+          "requirement": "wall_min"
+        },
+        {
+          "measure": true
+        }
+      ],
+      "report": "Did the box feel firm when you held it?"
+    }
+  ],
+  "caveats": [
+    {
+      "id": "trapped_heat",
+      "what": "A closed box traps the board's heat",
+      "families": "all"
+    },
+    {
+      "id": "softens_near_heat",
+      "what": "PLA softens next to warm parts",
+      "families": [
+        "PLA"
+      ]
+    },
+    {
+      "id": "boss_splits",
+      "what": "A screw boss splits when the screw is driven in",
+      "families": "all"
+    }
+  ],
+  "start": {
+    "recipes": [
+      "board_on_standoffs",
+      "box_screw_lid",
+      "box_snap_lid",
+      "port_opening",
+      "heat_set_insert"
+    ],
+    "cards": [
+      "standoff",
+      "screw_boss",
+      "snap_lid",
+      "port_cutout",
+      "vent_grid"
+    ]
+  },
+  "test_piece": {
+    "for": "board_fits",
+    "what": "The floor with its mounts and one wall with its port openings"
+  },
+  "review": {
+    "views": [
+      "top",
+      "iso",
+      "front",
+      "back"
+    ],
+    "sections": [
+      "through the mounts",
+      "through a port opening"
+    ],
+    "look_for": [
+      "mounts under every hole of the board",
+      "an opening in front of every port",
+      "room for cables and plugs behind the openings",
+      "a way for heat to leave"
+    ]
+  },
+  "search": "the board's mechanical drawing: hole positions, outline and port positions"
+}

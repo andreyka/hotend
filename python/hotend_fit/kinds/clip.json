@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "kind": "clip",
+  "what": "A part that springs onto something and grips it: a cable clip, a bag clip, a clip onto a rail or an edge.",
+  "required": [
+    {
+      "id": "grips",
+      "what": "The clip grips its target and stays on",
+      "proof_forms": [
+        {
+          "requirement": "fit"
+        },
+        {
+          "requirement": "reference_fit",
+          "fit_class": "hold",
+          "aspect": "hold"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did the clip stay on what it grips?"
+    },
+    {
+      "id": "flexes",
+      "what": "The clip bends to go on without breaking",
+      "proof_forms": [
+        {
+          "test_piece": true
+        },
+        {
+          "measure": true
+        }
+      ],
+      "report": "Did the clip go on and off several times without cracking?",
+      "cannot_check_allowed": true
+    }
+  ],
+  "caveats": [
+    {
+      "id": "arm_across_layers",
+      "what": "An arm printed across its layers snaps where it bends",
+      "families": "all"
+    },
+    {
+      "id": "brittle",
+      "what": "A stiff, brittle material cracks after a few uses",
+      "families": [
+        "PLA"
+      ]
+    },
+    {
+      "id": "relaxes",
+      "what": "A clip left under load loosens over time",
+      "families": [
+        "PLA",
+        "PETG",
+        "TPU"
+      ]
+    }
+  ],
+  "start": {
+    "cards": [
+      "snap_hook"
+    ]
+  },
+  "test_piece": {
+    "for": "flexes",
+    "what": "One arm of the clip at full length"
+  },
+  "review": {
+    "views": [
+      "front",
+      "top",
+      "iso"
+    ],
+    "look_for": [
+      "arms that bend along their layers, not across them",
+      "a rounded root where the arm meets the body",
+      "a lead-in that lets the clip slide on"
+    ]
+  },
+  "search": "the size of what the clip goes on"
+}

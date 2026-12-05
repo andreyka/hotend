@@ -38,17 +38,21 @@ def build(p, ctx):
 
 USE = {"kind": "holder", "purpose": "keeps the block on the desk", "holds": "block",
        "characteristics": [
-           {"id": "room_all_round", "what": "The block sits with room all round",
+           {"id": "fits", "what": "The block sits with room all round",
             "feature": "pocket", "part": "tray",
             "proof": {"requirement": "seat", "aspect": "room"}},
-           {"id": "lifts_out", "what": "The block lifts out", "feature": "open top",
+           {"id": "comes_out", "what": "The block lifts out", "feature": "open top",
             "proof": {"requirement": "seat", "aspect": "way_out"}},
            {"id": "sized", "what": "The pocket is cut to the real block",
             "feature": "pocket", "proof": {"measure": "bh"}},
            {"id": "drop", "what": "Takes a knock", "feature": "walls",
             "proof": {"cannot_check": "nothing in Hotend tests a knock"}}],
        "caveats": [{"id": "dust", "what": "Dust gathers in the pocket",
-                    "accepted": "it is wiped clean"}]}
+                    "accepted": "it is wiped clean"},
+                   {"id": "first_layer_squeeze", "what": "The base of the pocket is narrowed",
+                    "accepted": "the room all round takes it"},
+                   {"id": "creep_under_load", "what": "A constant load bends it",
+                    "accepted": "the block rests on the floor of the pocket"}]}
 
 
 @pytest.fixture(scope="module")
@@ -88,6 +92,15 @@ def jobs(tmp_path_factory):
         (job / "model.py").write_text(
             case[:start] + "USE = " + json.dumps(CASE_USE) + case[end:], encoding="utf-8")
         specs[f"case_{family}"] = (job, False)
+    # The same case with its caveats left out: rebuilt, and written by the assistant.
+    for name, checks in (("case_gaps", {**ASKED_CHECKS}),
+                         ("case_written", {**ASKED_CHECKS, "require_use": True})):
+        request = build_request(checks=checks)
+        request["context"]["material"] = {"id": "pla-basic", "family": "PLA"}
+        job = prepare_job(root / name, request)
+        (job / "model.py").write_text(
+            case[:start] + "USE = " + json.dumps(CASE_BARE) + case[end:], encoding="utf-8")
+        specs[name] = (job, False)
     return run_all(specs)
 
 
@@ -109,10 +122,16 @@ CASE_USE = {"kind": "case", "holds": "sample_phone", "characteristics": [
      "proof": {"requirement": "grip", "aspect": "hold"}},
     {"id": "comes_out", "what": "The phone comes out by hand", "feature": "lip",
      "proof": {"requirement": "grip", "aspect": "way_out"}},
-    {"id": "buttons_free", "what": "The buttons stay free", "feature": "openings",
+    {"id": "openings_free", "what": "The buttons stay free", "feature": "openings",
      "proof": {"requirement": "grip", "aspect": "keep_outs"}}],
     "material": {"TPU": {"way": "stretch", "why": "soft"},
-                 "PLA": {"way": "spring_cuts", "why": "stiff"}}}
+                 "PLA": {"way": "spring_cuts", "why": "stiff"}},
+    "caveats": [
+        {"id": "stiff_lip", "what": "A stiff lip cracks", "accepted": "corner cuts let it spring"},
+        {"id": "loose_over_time", "what": "TPU grows loose", "accepted": "it is replaced"},
+        {"id": "lip_overhang", "what": "The lip overhangs", "accepted": "it prints face down"},
+        {"id": "heat_softens", "what": "PLA softens in heat", "accepted": "kept indoors"}]}
+CASE_BARE = {key: value for key, value in CASE_USE.items() if key != "caveats"}
 
 
 def test_the_characteristics_are_read_from_the_rows_of_the_same_build(jobs):
@@ -120,20 +139,24 @@ def test_the_characteristics_are_read_from_the_rows_of_the_same_build(jobs):
     assert result["status"] == "ok", result.get("error")
     brief = result["use_brief"]
     rows = {row["id"]: row for row in brief["characteristics"]}
-    assert list(rows) == ["room_all_round", "lifts_out", "sized", "drop"]
+    assert list(rows) == ["fits", "comes_out", "sized", "drop"]
     # Room and way out rest on a guessed size (bh), so neither is plainly checked.
-    assert rows["room_all_round"]["state"] == "on_guess"
-    assert rows["room_all_round"]["by"] == "contract:seat/room"
-    assert rows["room_all_round"]["next"] == "measure Block height"
-    assert rows["lifts_out"]["state"] == "on_guess"
+    assert rows["fits"]["state"] == "on_guess"
+    assert rows["fits"]["by"] == "contract:seat/room"
+    assert rows["fits"]["next"] == "measure Block height"
+    assert rows["comes_out"]["state"] == "on_guess"
     assert rows["sized"]["state"] == "to_measure" and rows["sized"]["next"] == (
         "measure Block height")
     assert rows["drop"]["state"] == "cannot_check" and rows["drop"]["proof"] == {
         "kind": "cannot_check", "ref": None, "aspect": None,
         "why": "nothing in Hotend tests a knock", "why_cut": False}
-    assert brief["caveats"] == [{"id": "dust", "what": "Dust gathers in the pocket",
-                                 "what_cut": False, "answer": "accepted", "ref": None,
-                                 "why": "it is wiped clean", "why_cut": False}]
+    assert brief["caveats"][0] == {"id": "dust", "what": "Dust gathers in the pocket",
+                                   "what_cut": False, "answer": "accepted", "ref": None,
+                                   "why": "it is wiped clean", "why_cut": False}
+    # The holder card's caveats for PLA are answered; nothing of the card is left out.
+    assert [c["id"] for c in brief["caveats"]] == [
+        "dust", "first_layer_squeeze", "creep_under_load"]
+    assert all(row["state"] != "not_declared" for row in brief["characteristics"])
     assert brief["needs"] == []
     # The declared thing was rebuilt in the check: its pocket has rows of its own.
     pockets = [c for c in result["checks"] if c["id"] == "reference_fit"
@@ -162,7 +185,7 @@ def test_a_tie_left_open_refuses_the_version_on_every_build(jobs):
     result = jobs["open_tie"].result
     assert result["status"] == "model_error"
     assert result["error"]["message"] == (
-        "USE characteristic room_all_round: proof requirement nope is not a requirement of "
+        "USE characteristic fits: proof requirement nope is not a requirement of "
         "CONTRACT")
 
 
@@ -195,8 +218,8 @@ def test_a_guessed_size_of_the_thing_is_a_guess_even_when_the_requirement_names_
     # The edge rounding is not given either; the room does not read it.
     assert pockets and pockets[0]["data"]["body_unverified"] == ["bw", "edge_radius"]
     rows = {row["id"]: row for row in result["use_brief"]["characteristics"]}
-    assert rows["room_all_round"]["state"] == "on_guess"
-    assert rows["room_all_round"]["next"] == "measure Block width"
+    assert rows["fits"]["state"] == "on_guess"
+    assert rows["fits"]["next"] == "measure Block width"
 
 
 def test_a_build_that_rewrites_its_param_specs_changes_nothing(jobs):
@@ -233,9 +256,29 @@ def test_the_device_case_reads_its_way_out_and_keep_outs(jobs, family, way):
     assert component and component[0]["data"]["keep_outs_examined"] > 0
     data = component[0]["data"]
     if data["collisions"] or data["keep_outs_covered"]:
-        assert rows["buttons_free"]["state"] == "not_met"
+        assert rows["openings_free"]["state"] == "not_met"
     elif data["keep_outs_not_handled"]:
-        assert rows["buttons_free"]["state"] == "question"
-        assert rows["buttons_free"]["next"].startswith("open the keep-outs of ")
+        assert rows["openings_free"]["state"] == "question"
+        assert rows["openings_free"]["next"].startswith("open the keep-outs of ")
     else:
-        assert rows["buttons_free"]["state"] in ("checked", "on_guess")
+        assert rows["openings_free"]["state"] in ("checked", "on_guess")
+    # The case card is met in full: no characteristic or caveat of it is left out.
+    assert all(row["state"] != "not_declared" for row in rows.values())
+    assert all(c["answer"] != "not_declared" for c in result["use_brief"]["caveats"])
+
+
+def test_the_kind_card_is_read_in_the_sandbox(jobs):
+    """The shipped card of the kind is found where the engine runs: its caveats left out are
+    rows of their own on a rebuild and refuse a write by the assistant, naming the card."""
+    rebuilt = jobs["case_gaps"].result
+    assert rebuilt["status"] == "ok", rebuilt.get("error")
+    caveats = {c["id"]: c["answer"] for c in rebuilt["use_brief"]["caveats"]}
+    assert caveats == {"stiff_lip": "not_declared", "lip_overhang": "not_declared",
+                       "heat_softens": "not_declared"}
+    written = jobs["case_written"].result
+    assert written["status"] == "model_error"
+    assert written["error"]["type"] == "UseError"
+    message = written["error"]["message"]
+    assert message.startswith("USE of kind case leaves out what its card requires: ")
+    assert "caveat stiff_lip" in message and "caveat loose_over_time" not in message
+    assert message.endswith('Read the card: read_docs "kind case"')

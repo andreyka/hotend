@@ -1,0 +1,137 @@
+{
+  "schema": 1,
+  "kind": "case",
+  "what": "A shell that fits around a device and keeps it in, with its buttons, ports and camera left free.",
+  "required": [
+    {
+      "id": "grips",
+      "what": "The lip keeps the device in",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "fit_class": "hold",
+          "aspect": "hold"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Did the device stay in when you shook the case gently upside down?"
+    },
+    {
+      "id": "comes_out",
+      "what": "The device comes out by hand",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "aspect": "way_out"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Could you take the device out by hand without forcing it?"
+    },
+    {
+      "id": "openings_free",
+      "what": "Buttons, ports and camera stay free",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "aspect": "keep_outs"
+        },
+        {
+          "test_piece": true
+        },
+        {
+          "measure": true
+        }
+      ],
+      "report": "Could you press every button and reach every port with the device in?"
+    }
+  ],
+  "optional": [
+    {
+      "id": "walls",
+      "what": "The walls are thick enough to protect the device",
+      "proof_forms": [
+        {
+          "requirement": "wall_min"
+        },
+        {
+          "measure": true
+        }
+      ],
+      "report": "Did the walls feel firm, without flexing where you hold the case?"
+    }
+  ],
+  "caveats": [
+    {
+      "id": "stiff_lip",
+      "what": "A stiff lip cracks or will not pass over the device",
+      "families": [
+        "PLA",
+        "PETG",
+        "ABS",
+        "ASA"
+      ]
+    },
+    {
+      "id": "loose_over_time",
+      "what": "A soft shell stretches and grows loose with use",
+      "families": [
+        "TPU"
+      ]
+    },
+    {
+      "id": "lip_overhang",
+      "what": "The lip overhangs and may sag or need support inside the case",
+      "families": "all"
+    },
+    {
+      "id": "heat_softens",
+      "what": "PLA softens in a hot car or in the sun",
+      "families": [
+        "PLA"
+      ]
+    }
+  ],
+  "ways": {
+    "TPU": "stretch",
+    "PLA": "spring_cuts",
+    "PETG": "spring_cuts",
+    "ABS": "split_frame",
+    "ASA": "split_frame"
+  },
+  "start": {
+    "recipes": [
+      "device_case"
+    ],
+    "cards": [
+      "spring_lip"
+    ]
+  },
+  "test_piece": {
+    "for": "grips",
+    "what": "A short strip of the lip with the pocket edge under it, printed first in the same material"
+  },
+  "review": {
+    "views": [
+      "iso",
+      "top",
+      "front",
+      "left"
+    ],
+    "sections": [
+      "across the lip at a long side",
+      "through a button opening"
+    ],
+    "look_for": [
+      "a lip that runs unbroken where it must hold",
+      "every opening over its button, port or lens",
+      "corner cuts on a stiff case where the lip must spring",
+      "walls with no thin spot behind a cut"
+    ]
+  },
+  "search": "the device's official dimensions and the positions of its buttons, ports and camera"
+}

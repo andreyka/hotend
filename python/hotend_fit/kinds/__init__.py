@@ -196,6 +196,40 @@ def card_for(kind: str) -> KindCard | None:
     return cards().get(kind)
 
 
+def card_text(card: KindCard) -> str:
+    """A card in plain words, as `read_docs "kind <kind>"` answers it: what the kind is, what
+    a USE of it must declare and with which proofs, the caveats to answer per family, the
+    usual way, where to start, the test piece worth declaring and what a review looks at."""
+    lines = [f"Kind {card.kind}: {card.what}",
+             "Required: declare each in USE under this id, proven by one of its forms."]
+    for item in card.required:
+        lines.append(f"- {item.id}: {item.what}. Proof: {item.forms_words()}.")
+    if card.optional:
+        lines.append("Optional: when declared, proven by one of its forms.")
+        for item in card.optional:
+            lines.append(f"- {item.id}: {item.what}. Proof: {item.forms_words()}.")
+    if card.caveats:
+        lines.append("Caveats: answer each that applies to the build's family, by handled_by "
+                     "(a characteristic) or accepted (why it does not matter here).")
+        for caveat in card.caveats:
+            families = "all" if caveat.families == "all" else ", ".join(caveat.families)
+            lines.append(f"- {caveat.id} ({families}): {caveat.what}.")
+    if card.ways:
+        lines.append("Usual way: " + ", ".join(f"{family} {way}"
+                                               for family, way in card.ways.items()) + ".")
+    start = [f"recipes {', '.join(card.start.recipes)}"] if card.start.recipes else []
+    start += [f"cards {', '.join(card.start.cards)}"] if card.start.cards else []
+    if start:
+        lines.append("Start from: " + "; ".join(start) + ".")
+    if card.test_piece is not None:
+        lines.append(f"Test piece worth declaring, for {card.test_piece.for_}: "
+                     f"{card.test_piece.what}.")
+    lines.append("A review looks at: " + "; ".join(card.review.look_for) + ".")
+    if card.search:
+        lines.append(f"Worth searching: {card.search}.")
+    return "\n".join(lines)
+
+
 def list_kinds() -> dict:
     """The kinds of USE and which have a card, with what each is (read_docs "kind <kind>"
     gives a card in full)."""
@@ -269,6 +303,7 @@ __all__ = [
     "KindCard",
     "card_error",
     "card_for",
+    "card_text",
     "cards",
     "list_kinds",
     "missing",
