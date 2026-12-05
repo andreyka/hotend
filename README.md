@@ -79,16 +79,39 @@ WSL2. There is no installer yet.
   level of later plans (`hotend print history`); a print reported fine can keep its sticking
   settings as proven (`hotend baseline keep`); the assistant is shown the results of the
   version line. In the window the report form is connected: the Print stage asks how a
-  print came out and keeps the report the same way.
+  print came out and keeps the report the same way. A report also answers, for each thing the
+  part must do, whether the print did it (yes, no or not tried), kept with what that row said
+  when it was printed. When a linked printer reports that a print Hotend followed has ended,
+  the window asks for a report of it, prefilled with what the printer said; the printer's word
+  is a hint, and the report is yours.
 - Guesses named at the decision to print: a size or an opening that rests on a guess is
   listed in the print review and the confirmation, with what to measure. Nothing is blocked.
 - Devices of your own: a device you own can be described in a file in the `devices` folder
   of Hotend's data folder. Hotend checks the file before it is used.
-- What a product is for: a script can say what the product is for and what it needs
-  (`USE`); the Proof list, the print review and the command line show it, each need marked
-  as not checked by Hotend yet. The print review also names the fit class of every pocket for
-  a real thing ("loose, drops in with room around it; nothing holds it in"), with or without
-  it. These are shape checks only: grip force, strength, wear and fusing are not computed.
+- What a product is for, the use contract: a script says what kind of thing the product is
+  (a kind card each for a case, a holder, a stand, a clip, a bracket, an enclosure and an
+  articulated part, with the ways such a thing is known to fail) and what it must do, each row
+  tied to one way of proving it: a check Hotend runs, a test piece to print, a size to
+  measure, or a plain "Hotend cannot check this". The Proof list, the print review (the use
+  table: each row, its state and the next step while it is open) and the command line show
+  it; a row that rests on a guess says so, and a report of a print can prove a row or show it
+  was not met. The print review also names the fit class of every pocket for a real thing
+  ("loose, drops in with room around it; nothing holds it in").
+- Checks for the use contract: whether a lip holds a thing in (two opposite sides held along
+  at least half of their straight length with no gap over 40%, or all four corners; where the
+  lip ends on a rounded edge of the thing, the check says the hold rests on a guess and asks
+  for the test piece), whether the material takes the heat of the place where the part is
+  used (a named place, or an assumed one the maker is asked about), and whether a stand stays
+  up with the thing on it, at a sparse and at a solid print, including a light tap on the
+  thing's face. Every threshold is a guess with its reason and is said as one. These are
+  shape and statics checks only: grip force, strength, friction, a soft material bending,
+  wear and fusing are not computed, and no message promises that a part holds.
+- A second look by your own model (the design review): on your click, the model you chose
+  gets pictures and two sections of the version, your own messages in the project and the
+  use contract's rows, and returns doubts. They are another model's words: they mark nothing
+  as checked and stop no print. Off until you agree in a dialog that says what is sent and
+  what one review costs on your key; at most 20 reviews start in 24 hours on one computer;
+  turned off again in Settings. Not offered with Ollama.
 - Test pieces: a region of a part can be printed alone first, to try an opening that rests
   on a guess. With the real Bambu Studio, a test piece of a synthetic shape has been sliced
   after its whole part, checked like any file and reviewed; none has been printed yet.
@@ -105,7 +128,10 @@ WSL2. There is no installer yet.
   announcements only and has not heard a real printer. Under WSL2's NAT networking expect an
   empty list; type the address and serial from the printer's network screen instead.
 - Read-only printer status (subscribe only; Hotend sends the printer no command) is tested
-  against a stand-in broker, not yet proven on a real printer.
+  against a stand-in broker and has read one real printer: it connected, signed in and
+  parsed a full report. Tying a report to a Hotend job by the name the printer reports rests
+  on one observation of that name; the window says how a job was matched, and a match by name
+  is never called the checked file.
 - TPU: Generic TPU from the outside holder of the main nozzle, on the Textured PEI Plate only
   (the other plates are refused until a TPU slice there is measured). Its outer wall is held to
   30 mm/s, leaning walls included. Three printer lines of its own (two in the start routine, the
@@ -158,6 +184,15 @@ WSL2. There is no installer yet.
 - Delivery for printers other than the Bambu Lab X2D. A Prusa profile can be sliced; its
   files are not checked or delivered yet.
 - Colour planning, organic shapes and mesh generation.
+
+**Updating and going back**
+
+This release changes the store in the data folder one way: once it has opened a data folder,
+an earlier release refuses that folder. To go back, restore a copy of the data folder made
+before the update. Otherwise stored data is read across builds: a build reads what it knows of
+data a newer build wrote and leaves the rest out; settings saved by an older build lose what it
+did not know, which comes back as its safe default in the newer build; a version made by a
+newer build may not rebuild in an older one.
 
 ## Quick start (Linux or WSL2, Ubuntu 24.04)
 
@@ -334,6 +369,12 @@ command could not run.
   chose (Keenable or Tavily). Queries can contain words from your messages. Keenable can be
   used without a key; such requests are identified by your internet address and are logged
   by the service (`docs/WEB_RESEARCH.md`, section 16).
+- A design review, only when you click Review the design after agreeing to it, sends to the
+  provider you chose, with your key: pictures and two sections of the version, your own
+  messages in the project sent before the version was built (not the assistant's replies),
+  the kind of thing, its card, the use contract's rows, and the names and outcomes of the
+  checks and the parameters. Never the project's name, notes, script or files, research notes
+  or tool results. The dialog says what one review costs.
 - The printer status listener talks to one printer on your own network, at the private
   address you set.
 - `hotend printer discover` opens UDP 2021 on all IPv4 interfaces (0.0.0.0) for at most 30 seconds when you run it and only receives: it never sends anything, and nothing listens otherwise.

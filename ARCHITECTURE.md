@@ -171,7 +171,11 @@ sequenceDiagram
 
 1. **Contract.** The agent states what the part must do: its parts and requirements, each
    with where the number came from. Guesses become questions for you, or research. The
-   printer and material come from your settings and are recorded with every version.
+   printer and material come from your settings and are recorded with every version. The
+   use contract says what kind of thing the part is (a kind card lists the ways such a thing
+   is known to fail) and ties each thing the part must do to one proof: a requirement Hotend
+   checks, a test piece, a size to measure, or a stated "cannot check". Each row's state comes
+   from its proof alone and is shown in the Proof list and the print review.
 2. **Research, when sizes are open.** Research is off until you agree once per source. With
    a search service (Keenable or Tavily), `web_search` and `web_fetch` are gateway tools the
    core carries out against that one host. With the model provider's own search, the
@@ -204,10 +208,18 @@ sequenceDiagram
    the build volume, no colliding parts, and `fit_pairs`, which measures every declared
    fit. Wall thickness is sampled on the mesh. Overhangs, bed contact and small features are
    warnings. A check returns pass, warn, fail or skipped, and one that could not run is
-   never a pass.
+   never a pass. For the use contract the engine also checks how a thing sits in its pocket
+   and whether a lip holds it, whether the material takes the heat of its place of use, and
+   whether a stand stays up with the thing on it. Their thresholds are named guesses; a
+   result that rests on one is a warning or "on a guess", never a pass that claims more.
 6. **Version.** Every build that finishes is stored as an immutable version, marked as
    passing or as failing its checks; only a passing version is offered for printing.
    Changing a slider is a new build and a new version, and reverting never deletes anything.
+7. **Design review, optional.** On the person's click, after their agreement, the core sends
+   one request with no tools to the person's own model: pictures and sections of the version,
+   the use contract's rows and the person's own messages, nothing else of the project. The
+   answer is read strictly as a short list of doubts; they change no check, row or gate. The
+   core starts at most 20 in 24 hours on one installation.
 
 ## From a part to a print
 
@@ -245,6 +257,10 @@ flowchart LR
 - **Printer status** is optional and read-only: with the access code and serial number you
   enter, the listener signs in to a printer at a private address on your network,
   subscribes to its report topic and publishes nothing. Its type has no publish method.
+  A report is tied to a Hotend job by the name of the file a hand-off placed, or, failing
+  that, by the job's label; layer counts that disagree rule a job out. When a followed job
+  ends, the window asks the person how the print came out; what the printer said is shown
+  as its own words and is never the report.
 - **Finding a printer** is optional and receive-only: `hotend printer discover` listens on
   UDP 2021 for the seconds asked (at most 30) and lists what announced itself, as unverified
   claims the person compares with the printer's own screen. It sends nothing and stores
@@ -280,6 +296,13 @@ printed, the exact sliced file is kept with it.
   calibration/<printer>.json calibration table
   proven-baselines.json      settings proven by a good print, per printer, plate, material
 ```
+
+**Across builds.** A new stored field has a default that is its safe value. A build reads
+what it knows of the settings, a version's stored result, a print layout and a print report
+that a newer build wrote, and leaves the rest out; every other error in stored data fails as
+before, and input from the engine, the agent or a caller is still refused on an unknown field.
+A change to the store's tables is one way: an older build refuses a data folder a newer one
+has opened, and going back means restoring a copy of the folder made before.
 
 Keys are not in the data folder. They live in the OS keychain or, if you choose, in the
 environment or in a file of your own that only the core reads.
