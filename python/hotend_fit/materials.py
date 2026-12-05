@@ -199,7 +199,11 @@ TAP_FORCE_WHY = "a firm tap on a touch screen is about 1 N"
 TAP_FACTOR = 1.5
 TAP_FACTOR_WHY = "the weight must outweigh a tap with room to spare"
 LEAN_MIN_DEG = 5.0
-LEAN_MIN_WHY = "a thing within 5 degrees of upright or flat is not pushed to one side by a tap"
+LEAN_MIN_WHY = ("a face this close to upright gives no telling which way is in, and one this "
+                "close to flat is not pushed sideways by a tap")
+FACE_SHARE = 0.5
+FACE_WHY = ("a phone, tablet or book is far thinner than it is wide; a thing at least half as "
+            "thick as it is wide has no face a finger presses on")
 STAND_PROVENANCE = "guessed"
 
 

@@ -381,7 +381,7 @@ def _on_guess(requirement: Any, answer: Answer, body: list[str], by: str, specs:
                            for name in others]
         return ON_GUESS, by, "measure " + ", ".join(words)
     if requirement.kind == "stability":
-        return ON_GUESS, by, "stand the print with the thing on it and tap the top"
+        return ON_GUESS, by, "stand the print with the thing on it and tap its face"
     return ON_GUESS, by, "print the fit gauge"
 
 

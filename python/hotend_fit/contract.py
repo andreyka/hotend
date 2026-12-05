@@ -266,7 +266,9 @@ class Stability(_Requirement):
     `mass` names the PARAMS entry with its weight in grams (listed in `params` too), else a
     component's stated mass counts; `parts` are the stand's parts (default: all). Worked out
     at a sparse and a solid print: met at both, on a guess at one, NOT met at neither (a
-    warning). Without a placed thing, a weight or a density: cannot check.
+    warning). A tap is checked against a flat thing whose face leans: it pushes into the
+    face, backwards on a steep stand and on a low one. Without a placed thing, a weight or a
+    density: cannot check.
 
         {"id": "stable", "kind": "stability", "reference": "phone", "mass": "phone_g",
          "params": ["phone_g"], "provenance": "measured"}"""

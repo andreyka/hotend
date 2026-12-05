@@ -1,7 +1,7 @@
 """Stand stability: the public sample phone (200 g, stated) leaning in a stand built as a
 plain plate of round sizes, through the engine; the statics on round numbers alone. A light
-stand passes the tap by the edge behind the phone; a short base behind it is NOT met; an
-upright phone is not tapped; a thing with no stated weight cannot be checked; a stand that
+stand passes the tap by the edge behind the phone, and still by the edge behind it when the
+phone lies back 60 degrees; a short base behind it is NOT met; an upright phone is not tapped; a thing with no stated weight cannot be checked; a stand that
 stays up only when printed solid is met on a guess. Invented shapes and numbers only."""
 
 from __future__ import annotations
@@ -14,9 +14,9 @@ import pytest
 from conftest import ASKED_CHECKS, build_request, prepare_job, run_all
 
 from hotend_engine.stability import (
+    face,
     footprint,
     inside_by,
-    lean,
     mesh_centre,
     stands,
     to_edge,
@@ -39,7 +39,7 @@ def build(p, ctx):
     # The phone's back centre, so that its lowest corner stays 1 mm over the plate.
     origin = Vector(%(x)g, 0, 6 + 65 * math.cos(t))
     pk.place(Location(Plane(origin, x_dir=(0, -1, 0), z_dir=front)))
-    return {"stand": Pos(%(base)g / 2, 0, 2.5) * Box(%(base)g, 70, 5)}
+    return {"stand": Pos(%(base)g / 2, 0, 2.5) * Box(%(base)g, %(width)g, 5)}
 '''
 PHONE = 'ctx.component("sample_phone")'
 BLOCK = 'ctx.thing("block", width="bw", height="bh", depth="bd")'
@@ -49,15 +49,21 @@ REQUIREMENT = {"id": "stable", "kind": "stability", "reference": "sample_phone",
                "provenance": "guessed"}
 
 CASES = {
-    # name: (thing, params, requirement changes, lean degrees, back centre x, base length)
+    # name: (thing, params, requirement changes, lean degrees, back centre x, base length,
+    # plate width)
     # The worked example: 80 deep, centre about 20 mm from the front, 60 from the back.
-    "worked": (PHONE, {}, {}, 25.0, 23.8, 80.0),
+    "worked": (PHONE, {}, {}, 25.0, 23.8, 80.0, 70.0),
     # The same phone with only 30 mm of base: about 10 mm behind its centre.
-    "short": (PHONE, {}, {}, 25.0, 23.8, 30.0),
+    "short": (PHONE, {}, {}, 25.0, 23.8, 30.0, 70.0),
+    # Lying back 60 degrees on a long plate: the face points up and forward, the tap still
+    # pushes backwards, against the edge at x = 140. On a plate wider than the phone, so
+    # that the plate under its back covers the camera area whole (the reference fit refuses
+    # a part cover).
+    "steep": (PHONE, {}, {}, 60.0, 62.0, 140.0, 100.0),
     # Upright in the middle of the plate: no tap.
-    "upright": (PHONE, {}, {}, 0.0, 45.0, 80.0),
+    "upright": (PHONE, {}, {}, 0.0, 45.0, 80.0, 70.0),
     # A declared block with no weight: cannot be checked.
-    "no_mass": (BLOCK, BLOCK_PARAMS, {"reference": "block"}, 25.0, 23.8, 80.0),
+    "no_mass": (BLOCK, BLOCK_PARAMS, {"reference": "block"}, 25.0, 23.8, 80.0, 70.0),
 }
 
 
@@ -65,12 +71,12 @@ CASES = {
 def jobs(tmp_path_factory):
     root = tmp_path_factory.mktemp("stability")
     specs = {}
-    for name, (thing, params, change, tilt, x, base) in CASES.items():
+    for name, (thing, params, change, tilt, x, base, width) in CASES.items():
         request = build_request(checks={**ASKED_CHECKS})
         request["context"]["material"] = {"id": "pla-basic", "family": "PLA"}
         job = prepare_job(root / name, request)
         model = STAND % {"params": repr(params), "thing": thing, "lean": tilt, "x": x,
-                         "base": base,
+                         "base": base, "width": width,
                          "requirement": json.dumps({**REQUIREMENT, **change})}
         (job / "model.py").write_text(model, encoding="utf-8")
         specs[name] = (job, False)
@@ -98,7 +104,19 @@ def test_the_worked_example_passes_the_tap_by_the_edge_behind(jobs):
     assert sparse["tap_nm"] == pytest.approx(0.067, abs=0.002)
     assert sparse["weight_nm"] > 1.5 * sparse["tap_nm"] and sparse["tip_deg"] > 15
     assert "The thresholds are guesses: 15 degrees" in row["message"]
-    assert "a 1 N tap at the thing's centre the way it leans" in row["message"]
+    assert "a 1 N tap at the thing's centre, into its face" in row["message"]
+
+
+def test_a_phone_lying_back_60_degrees_is_still_pushed_backwards(jobs):
+    row = _row(jobs["steep"].result)
+    found = row["data"]["stability"]
+    assert row["data"]["met"] is True, row["message"]
+    assert found["lean_deg"] == pytest.approx(60.0, abs=0.01)
+    assert found["lean_direction"] == pytest.approx([1.0, 0.0], abs=1e-6)
+    for fill in found["fills"].values():
+        assert fill["tap_checked"]
+        # The edge behind (x = 140), not the front edge (x = 0).
+        assert fill["back_mm"] == pytest.approx(140.0 - fill["centre"][0], abs=0.01)
 
 
 def test_a_short_base_behind_the_phone_is_not_met(jobs):
@@ -114,8 +132,9 @@ def test_an_upright_phone_is_not_tapped(jobs):
     row = _row(jobs["upright"].result)
     found = row["data"]["stability"]
     assert row["data"]["met"] is True and found["lean_direction"] is None
+    assert found["not_tapped"] == "upright"
     assert not any(fill["tap_checked"] for fill in found["fills"].values())
-    assert "so the tap is not checked" in row["message"]
+    assert "the tap is not checked: its face stands 0 degrees from upright" in row["message"]
 
 
 def test_a_thing_with_no_stated_weight_cannot_be_checked(jobs):
@@ -143,17 +162,42 @@ def test_the_footprint_and_the_distances():
     assert mesh_centre(cube, faces) == pytest.approx([1.0, 1.0, 1.0])
 
 
-def test_the_lean_of_a_placement():
-    t = math.radians(25.0)
+PHONE_SIZE = np.array([75.0, 150.0, 8.0])  # width, height, thickness along its own axes
+FACE = {"flat_share": 0.5, "near_deg": 5.0}
+
+
+def _placed(degrees: float, landscape: bool = False) -> np.ndarray:
+    """The rotation of a phone lying back `degrees` from upright, its face toward -x."""
+    t = math.radians(degrees)
     up, front = np.array([math.sin(t), 0, math.cos(t)]), np.array([-math.cos(t), 0, math.sin(t)])
-    rotation = np.column_stack([np.array([0.0, -1.0, 0.0]), up, front])
-    tilt, toward = lean(rotation, 5.0)
-    assert tilt == pytest.approx(25.0) and toward == pytest.approx([1.0, 0.0])
-    assert lean(np.eye(3), 5.0)[1] is None  # lying flat: its z axis is upright
-    near = math.radians(4.0)
-    upright = np.column_stack([[1, 0, 0], [0, math.cos(near), math.sin(near)],
-                               [0, -math.sin(near), math.cos(near)]])
-    assert lean(upright, 5.0)[1] is None
+    across = np.array([0.0, -1.0, 0.0])
+    if landscape:  # its long side across, its width up
+        return np.column_stack([up, -across, front])
+    return np.column_stack([across, up, front])
+
+
+def test_a_tap_pushes_into_the_face_on_a_steep_and_on_a_low_stand():
+    for degrees in (25.0, 60.0, 80.0):
+        tilt, toward, why = face(_placed(degrees), PHONE_SIZE, **FACE)
+        assert tilt == pytest.approx(degrees) and why is None
+        assert toward == pytest.approx([1.0, 0.0])  # backwards, never toward the user
+    # Its face normal taken the other way round gives the same push.
+    flipped = _placed(60.0) * np.array([1.0, 1.0, -1.0])
+    assert face(flipped, PHONE_SIZE, **FACE)[1] == pytest.approx([1.0, 0.0])
+    # Landscape: the thickness is still the thinnest axis.
+    tilt, toward, _ = face(_placed(60.0, landscape=True), PHONE_SIZE[[1, 0, 2]], **FACE)
+    assert tilt == pytest.approx(60.0) and toward == pytest.approx([1.0, 0.0])
+
+
+def test_no_tap_upright_flat_or_without_a_face():
+    assert face(_placed(4.0), PHONE_SIZE, **FACE)[1:] == (None, "upright")
+    assert face(np.eye(3), PHONE_SIZE, **FACE)[1:] == (None, "flat")  # lying on the table
+    assert face(_placed(86.0), PHONE_SIZE, **FACE)[1:] == (None, "flat")
+    cube = face(_placed(25.0), np.array([40.0, 40.0, 40.0]), **FACE)
+    assert cube == (None, None, "no_face")
+    # Half as thick as wide is the edge of flat.
+    assert face(_placed(25.0), np.array([40.0, 80.0, 20.0]), **FACE)[2] is None
+    assert face(_placed(25.0), np.array([40.0, 80.0, 21.0]), **FACE)[2] == "no_face"
 
 
 def test_the_worked_example_by_hand_and_one_fill_only():

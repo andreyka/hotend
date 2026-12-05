@@ -634,21 +634,22 @@ def _thing_mass(env: CheckEnv, requirement, pocket) -> tuple[float | None, str, 
 
 def _stability(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     """Whether the stand stays up with the thing on it (hotend_engine.stability): at a
-    sparse and a solid print, the lean before it tips and, when the thing leans, a tap at
-    its centre the way it leans. Never a failure: NOT met is a warning."""
+    sparse and a solid print, the lean before it tips and, when the thing has a face that
+    leans, a tap at its centre into that face. Never a failure: NOT met is a warning."""
     from build123d import CenterOf
 
     from hotend_fit import materials as m
     from hotend_fit.reference import _matrix_of
 
     from ..parts import density_g_cm3
-    from ..stability import footprint, lean, mesh_centre, stands
+    from ..stability import face, footprint, mesh_centre, stands
     from .reference_fit import pocket_reports
 
     found = {"tip_min_deg": m.TIP_MIN_DEG, "tip_why": m.TIP_MIN_WHY,
              "tap_n": m.TAP_FORCE_N, "tap_why": m.TAP_FORCE_WHY,
              "tap_factor": m.TAP_FACTOR, "tap_factor_why": m.TAP_FACTOR_WHY,
              "lean_min_deg": m.LEAN_MIN_DEG, "lean_why": m.LEAN_MIN_WHY,
+             "face_share": m.FACE_SHARE, "face_why": m.FACE_WHY,
              "fills_why": m.STAND_FILLS_WHY, "provenance": m.STAND_PROVENANCE}
     data = {"stability": found}
 
@@ -686,7 +687,9 @@ def _stability(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     rotation, translation = _matrix_of(pocket.at)
     reference = pocket.reference
     thing_centre = mesh_centre(reference.vertices, reference.triangles) @ rotation.T + translation
-    tilt, leaning = lean(rotation, m.LEAN_MIN_DEG)
+    extents = reference.vertices.max(axis=0) - reference.vertices.min(axis=0)
+    tilt, leaning, untapped = face(rotation, extents, flat_share=m.FACE_SHARE,
+                                   near_deg=m.LEAN_MIN_DEG)
     fills = {}
     for fill in m.STAND_FILLS:
         fills[f"{fill:g}"] = stands(
@@ -699,13 +702,22 @@ def _stability(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
                   "footprint": [[float(x), float(y)] for x, y in hull],
                   "floor_mm": floor, "lean_deg": tilt,
                   "lean_direction": None if leaning is None else [float(v) for v in leaning],
+                  "not_tapped": untapped,
                   "fills": fills, "holds_at": holds, "one_fill": 0 < len(holds) < len(fills)})
     numbers = "; ".join(_stand_words(fill, row, m) for fill, row in fills.items())
-    if leaning is None:
-        numbers += (f"; the thing leans {tilt:.0f} degrees, within {m.LEAN_MIN_DEG:g} of upright "
-                    f"or flat (a guess: {m.LEAN_MIN_WHY}), so the tap is not checked")
+    if untapped == "no_face":
+        numbers += (f"; the tap is not checked: '{requirement.reference}' has no flat face to "
+                    f"tap (a guess: {m.FACE_WHY})")
+    elif untapped == "upright":
+        numbers += (f"; the tap is not checked: its face stands {tilt:.0f} degrees from "
+                    f"upright, within {m.LEAN_MIN_DEG:g} (a guess: {m.LEAN_MIN_WHY}), so which "
+                    "way a tap pushes is not known")
+    elif untapped == "flat":
+        numbers += (f"; the tap is not checked: its face lies {90.0 - tilt:.0f} degrees from "
+                    f"flat, within {m.LEAN_MIN_DEG:g} (a guess: {m.LEAN_MIN_WHY}), so a tap "
+                    "does not push it sideways")
     numbers += (f". The thresholds are guesses: {m.TIP_MIN_DEG:g} degrees ({m.TIP_MIN_WHY}), "
-                f"a {m.TAP_FORCE_N:g} N tap at the thing's centre the way it leans "
+                f"a {m.TAP_FORCE_N:g} N tap at the thing's centre, into its face "
                 f"({m.TAP_FORCE_WHY}), outweighed {m.TAP_FACTOR:g} times ({m.TAP_FACTOR_WHY}); "
                 "the downward part of a tap is left out")
     if len(holds) == len(fills):

@@ -1103,14 +1103,18 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   where the reference fit placed it; a thing with no stated weight is never given a guessed
   one. At a fill it stays up when the combined centre lies so far inside every edge of the
   footprint that the stand leans at least 15 degrees before it tips, and when a tap does
-  not turn it: a tap on a screen pushes the thing backwards, the way it leans, so the tap
-  is a 1 N horizontal force at the height of the thing's centre in the direction its
-  upright axis (the one closest to vertical) leans, against the footprint edge on that
-  side, measured from the combined centre along that direction, and the weight's moment
-  must be at least 1.5 times the tap's. The downward part of a real tap is left out, which
-  errs on the safe side. A thing within 5 degrees of upright or flat does not lean: the tap
-  is not checked, with that reason, and only the tip counts (`TIP_MIN_DEG`, `TAP_FORCE_N`,
-  `TAP_FACTOR`, `LEAN_MIN_DEG`, guesses with their reasons in `data.stability`; the message
+  not turn it: a tap on a screen pushes into the thing's face. The thing has a face when it
+  is flat: its smallest extent of its own bounding box at most half of the middle one; the
+  face normal is that thinnest axis, taken pointing upward as placed. The tap is a 1 N
+  horizontal force at the height of the thing's centre, against the horizontal part of
+  that normal (into the face: backwards on a steep stand and on a low one, portrait or
+  landscape), against the footprint edge on that side, measured from the combined centre
+  along that direction, and the weight's moment must be at least 1.5 times the tap's. The
+  downward part of a real tap is left out, which errs on the safe side. The tap is not
+  checked, with the reason, and only the tip counts: for a thing with no flat face, a face
+  within 5 degrees of upright (which way is in is not known) and a face within 5 degrees
+  of flat (nothing to push sideways) (`TIP_MIN_DEG`, `TAP_FORCE_N`, `TAP_FACTOR`,
+  `LEAN_MIN_DEG`, `FACE_SHARE`, guesses with their reasons in `data.stability`; the message
   names the figures and says the thresholds are guesses). Met at both fills is a pass; at
   one only a warning, met on a guess (the fill decides it); at neither NOT met, a warning,
   never a failure. Without a placed thing, a stated weight or a density: not checkable,
@@ -1119,7 +1123,9 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   `centre`, `inside_mm`, `tip_deg`, `tips_at_angle`, `tap_checked`, and when checked
   `back_mm`, `weight_nm`, `tap_nm`, `tips_at_tap`; `stands`), `holds_at`, `one_fill`,
   `mass_g`, `mass_from`, `mass_provenance`, `density_g_cm3`, `stand_volume_mm3`,
-  `footprint`, `floor_mm`, `lean_deg`, `lean_direction`.
+  `footprint`, `floor_mm`, `lean_deg` (the face's angle from upright; null with no face),
+  `lean_direction` (the way a tap pushes; null when not tapped), `not_tapped` (`no_face`,
+  `upright`, `flat`, or null).
 `data` also has `requirement` (the id), `requirement_kind`, `provenance`, `params`, `parts`,
 `met` (true, false, or null when not measured), `question` and `note` (the requirement's), and
 for a `fit` or `reference_fit` its `fit_class` as declared (null for a `reference_fit` that

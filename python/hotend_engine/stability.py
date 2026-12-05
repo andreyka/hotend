@@ -9,12 +9,15 @@ docs/PROTOCOL.md section 4.6): plain statics on the built parts and the placed t
   the centre of its volume where the reference fit placed it.
 - Tip: the combined centre must lie so far inside every edge of the footprint that the stand
   leans at least the minimum angle before it tips.
-- Tap: a tap on a screen pushes the thing backwards, the way it leans. The tap is taken as a
-  horizontal force at the height of the thing's centre in the direction its upright axis
-  leans, against the footprint edge on that side, measured from the combined centre along
-  that direction; the weight's moment must outweigh the tap's by a factor. The downward part
-  of a real tap is left out, which errs on the safe side. A thing within a few degrees of
-  upright or flat does not lean: the tap is not checked, and only the tip counts.
+- Tap: a tap on a screen pushes into the thing's face. A thing has a face when it is flat:
+  its smallest extent at most a share of the middle one; the face normal is that thinnest
+  axis, taken pointing upward as placed. The tap is a horizontal force at the height of the
+  thing's centre, against the horizontal part of that normal (backwards, on a steep stand
+  and on a low one alike), against the footprint edge on that side, measured from the
+  combined centre along that direction; the weight's moment must outweigh the tap's by a
+  factor. The downward part of a real tap is left out, which errs on the safe side. Not
+  tapped, and only the tip counts: a thing with no flat face, and a face within a few
+  degrees of upright (which way is in is not known) or of flat (nothing to push sideways).
 
 Hotend does not compute friction, a soft material bending or a cable pulling. Every
 threshold is a guess with its reason (`hotend_fit.materials`).
@@ -90,19 +93,28 @@ def to_edge(point: np.ndarray, direction: np.ndarray, hull: np.ndarray) -> float
     return best
 
 
-def lean(rotation: np.ndarray, flat_deg: float) -> tuple[float, np.ndarray | None]:
-    """How far the placed thing leans from upright, in degrees, and the horizontal direction
-    its top leans (x, y), from the rotation of its placement (its axes as columns): its
-    upright axis is the one closest to vertical. No direction within `flat_deg` of upright
-    or flat."""
-    axes = rotation.T
-    up = axes[int(np.argmax(np.abs(axes[:, 2])))]
-    up = up if up[2] > 0 else -up
-    tilt = math.degrees(math.acos(min(1.0, float(up[2]) / float(np.linalg.norm(up)))))
-    across = up[:2]
-    if tilt < flat_deg or float(np.linalg.norm(across)) < 1e-9:
-        return tilt, None
-    return tilt, across / float(np.linalg.norm(across))
+def face(rotation: np.ndarray, extents: np.ndarray, *, flat_share: float,
+         near_deg: float) -> tuple[float | None, np.ndarray | None, str | None]:
+    """The face a tap presses on, from the rotation of the thing's placement (its axes as
+    columns) and its own extents along those axes: (the face's angle from upright in
+    degrees, the horizontal direction (x, y) a tap pushes the thing, why it is not tapped).
+    The thing is flat when its smallest extent is at most `flat_share` of the middle one;
+    its face normal is the thinnest axis, taken pointing upward, and a tap pushes against
+    the normal's horizontal part. Not tapped: `no_face` (not flat; no angle), `upright` (the
+    face within `near_deg` of vertical) or `flat` (within `near_deg` of horizontal)."""
+    order = np.argsort(np.asarray(extents, dtype=np.float64), kind="stable")
+    if extents[order[0]] > flat_share * extents[order[1]]:
+        return None, None, "no_face"
+    normal = np.asarray(rotation, dtype=np.float64)[:, order[0]]
+    normal = normal / float(np.linalg.norm(normal))
+    normal = normal if normal[2] >= 0 else -normal
+    tilt = math.degrees(math.asin(min(1.0, float(normal[2]))))
+    if tilt < near_deg:
+        return tilt, None, "upright"
+    if tilt > 90.0 - near_deg:
+        return tilt, None, "flat"
+    across = -normal[:2]
+    return tilt, across / float(np.linalg.norm(across)), None
 
 
 def mesh_centre(vertices: np.ndarray, triangles: np.ndarray) -> np.ndarray:
@@ -120,8 +132,8 @@ def stands(stand_g: float, stand_centre: np.ndarray, thing_g: float, thing_centr
            tap_n: float, tap_factor: float) -> dict:
     """Whether the stand of `stand_g` grams stays up with the thing on it: the combined
     centre, how far inside the footprint it lies, the angle the stand leans before it tips,
-    and (when the thing leans) the moments of its weight and of the tap about the edge on the
-    side the thing leans to."""
+    and (when the thing has a face to tap, `leaning` the way a tap pushes it) the moments of
+    its weight and of the tap about the edge on that side."""
     total = stand_g + thing_g
     centre = (stand_g * stand_centre + thing_g * thing_centre) / total
     inside = inside_by(centre[:2], hull)
