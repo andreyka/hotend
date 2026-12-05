@@ -81,7 +81,7 @@ pub enum LanError {
     NotAllowed(Ipv4Addr),
     /// Nothing answers at the address.
     #[error(
-        "the printer cannot be reached ({0}); check that it is switched on, on the same network, and in LAN Only mode"
+        "the printer cannot be reached ({0}); check that it is switched on and on the same network as this computer"
     )]
     Unreachable(String),
     /// The certificate is not this printer's.
@@ -97,7 +97,7 @@ pub enum LanError {
     AccessCodeRefused,
     /// The printer accepted the connection but sent no status.
     #[error(
-        "the printer accepted the connection but sent no status; check that Developer Mode is on"
+        "the printer accepted the connection but sent no status; it may be starting up or busy"
     )]
     NoReport,
     /// The profile's transport facts cannot be used.

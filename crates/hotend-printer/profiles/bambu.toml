@@ -377,7 +377,7 @@ source = "error codes (0700-8012)"
 kind = "print_error"
 code = 0x05024007
 meaning = "not_authorised"
-message = "The printer refused the command. Third-party control needs Developer Mode switched on at the printer, or use Bambu Connect instead."
+message = "The printer refused a command. This version of Hotend sends the printer none, so another program sent it; print with Bambu Connect."
 verified = false
 source = "public reports (print_error 84033543, a command refused outside Developer Mode)"
 

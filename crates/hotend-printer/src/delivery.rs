@@ -118,7 +118,7 @@ impl Capabilities {
     pub fn lan() -> Self {
         Self {
             kind: DeliveryKind::Lan,
-            name: "Direct control (Developer Mode)",
+            name: "Direct control over the network",
             sends_file: true,
             starts_print: true,
             controls_print: true,
@@ -136,7 +136,7 @@ impl Capabilities {
             ],
             cost: "The printer leaves Bambu Cloud: no Bambu Handy app, no MakerWorld print history, and Bambu gives no support in this mode. Anyone on the network with the access code can control the printer.",
             needs: vec![
-                "LAN Only mode and Developer Mode switched on at the printer",
+                "LAN Only mode and Developer Mode at the printer, which this version of Hotend does not use",
                 "The access code from the printer's screen",
                 "A USB drive in the printer",
             ],

@@ -407,7 +407,7 @@ fn outside_developer_mode_status_is_reported_and_the_start_is_refused_visibly() 
     };
     assert_eq!(problems[0].meaning.as_deref(), Some("not_authorised"));
     assert!(
-        problems[0].message.contains("Developer Mode"),
+        problems[0].message.contains("sends the printer none"),
         "{}",
         problems[0].message
     );

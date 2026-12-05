@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(cancelled.meaning.as_deref(), Some("cancelled"));
         assert!(!cancelled.blocking);
         let developer_mode = explain_print_error(0x0502_4007, &profile);
-        assert!(developer_mode.message.contains("Developer Mode"));
+        assert!(developer_mode.message.contains("sends the printer none"));
         assert_eq!(developer_mode.raw_code, "0502_4007");
         let unknown = explain_print_error(0x0C00_1234, &profile);
         assert!(unknown.blocking && unknown.message.contains("screen"));
