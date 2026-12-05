@@ -31,7 +31,7 @@ import { calibrationState, quantityWords, sharedEnding } from "@/hotend/calibrat
 import { plain } from "@/hotend/format";
 import { handoffFolderOf, windowsForm, withHandoffFolder } from "@/hotend/handoff";
 
-import { useCore, useHost, useHostStore } from "./core-context";
+import { useCore, useHost, useHostStore, usePending } from "./core-context";
 import { PrinterLanSection, ResearchSection } from "./pending-sections";
 import { AiSection, EffortRow, firstModel, healthCounts, HealthRows, MaterialSelect, PlateSelect, Row } from "./sections";
 import { H } from "./strings";
@@ -130,7 +130,48 @@ function Ai() {
       )}
       {value.kind === "ollama" ? null : <p className="t-ui max-w-[68ch] pt-1 text-app-text-2">{H.ai.never}</p>}
       {error && value.kind === "ollama" ? <ApiErrorCard error={error} className="mt-4" /> : null}
+      <DesignReviews />
       <WebResearch />
+    </div>
+  );
+}
+
+/**
+ * Design reviews in Settings, AI model: on for one provider and model only after the shell's
+ * own dialog, which the Print review opens before the first review; turned off here.
+ */
+function DesignReviews() {
+  const settings = useHost((state) => state.settings);
+  const refresh = useHost((state) => state.refresh);
+  const pending = usePending();
+  const [busy, setBusy] = useState(false);
+  const review = settings?.review;
+  const agreement = review !== null && typeof review === "object" && !Array.isArray(review) ? review : null;
+  const on = typeof agreement?.acknowledged_at_ms === "number";
+  const model = typeof agreement?.acknowledged_model === "string" ? agreement.acknowledged_model : "";
+  return (
+    <div className={cn(CARD, "mt-6 space-y-2")} data-testid="design-reviews">
+      <p className="t-ui-strong">{H.reviews.title}</p>
+      <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="design-reviews-state">
+        {on ? H.reviews.on(model) : H.reviews.off}
+      </p>
+      {on ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy || !pending.available}
+          data-testid="design-reviews-off"
+          onClick={() => {
+            setBusy(true);
+            void pending
+              .review_consent_withdraw()
+              .then(() => refresh())
+              .finally(() => setBusy(false));
+          }}
+        >
+          {H.reviews.turnOff}
+        </Button>
+      ) : null}
     </div>
   );
 }

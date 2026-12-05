@@ -1,4 +1,5 @@
-"""The agent process: serves one `agent.run` over stdin and stdout, then exits.
+"""The agent process: serves one `agent.run` or one `review.run` (a design review: one
+model request, hotend_agent/review.py) over stdin and stdout, then exits.
 
 Guarantees:
 - Standard output carries nothing but JSON-RPC lines. The descriptor is taken over at start
@@ -6,7 +7,8 @@ Guarantees:
 - Logs go to stderr and never contain a message body, a prompt, a tool argument or a result.
 - `agent.cancel` ends the run with `stop_reason: "cancelled"`, also when the run does not wind
   down by itself. When stdin closes the process stops at once, without an answer.
-- A second `agent.run` and unknown methods are answered with JSON-RPC errors.
+- A second run of either kind and unknown methods are answered with JSON-RPC errors. A
+  review in scripted mode is refused: a script stands in for a conversation, not a review.
 """
 
 from __future__ import annotations
@@ -77,10 +79,11 @@ def _hard_exit(code: int) -> None:
 async def _serve(channel: Channel, script_source: str | None) -> tuple[int, bool]:
     """Returns the exit code and whether a run is still going on that could not be stopped."""
     # Imported here: the channel answers within milliseconds, the agent stack takes longer.
+    from .review import ReviewSession
     from .runner import BadRunParams, Session
     from .scripted import ScriptError, load_script
 
-    session: Session | None = None
+    session: Session | ReviewSession | None = None
     task: asyncio.Task[dict[str, Any]] | None = None
     run_request_id: Any = None
     cancel_timer: asyncio.TimerHandle | None = None
@@ -124,15 +127,20 @@ async def _serve(channel: Channel, script_source: str | None) -> tuple[int, bool
             channel.respond(run_request_id, result)
             return 0, False
 
-        if incoming.method == "agent.run":
+        if incoming.method in ("agent.run", "review.run"):
             if session is not None:
                 channel.respond_error(incoming.id, INVALID_REQUEST, "a run is already going on")
                 continue
             try:
-                script = load_script(script_source) if script_source else None
-                session = Session(channel, incoming.params, script)
+                if incoming.method == "review.run":
+                    if script_source:
+                        raise BadRunParams("a review cannot run in scripted mode")
+                    session = ReviewSession(channel, incoming.params)
+                else:
+                    script = load_script(script_source) if script_source else None
+                    session = Session(channel, incoming.params, script)
             except (BadRunParams, ScriptError) as error:
-                log.warning("agent.run was refused: %s", type(error).__name__)
+                log.warning("%s was refused: %s", incoming.method, type(error).__name__)
                 channel.respond_error(incoming.id, INVALID_PARAMS, str(error))
                 return 2, False
             run_request_id = incoming.id
@@ -155,7 +163,7 @@ async def _serve(channel: Channel, script_source: str | None) -> tuple[int, bool
         else:
             channel.respond_error(
                 incoming.id, METHOD_NOT_FOUND,
-                "unknown method; the agent answers agent.run and agent.cancel",
+                "unknown method; the agent answers agent.run, review.run and agent.cancel",
             )
 
 

@@ -162,6 +162,25 @@ class BadRunParams(ValueError):
     """`agent.run` params that cannot be used; answered as JSON-RPC error -32602."""
 
 
+def model_error_text(error: ModelAPIError, transport: CoreTransport | None) -> str:
+    """A failed model request in words fit for the user: the core's refusal, the provider's
+    error with its own message, or that it could not be reached."""
+    refusal = transport.refusal if transport else None
+    if refusal is not None:
+        return f"Hotend did not send the request to the AI provider: {refusal.message}"
+    if isinstance(error, ModelHTTPError):
+        detail = ""
+        body = error.body
+        inner = body.get("error") if isinstance(body, dict) else None
+        message = (inner if isinstance(inner, dict) else body if isinstance(body, dict)
+                   else {}).get("message")
+        if isinstance(message, str) and message:
+            detail = f": {message[:300]}"
+        return f"The AI provider answered with an error (HTTP {error.status_code}){detail}"
+    return ("The AI provider could not be reached or the answer was cut off. "
+            "Check the connection and try again.")
+
+
 def _string(params: dict[str, Any], key: str) -> str:
     value = params.get(key)
     if not isinstance(value, str) or not value:
@@ -743,20 +762,7 @@ class Session:
         }
 
     def _model_error(self, error: ModelAPIError) -> str:
-        refusal = self._transport.refusal if self._transport else None
-        if refusal is not None:
-            return f"Hotend did not send the request to the AI provider: {refusal.message}"
-        if isinstance(error, ModelHTTPError):
-            detail = ""
-            body = error.body
-            inner = body.get("error") if isinstance(body, dict) else None
-            message = (inner if isinstance(inner, dict) else body if isinstance(body, dict)
-                       else {}).get("message")
-            if isinstance(message, str) and message:
-                detail = f": {message[:300]}"
-            return f"The AI provider answered with an error (HTTP {error.status_code}){detail}"
-        return ("The AI provider could not be reached or the answer was cut off. "
-                "Check the connection and try again.")
+        return model_error_text(error, self._transport)
 
     def _kept_web_results(self, messages: list[ModelMessage]) -> list[ModelMessage]:
         messages = without_unkept_web_results(

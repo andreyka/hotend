@@ -326,6 +326,14 @@ pub struct PrintReview {
     /// for a script without one, which shows `use_brief` alone. It never blocks the print.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_table: Option<crate::purpose::UseTable>,
+    /// The design reviewer's doubts about the version ([`crate::review`]), when a review was
+    /// made and its input is the version's as built now. They inform and never block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_review: Option<crate::review::DesignReview>,
+    /// Whether a design review can be asked for, and whether the person turned reviews on;
+    /// `None` without a provider that takes pictures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_offer: Option<crate::review::ReviewOffer>,
     /// The fit class of every pocket for a real thing, with what it means
     /// ([`crate::purpose::review_fits`]), with or without `USE`. Show them under
     /// [`crate::purpose::FITS_HEADING`], then [`crate::purpose::LIMITS`].
@@ -1658,6 +1666,8 @@ impl PrintService {
             proven: Vec::new(),
             use_brief: None,
             use_table: None,
+            design_review: None,
+            review_offer: None,
             fits: Vec::new(),
             test_piece: None,
             handoff: handoff_target,

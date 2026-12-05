@@ -513,6 +513,24 @@ export const S = {
     useTableLimits: "Checked means checked on the model, not on a print. None of this stops the print.",
     useTableMore: (count: number) => `and ${String(count)} more`,
   },
+  // The design review in the Print review: a second look by the person's own model, on
+  // their click, whose doubts never block. The core writes the doubts' lines.
+  designReview: {
+    heading: "Design review",
+    run: "Review the design",
+    again: "Review again",
+    running: "Reviewing the design… this can take a minute or two.",
+    asksFirst: (model: string) =>
+      `A second look by ${model} at this version's pictures, use contract, checks and parameters. Hotend asks before the first one.`,
+    offered: (model: string) => `A second look by ${model}. It costs a few cents on your key each time.`,
+    declined: "Design reviews stay off.",
+    ask: "Ask the assistant about these doubts",
+    preview: "This message goes to the assistant when you send it:",
+    send: "Send",
+    sending: "Sending…",
+    sent: "Sent to the assistant.",
+    cancel: "Cancel",
+  },
   proof: {
     title: "Proof",
     // Never "10 of 15": that reads as five failures. Problems first, then what passes.

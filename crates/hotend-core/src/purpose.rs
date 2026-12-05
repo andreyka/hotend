@@ -837,7 +837,7 @@ pub fn fit_lines(fits: &[ReviewFit]) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;

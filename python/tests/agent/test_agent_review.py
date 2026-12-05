@@ -1,0 +1,206 @@
+"""The design review's one request (hotend_agent/review.py), in process and through the real
+agent process, with canned Anthropic answers. No request leaves the process."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import threading
+from typing import Any
+
+import pytest
+from agent_canned import PROVIDERS, check_egress, error_reply
+from agent_fake_core import TOKEN, AgentProcess, LlmReply, in_process, sse
+
+from hotend_agent.review import MAX_IMAGES, ReviewSession
+from hotend_agent.runner import BadRunParams
+
+pytestmark = pytest.mark.timeout(120)
+
+PNG = bytes.fromhex("89504e470d0a1a0a") + b"\x01" * 200
+PNG_B64 = base64.b64encode(PNG).decode()
+INSTRUCTIONS = "You review a 3D-printable part for doubt only."
+TEXT = "Kind: case.\nPictures: iso, top; section XZ and section YZ through the centre.\n"
+ANSWER = '{"findings": [{"row": "general", "kind": "risk", "doubt": "It sags", "where": "iso"}]}'
+
+
+def params(**overrides: Any) -> dict[str, Any]:
+    value = {
+        "run_id": "run-1",
+        "provider": {"kind": "anthropic", "model": "claude-test",
+                     "base_url": "https://api.anthropic.com"},
+        "egress_token": TOKEN,
+        "instructions": INSTRUCTIONS,
+        "text": TEXT,
+        "images": [{"name": "iso", "png_b64": PNG_B64},
+                   {"name": "section XZ", "png_b64": PNG_B64}],
+        "max_output_tokens": 8000,
+    }
+    value.update(overrides)
+    return value
+
+
+def answer(text: str | None, stop_reason: str, thinking: str | None = None) -> LlmReply:
+    """One streamed Anthropic answer that ends with `stop_reason`."""
+    events: list[dict[str, Any]] = [{"type": "message_start", "message": {
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-test",
+        "content": [], "stop_reason": None, "stop_sequence": None,
+        "usage": {"input_tokens": 7900, "output_tokens": 1}}}]
+    index = 0
+    if thinking:
+        events += [
+            {"type": "content_block_start", "index": index,
+             "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
+            {"type": "content_block_delta", "index": index,
+             "delta": {"type": "thinking_delta", "thinking": thinking}},
+            {"type": "content_block_delta", "index": index,
+             "delta": {"type": "signature_delta", "signature": "sig"}},
+            {"type": "content_block_stop", "index": index},
+        ]
+        index += 1
+    if text:
+        events += [
+            {"type": "content_block_start", "index": index,
+             "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": index,
+             "delta": {"type": "text_delta", "text": text}},
+            {"type": "content_block_stop", "index": index},
+        ]
+    events += [{"type": "message_delta", "usage": {"output_tokens": 2100},
+                "delta": {"stop_reason": stop_reason, "stop_sequence": None}},
+               {"type": "message_stop"}]
+    data = sse(*events, named=True)
+    return LlmReply(chunks=[data[: len(data) // 2], data[len(data) // 2:]])
+
+
+async def review(llm: Any, **overrides: Any) -> tuple[dict[str, Any], Any]:
+    async with in_process(llm=llm) as (core, channel):
+        result = await ReviewSession(channel, params(**overrides)).run()
+        return result, core
+
+
+def test_one_request_carries_the_instructions_the_text_and_the_pictures_and_nothing_else():
+    case = PROVIDERS["anthropic"]
+    seen: list[dict[str, Any]] = []
+
+    def llm(request: dict[str, Any]) -> LlmReply:
+        seen.append(request)
+        return answer(ANSWER, "end_turn", thinking="Looking at the lip.")
+
+    result, core = asyncio.run(review(llm))
+    assert result == {
+        "text": ANSWER,
+        "finish_reason": "stop",
+        "usage": {"input_tokens": 7900, "output_tokens": 2100, "cache_read_tokens": 0,
+                  "cache_write_tokens": 0},
+    }
+    assert len(seen) == 1
+    assert check_egress(case, seen[0]) is None
+    body = json.loads(seen[0]["body"])
+    assert body["max_tokens"] == 8000
+    assert body["system"] in (INSTRUCTIONS, [{"type": "text", "text": INSTRUCTIONS}])
+    assert "tools" not in body and "tool_choice" not in body
+    assert "output_format" not in body and "output_config" not in body
+    assert body["stream"] is True
+    (message,) = body["messages"]
+    assert message["role"] == "user"
+    kinds = [block["type"] for block in message["content"]]
+    assert kinds == ["text", "text", "image", "text", "image"]
+    texts = [block["text"] for block in message["content"] if block["type"] == "text"]
+    assert texts == [TEXT, "Picture: iso", "Picture: section XZ"]
+    images = [block["source"] for block in message["content"] if block["type"] == "image"]
+    assert images == [{"type": "base64", "media_type": "image/png", "data": PNG_B64}] * 2
+    assert core.events == [] and core.tool_calls == [] and core.violations == []
+
+
+@pytest.mark.parametrize(("stop", "finish"), [("refusal", "content_filter"),
+                                              ("max_tokens", "length")])
+def test_a_refusal_and_a_cut_answer_come_back_with_their_finish(stop: str, finish: str):
+    text = None if stop == "refusal" else '{"findings": [{"row": "gen'
+    result, _ = asyncio.run(review(lambda _: answer(text, stop)))
+    assert result["finish_reason"] == finish
+    assert result["text"] == (text or "")
+    assert "error" not in result
+
+
+def test_a_provider_error_and_a_refusal_by_the_core_are_errors_sent_once():
+    case = PROVIDERS["anthropic"]
+    calls: list[int] = []
+
+    def failing(_: dict[str, Any]) -> LlmReply:
+        calls.append(1)
+        return error_reply(case, 400, "image too large")
+
+    result, _ = asyncio.run(review(failing))
+    assert result["error"].startswith("The AI provider answered with an error (HTTP 400)")
+    assert "image too large" in result["error"] and len(calls) == 1
+
+    result, _ = asyncio.run(review(lambda _: LlmReply(refuse=("denied", "not allowed now"))))
+    assert result == {"error": "Hotend did not send the request to the AI provider: "
+                               "not allowed now", "usage": {}}
+
+
+def test_cancel_ends_the_review():
+    started, release = threading.Event(), threading.Event()
+
+    def llm(_: dict[str, Any]) -> LlmReply:
+        reply = answer(ANSWER, "end_turn")
+        return LlmReply(chunks=reply.chunks, started=started, release=release)
+
+    async def scenario() -> dict[str, Any]:
+        async with in_process(llm=llm) as (_, channel):
+            session = ReviewSession(channel, params())
+            task = asyncio.create_task(session.run())
+            assert await asyncio.to_thread(started.wait, 20)
+            session.cancel()
+            result = await asyncio.wait_for(task, 5)
+            release.set()
+            return result
+
+    assert asyncio.run(scenario()) == {"error": "cancelled", "cancelled": True, "usage": {}}
+
+
+@pytest.mark.parametrize("change", [
+    {"instructions": ""},
+    {"instructions": "x" * 8001},
+    {"text": None},
+    {"images": []},
+    {"images": [{"name": "iso", "png_b64": PNG_B64}] * (MAX_IMAGES + 1)},
+    {"images": [{"name": "iso", "png_b64": base64.b64encode(b"GIF89a").decode()}]},
+    {"images": [{"name": "iso", "png_b64": "not base64!"}]},
+    {"images": [{"name": "../iso", "png_b64": PNG_B64}]},
+    {"images": [{"name": "iso", "png_b64": PNG_B64, "path": "/etc/passwd"}]},
+    {"provider": {"kind": "elsewhere", "model": "m", "base_url": "https://x"}},
+    {"egress_token": ""},
+])
+def test_unusable_review_params_are_refused_before_anything_is_sent(change: dict[str, Any]):
+    async def scenario() -> None:
+        async with in_process() as (core, channel):
+            with pytest.raises(BadRunParams):
+                ReviewSession(channel, params(**change))
+            assert core.llm_requests == []
+
+    asyncio.run(scenario())
+
+
+def test_the_agent_process_answers_review_run():
+    with AgentProcess(llm=lambda _: answer(ANSWER, "end_turn")) as agent:
+        agent.core.send({"jsonrpc": "2.0", "id": 1, "method": "review.run",
+                         "params": params()})
+        message = agent.core.result(60)
+        assert agent.wait() == 0
+    assert message["result"]["text"] == ANSWER
+    assert message["result"]["finish_reason"] == "stop"
+    assert agent.core.violations == []
+    assert ANSWER not in agent.stderr and INSTRUCTIONS not in agent.stderr
+
+
+def test_the_agent_process_refuses_a_review_in_scripted_mode(tmp_path):
+    with AgentProcess(script="builtin:cable_box_demo") as agent:
+        agent.core.send({"jsonrpc": "2.0", "id": 1, "method": "review.run",
+                         "params": params()})
+        message = agent.core.result(60)
+        assert agent.wait() == 2
+    assert message["error"]["code"] == -32602
+    assert agent.core.llm_requests == []

@@ -4,7 +4,8 @@
 //! The agent is a sandboxed child (agent profile: no network, no files beyond its runtime)
 //! that talks to the core over stdin and stdout, one JSON-RPC 2.0 message per line. The
 //! supervisor:
-//! - sends `agent.run` and waits for its result;
+//! - sends `agent.run` and waits for its result, or `review.run` for a design review
+//!   ([`AgentSupervisor::start_review`]: one model request, no tool);
 //! - answers `tool.call` through the [`Gateway`] and `llm.request` through the [`Egress`],
 //!   several at a time, each bound to this run's id;
 //! - forwards valid `agent.event` notifications to a broadcast channel;
@@ -202,6 +203,36 @@ pub struct RunRequest {
     /// history with this provider: the agent appends it to the maker's message, after the
     /// research notes. `None` leaves the parameter out.
     pub brief: Option<String>,
+    /// A design review ([`crate::review`]): the run sends `review.run` with this input instead
+    /// of `agent.run`, and answers no `tool.call`. Set by [`AgentSupervisor::start_review`].
+    pub review: Option<ReviewInput>,
+}
+
+/// What a design review sends: the fixed instructions, the input text and named PNG pictures.
+#[derive(Debug, Clone)]
+pub struct ReviewInput {
+    pub instructions: String,
+    pub text: String,
+    pub images: Vec<(String, Vec<u8>)>,
+}
+
+/// The result of `review.run`: the answer as it came, or why there is none. The core reads it
+/// ([`crate::review::outcome_of`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewAnswer {
+    #[serde(default)]
+    pub text: Option<String>,
+    /// `stop`, `length`, `content_filter`, ... as the agent library normalises them.
+    #[serde(default)]
+    pub finish_reason: Option<String>,
+    #[serde(default)]
+    pub usage: Value,
+    /// Why there is no answer: the core refused the request or the provider failed.
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub cancelled: bool,
 }
 
 /// Why the agent stopped.
@@ -259,9 +290,9 @@ enum Signal {
 
 /// A running agent. Dropping it stops the child.
 #[derive(Debug)]
-pub struct AgentRun {
+pub struct AgentRun<T = RunOutcome> {
     signal: watch::Sender<Signal>,
-    task: Option<JoinHandle<Result<RunOutcome, AgentError>>>,
+    task: Option<JoinHandle<Result<T, AgentError>>>,
 }
 
 /// Cancels a run from another task.
@@ -281,14 +312,14 @@ impl CancelHandle {
     }
 }
 
-impl AgentRun {
+impl<T> AgentRun<T> {
     /// A handle that can cancel this run.
     pub fn cancel_handle(&self) -> CancelHandle {
         CancelHandle(self.signal.clone())
     }
 
     /// Waits for the run to end. The child has exited when this returns.
-    pub async fn wait(mut self) -> Result<RunOutcome, AgentError> {
+    pub async fn wait(mut self) -> Result<T, AgentError> {
         let Some(task) = self.task.as_mut() else {
             return Err(AgentError::Abandoned);
         };
@@ -299,7 +330,7 @@ impl AgentRun {
     }
 }
 
-impl Drop for AgentRun {
+impl<T> Drop for AgentRun<T> {
     fn drop(&mut self) {
         if self.task.is_some() {
             let _ = self.signal.send(Signal::Kill);
@@ -346,6 +377,26 @@ impl AgentSupervisor {
         request: RunRequest,
         events: broadcast::Sender<RunEvent>,
     ) -> Result<AgentRun, AgentError> {
+        self.launch(request, events, |result| parsed(result, "agent.run"))
+    }
+
+    /// Spawns the agent child for one design review (`review.run`) and returns at once. The
+    /// caller must have opened the run with [`Egress::begin_run`]; `request.review` must be
+    /// set. The child may make model requests and nothing else.
+    pub fn start_review(&self, request: RunRequest) -> Result<AgentRun<ReviewAnswer>, AgentError> {
+        if request.review.is_none() {
+            return Err(AgentError::Protocol("a review needs its input".to_owned()));
+        }
+        let (events, _) = broadcast::channel(1);
+        self.launch(request, events, |result| parsed(result, "review.run"))
+    }
+
+    fn launch<T: Send + 'static>(
+        &self,
+        request: RunRequest,
+        events: broadcast::Sender<RunEvent>,
+        parse: fn(Value) -> Result<T, AgentError>,
+    ) -> Result<AgentRun<T>, AgentError> {
         let scratch = self.data.job_dir(&request.run_id)?;
         std::fs::create_dir(&scratch).map_err(|e| AgentError::Scratch(e.to_string()))?;
         // From here on the guard removes the scratch folder, after the launcher has gone.
@@ -363,7 +414,11 @@ impl AgentSupervisor {
             limits: self.limits.clone(),
             events,
         };
-        let task = tokio::spawn(run_loop(guard, request, context, watcher));
+        let task = tokio::spawn(async move {
+            run_loop(guard, request, context, watcher)
+                .await
+                .and_then(parse)
+        });
         Ok(AgentRun {
             signal,
             task: Some(task),
@@ -520,12 +575,23 @@ fn closed_error(status: Option<std::process::ExitStatus>, wall_seconds: u64) -> 
     }
 }
 
+/// The result of a run as `T`, or why it is malformed.
+fn parsed<T: serde::de::DeserializeOwned>(result: Value, method: &str) -> Result<T, AgentError> {
+    serde_json::from_value::<T>(result).map_err(|e| {
+        AgentError::Protocol(format!(
+            "the result of {method} is malformed: {}",
+            truncate(&e.to_string(), 200)
+        ))
+    })
+}
+
+/// Runs the child to its answer and returns the result object as it came.
 async fn run_loop(
     mut guard: JobGuard,
     request: RunRequest,
     context: RunContext,
     mut signal: watch::Receiver<Signal>,
-) -> Result<RunOutcome, AgentError> {
+) -> Result<Value, AgentError> {
     let no_pipes = || AgentError::Protocol("the agent has no stdio pipes".to_owned());
     let Some(child) = guard.child() else {
         return Err(no_pipes());
@@ -561,6 +627,26 @@ async fn run_loop(
     if let Some(brief) = &request.brief {
         run_message["params"]["brief"] = json!(brief);
     }
+    if let Some(review) = &request.review {
+        let images: Vec<Value> = review
+            .images
+            .iter()
+            .map(|(name, png)| json!({"name": name, "png_b64": BASE64.encode(png)}))
+            .collect();
+        run_message = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "review.run",
+            "params": {
+                "run_id": request.run_id,
+                "provider": {"kind": request.provider, "model": request.model,
+                             "base_url": request.base_url},
+                "egress_token": request.egress_token,
+                "instructions": review.instructions,
+                "text": review.text,
+                "images": images,
+                "max_output_tokens": request.max_output_tokens,
+            }
+        });
+    }
     let run_message = run_message.to_string();
     let _ = to_child.send(run_message).await;
 
@@ -570,7 +656,7 @@ async fn run_loop(
     let mut in_flight: JoinSet<()> = JoinSet::new();
     let mut protocol_errors = 0u32;
 
-    let outcome: Result<RunOutcome, AgentError> = loop {
+    let outcome: Result<Value, AgentError> = loop {
         let cancel_timer = async {
             match cancel_deadline.as_mut() {
                 Some(timer) => timer.await,
@@ -613,12 +699,10 @@ async fn run_loop(
                 limit: context.gateway.policy().max_refusals_per_run,
             }),
             _ = &mut deadline => break Err(AgentError::Timeout { seconds: context.limits.wall_seconds }),
-            _ = cancel_timer => break Ok(RunOutcome {
-                history: request.history.clone(),
-                stop_reason: StopReason::Cancelled,
-                usage: Value::Null,
-                error: None,
-                shape: None,
+            _ = cancel_timer => break Ok(if request.review.is_some() {
+                json!({"error": "cancelled", "cancelled": true})
+            } else {
+                json!({"history": request.history, "stop_reason": "cancelled"})
             }),
             changed = signal.changed() => {
                 let now = if changed.is_ok() { *signal.borrow() } else { Signal::Kill };
@@ -701,7 +785,7 @@ async fn read_stderr_tail(pipe: Option<tokio::process::ChildStderr>) -> String {
 
 enum Handled {
     Continue,
-    Finished(Result<RunOutcome, AgentError>),
+    Finished(Result<Value, AgentError>),
     Violation(String),
 }
 
@@ -725,7 +809,8 @@ async fn handle_message(
         .and_then(Value::as_str)
         .map(str::to_owned)
     else {
-        // A response. Only `agent.run` (id 1) carries a result the core uses.
+        // A response. Only `agent.run` or `review.run` (id 1) carries a result the core
+        // uses.
         return match id.as_ref().and_then(Value::as_u64) {
             Some(1) => {
                 if let Some(error) = message.get("error") {
@@ -735,13 +820,7 @@ async fn handle_message(
                         .unwrap_or("unknown error");
                     return Handled::Finished(Err(AgentError::Reported(truncate(text, 2000))));
                 }
-                let result = message.remove("result").unwrap_or(Value::Null);
-                Handled::Finished(serde_json::from_value::<RunOutcome>(result).map_err(|e| {
-                    AgentError::Protocol(format!(
-                        "the result of agent.run is malformed: {}",
-                        truncate(&e.to_string(), 200)
-                    ))
-                }))
+                Handled::Finished(Ok(message.remove("result").unwrap_or(Value::Null)))
             }
             Some(2) => Handled::Continue,
             _ => Handled::Violation("a response had an unknown id".to_owned()),
@@ -794,6 +873,15 @@ async fn handle_message(
         return Handled::Continue;
     }
     match method.as_str() {
+        "tool.call" if request.review.is_some() => {
+            reply(error_response(
+                &id,
+                JSONRPC_METHOD_NOT_FOUND,
+                "a design review has no tools",
+                None,
+            ));
+            return Handled::Violation("a review asked for a tool".to_owned());
+        }
         "tool.call" => {
             let params = match serde_json::from_value::<ToolCallParams>(params) {
                 Ok(params)

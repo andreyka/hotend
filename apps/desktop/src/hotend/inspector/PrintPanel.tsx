@@ -10,7 +10,20 @@ import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioRow } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { Guess, PrintJob, PrintReview, ProvenGuess, ReviewFit, SliceOutcome, UseTable, UseTableRow } from "@/lib/core";
+import type {
+  ApiError,
+  DesignReview,
+  Guess,
+  PrintJob,
+  PrintReview,
+  ProvenGuess,
+  ReviewFit,
+  ReviewOffer,
+  SliceOutcome,
+  UseTable,
+  UseTableRow,
+} from "@/lib/core";
+import { usePending } from "@/host/core-context";
 import { cn } from "@/lib/utils";
 
 import { AmsList, Swatch } from "../Ams";
@@ -615,6 +628,172 @@ function UseAndFits({ review }: { review: PrintReview }) {
   );
 }
 
+/** What the design review's actions do: ask the shell (its dialog first, when reviews are
+ *  off), and send the doubts to the assistant on the person's click. */
+export interface DesignReviewActions {
+  /** Turns reviews on in the shell's own dialog; true when the person agreed there. */
+  consent(): Promise<boolean>;
+  run(): Promise<DesignReview>;
+  send(message: string): Promise<void>;
+}
+
+function failureOf(thrown: unknown): string {
+  const error = thrown as Partial<ApiError> & { message?: unknown };
+  return typeof error.message === "string" ? error.message : String(thrown);
+}
+
+/**
+ * The design reviewer's doubts about the job's version, as the core wrote them (another
+ * model's words, quoted, one line each), and the button that asks for a review. A review runs
+ * only on the click, each time; the first one is asked for in the shell's own dialog. The
+ * doubts never change a row, a check or the confirmation; the person may send them to the
+ * assistant, shown first as they would go.
+ */
+export function DesignReviewView({
+  design,
+  offer,
+  actions,
+}: {
+  design: DesignReview | null;
+  offer: ReviewOffer | null;
+  actions: DesignReviewActions;
+}) {
+  // A review run here is shown until the panel is shown for another version (its key).
+  const [ran, setRan] = useState<DesignReview | null>(null);
+  const shown = ran ?? design;
+  const [state, setState] = useState<"idle" | "running" | "declined" | "preview" | "sending" | "sent">("idle");
+  const [failure, setFailure] = useState<string | null>(null);
+  const [consented, setConsented] = useState(offer?.consented ?? false);
+  if (offer === null && shown === null) return null;
+  const review = async () => {
+    setFailure(null);
+    try {
+      if (!consented) {
+        if (!(await actions.consent())) {
+          setState("declined");
+          return;
+        }
+        setConsented(true);
+      }
+      setState("running");
+      setRan(await actions.run());
+      setState("idle");
+    } catch (thrown) {
+      setFailure(failureOf(thrown));
+      setState("idle");
+    }
+  };
+  const message = shown?.message ?? null;
+  return (
+    <section className="space-y-1" data-testid="design-review">
+      <p className="t-ui-strong">{S.designReview.heading}</p>
+      {shown ? (
+        <ul className="t-ui space-y-0.5 text-app-text-2" data-testid="design-review-lines" data-outcome={shown.outcome}>
+          {shown.lines.map((line, index) => (
+            <li key={`${String(index)}:${line}`} className={index === 0 ? "text-app-text" : undefined}>
+              {line}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {message !== null && state === "preview" ? (
+        <div className="space-y-2" data-testid="design-review-preview">
+          <p className="t-caption text-app-text-2">{S.designReview.preview}</p>
+          <pre className="t-ui max-h-64 overflow-auto whitespace-pre-wrap rounded border border-app-line p-2" data-testid="design-review-message">
+            {message}
+          </pre>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              data-testid="design-review-send"
+              onClick={() => {
+                setState("sending");
+                actions.send(message).then(
+                  () => setState("sent"),
+                  (thrown: unknown) => {
+                    setFailure(failureOf(thrown));
+                    setState("preview");
+                  },
+                );
+              }}
+            >
+              {S.designReview.send}
+            </Button>
+            <Button size="sm" variant="outline" data-testid="design-review-cancel" onClick={() => setState("idle")}>
+              {S.designReview.cancel}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {state === "sending" ? <p className="t-ui text-app-text-2">{S.designReview.sending}</p> : null}
+      {state === "sent" ? (
+        <p className="t-ui" role="status" data-testid="design-review-sent">
+          {S.designReview.sent}
+        </p>
+      ) : null}
+      {state === "running" ? (
+        <p className="t-ui flex items-center gap-2 text-app-text-2" role="status" data-testid="design-review-running">
+          <Spinner /> {S.designReview.running}
+        </p>
+      ) : null}
+      {state === "declined" ? (
+        <p className="t-ui text-app-text-2" role="status" data-testid="design-review-declined">
+          {S.designReview.declined}
+        </p>
+      ) : null}
+      {failure !== null ? (
+        <p className="t-ui text-app-text" role="alert" data-testid="design-review-failure">
+          {failure}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        {offer !== null ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={state === "running" || state === "sending"}
+            data-testid="design-review-run"
+            onClick={() => {
+              void review();
+            }}
+          >
+            {shown ? S.designReview.again : S.designReview.run}
+          </Button>
+        ) : null}
+        {message !== null && (state === "idle" || state === "declined") ? (
+          <Button size="sm" variant="outline" data-testid="design-review-ask" onClick={() => setState("preview")}>
+            {S.designReview.ask}
+          </Button>
+        ) : null}
+      </div>
+      {offer !== null && !shown ? (
+        <p className="t-caption text-app-text-2">
+          {consented ? S.designReview.offered(offer.model) : S.designReview.asksFirst(offer.model)}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** The design review of the job's version, with the shell's commands and the conversation. */
+function DesignReviewSection({ review }: { review: PrintReview }) {
+  const pending = usePending();
+  const sendMessage = useHotend((state) => state.sendMessage);
+  const { project_id: projectId, version } = review.job;
+  return (
+    <DesignReviewView
+      key={`${projectId}:${String(version)}`}
+      design={review.design_review ?? null}
+      offer={pending.available ? (review.review_offer ?? null) : null}
+      actions={{
+        consent: async () => (await pending.review_consent_ask(projectId, version)).agreed,
+        run: () => pending.review_run(projectId, version),
+        send: (message) => sendMessage(message),
+      }}
+    />
+  );
+}
+
 function ReviewPanel() {
   const review = useHotend((state) => state.review);
   const reviewing = useHotend((state) => state.reviewing);
@@ -687,6 +866,7 @@ function ReviewPanel() {
       <Guesses review={review} />
       <ProvenGuesses proven={review.proven ?? []} />
       <UseAndFits review={review} />
+      <DesignReviewSection review={review} />
       <WebNumbers review={review} />
       {plates > 1 ? (
         <p className="t-ui flex gap-2 text-app-text" data-testid="more-plates">

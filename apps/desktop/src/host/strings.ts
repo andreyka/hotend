@@ -204,6 +204,14 @@ export const H = {
     stopListening: "Stop listening",
     stopNote: "Hotend listens again the next time the window opens, or when you press Follow the printer.",
   },
+  // The design review (Settings, AI model): turned on from the Print review in the shell's
+  // own dialog, turned off here.
+  reviews: {
+    title: "Design reviews",
+    on: (model: string) => `On for ${model}. A review runs only when you click Review the design in the Print review.`,
+    off: "Off. The Print review asks you before the first one.",
+    turnOff: "Turn off design reviews",
+  },
   // Where web research comes from (Settings, AI model).
   research: {
     title: "Web research",

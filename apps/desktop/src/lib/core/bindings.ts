@@ -184,6 +184,18 @@ export const commands = {
 	research_consent_ask: (source: SearchSource, options?: InvokeOptions) => __TAURI_INVOKE<ResearchConsentAnswer>("research_consent_ask", { source }, options),
 	/**  Withdraws the agreement to web research. */
 	research_consent_withdraw: (options?: InvokeOptions) => __TAURI_INVOKE<null>("research_consent_withdraw", undefined, options),
+	/**
+	 *  Shows Hotend's own dialog, outside the page, with what a design review of this version
+	 *  sends, to whom and at what cost; reviews are turned on only if the person agrees there.
+	 */
+	review_consent_ask: (projectId: string, version: number, options?: InvokeOptions) => __TAURI_INVOKE<ReviewConsentAnswer>("review_consent_ask", { projectId, version }, options),
+	/**  Turns design reviews off. */
+	review_consent_withdraw: (options?: InvokeOptions) => __TAURI_INVOKE<null>("review_consent_withdraw", undefined, options),
+	/**
+	 *  A design review of a version by the chosen model, on the person's click. Needs their
+	 *  agreement; the doubts it returns never block anything.
+	 */
+	review_run: (projectId: string, version: number, options?: InvokeOptions) => __TAURI_INVOKE<DesignReview>("review_run", { projectId, version }, options),
 	/**  A project's web research: its state, and what it used and has left of each cap. */
 	research_status: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<ResearchStatus>("research_status", { projectId }, options),
 	/**
@@ -441,6 +453,28 @@ export type DeliveryInfo = {
 	cannot: string[],
 	cost: string,
 	needs: string[],
+};
+
+/**
+ *  The design reviewer's doubts about a version (`hotend_core::review::DesignReview`): another
+ *  model's words, one plain line each, quoted. They inform and never block.
+ */
+export type DesignReview = {
+	/**  `ok`, `refused`, `cut`, `unreadable` or `provider_error`; only `ok` has findings. */
+	outcome: string,
+	model: string,
+	at_ms: number,
+	findings: ReviewFinding[],
+	/**
+	 *  What the window and the terminal show: the heading, one line per doubt (or the
+	 *  outcome's sentence), and what the doubts are not.
+	 */
+	lines: string[],
+	/**
+	 *  What the window's action shows and, on the person's click, sends to the assistant;
+	 *  `null` without findings.
+	 */
+	message: string | null,
 };
 
 export type DocEntry = {
@@ -1135,6 +1169,16 @@ export type PrintReview = {
 	 */
 	use_table?: UseTable | null,
 	/**
+	 *  The design reviewer's doubts about the version, when a review was made and its input
+	 *  is the version's as built now; absent otherwise. They never block the print.
+	 */
+	design_review?: DesignReview | null,
+	/**
+	 *  Whether a design review can be asked for, and whether the person turned reviews on;
+	 *  absent without a provider that takes pictures.
+	 */
+	review_offer?: ReviewOffer | null,
+	/**
 	 *  The fit class of every pocket for a real thing, with what it means, with or without
 	 *  `USE`.
 	 */
@@ -1526,6 +1570,25 @@ export type ResearchStatus = {
 };
 
 /**
+ *  What `review_consent_ask` answers: whether the person turned design reviews on in the
+ *  native dialog.
+ */
+export type ReviewConsentAnswer = {
+	agreed: boolean,
+};
+
+/**  One doubt of a [`DesignReview`] (`hotend_core::review::Finding`). */
+export type ReviewFinding = {
+	/**  A characteristic id, `caveat:<id>`, or `general`. */
+	row: string,
+	/**  `unproven`, `contradiction`, `missing` or `risk`. */
+	kind: string,
+	doubt: string,
+	/**  The view or section it points to. */
+	where: string | null,
+};
+
+/**
  *  The fit class of one pocket for a real thing in the Print review
  *  (`hotend_core::purpose::ReviewFit`).
  */
@@ -1538,6 +1601,13 @@ export type ReviewFit = {
 	resolved_as: string | null,
 	/**  What the class means for the thing. */
 	meaning: string,
+};
+
+/**  Whether the Print review offers a design review (`hotend_core::review::ReviewOffer`). */
+export type ReviewOffer = {
+	/**  Whether the person turned reviews on for the chosen provider and model. */
+	consented: boolean,
+	model: string,
 };
 
 /**
@@ -1650,6 +1720,12 @@ export type Settings = {
 	 *  the window: `settings_set` keeps the core's, whatever is sent here.
 	 */
 	research?: Value,
+	/**
+	 *  The person's agreement to design reviews (`hotend_core::settings::ReviewSettings`):
+	 *  `acknowledged_at_ms`, `acknowledged_provider`, `acknowledged_model`. Read only for the
+	 *  window: `settings_set` keeps the core's, whatever is sent here.
+	 */
+	review?: Value,
 	/**
 	 *  The diameter of the nozzle fitted to the printer: 0.2, 0.4, 0.6 or 0.8 mm; `null`
 	 *  until the person says, and 0.4 mm is then assumed.

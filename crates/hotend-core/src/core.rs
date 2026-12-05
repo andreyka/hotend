@@ -1633,7 +1633,16 @@ impl Core {
                 .use_brief
                 .as_deref()
                 .and_then(|brief| crate::purpose::use_table(brief, &review.proven));
+            // The design reviewer's doubts, while its input is this version's as built now.
+            review.design_review =
+                self.design_review_of(project_id, version, &detail.result, &review.proven);
         }
+        review.review_offer = self
+            .inner
+            .modeler
+            .settings()
+            .ok()
+            .and_then(|settings| Self::review_offer(&settings));
         // A test piece: which one, and its share of the whole version's print time.
         review.test_piece = self.review_test_piece(&review);
         // The report of an earlier print this version was made to answer, if any.
@@ -3053,6 +3062,7 @@ impl Core {
             research: research.agent,
             max_output_tokens: grant.max_output_tokens,
             brief: brief.filter(|_| brief_fresh),
+            review: None,
         };
         // The link to the report this message answers is written before the run starts: a
         // version the run makes can then always be traced to it.
@@ -3544,6 +3554,8 @@ fn history_key<'a>(
     }
     Ok((printer_id, plate_type, material_id))
 }
+
+mod review_ops;
 
 #[cfg(test)]
 mod failed_runs_note_tests {

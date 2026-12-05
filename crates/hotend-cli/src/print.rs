@@ -250,6 +250,13 @@ pub fn shown_text(review: &PrintReview) -> String {
             line(row);
         }
     }
+    // The design reviewer's stored doubts about this version as it is, as the window shows
+    // them; the terminal runs no review.
+    if let Some(design) = &review.design_review {
+        for row in &design.lines {
+            line(row.clone());
+        }
+    }
     for fit in hotend_core::purpose::fit_lines(&review.fits) {
         line(fit);
     }
@@ -1164,6 +1171,31 @@ mod tests {
                  lip cracks\": handled by \"Comes out\"\nAssumptions:\n- \"PLA softens\": \
                  assumed, because \"indoors\"\n{}\n",
                 hotend_core::purpose::USE_TABLE_LIMITS
+            )),
+            "{shown}"
+        );
+    }
+
+    /// The design reviewer's stored doubts are printed after the use table, as the window
+    /// shows them.
+    #[test]
+    fn the_stored_doubts_are_printed() {
+        let mut shown_review = review("Print file \"plate_1.gcode.3mf\".");
+        assert!(!shown_text(&shown_review).contains(hotend_core::review::REVIEW_HEADING));
+        let record: hotend_core::review::ReviewRecord = serde_json::from_value(serde_json::json!({
+            "version": 1, "provider": "anthropic", "model": "claude-fable-5-2", "views": [],
+            "input_sha256": "h", "outcome": "ok",
+            "findings": [{"row": "general", "kind": "risk", "doubt": "The back may warp",
+                          "where": "iso"}]
+        }))
+        .unwrap();
+        shown_review.design_review = Some(hotend_core::review::DesignReview::of(&record, None));
+        let shown = shown_text(&shown_review);
+        assert!(
+            shown.contains(&format!(
+                "Reviewer's doubts (claude-fable-5-2):\n- general: \"The back may warp\" (risk, \
+                 in iso)\n{}\n",
+                hotend_core::review::REVIEW_LIMITS
             )),
             "{shown}"
         );

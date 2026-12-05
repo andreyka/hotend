@@ -1386,7 +1386,9 @@ double quotes, with every double quote in it turned into a single one.
   The model's words are quoted data, one plain line each; each list has at most 24 lines and
   counts the rest. No row says the part fits or holds; a checked row says it was checked on
   the model. The native confirmation shows one line of counts only, `Use: <n>
-  characteristic(s), <n> open, <n> assumption(s)`, with no text of the model.
+  characteristic(s), <n> open, <n> assumption(s)`, with no text of the model; while a design
+  review of the version is shown (section 8.2, "The design review") and read well (`ok`), the
+  line goes on `, <n> reviewer doubt(s)`, a count and no doubt's words.
 - The assistant's build report (`write_model_code`, `set_parameter`), after the check table:
   `use: none declared; add USE (read_docs "use contract")` without `USE`, otherwise
   `use: <kind> for "<purpose>"`, then for a `USE` with needs (the older form)
@@ -2436,6 +2438,37 @@ asks for it, calls `propose_print`. It needs a slicer for the two `slice` calls 
 `python -m hotend_agent.evals --scripted` configure the fake slicer). What the gateway
 answered to each of its calls is recorded in
 `python/tests/agent/fixtures/cable_box_print_demo_results.json`.
+
+### 5.3 The design review (`review.run`)
+
+The same process serves one `review.run` instead of an `agent.run`
+(`hotend_agent/review.py`): one streamed model request through the egress, with no tools, no
+tool choice, no output format and no history. Params: `run_id`, `provider {kind, model,
+base_url}`, `egress_token`, `max_output_tokens`, `instructions` (the system prompt, at most
+8 000 characters), `text` (at most 16 000) and `images`, a list of at most 8 `{name,
+png_b64}` (PNG, at most 2 MiB each; a name is letters and spaces, at most 24). The one user
+message is the text, then for each picture `Picture: <name>` and the picture. Anything else
+is refused (-32602, exit 2), and so is a review in scripted mode. The result is `{text,
+finish_reason, usage}`, or `{error, usage}` when the egress refused the request or the
+provider failed; `agent.cancel` ends it with `{error: "cancelled", cancelled: true}`. The
+process judges nothing of the answer and logs none of the instructions, text, pictures or
+answer; a `tool.call` during a review is refused by the core.
+
+The core sends (`review::input_text`, `review::views_for`): the fixed, pinned instructions
+(`crates/hotend-core/src/review_prompt.txt`, whose SHA-256 a test pins), effort `medium`,
+at most 8 000 output tokens, and only the version itself: the contract's kind, its card,
+the use contract's rows as `purpose::use_table` states them, the checks' names and
+outcomes, the parameters, then the card's views at 768 x 768 pixels and two sections,
+`section XZ` (seen from the front, at the middle in y) and `section YZ` (seen from the left,
+at the middle in x). Never the project's name, notes, conversation, script or files, and
+nothing kept beside the project (a test with a marker in each checks that). The core reads
+the answer strictly: `{"findings": [{row, kind, doubt, where}]}` (an optional code fence
+around it, no other key), at most 8 findings, a doubt at most 200 characters; `row` is a
+characteristic's id, `caveat:<id>` or `general` (an unknown row becomes `general`), `kind`
+one of the card's finding kinds, `where` one of the pictures' names or dropped. The outcome
+is `ok`, `refused` (the provider's content filter or refusal), `cut` (the output limit),
+`unreadable` (anything the strict reading refuses) or `provider_error`; only `ok` keeps
+findings.
 
 ## 6. Slicer
 
@@ -4127,6 +4160,48 @@ facade methods, none reachable from a tool; the window's part is in section 8.3:
    opener was asked: section 1). A project confirmation mints no start token and releases no
    Bambu Connect link.
 
+#### The design review
+
+A second look at a version by the person's own model, on their click, each time
+(`crates/hotend-core/src/review.rs`, `core/review_ops.rs`; the request is section 5.3).
+Its doubts are another model's words: they mark nothing as checked, change no row, check or
+gate, and stop no print.
+
+- Offered for a provider whose models take pictures (not Ollama). Off until the person
+  agrees in the native dialog (`review_consent(true)`), which names the pictures and views,
+  the contract's kind and card, the number of checks and parameters, the provider and model,
+  the cost, that a review runs only when they click Review the design, that it never marks
+  anything as checked, and that reviews are turned off again in Settings. The agreement is
+  `settings.review {acknowledged_at_ms, acknowledged_provider, acknowledged_model}` and
+  covers that provider and model only; `review_consent(false)` clears it. Both are audited
+  (kind `review_consent`).
+- The cost sentence: for Anthropic's models, from the list prices of December 2026 (per
+  million tokens in and out: `claude-fable-5-2` 8 and 40 dollars, `claude-opus-5-5` 4 and 20,
+  `claude-sonnet-5-5` 2 and 10, `claude-haiku-5-5` 0.10 and 0.50) for 8 000 to 10 000 tokens
+  in and 2 000 to 5 000 out, at most 8 000 out: "One review costs about <low> to <high>, at
+  most <max>, at Anthropic's list prices of December 2026 for <model>, paid to Anthropic on
+  your key." For any other model: "Hotend does not know the price of <model>: one review
+  sends about 10000 tokens and receives at most 8000, paid to <provider> on your key."
+- `review_run(project_id, version)` refuses without agreement for the provider and model
+  chosen now, holds the project's run reservation, renders the pictures, makes the one
+  request (at most 600 seconds) and keeps the result as an audit entry (kind `review`, name
+  `v<n>`: provider, model, views, `input_sha256`, outcome, findings, how many were dropped,
+  usage). A review that could not run keeps nothing. No store version changes.
+- `print_review` carries `design_review` (`DesignReview {outcome, model, at_ms, findings,
+  lines, message}`) while the newest stored review's `input_sha256` equals the hash of the
+  version's input as built now, and `review_offer {consented, model}` when a review can be
+  asked for. `lines` are the core's: "Reviewer's doubts (<model>):", then one line per
+  finding (`- <row in words>: "<doubt>" (<kind>[, in <picture>])`, rows first, general last)
+  and then "Another model's doubts, not checks: they mark nothing as checked and stop no print.";
+  or "The reviewer raised no doubt. That is not a check.", or the outcome's sentence alone.
+  `message` (when there are findings) is the text the window shows before the person sends
+  it to the assistant themselves; nothing sends it for them.
+- The window shows the lines below the use table, the Review the design button (the consent
+  dialog first while reviews are off) and Ask the assistant about these doubts; Settings, AI
+  model, says whether reviews are on and turns them off. The CLI's review prints the stored
+  lines only and never runs a review. The native confirmation shows the count only (section
+  4.1).
+
 #### Reports of a print
 
 How a print came out is the person's report; Hotend learns it no other way (no real print
@@ -4286,6 +4361,9 @@ section 8 with these differences:
 | `research_source_options`, `research_source_set` | -> `SearchSourceOption[]`; `source` (`built_in`, `keenable`, `tavily`, `off`) -> `Settings`. An agreement given for another source does not cover the new one |
 | `research_consent_ask` | `source` -> `{agreed: bool, options: SearchSourceOption[]}`. Refused with `invalid_input` before any dialog when `source` is not the source chosen in the settings, or is `off`. Otherwise the shell shows the native dialog (title "Agree to web research through <Keenable, Tavily or your AI provider>?", button "Agree", Cancel the default and focused button, the confirming button inert for the first second) whose body is the core's agreement text for that source as written (`research::consent_request`, which names who receives the queries and their host), and calls `research_consent_for(source, true)` only on the confirming button; the core refuses it again if the chosen source changed meanwhile. Cancel, closing the dialog and a dialog that could not be shown record nothing. `research_consent`, `research_consent_for` and `research_set` are no commands of the window; `settings_set` keeps the core's research settings whatever the window sends. `busy` and `not_configured` as for `printer_certificate_check` |
 | `research_consent_withdraw` | -> nothing; `research_consent_for(<chosen source>, false)`, which ends any agreement |
+| `review_consent_ask` | `projectId`, `version` -> `{agreed: bool}`. Refused before any dialog with `not_configured` when no provider is chosen or the shell cannot draw dialogs, and with `invalid_input` for a provider reviews are not offered for. Otherwise the shell shows the native dialog (title "Turn on design reviews?", button "Turn on reviews", Cancel the default and focused button, the confirming button inert for the first second) whose body is the core's `review_consent_text` for that version as written (what a review sends, to whom, at what cost), and calls `review_consent(true)` only on the confirming button. Cancel, closing the dialog and a dialog that could not be shown record nothing. `review_consent` is no command of the window; `settings_set` keeps the core's review settings whatever the window sends. `busy` as for `printer_certificate_check` |
+| `review_consent_withdraw` | -> nothing; `review_consent(false)`, which turns design reviews off |
+| `review_run` | `projectId`, `version` -> the core's `DesignReview`. Only from the Print review's button, on the person's click, each time |
 | `research_status` | `projectId` -> the core's `ResearchStatus` |
 | `research_caps_set` | `projectId`, `caps` (`{searches_per_message, fetches_per_message, searches_per_project, fetches_per_project}`, each a number or `null` for no change) -> `{changed: bool, status: ResearchStatus}`. Refused with `invalid_input` before any dialog for a value past the ceilings. A change that raises no cap goes to the core's `research_caps_set` at once (`changed` says whether anything moved). One that raises a cap shows the native dialog (title "Raise web research limits?", one line per cap that changes, "<cap>: from <n> to <m>", then the status's `raised_cap_cost` sentence; buttons "Raise" and "Cancel") and calls the core only on the confirming button; Cancel, closing the dialog and a dialog that could not be shown change nothing (`changed: false`). No argument stands in for the dialog: the command takes the project and the caps and nothing else. A shell that cannot show dialogs refuses a raise with `not_configured` and still lowers. `busy` as for `printer_certificate_check` |
 | `research_limits_notice` | -> the core's `research_limits_notice`: a line once, `null` after |

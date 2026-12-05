@@ -115,7 +115,9 @@ fn same_through<W: Serialize + DeserializeOwned>(what: &str, sent: &Value) {
 impl Checker<'_> {
     /// Runs `command` and checks its answer against the mirror `W`.
     async fn ok<W: Serialize + DeserializeOwned>(&self, command: &str, args: Value) -> Value {
-        let answer = match ipc::dispatch(self.shell, command, args).await {
+        // The dispatcher's future on the heap: it is as large as its largest command's, and
+        // the walk holds one per call.
+        let answer = match Box::pin(ipc::dispatch(self.shell, command, args)).await {
             Ok(answer) => answer,
             Err(error) => panic!("{command} failed: {error:?}"),
         };
@@ -126,7 +128,7 @@ impl Checker<'_> {
 
     /// Runs `command`, which must fail, and checks the error against its mirror.
     async fn refused(&self, command: &str, args: Value) -> ApiError {
-        match ipc::dispatch(self.shell, command, args).await {
+        match Box::pin(ipc::dispatch(self.shell, command, args)).await {
             Err(DispatchError::Failed(error)) => {
                 same_through::<w::ApiError>(command, &serde_json::to_value(&error).unwrap());
                 error
@@ -617,6 +619,7 @@ async fn typescript_types_walk() {
     }
     // On the heap: the whole run in one future is too large for the test thread's stack.
     Box::pin(research_commands(&c)).await;
+    Box::pin(review_commands(&c, id)).await;
     c.ok::<Vec<w::AuditEntry>>("audit_log", json!({"projectId": null, "limit": 500}))
         .await;
     c.ok::<Vec<w::AuditEntry>>("audit_log", json!({"projectId": id, "limit": 5}))
@@ -680,10 +683,14 @@ async fn typescript_types_walk() {
         "printer_watch_start",        // nothing (refused here: no address)
         "printer_watch_stop",         // a boolean
         "research_consent_withdraw",  // nothing
-        "search_key_set",             // nothing
-        "search_key_delete",          // nothing
-        "search_key_status",          // a boolean
-        "research_limits_notice",     // a line or nothing
+        "review_consent_withdraw",    // nothing
+        // Refused here (the scripted agent makes no model request); its answer is checked
+        // on the core's values below (`the_design_review_mirrors_describe_what_the_core_sends`).
+        "review_run",
+        "search_key_set",         // nothing
+        "search_key_delete",      // nothing
+        "search_key_status",      // a boolean
+        "research_limits_notice", // a line or nothing
         // Needs a printer to look at; checked on the core's values below
         // (`the_printer_mirrors_describe_what_the_core_sends`).
         "printer_certificate_check",
@@ -973,6 +980,60 @@ fn the_snapshot_mirrors_describe_what_the_core_sends() {
     same_through::<w::SnapshotExport>("snapshot_export", &serde_json::to_value(&export).unwrap());
 }
 
+/// The design review's commands: the agreement through the native dialog's yes, and a review
+/// that the scripted agent refuses before any model request.
+async fn review_commands(c: &Checker<'_>, id: &str) {
+    // A provider that takes pictures; the settings as they were afterwards.
+    let before = c_plain(c.shell, "settings_get", json!({})).await;
+    let mut settings = before.clone();
+    settings["provider"] = json!({"kind": "anthropic", "model": "scripted"});
+    c_plain(c.shell, "settings_set", json!({"settings": settings})).await;
+    let at = json!({"projectId": id, "version": 1});
+    let answer = c
+        .ok::<w::ReviewConsentAnswer>("review_consent_ask", at.clone())
+        .await;
+    assert_eq!(answer["agreed"], true, "{answer}");
+    c.refused("review_run", at).await;
+    c_plain(c.shell, "review_consent_withdraw", json!({})).await;
+    c_plain(c.shell, "settings_set", json!({"settings": before})).await;
+}
+
+/// What `review_run` answers and what the Print review carries of it, built from the core's
+/// own types: every outcome, a doubt with a place and one without, and the offer.
+#[test]
+fn the_design_review_mirrors_describe_what_the_core_sends() {
+    use hotend_core::review::{DesignReview, ReviewOffer, ReviewRecord};
+    for outcome in ["ok", "refused", "cut", "unreadable", "provider_error"] {
+        let record: ReviewRecord = serde_json::from_value(json!({
+            "version": 2, "provider": "anthropic", "model": "claude-fable-5-2",
+            "views": ["iso"], "input_sha256": "h", "outcome": outcome, "at_ms": 5,
+            "findings": [
+                {"row": "grips", "kind": "unproven", "doubt": "Short lip", "where": "section XZ"},
+                {"row": "general", "kind": "missing", "doubt": "No vent", "where": null}
+            ]
+        }))
+        .unwrap();
+        let design = DesignReview::of(&record, None);
+        same_through::<w::DesignReview>(outcome, &serde_json::to_value(&design).unwrap());
+    }
+    let none: ReviewRecord = serde_json::from_value(json!({
+        "version": 2, "provider": "anthropic", "model": "m", "views": [],
+        "input_sha256": "h", "outcome": "ok"
+    }))
+    .unwrap();
+    same_through::<w::DesignReview>(
+        "no doubts",
+        &serde_json::to_value(DesignReview::of(&none, None)).unwrap(),
+    );
+    for consented in [true, false] {
+        let offer = ReviewOffer {
+            consented,
+            model: "claude-fable-5-2".to_owned(),
+        };
+        same_through::<w::ReviewOffer>("the offer", &serde_json::to_value(&offer).unwrap());
+    }
+}
+
 /// Where web research comes from: the answers of its commands through their mirrors.
 async fn research_commands(c: &Checker<'_>) {
     c.ok::<Vec<w::SearchSourceOption>>("research_source_options", json!({}))
@@ -1036,7 +1097,7 @@ async fn research_commands(c: &Checker<'_>) {
 }
 
 async fn c_plain(shell: &Shell, command: &str, args: Value) -> Value {
-    match ipc::dispatch(shell, command, args).await {
+    match Box::pin(ipc::dispatch(shell, command, args)).await {
         Ok(answer) => answer,
         Err(error) => panic!("{command} failed: {error:?}"),
     }

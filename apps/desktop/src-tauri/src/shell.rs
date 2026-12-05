@@ -46,11 +46,12 @@ use serde_json::Value;
 
 use crate::confirm::{
     CertificateConfirmation, ConfirmationPrompt, PrintConfirmation, ProjectConfirmation,
-    ResearchCapsAnswer, ResearchConsentAnswer, ReviewLock,
+    ResearchCapsAnswer, ResearchConsentAnswer, ReviewConsentAnswer, ReviewLock,
 };
 use crate::grants::{self, PathGrants, Picked, Pickers};
 use crate::links::LinkOpener;
 use crate::wire::LinkId;
+use hotend_core::review::DesignReview;
 
 /// What `message_send` answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -602,6 +603,9 @@ impl Shell {
         // (`research_consent_ask`); a page that could write it would switch research on by
         // itself. The core's current research settings are kept whatever the window sends.
         settings.research = current.research.clone();
+        // The same holds for design reviews: the agreement that a version goes to the provider
+        // for a review is given only in the shell's own dialog (`review_consent_ask`).
+        settings.review = current.review.clone();
         // Where the plate previews come from is chosen only with the setting command
         // (`hotend settings set --previews`); the window has no such choice. A window save
         // keeps the core's choice and whether one was made, whatever it sends.
@@ -697,6 +701,43 @@ impl Shell {
     /// time it is asked for (here or at a terminal); null ever after.
     pub async fn research_limits_notice(&self) -> Outcome<Option<String>> {
         Ok(self.core()?.research_limits_notice().await?)
+    }
+
+    // ---- the design review ---------------------------------------------------------------
+
+    /// Shows the core's text of what a design review of this version sends, to whom and at
+    /// what cost, in the native dialog, and turns reviews on only when the person agrees
+    /// there. See [`crate::confirm`].
+    pub async fn review_consent_ask(
+        &self,
+        project_id: String,
+        version: u32,
+    ) -> Outcome<ReviewConsentAnswer> {
+        let core = self.core()?;
+        crate::confirm::confirm_review(
+            core,
+            &self.desktop.prompt,
+            self.desktop.can_confirm,
+            &self.reviews,
+            &project_id,
+            version,
+        )
+        .await
+    }
+
+    /// Turns design reviews off.
+    pub async fn review_consent_withdraw(&self) -> Outcome<()> {
+        self.core()?.review_consent(false).await?;
+        Ok(())
+    }
+
+    /// A design review of a version by the chosen model, on the person's click; it needs
+    /// their agreement, given in the native dialog. Its doubts never block anything.
+    pub async fn review_run(&self, project_id: String, version: u32) -> Outcome<DesignReview> {
+        // On the heap: the review's future is large, and the command table's dispatcher holds
+        // the largest of its commands' futures.
+        let core = self.core()?;
+        Ok(Box::pin(core.review_run(&project_id, version)).await?)
     }
 
     /// Withdraws the agreement (for the chosen source; any agreement ends with it).

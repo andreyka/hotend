@@ -881,6 +881,51 @@ pub struct UseTableRow {
     pub line: String,
 }
 
+/// The design reviewer's doubts about a version (`hotend_core::review::DesignReview`): another
+/// model's words, one plain line each, quoted. They inform and never block.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct DesignReview {
+    /// `ok`, `refused`, `cut`, `unreadable` or `provider_error`; only `ok` has findings.
+    pub outcome: String,
+    pub model: String,
+    pub at_ms: i64,
+    pub findings: Vec<ReviewFinding>,
+    /// What the window and the terminal show: the heading, one line per doubt (or the
+    /// outcome's sentence), and what the doubts are not.
+    pub lines: Vec<String>,
+    /// What the window's action shows and, on the person's click, sends to the assistant;
+    /// `null` without findings.
+    pub message: Option<String>,
+}
+
+/// One doubt of a [`DesignReview`] (`hotend_core::review::Finding`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ReviewFinding {
+    /// A characteristic id, `caveat:<id>`, or `general`.
+    pub row: String,
+    /// `unproven`, `contradiction`, `missing` or `risk`.
+    pub kind: String,
+    pub doubt: String,
+    /// The view or section it points to.
+    #[serde(rename = "where")]
+    pub place: Option<String>,
+}
+
+/// Whether the Print review offers a design review (`hotend_core::review::ReviewOffer`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ReviewOffer {
+    /// Whether the person turned reviews on for the chosen provider and model.
+    pub consented: bool,
+    pub model: String,
+}
+
+/// What `review_consent_ask` answers: whether the person turned design reviews on in the
+/// native dialog.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ReviewConsentAnswer {
+    pub agreed: bool,
+}
+
 /// The fit class of one pocket for a real thing in the Print review
 /// (`hotend_core::purpose::ReviewFit`).
 #[derive(Debug, Serialize, Deserialize, Type)]
@@ -1748,6 +1793,14 @@ pub struct PrintReview {
     /// alone. It never blocks the print.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_table: Option<UseTable>,
+    /// The design reviewer's doubts about the version, when a review was made and its input
+    /// is the version's as built now; absent otherwise. They never block the print.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_review: Option<DesignReview>,
+    /// Whether a design review can be asked for, and whether the person turned reviews on;
+    /// absent without a provider that takes pictures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_offer: Option<ReviewOffer>,
     /// The fit class of every pocket for a real thing, with what it means, with or without
     /// `USE`.
     #[serde(default)]
@@ -2147,6 +2200,11 @@ pub struct Settings {
     /// the window: `settings_set` keeps the core's, whatever is sent here.
     #[serde(default)]
     pub research: Value,
+    /// The person's agreement to design reviews (`hotend_core::settings::ReviewSettings`):
+    /// `acknowledged_at_ms`, `acknowledged_provider`, `acknowledged_model`. Read only for the
+    /// window: `settings_set` keeps the core's, whatever is sent here.
+    #[serde(default)]
+    pub review: Value,
     /// The diameter of the nozzle fitted to the printer: 0.2, 0.4, 0.6 or 0.8 mm; `null`
     /// until the person says, and 0.4 mm is then assumed.
     pub nozzle_diameter_mm: Option<Num>,

@@ -1121,6 +1121,21 @@ impl Modeler {
         section: Option<Section>,
         size: [u32; 2],
     ) -> Result<Vec<RenderedView>, ModelingError> {
+        let current = self.current_version(project_id)?;
+        self.render_version_views(scope, project_id, current.number, views, section, size)
+            .await
+    }
+
+    /// Renders views of version `number`, optionally cut open by a section plane.
+    pub async fn render_version_views(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        number: u32,
+        views: Vec<String>,
+        section: Option<Section>,
+        size: [u32; 2],
+    ) -> Result<Vec<RenderedView>, ModelingError> {
         if views.is_empty()
             || views.len() > VIEW_NAMES.len()
             || views.iter().any(|v| !VIEW_NAMES.contains(&v.as_str()))
@@ -1130,14 +1145,13 @@ impl Modeler {
                 VIEW_NAMES.join(", ")
             )));
         }
-        let current = self.current_version(project_id)?;
         let request = EngineRequest::Views(ViewsRequest {
             views: views.clone(),
             size,
             section,
             limits: EngineLimits::default(),
         });
-        let files = self.geometry_files(project_id, current.number)?;
+        let files = self.geometry_files(project_id, number)?;
         let job = self.jobs.run(scope, &request, files).await?;
         tokio::task::spawn_blocking(move || {
             let mut rendered = Vec::new();

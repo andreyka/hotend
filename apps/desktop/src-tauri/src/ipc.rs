@@ -30,11 +30,12 @@ use tauri::ipc::Channel;
 
 use crate::confirm::{
     CertificateConfirmation, PrintConfirmation, ProjectConfirmation, ResearchCapsAnswer,
-    ResearchConsentAnswer,
+    ResearchConsentAnswer, ReviewConsentAnswer,
 };
 use crate::events::ShellEvent;
 use crate::shell::{LanSetup, MessageStarted, Shell};
 use crate::wire::{self as w, IntoPlain, LinkId, Wire};
+use hotend_core::review::DesignReview;
 
 /// A failed command as the window receives it.
 pub type Failure = Wire<ApiError, w::ApiError>;
@@ -290,6 +291,16 @@ shell_commands! {
     fn research_consent_ask(source: Wire<SearchSource, w::SearchSource>) -> Wire<ResearchConsentAnswer, w::ResearchConsentAnswer>;
     /// Withdraws the agreement to web research.
     fn research_consent_withdraw() -> ();
+
+    // ---- the design review ----
+    /// Shows Hotend's own dialog, outside the page, with what a design review of this version
+    /// sends, to whom and at what cost; reviews are turned on only if the person agrees there.
+    fn review_consent_ask(project_id: String, version: u32) -> Wire<ReviewConsentAnswer, w::ReviewConsentAnswer>;
+    /// Turns design reviews off.
+    fn review_consent_withdraw() -> ();
+    /// A design review of a version by the chosen model, on the person's click. Needs their
+    /// agreement; the doubts it returns never block anything.
+    fn review_run(project_id: String, version: u32) -> Wire<DesignReview, w::DesignReview>;
     /// A project's web research: its state, and what it used and has left of each cap.
     fn research_status(project_id: String) -> Wire<ResearchStatus, w::ResearchStatus>;
     /// Changes a project's web research caps. Lowering applies at once; raising shows

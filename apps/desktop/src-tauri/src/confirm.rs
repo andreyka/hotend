@@ -556,6 +556,77 @@ pub fn research_text(source: SearchSource, key_present: bool) -> ConfirmationTex
     }
 }
 
+// ---- turning design reviews on -----------------------------------------------------------
+
+/// What `review_consent_ask` answers: whether the person turned design reviews on in the
+/// native dialog.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ReviewConsentAnswer {
+    pub agreed: bool,
+}
+
+/// Turns design reviews on (`Core::review_consent`) only when the person agrees in the native
+/// dialog, after the core's own text for the version at hand was shown there: what a review
+/// of it sends, to whom and at what cost (`Core::review_consent_text`). Cancel is the
+/// default button and the confirming one does nothing for its first second
+/// ([`crate::dialog`]). Refused before any dialog without a provider that takes pictures.
+pub(crate) async fn confirm_review(
+    core: &Core,
+    prompt: &Arc<dyn ConfirmationPrompt>,
+    can_ask: bool,
+    lock: &ReviewLock,
+    project_id: &str,
+    version: u32,
+) -> Result<ReviewConsentAnswer, ApiError> {
+    if !can_ask {
+        return Err(ApiError::NotConfigured {
+            message: "this Hotend has no window to ask in, so it cannot turn design reviews on"
+                .to_owned(),
+            next_step: "Turn them on in the Hotend application.".to_owned(),
+        });
+    }
+    let _open = lock.try_hold()?;
+    let settings = core.settings_get().await?;
+    match &settings.provider {
+        Some(provider) if hotend_core::review::offered(provider.kind) => {}
+        Some(_) => {
+            return Err(ApiError::InvalidInput {
+                message: "design reviews need a model that takes pictures; the chosen provider is not offered"
+                    .to_owned(),
+                next_step: "Choose another provider in the settings.".to_owned(),
+            });
+        }
+        None => {
+            return Err(ApiError::NotConfigured {
+                message: "choose an AI provider and a model in the settings first".to_owned(),
+                next_step: "Open the settings.".to_owned(),
+            });
+        }
+    }
+    let (title, body) = core.review_consent_text(project_id, version).await?;
+    let text = Arc::new(review_text(title, body));
+    let (asker, asked) = (Arc::clone(prompt), Arc::clone(&text));
+    let answer = tokio::task::spawn_blocking(move || asker.ask(&asked))
+        .await
+        .unwrap_or(Answer::Cancel);
+    if answer == Answer::Confirm {
+        core.review_consent(true).await?;
+    }
+    Ok(ReviewConsentAnswer {
+        agreed: answer == Answer::Confirm,
+    })
+}
+
+/// The dialog for turning design reviews on: the core's title and text as they are.
+pub fn review_text(title: String, body: String) -> ConfirmationText {
+    ConfirmationText {
+        title,
+        body,
+        confirm_label: "Turn on reviews".to_owned(),
+        cancel_label: "Cancel".to_owned(),
+    }
+}
+
 // ---- raising a web research cap ---------------------------------------------------------
 
 /// The outcome of [`confirm_research_caps`].
@@ -1340,10 +1411,14 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
         ));
     }
     // The use contract in one line of counts (the window's review and the terminal show its
-    // rows): how many characteristics, how many are open, how many assumptions. No text of
-    // the model is in it, and it does not stop the print.
+    // rows): how many characteristics, how many are open, how many assumptions, and how many
+    // doubts the design reviewer raised about this version as it is. No text of either model
+    // is in it, and it does not stop the print.
     if let Some(table) = &review.use_table {
-        lines.push(format!("{USE}: {}", table.count_line()));
+        lines.push(format!(
+            "{USE}: {}",
+            hotend_core::review::use_count_line(table, review.design_review.as_ref())
+        ));
     }
     if let Some(more) = warnings.len().checked_sub(WARNING_LINES + 1) {
         lines.push(format!(
@@ -1448,6 +1523,33 @@ mod tests {
             [(Some(USE), "3 characteristics, 2 open, 1 assumption")]
         );
         for word in ["Grips", "Forged", "Cracks", "Softens", "indoors"] {
+            assert!(!text.body.contains(word), "{}", text.body);
+        }
+
+        // A review shown adds its count of doubts, and none of its words.
+        let record: hotend_core::review::ReviewRecord = serde_json::from_value(serde_json::json!({
+            "version": 1, "provider": "anthropic", "model": "claude-fable-5-2", "views": [],
+            "input_sha256": "h", "outcome": "ok",
+            "findings": [
+                {"row": "general", "kind": "risk", "doubt": "Doubted lip", "where": null},
+                {"row": "general", "kind": "missing", "doubt": "No vent", "where": null}
+            ]
+        }))
+        .unwrap();
+        with_use.design_review = Some(hotend_core::review::DesignReview::of(&record, None));
+        let text = confirmation_text("Box", &with_use, false);
+        let used: Vec<_> = rows(&text.body)
+            .into_iter()
+            .filter(|(label, _)| *label == Some(USE))
+            .collect();
+        assert_eq!(
+            used,
+            [(
+                Some(USE),
+                "3 characteristics, 2 open, 1 assumption, 2 reviewer doubts"
+            )]
+        );
+        for word in ["Doubted", "vent", "claude"] {
             assert!(!text.body.contains(word), "{}", text.body);
         }
     }

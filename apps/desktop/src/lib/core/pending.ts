@@ -9,12 +9,14 @@
 import type {
   ApiError,
   CertificateConfirmation,
+  DesignReview,
   LanPrinterStatus,
   PrinterLanSetup,
   ResearchCaps,
   ResearchCapsAnswer,
   ResearchConsentAnswer,
   ResearchStatus,
+  ReviewConsentAnswer,
   SearchService,
   SearchSource,
   SearchSourceOption,
@@ -102,6 +104,16 @@ export interface PendingCommands {
   research_consent_ask(source: SearchSource): Promise<ResearchConsentAnswer>;
   /** Withdraws any agreement. Takes nothing away that the person did not give. */
   research_consent_withdraw(): Promise<null>;
+
+  /**
+   * Shows the shell's own native dialog with what a design review of this version sends, to
+   * whom and at what cost; reviews are turned on only when the person agrees there.
+   */
+  review_consent_ask(projectId: string, version: number): Promise<ReviewConsentAnswer>;
+  /** Turns design reviews off. */
+  review_consent_withdraw(): Promise<null>;
+  /** A design review of a version, on the person's click; its doubts never block anything. */
+  review_run(projectId: string, version: number): Promise<DesignReview>;
   /** A project's web research: what it used and has left of each cap. */
   research_status(projectId: string): Promise<ResearchStatus>;
   /**
@@ -178,6 +190,9 @@ export function pendingCommands(client: CoreClient | null): PendingCommands {
     research_source_set: carried((core, source: SearchSource) => core.research_source_set(source)),
     research_consent_ask: carried((core, source: SearchSource) => core.research_consent_ask(source)),
     research_consent_withdraw: carried((core) => core.research_consent_withdraw()),
+    review_consent_ask: carried((core, projectId: string, version: number) => core.review_consent_ask(projectId, version)),
+    review_consent_withdraw: carried((core) => core.review_consent_withdraw()),
+    review_run: carried((core, projectId: string, version: number) => core.review_run(projectId, version)),
     research_status: carried((core, projectId: string) => core.research_status(projectId)),
     research_caps_set: carried((core, projectId: string, caps: ResearchCaps) => core.research_caps_set(projectId, caps)),
     research_limits_notice: carried((core) => core.research_limits_notice()),

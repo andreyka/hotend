@@ -962,6 +962,38 @@ impl Store {
         Ok(())
     }
 
+    /// The newest audit entry of a project with this kind and name, if any.
+    pub fn latest_audit(
+        &self,
+        project_id: &str,
+        kind: &str,
+        name: &str,
+    ) -> Result<Option<AuditEntry>, StoreError> {
+        let connection = self.lock();
+        Ok(connection
+            .query_row(
+                "SELECT id, at_ms, project_id, run_id, kind, name, args_sha256, outcome, \
+                 detail_json FROM audit WHERE project_id = ?1 AND kind = ?2 AND name = ?3 \
+                 ORDER BY id DESC LIMIT 1",
+                params![project_id, kind, name],
+                |row| {
+                    let detail: String = row.get(8)?;
+                    Ok(AuditEntry {
+                        id: row.get(0)?,
+                        at_ms: row.get(1)?,
+                        project_id: row.get(2)?,
+                        run_id: row.get(3)?,
+                        kind: row.get(4)?,
+                        name: row.get(5)?,
+                        args_sha256: row.get(6)?,
+                        outcome: row.get(7)?,
+                        detail: serde_json::from_str(&detail).unwrap_or(Value::Null),
+                    })
+                },
+            )
+            .optional()?)
+    }
+
     /// The newest `limit` audit entries (of one project when given), newest first.
     pub fn list_audit(
         &self,

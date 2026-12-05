@@ -23,6 +23,20 @@ pub struct ProviderSettings {
     pub model: String,
 }
 
+/// The person's agreement to design reviews ([`crate::review`]): a review runs only on their
+/// click, and only while the agreement names the provider and model chosen now
+/// ([`crate::review::consented`]). Set by `review_consent` only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ReviewSettings {
+    /// When the person turned reviews on; `None` while they are off.
+    pub acknowledged_at_ms: Option<i64>,
+    /// The provider the agreement was given for.
+    pub acknowledged_provider: Option<ProviderKind>,
+    /// The model the agreement was given for.
+    pub acknowledged_model: Option<String>,
+}
+
 /// How the assistant may use the provider's web search and web fetch. These are the limits
 /// for every project; a project can switch research off or narrow it (see
 /// [`crate::research::ProjectResearch`]).
@@ -349,6 +363,8 @@ pub struct Settings {
     pub slicer_executables: BTreeMap<String, PathBuf>,
     /// Web research through the provider.
     pub research: ResearchSettings,
+    /// The design review by the person's model ([`crate::review`]).
+    pub review: ReviewSettings,
     // ---- print settings: what the plan is computed from --------------------------------
     /// The diameter of the nozzle fitted to the printer, in mm: one of
     /// [`NOZZLE_DIAMETERS_MM`]. `None` until the person says; 0.4 mm is then assumed and
@@ -419,6 +435,7 @@ impl Default for Settings {
             max_turns: 24,
             slicer_executables: BTreeMap::new(),
             research: ResearchSettings::default(),
+            review: ReviewSettings::default(),
             nozzle_diameter_mm: None,
             spool: SpoolSettings::default(),
             handoff_folder: None,
