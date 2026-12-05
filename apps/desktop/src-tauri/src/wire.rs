@@ -775,6 +775,59 @@ pub struct UseBrief {
     /// The hosts of those notes' pages, each once.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<String>,
+    /// The use contract: one row per characteristic with its state; empty for a brief
+    /// written with `needs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub characteristics: Vec<UseCharacteristic>,
+    /// The use contract's caveats and how each is answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caveats: Vec<UseCaveat>,
+}
+
+/// One characteristic of the use contract (`hotend_core::engine::UseCharacteristic`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct UseCharacteristic {
+    pub id: String,
+    /// What the part must do, one plain line of at most 120 characters.
+    pub what: String,
+    pub what_cut: bool,
+    /// What in the model delivers it; `null` on a row the kind's card adds.
+    pub feature: Option<String>,
+    pub feature_cut: bool,
+    pub part: Option<String>,
+    /// How it is proven; `null` on a row the kind's card adds.
+    pub proof: Option<UseProof>,
+    /// `checked`, `on_guess`, `not_met`, `question`, `not_checked`, `to_test`,
+    /// `to_measure`, `measured`, `cannot_check` or `not_declared`.
+    pub state: String,
+    pub by: Option<String>,
+    /// The next step, in words.
+    pub next: Option<String>,
+}
+
+/// The proof of a characteristic (`hotend_core::engine::UseProof`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct UseProof {
+    /// `requirement`, `test_piece`, `measure` or `cannot_check`.
+    pub kind: String,
+    #[serde(rename = "ref")]
+    pub reference: Option<String>,
+    /// `hold`, `way_out`, `keep_outs` or `room`, for a requirement.
+    pub aspect: Option<String>,
+}
+
+/// A caveat of the use contract (`hotend_core::engine::UseCaveat`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct UseCaveat {
+    pub id: String,
+    pub what: String,
+    pub what_cut: bool,
+    /// `handled_by`, `accepted` or `not_declared`.
+    pub answer: String,
+    #[serde(rename = "ref")]
+    pub reference: Option<String>,
+    pub why: Option<String>,
+    pub why_cut: bool,
 }
 
 /// One need of a brief (`hotend_core::engine::UseNeed`).

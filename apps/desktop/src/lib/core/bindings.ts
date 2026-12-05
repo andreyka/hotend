@@ -1931,6 +1931,47 @@ export type UseBrief = {
 	frame_fastening?: string | null,
 	/**  The hosts of those notes' pages, each once. */
 	hosts?: string[],
+	/**
+	 *  The use contract: one row per characteristic with its state; empty for a brief
+	 *  written with `needs`.
+	 */
+	characteristics?: UseCharacteristic[],
+	/**  The use contract's caveats and how each is answered. */
+	caveats?: UseCaveat[],
+};
+
+/**  A caveat of the use contract (`hotend_core::engine::UseCaveat`). */
+export type UseCaveat = {
+	id: string,
+	what: string,
+	what_cut: boolean,
+	/**  `handled_by`, `accepted` or `not_declared`. */
+	answer: string,
+	ref: string | null,
+	why: string | null,
+	why_cut: boolean,
+};
+
+/**  One characteristic of the use contract (`hotend_core::engine::UseCharacteristic`). */
+export type UseCharacteristic = {
+	id: string,
+	/**  What the part must do, one plain line of at most 120 characters. */
+	what: string,
+	what_cut: boolean,
+	/**  What in the model delivers it; `null` on a row the kind's card adds. */
+	feature: string | null,
+	feature_cut: boolean,
+	part: string | null,
+	/**  How it is proven; `null` on a row the kind's card adds. */
+	proof: UseProof | null,
+	/**
+	 *  `checked`, `on_guess`, `not_met`, `question`, `not_checked`, `to_test`,
+	 *  `to_measure`, `measured`, `cannot_check` or `not_declared`.
+	 */
+	state: string,
+	by: string | null,
+	/**  The next step, in words. */
+	next: string | null,
 };
 
 /**  How the part holds in the build's family (`hotend_core::engine::UseMaterial`). */
@@ -1948,6 +1989,15 @@ export type UseNeed = {
 	/**  `not_checked`, `met_on_guess`, `not_met`, `question` or `no_check`; never plainly met. */
 	state: string,
 	by: string | null,
+};
+
+/**  The proof of a characteristic (`hotend_core::engine::UseProof`). */
+export type UseProof = {
+	/**  `requirement`, `test_piece`, `measure` or `cannot_check`. */
+	kind: string,
+	ref: string | null,
+	/**  `hold`, `way_out`, `keep_outs` or `room`, for a requirement. */
+	aspect: string | null,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

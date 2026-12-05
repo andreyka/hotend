@@ -269,6 +269,32 @@ pub const USE_STATES: [&str; 5] = [
     "question",
     "no_check",
 ];
+/// The states of a characteristic of the use contract, read by the engine from its proof
+/// alone (docs/PROTOCOL.md section 3.3, "The use contract"). None says met, holds, fits or
+/// passes; `checked` is the most a computed check gives, and only with nothing guessed under
+/// it.
+pub const CHARACTERISTIC_STATES: [&str; 10] = [
+    "checked",
+    "on_guess",
+    "not_met",
+    "question",
+    "not_checked",
+    "to_test",
+    "to_measure",
+    "measured",
+    "cannot_check",
+    "not_declared",
+];
+/// How a characteristic is proven.
+pub const PROOF_KINDS: [&str; 4] = ["requirement", "test_piece", "measure", "cannot_check"];
+/// The aspects of a requirement a proof may name.
+pub const USE_ASPECTS: [&str; 4] = ["hold", "way_out", "keep_outs", "room"];
+/// How a caveat is answered; `not_declared` when the kind's card names one the USE leaves out.
+pub const CAVEAT_ANSWERS: [&str; 3] = ["handled_by", "accepted", "not_declared"];
+/// The most characteristic rows: the script's 12 and what a card requires that it leaves out.
+const MAX_USE_CHARACTERISTICS: usize = 20;
+/// The most caveat rows: the script's 8 and a card's 12.
+const MAX_USE_CAVEATS: usize = 20;
 /// What a split frame's fastening may be said to be: never checked.
 pub const USE_FASTENING: [&str; 1] = ["not_checked"];
 /// The longest text of a brief, in characters (the engine cuts at this many).
@@ -314,6 +340,72 @@ pub struct UseBrief {
     /// the core; the worker never writes it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<String>,
+    /// The use contract: one row per characteristic with its state (absent for a USE written
+    /// before it, with `needs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub characteristics: Vec<UseCharacteristic>,
+    /// The use contract's caveats and how each is answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caveats: Vec<UseCaveat>,
+}
+
+/// One characteristic of the use contract and its state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseCharacteristic {
+    pub id: String,
+    /// What the part must do, one plain line, cut at [`USE_TEXT_CHARS`].
+    pub what: String,
+    pub what_cut: bool,
+    /// What in the model delivers it; `None` on a row the kind's card adds.
+    #[serde(deserialize_with = "required_nullable")]
+    pub feature: Option<String>,
+    pub feature_cut: bool,
+    #[serde(deserialize_with = "required_nullable")]
+    pub part: Option<String>,
+    /// How it is proven; `None` on a row the kind's card adds.
+    #[serde(deserialize_with = "required_nullable")]
+    pub proof: Option<UseProof>,
+    /// One of [`CHARACTERISTIC_STATES`].
+    pub state: String,
+    /// What decided the state.
+    #[serde(deserialize_with = "required_nullable")]
+    pub by: Option<String>,
+    /// The next step, in words; `None` when there is none.
+    #[serde(deserialize_with = "required_nullable")]
+    pub next: Option<String>,
+}
+
+/// The proof of a characteristic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseProof {
+    /// One of [`PROOF_KINDS`].
+    pub kind: String,
+    /// The requirement, test piece or parameter; `None` for `cannot_check`.
+    #[serde(rename = "ref", deserialize_with = "required_nullable")]
+    pub reference: Option<String>,
+    /// One of [`USE_ASPECTS`], for a requirement.
+    #[serde(deserialize_with = "required_nullable")]
+    pub aspect: Option<String>,
+}
+
+/// A caveat of the use contract and how it is answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseCaveat {
+    pub id: String,
+    pub what: String,
+    pub what_cut: bool,
+    /// One of [`CAVEAT_ANSWERS`].
+    pub answer: String,
+    /// The characteristic that handles it.
+    #[serde(rename = "ref", deserialize_with = "required_nullable")]
+    pub reference: Option<String>,
+    /// Why it does not matter here, as the script said.
+    #[serde(deserialize_with = "required_nullable")]
+    pub why: Option<String>,
+    pub why_cut: bool,
 }
 
 /// One need of a brief and how far Hotend checked it.
@@ -1005,7 +1097,27 @@ impl EngineResult {
                 .is_none_or(|state| USE_FASTENING.contains(&state));
         let names = brief.holds.as_deref().is_none_or(is_model_name)
             && brief.sources.iter().all(|id| is_note_id(id));
-        if !listed || !words || !built || !names {
+        let contract = brief.characteristics.len() <= MAX_USE_CHARACTERISTICS
+            && brief.caveats.len() <= MAX_USE_CAVEATS
+            && brief.characteristics.iter().all(|row| {
+                is_model_name(&row.id)
+                    && CHARACTERISTIC_STATES.contains(&row.state.as_str())
+                    && row.part.as_deref().is_none_or(is_model_name)
+                    && row.proof.as_ref().is_none_or(|proof| {
+                        PROOF_KINDS.contains(&proof.kind.as_str())
+                            && proof.reference.as_deref().is_none_or(is_model_name)
+                            && proof
+                                .aspect
+                                .as_deref()
+                                .is_none_or(|aspect| USE_ASPECTS.contains(&aspect))
+                    })
+            })
+            && brief.caveats.iter().all(|caveat| {
+                is_model_name(&caveat.id)
+                    && CAVEAT_ANSWERS.contains(&caveat.answer.as_str())
+                    && caveat.reference.as_deref().is_none_or(is_model_name)
+            });
+        if !listed || !words || !built || !names || !contract {
             return invalid("the use brief is out of bounds");
         }
         let text = |value: &str| crate::research::plain(value, USE_TEXT_CHARS);
@@ -1019,6 +1131,16 @@ impl EngineResult {
         }
         for need in &mut brief.needs {
             need.by = need.by.as_deref().map(|by| crate::research::plain(by, 64));
+        }
+        for row in &mut brief.characteristics {
+            row.what = text(&row.what);
+            row.feature = row.feature.as_deref().map(text);
+            row.by = row.by.as_deref().map(|by| crate::research::plain(by, 80));
+            row.next = row.next.as_deref().map(text);
+        }
+        for caveat in &mut brief.caveats {
+            caveat.what = text(&caveat.what);
+            caveat.why = caveat.why.as_deref().map(text);
         }
         brief.hosts.clear();
         Ok(())

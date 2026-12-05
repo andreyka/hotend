@@ -550,6 +550,35 @@
   ],
   "use_brief": {
     "built": "stretch",
+    "caveats": [
+      {
+        "answer": "handled_by",
+        "id": "lid",
+        "ref": "lid",
+        "what": "lid",
+        "what_cut": true,
+        "why": "lid",
+        "why_cut": true
+      }
+    ],
+    "characteristics": [
+      {
+        "by": "lid",
+        "feature": "lid",
+        "feature_cut": true,
+        "id": "lid",
+        "next": "lid",
+        "part": "lid",
+        "proof": {
+          "aspect": "hold",
+          "kind": "requirement",
+          "ref": "lid"
+        },
+        "state": "checked",
+        "what": "lid",
+        "what_cut": true
+      }
+    ],
     "families": [
       "PLA"
     ],

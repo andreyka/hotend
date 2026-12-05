@@ -27,6 +27,10 @@ pub use result::{
     USE_FAMILIES, USE_KINDS, USE_NEEDS, USE_STATES, USE_TEXT_CHARS, USE_WAYS, Unplaced, UseBrief,
     UseMaterial, UseNeed,
 };
+pub use result::{
+    CAVEAT_ANSWERS, CHARACTERISTIC_STATES, PROOF_KINDS, USE_ASPECTS, UseCaveat, UseCharacteristic,
+    UseProof,
+};
 
 /// The protocol version this build speaks.
 pub const PROTOCOL_VERSION: u32 = 0;

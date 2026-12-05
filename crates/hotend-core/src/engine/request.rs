@@ -228,6 +228,10 @@ pub struct CheckOptions {
     /// Report joints made without a feature card.
     #[serde(skip_serializing_if = "is_false")]
     pub undeclared_joints: bool,
+    /// A write by the assistant: the script's `USE` must be the use contract with at least
+    /// one characteristic and everything its kind's card requires.
+    #[serde(skip_serializing_if = "is_false")]
+    pub require_use: bool,
 }
 
 impl Default for CheckOptions {
@@ -241,6 +245,7 @@ impl Default for CheckOptions {
             orientation: None,
             contract: false,
             undeclared_joints: false,
+            require_use: false,
         }
     }
 }

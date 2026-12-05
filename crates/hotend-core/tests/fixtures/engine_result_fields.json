@@ -113,7 +113,35 @@
       "sources": "[short_id]",
       "built": "one_of:stretch,spring_cuts,split_frame,none|null?",
       "frame_fastening": "one_of:not_checked|null?",
-      "hosts": "core_only"
+      "hosts": "core_only",
+      "characteristics": "[@use_characteristic]?",
+      "caveats": "[@use_caveat]?"
+    },
+    "use_characteristic": {
+      "id": "name",
+      "what": "text",
+      "what_cut": "bool",
+      "feature": "text|null",
+      "feature_cut": "bool",
+      "part": "name|null",
+      "proof": "@use_proof|null",
+      "state": "one_of:checked,on_guess,not_met,question,not_checked,to_test,to_measure,measured,cannot_check,not_declared",
+      "by": "text|null",
+      "next": "text|null"
+    },
+    "use_proof": {
+      "kind": "one_of:requirement,test_piece,measure,cannot_check",
+      "ref": "name|null",
+      "aspect": "one_of:hold,way_out,keep_outs,room|null"
+    },
+    "use_caveat": {
+      "id": "name",
+      "what": "text",
+      "what_cut": "bool",
+      "answer": "one_of:handled_by,accepted,not_declared",
+      "ref": "name|null",
+      "why": "text|null",
+      "why_cut": "bool"
     },
     "use_need": {
       "need": "one_of:grips,removable,moves,carries,heat",
@@ -336,6 +364,8 @@
     "use_brief.needs": 5,
     "use_brief.families": 5,
     "use_brief.sources": 8,
+    "use_brief.characteristics": 20,
+    "use_brief.caveats": 20,
     "question.guessed_params": 64,
     "component.features": 64,
     "component.used_features": 64,
