@@ -258,7 +258,7 @@ def test_the_docs_op_finds_the_capability_summaries():
         "reference object STL 3MF file": "hotend_fit.capabilities.reference_objects",
         "dumpling holder": "hotend_fit.capabilities.reference_objects",
         "bought device phone": "hotend_fit.capabilities.bought_components",
-        "phone case": "hotend_fit.capabilities.bought_components",
+        "case around a bought phone": "hotend_fit.capabilities.bought_components",
         "TPU flexible filament": "hotend_fit.capabilities.flexible_materials",
         "stretch cradle fit classes": "hotend_fit.capabilities.reference_fit_classes",
         "test print of a reference fit": "hotend_fit.capabilities.reference_fit_gauges",
