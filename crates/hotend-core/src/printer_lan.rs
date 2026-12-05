@@ -577,10 +577,9 @@ impl LanService {
             .filter(|pin| pin.ip == address.ip && pin.serial == address.serial))
     }
 
-    /// Saves the address and serial. A pin for another address or serial no longer applies
-    /// (it is kept, and used again if they are set back).
-    /// Saves the printer's address and serial. Another pair than the one saved stops a
-    /// running listener first, so a session to the old address is never shown as the
+    /// Saves the printer's address and serial. A pin for another pair no longer applies (it
+    /// is kept, and used again if the pair is set back). Another pair than the one saved
+    /// stops a running listener first, so a session to the old address is never shown as the
     /// printer now set up; listening starts again once the new pair is linked (it needs its
     /// own confirmed certificate). Blocking: it may wait for the listener's thread.
     pub(crate) fn set_address(
@@ -2641,6 +2640,98 @@ mod tests {
             assert!(done.detail.printer_end.is_some(), "{by_label}");
             assert!(done.asks_report, "{by_label}");
         }
+    }
+
+    /// A report of the job `name` in `state` without a layer count (`IDLE`, `PREPARE`).
+    fn bare_report(name: &str, state: &str) -> String {
+        format!(
+            r#"{{"print": {{"command": "push_status", "gcode_state": "{state}",
+                "subtask_name": "{name}"}}}}"#
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn idle_starts_no_hold_and_preparing_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = linked_core(dir.path()).await;
+        let x = format!("Clip-v2-0a1b2c3d-{HASH_A}");
+        let path = format!("/h/{x}.gcode.3mf");
+        let mut events = core.events();
+        let fresh = |reports: Vec<String>| {
+            let reports: Vec<&str> = reports.iter().map(String::as_str).collect();
+            core.printer_watch_source_for_tests(Box::new(Scripted::new(&reports)))
+                .unwrap();
+        };
+        let first = handed_off_job_with_layers(&core, &path, 1, Some(20));
+        fresh(vec![job_report(&x, "FINISH", 100)]);
+        until_ended(&mut events).await;
+        assert!(
+            core.print_status(&first)
+                .await
+                .unwrap()
+                .detail
+                .printer_end
+                .is_some()
+        );
+        // A fresh follower beside the ended sibling: FINISH, then idle with the name.
+        let second = handed_off_job_with_layers(&core, &path, 2, Some(20));
+        let before = core.print_status(&second).await.unwrap();
+        fresh(vec![job_report(&x, "FINISH", 100), bare_report(&x, "IDLE")]);
+        let seen = until_ended(&mut events).await;
+        assert_eq!(job_events(&seen, &second), 0);
+        assert_eq!(core.print_status(&second).await.unwrap(), before);
+        // Preparing matches it.
+        fresh(vec![bare_report(&x, "PREPARE")]);
+        let seen = until_ended(&mut events).await;
+        assert!(
+            printer_jobs(&seen).contains(&Some(second.clone())),
+            "{:?}",
+            printer_jobs(&seen)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn after_an_end_the_same_name_idle_keeps_the_ended_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = linked_core(dir.path()).await;
+        let x = format!("Clip-v2-0a1b2c3d-{HASH_A}");
+        let path = format!("/h/{x}.gcode.3mf");
+        let first = handed_off_job_with_layers(&core, &path, 1, Some(20));
+        let mut events = core.events();
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let (go, wait) = std::sync::mpsc::channel();
+        let script = VecDeque::from([
+            Attempt::Reports(vec![
+                job_report(&x, "RUNNING", 10),
+                job_report(&x, "FINISH", 100),
+            ]),
+            Attempt::Wait(wait),
+            Attempt::Reports(vec![bare_report(&x, "IDLE")]),
+        ]);
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(script, LinkFailure::Certificate)),
+            follower,
+            1000,
+        )
+        .unwrap();
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if matches!(&event, CoreEvent::Print { job_id, event: PrintEvent::Status { job }, .. }
+                if *job_id == first && job.detail.printer_end.is_some())
+            {
+                break;
+            }
+        }
+        // An open sibling of the same file, then the printer idle with that name.
+        let second = handed_off_job_with_layers(&core, &path, 2, Some(20));
+        let before = core.print_status(&second).await.unwrap();
+        go.send(()).unwrap();
+        let seen = until_stopped(&mut events).await;
+        assert_eq!(job_events(&seen, &second), 0);
+        assert_eq!(core.print_status(&second).await.unwrap(), before);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

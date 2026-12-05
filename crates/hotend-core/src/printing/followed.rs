@@ -27,8 +27,10 @@
 //! - The follower lives as long as the listening does, across reconnects, and holds one
 //!   job by the name the printer reports. A report of another name ends the hold (a held
 //!   job without an end says it is no longer followed, and asks nothing) and is looked at
-//!   afresh; a report without a name keeps it. After the held job's end, its name reported
-//!   again in a state that is not an end is a new run, looked at afresh.
+//!   afresh; a report without a name keeps it. A hold starts only on an active phase
+//!   (preparing, heating, printing, paused) or on an end; idle, offline and unknown start
+//!   none and end none. After the held job's end, its name reported active again is a new
+//!   run, looked at afresh.
 //! - An end seen first, for a name that also stands for a job whose end is known (same
 //!   form, layer counts agreeing), matches nothing: it may be that earlier run's end. The
 //!   job is matched once the printer reports the name active. Without such a sibling a
@@ -231,6 +233,11 @@ impl Follower {
     ) -> LanPrinterStatus {
         let name = reported_key(status);
         let at_end = matches!(status.phase(), Phase::Finished | Phase::Failed);
+        // A run that goes on. Idle, offline and unknown start no hold and end none.
+        let active = matches!(
+            status.phase(),
+            Phase::Preparing | Phase::Heating | Phase::Printing | Phase::Paused
+        );
         // The hold belongs to the reported name. Another name ends it, and that report is
         // looked at afresh; a report without a name keeps it. A held job whose end the
         // printer did not report says why it is no longer followed, and asks nothing.
@@ -249,11 +256,11 @@ impl Follower {
                 ),
             );
         }
-        // After the held job's end, the same name in a state that is not an end is a new run.
+        // After the held job's end, the same name active again is a new run.
         if self
             .matched
             .as_ref()
-            .is_some_and(|held| held.ended && !at_end && name.as_deref() == Some(&held.name))
+            .is_some_and(|held| held.ended && active && name.as_deref() == Some(&held.name))
         {
             self.matched = None;
         }
@@ -263,10 +270,12 @@ impl Follower {
             && let Some(name) = &name
         {
             match self.find(name, status.total_layers, at_end) {
-                Found::Follow(matched) => {
+                // A hold starts only on an active phase or on an end.
+                Found::Follow(matched) if active || at_end => {
                     self.matched = Some(matched);
                     newly = true;
                 }
+                Found::Follow(_) => {}
                 Found::Show(job_id, by) => shown_only = Some((job_id, name.clone(), by)),
                 Found::Nothing => {}
             }

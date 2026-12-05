@@ -5138,9 +5138,13 @@ name the printer reports:
   it is no longer followed because the printer now reports another job (that name quoted, one
   clipped, cleaned line); no end is recorded, so it does not ask for a report. A report
   without a name keeps the hold.
-- After the held job's end, a report of the same name in a state that is not an end is a new
-  run: the hold ends and the report is matched afresh by the forms above; with nothing found
-  it is the printer's status only and the ended job is not written to.
+- A hold starts only on an active phase (preparing, heating, printing or paused) or on an
+  end. Idle, offline and unknown start no hold and end none; another name ends a hold in any
+  phase, and the new name is held once it is active or at an end.
+- After the held job's end, a report of the same name in an active phase is a new run: the
+  hold ends and the report is matched afresh by the forms above; with nothing found it is the
+  printer's status only and the ended job is not written to. The same name idle, offline or
+  unknown keeps the ended hold and writes nothing.
 - A job that would be newly matched on a report that is already an end, while another job the
   same name stands for by the same form (layer counts agreeing) already has an end, is not
   matched: the end may be that earlier run's. It is matched once the printer reports the name
