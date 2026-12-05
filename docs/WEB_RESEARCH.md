@@ -441,7 +441,7 @@ sentences of `budget_used` and `stopped` name the spent cap and the same ways to
   The section's first sentence asks for what the run needs, one aimed query per fact, and
   says that each search or page costs the maker money (through a service: counts against the
   maker's allowance) and stays in the conversation.
-  `PROMPT_VERSION` is `2026-12-04.2`.
+  `PROMPT_VERSION` is `2026-12-05.1`.
 - The markers are `NativeTool(WebSearchTool)` and `NativeTool(WebFetchTool)` of the agent
   library, with the setting `anthropic_web_tools_allowed_callers=["direct"]`.
 - The three cache settings (tool definitions, instructions, messages) are set for every run
@@ -1290,6 +1290,14 @@ settles, and says the example search stands for it: 5,887 characters with the pr
 search, 5,954 through a service before that sentence; the instructions of a run without
 research grow to 15,453 with the sentence on `USE` (section 4.1). The description of
 `record_source` says "the characteristic it is for" in place of "its need".
+
+Prompt version 2026-12-05.1: the sentence on `USE` names the kinds, so the card and the use
+contract are read in one step without a `list_kinds` call (15,548; the test's limit is 15,600
+since 2026-12-05). The section on facts says that what a card names as worth searching, when
+the request lacks it, is looked up by step 1's order, since a kind with a card makes no
+example search; to make room the purpose bullet lost "(no card)" and "and the request" (the
+sentence on `USE` says it), and the exceptions sentence lost "next": 5,987 characters with the
+provider's search, 6,054 through a service.
 
 ### Tests
 

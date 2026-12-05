@@ -576,8 +576,9 @@ pub fn kinds_report(docs: &[DocEntry]) -> String {
     for kind in crate::engine::USE_KINDS {
         if kind == "other" {
             out.push_str(
-                "- other: no card. Write the characteristics and caveats from the request and \
-                 from one search on how such parts are built and fail.\n",
+                "- other: no card. Write the characteristics and caveats from the request \
+                 and, when web research is on, from one search on how such parts are built \
+                 and fail.\n",
             );
             continue;
         }
@@ -586,7 +587,8 @@ pub fn kinds_report(docs: &[DocEntry]) -> String {
             .find(|doc| doc.kind == "kind" && doc.name.strip_prefix(KIND_ENTRY) == Some(kind))
             .and_then(|doc| doc.doc.lines().next())
             .and_then(|line| line.strip_prefix(&format!("Kind {kind}: ")))
-            .map(|what| truncate(&what.replace(['\r', '\n'], " "), 300));
+            // A card's what ends with a full stop of its own; the line adds one.
+            .map(|what| truncate(what.replace(['\r', '\n'], " ").trim_end_matches('.'), 300));
         match what {
             Some(what) => {
                 let _ = writeln!(out, "- {kind}: {what}. Card: read_docs \"kind {kind}\".");
@@ -1218,7 +1220,8 @@ mod tests {
             doc(
                 "hotend_fit.kinds.case",
                 "kind",
-                "Kind case: Wraps a device\nRequired: x",
+                // A shipped card's what ends with a full stop: the line has one only.
+                "Kind case: Wraps a device.\nRequired: x",
             ),
             // Not a card: another entry that matched the words.
             doc(
@@ -1251,6 +1254,11 @@ mod tests {
             lines[8].starts_with("- other: no card. Write the characteristics"),
             "{text}"
         );
+        assert!(
+            lines[8].contains("when web research is on, from one search"),
+            "{text}"
+        );
+        assert!(!text.contains(".."), "{text}");
         // Every kind but other is in the query, so its card is found.
         for kind in crate::engine::USE_KINDS
             .iter()

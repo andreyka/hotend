@@ -1329,8 +1329,12 @@ def test_the_research_section_keeps_its_rules() -> None:
         "Say in two or three lines what you took from it, each with its site",
         ("at most one real choice, with the default you recommend; a measurement only the "
          "maker has (step 1) may stand beside it"),
-        ('Examples and purpose, next, are the exceptions: how a kind of product holds, moves '
+        ('Examples and purpose are the exceptions: how a kind of product holds, moves '
          'and fails'),
+        # a card's "Worth searching" line is a fact like any other, since a kind with a card
+        # makes no example search
+        ("Look up what a card names as worth searching, when the request lacks it, by step "
+         "1's order."),
         ("do not fetch links that end in .pdf (a drawing's number then comes from its search "
          "excerpt, said so)"),
         "Other people's designs inform proportions and features only: never copy one",
@@ -1359,21 +1363,21 @@ def test_the_purpose_search_is_one_search_for_a_kind_without_a_card() -> None:
     purpose = text[start:text.index(" - ", start)]
     for rule in (
         # when: a USE of kind other, the one kind no card covers
-        "For a `USE` of kind other (no card)",
+        "For a `USE` of kind other,",
         # what: one search, on how such parts are built and fail
         "make ONE search for how such parts are built and how they fail",
         # sizes do not say how a thing holds
         "even when the maker gave sizes",
         # what it is for: the characteristics and caveats of that USE
-        "write its characteristics and caveats from it and the request",
+        "write its characteristics and caveats from it.",
         # excerpts only, and what was taken said with its site, so that it is not searched
         # again although no note was recorded
         "Work from its excerpts only, open no page for it",
         "say in a line what you took from it, with its site",
         # once: the example search of the message stands for it, and so does a note or an
         # earlier answer
-        "Skip it when this message's example search covered it,",
-        ("or when a note keyed `use_<characteristic>_...` or an earlier answer of yours "
+        "Skip it when this message's example search covered it",
+        ("or a note keyed `use_<characteristic>_...` or an earlier answer of yours "
          "covers it"),
         # caps unchanged
         "It counts as a search.",

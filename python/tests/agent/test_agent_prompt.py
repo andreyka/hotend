@@ -87,26 +87,35 @@ def test_the_prompt_stays_short() -> None:
     # sentence 88 characters, 15,310. The card spring_lip named in the card list (14
     # characters), 15,324. The USE sentence replaced by the rule of the use contract (read
     # the card of the kind first; 217 characters), 15,453; the how-to is in the docs
-    # ("use contract", "kind <kind>").
-    assert 4000 < len(SYSTEM_PROMPT) < 15500, len(SYSTEM_PROMPT)
+    # ("use contract", "kind <kind>"). 15,600 since 2026-12-05, on the coordinator's word:
+    # the sentence names the kinds so that no list_kinds call stands between a message and
+    # the model (312 characters, 15,548).
+    assert 4000 < len(SYSTEM_PROMPT) < 15600, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
 
 
-USE_SENTENCE = (' Before the shape, declare `USE` (`read_docs` "use contract"): call '
-                '`list_kinds` and read the card of its kind (`read_docs` "kind <kind>") first; '
-                'for kind other, write the characteristics and caveats from the request.')
+USE_SENTENCE = (' Before the shape, declare `USE`: in one step read the card of its kind '
+                '(`read_docs` "kind <kind>"; kinds case, holder, stand, clip, enclosure, '
+                'bracket, articulated, and other, which has no card; `list_kinds` lists them) '
+                'and "use contract"; for kind other, write the characteristics and caveats from '
+                'the request.')
 
 
 def test_the_prompt_asks_for_the_use_contract_from_the_card_and_its_docs_are_found() -> None:
     """One sentence asks for `USE` as the use contract, before the shape, from the card of its
-    kind; `read_docs` "use contract" finds its how-to first, whole and under the gateway's
-    1,500 bytes, and "kind case" finds the card of the kind."""
+    kind, read in the same step as the use contract and with no list_kinds call needed;
+    `read_docs` "use contract" finds its how-to first, whole and under the gateway's 1,500
+    bytes, and "kind case" finds the card of the kind."""
     from hotend_engine import docs
 
-    assert len(USE_SENTENCE) == 217
+    assert len(USE_SENTENCE) == 312
     assert USE_SENTENCE in SYSTEM_PROMPT
-    assert len(SYSTEM_PROMPT) == 15453, len(SYSTEM_PROMPT)
+    assert len(SYSTEM_PROMPT) == 15548, len(SYSTEM_PROMPT)
+    # The kinds the sentence names are exactly the closed list of USE.
+    named = re.search(r"kinds ((?:[a-z]+, )+)and other, which has no card", USE_SENTENCE)
+    assert named is not None
+    assert named.group(1).split(", ")[:-1] + ["other"] == list(contract.USE_KINDS)
     # The old sentence, which asked for needs, is gone.
     assert "what it needs" not in SYSTEM_PROMPT and '"use brief"' not in SYSTEM_PROMPT
     entries, _ = docs.build_index()
