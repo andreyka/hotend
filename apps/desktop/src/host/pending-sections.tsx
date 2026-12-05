@@ -475,7 +475,13 @@ function ServiceKey({
 // The four web research caps. Their defaults, ceilings and the cost of a raised one come
 // with the core's status; only the core decides.
 type CapName = keyof CapNumbers;
-const NO_CAPS: ResearchCaps = { searches_per_message: null, fetches_per_message: null, searches_per_project: null, fetches_per_project: null };
+const NO_CAPS: ResearchCaps = {
+  searches_per_message: null,
+  fetches_per_message: null,
+  searches_per_project: null,
+  fetches_per_project: null,
+  room_kb: null,
+};
 
 function capsOf(status: ResearchStatus): Record<CapName, number> {
   return {
@@ -483,6 +489,7 @@ function capsOf(status: ResearchStatus): Record<CapName, number> {
     fetches_per_message: status.fetches_per_turn,
     searches_per_project: status.searches_cap,
     fetches_per_project: status.fetches_cap,
+    room_kb: Math.round(status.result_bytes_cap / 1024),
   };
 }
 
@@ -531,7 +538,7 @@ function ResearchLimits({ projectId }: { projectId: string }) {
     });
   };
 
-  const field = (name: CapName, min: number, note: string | null) => {
+  const field = (name: CapName, min: number, note: string | null, step = 1) => {
     const ceiling = status.cap_ceilings[name];
     return (
       <Row key={name} label={H.research.caps[name]} top>
@@ -542,7 +549,7 @@ function ResearchLimits({ projectId }: { projectId: string }) {
             stepper
             min={min}
             max={ceiling}
-            step={1}
+            step={step}
             value={caps[name]}
             disabled={busy}
             onValueCommitted={(value) => {
@@ -556,7 +563,7 @@ function ResearchLimits({ projectId }: { projectId: string }) {
           </p>
           {caps[name] > status.cap_defaults[name] ? (
             <p className="t-caption max-w-[60ch] text-app-text-2" data-testid={`research-cap-${name}-cost`}>
-              {status.raised_cap_cost}
+              {name === "room_kb" ? status.room_cost : status.raised_cap_cost}
             </p>
           ) : null}
         </div>
@@ -570,11 +577,12 @@ function ResearchLimits({ projectId }: { projectId: string }) {
       {field("fetches_per_message", 0, H.research.perMessage)}
       {field("searches_per_project", 1, H.research.used(status.searches_used, status.searches_cap))}
       {field("fetches_per_project", 0, H.research.used(status.fetches_used, status.fetches_cap))}
-      <Row label={H.research.stored}>
-        <p className="t-ui text-app-text-2" data-testid="research-stored">
-          {H.research.storedUsed(Math.round(status.result_bytes / 1024), Math.round(status.result_bytes_cap / 1024))}
-        </p>
-      </Row>
+      {field(
+        "room_kb",
+        256,
+        H.research.storedUsed(Math.round(status.result_bytes / 1024), Math.round(status.result_bytes_cap / 1024)),
+        64,
+      )}
       <p className="t-caption max-w-[60ch] text-app-text-2">{H.research.raiseNote}</p>
       {notRaised ? (
         <p className="t-ui text-app-text-2" role="status" data-testid="research-not-raised">

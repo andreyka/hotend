@@ -77,8 +77,8 @@ research notes block of section 5, which holds no address and no text a page wro
   the agent's marker only an exact `cache_control` (`ephemeral`, optional `ttl` of `5m` or
   `1h`) is copied.
 - A run is held exactly to its grant: at most `searches_per_turn` searches and
-  `fetches_per_turn` fetches per message (defaults 10 and 6), or what the project has left of
-  `searches_per_project` / `fetches_per_project` (defaults 20 and 12) when that is less; the
+  `fetches_per_turn` fetches per message (defaults 15 and 10), or what the project has left of
+  `searches_per_project` / `fetches_per_project` (defaults 40 and 30) when that is less; the
   core works the grant out before each run (`research::run_allowance`). The egress keeps
   what the run has left of each kind: the grant less what it was charged.
 - `max_uses` lets the provider run exactly what is left. The provider counts `max_uses` per
@@ -124,7 +124,7 @@ research notes block of section 5, which holds no address and no text a page wro
   (`container_upload`, `mcp_tool_use`, `mcp_tool_result` and the code execution results) and
   a `server_tool_use` for anything but the two web tools are refused. Inside a fetched page
   only the sources `text` and `base64` pass, which is what the provider writes.
-- A grant's values are clamped (1 to 10 searches and 0 to 10 fetches per run, 1000 to 20000
+- A grant's values are clamped (1 to 20 searches and 0 to 20 fetches per run, 1000 to 20000
   page tokens, at most 20 host names, result size 16 kB to 2 MB), whatever the caller passed.
 - A generating request with web entries must hold a `cache_control` marker somewhere, or it
   is refused: web results stay in the conversation and would be paid at the full price with
@@ -164,20 +164,34 @@ Global, `Settings.research` (`settings.rs`):
 | `acknowledged_at_ms` | none | set by `research_consent` / `research_consent_for` only |
 | `source` | `built_in` | `built_in`, `keenable`, `tavily`, `off` (section 16) |
 | `acknowledged_source` | none | the source the agreement covers; none with an agreement means `built_in`; never `off` |
-| `searches_per_turn` | 10 | 1..=10 |
-| `fetches_per_turn` | 6 | 0..=10 |
-| `searches_per_project` | 20 | 1..=200 |
-| `fetches_per_project` | 12 | 0..=200 |
+| `searches_per_turn` | 15 | 1..=20 |
+| `fetches_per_turn` | 10 | 0..=20 |
+| `searches_per_project` | 40 | 1..=200 |
+| `fetches_per_project` | 30 | 0..=200 |
 | `max_content_tokens` | 6000 | 1000..=20000 |
 | `max_result_bytes` | 262144 | 16384..=2097152 |
 | `max_project_result_bytes` | 786432 (768 kB) | |
+
+The room for kept web results can end research in a project before the counts do: a page read
+keeps up to about 25 kB (6000 tokens), so some 30 page reads fill 768 kB whatever searches are
+left. Everything kept is read again with every later message, which is why the room stays
+small by default; when it is full the line that says so names the room, not a count (section
+6), and says where it is raised. The person raises or lowers it like the other caps
+(`ResearchCaps.room_kb`, 256 to 4096 kB, for every project): in Settings, AI model, Web
+research, through the same native confirmation, or with `hotend research defaults --room-kb`.
+The confirmation says what it costs (`research::room_cost`): "Everything a project keeps from
+the web is read again with every later message: a full room of 1024 kB is about 262k tokens
+sent with each message. Lowering the room deletes nothing: a project that already keeps more
+stops researching, and what it kept stays in its conversation."
 | `cache_ttl` | `1h` | `5m`, `1h` |
 
-The per-message ceiling of 10 (`egress::research::MAX_USES_PER_TURN`) and the per-project
-ceiling of 200 (`settings::MAX_RESEARCH_PER_PROJECT`) are fixed; the gateway also allows at
-most 10 calls of `web_search` and 10 of `web_fetch` in one run, refused calls included. That
+The per-message ceiling of 20 (`egress::research::MAX_USES_PER_TURN`) and the per-project
+ceiling of 200 (`settings::MAX_RESEARCH_PER_PROJECT`) are fixed rules of Hotend's own; the
+gateway also allows at most 24 calls of `web_search` and 24 of `web_fetch` in one run
+(`gateway::tools::WEB_CALLS_PER_RUN`), refused calls included, and `record_source` the same
+24, in step with the searches and page reads a message may make. That
 limit counts calls, not the person's searches and page reads, and its refusal says which
-limit ran out: "this message has used all 10 of its web_search calls, refused ones included.
+limit ran out: "this message has used all 24 of its web_search calls, refused ones included.
 Do not call web_search again in this message; go on with what you found and ask the maker
 for what is missing".
 
@@ -194,16 +208,21 @@ person and never move.
 
 The person is told once, in one line with the earlier and the new numbers of the caps that
 moved, for example "Web research limits changed to the new defaults: searches per message
-from 3 to 10, ..., and stored web results per project from 1536 kB to 768 kB. You can change
-them in Settings, AI model, Web research." The setting `research_defaults` holds
+from 3 to 15, ..., and stored web results per project from 1536 kB to 768 kB. You can change
+them in Settings, AI model, Web research. The room for kept web results (768 kB) can end
+research in a project before these counts do." The setting `research_defaults` holds
 `{"defaults": 2, "moved": [...], "notice_shown": false}` until the line is shown;
 `Core::research_limits_notice` returns it the first time and records that it was shown,
 whether the window asked (a banner) or the command line did (on standard error, by the first
 command that opens the data folder). Nothing moved, nothing is said.
 
-Going back to the build before these defaults stays possible: it reads the settings document
-alone (the row `app`), which carries no new key, and the new values are inside its ranges. It
-never reads the row `research_defaults`, and no store or schema version changed.
+Going back to the build before these defaults reads the settings document alone (the row
+`app`), which carries no new key; it never reads the row `research_defaults`, and no store or
+schema version changed. But a build older than this one accepts at most 10 searches and 10
+page reads per message. Before going back to such a build without restoring a backup, lower
+searches per message and page reads per message to 10 (Settings, AI model, Web research, or
+`hotend research defaults --searches-per-message 10 --fetches-per-message 10`); otherwise the
+older build finds its settings out of range.
 
 Only the person changes a cap: in Settings, AI model, Web research (section 9) or with
 `hotend research limit` at a terminal. Both go through `Core::research_caps_set`, which
@@ -250,8 +269,8 @@ With `source: off` the state is `off`. With `built_in` and a provider without it
 the state is `unsupported_provider`, and its sentence suggests Keenable. `needs_consent` means
 the agreement does not cover the chosen source (section 16).
 
-The caps are hard: the person is told "at most 10 searches and 6 page reads per message, 20 and
-12 per project" (with the defaults), and that is what runs. What this relies on: the provider binds
+The caps are hard: the person is told "at most 15 searches and 10 page reads per message, 40 and
+30 per project" (with the defaults), and that is what runs. What this relies on: the provider binds
 each thinking block to the conversation before it, the tool list included, and a changed tool
 list is a full rewrite of the prompt cache. Within a turn the tool list stays identical (section
 3, with the exceptions named there). It can change where a new turn starts:
@@ -379,7 +398,7 @@ confirmation, a rejection, the budget running out) is:
 r1 basket_inner_diameter = 58.5 mm | maker.example | 2026-11-18 | unconfirmed, quote checked
 r2 old_width = 70 mm | example.org | 2026-11-18 | rejected by the maker: do not use
 a page on maker.example was a PDF and was not kept: do not fetch it again, ask the maker for the number
-web research budget for this project is used up: all 20 of its searches are spent. Do not call web_search or web_fetch; ask the maker for what is missing, and tell them Settings (AI model, Web research) raises this project's cap
+web research budget for this project is used up: all 40 of its searches are spent. Do not call web_search or web_fetch; ask the maker for what is missing, and tell them Settings (AI model, Web research) raises this project's cap
 ```
 
 Hosts are shown with at most their last three labels; nothing else a page wrote is in it.
@@ -388,10 +407,12 @@ The PDF line names the site only (at most five sites), never the address.
 The last line says which of the project's caps ran out (`ResearchStatus::spent`):
 - its searches: as above, with the cap; the maker raises it in Settings or with `hotend
   research limit --searches`;
-- its room for stored web results: "its 768 kB of stored web results are full", without the
-  Settings part, since no setting of a project raises that room;
+- its room for stored web results: "its 768 kB of stored web results are full", and that
+  Settings (AI model, Web research) raises the room for kept web results, a setting of every
+  project (or `hotend research defaults --room-kb`); no searches cap is offered then, since it
+  would not help;
 - its page reads alone, while searches are left (state `on`): "page reads for this project
-  are used up: all 12 are spent, searches are left. Do not call web_fetch; ask the maker for
+  are used up: all 30 are spent, searches are left. Do not call web_fetch; ask the maker for
   what a page would say, and tell them Settings (AI model, Web research) raises this
   project's cap". Page reads a person set to 0 are not a cap that ran out.
 
@@ -539,8 +560,8 @@ withdraw | notes | log | confirm | reject | undecide`, each with `-p <project>` 
   stored, and to whom the agreement was given.
 
 - `research status` shows for searches and page reads what the project used and has left of
-  its cap, beside the cap per message ("searches in this project: 7 used, 13 left of 20 (at
-  most 10 per message)", "page reads in this project: 2 used, 10 left of 12 (at most 6 per
+  its cap, beside the cap per message ("searches in this project: 7 used, 33 left of 40 (at
+  most 15 per message)", "page reads in this project: 2 used, 28 left of 30 (at most 10 per
   message)"), and "web results kept in this project: 300 of 768 kB, about N tokens that are
   read again with every message".
 - `research limit --searches N --fetches N [--yes]` sets the project's caps through
@@ -589,8 +610,9 @@ What a window that offers research does; the shell's commands are in `PROTOCOL.m
    Settings, AI model, Web research has a Limits card for the project Settings was opened
    from (`research_status`): searches and page reads used and left of the project's cap, the
    caps per message, and the kB of web results kept of their cap. Without a project it says
-   to open one. Searches per message starts at its ceiling of 10 and the card says it can
-   only be lowered; page reads per message go from 6 up to 10; the project's caps up to 200.
+   to open one. Searches per message go from 15 up to 20 and page reads per message from 10
+   up to 20; the project's caps up to 200. Under the kB kept the card says that when that
+   room is full research in the project stops, even with searches left.
    Next to a cap above its default stands the cost sentence of section 4. Lowering a cap
    applies at once (`research_caps_set`); raising one shows the shell's native confirmation
    (title "Raise web research limits?", one line per cap "Searches in this project: from 20
@@ -936,7 +958,7 @@ print confirmation, the agreement before anything is searched. What differs with
   when it failed. The project's counters, `budget_used` and `stopped` are as in section 4,
   with one difference: before every call the core reads the project's counters, and once
   the project's searches, fetches or result bytes reach their allowance nothing more is sent
-  (`research_cap_reached`, "this project has used its web research allowance: all 20 of its
+  (`research_cap_reached`, "this project has used its web research allowance: all 40 of its
   searches are spent", or its page reads, or its stored results; the first two add that
   Settings raises the cap). So a run in
   `budget_used` sends no request at all, and a run in `stopped` gets no web tools.

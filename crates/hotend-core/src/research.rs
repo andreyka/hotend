@@ -208,15 +208,44 @@ pub struct ResearchStatus {
     pub cap_defaults: CapNumbers,
     /// The hard ceiling of each cap.
     pub cap_ceilings: CapNumbers,
+    /// What the room for kept web results costs at its size now ([`room_cost`]): shown
+    /// beside a room above its default and in the confirmation that raises it.
+    pub room_cost: String,
 }
 
-/// One number for each of the four caps a person changes.
+/// One number for each of the caps a person changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapNumbers {
     pub searches_per_message: u32,
     pub fetches_per_message: u32,
     pub searches_per_project: u32,
     pub fetches_per_project: u32,
+    /// The room for kept web results of every project, in kB.
+    pub room_kb: u32,
+}
+
+/// The range a person may set the room for kept web results to, in kB: from the largest
+/// single result kept by default up to about a million tokens read again with every
+/// message.
+pub const ROOM_KB: std::ops::RangeInclusive<u32> = 256..=4096;
+
+/// What a room for kept web results of `kb` costs, in plain words: everything kept is read
+/// again with every later message, about this many tokens once it is full. Lowering it never
+/// deletes anything. Shown beside a raised room in the window, in the confirmation that
+/// raises it and at a terminal.
+pub fn room_cost(kb: u32) -> String {
+    let tokens = u64::from(kb) * 1024 / 4;
+    let tokens = if tokens >= 10_000 {
+        format!("about {}k tokens", tokens / 1000)
+    } else {
+        format!("about {tokens} tokens")
+    };
+    format!(
+        "Everything a project keeps from the web is read again with every later message: a \
+         full room of {kb} kB is {tokens} sent with each message. Lowering the room deletes \
+         nothing: a project that already keeps more stops researching, and what it kept stays \
+         in its conversation."
+    )
 }
 
 /// The hard ceilings of the caps.
@@ -225,6 +254,7 @@ pub const CAP_CEILINGS: CapNumbers = CapNumbers {
     fetches_per_message: crate::egress::research::MAX_USES_PER_TURN,
     searches_per_project: MAX_RESEARCH_PER_PROJECT,
     fetches_per_project: MAX_RESEARCH_PER_PROJECT,
+    room_kb: *ROOM_KB.end(),
 };
 
 impl ResearchStatus {
@@ -275,6 +305,8 @@ pub struct ResearchCaps {
     pub fetches_per_message: Option<u32>,
     pub searches_per_project: Option<u32>,
     pub fetches_per_project: Option<u32>,
+    /// The room for kept web results of every project, in kB ([`ROOM_KB`]).
+    pub room_kb: Option<u32>,
 }
 
 /// One cap a [`ResearchCaps`] changes: its name for the person, and from what to what.
@@ -286,7 +318,7 @@ pub struct CapChange {
 }
 
 impl ResearchCaps {
-    /// Checks the values against the hard ceilings: 1 to 10 searches and 0 to 10 page reads
+    /// Checks the values against the hard ceilings: 1 to 20 searches and 0 to 20 page reads
     /// per message, 1 to 200 searches and 0 to 200 page reads per project.
     pub fn validate(&self) -> Result<(), String> {
         let message = crate::egress::research::MAX_USES_PER_TURN;
@@ -307,6 +339,13 @@ impl ResearchCaps {
             return Err(format!(
                 "searches per project must be between 1 and {MAX_RESEARCH_PER_PROJECT}, page \
                  reads per project between 0 and {MAX_RESEARCH_PER_PROJECT}"
+            ));
+        }
+        if !fits(self.room_kb, ROOM_KB) {
+            return Err(format!(
+                "the room for kept web results must be between {} and {} kB",
+                ROOM_KB.start(),
+                ROOM_KB.end()
             ));
         }
         Ok(())
@@ -335,6 +374,11 @@ impl ResearchCaps {
                 "Page reads in this project",
                 self.fetches_per_project,
                 status.fetches_cap,
+            ),
+            (
+                "Room for kept web results, in every project (kB)",
+                self.room_kb,
+                u32::try_from(status.result_bytes_cap / 1024).unwrap_or(u32::MAX),
             ),
         ]
         .into_iter()
@@ -646,14 +690,16 @@ pub fn status_with_key_state(
             fetches_per_message: ResearchSettings::default().fetches_per_turn,
             searches_per_project: global.searches_per_project,
             fetches_per_project: global.fetches_per_project,
+            room_kb: u32::try_from(ResearchSettings::default().max_project_result_bytes / 1024)
+                .unwrap_or(u32::MAX),
         },
         cap_ceilings: CAP_CEILINGS,
+        room_cost: room_cost(u32::try_from(bytes_cap / 1024).unwrap_or(u32::MAX)),
     }
 }
 
 /// What the person can do about a spent allowance: raise the searches cap while the room for
-/// web results has space, or nothing in this project once it is full, since no setting of a
-/// project raises that room.
+/// web results has space, or, once it is full, the room itself (for every project).
 fn raise_words(room_left: bool) -> String {
     if room_left {
         format!(
@@ -661,9 +707,12 @@ fn raise_words(room_left: bool) -> String {
              limit --searches`, to let it search again."
         )
     } else {
-        "Every web result stays in the project's conversation and is read again with each \
-         message, so this project keeps no more of them; a new project starts with none."
-            .to_owned()
+        format!(
+            "Every web result stays in the project's conversation and is read again with each \
+             message. Raise the room for kept web results in {RAISE_IN_SETTINGS}, or with \
+             `hotend research defaults --room-kb`, to let it keep more; a new project starts \
+             with none."
+        )
     }
 }
 
@@ -1963,7 +2012,8 @@ pub fn notes_block(
             Some(SpentCap::StoredResults(kb)) => format!(
                 "web research budget for this project is used up: its {kb} kB of stored web \
                  results are full. Do not call web_search or web_fetch; ask the maker for what \
-                 is missing"
+                 is missing, and tell them {RAISE_IN_SETTINGS} raises the room for kept web \
+                 results"
             ),
             Some(SpentCap::Searches(cap)) => format!(
                 "web research budget for this project is used up: all {cap} of its searches \
@@ -2554,7 +2604,7 @@ mod tests {
         assert_eq!(state(&on), ResearchState::On);
         let status_on = status(&on, &row());
         assert!(status_on.search && status_on.fetch && status_on.granted());
-        assert_eq!((status_on.searches_cap, status_on.fetches_cap), (20, 12));
+        assert_eq!((status_on.searches_cap, status_on.fetches_cap), (40, 30));
 
         // Not chosen, not supported, switched off, not agreed to: no grant, and a sentence.
         let mut none = on.clone();
@@ -2585,7 +2635,7 @@ mod tests {
 
         // The allowance: a used-up project gets no provider search any more (before, it
         // kept its entries and was only told not to search).
-        store.add_research_use(&project, 19, 11, 19, 1000).unwrap();
+        store.add_research_use(&project, 39, 29, 39, 1000).unwrap();
         assert_eq!(state(&on), ResearchState::On);
         // What is left is less than a message's caps: the run gets what is left.
         assert_eq!(run_allowance(&status(&on, &row())), (1, 1));
@@ -2600,15 +2650,15 @@ mod tests {
         let through_service = status(&service, &row());
         assert_eq!(through_service.state, ResearchState::BudgetUsed);
         assert!(through_service.search);
-        assert_eq!(used.search_fee_micro_usd, 200_000);
-        // Stopped at the cap plus one message's searches (20 + 10).
-        store.add_research_use(&project, 10, 0, 10, 0).unwrap();
+        assert_eq!(used.search_fee_micro_usd, 400_000);
+        // Stopped at the cap plus one message's searches (40 + 15).
+        store.add_research_use(&project, 15, 0, 15, 0).unwrap();
         let stopped = status(&on, &row());
         assert_eq!(stopped.state, ResearchState::Stopped);
         assert!(!stopped.granted());
         // The project's own cap lifts it again.
         store
-            .set_research_settings(&project, &json!({"searches_per_project": 40}))
+            .set_research_settings(&project, &json!({"searches_per_project": 80}))
             .unwrap();
         assert_eq!(state(&on), ResearchState::On);
         // Result bytes count the same way: 768 kB, and stopped at half as much again.
@@ -2642,7 +2692,7 @@ mod tests {
         let on = settings(ProviderKind::Anthropic);
         let planned = plan(&store, &on, &project, "run2").unwrap();
         let grant = planned.grant.unwrap();
-        assert_eq!((grant.searches_per_turn, grant.fetches_per_turn), (10, 6));
+        assert_eq!((grant.searches_per_turn, grant.fetches_per_turn), (15, 10));
         assert_eq!(
             planned.agent,
             json!({"search": true, "fetch": true, "cache_ttl": "1h", "notes": "", "shape": null,
@@ -2691,7 +2741,7 @@ mod tests {
         );
 
         // Close to the project's caps the run gets what is left, not a whole message's caps.
-        store.add_research_use(&project, 19, 11, 0, 0).unwrap();
+        store.add_research_use(&project, 39, 29, 0, 0).unwrap();
         let planned = plan(&store, &on, &project, "run6").unwrap();
         let grant = planned.grant.unwrap();
         assert_eq!((grant.searches_per_turn, grant.fetches_per_turn), (1, 1));
@@ -3221,7 +3271,7 @@ mod tests {
     fn the_notes_shown_are_kept_per_provider() {
         let (_tmp, store, project) = store();
         let anthropic = settings(ProviderKind::Anthropic);
-        store.add_research_use(&project, 20, 0, 20, 0).unwrap();
+        store.add_research_use(&project, 40, 0, 40, 0).unwrap();
         let first = plan(&store, &anthropic, &project, "run1").unwrap();
         let block = first.agent["notes"].as_str().unwrap().to_owned();
         assert!(block.contains("used up"), "{block}");
@@ -3259,7 +3309,7 @@ mod tests {
     fn a_shown_hash_without_its_provider_gives_the_notes_once_more() {
         let (_tmp, store, project) = store();
         let anthropic = settings(ProviderKind::Anthropic);
-        store.add_research_use(&project, 20, 0, 20, 0).unwrap();
+        store.add_research_use(&project, 40, 0, 40, 0).unwrap();
         let first = plan(&store, &anthropic, &project, "run1").unwrap();
         let block = first.agent["notes"].as_str().unwrap().to_owned();
         // As an older build stored it: the hash of the block alone.
@@ -3344,24 +3394,26 @@ mod tests {
         assert_eq!(
             built_in.cap_defaults,
             CapNumbers {
-                searches_per_message: 10,
-                fetches_per_message: 6,
-                searches_per_project: 20,
-                fetches_per_project: 12,
+                searches_per_message: 15,
+                fetches_per_message: 10,
+                searches_per_project: 40,
+                fetches_per_project: 30,
+                room_kb: 768,
             }
         );
         assert_eq!(
             built_in.cap_ceilings,
             CapNumbers {
-                searches_per_message: 10,
-                fetches_per_message: 10,
+                searches_per_message: 20,
+                fetches_per_message: 20,
                 searches_per_project: 200,
                 fetches_per_project: 200,
+                room_kb: 4096,
             }
         );
         let mut more = anthropic.clone();
-        more.research.searches_per_project = 30;
-        assert_eq!(row_of(&more).cap_defaults.searches_per_project, 30);
+        more.research.searches_per_project = 60;
+        assert_eq!(row_of(&more).cap_defaults.searches_per_project, 60);
     }
 
     #[test]
@@ -3375,20 +3427,20 @@ mod tests {
 
         // The project's searches.
         let (_tmp, db, project) = store();
-        db.add_research_use(&project, 20, 0, 20, 0).unwrap();
+        db.add_research_use(&project, 40, 0, 40, 0).unwrap();
         let (status, notes) = notes_of(&db, &project);
         assert_eq!(status.state, ResearchState::BudgetUsed);
-        assert_eq!(status.spent(), Some(SpentCap::Searches(20)));
+        assert_eq!(status.spent(), Some(SpentCap::Searches(40)));
         assert!(
             notes.ends_with(
-                "web research budget for this project is used up: all 20 of its searches are \
+                "web research budget for this project is used up: all 40 of its searches are \
                  spent. Do not call web_search or web_fetch; ask the maker for what is missing, \
                  and tell them Settings (AI model, Web research) raises this project's cap"
             ),
             "{notes}"
         );
         assert!(
-            status.message.contains("all 20 of its searches"),
+            status.message.contains("all 40 of its searches"),
             "{}",
             status.message
         );
@@ -3400,7 +3452,7 @@ mod tests {
             status.message
         );
 
-        // The room for stored web results, which no project setting raises.
+        // The room for stored web results, raised in Settings for every project.
         let (_tmp, db, project) = store();
         db.add_research_use(&project, 2, 0, 2, 768 * 1024).unwrap();
         let (status, notes) = notes_of(&db, &project);
@@ -3410,21 +3462,29 @@ mod tests {
             notes.ends_with(
                 "web research budget for this project is used up: its 768 kB of stored web \
                  results are full. Do not call web_search or web_fetch; ask the maker for what \
-                 is missing"
+                 is missing, and tell them Settings (AI model, Web research) raises the room \
+                 for kept web results"
             ),
             "{notes}"
         );
-        assert!(!status.message.contains("Settings"), "{}", status.message);
+        assert!(
+            status.message.contains(
+                "Raise the room for kept web results in Settings (AI model, Web research), or \
+                 with `hotend research defaults --room-kb`"
+            ),
+            "{}",
+            status.message
+        );
         assert!(
             status.message.contains("768 kB of its room"),
             "{}",
             status.message
         );
 
-        // Both spent: the full room for web results is named, everywhere, and no cap is
-        // offered to raise, since a higher searches cap would not help.
+        // Both spent: the full room for web results is named, everywhere, and only the room
+        // is offered to raise, since a higher searches cap would not help.
         let (_tmp, db, project) = store();
-        db.add_research_use(&project, 20, 0, 20, 768 * 1024)
+        db.add_research_use(&project, 40, 0, 40, 768 * 1024)
             .unwrap();
         let (status, notes) = notes_of(&db, &project);
         assert_eq!(status.state, ResearchState::BudgetUsed);
@@ -3433,7 +3493,8 @@ mod tests {
             notes.ends_with(
                 "web research budget for this project is used up: its 768 kB of stored web \
                  results are full. Do not call web_search or web_fetch; ask the maker for what \
-                 is missing"
+                 is missing, and tell them Settings (AI model, Web research) raises the room \
+                 for kept web results"
             ),
             "{notes}"
         );
@@ -3442,7 +3503,13 @@ mod tests {
             "{}",
             status.message
         );
-        assert!(!status.message.contains("Settings"), "{}", status.message);
+        assert!(
+            status
+                .message
+                .contains("Raise the room for kept web results"),
+            "{}",
+            status.message
+        );
         assert!(
             !status.message.contains("searches cap"),
             "{}",
@@ -3450,7 +3517,7 @@ mod tests {
         );
         // Stopped with both past their caps: the same.
         let (_tmp, db, project) = store();
-        db.add_research_use(&project, 31, 0, 31, 1200 * 1024)
+        db.add_research_use(&project, 55, 0, 55, 1200 * 1024)
             .unwrap();
         let (status, notes) = notes_of(&db, &project);
         assert_eq!(status.state, ResearchState::Stopped);
@@ -3459,18 +3526,24 @@ mod tests {
             notes.contains("768 kB of stored web results are full"),
             "{notes}"
         );
-        assert!(!status.message.contains("Settings"), "{}", status.message);
+        assert!(
+            status
+                .message
+                .contains("Raise the room for kept web results"),
+            "{}",
+            status.message
+        );
 
         // The project's page reads alone: searches go on, page reads do not.
         let (_tmp, db, project) = store();
-        db.add_research_use(&project, 3, 12, 3, 1000).unwrap();
+        db.add_research_use(&project, 3, 30, 3, 1000).unwrap();
         let (status, notes) = notes_of(&db, &project);
         assert_eq!(status.state, ResearchState::On);
         assert!(status.search && !status.fetch);
-        assert_eq!(status.spent(), Some(SpentCap::PageReads(12)));
+        assert_eq!(status.spent(), Some(SpentCap::PageReads(30)));
         assert!(
             notes.ends_with(
-                "page reads for this project are used up: all 12 are spent, searches are left. \
+                "page reads for this project are used up: all 30 are spent, searches are left. \
                  Do not call web_fetch; ask the maker for what a page would say, and tell them \
                  Settings (AI model, Web research) raises this project's cap"
             ),
@@ -3487,7 +3560,7 @@ mod tests {
 
         // Room in every cap: nothing to say.
         let (_tmp, db, project) = store();
-        db.add_research_use(&project, 19, 11, 19, 1000).unwrap();
+        db.add_research_use(&project, 39, 29, 39, 1000).unwrap();
         let (status, notes) = notes_of(&db, &project);
         assert_eq!(status.spent(), None);
         assert_eq!(notes, "");
@@ -3512,14 +3585,14 @@ mod tests {
         // The real order: plan, the run uses the allowance, the run is remembered, plan.
         let first = plan(&store, &on, &project, "run1").unwrap();
         assert_eq!(first.agent["notes"], "");
-        store.add_research_use(&project, 20, 0, 20, 0).unwrap();
+        store.add_research_use(&project, 40, 0, 40, 0).unwrap();
         remember_run(&store, &project, &first.shown, Some("0123456789abcdef")).unwrap();
         let second = plan(&store, &on, &project, "run2").unwrap();
         assert_eq!(second.status.state, ResearchState::BudgetUsed);
         let notes = second.agent["notes"].as_str().unwrap();
         assert!(
             notes.contains(
-                "budget for this project is used up: all 20 of its searches are spent. Do not \
+                "budget for this project is used up: all 40 of its searches are spent. Do not \
                  call web_search or web_fetch"
             ),
             "{notes}"
@@ -3530,12 +3603,12 @@ mod tests {
         assert_eq!(third.agent["notes"], "");
         // A run whose conversation was not stored has shown nothing: the block comes again.
         store
-            .set_research_settings(&project, &json!({"searches_per_project": 30}))
+            .set_research_settings(&project, &json!({"searches_per_project": 80}))
             .unwrap();
         let lifted = plan(&store, &on, &project, "run3b").unwrap();
         assert_eq!(lifted.status.state, ResearchState::On);
         remember_run(&store, &project, &lifted.shown, None).unwrap();
-        store.add_research_use(&project, 30, 0, 0, 0).unwrap();
+        store.add_research_use(&project, 40, 0, 0, 0).unwrap();
         let fourth = plan(&store, &on, &project, "run4").unwrap();
         assert!(fourth.agent["notes"].as_str().unwrap().contains("used up"));
         let fifth = plan(&store, &on, &project, "run5").unwrap();
@@ -4032,7 +4105,7 @@ mod tests {
                 "stopped at the project's limit",
                 ResearchState::Stopped,
                 Box::new(|_, store, project| {
-                    store.add_research_use(project, 30, 0, 30, 4000).unwrap();
+                    store.add_research_use(project, 55, 0, 55, 4000).unwrap();
                 }),
             ),
         ];

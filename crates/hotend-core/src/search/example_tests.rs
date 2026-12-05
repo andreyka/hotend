@@ -406,11 +406,11 @@ fn decide(request: &Request) -> Answer {
             }
         }
         GREEDIER => match done("web_search") {
-            n @ 0..11 => Answer::Call("web_search", json!({"query": format!("again {n}")})),
+            n @ 0..25 => Answer::Call("web_search", json!({"query": format!("again {n}")})),
             _ => {
                 assert!(
                     last("web_search").contains(
-                        "this message has used all 10 of its web_search calls, refused ones \
+                        "this message has used all 24 of its web_search calls, refused ones \
                          included. Do not call web_search again in this message"
                     ),
                     "{}",
@@ -921,9 +921,7 @@ async fn the_limits_hold_and_a_secondary_source_is_labelled_in_the_answer_and_st
     let Some(t) = open(name).await else {
         return;
     };
-    // With 3 searches a message, the fourth is refused by the core and never sent. (At the
-    // default of 10, the gateway's own limit of 10 `web_search` calls a run is reached on
-    // the same call.)
+    // With 3 searches a message, the fourth is refused by the core and never sent.
     let defaults = t.core.settings_get().await.unwrap();
     let mut three = defaults.clone();
     three.research.searches_per_turn = 3;
@@ -935,15 +933,20 @@ async fn the_limits_hold_and_a_secondary_source_is_labelled_in_the_answer_and_st
     assert_eq!(oks, [true, true, true, false]);
     let (queries, _) = t.asked();
     assert_eq!(queries, ["query 0", "query 1", "query 2"]);
-    t.core.settings_set(defaults).await.unwrap();
-    // At the default of 10 the gateway's own limit of 10 calls a run is met on the same
-    // call, and its refusal says which limit ran out.
+    // Twenty-five calls take more turns than a run has by default.
+    let mut longer = defaults.clone();
+    longer.max_turns = 40;
+    t.core.settings_set(longer).await.unwrap();
+    // At the default of 15 the message's cap refuses the sixteenth search; the refused calls
+    // count against the gateway's own limit of 24 calls a run, whose refusal at the
+    // twenty-fifth says which limit ran out.
     let greedier = t.project("greedier").await;
     let ran = t.say(&greedier, GREEDIER).await;
-    assert_eq!(ran.names(), ["web_search"; 11]);
-    assert_eq!(ran.calls.iter().filter(|(_, ok)| *ok).count(), 10);
+    assert_eq!(ran.names(), ["web_search"; 25]);
+    assert_eq!(ran.calls.iter().filter(|(_, ok)| *ok).count(), 15);
     let (queries, _) = t.asked();
-    assert_eq!(queries.len(), 10);
+    assert_eq!(queries.len(), 15);
+    t.core.settings_set(defaults).await.unwrap();
 
     // A page of a model-sharing site is refused before anything is sent, although the maker
     // wrote its address.

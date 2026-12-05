@@ -895,10 +895,10 @@ enum ResearchCommand {
         #[arg(long, value_enum)]
         new_projects: Option<Switch>,
         /// Searches the agent may make for one message.
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=10))]
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=20))]
         searches_per_message: Option<u32>,
         /// Pages the agent may fetch for one message (0: search only).
-        #[arg(long, value_parser = clap::value_parser!(u32).range(0..=10))]
+        #[arg(long, value_parser = clap::value_parser!(u32).range(0..=20))]
         fetches_per_message: Option<u32>,
         /// Searches a project may use in all.
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=200))]
@@ -906,6 +906,11 @@ enum ResearchCommand {
         /// Pages a project may fetch in all.
         #[arg(long, value_parser = clap::value_parser!(u32).range(0..=200))]
         fetches: Option<u32>,
+        /// The room for web results a project keeps, in kB: everything kept is read again
+        /// with every later message. Lowering it deletes nothing; a project past it stops
+        /// researching.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(256..=4096))]
+        room_kb: Option<u32>,
         /// Most tokens of one fetched page that are kept.
         #[arg(long, value_parser = clap::value_parser!(u32).range(1000..=20000))]
         page_tokens: Option<u32>,
@@ -1168,7 +1173,10 @@ mod tests {
         for bad in [
             ["limit", "--searches", "0"],
             ["limit", "--searches", "201"],
-            ["defaults", "--searches-per-message", "11"],
+            ["defaults", "--searches-per-message", "21"],
+            ["defaults", "--fetches-per-message", "21"],
+            ["defaults", "--room-kb", "255"],
+            ["defaults", "--room-kb", "4097"],
             ["defaults", "--page-tokens", "999"],
             ["defaults", "--cache", "2h"],
         ] {

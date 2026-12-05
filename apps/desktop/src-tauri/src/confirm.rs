@@ -602,10 +602,23 @@ pub(crate) async fn confirm_research_caps(
         });
     }
     let _open = lock.try_hold()?;
-    let text = Arc::new(research_caps_text(
-        &caps.changes(&status),
-        &status.raised_cap_cost,
-    ));
+    let changes = caps.changes(&status);
+    // A raised room says what it costs at its new size; a raised count, the source's cost.
+    let room = caps
+        .room_kb
+        .filter(|kb| u64::from(*kb) * 1024 > status.result_bytes_cap);
+    let counts = changes
+        .iter()
+        .any(|change| change.to > change.from && !change.label.starts_with("Room"));
+    let cost = [
+        counts.then(|| status.raised_cap_cost.clone()),
+        room.map(hotend_core::research::room_cost),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n");
+    let text = Arc::new(research_caps_text(&changes, &cost));
     let (asker, asked) = (Arc::clone(prompt), Arc::clone(&text));
     let answer = tokio::task::spawn_blocking(move || asker.ask(&asked))
         .await

@@ -1798,8 +1798,8 @@ async fn a_research_cap_is_raised_only_in_the_native_dialog() {
     let project = call(shell, "project_create", json!({"name": "Grinder stand"})).await;
     let project_id = project["id"].as_str().unwrap().to_owned();
     let status = call(shell, "research_status", json!({"projectId": project_id})).await;
-    assert_eq!(status["searches_cap"], 20, "{status}");
-    assert_eq!(status["fetches_per_turn"], 6, "{status}");
+    assert_eq!(status["searches_cap"], 40, "{status}");
+    assert_eq!(status["fetches_per_turn"], 10, "{status}");
     assert_eq!(status["searches_used"], 0, "{status}");
 
     // Lowering: no dialog.
@@ -1840,7 +1840,8 @@ async fn a_research_cap_is_raised_only_in_the_native_dialog() {
     }
     // Past the ceilings: refused before any dialog.
     for caps in [
-        json!({"searches_per_message": 11}),
+        json!({"searches_per_message": 21}),
+        json!({"room_kb": 4097}),
         json!({"fetches_per_project": 201}),
     ] {
         let error = refused(
@@ -1856,11 +1857,11 @@ async fn a_research_cap_is_raised_only_in_the_native_dialog() {
     // Raising: the dialog. Cancel changes nothing.
     fx.prompt.will_answer(Answer::Cancel);
     let raise = json!({"projectId": project_id, "caps": {"searches_per_project": 40,
-                       "fetches_per_message": 10}});
+                       "fetches_per_message": 12}});
     let answer = call(shell, "research_caps_set", raise.clone()).await;
     assert_eq!(answer["changed"], false, "{answer}");
     assert_eq!(answer["status"]["searches_cap"], 8);
-    assert_eq!(answer["status"]["fetches_per_turn"], 6);
+    assert_eq!(answer["status"]["fetches_per_turn"], 10);
     let shown = fx.prompt.last();
     assert_eq!(shown.title, "Raise web research limits?");
     assert_eq!(shown.confirm_label, "Raise");
@@ -1873,10 +1874,12 @@ async fn a_research_cap_is_raised_only_in_the_native_dialog() {
     assert_eq!(
         shown.body,
         format!(
-            "Page reads per message, in every project: from 6 to 10\nSearches in this project: from 8 to 40\n\n{cost}"
+            "Page reads per message, in every project: from 10 to 12\nSearches in this project: from 8 to 40\n\n{cost}"
         )
     );
-    assert_eq!(answer["status"]["cap_defaults"]["fetches_per_message"], 6);
+    assert_eq!(answer["status"]["cap_defaults"]["fetches_per_message"], 10);
+    assert_eq!(answer["status"]["cap_defaults"]["room_kb"], 768);
+    assert_eq!(answer["status"]["cap_ceilings"]["room_kb"], 4096);
     assert_eq!(
         answer["status"]["cap_ceilings"]["searches_per_project"],
         200
@@ -1909,8 +1912,34 @@ async fn a_research_cap_is_raised_only_in_the_native_dialog() {
     let answer = call(shell, "research_caps_set", raise).await;
     assert_eq!(answer["changed"], true, "{answer}");
     assert_eq!(answer["status"]["searches_cap"], 40);
-    assert_eq!(answer["status"]["fetches_per_turn"], 10);
+    assert_eq!(answer["status"]["fetches_per_turn"], 12);
     assert_eq!(fx.prompt.times_asked(), 2);
+
+    // The room for kept web results: raised in the same dialog, which says what it costs at
+    // the new size; lowered at once.
+    fx.prompt.will_answer(Answer::Confirm);
+    let room = json!({"projectId": project_id, "caps": {"room_kb": 1024}});
+    let answer = call(shell, "research_caps_set", room).await;
+    assert_eq!(answer["changed"], true, "{answer}");
+    assert_eq!(answer["status"]["result_bytes_cap"], 1024 * 1024);
+    assert_eq!(fx.prompt.times_asked(), 3);
+    let shown = fx.prompt.last();
+    assert_eq!(
+        shown.body,
+        format!(
+            "Room for kept web results, in every project (kB): from 768 to 1024\n\n{}",
+            hotend_core::research::room_cost(1024)
+        )
+    );
+    assert!(shown.body.contains("about 262k tokens"), "{}", shown.body);
+    let answer = call(
+        shell,
+        "research_caps_set",
+        json!({"projectId": project_id, "caps": {"room_kb": 768}}),
+    )
+    .await;
+    assert_eq!(answer["status"]["result_bytes_cap"], 768 * 1024);
+    assert_eq!(fx.prompt.times_asked(), 3);
 
     // Saving the settings from the window never changes a cap.
     let mut forged = call(shell, "settings_get", json!({})).await;
@@ -1918,7 +1947,7 @@ async fn a_research_cap_is_raised_only_in_the_native_dialog() {
     call(shell, "settings_set", json!({"settings": forged})).await;
     let after = call(shell, "research_status", json!({"projectId": project_id})).await;
     assert_eq!(after["searches_cap"], 40);
-    assert_eq!(after["fetches_cap"], 12);
+    assert_eq!(after["fetches_cap"], 30);
 
     // Nothing moved in this fresh data folder: no notice.
     assert_eq!(

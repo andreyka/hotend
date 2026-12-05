@@ -100,7 +100,7 @@ pub fn research_tool_spec() -> ToolSpec {
             }),
             &["key", "label", "value", "unit", "url", "quote"],
         ),
-        max_calls_per_run: 12,
+        max_calls_per_run: WEB_CALLS_PER_RUN,
         needs_current_version: false,
         requires_any_of: &[],
     }
@@ -117,6 +117,10 @@ pub const PRINT_PLAN: &str = "print_plan";
 /// The tool that names the current version as a snapshot. It writes the name and nothing
 /// else: no version, no file, no export, no going back.
 pub const SNAPSHOT_MODEL: &str = "snapshot_model";
+
+/// Calls of `web_search`, and of `web_fetch`, one run may make through a search service,
+/// refused ones included: the per-message ceiling of the caps with room for refused calls.
+pub const WEB_CALLS_PER_RUN: u32 = 24;
 
 /// The name of the search tool of a run with research through a search service.
 pub const WEB_SEARCH: &str = "web_search";
@@ -141,7 +145,7 @@ pub fn web_tool_specs() -> [ToolSpec; 2] {
                 }),
                 &["query"],
             ),
-            max_calls_per_run: 10,
+            max_calls_per_run: WEB_CALLS_PER_RUN,
             needs_current_version: false,
             requires_any_of: &[],
         },
@@ -159,7 +163,7 @@ pub fn web_tool_specs() -> [ToolSpec; 2] {
                 }),
                 &["url"],
             ),
-            max_calls_per_run: 10,
+            max_calls_per_run: WEB_CALLS_PER_RUN,
             needs_current_version: false,
             requires_any_of: &[],
         },

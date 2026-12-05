@@ -262,7 +262,7 @@ async fn a_run_searches_records_a_number_and_the_maker_is_asked_about_it() {
     assert_eq!(seen[0].headers["x-api-key"], KEY);
     let sent: Value = serde_json::from_slice(&seen[0].body).unwrap();
     assert_eq!(sent["tools"][0]["type"], "web_search_20250305");
-    assert_eq!(sent["tools"][0]["max_uses"], 10);
+    assert_eq!(sent["tools"][0]["max_uses"], 15);
     assert_eq!(sent["tools"][1]["type"], "web_fetch_20250910");
     assert_eq!(sent["tools"][1]["max_content_tokens"], 6000);
     // The agent got the provider's answer, byte for byte.
@@ -639,8 +639,8 @@ async fn a_second_message_while_a_run_starts_is_busy_and_the_cap_holds() {
     let core = &f.core;
     core.research_consent(true).await.unwrap();
     let store = crate::store::Store::open(&f.tmp.path().join("hotend.db")).unwrap();
-    // One search of the project's twenty is left.
-    store.add_research_use(&f.project_id, 19, 0, 19, 0).unwrap();
+    // One search of the project's forty is left.
+    store.add_research_use(&f.project_id, 39, 0, 39, 0).unwrap();
     f.upstream.queue(transcript("search_turn"));
     let steps = json!({"steps": [{"params": ["research"]}, research_request()]}).to_string();
     let (first, second) = tokio::join!(
@@ -665,7 +665,7 @@ async fn a_second_message_while_a_run_starts_is_busy_and_the_cap_holds() {
         .expect("the run did not end");
     // The started run had one search; the project is at its cap and no further.
     let row = store.research_row(&f.project_id).unwrap();
-    assert_eq!(row.searches, 20);
+    assert_eq!(row.searches, 40);
     assert_eq!(
         core.research_status(&f.project_id).await.unwrap().state,
         ResearchState::BudgetUsed
@@ -685,13 +685,30 @@ async fn the_caps_are_changed_only_within_the_ceilings() {
     };
     let core = &f.core;
     let before = core.research_status(&f.project_id).await.unwrap();
-    assert_eq!((before.searches_per_turn, before.fetches_per_turn), (10, 6));
-    assert_eq!((before.searches_cap, before.fetches_cap), (20, 12));
+    assert_eq!(
+        (before.searches_per_turn, before.fetches_per_turn),
+        (15, 10)
+    );
+    assert_eq!((before.searches_cap, before.fetches_cap), (40, 30));
+    assert_eq!(before.result_bytes_cap, 768 * 1024);
     let raise = ResearchCaps {
-        searches_per_project: Some(30),
+        searches_per_project: Some(60),
         ..ResearchCaps::default()
     };
     assert!(raise.raises(&before));
+    let room = ResearchCaps {
+        room_kb: Some(1024),
+        ..ResearchCaps::default()
+    };
+    assert!(room.raises(&before));
+    assert_eq!(
+        room.changes(&before),
+        [CapChange {
+            label: "Room for kept web results, in every project (kB)",
+            from: 768,
+            to: 1024
+        }]
+    );
     let lower = ResearchCaps {
         searches_per_message: Some(4),
         searches_per_project: Some(5),
@@ -703,12 +720,12 @@ async fn the_caps_are_changed_only_within_the_ceilings() {
         [
             CapChange {
                 label: "Searches per message, in every project",
-                from: 10,
+                from: 15,
                 to: 4
             },
             CapChange {
                 label: "Searches in this project",
-                from: 20,
+                from: 40,
                 to: 5
             },
         ]
@@ -721,18 +738,82 @@ async fn the_caps_are_changed_only_within_the_ceilings() {
         .research_caps_set(
             &f.project_id,
             ResearchCaps {
-                searches_per_project: Some(20),
-                fetches_per_message: Some(10),
+                searches_per_project: Some(40),
+                fetches_per_message: Some(20),
                 ..ResearchCaps::default()
             },
         )
         .await
         .unwrap();
     assert_eq!(back.project.searches_per_project, None);
-    assert_eq!((back.searches_cap, back.fetches_per_turn), (20, 10));
+    assert_eq!((back.searches_cap, back.fetches_per_turn), (40, 20));
+    // The room, for every project: lowered below what a project keeps, nothing is deleted
+    // and the project stops researching; raised again, it goes on.
+    core.research_consent(true).await.unwrap();
+    let store = crate::store::Store::open(&f.tmp.path().join("hotend.db")).unwrap();
+    store
+        .add_research_use(&f.project_id, 1, 0, 1, 300 * 1024)
+        .unwrap();
+    let small = core
+        .research_caps_set(
+            &f.project_id,
+            ResearchCaps {
+                room_kb: Some(256),
+                ..ResearchCaps::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(small.result_bytes_cap, 256 * 1024);
+    assert_eq!(small.result_bytes, 300 * 1024);
+    assert!(
+        matches!(
+            small.state,
+            ResearchState::BudgetUsed | ResearchState::Stopped
+        ),
+        "{:?}",
+        small.state
+    );
+    assert!(small.room_cost.contains("256 kB"), "{}", small.room_cost);
+    let large = core
+        .research_caps_set(
+            &f.project_id,
+            ResearchCaps {
+                room_kb: Some(1024),
+                ..ResearchCaps::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(large.result_bytes_cap, 1024 * 1024);
+    assert_eq!(large.result_bytes, 300 * 1024);
+    assert!(
+        !matches!(
+            large.state,
+            ResearchState::BudgetUsed | ResearchState::Stopped
+        ),
+        "{:?}",
+        large.state
+    );
+    assert_eq!(
+        core.settings_get()
+            .await
+            .unwrap()
+            .research
+            .max_project_result_bytes,
+        1024 * 1024
+    );
     for bad in [
         ResearchCaps {
-            searches_per_message: Some(11),
+            searches_per_message: Some(21),
+            ..ResearchCaps::default()
+        },
+        ResearchCaps {
+            room_kb: Some(255),
+            ..ResearchCaps::default()
+        },
+        ResearchCaps {
+            room_kb: Some(4097),
             ..ResearchCaps::default()
         },
         ResearchCaps {

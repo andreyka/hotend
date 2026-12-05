@@ -226,6 +226,12 @@ fn the_mirror_of_the_engine_s_result_has_every_field_of_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_typescript_types_describe_what_the_core_sends() {
+    // The walk below is one large future; on the heap it does not depend on the size of the
+    // test thread's stack (it outgrew the default 2 MiB in a debug build).
+    Box::pin(typescript_types_walk()).await;
+}
+
+async fn typescript_types_walk() {
     let data = tempfile::tempdir().unwrap();
     let exports = tempfile::tempdir().unwrap();
     let core = support::open_scripted_core(data.path(), "builtin:cable_box_demo").await;
@@ -988,6 +994,7 @@ async fn research_commands(c: &Checker<'_>) {
         fetches_per_message: None,
         searches_per_project: Some(30),
         fetches_per_project: Some(3),
+        room_kb: None,
     };
     let answer = c
         .ok::<w::ResearchCapsAnswer>(

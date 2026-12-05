@@ -353,6 +353,8 @@ export type CapNumbers = {
 	fetches_per_message: number,
 	searches_per_project: number,
 	fetches_per_project: number,
+	/**  The room for kept web results of every project, in kB. */
+	room_kb: number,
 };
 
 export type CardRef = {
@@ -1408,6 +1410,8 @@ export type ResearchCaps = {
 	fetches_per_message: number | null,
 	searches_per_project: number | null,
 	fetches_per_project: number | null,
+	/**  The room for kept web results of every project, in kB. */
+	room_kb: number | null,
 };
 
 /**
@@ -1460,6 +1464,8 @@ export type ResearchStatus = {
 	raised_cap_cost: string,
 	cap_defaults: CapNumbers,
 	cap_ceilings: CapNumbers,
+	/**  What the room for kept web results costs at its size now. */
+	room_cost: string,
 };
 
 /**

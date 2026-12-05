@@ -162,8 +162,9 @@ async fn the_grant_decides_caps_domains_and_which_links_may_be_fetched() {
         .0
         .unwrap();
     let tools = sent_tools(&f, 0);
-    assert_eq!(tools[1]["max_uses"], 10);
-    assert_eq!(tools[2]["max_uses"], 10);
+    assert_eq!(tools[1]["max_uses"], research::MAX_USES_PER_TURN);
+    assert_eq!(tools[2]["max_uses"], research::MAX_USES_PER_TURN);
+    assert_eq!(research::MAX_USES_PER_TURN, 20);
     assert_eq!(tools[2]["max_content_tokens"], 20_000);
     for entry in [&tools[1], &tools[2]] {
         assert_eq!(entry["allowed_domains"], json!(["maker.example"]));
@@ -917,7 +918,7 @@ async fn a_project_gets_exactly_its_caps_across_runs() {
             .token;
         // Two new turns, each answer claiming a whole message's allowance.
         for _ in 0..2 {
-            f.upstream.queue(usage_only(10, 6));
+            f.upstream.queue(usage_only(15, 10));
             send(&f.egress, request(&run_id, &token, "/v1/messages", &body))
                 .await
                 .0
@@ -925,9 +926,9 @@ async fn a_project_gets_exactly_its_caps_across_runs() {
         }
         f.egress.end_run(&run_id);
     }
-    assert_eq!(grants, [(10, 6), (10, 6)]);
+    assert_eq!(grants, [(15, 10), (15, 10), (10, 10)]);
     let row = f.store.research_row(&project).unwrap();
-    assert_eq!((row.searches, row.fetches), (20, 12));
+    assert_eq!((row.searches, row.fetches), (40, 30));
 }
 
 #[tokio::test]
@@ -2301,4 +2302,39 @@ async fn a_grant_opens_no_other_tool_of_the_provider() {
         "a refused request reached the network"
     );
     assert!(sink.lines().is_empty());
+}
+
+/// A grant one above the ceiling is held to the ceiling, and one at it is kept; a search count
+/// of 0 becomes 1, page reads may be 0.
+#[test]
+fn a_grant_above_the_ceiling_is_clamped_to_it() {
+    let sink = Arc::new(Recorder::default());
+    let ceiling = research::MAX_USES_PER_TURN;
+    let above = ResearchGrant {
+        searches_per_turn: ceiling + 1,
+        fetches_per_turn: ceiling + 1,
+        ..grant(&sink)
+    }
+    .clamped();
+    assert_eq!(
+        (above.searches_per_turn, above.fetches_per_turn),
+        (ceiling, ceiling)
+    );
+    let at = ResearchGrant {
+        searches_per_turn: ceiling,
+        fetches_per_turn: ceiling,
+        ..grant(&sink)
+    }
+    .clamped();
+    assert_eq!(
+        (at.searches_per_turn, at.fetches_per_turn),
+        (ceiling, ceiling)
+    );
+    let low = ResearchGrant {
+        searches_per_turn: 0,
+        fetches_per_turn: 0,
+        ..grant(&sink)
+    }
+    .clamped();
+    assert_eq!((low.searches_per_turn, low.fetches_per_turn), (1, 0));
 }

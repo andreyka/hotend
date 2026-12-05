@@ -1572,9 +1572,9 @@ async fn record_source_exists_only_for_a_run_with_web_research() {
         assert_eq!(outcome.error.unwrap().code, "invalid_arguments", "{bad}");
     }
     assert!(t.core.research_notes(&project.id).await.unwrap().is_empty());
-    // Twelve calls per run, counted from the first valid one.
+    // Twenty-four calls per run, counted from the first valid one.
     let mut codes = Vec::new();
-    for _ in 0..13 {
+    for _ in 0..25 {
         let outcome = gateway.call(&session, "record_source", args.clone()).await;
         codes.push(outcome.error.unwrap().code);
     }
@@ -1583,7 +1583,7 @@ async fn record_source_exists_only_for_a_run_with_web_research() {
             .iter()
             .filter(|code| *code == "unknown_source")
             .count(),
-        11
+        23
     );
     assert_eq!(codes.last().unwrap(), "rate_limited");
 
@@ -1593,7 +1593,8 @@ async fn record_source_exists_only_for_a_run_with_web_research() {
         .filter(|entry| entry.name == "record_source")
         .map(|entry| entry.outcome.as_str())
         .collect();
-    assert_eq!(outcomes.len(), 20);
+    // One without research, one unseen source, five invalid, 25 in the loop.
+    assert_eq!(outcomes.len(), 32);
     assert!(outcomes.contains(&"unknown_tool") && outcomes.contains(&"unknown_source"));
 }
 

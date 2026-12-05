@@ -66,10 +66,10 @@ impl Default for ResearchSettings {
             acknowledged_at_ms: None,
             source: SearchSource::BuiltIn,
             acknowledged_source: None,
-            searches_per_turn: 10,
-            fetches_per_turn: 6,
-            searches_per_project: 20,
-            fetches_per_project: 12,
+            searches_per_turn: 15,
+            fetches_per_turn: 10,
+            searches_per_project: 40,
+            fetches_per_project: 30,
             max_content_tokens: 6000,
             max_result_bytes: research::DEFAULT_RESULT_BYTES,
             max_project_result_bytes: 768 * 1024,
@@ -135,7 +135,8 @@ pub(crate) const RESEARCH_DEFAULTS_KEY: &str = "research_defaults";
 
 /// The defaults of the research caps now: 2 since the caps went from 3 searches and 2 page
 /// reads per message, 8 and 6 per project and 1.5 MiB of stored results to the defaults of
-/// [`ResearchSettings::default`].
+/// [`ResearchSettings::default`] (15 and 10 per message, 40 and 30 per project, 768 kB). The
+/// values between (10, 6, 20, 12) were never released, so no stored settings hold them.
 pub(crate) const RESEARCH_DEFAULTS: u64 = 2;
 
 /// The research caps whose default changed with [`RESEARCH_DEFAULTS`] 2: the field and its
@@ -243,7 +244,9 @@ pub(crate) fn research_defaults_notice(moved: &[String]) -> Option<String> {
     };
     Some(format!(
         "Web research limits changed to the new defaults: {list}. You can change them in \
-         Settings, AI model, Web research."
+         Settings, AI model, Web research. The room for kept web results ({} kB) can end \
+         research in a project before these counts do.",
+        now.max_project_result_bytes / 1024
     ))
 }
 
@@ -777,15 +780,17 @@ mod tests {
         assert!(research.default_on && research.acknowledged_at_ms.is_none());
         assert_eq!(
             (research.searches_per_turn, research.fetches_per_turn),
-            (10, 6)
+            (15, 10)
         );
         assert_eq!(
             (research.searches_per_project, research.fetches_per_project),
-            (20, 12)
+            (40, 30)
         );
         assert_eq!(research.max_project_result_bytes, 768 * 1024);
-        // The per-message default is the hard ceiling; the per-project ones leave room.
-        assert_eq!(research.searches_per_turn, research::MAX_USES_PER_TURN);
+        // Every default leaves room under its hard ceiling.
+        assert_eq!(research::MAX_USES_PER_TURN, 20);
+        assert!(research.searches_per_turn < research::MAX_USES_PER_TURN);
+        assert!(research.fetches_per_turn < research::MAX_USES_PER_TURN);
         assert!(research.searches_per_project < MAX_RESEARCH_PER_PROJECT);
         let bad = |change: &dyn Fn(&mut ResearchSettings)| {
             let mut settings = Settings::default();
@@ -793,7 +798,8 @@ mod tests {
             settings.validate().unwrap_err()
         };
         assert!(bad(&|r| r.searches_per_turn = 0).contains("searches_per_turn"));
-        assert!(bad(&|r| r.fetches_per_turn = 11).contains("fetches_per_turn"));
+        assert!(bad(&|r| r.fetches_per_turn = 21).contains("fetches_per_turn"));
+        assert!(bad(&|r| r.searches_per_turn = 21).contains("searches_per_turn"));
         assert!(bad(&|r| r.searches_per_project = 201).contains("searches_per_project"));
         assert!(bad(&|r| r.max_content_tokens = 500_000).contains("max_content_tokens"));
         assert!(bad(&|r| r.max_result_bytes = 1).contains("max_result_bytes"));
@@ -848,7 +854,7 @@ mod tests {
                 own.research.fetches_per_project,
                 own.research.max_project_result_bytes
             ),
-            (2, 0, 20, 40, 4_194_304)
+            (2, 0, 40, 40, 4_194_304)
         );
 
         // Nothing stored for research, or no settings shape at all: nothing to move.
@@ -863,37 +869,43 @@ mod tests {
 
     /// What the reader of the settings document at 87ff17e (the build before today's
     /// research defaults) requires of it, written out as it was there: the document is read
-    /// from its own row (`app`) into `Settings`, whose structs refuse unknown fields, and
-    /// these ranges are checked. Nothing of that reader changed since; the ranges are kept
-    /// here as numbers so that a later change to the reader does not move them.
-    fn older_reader_accepts(document: &serde_json::Value) {
+    /// from its own row (`app`) into `Settings`, whose structs refuse unknown fields (that
+    /// read must succeed), and then its own check of these ranges, which answers here. Nothing
+    /// of that reader changed since; the ranges are kept here as numbers so that a later
+    /// change to the reader does not move them.
+    fn older_reader_check(document: &serde_json::Value) -> bool {
         let settings: Settings = serde_json::from_value(document.clone()).unwrap();
-        settings.validate().unwrap();
         let research = &settings.research;
-        assert!((1..=10).contains(&research.searches_per_turn));
-        assert!(research.fetches_per_turn <= 10);
-        assert!((1..=200).contains(&research.searches_per_project));
-        assert!(research.fetches_per_project <= 200);
-        assert!(
-            (research.max_result_bytes as u64..=64 * 1024 * 1024)
+        (1..=10).contains(&research.searches_per_turn)
+            && research.fetches_per_turn <= 10
+            && (1..=200).contains(&research.searches_per_project)
+            && research.fetches_per_project <= 200
+            && (research.max_result_bytes as u64..=64 * 1024 * 1024)
                 .contains(&research.max_project_result_bytes)
-        );
-        assert!((16 * 1024..=2 * 1024 * 1024).contains(&research.max_result_bytes));
+            && (16 * 1024..=2 * 1024 * 1024).contains(&research.max_result_bytes)
     }
 
-    /// Going back stays possible: the settings a build with today's defaults stores are read
-    /// by the build before it.
+    /// Going back: the build before reads the document a build with today's defaults stores,
+    /// but its own check refuses more than 10 searches or page reads per message. With both
+    /// lowered to 10, as docs/WEB_RESEARCH.md tells the person to do before going back
+    /// without a backup, it accepts the document.
     #[test]
-    fn the_previous_build_reads_settings_with_the_new_defaults() {
+    fn the_previous_build_reads_the_document_and_refuses_per_message_caps_above_ten() {
         // A fixture of the document as today's build stores it, the moved caps included.
         let stored = serde_json::json!({"max_turns": 7, "research": {
             "default_on": true, "acknowledged_at_ms": null, "source": "built_in",
-            "acknowledged_source": null, "searches_per_turn": 10, "fetches_per_turn": 6,
-            "searches_per_project": 20, "fetches_per_project": 12,
+            "acknowledged_source": null, "searches_per_turn": 15, "fetches_per_turn": 10,
+            "searches_per_project": 40, "fetches_per_project": 30,
             "max_content_tokens": 6000, "max_result_bytes": 262_144,
             "max_project_result_bytes": 786_432, "cache_ttl": "1h"}});
-        older_reader_accepts(&stored);
-        older_reader_accepts(&serde_json::to_value(Settings::default()).unwrap());
+        assert!(!older_reader_check(&stored));
+        assert!(!older_reader_check(
+            &serde_json::to_value(Settings::default()).unwrap()
+        ));
+        let mut lowered = stored.clone();
+        lowered["research"]["searches_per_turn"] = serde_json::json!(10);
+        lowered["research"]["fetches_per_turn"] = serde_json::json!(10);
+        assert!(older_reader_check(&lowered));
         // The mark would be refused inside the document: it is never put there.
         let mut with_mark = stored;
         with_mark["research_defaults"] = serde_json::json!(2);
@@ -907,7 +919,9 @@ mod tests {
             research_defaults_notice(&["fetches_per_turn".to_owned()]).as_deref(),
             Some(
                 "Web research limits changed to the new defaults: page reads per message \
-                 from 2 to 6. You can change them in Settings, AI model, Web research."
+                 from 2 to 10. You can change them in Settings, AI model, Web research. The \
+                 room for kept web results (768 kB) can end research in a project before these \
+                 counts do."
             )
         );
         let mark = ResearchDefaultsMark::from_value(&serde_json::json!(2));
@@ -960,7 +974,7 @@ mod tests {
                 research.fetches_per_project,
                 research.max_project_result_bytes
             ),
-            (10, 4, 20, 12, 768 * 1024)
+            (15, 4, 40, 30, 768 * 1024)
         );
         assert_eq!(core.settings_get().await.unwrap().max_turns, 7);
         let audit = core.audit_log(None, 10).await.unwrap();
@@ -976,9 +990,10 @@ mod tests {
             core.research_limits_notice().await.unwrap().as_deref(),
             Some(
                 "Web research limits changed to the new defaults: searches per message \
-                 from 3 to 10, searches per project from 8 to 20, page reads per project from \
-                 6 to 12, and stored web results per project from 1536 kB to 768 kB. You can \
-                 change them in Settings, AI model, Web research."
+                 from 3 to 15, searches per project from 8 to 40, page reads per project from \
+                 6 to 30, and stored web results per project from 1536 kB to 768 kB. You can \
+                 change them in Settings, AI model, Web research. The room for kept web \
+                 results (768 kB) can end research in a project before these counts do."
             )
         );
         assert_eq!(core.research_limits_notice().await.unwrap(), None);
@@ -989,7 +1004,11 @@ mod tests {
             let store = crate::store::Store::open(&data.db_path()).unwrap();
             let document = store.setting(SETTINGS_KEY).unwrap().unwrap();
             assert!(document.get("research_defaults").is_none());
-            older_reader_accepts(&document);
+            // The older build reads it, and accepts it once per message is lowered to 10.
+            assert!(!older_reader_check(&document));
+            let mut lowered = document.clone();
+            lowered["research"]["searches_per_turn"] = serde_json::json!(10);
+            assert!(older_reader_check(&lowered));
             let mark = store.setting(RESEARCH_DEFAULTS_KEY).unwrap().unwrap();
             assert_eq!(mark["defaults"], 2);
             assert_eq!(mark["notice_shown"], true);

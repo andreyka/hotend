@@ -2199,6 +2199,8 @@ pub struct ResearchStatus {
     pub raised_cap_cost: String,
     pub cap_defaults: CapNumbers,
     pub cap_ceilings: CapNumbers,
+    /// What the room for kept web results costs at its size now.
+    pub room_cost: String,
 }
 
 /// One number for each cap a person changes (`hotend_core::CapNumbers`).
@@ -2208,6 +2210,8 @@ pub struct CapNumbers {
     pub fetches_per_message: u32,
     pub searches_per_project: u32,
     pub fetches_per_project: u32,
+    /// The room for kept web results of every project, in kB.
+    pub room_kb: u32,
 }
 
 /// The caps `research_caps_set` changes (`hotend_core::ResearchCaps`); a missing one stays.
@@ -2217,6 +2221,8 @@ pub struct ResearchCaps {
     pub fetches_per_message: Option<u32>,
     pub searches_per_project: Option<u32>,
     pub fetches_per_project: Option<u32>,
+    /// The room for kept web results of every project, in kB.
+    pub room_kb: Option<u32>,
 }
 
 /// What `research_caps_set` answers: whether the caps changed (a raise only after the

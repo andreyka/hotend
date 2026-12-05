@@ -27,8 +27,9 @@ use serde_json::{Map, Value, json};
 
 use super::providers::{ResearchKind, ServerToolRule};
 
-/// Most searches or fetches a grant may allow a run (one message).
-pub const MAX_USES_PER_TURN: u32 = 10;
+/// Most searches or fetches a grant may allow a run (one message): a rule of Hotend's own,
+/// with room above the default of 15 searches.
+pub const MAX_USES_PER_TURN: u32 = 20;
 /// The range of the token cap on one fetched page.
 pub const CONTENT_TOKENS: std::ops::RangeInclusive<u32> = 1000..=20_000;
 /// The range of the size cap on one result block, in bytes of JSON.

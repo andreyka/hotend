@@ -2510,7 +2510,7 @@ fn web_research_is_switched_on_only_by_a_person_and_is_narrowed_and_shown() {
     assert_eq!(on["project"]["enabled"], true);
     assert_eq!(
         (on["searches_cap"].as_u64(), on["fetches_cap"].as_u64()),
-        (Some(20), Some(12))
+        (Some(40), Some(30))
     );
     // The second time nothing is asked.
     let again = run({
@@ -2572,8 +2572,8 @@ fn web_research_is_switched_on_only_by_a_person_and_is_narrowed_and_shown() {
     let text = ok(cli(&["research", "status"])).stdout;
     for piece in [
         "web research: on",
-        "searches in this project: 0 used, 2 left of 2 (at most 10 per message)",
-        "page reads in this project: 0 used, 0 left of 0 (at most 6 per message)",
+        "searches in this project: 0 used, 2 left of 2 (at most 15 per message)",
+        "page reads in this project: 0 used, 0 left of 0 (at most 10 per message)",
         "web results kept in this project: 0 of 768 kB",
         "sites: no limit",
         "links inside fetched pages: not followed; fetched PDFs: not kept",
@@ -2602,8 +2602,8 @@ fn web_research_is_switched_on_only_by_a_person_and_is_narrowed_and_shown() {
     assert_eq!(state("on")["searches_cap"], 2);
     // With --yes typed by the person, a cap raised above its default comes with what it
     // costs; lowering says nothing of it.
-    let raised = ok(cli(&["research", "limit", "--searches", "40", "--yes"])).stdout;
-    assert!(raised.contains("0 used, 40 left of 40"), "{raised}");
+    let raised = ok(cli(&["research", "limit", "--searches", "60", "--yes"])).stdout;
+    assert!(raised.contains("0 used, 60 left of 60"), "{raised}");
     assert!(
         raised.contains("Each search costs you about $0.01 in search fees"),
         "{raised}"
@@ -3071,10 +3071,11 @@ fn moved_research_limits_are_told_once() {
     let first = ok(hotend(&["--data-dir", data, "settings", "show"]));
     assert!(
         first.stderr.contains(
-            "Web research limits changed to the new defaults: searches per message from 3 to 10, \
-             page reads per message from 2 to 6, searches per project from 8 to 20, page reads \
-             per project from 6 to 12, and stored web results per project from 1536 kB to 768 \
-             kB. You can change them in Settings, AI model, Web research."
+            "Web research limits changed to the new defaults: searches per message from 3 to 15, \
+             page reads per message from 2 to 10, searches per project from 8 to 40, page reads \
+             per project from 6 to 30, and stored web results per project from 1536 kB to 768 \
+             kB. You can change them in Settings, AI model, Web research. The room for kept web \
+             results (768 kB) can end research in a project before these counts do."
         ),
         "{}",
         first.stderr

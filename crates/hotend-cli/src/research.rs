@@ -389,7 +389,7 @@ fn raise_allowed(changes: &[CapChange], cost: &str, yes: bool) -> Result<bool, C
 /// The caps a change of the defaults for every project moves, from what to what.
 fn default_changes(
     research: &hotend_core::settings::ResearchSettings,
-    caps: [Option<u32>; 4],
+    caps: [Option<u32>; 5],
 ) -> Vec<CapChange> {
     [
         (
@@ -411,6 +411,11 @@ fn default_changes(
             "Page reads per project, for every project without its own cap",
             caps[3],
             research.fetches_per_project,
+        ),
+        (
+            "Room for kept web results, in every project (kB)",
+            caps[4],
+            u32::try_from(research.max_project_result_bytes / 1024).unwrap_or(u32::MAX),
         ),
     ]
     .into_iter()
@@ -625,6 +630,7 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
             fetches_per_message,
             searches,
             fetches,
+            room_kb,
             page_tokens,
             cache,
             yes,
@@ -633,7 +639,13 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
             let mut settings = core.settings_get().await?;
             let changes = default_changes(
                 &settings.research,
-                [searches_per_message, fetches_per_message, searches, fetches],
+                [
+                    searches_per_message,
+                    fetches_per_message,
+                    searches,
+                    fetches,
+                    room_kb,
+                ],
             );
             if changes.iter().any(|change| change.to > change.from) && !yes {
                 // The core's sentence for the chosen source and provider, as Settings and
@@ -643,11 +655,20 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
                     Some(service) => core.search_key_status(service).await.unwrap_or(false),
                     None => false,
                 };
-                let cost = hotend_core::research::raised_cap_cost(
+                let mut cost = hotend_core::research::raised_cap_cost(
                     settings.provider.as_ref().map(|provider| provider.kind),
                     source,
                     key_present,
                 );
+                if let Some(kb) = room_kb
+                    .filter(|kb| u64::from(*kb) * 1024 > settings.research.max_project_result_bytes)
+                {
+                    cost = format!(
+                        "{cost}
+{}",
+                        hotend_core::research::room_cost(kb)
+                    );
+                }
                 if !raise_allowed(&changes, &cost, false)? {
                     println!("the limits stay as they are; nothing was changed");
                     return Ok(());
@@ -668,6 +689,10 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
             }
             if let Some(value) = fetches {
                 research.fetches_per_project = value;
+            }
+            if let Some(kb) = room_kb {
+                // Nothing kept is deleted: a project past a lower room stops researching.
+                research.max_project_result_bytes = u64::from(kb) * 1024;
             }
             if let Some(value) = page_tokens {
                 research.max_content_tokens = value;
@@ -808,19 +833,24 @@ mod tests {
     #[test]
     fn a_change_of_the_defaults_names_each_cap_that_moves() {
         let research = hotend_core::settings::ResearchSettings::default();
-        let changes = default_changes(&research, [Some(4), Some(6), Some(30), None]);
+        let changes = default_changes(&research, [Some(4), Some(10), Some(30), None, Some(1024)]);
         assert_eq!(
             changes,
             [
                 CapChange {
                     label: "Searches per message, in every project",
-                    from: 10,
+                    from: 15,
                     to: 4
                 },
                 CapChange {
                     label: "Searches per project, for every project without its own cap",
-                    from: 20,
+                    from: 40,
                     to: 30
+                },
+                CapChange {
+                    label: "Room for kept web results, in every project (kB)",
+                    from: 768,
+                    to: 1024
                 },
             ]
         );

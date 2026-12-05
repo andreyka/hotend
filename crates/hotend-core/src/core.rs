@@ -2601,12 +2601,19 @@ impl Core {
         caps.validate().map_err(CoreError::InvalidInput)?;
         let before = self.research_status(project_id).await?;
         let mut settings = self.inner.modeler.settings()?;
-        if caps.searches_per_message.is_some() || caps.fetches_per_message.is_some() {
+        if caps.searches_per_message.is_some()
+            || caps.fetches_per_message.is_some()
+            || caps.room_kb.is_some()
+        {
             if let Some(value) = caps.searches_per_message {
                 settings.research.searches_per_turn = value;
             }
             if let Some(value) = caps.fetches_per_message {
                 settings.research.fetches_per_turn = value;
+            }
+            if let Some(kb) = caps.room_kb {
+                // Nothing kept is deleted: a project past a lower room stops researching.
+                settings.research.max_project_result_bytes = u64::from(kb) * 1024;
             }
             self.save_settings(&settings)?;
         }

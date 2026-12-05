@@ -469,6 +469,7 @@ describe("Settings, Web research limits", () => {
   // The core's sentence for the chosen source, as the status carries it: the window has no copy.
   const COST =
     "Each search and page read counts against Keenable's free trial of 1,000 requests an hour, shared by everyone on this internet address, and stays in the project's conversation, where it is read again with every later message.";
+  const ROOM_COST = "A full room of 1024 kB is about 262k tokens sent with each message.";
   const status = (change: Partial<ResearchStatus> = {}): ResearchStatus => ({
     state: "on",
     message: "Web research is on.",
@@ -500,11 +501,12 @@ describe("Settings, Web research limits", () => {
     key_present: false,
     keyless: true,
     raised_cap_cost: COST,
-    cap_defaults: { searches_per_message: 10, fetches_per_message: 6, searches_per_project: 20, fetches_per_project: 12 },
-    cap_ceilings: { searches_per_message: 10, fetches_per_message: 10, searches_per_project: 200, fetches_per_project: 200 },
+    room_cost: ROOM_COST,
+    cap_defaults: { searches_per_message: 10, fetches_per_message: 6, searches_per_project: 20, fetches_per_project: 12, room_kb: 768 },
+    cap_ceilings: { searches_per_message: 10, fetches_per_message: 10, searches_per_project: 200, fetches_per_project: 200, room_kb: 4096 },
     ...change,
   });
-  const NO_CAPS: ResearchCaps = { searches_per_message: null, fetches_per_message: null, searches_per_project: null, fetches_per_project: null };
+  const NO_CAPS: ResearchCaps = { searches_per_message: null, fetches_per_message: null, searches_per_project: null, fetches_per_project: null, room_kb: null };
   const option = (source: SearchSource, change: Partial<SearchSourceOption> = {}): SearchSourceOption => ({
     source,
     available: true,
@@ -540,7 +542,12 @@ describe("Settings, Web research limits", () => {
     const limits = screen.getByTestId("research-limits");
     expect(limits.textContent).toContain("7 used, 13 left of 20.");
     expect(limits.textContent).toContain("2 used, 10 left of 12.");
-    expect(screen.getByTestId("research-stored").textContent).toBe("300 of 768 kB, read again with every message.");
+    // The room for kept web results: what is kept, that a full room ends research before
+    // the counts do, and that it is raised here.
+    expect(limits.textContent).toContain(H.research.storedUsed(300, 768));
+    expect(H.research.storedUsed(300, 768)).toContain("even with searches left");
+    expect(capField(H.research.caps.room_kb).value).toBe("768");
+    expect(screen.getByTestId("research-cap-room_kb-room").textContent).toBe("Up to 4096.");
     expect(capField(H.research.caps.searches_per_message).value).toBe("10");
     expect(capField(H.research.caps.fetches_per_message).value).toBe("6");
     // Searches per message is at its ceiling: it can only be lowered.
@@ -549,6 +556,21 @@ describe("Settings, Web research limits", () => {
     );
     expect(screen.getByTestId("research-cap-fetches_per_message-room").textContent).toBe("Up to 10.");
     // Every cap at its default: no cost line.
+    expect(screen.queryByText(COST)).toBeNull();
+    expect(screen.queryByText(ROOM_COST)).toBeNull();
+  });
+
+  it("raises the room for kept web results through the same dialog, with its own cost", async () => {
+    const set = vi.fn(() => Promise.resolve({ changed: true, status: status({ result_bytes_cap: 1024 * 1024 }) }));
+    await show(
+      standInPending({ research_source_options: vi.fn(options), research_status: vi.fn(() => Promise.resolve(status())), research_caps_set: set }),
+      <ResearchSection projectId={PROJECT_ID} />,
+    );
+    await commit(capField(H.research.caps.room_kb), "1024");
+    expect(set).toHaveBeenCalledWith(PROJECT_ID, { ...NO_CAPS, room_kb: 1024 });
+    expect(capField(H.research.caps.room_kb).value).toBe("1024");
+    expect(screen.getByTestId("research-cap-room_kb-cost").textContent).toBe(ROOM_COST);
+    expect(screen.queryByTestId("research-cap-searches_per_project-cost")).toBeNull();
     expect(screen.queryByText(COST)).toBeNull();
   });
 
@@ -602,8 +624,8 @@ describe("Settings, Web research limits", () => {
               searches_cap: 25,
               fetches_per_turn: 4,
               raised_cap_cost: own,
-              cap_defaults: { searches_per_message: 10, fetches_per_message: 6, searches_per_project: 30, fetches_per_project: 12 },
-              cap_ceilings: { searches_per_message: 8, fetches_per_message: 4, searches_per_project: 50, fetches_per_project: 50 },
+              cap_defaults: { searches_per_message: 10, fetches_per_message: 6, searches_per_project: 30, fetches_per_project: 12, room_kb: 768 },
+              cap_ceilings: { searches_per_message: 8, fetches_per_message: 4, searches_per_project: 50, fetches_per_project: 50, room_kb: 4096 },
             }),
           ),
         ),
