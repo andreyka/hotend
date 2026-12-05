@@ -378,6 +378,10 @@ async fn only_the_native_prompt_confirms_a_print() {
             "Guess: Inside depth 60 mm, measure the real thing it stands for, or change it in \
              Sizes",
             "Guess: Cable slot 12 mm, measure the real thing it stands for, or change it in Sizes",
+            // Its use contract: four rows, all open. The power strip's room rests on the
+            // guessed inside sizes, the cable slot waits on a measurement, and the snap lid and
+            // the screw rest on default fit numbers until the fit gauge is printed.
+            "Use: 4 characteristics, 4 open, 0 assumptions",
             "",
             "These numbers are rough estimates from the stand-in slicer.",
             lines[own_end - 1],
@@ -2011,7 +2015,11 @@ async fn design_reviews_are_turned_on_only_in_the_native_dialog() {
         reviewed(&call(shell, "settings_get", json!({})).await),
         Value::Null
     );
-    let error = refused(shell, "review_run", at.clone()).await;
+    // A run id, as the window sends one: the call is well formed, so the refusal is the
+    // core's own (no agreement), not a missing argument.
+    let mut run = at.clone();
+    run["runId"] = json!("0190a8a0-0000-7000-8000-000000000002");
+    let error = refused(shell, "review_run", run).await;
     assert_eq!(kind(&error), "not_configured", "{error:?}");
     assert_eq!(fx.prompt.times_asked(), 0);
     // The core's own agreement is no command of the window.
