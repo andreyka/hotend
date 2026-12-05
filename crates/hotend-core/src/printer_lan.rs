@@ -1957,7 +1957,9 @@ mod tests {
         }
 
         // Once matched, a report naming another job neither updates the job nor moves the
-        // match: it is the printer's status only.
+        // match: it is the printer's status only. The job above has its end, so the file is
+        // handed off again for this.
+        let again = handed_off_job(&core, path, 2);
         core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
             r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
                 "subtask_name": "Box-v3-0123abcd", "mc_percent": 7}}"#,
@@ -1973,24 +1975,36 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(switched, [Some(job_id.clone()), None, None]);
-        let job = core.print_status(&job_id).await.unwrap();
+        assert_eq!(switched, [Some(again.clone()), None, None]);
+        let job = core.print_status(&again).await.unwrap();
         assert_eq!(job.status, "handed_off");
         assert_eq!(job.detail.progress_percent, Some(7));
 
-        // Two handed-off jobs with the same file: neither is claimed.
-        let twin = handed_off_job(&core, path, 2);
+        // The same file handed off once more: the newest hand-off without an end is
+        // followed, still by its file.
+        let twin = handed_off_job(&core, path, 3);
         core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
             r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
                 "gcode_file": "/data/Box-v3-0123abcd.gcode.3mf", "mc_percent": 1}}"#,
         ])))
         .unwrap();
-        for event in until_ended(&mut events).await {
-            if let CoreEvent::Printer { status } = event {
-                assert_eq!(status.job_id, None);
-            }
-        }
-        assert_eq!(core.print_status(&twin).await.unwrap().detail.phase, None);
+        let claimed: Vec<String> = printer_jobs(&until_ended(&mut events).await)
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(
+            !claimed.is_empty() && claimed.iter().all(|id| *id == twin),
+            "{claimed:?}"
+        );
+        assert_eq!(
+            core.print_status(&twin)
+                .await
+                .unwrap()
+                .detail
+                .phase
+                .as_deref(),
+            Some("printing")
+        );
 
         // The access code is in no event, no audit row, no setting and no setup.
         let shown = format!(
@@ -2297,6 +2311,111 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_same_file_handed_off_again_is_followed_on_its_newest_hand_off_without_an_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        core.printer_lan_key_set(CODE.into()).await.unwrap();
+        core.printer_lan_set("192.168.1.50", SERIAL).await.unwrap();
+        let mut events = core.events();
+        let path = format!("/h/Clip-v2-0a1b2c3d-{HASH_A}.gcode.3mf");
+        let report = |state: &str| {
+            format!(
+                r#"{{"print": {{"command": "push_status", "gcode_state": "{state}",
+                    "subtask_name": "Clip-v2-0a1b2c3d-{HASH_A}", "total_layer_num": 20}}}}"#
+            )
+        };
+        let session = |reports: Vec<String>| {
+            let reports: Vec<&str> = reports.iter().map(String::as_str).collect();
+            core.printer_watch_source_for_tests(Box::new(Scripted::new(&reports)))
+                .unwrap();
+        };
+
+        // Two hand-offs of one file: the newer one is followed, by its file, and asks.
+        let first = handed_off_job_with_layers(&core, &path, 1, Some(20));
+        core.store_for_tests()
+            .set_print_job_created_for_tests(&first, now_ms() - 60_000)
+            .unwrap();
+        let second = handed_off_job_with_layers(&core, &path, 2, Some(20));
+        session(vec![report("RUNNING"), report("FINISH")]);
+        let seen = until_ended(&mut events).await;
+        assert!(
+            matches(&seen)
+                .iter()
+                .all(|m| *m == (Some(second.clone()), Some(MatchedBy::File))),
+            "{:?}",
+            matches(&seen)
+        );
+        let followed = core.print_status(&second).await.unwrap();
+        assert!(followed.detail.printer_end.is_some());
+        assert!(followed.asks_report);
+        assert!(
+            core.print_status(&first)
+                .await
+                .unwrap()
+                .detail
+                .printer_end
+                .is_none()
+        );
+
+        // After its end, a third hand-off of the same file: the third is followed.
+        let third = handed_off_job_with_layers(&core, &path, 3, Some(20));
+        session(vec![report("RUNNING")]);
+        assert_eq!(
+            matches(&until_ended(&mut events).await),
+            [(Some(third.clone()), Some(MatchedBy::File))]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_name_form_does_not_count_a_job_the_printer_already_reported_the_end_of() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        core.printer_lan_key_set(CODE.into()).await.unwrap();
+        core.printer_lan_set("192.168.1.50", SERIAL).await.unwrap();
+        let mut events = core.events();
+        let short = |state: &str| {
+            format!(
+                r#"{{"print": {{"command": "push_status", "gcode_state": "{state}",
+                    "subtask_name": "Peg-v1", "total_layer_num": 12}}}}"#
+            )
+        };
+        let one = handed_off_job_with_layers(
+            &core,
+            &format!("/h/Peg-v1-0a1b2c3d-{HASH_A}.gcode.3mf"),
+            1,
+            Some(12),
+        );
+        let finish = short("FINISH");
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[finish.as_str()])))
+            .unwrap();
+        until_ended(&mut events).await;
+        assert!(
+            core.print_status(&one)
+                .await
+                .unwrap()
+                .detail
+                .printer_end
+                .is_some()
+        );
+
+        // A second slice with the same layer count: the ended one does not count, so the
+        // short form has exactly one candidate.
+        let two = handed_off_job_with_layers(
+            &core,
+            &format!("/h/Peg-v1-99887766-{HASH_B}.gcode.3mf"),
+            2,
+            Some(12),
+        );
+        let running = short("RUNNING");
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[running.as_str()])))
+            .unwrap();
+        assert_eq!(
+            matches(&until_ended(&mut events).await),
+            [(Some(two), Some(MatchedBy::ShortName))]
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

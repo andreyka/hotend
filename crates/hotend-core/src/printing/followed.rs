@@ -277,26 +277,43 @@ impl Follower {
     /// [`NAME_MATCH_DAYS`] days whose label it is, provided the layer counts agree
     /// (`printer_layers` against the checked file's). None when no job or more than one has.
     fn find(&self, name: &str, printer_layers: Option<u32>) -> Option<Matched> {
+        /// A handed-off job as the matcher sees it.
+        struct Placed {
+            id: String,
+            at: i64,
+            /// The placed file's name without its extension.
+            key: String,
+            layers: Option<u32>,
+            /// Whether the printer already reported the end of it.
+            ended: bool,
+        }
+
         let jobs = self
             .shared
             .store
             .print_jobs_with_status(HANDED_OFF, MATCH_WINDOW)
             .ok()?;
-        let placed: Vec<(String, i64, String, Option<u32>)> = jobs
+        let placed: Vec<Placed> = jobs
             .into_iter()
             .filter_map(|job| {
                 let detail: PrintJobDetail = serde_json::from_value(job.detail.clone()).ok()?;
-                let placed = detail.path.as_ref()?.file_name()?.to_str()?.to_owned();
-                Some((job.id, job.created_at_ms, job_key(&placed)?, detail.layers))
+                let file = detail.path.as_ref()?.file_name()?.to_str()?.to_owned();
+                Some(Placed {
+                    id: job.id,
+                    at: job.created_at_ms,
+                    key: job_key(&file)?,
+                    layers: detail.layers,
+                    ended: detail.printer_end.is_some(),
+                })
             })
             .collect();
-        let by_file: Vec<_> = placed.iter().filter(|(_, _, key, _)| key == name).collect();
+        let by_file: Vec<_> = placed.iter().filter(|job| job.key == name).collect();
         let (found, by) = if by_file.is_empty() {
             let since = crate::util::now_ms() - NAME_MATCH_DAYS * DAY_MS;
             let recent: Vec<_> = placed
                 .iter()
-                .filter(|(_, at, _, _)| *at >= since)
-                .filter_map(|job| Some((job, label_of(&job.2)?)))
+                .filter(|job| job.at >= since)
+                .filter_map(|job| Some((job, label_of(&job.key)?)))
                 .collect();
             let by_label: Vec<_> = recent
                 .iter()
@@ -313,23 +330,30 @@ impl Follower {
             } else {
                 (by_label, MatchedBy::Name)
             };
-            // Candidates whose layer counts are known and unequal are not this print.
+            // Candidates whose layer counts are known and unequal are not this print, and a
+            // job the printer already reported the end of is not the one it prints now.
             let agreeing: Vec<_> = candidates
                 .into_iter()
-                .filter(|(_, _, _, layers)| layers_agree(printer_layers, *layers))
+                .filter(|job| layers_agree(printer_layers, job.layers) && !job.ended)
                 .collect();
             (agreeing, by)
         } else {
-            (by_file, MatchedBy::File)
+            // The same file handed off again: the newest hand-off the printer has not
+            // reported the end of. Still a match by the file's own name.
+            let newest = by_file
+                .into_iter()
+                .filter(|job| !job.ended)
+                .max_by_key(|job| job.at);
+            (newest.into_iter().collect(), MatchedBy::File)
         };
-        let [(job_id, _, _, file_layers)] = found.as_slice() else {
+        let [job] = found.as_slice() else {
             return None;
         };
         Some(Matched {
-            job_id: job_id.clone(),
+            job_id: job.id.clone(),
             name: name.to_owned(),
             by,
-            file_layers: *file_layers,
+            file_layers: job.layers,
             tracker: JobTracker::new(),
             ended: false,
         })
