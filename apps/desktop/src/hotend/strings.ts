@@ -102,6 +102,9 @@ export const S = {
     emptyHint: "The part appears here as soon as Hotend has built it.",
     plate: (name: string, x: number, y: number) => `${name} · plate ${x} × ${y} mm · Simulated`,
     plateShort: (x: number, y: number) => `Plate ${x} × ${y} mm · X2D Simulated`,
+    // With a linked printer the plate is the real printer's.
+    plateLinked: (name: string, x: number, y: number) => `${name} · plate ${x} × ${y} mm`,
+    plateShortLinked: (x: number, y: number) => `Plate ${x} × ${y} mm · X2D`,
     fit: "Fit",
     views: "Views",
     cut: "Cut open",
@@ -777,7 +780,14 @@ export const S = {
     morePlates: (n: number) =>
       n === 1 ? "1 more plate to slice and print after this one." : `${n} more plates to slice and print after this one.`,
     sendTo: "Send to",
-    simulated: { name: "X2D", under: "A simulated print. Nothing is made.", button: "Start simulated print…" },
+    simulated: {
+      name: "X2D",
+      under: "A simulated print. Nothing is made.",
+      button: "Start simulated print…",
+      // With a linked printer the simulated print is named for what it is.
+      practiceName: "Practice run",
+      practiceUnder: "A simulated print on a stand-in X2D. Nothing is made and nothing reaches your printer.",
+    },
     // The button and the sentences say what happens: the checked file is saved in the
     // hand-off folder and, when this Hotend has a real opener, Bambu Connect is asked to
     // import it (the confirmation dialog says the same, `confirm.rs`). The person then
@@ -1055,5 +1065,12 @@ export const S = {
     what: (project: string, plate: number) => `${project}, plate ${plate}`,
     go: "Go to the print",
     open: "Printer",
+    // A linked printer, from its own reports over the local network.
+    connecting: "Connecting to the printer…",
+    notConnected: (why: string) => (why ? `Not connected: ${why}` : "Not connected."),
+    finished: "Finished",
+    failed: "Failed",
+    problem: (text: string) => `The printer reports: \u201c${text}\u201d`,
+    fromPrinter: "From the printer\u2019s own reports. Hotend sends it nothing.",
   },
 } as const;

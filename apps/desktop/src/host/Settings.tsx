@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { AmsList } from "@/hotend/Ams";
 import { ApiErrorCard, ErrorCard, PathText, SimTag, StatusIcon } from "@/hotend/bits";
 import { useHotend } from "@/hotend/context";
+import { liveState } from "@/hotend/printerLan";
 import { calibrationState, quantityWords, sharedEnding } from "@/hotend/calibration";
 import { plain } from "@/hotend/format";
 import { handoffFolderOf, windowsForm, withHandoffFolder } from "@/hotend/handoff";
@@ -249,8 +250,10 @@ function HandOffFolder() {
   );
 }
 
-function Printer() {
+export function Printer() {
   const printer = useHotend((state) => state.printers?.[0] ?? null);
+  const lan = useHotend((state) => state.printerLan);
+  const real = lan?.linked ? liveState(lan) : null;
   const loadPrinters = useHotend((state) => state.loadPrinters);
   useEffect(() => {
     void loadPrinters();
@@ -261,10 +264,19 @@ function Printer() {
       <div className={cn(CARD, "space-y-2")}>
         <div className="flex items-center justify-between gap-3">
           <p className="t-heading">{H.printer.card}</p>
-          <SimTag>{H.printer.tag}</SimTag>
+          {real ? null : <SimTag>{H.printer.tag}</SimTag>}
         </div>
-        <p className="t-ui text-app-text-2">{H.printer.real}</p>
-        {printer ? (
+        <p className="t-ui text-app-text-2">{real ? H.printer.realLinked : H.printer.real}</p>
+        {real ? (
+          <div className="space-y-1" data-testid="settings-printer-real">
+            <p className="t-ui num">{real.line}</p>
+            {real.problems.map((problem) => (
+              <p key={problem} className="t-ui text-app-text-2">
+                {problem}
+              </p>
+            ))}
+          </div>
+        ) : printer ? (
           <>
             <p className="t-ui num">
               {printer.state.headline || H.printer.idle} · <span className="text-app-text-2">{H.printer.serial(printer.serial)}</span>

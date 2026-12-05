@@ -123,6 +123,10 @@ export const H = {
     setup:
       "This version never sends a print or a command to a real printer. Everything up to the print is real; the print itself is simulated, or you save the sliced file for a USB drive or Bambu Connect.",
     real: "Everything up to the print is real. The print is not.",
+    // With a linked printer: what Hotend does and does not send it.
+    setupLinked:
+      "Hotend sends this printer no command: it listens to the printer\u2019s own reports, and a print reaches it through Bambu Connect after you confirm. The simulated print stays as a practice run.",
+    realLinked: "Hotend listens to this printer\u2019s own reports and sends it nothing.",
     unverified: "X2D limits have not been confirmed on a real printer yet.",
     material: "Material",
     materialNote: "Parts are checked for this material the next time they are built.",

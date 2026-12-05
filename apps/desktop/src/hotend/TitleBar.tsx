@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 import { AmsList } from "./Ams";
 import { ApiErrorCard, IconButton, PathText, SimTag } from "./bits";
+import { liveState } from "./printerLan";
 import { useHotend, useVerdictInput } from "./context";
 import { proofOf } from "./proof";
 import { S } from "./strings";
@@ -214,27 +215,43 @@ export function PrinterChip() {
   const live = useHotend((state) => state.live);
   const projects = useHotend((state) => state.projects);
   const open = useHotend((state) => state.project?.project ?? null);
+  const lan = useHotend((state) => state.printerLan);
   if (!printer) return null;
   const job = Object.values(live)[0] ?? null;
-  const percent = job?.detail.progress_percent ?? null;
+  // A linked printer is shown as itself: its own state, no Simulated tag. A simulated print
+  // keeps its own words wherever it runs.
+  const real = lan?.linked ? liveState(lan) : null;
+  const percent = job?.detail.progress_percent ?? real?.percent ?? null;
+  const simulated = real === null && printer.simulated;
   const projectName =
     job === null ? null : job.project_id === open?.id ? open.name : (projects?.find((project) => project.id === job.project_id)?.name ?? null);
   return (
     <Popover>
       <PopoverTrigger
         render={
-          <Button variant="ghost" size="sm" className="shrink-0 gap-1.5 px-2" data-testid="printer-chip" aria-label={`${S.chip.open}: ${S.chip.name}, ${S.printerTag}${job ? `, ${S.chip.printing(percent)}` : ""}`}>
+          <Button variant="ghost" size="sm" className="shrink-0 gap-1.5 px-2" data-testid="printer-chip" aria-label={`${S.chip.open}: ${S.chip.name}${simulated ? `, ${S.printerTag}` : ""}${job ? `, ${S.chip.printing(percent)}` : real ? `, ${real.line}` : ""}`}>
             {/* The flask is the tag's alone: the chip's own icon is a printer. */}
             <Printer className="size-[18px] text-app-text-2" strokeWidth={1.5} aria-hidden />
             <span className="t-ui">{S.chip.name}</span>
-            {printer.simulated ? <SimTag /> : null}
-            {job ? <span className="t-caption num text-app-text-2">{percent === null ? "" : `${percent} %`}</span> : null}
+            {simulated ? <SimTag /> : null}
+            {job || real?.percent != null ? <span className="t-caption num text-app-text-2">{percent === null ? "" : `${percent} %`}</span> : null}
           </Button>
         }
       />
       <PopoverContent align="end" className="w-[300px] space-y-2">
-        <PopoverTitle className="t-ui-strong">{printer.name}</PopoverTitle>
-        {job || !printer.simulated ? null : <p className="t-ui text-app-text-2">{S.chip.nothing}</p>}
+        <PopoverTitle className="t-ui-strong">{real ? S.chip.name : printer.name}</PopoverTitle>
+        {job || !simulated ? null : <p className="t-ui text-app-text-2">{S.chip.nothing}</p>}
+        {real ? (
+          <div className="space-y-1" data-testid="chip-real">
+            <p className="t-ui num">{real.line}</p>
+            {real.problems.map((problem) => (
+              <p key={problem} className="t-ui text-app-text-2">
+                {problem}
+              </p>
+            ))}
+            <p className="t-caption text-app-text-2">{S.chip.fromPrinter}</p>
+          </div>
+        ) : null}
         {job ? (
           <div className="space-y-2 pt-1">
             <p className="t-ui num">{S.chip.line(percent, job.detail.remaining_minutes)}</p>
@@ -255,7 +272,7 @@ export function PrinterChip() {
               {S.chip.go}
             </Button>
           </div>
-        ) : (
+        ) : real ? null : (
           <p className="t-ui">{S.chip.idle}</p>
         )}
         {printer.state.ams.length > 0 ? (

@@ -250,6 +250,7 @@ function SendTo({ standIn }: { standIn: boolean }) {
   const setDelivery = useHotend((state) => state.setDelivery);
   const pickFolder = useHotend((state) => state.pickFolder);
   const reviewing = useHotend((state) => state.reviewing);
+  const linked = useHotend((state) => state.printerLan?.linked ?? false);
   const entry = (kind: DeliveryKind) => deliveries?.find((one) => one.kind === kind) ?? null;
   const offered = (kind: DeliveryKind) => entry(kind)?.enabled ?? false;
   // Bambu Connect is listed when the core lists it, also while it cannot be chosen (under
@@ -289,9 +290,11 @@ function SendTo({ standIn }: { standIn: boolean }) {
         {offered("simulated_printer") ? (
           <RadioRow value="simulated_printer">
             <span className="flex items-center gap-2">
-              {S.print.simulated.name} <SimTag />
+              {linked ? S.print.simulated.practiceName : S.print.simulated.name} <SimTag />
             </span>
-            <span className="block text-app-text-2">{S.print.simulated.under}</span>
+            <span className="block text-app-text-2" data-testid="simulated-under">
+              {linked ? S.print.simulated.practiceUnder : S.print.simulated.under}
+            </span>
           </RadioRow>
         ) : null}
         {offered("export_to_folder") ? (

@@ -164,6 +164,8 @@ export function Stage({
   // A running print cuts the plate at the printed height; Cut open cuts the part.
   const job = newestJob(jobs);
   const printing = stage === "print" && job !== null && ACTIVE_JOB.has(job.status);
+  // A linked printer's plate is the real printer's; a running print is the simulated one.
+  const linked = useHotend((state) => state.printerLan?.linked ?? false);
   const clip = useMemo<Clip | null>(() => {
     const bounds = shown?.shapes.bb as Bounds | undefined;
     if (!bounds) return null;
@@ -584,7 +586,7 @@ export function Stage({
           </div>
         ) : null}
         {onStage === null ? (
-          <p className="t-caption flex h-6 items-center rounded-tag border border-app-line bg-app-raised px-2 text-app-text-2">{S.stage.plate("Bambu Lab X2D", PLATE[0], PLATE[1])}</p>
+          <p className="t-caption flex h-6 items-center rounded-tag border border-app-line bg-app-raised px-2 text-app-text-2">{linked ? S.stage.plateLinked("Bambu Lab X2D", PLATE[0], PLATE[1]) : S.stage.plate("Bambu Lab X2D", PLATE[0], PLATE[1])}</p>
         ) : asPlate ? (
           // One chip, one line. What the picture is drawn from is said; that there is no
           // camera is a detail for whoever asks (the tooltip).
@@ -593,7 +595,11 @@ export function Stage({
             title={printing ? S.stage.printCaptionHint : undefined}
             data-testid="plate-caption"
           >
-            {printing ? S.stage.printCaption(plateSize[0], plateSize[1]) : S.stage.plateShort(plateSize[0], plateSize[1])}
+            {printing
+              ? S.stage.printCaption(plateSize[0], plateSize[1])
+              : linked
+                ? S.stage.plateShortLinked(plateSize[0], plateSize[1])
+                : S.stage.plateShort(plateSize[0], plateSize[1])}
           </p>
         ) : overall ? (
           <Flash

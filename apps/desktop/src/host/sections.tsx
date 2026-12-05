@@ -441,14 +441,14 @@ export function PlateSelect() {
   );
 }
 
-export function PrinterIntro() {
+export function PrinterIntro({ linked = false }: { linked?: boolean }) {
   return (
     <>
       <div className="flex items-center justify-between gap-3">
         <p className="t-heading">{H.printer.card}</p>
-        <SimTag>{H.printer.tag}</SimTag>
+        {linked ? null : <SimTag>{H.printer.tag}</SimTag>}
       </div>
-      <p className="t-ui max-w-[68ch] text-app-text-2">{H.printer.setup}</p>
+      <p className="t-ui max-w-[68ch] text-app-text-2">{linked ? H.printer.setupLinked : H.printer.setup}</p>
     </>
   );
 }

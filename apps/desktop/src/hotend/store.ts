@@ -28,7 +28,10 @@ import {
   type Version,
 } from "@/lib/core";
 
+import { pendingCommands } from "@/lib/core/pending";
+
 import { calibrationState, type CalibrationState } from "./calibration";
+import type { PrinterLanView } from "./printerLan";
 import { duration, sized, weight } from "./format";
 import { proofOf, statusLine, type VerdictKind } from "./proof";
 import {
@@ -75,6 +78,8 @@ export type HotendState = {
   projectsError: ApiError | null;
   cards: Record<string, CardInfo>;
   printers: PrinterInfo[] | null;
+  /** The printer on the local network: linked or not, its link and its latest report. */
+  printerLan: PrinterLanView | null;
   /** Print jobs that are starting or printing, in any project, by job id. */
   live: Record<string, PrintJob>;
 
@@ -418,8 +423,22 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
     let printersAt = 0;
     let printersTimer: ReturnType<typeof setTimeout> | null = null;
+    // A linked printer makes Bambu Connect the way preselected, until the person chooses.
+    let deliveryChosen = false;
+    const readPrinterLan = async () => {
+      try {
+        const setup = await pendingCommands(client).printer_lan_get();
+        set((state) => ({
+          printerLan: { linked: setup.linked, link: setup.link ?? state.printerLan?.link ?? null, latest: state.printerLan?.latest ?? null },
+        }));
+        if (setup.linked && !deliveryChosen && get().delivery === "simulated_printer") set({ delivery: "bambu_connect" });
+      } catch {
+        // A shell without the printer commands: the simulated printer, as before.
+      }
+    };
     const readPrinters = async () => {
       printersAt = Date.now();
+      void readPrinterLan();
       try {
         set({ printers: await client.printers_list() });
       } catch (thrown) {
@@ -758,6 +777,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       projectsError: null,
       cards: {},
       printers: null,
+      printerLan: null,
       live: {},
       runs: {},
       calibration: undefined,
@@ -1094,6 +1114,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       },
 
       async setDelivery(kind) {
+        deliveryChosen = true;
         set({ delivery: kind, reviewNote: null });
         const projectId = openId();
         if (projectId !== undefined && deliveryChoice() !== null && get().review) await review(projectId);
@@ -1245,7 +1266,16 @@ export function createHotendStore(client: CoreClient): HotendStore {
           return;
         }
         // A printer's report is the printer status panel's (PrinterStatus.tsx), not a job's.
-        if (event.channel === "printer" || event.channel === "printer_link") return;
+        if (event.channel === "printer") {
+          const status = event.status;
+          set((state) => ({ printerLan: state.printerLan ? { ...state.printerLan, latest: status } : state.printerLan }));
+          return;
+        }
+        if (event.channel === "printer_link") {
+          const link = event.link;
+          set((state) => ({ printerLan: { linked: state.printerLan?.linked ?? false, latest: state.printerLan?.latest ?? null, link } }));
+          return;
+        }
         // A run event, of the open project or of one the maker has left.
         const of = event.project_id;
         const known = get().runs[of];

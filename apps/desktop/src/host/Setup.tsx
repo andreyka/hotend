@@ -26,6 +26,7 @@ export function Setup() {
   const doctorBusy = useHost((state) => state.doctorBusy);
   const openExample = useHotend((state) => state.openExample);
   const hotendError = useHotend((state) => state.error);
+  const linked = useHotend((state) => state.printerLan?.linked ?? false);
 
   const [provider, setProvider] = useState<ProviderSettings | null>(null);
   const [stored, setStored] = useState<boolean | null>(null);
@@ -75,7 +76,7 @@ export function Setup() {
         </Card>
 
         <Card title={H.setup.printer}>
-          <PrinterIntro />
+          <PrinterIntro linked={linked} />
           <Row label={H.printer.material}>
             <MaterialSelect />
           </Row>
