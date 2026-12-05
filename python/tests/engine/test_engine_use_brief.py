@@ -104,11 +104,17 @@ def jobs(tmp_path_factory):
     specs["other_loose"] = (job, False)
     # device_case in TPU with all five needs, and the tray with grips
     # but no holding fit, both with the contract checked.
+    # The recipe's USE is the use contract; this build gives it the older form with needs.
     case = (RECIPES / "device_case.py").read_text(encoding="utf-8")
-    assert case.count('"needs": ["grips", "removable"]') == 1
+    start = case.index("USE = {")
+    end = case.index("}}}", start) + 3
+    old_use = {"kind": "case", "holds": "sample_phone", "needs": ALL_NEEDS,
+               "material": {"TPU": {"way": "stretch", "why": "soft"},
+                            "PLA": {"way": "spring_cuts", "why": "stiff"},
+                            "PETG": {"way": "spring_cuts", "why": "stiff"}}}
     job = prepare_job(root / "case_tpu", request("TPU", checks=ASKED_CHECKS))
-    (job / "model.py").write_text(case.replace('"needs": ["grips", "removable"]',
-                                               f'"needs": {json.dumps(ALL_NEEDS)}'), "utf-8")
+    (job / "model.py").write_text(case[:start] + "USE = " + json.dumps(old_use) + case[end:],
+                                  "utf-8")
     specs["case_tpu"] = (job, False)
     job = prepare_job(root / "no_hold", request("PLA", checks=ASKED_CHECKS))
     (job / "model.py").write_text(tray({"kind": "case", "holds": "sample_phone",

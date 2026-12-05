@@ -512,8 +512,13 @@ pub fn docs_report(versions: &BTreeMap<String, Option<String>>, docs: &[DocEntry
         out.push_str("no matching documentation\n");
     }
     for doc in docs {
-        // A kind card is read whole (python/hotend_engine/docs.py, MAX_KIND_DOC_CHARS).
-        let cut = if doc.kind == "kind" { 3000 } else { 1500 };
+        // A kind card and a recipe are read whole (python/hotend_engine/docs.py,
+        // MAX_KIND_DOC_CHARS and MAX_RECIPE_DOC_CHARS).
+        let cut = match doc.kind.as_str() {
+            "kind" => 3000,
+            "recipe" => 2400,
+            _ => 1500,
+        };
         let _ = writeln!(
             out,
             "\n## {} ({})\n{}{}\n{}",

@@ -42,8 +42,10 @@ RECIPES = Path(hotend_fit.recipes.__file__).parent
 WORKER = (sys.executable, "-I", "-m", "hotend_engine.worker")
 # A recipe is short: one build of it, checks included, stays well under this (seconds).
 BUILD_LIMIT_S = 60.0
-# The gateway shows at most this much of one docs entry (render.rs, docs_report).
-SHOWN_CHARS = 1500
+# The gateway shows at most this much of one recipe entry (render.rs, docs_report; the
+# index's MAX_RECIPE_DOC_CHARS): a recipe's USE answers its kind's card and does not fit the
+# 1,500 of an API entry.
+SHOWN_CHARS = 2400
 # The checks a print of the product asks for (the engine tests' ASKED_CHECKS).
 PRODUCT_CHECKS = {"enabled": True, "min_wall": 0.8, "verify_determinism": False,
                   "orientation": "prepared", "contract": True, "undeclared_joints": True}
@@ -242,8 +244,12 @@ def test_13_device_case_branches_by_family(built):
                             "PETG": ("passes", "met_on_guess")}[family]
         assert bound["state"] == state, bound
         assert bound["strain_drawn"] < 0.7 * bound["limit"], bound  # headroom as drawn
-        needs = {need["need"]: need["state"] for need in result["use_brief"]["needs"]}
-        assert needs["removable"] == removable
+        # USE is the use contract: the way out of the pocket is its own characteristic.
+        states = {item["id"]: item["state"]
+                  for item in result["use_brief"]["characteristics"]}
+        assert states["comes_out"] == {"question": "question",
+                                       "met_on_guess": "on_guess"}[removable], states
+        assert result["use_brief"]["needs"] == []
         assert result["use_brief"]["material"]["way"] == "spring_cuts"
         assert result["use_brief"]["built"] == "spring_cuts"
         assert result["use_brief"]["family"] == family
@@ -729,6 +735,7 @@ def test_read_docs_finds_the_recipe_by_a_plain_question(index, name):
     found = [hit for hit in hits if hit["kind"] == "recipe"]
     assert found and found[0]["name"] == f"hotend_fit.recipes.{name}", [h["name"] for h in hits]
     doc = found[0]["doc"]
+    assert docs.MAX_RECIPE_DOC_CHARS == SHOWN_CHARS
     # The answer is the docstring and the whole script, under the gateway's cut, in bytes too.
     assert len(doc.encode()) < SHOWN_CHARS and not doc.endswith("[...]"), len(doc)
     assert "def build(p, ctx):" in doc and "PARAMS = {" in doc

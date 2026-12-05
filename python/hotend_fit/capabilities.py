@@ -157,8 +157,9 @@ def test_pieces() -> dict:
 
 
 def use_brief() -> dict:
-    """What a product is for, as data: declare `USE`, a literal dict like `TEST_PIECES`, so that
-    Hotend shows it to the maker and checks the needs it can check.
+    """The older form of USE, with needs, which scripts written before the use contract keep;
+    write a new USE as the use contract (read_docs "use contract"). As data: a literal dict
+    like `TEST_PIECES`, so that Hotend shows it to the maker and checks the needs it can check.
 
         USE = {"kind": "case", "purpose": "keeps the phone safe in a bag",
                "holds": "sample_phone", "needs": ["grips", "removable"],

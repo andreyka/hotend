@@ -12,9 +12,20 @@ PARAMS = {"lip": {
 CONTRACT = {"name": "case", "parts": ["case"], "requirements": [
     {"id": "grip", "kind": "reference_fit", "reference": "sample_phone",
      "fit_class": "hold", "params": ["lip"], "provenance": "guessed"}]}
-USE = {"kind": "case", "holds": "sample_phone", "needs": ["grips", "removable"], "material": {
-    "TPU": {"way": "stretch", "why": "soft"}, "PLA": {"way": "spring_cuts", "why": "stiff"},
-    "PETG": {"way": "spring_cuts", "why": "stiff"}}}
+USE = {"kind": "case", "holds": "sample_phone", "characteristics": [
+    {"id": "grips", "what": "The lip keeps the phone in", "feature": "lip",
+     "proof": {"requirement": "grip", "aspect": "hold"}},
+    {"id": "comes_out", "what": "The phone comes out by hand", "feature": "lip",
+     "proof": {"requirement": "grip", "aspect": "way_out"}},
+    {"id": "openings_free", "what": "Buttons and camera stay free", "feature": "openings",
+     "proof": {"requirement": "grip", "aspect": "keep_outs"}}], "caveats": [
+    {"id": "stiff_lip", "what": "A stiff lip cracks", "handled_by": "grips"},
+    {"id": "loose_over_time", "what": "TPU grows loose", "accepted": "reprinted when loose"},
+    {"id": "lip_overhang", "what": "The lip overhangs", "accepted": "a short overhang"},
+    {"id": "heat_softens", "what": "PLA softens in heat", "accepted": "kept out of hot cars"}],
+    "material": {"TPU": {"way": "stretch", "why": "soft"},
+                 "PLA": {"way": "spring_cuts", "why": "stiff"},
+                 "PETG": {"way": "spring_cuts", "why": "stiff"}}}
 TEST_PIECES = {"lip": {"part": "case", "tests": ["grip"], "box": {
     "center": [40, 40, 10], "size": [8, 30, 8]}}}
 
