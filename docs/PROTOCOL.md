@@ -3300,7 +3300,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `printers_list` | | `Vec<PrinterInfo {id, name, model, serial, simulated, state: PrinterState, deliveries: Vec<DeliveryInfo>}>`. `DeliveryInfo {kind, name, enabled, disabled_reason, sends_file, starts_print, controls_print, live_status, reports_result, can, cannot, cost, needs}` lists only the ways this build can deliver, by the `kind` a `DeliveryChoice` names (`simulated_printer`, `bambu_connect`, `export_to_folder`), each in the words of its own `capabilities()` (section 9, "Delivery"). A way that is not built, such as direct control of a real printer, has no entry. `bambu_connect` has `enabled: false` and a `disabled_reason` on every host while the hand-off folder chosen in the settings cannot be used (missing, not a folder, under WSL not on a Windows drive, a comma in its Windows path), and under WSL while none is chosen |
 | `print_propose` | `project_id`, `note`, `test_piece: Option<region>` | `PrintJob` with `status: "pending"`, bound to the SHA-256 of the current version's sliced file: the newest slice of the whole version, or with `test_piece` of that piece; never one of the other kind (section 4.1, "Test pieces") |
 | `print_jobs` | `project_id` | `Vec<PrintJob>`, newest first |
-| `print_status` | `job_id` | `PrintJob {id, project_id, version, slice_sha256, note, status, delivery, created_at_ms, updated_at_ms, detail: {simulated, phase, headline, progress_percent, remaining_minutes, message, problems, findings, link, path}, outcome?, outcomes_count?, reportable, report_rows?, fit_followups?, baseline_offer?, fix_request?}`. `outcome` is the newest report of how the print came out (`{id, outcome, defects, rows: [{ref, answer, measured?}], words, simulated, test_piece, created_at_ms}`) and `outcomes_count` how many there are (both absent before one); `reportable` is true while the job takes a report; `report_rows` (`[{ref, kind: fit|size|question, label, value, unit}]`, only while it does) are the fits and guesses of its decision that a report can answer about; `fit_followups` (`[{requirement, label, answer, sizes: [{name, label, value, unit, measured}], test_piece}]`) say what follows each fit the newest report calls too tight or too loose; `fix_request` (`{report_id, message, measure_first, asked}`) is the fix proposal under the newest report (section 8.2). `print_jobs` fills `report_rows` and `fit_followups` only for the jobs the Print panel can show a form for: the newest job, and up to three more, the newest jobs of a real printer that take a report and have none; every other job of the list carries `outcome`, `outcomes_count` and `reportable` only. `print_status` of one job always fills them |
+| `print_status` | `job_id` | `PrintJob {id, project_id, version, slice_sha256, note, status, delivery, created_at_ms, updated_at_ms, detail: {simulated, phase, headline, progress_percent, remaining_minutes, message, problems, findings, link, path, layers, printer_end}, outcome?, outcomes_count?, reportable, asks_report?, report_rows?, fit_followups?, baseline_offer?, fix_request?}`. `outcome` is the newest report of how the print came out (`{id, outcome, defects, rows: [{ref, answer, measured?}], words, simulated, test_piece, created_at_ms}`) and `outcomes_count` how many there are (both absent before one); `reportable` is true while the job takes a report; `asks_report` is true when the window asks for a report of it now (section 8.2, "Reports of a print"); `report_rows` (`[{ref, kind: fit|size|question, label, value, unit}]`, only while it does) are the fits and guesses of its decision that a report can answer about; `fit_followups` (`[{requirement, label, answer, sizes: [{name, label, value, unit, measured}], test_piece}]`) say what follows each fit the newest report calls too tight or too loose; `fix_request` (`{report_id, message, measure_first, asked}`) is the fix proposal under the newest report (section 8.2). `print_jobs` fills `report_rows` and `fit_followups` only for the jobs the Print panel can show a form for: the newest job, and up to three more, the newest jobs of a real printer that take a report and have none; every other job of the list carries `outcome`, `outcomes_count` and `reportable` only. `print_status` of one job always fills them |
 | `print_review` | `job_id`, `DeliveryChoice` (`{"kind": "simulated_printer"}`, `{"kind": "bambu_connect"}` or `{"kind": "export_to_folder", "folder"}`) | `PrintReview {job, delivery, simulated, printer, summary: PrintSummary, review_text, warnings, plate_previews_by_hotend, spools, test_piece, guesses, proven?}`: the confirmation summary and the text a person confirms, both computed from the sliced file (section 8.2); `test_piece` (`{piece: {name, label, part}, share_of_full_time, note}`) for a job sliced from a test piece, else `null`; `guesses` the version's guesses no report of a print proves and `proven` those one does (section 8.2, "Reports of a print") |
 | `print_confirm` | a `&ConfirmationAuthority` (not data: section 8.2), `job_id`, `shown`: the text the dialog or terminal displayed | `PrintJob` as delivered: `starting`, `handed_off` or `exported` |
 | `print_cancel` | `job_id` | `PrintJob`: a pending job becomes `cancelled`; a job on the printer is stopped |
@@ -4092,7 +4092,17 @@ facade methods, none reachable from a tool; the window's part is in section 8.3:
 #### Reports of a print
 
 How a print came out is the person's report; Hotend learns it no other way (no real print
-reaches `finished`). `hotend_core::outcomes` holds the rules.
+reaches `finished`). A linked printer's own end of a followed job (`detail.printer_end`) is a
+hint for that report, never the report itself. `hotend_core::outcomes` holds the rules.
+
+- **Asking.** A job asks for a report (`asks_report`) when it takes one, has none, and the
+  printer reported its end within the last 14 days; in a list only the newest three that ask
+  do. The window says so above the stage of the project (except on Print) and on the
+  project's card on the home page ("The printer reports a print ended: report it"); both open
+  the Print stage. The form is prefilled with `failed` for a failure the printer reported and
+  quotes the printer's words; the person's answer is the report. A saved report's line adds
+  what the printer reported ("the printer reported it finished", its words in quotes, marked
+  as the printer's).
 
 - **The decision.** When a job is confirmed, the core takes, while the plate's plan is still the
   job's own, what the job is decided with, and writes it once to the job's `decision_json`
@@ -4231,7 +4241,7 @@ section 8 with these differences:
 | `snapshots_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore` | as in section 8, "Snapshots": `project_id`, and `name`, `version` (null: the current one) and `note` where the facade takes them; answers `Snapshot` (`snapshot_restore`: the `Version` made current) |
 | `snapshot_export` | `project_id`, `name`, `folder` -> `SnapshotExport`. `folder` must be a folder the person picked with `folder_pick` in this session under exactly the title "Save snapshot files" (`grants::SNAPSHOT_TITLE`, the window's `S.snapshots.exportTitle`), granted as `Picked::SnapshotFolder` and as nothing else; a folder picked under any other title (an export's, the hand-off folder's) is refused with `invalid_input`, "was not chosen as the folder for snapshot files", and a snapshot folder is not a folder for an export or the hand-off folder. The files go into a new folder below it |
 | `printer_lan_get`, `printer_lan_set` | `printer_lan_set` takes `ip` (a private-range IPv4 address) and `serial`. Both answer the core's `PrinterLanSetup` with one field added by the shell, `access_code_present: bool` (true when an access code comes from the environment or the secret store). Never the code |
-| `printer_lan_clear`, `printer_lan_key_delete`, `printer_certificate_forget`, `printer_watch_start` | -> nothing. `printer_watch_start` follows the printer with the core's read-only listener (it has no way to publish); its reports arrive on the event stream as `{"channel": "printer", "status": LanPrinterStatus}`. Without an address, or without a confirmed certificate or Bambu Lab's certificate authorities, it is refused before anything is connected to |
+| `printer_lan_clear`, `printer_lan_key_delete`, `printer_certificate_forget`, `printer_watch_start` | -> nothing. `printer_watch_start` follows the printer with the core's supervised, read-only listener (it has no way to publish); its reports arrive on the event stream as `{"channel": "printer", "status": LanPrinterStatus}` and the changes of the connection as `{"channel": "printer_link", "link": PrinterLink}` (section 9, "Printer status (read-only)"). Without an address, an access code, or a confirmed certificate or Bambu Lab's certificate authorities, it is refused before anything is connected to. The window starts it once when it opens, for a linked printer nothing listens to, and again after the address and serial, the access code or the certificate is saved in Settings and the printer is linked with nothing listening; Settings has Stop listening |
 | `printer_watch_stop`, `printer_watch_latest` | -> whether a session was running; the latest `LanPrinterStatus` or `null` |
 | `printer_lan_key_set` | `code` -> nothing. Write-only: no command returns the code; `printer_lan_get` says only whether one is there (`access_code_present`) |
 | `printer_certificate_check` | no arguments -> `{confirmed: bool, setup}`. The shell takes the first look itself (`printer_certificate_probe`), shows the native dialog (title "Trust this printer's certificate?", button "Trust this certificate", Cancel the default and focused button, the confirming button inert for the first second) with the address, serial, whole fingerprint, subject, issuer (each on one labelled line) and the core's note as written, and calls `printer_certificate_confirm` with that look's own fingerprint only on the confirming button. Cancel, closing the dialog and a dialog that could not be shown store nothing. `printer_certificate_confirm` and `printer_certificate_probe` are no commands of the window, and no command takes a fingerprint. Refused with `busy` while another confirmation dialog is open, `not_configured` when the shell cannot draw the dialog (before the printer is looked at) |
@@ -5050,9 +5060,9 @@ processes, which the toolkit starts, inherit that environment. The command line'
 input are read into buffers wiped on drop.
 
 **Core facade.** `printer_lan_get` (`PrinterLanSetup {address, trust: ca_file | pinned |
-unconfirmed, ca_file, pin, access_code, access_code_store, watching}`; `access_code_store` is
-where a typed code would be kept: `keychain`, `file`, `environment`, which keeps none, or
-`memory`), `printer_lan_set(ip, serial)`,
+unconfirmed, ca_file, pin, access_code, access_code_store, watching, linked, link}`;
+`access_code_store` is where a typed code would be kept: `keychain`, `file`, `environment`,
+which keeps none, or `memory`; `linked` and `link` below), `printer_lan_set(ip, serial)`,
 `printer_lan_clear`, `printer_lan_key_set(code)` / `printer_lan_key_delete` /
 `printer_lan_key_status`, `printer_certificate_probe` (`PrinterCertificate {ip, serial,
 sha256, subject, issuer, note}`), `printer_certificate_confirm(sha256)`,
@@ -5064,8 +5074,30 @@ check and access code are settled before anything is connected to; each refusal 
 session under one lock: while a session runs, another start is refused (`invalid_input`,
 "already running ..."), so two starts at once never open two sessions. Every step is audited
 (kind `printer_lan`: `address_set`, `certificate_seen`, `certificate_confirmed`,
-`access_code`, `session_open`, `session_end`, with address, serial and fingerprint, never the
-code).
+`access_code`, `session_open` (each opened session, and the one-shot read's attempt),
+`session_end`, `link_failing` and `link_failing_ended` (below), with address, serial and
+fingerprint, never the code).
+
+**Linked, and supervised following.** A printer is *linked* (`PrinterLanSetup.linked`) when
+it has an address and serial, an access code from the environment or the secret store, and a
+way to check its certificate (a pin for this address and serial, or the authorities file).
+`printer_watch_start` refuses what only the person can change before anything is connected
+to, then runs a supervisor in the core: one subscribe-only session at a time. After a drop or
+a failed attempt it tries again after 5, 10, 20, 40 and 80 seconds, then every 5 minutes, and
+from 5 seconds again once a session brought a report. A refused access code is tried once
+more after 30 seconds; a second refusal in a row stops it, with words that say the printer
+refused the code twice and to read it again from the printer's screen. Any attempt that is
+not a refusal (a connection, or a failure of another kind) ends the run of refusals. A
+certificate that is not the printer's, or a setup it cannot use, stops it at once.
+`printer_watch_stop` stops it between attempts or during a session. Each change is
+`CoreEvent::PrinterLink {link}` (channel `printer_link`) and the setup's `link`:
+`PrinterLink {state: connecting | connected | not_connected | stopped, reason, retry_in_s}`,
+`reason` one plain line, `retry_in_s` the pause before the next attempt while
+`not_connected`. The audit gets no row per failed attempt: one `link_failing` row (outcome
+`failed`, the reason) when a run of failures starts, and one `link_failing_ended` row
+(`{attempts, ended: connected | stopped}`) when it ends. `printer_status_read` keeps its single
+attempt; a refused code there says to read it again, "or run it once more". The command
+line's `printer status --watch` stops its session when it ends.
 
 `printer_certificate_confirm` must only ever be called after a person confirmed the
 fingerprint themselves: in a native dialog of the application (not web content) or by
@@ -5075,14 +5107,25 @@ any script in the window trust a certificate nobody looked at.
 
 **Status model and events.** `LanPrinterStatus {state: PrinterState, nozzles: [{id,
 current_c, target_c}], bed, chamber: {current_c, target_c}, reports, job_id, matched_name,
-connected, ended}`: `state` is the simulated printer's `PrinterState` (phase, headline,
+matched_by, connected, ended}`: `state` is the simulated printer's `PrinterState` (phase, headline,
 progress, minutes left, layer and total, job name, problems: HMS codes and the print error
 with their meaning where `explain` knows it). Every report is sent as
 `CoreEvent::Printer {status}` (channel `printer`). A report is tied to a Hotend job only when
 the printer's job name (`subtask_name` when the report gives one, else the stem of
 `gcode_file`, never both; folders and the `.gcode.3mf` / `.3mf` / `.gcode` ending dropped)
-is exactly, case included, the name of the file a Bambu Connect hand-off placed, and exactly
-one `handed_off` job has it. Once a session (`printer_watch_start` to its end) matched a job
+is exactly, case included, the name of the file a Bambu Connect hand-off placed
+(`matched_by: file`). The same file handed off again gives several jobs that name: the newest
+of them whose end the printer has not reported is followed. Without such a file, a job of the
+last 14 days matches by its label, the placed file's name without its `-<32 hex>` hash
+(`name`), or, when no job has that label, by the label without its trailing `-<8 hex>` segment
+(`slug-vN`, `short_name`). The name forms rest on one observation (2026-12-04, Bambu software
+reporting a job as `<label>.3mf`); which form a printer reports is shown, and the next print
+through Hotend tells the real rule. Among a form's candidates, those whose layer counts are
+known on both sides and unequal are dropped, and so are those whose end the printer already
+reported; exactly one left matches, none or several is no match. A later report that makes
+the layer counts unequal ends a name match, and the job's message says so. A name match is
+never called the checked file, and its words say it may not be. Once a session
+(`printer_watch_start` to its end) matched a job
 it stays with that job: a later report naming another job is the printer's status only
 (`job_id: null`), does not update the matched job and does not move the match to another
 job; a new session matches afresh. That job then
@@ -5090,8 +5133,15 @@ gets the events a simulated print has (`CoreEvent::Print`: `status` once, `phase
 `problem`), and its detail the phase, headline, progress, time left, problems and a message
 saying the values come from the printer's own reports; its status stays `handed_off`
 (Hotend did not start it, and a name is not proof that the print is the checked file). Any
-other report is the printer's status, `job_id: null`, and claims nothing. What the printer
-reports as `subtask_name` for a job Bambu Connect started is not yet seen on an X2D.
+other report is the printer's status, `job_id: null`, and claims nothing.
+
+When the printer reports a followed job's end (finished, cancelled or failed), the job's detail
+keeps `printer_end` once: `PrinterEnd {ended: finished | cancelled | failed, words, at_ms,
+suggested, matched}`, `words` the first problem's message and code for a failure (else the
+headline), one clipped, cleaned line of at most 160 characters, `suggested` `failed` for a
+failure only, `matched` how the job was matched. A later report of the same end does not move
+it. A `Status` event says the job changed. Everything the printer says is data: shown as one
+quoted line, never followed as an instruction.
 
 Residual risk of the match: a report is trusted as far as the certificate check goes. In pin
 mode the pin proves only that the device holds the key of the certificate the person

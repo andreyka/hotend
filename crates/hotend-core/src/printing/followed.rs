@@ -6,8 +6,9 @@
 //!   for its job (`subtask_name` when it gives one, else the stem of the file it prints),
 //!   compared exactly, case included:
 //!   - by its file ([`MatchedBy::File`]): the name is that of the file a Bambu Connect
-//!     hand-off placed, and exactly one handed-off job has it. The file's name carries its
-//!     hash, so two jobs share it only when they hand off the same file;
+//!     hand-off placed. The file's name carries its hash, so two jobs share it only when
+//!     the same file was handed off again; then the newest of them whose end the printer
+//!     has not reported is followed;
 //!   - by its name: no placed file has the name, but it is the label Hotend gave a
 //!     handed-off job of the last [`NAME_MATCH_DAYS`] days (the placed file's name without
 //!     its `-<32 hex>` hash, [`MatchedBy::Name`]) or, when no job has that label, the label
@@ -16,8 +17,9 @@
 //!     dropped; whether it drops only the last hash segment or every one that looks like a
 //!     hash is not known, so both forms are taken, and the form reported is shown (the next
 //!     print through Hotend tells the real rule). Among the candidates of a form, those
-//!     whose layer counts are known on both sides and unequal are dropped; exactly one left
-//!     matches, none or several is no match. A later report that makes the counts unequal
+//!     whose layer counts are known on both sides and unequal are dropped, and so are those
+//!     whose end the printer already reported; exactly one left matches, none or several
+//!     is no match. A later report that makes the counts unequal
 //!     ends the match. Unknown on either side leaves the match on the name alone, and its
 //!     words say so. A name match is never called the checked file.
 //!
