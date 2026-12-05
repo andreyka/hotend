@@ -1365,12 +1365,25 @@ double quotes, with every double quote in it turned into a single one.
   32 lines. The openings of `port_cutout` are not listed. Nothing here stops a print, and the
   native confirmation is unchanged.
 - The assistant's build report (`write_model_code`, `set_parameter`), after the check table:
-  `use: none declared; add USE (read_docs "use brief")` without `USE`, otherwise
-  `use: <kind> for "<purpose>"; needs: <need> <state>, ...` (`not checked yet`, `met as
-  drawn, rests on a guess`, `NOT met`, `a question`, `no holding fit found`), then
+  `use: none declared; add USE (read_docs "use contract")` without `USE`, otherwise
+  `use: <kind> for "<purpose>"`, then for a `USE` with needs (the older form)
+  `; needs: <need> <state>, ...` (`not checked yet`, `met as drawn, rests on a guess`,
+  `NOT met`, `a question`, `no holding fit found`), then
   `; material <family>: <way>, "<why>"` (and `; USE says <way> for <family>, the build made
   <built>` when they differ) or `; no reason given for <family>`, then
   `; source <id> is not a research note of this project` for each id the core dropped.
+- For a use contract the build report and `run_checks` go on (`purpose::contract_block`):
+  under "open in USE (each characteristic not checked or measured yet, with its next step):"
+  one line per open characteristic, `- <id> <state> (<proof ref, or the card for a row it
+  adds>): <next step>`, then `- caveat <id> not answered ("<what>"): answer it by handled_by
+  or accepted` for each caveat of the card left unanswered; then, under "assumed in USE
+  (caveats answered by accepted): say each to the maker in your answer, in plain words, with
+  its why, once: when it is new or its why changed, not again on a build where it did not",
+  `- <id> "<what>": accepted because "<why>"` for each accepted caveat. An accepted caveat is
+  an assumption made for the maker, so the answer carries it to the maker; a caveat handled by
+  a characteristic shows through that characteristic. The model's words are quoted as data,
+  one plain line each; each block lists at most 24 rows and says how many more. A block with
+  no rows is left out.
 
 **Limits.** The checks are of shape only: grip force, strength, wear and the fusing of joints
 are not computed. The held check (section 4.6) is geometry, not force.

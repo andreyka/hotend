@@ -19,10 +19,11 @@ USE = {"kind": "case", "holds": "sample_phone", "characteristics": [
      "proof": {"requirement": "grip", "aspect": "way_out"}},
     {"id": "openings_free", "what": "Buttons and camera stay free", "feature": "openings",
      "proof": {"requirement": "grip", "aspect": "keep_outs"}}], "caveats": [
-    {"id": "stiff_lip", "what": "A stiff lip cracks", "handled_by": "grips"},
+    {"id": "stiff_lip", "what": "A stiff lip cracks", "handled_by": "comes_out"},
     {"id": "loose_over_time", "what": "TPU grows loose", "accepted": "reprinted when loose"},
     {"id": "lip_overhang", "what": "The lip overhangs", "accepted": "a short overhang"},
-    {"id": "heat_softens", "what": "PLA softens in heat", "accepted": "kept out of hot cars"}],
+    {"id": "heat_softens", "what": "PLA softens in heat",
+     "accepted": "meant for indoor use; pick PETG or ASA for a car"}],
     "material": {"TPU": {"way": "stretch", "why": "soft"},
                  "PLA": {"way": "spring_cuts", "why": "stiff"},
                  "PETG": {"way": "spring_cuts", "why": "stiff"}}}

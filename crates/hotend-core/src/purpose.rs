@@ -58,7 +58,17 @@ pub const FITS_HEADING: &str = "Fits";
 pub const LIMITS: &str =
     "Shape checks only: grip force, strength, wear and fusing are not computed.";
 /// The build report's line for a script without `USE`.
-pub const REPORT_NONE: &str = "use: none declared; add USE (read_docs \"use brief\")";
+pub const REPORT_NONE: &str = "use: none declared; add USE (read_docs \"use contract\")";
+/// The line above the open characteristics of a use contract in a tool answer.
+pub const OPEN_HEAD: &str =
+    "open in USE (each characteristic not checked or measured yet, with its next step):";
+/// The line above the accepted caveats of a use contract in a tool answer: each is an
+/// assumption made for the maker, so it must reach the maker.
+pub const ASSUMED_HEAD: &str = "assumed in USE (caveats answered by accepted): say each to the \
+     maker in your answer, in plain words, with its why, once: when it is new or its why \
+     changed, not again on a build where it did not";
+/// The most rows of each block in a tool answer.
+const MAX_CONTRACT_LINES: usize = 24;
 /// The most fit lines a review lists.
 pub const MAX_FITS: usize = 32;
 /// The longest name of a real thing in a fit line, in characters.
@@ -263,19 +273,24 @@ pub fn report_line(brief: Option<&UseBrief>, dropped: &[String]) -> String {
         Some(purpose) => format!("use: {} for {}", brief.kind, quoted(purpose)),
         None => format!("use: {}", brief.kind),
     };
+    // A use contract states its characteristics instead (contract_block); needs are the
+    // older form's.
+    let contract = !brief.characteristics.is_empty() || !brief.caveats.is_empty();
     let needs: Vec<String> = brief
         .needs
         .iter()
         .map(|need| format!("{} {}", need.need, state_report(need)))
         .collect();
-    out.push_str(&format!(
-        "; needs: {}",
-        if needs.is_empty() {
-            "none".to_owned()
-        } else {
-            needs.join(", ")
-        }
-    ));
+    if !contract {
+        out.push_str(&format!(
+            "; needs: {}",
+            if needs.is_empty() {
+                "none".to_owned()
+            } else {
+                needs.join(", ")
+            }
+        ));
+    }
     if let Some(family) = &brief.family {
         match &brief.material {
             Some(entry) => {
@@ -302,6 +317,80 @@ pub fn report_line(brief: Option<&UseBrief>, dropped: &[String]) -> String {
             "; source {} is not a research note of this project",
             plain(id, 16)
         ));
+    }
+    out
+}
+
+/// The use contract's part of a tool answer after a build: under [`OPEN_HEAD`] one line per
+/// characteristic that is not checked or measured (a row the kind's card adds as not
+/// declared included), with what decided its state and its next step; then one line per
+/// caveat the card adds that the script left unanswered; then, under [`ASSUMED_HEAD`], one
+/// line per caveat answered by `accepted`, with its why. A caveat handled by a characteristic
+/// shows through that characteristic. The model's words are quoted as data. Empty when there
+/// is nothing open and nothing assumed.
+pub fn contract_block(brief: &UseBrief) -> String {
+    let mut open = Vec::new();
+    for row in &brief.characteristics {
+        if matches!(row.state.as_str(), "checked" | "measured") {
+            continue;
+        }
+        let words = match row.state.as_str() {
+            "on_guess" => "on a guess".to_owned(),
+            state => state.replace('_', " "),
+        };
+        // Not declared: what asks for it (the card), not a proof it was given.
+        let by = if row.state == "not_declared" {
+            row.by.clone()
+        } else {
+            row.proof
+                .as_ref()
+                .and_then(|proof| proof.reference.clone())
+                .or_else(|| row.by.clone())
+        };
+        let mut line = format!("- {} {words}", plain(&row.id, 32));
+        if let Some(by) = by {
+            line.push_str(&format!(" ({})", plain(&by, 80)));
+        }
+        if let Some(next) = &row.next {
+            line.push_str(&format!(": {}", plain(next, 300)));
+        }
+        open.push(line);
+    }
+    for caveat in brief.caveats.iter().filter(|c| c.answer == "not_declared") {
+        open.push(format!(
+            "- caveat {} not answered ({}): answer it by handled_by or accepted",
+            plain(&caveat.id, 32),
+            quoted(&caveat.what)
+        ));
+    }
+    let assumed: Vec<String> = brief
+        .caveats
+        .iter()
+        .filter(|caveat| caveat.answer == "accepted")
+        .map(|caveat| {
+            format!(
+                "- {} {}: accepted because {}",
+                plain(&caveat.id, 32),
+                quoted(&caveat.what),
+                quoted(caveat.why.as_deref().unwrap_or_default())
+            )
+        })
+        .collect();
+    let mut out = String::new();
+    for (head, lines) in [(OPEN_HEAD, open), (ASSUMED_HEAD, assumed)] {
+        if lines.is_empty() {
+            continue;
+        }
+        out.push_str(head);
+        out.push('\n');
+        let shown = lines.len().min(MAX_CONTRACT_LINES);
+        for line in &lines[..shown] {
+            out.push_str(line);
+            out.push('\n');
+        }
+        if lines.len() > shown {
+            out.push_str(&format!("- and {} more\n", lines.len() - shown));
+        }
     }
     out
 }
@@ -660,7 +749,7 @@ mod tests {
     #[test]
     fn a_missing_brief_is_named_in_the_report() {
         assert_eq!(report_line(None, &[]), REPORT_NONE);
-        assert_eq!(REPORT_NONE.len(), 51);
+        assert_eq!(REPORT_NONE.len(), 54);
     }
 
     fn pocket(fit_class: Option<&str>) -> Value {

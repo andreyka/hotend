@@ -433,6 +433,9 @@ pub fn build_report_with(
             "{}",
             crate::purpose::report_line(result.use_brief.as_deref(), dropped)
         );
+        if let Some(brief) = result.use_brief.as_deref() {
+            out.push_str(&crate::purpose::contract_block(brief));
+        }
     }
     // The print verdict, from sentence data, at most its own cap.
     if let Some(block) = report
@@ -477,6 +480,9 @@ pub fn checks_report_with(
         );
     } else {
         check_table(&mut out, &result.checks);
+        if let Some(brief) = result.use_brief.as_deref() {
+            out.push_str(&crate::purpose::contract_block(brief));
+        }
     }
     stdout(&mut out, result);
     with_questions(&out, result, proven)
@@ -1428,6 +1434,115 @@ mod tests {
         assert!(!text.contains("print verdict:"));
     }
 
+    /// A use contract in a tool answer: one line per open characteristic (a row the card
+    /// adds included) with what decided it and its next step, the caveats the card adds
+    /// unanswered, and the accepted caveats as assumptions to say to the maker, with their
+    /// why quoted as data. Checked rows and handled caveats are not listed; with nothing
+    /// accepted there is no such block, and with nothing open no open block.
+    #[test]
+    fn a_build_report_lists_the_open_characteristics_and_the_assumptions_of_use() {
+        let report = |brief: Value| BuildReport {
+            version: None,
+            result: result(json!({"protocol": 0, "op": "build", "status": "ok",
+                                  "error": null, "use_brief": brief})),
+            printability: None,
+            verdict_rows: Vec::new(),
+            print_rows: None,
+        };
+        let row = |id: &str, state: &str, proof: Value, by: Value, next: Value| {
+            json!({"id": id, "what": "w", "what_cut": false, "feature": "lip",
+                   "feature_cut": false, "part": null, "proof": proof, "state": state,
+                   "by": by, "next": next})
+        };
+        let grip = json!({"kind": "requirement", "ref": "grip", "aspect": "hold", "why": null,
+                          "why_cut": false});
+        let caveat = |id: &str, answer: &str, reference: Value, why: Value| {
+            json!({"id": id, "what": "PLA \"softens\" in heat", "what_cut": false,
+                   "answer": answer, "ref": reference, "why": why, "why_cut": false})
+        };
+        let brief = |characteristics: Value, caveats: Value| {
+            json!({"kind": "case", "purpose": null, "purpose_cut": false, "holds": null,
+                   "needs": [], "family": "PLA", "material": null, "families": [],
+                   "sources": [], "characteristics": characteristics, "caveats": caveats})
+        };
+        let text = build_report(
+            &report(brief(
+                json!([
+                    row(
+                        "grips",
+                        "on_guess",
+                        grip.clone(),
+                        json!("contract:grip"),
+                        json!("measure lip")
+                    ),
+                    row(
+                        "comes_out",
+                        "checked",
+                        grip.clone(),
+                        json!("pocket"),
+                        Value::Null
+                    ),
+                    row(
+                        "walls",
+                        "not_declared",
+                        Value::Null,
+                        json!("card:case"),
+                        json!("declare it, proven by a wall_min requirement")
+                    ),
+                ]),
+                json!([
+                    caveat("stiff_lip", "handled_by", json!("comes_out"), Value::Null),
+                    caveat(
+                        "heat_softens",
+                        "accepted",
+                        Value::Null,
+                        json!("meant for indoor use; pick \"PETG\" for a car")
+                    ),
+                    caveat("lip_overhang", "not_declared", Value::Null, Value::Null),
+                ]),
+            )),
+            Some(2),
+        );
+        assert!(
+            text.contains(&format!(
+                "use: case\n{}\n- grips on a guess (grip): measure lip\n- walls not declared \
+                 (card:case): declare it, proven by a wall_min requirement\n- caveat \
+                 lip_overhang not answered (\"PLA 'softens' in heat\"): answer it by handled_by \
+                 or accepted\n{}\n- heat_softens \"PLA 'softens' in heat\": accepted because \
+                 \"meant for indoor use; pick 'PETG' for a car\"\n",
+                crate::purpose::OPEN_HEAD,
+                crate::purpose::ASSUMED_HEAD
+            )),
+            "{text}"
+        );
+        assert!(
+            !text.contains("comes_out") && !text.contains("stiff_lip"),
+            "{text}"
+        );
+        assert!(!text.contains("needs:"), "{text}");
+        // Nothing accepted: no block of assumptions; nothing open: no open block.
+        let plain = build_report(
+            &report(brief(
+                json!([row(
+                    "comes_out",
+                    "checked",
+                    grip,
+                    json!("pocket"),
+                    Value::Null
+                )]),
+                json!([caveat(
+                    "stiff_lip",
+                    "handled_by",
+                    json!("comes_out"),
+                    Value::Null
+                )]),
+            )),
+            Some(2),
+        );
+        assert!(!plain.contains(crate::purpose::ASSUMED_HEAD), "{plain}");
+        assert!(!plain.contains(crate::purpose::OPEN_HEAD), "{plain}");
+    }
+
     /// The build report's side of the brief: after the check table, a script without
     /// USE is told so; with USE the line quotes the purpose as data, says every need is not
     /// checked yet and names each source the core dropped as no note of the project.
@@ -1444,7 +1559,7 @@ mod tests {
         let none = build_report(&report(Value::Null), Some(2));
         assert!(
             none.contains(
-                "checks: none ran\nuse: none declared; add USE (read_docs \"use brief\")\n"
+                "checks: none ran\nuse: none declared; add USE (read_docs \"use contract\")\n"
             ),
             "{none}"
         );

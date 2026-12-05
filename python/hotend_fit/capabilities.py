@@ -61,9 +61,9 @@ def use_contract() -> dict:
     optional `aspect`: for reference_fit `hold`, `way_out`, `keep_outs` or `room`),
     `test_piece` (a TEST_PIECES name), `measure` (a guessed, web or measured PARAMS size the
     maker measures) or `cannot_check` (why, one line). A caveat is answered by `handled_by`
-    (a characteristic id) or `accepted` (why it does not matter here). At most 12
-    characteristics and 12 caveats; each text one plain line. Each build reports every
-    characteristic's state and next step. A tie that does not resolve is a model error.
+    (a characteristic id) or `accepted` (why it does not matter: an assumption the maker
+    reads). At most 12 characteristics and 12 caveats; each text one plain line. Each build
+    reports every characteristic's state and next step. A tie that does not resolve is a model error.
     Returns the limits and the aspects.
     """
     from .contract import MAX_USE_CAVEATS, MAX_USE_CHARACTERISTICS, USE_ASPECTS
