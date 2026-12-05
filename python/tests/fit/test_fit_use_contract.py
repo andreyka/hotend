@@ -429,9 +429,16 @@ def test_keep_outs_not_examined_is_not_checked_and_one_waiting_is_a_question(tmp
     base = row("reference_fit", **POCKET, path_clear=True)
     keep = {"kind": "component", "component": "block", "placed": True, "pocket": "p",
             "collisions": [], "keep_outs_covered": [], "keep_outs_not_handled": []}
-    # No feature with a keep-out was examined: nothing was checked.
+    # No feature with a keep-out was examined: nothing was checked, and running the checks
+    # again would not settle it.
     assert state(model, reqs, proof, [base, row("reference_fit", **keep,
-                                                keep_outs_examined=0)], FIRM)[0] == NOT_CHECKED
+                                                keep_outs_examined=0)], FIRM) == (
+        NOT_CHECKED, None, ("nothing with a keep-out was examined: the thing declares no "
+        "opening targets; prove it with a test piece or a measurement"))
+    # A thing with no keep-out at all that collides with a part: not met all the same.
+    bump = row("reference_fit", **{**keep, "collisions": [{"feature": "body", "volume": 1.0}]},
+               keep_outs_examined=0)
+    assert state(model, reqs, proof, [base, bump], FIRM)[0] == NOT_MET
     # A covered keep-out of a feature the model never asked for waits for a decision.
     waiting = row("reference_fit", **{**keep, "keep_outs_not_handled": [
         {"feature": "side_button", "part": "body", "volume": 2.0},
@@ -481,10 +488,10 @@ def test_a_split_frame_says_what_its_row_carries():
 
     req = type("R", (), {"reference": "block", "fit_class": "slide"})()
     for fastening, clear, words in (
-            ("declared", True, "split frame: the thing goes in once the frame is off; what "
-             "keeps the frame on is declared, not checked by Hotend"),
-            ("not_checked", None, "split frame: the thing goes in once the frame is off (its "
-             "path out is not read); what keeps the frame on is not checked")):
+            ("declared", True, ("split frame: the thing goes in once the frame is off; what "
+             "keeps the frame on is declared, not checked by Hotend")),
+            ("not_checked", None, ("split frame: the thing goes in once the frame is off (its "
+             "path out is not read); what keeps the frame on is not checked"))):
         answer = _way_out([row("reference_fit", **POCKET, held={"way": "split_frame"},
                                path_clear=clear, frame_fastening=fastening)], req)
         assert answer.met is True and answer.guesses == (words,)
@@ -510,7 +517,44 @@ def test_a_size_of_the_reference_that_is_not_verified_is_a_guess(tmp_path):
     hold = contract.UseProof(requirement="room", aspect="way_out")
     assert state(model, bare, hold, [row("reference_fit", **pocket, path_clear=True,
                                          body_unverified=["edge_radius"])], specs) == (
-        ON_GUESS, "contract:room/way_out", "measure the edge_radius of block")
+        ON_GUESS, "contract:room/way_out", "measure the edge rounding of block")
+    # A size name from a component file stays as it is.
+    assert state(model, bare, proof, [row("reference_fit", **pocket,
+                                          body_unverified=["depth"])], specs)[2] == (
+        "measure the depth of block")
+
+
+def test_the_hold_margin_counts_for_a_hold_and_no_aspect_only(tmp_path):
+    model, reqs = requirements(tmp_path)
+    firm = {**reqs, "grip": reqs["grip"].model_copy(update={"provenance": "measured"})}
+    pocket = {**POCKET, "fit_class": "hold", "clearance_proven": True}
+    keep = {"kind": "component", "component": "block", "placed": True, "pocket": "p",
+            "collisions": [], "keep_outs_covered": [], "keep_outs_not_handled": [],
+            "keep_outs_examined": 1}
+    checks = [row("reference_fit", **pocket), row("reference_fit", **keep)]
+    for aspect, expected in (("keep_outs", CHECKED), ("room", CHECKED)):
+        proof = contract.UseProof(requirement="grip", aspect=aspect)
+        assert state(model, firm, proof, checks, FIRM)[0] == expected, aspect
+    grip = row("contract", kind="requirement", requirement="grip", met=True,
+               pockets=[{"clearance_provenance": "calibrated"}])
+    assert state(model, firm, contract.UseProof(requirement="grip"), [grip],
+                 FIRM)[0] == ON_GUESS
+
+
+def test_the_fit_calibration_counts_for_every_aspect_but_keep_outs(tmp_path):
+    model, reqs = firm_room(tmp_path)
+    assumed = {**POCKET, "provenance": "guessed", "clearance_proven": True}
+    keep = {"kind": "component", "component": "block", "placed": True, "pocket": "p",
+            "collisions": [], "keep_outs_covered": [], "keep_outs_not_handled": [],
+            "keep_outs_examined": 1, "provenance": "guessed"}
+    checks = [row("reference_fit", **assumed), row("reference_fit", **keep)]
+
+    def read(aspect):
+        return state(model, reqs, contract.UseProof(requirement="room", aspect=aspect),
+                     checks, FIRM)[0]
+
+    assert read("keep_outs") == CHECKED
+    assert read("room") == ON_GUESS
 
 
 def test_an_optional_characteristic_takes_only_a_proof_the_card_takes(tmp_path, card):

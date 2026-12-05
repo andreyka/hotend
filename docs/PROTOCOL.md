@@ -1238,7 +1238,13 @@ The state of a characteristic comes from its proof alone, the same for every kin
   as met and something under it is a guess; `not_met`; `question` when the row is not
   decided; `not_checked` when there is no row to read (the check did not run). The next step
   of an `on_guess` row names the test piece whose `tests` include the requirement, else the
-  guessed sizes to measure, else the fit gauge;
+  guessed sizes to measure, else the fit gauge. The general guesses count only for the
+  aspects that read them (`use_contract.GUESS_ASPECTS`): the hold margin for `hold` and a
+  proof without aspect, the fit calibration for all but `keep_outs`, an unknown edge
+  rounding for `hold`, `way_out` and no aspect. Keep-outs read a collision or a covered
+  keep-out as `not_met` first; with nothing that has a keep-out examined they are
+  `not_checked`, and the next step names the proofs that would settle it (the card's, when
+  there is one);
 - a test piece: `to_test`;
 - a measurement: `to_measure` while the size is guessed or from the web, `measured` once it
   is measured;

@@ -266,10 +266,12 @@ class FakeCore:
             error(*reply.refuse)
             return
         request_id = params["request_id"]
-        self._try_send({"jsonrpc": "2.0", "method": "llm.response_start", "params": {
-            "request_id": request_id, "status": reply.status, "headers": reply.headers}})
+        # Set before the start is sent, so that a client which has the status and headers in
+        # hand always sees it set: set after, the client could read the headers first.
         if reply.started is not None:
             reply.started.set()
+        self._try_send({"jsonrpc": "2.0", "method": "llm.response_start", "params": {
+            "request_id": request_id, "status": reply.status, "headers": reply.headers}})
         if reply.release is not None:
             reply.release.wait(30)
         for chunk in reply.chunks:

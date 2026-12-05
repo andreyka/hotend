@@ -136,21 +136,30 @@ def _way_out(checks: list[dict], requirement: Any) -> Answer:
     return Answer(True, rows, tuple(guesses))
 
 
+# The next step of keep-outs that nothing examined while the pocket rows are there: running
+# the checks again settles nothing. A card's own proof forms replace the last words.
+KEEP_OUTS_UNREAD = "nothing with a keep-out was examined: the thing declares no opening targets"
+KEEP_OUTS_UNREAD_STEP = KEEP_OUTS_UNREAD + "; prove it with a test piece or a measurement"
+
+
 def _keep_outs(checks: list[dict], requirement: Any) -> Answer:
-    """The keep-outs and proud features of the component around its pockets: not checked
-    when no feature with a keep-out was examined; not met for a collision or a covered
-    keep-out the model asked for; not decided while a covered keep-out of a feature the model
-    never asked for waits for a decision."""
+    """The keep-outs and proud features of the component around its pockets: not met for a
+    collision of the thing with a part (read whether or not any keep-out exists) or a covered
+    keep-out the model asked for; then not checked when no feature with a keep-out was
+    examined, with the step that would settle it; not decided while a covered keep-out of a
+    feature the model never asked for waits for a decision."""
     pockets = {_data(row).get("pocket") for row in _pocket_rows(checks, requirement)}
     rows = [row for row in checks if row.get("id") == "reference_fit"
             and _data(row).get("kind") == "component"
             and _data(row).get("component") == requirement.reference
             and _data(row).get("placed") is True and _data(row).get("pocket") in pockets]
-    if not rows or not all(_data(row).get("keep_outs_examined") for row in rows):
+    if not rows:
         return NOTHING
     if any(_data(row).get("collisions") or _data(row).get("keep_outs_covered")
            for row in rows):
         return Answer(False, rows)
+    if not all(_data(row).get("keep_outs_examined") for row in rows):
+        return Answer(None, [], (), KEEP_OUTS_UNREAD_STEP)
     waiting = sorted({str(entry.get("feature")) for row in rows
                       for entry in _data(row).get("keep_outs_not_handled") or []})
     if waiting:
@@ -198,6 +207,13 @@ def _clearance_guessed(rows: list[dict]) -> bool:
 # thing passes the lip on its way out. Room and keep-outs do not: a rounder edge only
 # leaves more room in a pocket cut for a square one.
 EDGE_ASPECTS = ("hold", "way_out")
+# The aspects each general guess counts for; `None` is a proof without aspect. The hold
+# margin is what a hold reads; the fit calibration decides every gap but a keep-out's.
+GUESS_ASPECTS: dict[str, tuple[str | None, ...]] = {
+    "edge_rounding": (*EDGE_ASPECTS, None),
+    "hold_margin": ("hold", None),
+    "fit_calibration": ("hold", "way_out", "room", None),
+}
 
 
 def _body_unverified(requirement: Any, checks: list[dict], aspect: str | None = None
@@ -210,15 +226,17 @@ def _body_unverified(requirement: Any, checks: list[dict], aspect: str | None = 
     found: list[str] = []
     for row in _pocket_rows(checks, requirement):
         for name in _data(row).get("body_unverified") or []:
-            if name == "edge_radius" and aspect is not None and aspect not in EDGE_ASPECTS:
+            if name == "edge_radius" and aspect not in GUESS_ASPECTS["edge_rounding"]:
                 continue
             if name not in found:
                 found.append(str(name))
     return found
 
 
-def _guesses(requirement: Any, answer: Answer, specs: dict, body: list[str]) -> list[str]:
-    """What a met requirement rests on that is a guess, in words (empty: nothing)."""
+def _guesses(requirement: Any, answer: Answer, specs: dict, body: list[str],
+             aspect: str | None = None) -> list[str]:
+    """What a met requirement rests on that is a guess, in words (empty: nothing); the
+    general guesses only for the aspects they count for (GUESS_ASPECTS)."""
     found = list(answer.guesses)
     if requirement.provenance == "guessed":
         found.append(f"requirement {requirement.id} is tagged guessed")
@@ -229,13 +247,19 @@ def _guesses(requirement: Any, answer: Answer, specs: dict, body: list[str]) -> 
     if body:
         found.append(f"sizes of {requirement.reference} that are not verified: "
                      + ", ".join(body))
-    if getattr(requirement, "fit_class", None) == "hold":
+    if (getattr(requirement, "fit_class", None) == "hold"
+            and aspect in GUESS_ASPECTS["hold_margin"]):
         found.append("the hold margin is a guess")
-    if _clearance_guessed(answer.rows):
+    if aspect in GUESS_ASPECTS["fit_calibration"] and _clearance_guessed(answer.rows):
         found.append("the fit calibration is assumed")
     if any(_data(row).get("question") for row in answer.rows):
         found.append("it has an open question")
     return found
+
+
+# Sizes of a declared thing with no parameter, in words; a size name from a component file
+# stays as it is.
+SIZE_WORDS = {"edge_radius": "edge rounding"}
 
 
 def _piece_for(requirement_id: str, test_pieces: Any) -> str | None:
@@ -253,13 +277,13 @@ def _requirement_state(item: Any, requirement: Any, checks: list[dict], specs: d
     by = f"contract:{requirement.id}" + (f"/{proof.aspect}" if proof.aspect else "")
     answer = reader(requirement.kind, proof.aspect)(checks, requirement)
     if not answer.rows:
-        return NOT_CHECKED, None, "run the checks with the contract"
+        return NOT_CHECKED, None, answer.next or "run the checks with the contract"
     if answer.met is False:
         return NOT_MET, by, f"change the model: {requirement.id} is not met"
     if answer.met is None:
         return QUESTION, by, answer.next or f"settle {requirement.id}: see its question"
     body = _body_unverified(requirement, checks, proof.aspect)
-    if not _guesses(requirement, answer, specs, body):
+    if not _guesses(requirement, answer, specs, body, proof.aspect):
         return CHECKED, by, None
     piece = _piece_for(requirement.id, test_pieces)
     if piece is not None:
@@ -269,7 +293,8 @@ def _requirement_state(item: Any, requirement: Any, checks: list[dict], specs: d
                if specs.get(name, {}).get("provenance") in GUESSED_PARAMS]
     others = [name for name in body if name not in specs]
     if guessed or others:
-        words = guessed + [f"the {name} of {requirement.reference}" for name in others]
+        words = guessed + [f"the {SIZE_WORDS.get(name, name)} of {requirement.reference}"
+                           for name in others]
         return ON_GUESS, by, "measure " + ", ".join(words)
     return ON_GUESS, by, "print the fit gauge"
 
@@ -297,12 +322,15 @@ def contract_rows(use: Any, family: str, checks: list[dict], specs: dict, contra
                   test_pieces: Any) -> tuple[list[dict], list[dict]]:
     """(characteristics, caveats) of a use brief written as the use contract."""
     from hotend_fit.contract import clip_use_text
-    from hotend_fit.kinds import missing
+    from hotend_fit.kinds import card_for, missing
 
     requirements = {r.id: r for r in contract.requirements} if contract is not None else {}
+    card = card_for(use.kind)
     rows = []
     for item in use.characteristics:
         state, by, step = characteristic_state(item, requirements, checks, specs, test_pieces)
+        if step == KEEP_OUTS_UNREAD_STEP and card is not None:
+            step = _unread_step(card, item.id) or step
         what, what_cut = clip_use_text(item.what)
         feature, feature_cut = clip_use_text(item.feature)
         proof = item.proof
@@ -338,6 +366,17 @@ def contract_rows(use: Any, family: str, checks: list[dict], specs: dict, contra
             caveats.append({"id": gap["id"], "what": what, "what_cut": what_cut,
                             "answer": NOT_DECLARED, "ref": None, "why": None, "why_cut": False})
     return rows, caveats
+
+
+def _unread_step(card: Any, characteristic: str) -> str | None:
+    """Unread keep-outs settled by the card's other proof forms for the characteristic."""
+    wanted = next((c for c in card.required + card.optional if c.id == characteristic), None)
+    if wanted is None:
+        return None
+    forms = [form.words() for form in wanted.proof_forms if form.aspect != "keep_outs"]
+    if wanted.cannot_check_allowed:
+        forms.append("cannot_check with why")
+    return f"{KEEP_OUTS_UNREAD}; prove it by {' or '.join(forms)}" if forms else None
 
 
 def open_lines(brief: dict) -> list[str]:
