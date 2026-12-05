@@ -244,6 +244,12 @@ pub fn shown_text(review: &PrintReview) -> String {
     if let Some(brief) = &review.use_brief {
         line(brief.clone());
     }
+    // The use contract row by row, as the window's review shows it; it never stops the print.
+    if let Some(table) = &review.use_table {
+        for row in table.lines() {
+            line(row);
+        }
+    }
     for fit in hotend_core::purpose::fit_lines(&review.fits) {
         line(fit);
     }
@@ -1119,6 +1125,46 @@ mod tests {
                  (not checked by Hotend yet), carries a load (not checked by Hotend yet), takes \
                  heat (not checked by Hotend yet).\nFits:\n"
             ),
+            "{shown}"
+        );
+    }
+
+    /// The use table of a contract: its rows, caveats and assumptions after the use line,
+    /// one clean line each, before the question.
+    #[test]
+    fn the_use_table_is_printed_row_by_row() {
+        let mut shown_review = review("Print file \"plate_1.gcode.3mf\".");
+        let shown = shown_text(&shown_review);
+        assert!(
+            !shown.contains(hotend_core::purpose::USE_TABLE_HEADING),
+            "{shown}"
+        );
+        let table = hotend_core::purpose::UseTable {
+            rows: vec![hotend_core::purpose::UseTableRow {
+                id: "grips".to_owned(),
+                state: "on_guess".to_owned(),
+                open: true,
+                line: "\"Grips\" (feature \"lip\"): checked on the model, rests on a guess; by \
+                       the check of requirement grip, the hold"
+                    .to_owned(),
+            }],
+            rows_more: 0,
+            caveats: vec!["\"A stiff lip cracks\": handled by \"Comes out\"".to_owned()],
+            assumptions: vec!["\"PLA softens\": assumed, because \"indoors\"".to_owned()],
+            characteristics: 1,
+            open: 1,
+            assumed: 1,
+        };
+        shown_review.use_table = Some(table);
+        let shown = shown_text(&shown_review);
+        assert!(
+            shown.contains(&format!(
+                "What it must do:\n- \"Grips\" (feature \"lip\"): checked on the model, rests \
+                 on a guess; by the check of requirement grip, the hold\nCaveats:\n- \"A stiff \
+                 lip cracks\": handled by \"Comes out\"\nAssumptions:\n- \"PLA softens\": \
+                 assumed, because \"indoors\"\n{}\n",
+                hotend_core::purpose::USE_TABLE_LIMITS
+            )),
             "{shown}"
         );
     }

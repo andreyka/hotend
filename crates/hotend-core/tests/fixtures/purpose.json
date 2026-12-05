@@ -4,6 +4,10 @@
   "ask": "Write down what this product is for and what it needs.",
   "limits": "Shape checks only: grip force, strength, wear and fusing are not computed.",
   "fits_heading": "Fits",
+  "use_table_heading": "What it must do",
+  "caveats_heading": "Caveats",
+  "assumptions_heading": "Assumptions",
+  "use_table_limits": "Checked means checked on the model, not on a print. None of this stops the print.",
   "use": [
     {
       "brief": {"kind": "case", "purpose": "keeps the phone safe in a bag", "purpose_cut": false, "holds": "sample_phone",

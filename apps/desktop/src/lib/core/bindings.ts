@@ -1130,6 +1130,11 @@ export type PrintReview = {
 	/**  What the version is for, as its script declares it in `USE`; `null` without one. */
 	use_brief?: string | null,
 	/**
+	 *  The use contract row by row; absent for a script without one, which shows `use_brief`
+	 *  alone. It never blocks the print.
+	 */
+	use_table?: UseTable | null,
+	/**
 	 *  The fit class of every pocket for a real thing, with what it means, with or without
 	 *  `USE`.
 	 */
@@ -2067,6 +2072,35 @@ export type UseProof = {
 	/**  Why it cannot be checked, for `cannot_check`: the model's words, one plain line. */
 	why: string | null,
 	why_cut: boolean,
+};
+
+/**
+ *  The use contract of a print job's version, row by row (`hotend_core::purpose::UseTable`).
+ *  Every text of the model in it is one plain line, quoted where it is the model's wording.
+ */
+export type UseTable = {
+	/**  Most open first. */
+	rows: UseTableRow[],
+	/**  How many characteristics are not in `rows`. */
+	rows_more: number,
+	/**  The caveats left unanswered, then those a characteristic handles, one line each. */
+	caveats: string[],
+	/**  The caveats answered by `accepted`, each with its why: assumptions made for the maker. */
+	assumptions: string[],
+	characteristics: number,
+	open: number,
+	assumed: number,
+};
+
+/**  One characteristic of a [`UseTable`] (`hotend_core::purpose::UseTableRow`). */
+export type UseTableRow = {
+	id: string,
+	/**  The engine's state of the characteristic, or `proven_by_print`. */
+	state: string,
+	/**  Neither checked, measured nor proven by a print. */
+	open: boolean,
+	/**  What it must do, its state and proof in plain words, and the next step when open. */
+	line: string,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

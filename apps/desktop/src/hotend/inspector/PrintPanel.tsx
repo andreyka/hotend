@@ -10,11 +10,11 @@ import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioRow } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { Guess, PrintJob, PrintReview, ProvenGuess, ReviewFit, SliceOutcome } from "@/lib/core";
+import type { Guess, PrintJob, PrintReview, ProvenGuess, ReviewFit, SliceOutcome, UseTable, UseTableRow } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { AmsList, Swatch } from "../Ams";
-import { ErrorCard, PathText, SectionLabel, SimTag, StatusIcon } from "../bits";
+import { ErrorCard, PathText, SectionLabel, SimTag, StatusIcon, type StatusKind } from "../bits";
 import { useHotend, useVerdictInput } from "../context";
 import { duration, plainLine, sentence, weightExact } from "../format";
 import { handoffDetail, handoffOf } from "../handoff";
@@ -513,6 +513,72 @@ export function fitLine(fit: ReviewFit): string {
   return S.purpose.fit(fit.label, fit.fit_class ?? null, fit.meaning);
 }
 
+/** The icon of a row of the use table, by its state. None is the green tick: a checked row
+ *  was checked on the model, not on a print. */
+export function rowKindOf(row: UseTableRow): StatusKind {
+  switch (row.state) {
+    case "not_met":
+      return "problem";
+    case "question":
+    case "not_declared":
+      return "question";
+    case "checked":
+    case "measured":
+      return "fact";
+    case "proven_by_print":
+      return "history";
+    case "not_checked":
+    case "cannot_check":
+      return "skipped";
+    default:
+      return "note";
+  }
+}
+
+/**
+ * The use contract of the job's version as the core wrote it (`hotend_core::purpose::UseTable`):
+ * a row per characteristic, most open first, then the caveats and the assumptions made for the
+ * maker, and what the table does not say. Every line is the core's, with the model's words
+ * quoted on one line. It informs and never blocks the print.
+ */
+export function UseTableView({ table }: { table: UseTable }) {
+  return (
+    <div className="space-y-1" data-testid="review-use-table">
+      <p className="t-ui-strong">{S.purpose.useTableHeading}</p>
+      <ul className="t-ui space-y-0.5 text-app-text-2" data-testid="review-use-rows">
+        {table.rows.map((row, index) => (
+          <li key={`${row.id}:${String(index)}`} className="flex gap-2" data-state={row.state}>
+            <StatusIcon kind={rowKindOf(row)} className="mt-px" />
+            <span className="min-w-0 flex-1">{row.line}</span>
+          </li>
+        ))}
+        {table.rows_more > 0 ? <li className="pl-6">{S.purpose.useTableMore(table.rows_more)}</li> : null}
+      </ul>
+      {table.caveats.length > 0 ? (
+        <>
+          <p className="t-ui-strong">{S.purpose.caveatsHeading}</p>
+          <ul className="t-ui space-y-0.5 text-app-text-2" data-testid="review-caveats">
+            {table.caveats.map((line, index) => (
+              <li key={`${String(index)}:${line}`}>{line}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {table.assumptions.length > 0 ? (
+        <>
+          <p className="t-ui-strong">{S.purpose.assumptionsHeading}</p>
+          <ul className="t-ui space-y-0.5 text-app-text-2" data-testid="review-assumptions">
+            {table.assumptions.map((line, index) => (
+              <li key={`${String(index)}:${line}`}>{line}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      <p className="t-ui text-app-text-2">{S.purpose.useTableLimits}</p>
+    </div>
+  );
+}
+
 /**
  * What the version is for, as its script declares it (the core's use line), and the fit class
  * of every pocket for a real thing with what it means, with or without a brief, then what the
@@ -520,8 +586,9 @@ export function fitLine(fit: ReviewFit): string {
  */
 function UseAndFits({ review }: { review: PrintReview }) {
   const brief = review.use_brief ?? null;
+  const table = review.use_table ?? null;
   const fits = review.fits ?? [];
-  if (brief === null && fits.length === 0) return null;
+  if (brief === null && table === null && fits.length === 0) return null;
   return (
     <section className="space-y-1" data-testid="review-purpose">
       {brief !== null ? (
@@ -530,6 +597,7 @@ function UseAndFits({ review }: { review: PrintReview }) {
           <span className="min-w-0 flex-1">{brief}</span>
         </p>
       ) : null}
+      {table !== null ? <UseTableView table={table} /> : null}
       {fits.length > 0 ? (
         <>
           <p className="t-ui-strong">{S.purpose.fitsHeading}</p>

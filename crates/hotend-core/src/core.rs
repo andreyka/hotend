@@ -1627,6 +1627,12 @@ impl Core {
             // with or without a brief (the detail's sources are resolved already).
             (review.use_brief, review.fits) =
                 crate::purpose::review_of(&detail.result, &review.proven);
+            // The use contract row by row, when the script declares one.
+            review.use_table = detail
+                .result
+                .use_brief
+                .as_deref()
+                .and_then(|brief| crate::purpose::use_table(brief, &review.proven));
         }
         // A test piece: which one, and its share of the whole version's print time.
         review.test_piece = self.review_test_piece(&review);

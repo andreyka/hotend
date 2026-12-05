@@ -322,6 +322,10 @@ pub struct PrintReview {
     /// ([`crate::purpose::use_line`]); `None` for a script without `USE`.
     #[serde(default)]
     pub use_brief: Option<String>,
+    /// The use contract of the version, row by row ([`crate::purpose::use_table`]); `None`
+    /// for a script without one, which shows `use_brief` alone. It never blocks the print.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_table: Option<crate::purpose::UseTable>,
     /// The fit class of every pocket for a real thing, with what it means
     /// ([`crate::purpose::review_fits`]), with or without `USE`. Show them under
     /// [`crate::purpose::FITS_HEADING`], then [`crate::purpose::LIMITS`].
@@ -1653,6 +1657,7 @@ impl PrintService {
             guesses: Vec::new(),
             proven: Vec::new(),
             use_brief: None,
+            use_table: None,
             fits: Vec::new(),
             test_piece: None,
             handoff: handoff_target,

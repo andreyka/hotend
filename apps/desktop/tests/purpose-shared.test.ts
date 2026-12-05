@@ -18,6 +18,10 @@ type Fixture = {
   ask: string;
   limits: string;
   fits_heading: string;
+  use_table_heading: string;
+  caveats_heading: string;
+  assumptions_heading: string;
+  use_table_limits: string;
   use: { brief: UseBrief; proven?: ProvenGuess[]; line: string }[];
   fits: { result: EngineResult; fits: ReviewFit[]; lines: string[] }[];
 };
@@ -34,6 +38,10 @@ describe("the shared purpose fixture", () => {
     expect(S.purpose.ask).toBe(fixture.ask);
     expect(S.purpose.limits).toBe(fixture.limits);
     expect(S.purpose.fitsHeading).toBe(fixture.fits_heading);
+    expect(S.purpose.useTableHeading).toBe(fixture.use_table_heading);
+    expect(S.purpose.caveatsHeading).toBe(fixture.caveats_heading);
+    expect(S.purpose.assumptionsHeading).toBe(fixture.assumptions_heading);
+    expect(S.purpose.useTableLimits).toBe(fixture.use_table_limits);
   });
 
   it("gives the core's use line for every brief", () => {

@@ -25,7 +25,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::engine::{CheckResult, EngineResult, USE_TEXT_CHARS, UseBrief, UseNeed};
+use crate::engine::{
+    CheckResult, EngineResult, USE_TEXT_CHARS, UseBrief, UseCharacteristic, UseNeed,
+};
 use crate::outcomes::ProvenGuess;
 use crate::research::plain;
 use crate::store::ResearchNote;
@@ -321,13 +323,6 @@ pub fn report_line(brief: Option<&UseBrief>, dropped: &[String]) -> String {
     out
 }
 
-/// The use contract's part of a tool answer after a build: under [`OPEN_HEAD`] one line per
-/// characteristic that is not checked or measured (a row the kind's card adds as not
-/// declared included), with what decided its state and its next step; then one line per
-/// caveat the card adds that the script left unanswered; then, under [`ASSUMED_HEAD`], one
-/// line per caveat answered by `accepted`, with its why. A caveat handled by a characteristic
-/// shows through that characteristic. The model's words are quoted as data. Empty when there
-/// is nothing open and nothing assumed.
 /// `code` with a use contract of kind other after it, for a script a test's assistant
 /// writes: the core builds an assistant's script only with one.
 #[cfg(test)]
@@ -336,6 +331,13 @@ pub(crate) fn with_test_use(code: &str) -> String {
     format!("{code}\n{TEST_USE}\n")
 }
 
+/// The use contract's part of a tool answer after a build: under [`OPEN_HEAD`] one line per
+/// characteristic that is not checked or measured (a row the kind's card adds as not
+/// declared included), with what decided its state and its next step; then one line per
+/// caveat the card adds that the script left unanswered; then, under [`ASSUMED_HEAD`], one
+/// line per caveat answered by `accepted`, with its why. A caveat handled by a characteristic
+/// shows through that characteristic. The model's words are quoted as data. Empty when there
+/// is nothing open and nothing assumed.
 pub fn contract_block(brief: &UseBrief) -> String {
     let mut open = Vec::new();
     for row in &brief.characteristics {
@@ -552,6 +554,276 @@ pub fn review_of(
     )
 }
 
+/// The heading of the use table in the print review.
+pub const USE_TABLE_HEADING: &str = "What it must do";
+/// The heading of the caveats the model left open or handles by a characteristic.
+pub const CAVEATS_HEADING: &str = "Caveats";
+/// The heading of the caveats answered by `accepted`: assumptions made for the maker.
+pub const ASSUMPTIONS_HEADING: &str = "Assumptions";
+/// What the use table does not say, under it.
+pub const USE_TABLE_LIMITS: &str =
+    "Checked means checked on the model, not on a print. None of this stops the print.";
+/// The most rows of each list of the use table; the rest are counted.
+pub const MAX_TABLE_ROWS: usize = 24;
+
+/// The use contract of the version a print job is bound to, for the print review: a row per
+/// characteristic, most open first, then the caveats and the assumptions. Every text of the
+/// model in it is one plain line, cut, and quoted where it is the model's wording. It informs
+/// and never blocks a print; no row says the part will fit or hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseTable {
+    /// At most [`MAX_TABLE_ROWS`], in the order of [`state_rank`].
+    pub rows: Vec<UseTableRow>,
+    /// How many characteristics are not in `rows`.
+    pub rows_more: usize,
+    /// The caveats left unanswered, then those a characteristic handles, one line each; at
+    /// most [`MAX_TABLE_ROWS`] and, past that, a line that counts the rest.
+    pub caveats: Vec<String>,
+    /// The caveats answered by `accepted`, each with its why; bounded like `caveats`.
+    pub assumptions: Vec<String>,
+    /// How many characteristics the contract has, rows the card adds included.
+    pub characteristics: usize,
+    /// How many of them are open: neither checked, measured nor proven by a print.
+    pub open: usize,
+    /// How many caveats are answered by `accepted`.
+    pub assumed: usize,
+}
+
+/// One characteristic of a [`UseTable`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseTableRow {
+    /// The characteristic's id, one plain line.
+    pub id: String,
+    /// One of the engine's characteristic states, or `proven_by_print`.
+    pub state: String,
+    /// Whether it is open: neither checked, measured nor proven by a print.
+    pub open: bool,
+    /// What it must do, the feature, its state and how it is proven in plain words, and the
+    /// next step when it is open.
+    pub line: String,
+}
+
+impl UseTable {
+    /// The native confirmation's one line, counts only: "4 characteristics, 3 open, 2
+    /// assumptions".
+    pub fn count_line(&self) -> String {
+        let plural = |count: usize, word: &str| {
+            format!("{count} {word}{}", if count == 1 { "" } else { "s" })
+        };
+        format!(
+            "{}, {} open, {}",
+            plural(self.characteristics, "characteristic"),
+            self.open,
+            plural(self.assumed, "assumption")
+        )
+    }
+
+    /// The table as the terminal prints it, the window's rows and headings in its order.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!("{USE_TABLE_HEADING}:")];
+        lines.extend(self.rows.iter().map(|row| format!("- {}", row.line)));
+        if self.rows_more > 0 {
+            lines.push(format!("- and {} more", self.rows_more));
+        }
+        for (heading, list) in [
+            (CAVEATS_HEADING, &self.caveats),
+            (ASSUMPTIONS_HEADING, &self.assumptions),
+        ] {
+            if !list.is_empty() {
+                lines.push(format!("{heading}:"));
+                lines.extend(list.iter().map(|line| format!("- {line}")));
+            }
+        }
+        lines.push(USE_TABLE_LIMITS.to_owned());
+        lines
+    }
+}
+
+/// Where a state stands in the table: not met first, then questions and rows not declared,
+/// then to test, to measure, on a guess, not checked, cannot check, then checked and
+/// measured, then proven by a print. A state this build does not know goes with not checked.
+pub fn state_rank(state: &str) -> u8 {
+    match state {
+        "not_met" => 0,
+        "question" | "not_declared" => 1,
+        "to_test" => 2,
+        "to_measure" => 3,
+        "on_guess" => 4,
+        "cannot_check" => 6,
+        "checked" | "measured" => 7,
+        "proven_by_print" => 8,
+        _ => 5,
+    }
+}
+
+/// A state in plain words. None says the part fits, holds or passes: a checked row says it
+/// was checked on the model.
+fn table_state_words(state: &str, day: Option<&str>) -> String {
+    match state {
+        "checked" => "checked on the model".to_owned(),
+        "on_guess" => "checked on the model, rests on a guess".to_owned(),
+        "not_met" => "NOT met on the model".to_owned(),
+        "question" => "waits on a question".to_owned(),
+        "not_checked" => "not checked".to_owned(),
+        "to_test" => "to test with a print".to_owned(),
+        "to_measure" => "to measure".to_owned(),
+        "measured" => "the size is measured".to_owned(),
+        "cannot_check" => "not checkable by Hotend".to_owned(),
+        "not_declared" => "not declared in the model".to_owned(),
+        "proven_by_print" => format!("your print of {} agrees", plain(day.unwrap_or("?"), 10)),
+        _ => "in a state this Hotend does not know".to_owned(),
+    }
+}
+
+/// An aspect of a requirement in plain words.
+fn aspect_words(aspect: &str) -> &'static str {
+    match aspect {
+        "hold" => "the hold",
+        "way_out" => "the way out",
+        "keep_outs" => "the openings kept free",
+        "room" => "the room around the thing",
+        _ => "an aspect this Hotend does not know",
+    }
+}
+
+/// How a characteristic is proven, in plain words; for a row the card adds, that the card
+/// asks for it.
+fn proof_words(row: &UseCharacteristic, kind: &str) -> String {
+    let Some(proof) = &row.proof else {
+        return format!("the {} card asks for it", plain(kind, 16));
+    };
+    let reference = plain(proof.reference.as_deref().unwrap_or("?"), 32);
+    match proof.kind.as_str() {
+        "requirement" => match &proof.aspect {
+            Some(aspect) => format!(
+                "by the check of requirement {reference}, {}",
+                aspect_words(aspect)
+            ),
+            None => format!("by the check of requirement {reference}"),
+        },
+        "test_piece" => format!("by printing test piece {reference}"),
+        "measure" => format!("by measuring {reference}"),
+        "cannot_check" => format!(
+            "Hotend cannot check it: {}",
+            quoted(proof.why.as_deref().unwrap_or_default())
+        ),
+        _ => "by a proof this Hotend does not know".to_owned(),
+    }
+}
+
+/// The day of a person's own report of a print that proves what a characteristic rests on:
+/// one on a guess by a requirement a proven guess rests on, or one to measure whose size a
+/// proven guess is.
+fn proven_row_day<'a>(row: &UseCharacteristic, proven: &'a [ProvenGuess]) -> Option<&'a str> {
+    let proof = row.proof.as_ref()?;
+    let reference = proof.reference.as_deref()?;
+    let matches = |entry: &&ProvenGuess| match (row.state.as_str(), proof.kind.as_str()) {
+        ("on_guess", "requirement") => entry.guess.requirement.as_deref() == Some(reference),
+        ("to_measure", "measure") => entry.guess.name.as_deref() == Some(reference),
+        _ => false,
+    };
+    proven.iter().find(matches).map(|entry| entry.day.as_str())
+}
+
+/// Bounds a list of the table at [`MAX_TABLE_ROWS`] lines, the last counting the rest.
+fn bounded(mut lines: Vec<String>) -> Vec<String> {
+    if lines.len() > MAX_TABLE_ROWS {
+        let more = lines.len() - (MAX_TABLE_ROWS - 1);
+        lines.truncate(MAX_TABLE_ROWS - 1);
+        lines.push(format!("and {more} more"));
+    }
+    lines
+}
+
+/// The use table of a brief whose script declares the use contract, with the guesses a
+/// person's own report of a print proves; `None` for a `USE` of the older form (needs), which
+/// keeps its use line alone.
+pub fn use_table(brief: &UseBrief, proven: &[ProvenGuess]) -> Option<UseTable> {
+    if brief.characteristics.is_empty() {
+        return None;
+    }
+    let mut rows: Vec<UseTableRow> = brief
+        .characteristics
+        .iter()
+        .map(|row| {
+            let day = proven_row_day(row, proven);
+            let state = if day.is_some() {
+                "proven_by_print".to_owned()
+            } else {
+                row.state.clone()
+            };
+            let open = !matches!(state.as_str(), "checked" | "measured" | "proven_by_print");
+            let mut line = quoted(&row.what);
+            if let Some(feature) = &row.feature {
+                line.push_str(&format!(" (feature {})", quoted(feature)));
+            }
+            line.push_str(&format!(
+                ": {}; {}",
+                table_state_words(&state, day),
+                proof_words(row, &brief.kind)
+            ));
+            if let Some(next) = row.next.as_deref().filter(|_| open) {
+                line.push_str(&format!("; next: {}", plain(next, 120)));
+            }
+            UseTableRow {
+                id: plain(&row.id, 32),
+                state,
+                open,
+                line,
+            }
+        })
+        .collect();
+    rows.sort_by_key(|row| state_rank(&row.state));
+    let characteristics = rows.len();
+    let open = rows.iter().filter(|row| row.open).count();
+    let rows_more = characteristics.saturating_sub(MAX_TABLE_ROWS);
+    rows.truncate(MAX_TABLE_ROWS);
+    let what_of = |id: &str| {
+        brief
+            .characteristics
+            .iter()
+            .find(|row| row.id == id)
+            .map_or_else(|| plain(id, 32), |row| quoted(&row.what))
+    };
+    let unanswered = brief
+        .caveats
+        .iter()
+        .filter(|caveat| caveat.answer == "not_declared")
+        .map(|caveat| format!("{}: not answered in the model", quoted(&caveat.what)));
+    let handled = brief
+        .caveats
+        .iter()
+        .filter(|caveat| caveat.answer == "handled_by")
+        .map(|caveat| {
+            format!(
+                "{}: handled by {}",
+                quoted(&caveat.what),
+                what_of(caveat.reference.as_deref().unwrap_or_default())
+            )
+        });
+    let assumptions: Vec<String> = brief
+        .caveats
+        .iter()
+        .filter(|caveat| caveat.answer == "accepted")
+        .map(|caveat| {
+            format!(
+                "{}: assumed, because {}",
+                quoted(&caveat.what),
+                quoted(caveat.why.as_deref().unwrap_or_default())
+            )
+        })
+        .collect();
+    Some(UseTable {
+        rows,
+        rows_more,
+        caveats: bounded(unanswered.chain(handled).collect()),
+        assumed: assumptions.len(),
+        assumptions: bounded(assumptions),
+        characteristics,
+        open,
+    })
+}
+
 /// The fit lines as the CLI prints them: the heading, one line each, then [`LIMITS`]; nothing
 /// when there is no pocket for a real thing.
 pub fn fit_lines(fits: &[ReviewFit]) -> Vec<String> {
@@ -598,6 +870,10 @@ mod tests {
         assert_eq!(fixture["ask"], json!(ASK));
         assert_eq!(fixture["limits"], json!(LIMITS));
         assert_eq!(fixture["fits_heading"], json!(FITS_HEADING));
+        assert_eq!(fixture["use_table_heading"], json!(USE_TABLE_HEADING));
+        assert_eq!(fixture["caveats_heading"], json!(CAVEATS_HEADING));
+        assert_eq!(fixture["assumptions_heading"], json!(ASSUMPTIONS_HEADING));
+        assert_eq!(fixture["use_table_limits"], json!(USE_TABLE_LIMITS));
         let cases = fixture["use"].as_array().unwrap();
         assert!(cases.len() >= 5);
         for case in cases {
@@ -830,5 +1106,173 @@ mod tests {
         assert_eq!(LIMITS.len(), 74, "the limits sentence is 74 characters");
         assert_eq!(MISSING.len(), 50);
         assert_eq!(ASK.len(), 54);
+    }
+
+    /// A use contract as a brief serves it: the case of the device_case recipe, with a row
+    /// the card adds, an open caveat and model words that try to break a line or a quote.
+    pub(crate) fn contract_brief() -> UseBrief {
+        let row = |id: &str,
+                   what: &str,
+                   feature: Value,
+                   proof: Value,
+                   state: &str,
+                   by: Value,
+                   next: Value| {
+            json!({"id": id, "what": what, "what_cut": false, "feature": feature,
+                   "feature_cut": false, "part": null, "proof": proof, "state": state,
+                   "by": by, "next": next})
+        };
+        let grip = |aspect: &str| {
+            json!({"kind": "requirement", "ref": "grip", "aspect": aspect, "why": null,
+                   "why_cut": false})
+        };
+        brief(json!({
+            "kind": "case", "purpose": "keeps the phone in", "purpose_cut": false,
+            "holds": "sample_phone", "needs": [], "family": "PLA", "material": null,
+            "families": [], "sources": [],
+            "characteristics": [
+                row("comes_out", "The phone comes out by hand", json!("lip"), grip("way_out"),
+                    "checked", json!("pocket"), Value::Null),
+                row("grips", "The lip keeps the \"phone\"\nin", json!("lip"), grip("hold"),
+                    "on_guess", json!("contract:grip"), json!("measure Lip")),
+                row("walls", "Walls thick enough", Value::Null, Value::Null, "not_declared",
+                    json!("card:case"), json!("declare it, proven by a wall_min requirement")),
+                row("flat", "Lies flat", json!("back"),
+                    json!({"kind": "cannot_check", "ref": null, "aspect": null,
+                           "why": "nothing tests it", "why_cut": false}),
+                    "cannot_check", Value::Null, Value::Null),
+                row("thick", "Lip is 1.2 mm", json!("lip"),
+                    json!({"kind": "measure", "ref": "lip", "aspect": null, "why": null,
+                           "why_cut": false}),
+                    "to_measure", json!("lip"), json!("measure Lip")),
+            ],
+            "caveats": [
+                {"id": "stiff_lip", "what": "A stiff lip cracks", "what_cut": false,
+                 "answer": "handled_by", "ref": "comes_out", "why": null, "why_cut": false},
+                {"id": "heat_softens", "what": "PLA softens in heat", "what_cut": false,
+                 "answer": "accepted", "ref": null,
+                 "why": "meant for indoor use;\npick \"PETG\" for a car", "why_cut": false},
+                {"id": "lip_overhang", "what": "The lip overhangs", "what_cut": false,
+                 "answer": "not_declared", "ref": null, "why": null, "why_cut": false}
+            ]
+        }))
+    }
+
+    /// The use table: a row per characteristic, most open first, in plain words, with the
+    /// model's words quoted on one line; then the caveats, then the assumptions with their
+    /// why; counts for the native confirmation. No row says the part fits or holds.
+    #[test]
+    fn the_use_table_puts_open_rows_first_and_quotes_the_models_words() {
+        let table = use_table(&contract_brief(), &[]).unwrap();
+        let ids: Vec<&str> = table.rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["walls", "thick", "grips", "flat", "comes_out"]);
+        let lines: Vec<&str> = table.rows.iter().map(|row| row.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "\"Walls thick enough\": not declared in the model; the case card asks for it; \
+                 next: declare it, proven by a wall_min requirement",
+                "\"Lip is 1.2 mm\" (feature \"lip\"): to measure; by measuring lip; next: \
+                 measure Lip",
+                "\"The lip keeps the 'phone' in\" (feature \"lip\"): checked on the model, rests \
+                 on a guess; by the check of requirement grip, the hold; next: measure Lip",
+                "\"Lies flat\" (feature \"back\"): not checkable by Hotend; Hotend cannot check \
+                 it: \"nothing tests it\"",
+                "\"The phone comes out by hand\" (feature \"lip\"): checked on the model; by the \
+                 check of requirement grip, the way out",
+            ]
+        );
+        assert_eq!(
+            table.caveats,
+            [
+                "\"The lip overhangs\": not answered in the model",
+                "\"A stiff lip cracks\": handled by \"The phone comes out by hand\"",
+            ]
+        );
+        assert_eq!(
+            table.assumptions,
+            [
+                "\"PLA softens in heat\": assumed, because \"meant for indoor use; pick 'PETG' for \
+              a car\""
+            ]
+        );
+        assert_eq!(
+            (table.characteristics, table.open, table.assumed),
+            (5, 4, 1)
+        );
+        assert_eq!(
+            table.count_line(),
+            "5 characteristics, 4 open, 1 assumption"
+        );
+        for line in table.lines() {
+            assert!(!line.contains('\n'));
+            assert!(!line.contains(" will ") && !line.contains("fits"), "{line}");
+        }
+        assert_eq!(table.lines()[0], format!("{USE_TABLE_HEADING}:"));
+        assert_eq!(table.lines().last().unwrap(), USE_TABLE_LIMITS);
+        // The older form has no table: its use line stays alone.
+        assert_eq!(use_table(&all_needs(), &[]), None);
+    }
+
+    /// A person's own report of a print that proves the guess a row rests on: the row says
+    /// that print agrees, goes after the checked rows and is no longer open.
+    #[test]
+    fn a_row_a_print_proves_says_so_and_is_not_open() {
+        let proven: Vec<ProvenGuess> = serde_json::from_value(json!([
+            {"guess": {"label": "Lip", "value": 1.2, "unit": "mm", "requirement": "grip",
+                       "name": "lip"},
+             "day": "2026-12-01", "test_piece": null, "delivery": "export_to_folder",
+             "version": 2}
+        ]))
+        .unwrap();
+        let table = use_table(&contract_brief(), &proven).unwrap();
+        let states: Vec<&str> = table.rows.iter().map(|row| row.state.as_str()).collect();
+        assert_eq!(
+            states,
+            [
+                "not_declared",
+                "cannot_check",
+                "checked",
+                "proven_by_print",
+                "proven_by_print"
+            ]
+        );
+        let last = table.rows.iter().find(|row| row.id == "grips").unwrap();
+        assert_eq!(last.state, "proven_by_print");
+        assert!(!last.open);
+        assert!(
+            last.line
+                .contains(": your print of 2026-12-01 agrees; by the check")
+        );
+        assert!(!last.line.contains("next:"));
+        let thick = table.rows.iter().find(|row| row.id == "thick").unwrap();
+        assert_eq!(thick.state, "proven_by_print");
+        assert_eq!(table.open, 2);
+        assert_eq!(
+            table.count_line(),
+            "5 characteristics, 2 open, 1 assumption"
+        );
+    }
+
+    /// Long lists are bounded and counted.
+    #[test]
+    fn the_use_table_is_bounded() {
+        let mut brief = contract_brief();
+        let row = brief.characteristics[0].clone();
+        brief.characteristics = (0..30)
+            .map(|index| UseCharacteristic {
+                id: format!("c{index}"),
+                ..row.clone()
+            })
+            .collect();
+        let caveat = brief.caveats[1].clone();
+        brief.caveats = vec![caveat; 30];
+        let table = use_table(&brief, &[]).unwrap();
+        assert_eq!(table.rows.len(), MAX_TABLE_ROWS);
+        assert_eq!((table.rows_more, table.characteristics), (6, 30));
+        assert_eq!(table.assumptions.len(), MAX_TABLE_ROWS);
+        assert_eq!(table.assumptions.last().unwrap(), "and 7 more");
+        assert_eq!(table.assumed, 30);
+        assert!(table.lines().contains(&"- and 6 more".to_owned()));
     }
 }

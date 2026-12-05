@@ -852,6 +852,35 @@ pub struct UseMaterial {
     pub why_cut: bool,
 }
 
+/// The use contract of a print job's version, row by row (`hotend_core::purpose::UseTable`).
+/// Every text of the model in it is one plain line, quoted where it is the model's wording.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct UseTable {
+    /// Most open first.
+    pub rows: Vec<UseTableRow>,
+    /// How many characteristics are not in `rows`.
+    pub rows_more: u32,
+    /// The caveats left unanswered, then those a characteristic handles, one line each.
+    pub caveats: Vec<String>,
+    /// The caveats answered by `accepted`, each with its why: assumptions made for the maker.
+    pub assumptions: Vec<String>,
+    pub characteristics: u32,
+    pub open: u32,
+    pub assumed: u32,
+}
+
+/// One characteristic of a [`UseTable`] (`hotend_core::purpose::UseTableRow`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct UseTableRow {
+    pub id: String,
+    /// The engine's state of the characteristic, or `proven_by_print`.
+    pub state: String,
+    /// Neither checked, measured nor proven by a print.
+    pub open: bool,
+    /// What it must do, its state and proof in plain words, and the next step when open.
+    pub line: String,
+}
+
 /// The fit class of one pocket for a real thing in the Print review
 /// (`hotend_core::purpose::ReviewFit`).
 #[derive(Debug, Serialize, Deserialize, Type)]
@@ -1715,6 +1744,10 @@ pub struct PrintReview {
     /// What the version is for, as its script declares it in `USE`; `null` without one.
     #[serde(default)]
     pub use_brief: Option<String>,
+    /// The use contract row by row; absent for a script without one, which shows `use_brief`
+    /// alone. It never blocks the print.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_table: Option<UseTable>,
     /// The fit class of every pocket for a real thing, with what it means, with or without
     /// `USE`.
     #[serde(default)]

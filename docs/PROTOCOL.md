@@ -1363,8 +1363,30 @@ double quotes, with every double quote in it turned into a single one.
   it in, or nothing lets it in; `resolved_as` says which class drew it.) A row without a class
   Hotend knows
   says "the class was not recorded for this version". Then the limits sentence above. At most
-  32 lines. The openings of `port_cutout` are not listed. Nothing here stops a print, and the
-  native confirmation is unchanged.
+  32 lines. The openings of `port_cutout` are not listed. Nothing here stops a print.
+- For a use contract the Print review also has `PrintReview.use_table`
+  (`purpose::use_table`, computed from the brief of the version the job is bound to; absent
+  for the older form, which keeps its use line alone, and nothing of it is stored). The window
+  and the CLI's review show it after the use line: under "What it must do" one line per
+  characteristic, `"<what>" (feature "<feature>"): <state>; <proof>` and `; next: <step>` while
+  it is open. The rows go not met first, then questions and rows not declared, then to test, to
+  measure, on a guess, not checked, cannot check, then checked and measured, then proven by a
+  print. States in words: `NOT met on the model`, `waits on a question`, `not declared in the
+  model`, `to test with a print`, `to measure`, `checked on the model, rests on a guess`, `not
+  checked`, `not checkable by Hotend`, `checked on the model`, `the size is measured`, `your
+  print of <day> agrees`. The last is the core's `proven_by_print`: a person's own report of a
+  print proves the guess a row on a guess rests on (by its requirement) or the size a row to
+  measure names. Proofs in words: `by the check of requirement <id>[, <aspect>]` (the hold, the
+  way out, the openings kept free, the room around the thing), `by printing test piece <id>`,
+  `by measuring <size>`, `Hotend cannot check it: "<why>"`, and for a row the card adds `the
+  <kind> card asks for it`. Then under "Caveats" the unanswered ones (`"<what>": not answered in
+  the model`) and those a characteristic handles (`"<what>": handled by "<its what>"`), and
+  under "Assumptions" those answered by `accepted` (`"<what>": assumed, because "<why>"`).
+  Last: "Checked means checked on the model, not on a print. None of this stops the print."
+  The model's words are quoted data, one plain line each; each list has at most 24 lines and
+  counts the rest. No row says the part fits or holds; a checked row says it was checked on
+  the model. The native confirmation shows one line of counts only, `Use: <n>
+  characteristic(s), <n> open, <n> assumption(s)`, with no text of the model.
 - The assistant's build report (`write_model_code`, `set_parameter`), after the check table:
   `use: none declared; add USE (read_docs "use contract")` without `USE`, otherwise
   `use: <kind> for "<purpose>"`, then for a `USE` with needs (the older form)

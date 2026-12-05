@@ -1041,13 +1041,16 @@ const FILE_CHARS: usize = 80;
 const PROJECT: &str = "Project";
 /// The label of the line that says a job is a test piece, not the whole part.
 const TEST_PIECE: &str = "Test piece";
+/// The label of the one line of the use contract: counts only, never the model's words.
+const USE: &str = "Use";
 
 /// The labels a line of the dialog may start with ("<label>: <value>"). Every line that
 /// carries text from outside starts with one of them; a line that starts with none is one
 /// of the dialog's own sentences.
-pub const LABELS: [&str; 21] = [
+pub const LABELS: [&str; 22] = [
     PROJECT,
     TEST_PIECE,
+    USE,
     "Printer",
     "For",
     "Folder",
@@ -1270,6 +1273,7 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
         || !warnings.is_empty()
         || !review.guesses.is_empty()
         || !review.proven.is_empty()
+        || review.use_table.is_some()
         || review
             .web_numbers
             .iter()
@@ -1334,6 +1338,12 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
             "{}: and {more} more",
             hotend_core::outcomes::PROVEN_LABEL
         ));
+    }
+    // The use contract in one line of counts (the window's review and the terminal show its
+    // rows): how many characteristics, how many are open, how many assumptions. No text of
+    // the model is in it, and it does not stop the print.
+    if let Some(table) = &review.use_table {
+        lines.push(format!("{USE}: {}", table.count_line()));
     }
     if let Some(more) = warnings.len().checked_sub(WARNING_LINES + 1) {
         lines.push(format!(
@@ -1404,6 +1414,42 @@ mod tests {
                         "loaded": "PLA Basic #FFFFFFFF"}]
         }))
         .unwrap()
+    }
+
+    /// The use contract is one line of counts, labelled, with no word of the model in it;
+    /// without a contract there is no such line.
+    #[test]
+    fn the_use_contract_is_one_line_of_counts_without_the_models_words() {
+        let plain = review(serde_json::json!({"kind": "simulated_printer"}), true);
+        let before = confirmation_text("Box", &plain, false);
+        assert!(!before.body.contains("Use: "), "{}", before.body);
+        let mut with_use = plain;
+        with_use.use_table = Some(hotend_core::purpose::UseTable {
+            rows: vec![hotend_core::purpose::UseTableRow {
+                id: "grips".to_owned(),
+                state: "on_guess".to_owned(),
+                open: true,
+                line: "\"Grips\nForged: line\": checked on the model".to_owned(),
+            }],
+            rows_more: 0,
+            caveats: vec!["\"Cracks\": not answered in the model".to_owned()],
+            assumptions: vec!["\"Softens\": assumed, because \"indoors\"".to_owned()],
+            characteristics: 3,
+            open: 2,
+            assumed: 1,
+        });
+        let text = confirmation_text("Box", &with_use, false);
+        let used: Vec<_> = rows(&text.body)
+            .into_iter()
+            .filter(|(label, _)| *label == Some(USE))
+            .collect();
+        assert_eq!(
+            used,
+            [(Some(USE), "3 characteristics, 2 open, 1 assumption")]
+        );
+        for word in ["Grips", "Forged", "Cracks", "Softens", "indoors"] {
+            assert!(!text.body.contains(word), "{}", text.body);
+        }
     }
 
     #[test]

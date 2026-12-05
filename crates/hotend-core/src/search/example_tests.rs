@@ -169,11 +169,30 @@ fn model(params: &str) -> Value {
     )})
 }
 
-/// A clip, of a kind with a card.
+/// A clip, of a kind with a card: its `USE` answers everything the clip card asks.
 fn clip() -> Value {
-    json!({"note": "clip", "code": "from build123d import *\n\nPARAMS = {}\n\nUSE = {\"kind\": \
-         \"clip\", \"purpose\": \"holds a broom on the wall\", \"needs\": [\"grips\"]}\n\n\n\
-         def build(p, ctx):\n    return {\"box\": Pos(0, 0, 20) * Box(100, 60, 40)}\n"})
+    json!({"note": "clip", "code": r#"from build123d import *
+
+PARAMS = {"arm": {"default": 2.0, "min": 1.5, "max": 3.0, "unit": "mm",
+                  "label": "Arm thickness", "provenance": "guessed"}}
+
+TEST_PIECES = {"arm": {"part": "box", "box": {"center": [0, 0, 20], "size": [20, 20, 10]},
+                       "tests": ["arm"]}}
+
+USE = {"kind": "clip", "purpose": "holds a broom on the wall", "characteristics": [
+    {"id": "grips", "what": "Grips the broom handle", "feature": "arms",
+     "proof": {"test_piece": "arm"}},
+    {"id": "flexes", "what": "Bends onto the handle", "feature": "arms",
+     "proof": {"measure": "arm"}}], "caveats": [
+    {"id": "arm_across_layers", "what": "An arm across its layers snaps",
+     "accepted": "the arms lie flat on the plate"},
+    {"id": "brittle", "what": "PLA cracks after a few uses", "accepted": "a broom stays put"},
+    {"id": "relaxes", "what": "A loaded clip loosens", "accepted": "reprinted when loose"}]}
+
+
+def build(p, ctx):
+    return {"box": Pos(0, 0, 20) * Box(100, 60, 40)}
+"#})
 }
 
 /// What a feeder must do: hang from its branch.
@@ -1112,6 +1131,13 @@ async fn a_kind_without_a_card_makes_one_purpose_search_and_its_note_is_a_source
     let clip = t.project("clip").await;
     let ran = t.say(&clip, CARDED_GRIP).await;
     assert_eq!(ran.names(), ["write_model_code"]);
+    // Its write built: the clip's USE is one its card takes.
+    assert_eq!(
+        t.core.project_get(&clip).await.unwrap().versions.len(),
+        1,
+        "{:?}",
+        ran.calls
+    );
     assert_eq!(t.asked(), (vec![], 0));
     let status = t.core.research_status(&clip).await.unwrap();
     assert_eq!(status.searches_used, 0);

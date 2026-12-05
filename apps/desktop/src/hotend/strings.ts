@@ -507,6 +507,11 @@ export const S = {
     fit: (thing: string, fitClass: string | null, meaning: string) =>
       fitClass === null ? `${thing}: ${meaning}.` : `${thing}: ${fitClass}, ${meaning}.`,
     limits: "Shape checks only: grip force, strength, wear and fusing are not computed.",
+    useTableHeading: "What it must do",
+    caveatsHeading: "Caveats",
+    assumptionsHeading: "Assumptions",
+    useTableLimits: "Checked means checked on the model, not on a print. None of this stops the print.",
+    useTableMore: (count: number) => `and ${String(count)} more`,
   },
   proof: {
     title: "Proof",
