@@ -802,7 +802,8 @@ pub fn consent_body(provider: ProviderKind, model: &str, result: &EngineResult) 
     let (views, look_for) = views_for(result);
     let contract = match result.use_brief.as_deref() {
         Some(brief) if !brief.characteristics.is_empty() => {
-            "what the part must do (its use contract, with its caveats and assumptions)"
+            "what the part must do (its use contract with the state of each row, its caveats and \
+             assumptions; a state can come from your own report of a print)"
         }
         Some(_) => "what the part is for (its use line)",
         None => "its kind (none declared)",

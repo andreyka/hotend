@@ -4275,7 +4275,8 @@ gate, and stop no print.
 - Offered for a provider whose models take pictures (not Ollama). Off until the person
   agrees in the native dialog (`review_consent(true)`), which names the pictures and views,
   their own messages in the project (not the assistant's replies), the contract's kind and
-  card, the number of checks and parameters, the provider and model, the cost, that a review
+  card, the use contract with the state of each row (a state can come from the person's own
+  report of a print), the number of checks and parameters, the provider and model, the cost, that a review
   runs only when they click Review the design and at most 20 start in 24 hours, that it never
   marks anything as checked, and that reviews are turned off again in Settings. The agreement is
   `settings.review {acknowledged_at_ms, acknowledged_provider, acknowledged_model}` and

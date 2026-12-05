@@ -430,7 +430,8 @@ fn the_consent_says_what_is_sent() {
     for words in [
         "sends this version to Anthropic for a second look by claude-fable-5-2",
         "4 pictures of the model (iso, top, front, left), two cross-sections through its centre",
-        "its use contract, with its caveats and assumptions",
+        "its use contract with the state of each row, its caveats and assumptions; a state can \
+         come from your own report of a print",
         "what its kind's card says to look for",
         "the results of Hotend's checks (1)",
         "its parameters (2) with their names and values",
