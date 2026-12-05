@@ -278,7 +278,7 @@ impl Connector for LiveConnector {
             .lan
             .upgrade()
             .ok_or_else(|| LinkError::setup(CoreError::Setup("Hotend is closing".to_owned())))?;
-        let listener = lan.listen_classified(&self.profile)?;
+        let listener = lan.listen_classified(&self.profile, false)?;
         Ok(Box::new(ListenerSource(listener)))
     }
 }
@@ -329,6 +329,48 @@ fn run_session(
             why,
             reported: after > 0,
         },
+    }
+}
+
+/// One audit row of the printer's network part. A failure's words are clipped.
+fn audit_lan(store: &Store, name: &str, outcome: Result<(), &str>, detail: Value) {
+    let mut detail = detail;
+    if let (Err(why), Some(object)) = (outcome, detail.as_object_mut()) {
+        object.insert("error".to_owned(), Value::from(truncate(why, 600)));
+    }
+    let _ = store.audit(NewAudit {
+        kind: "printer_lan",
+        name: name.to_owned(),
+        outcome: if outcome.is_ok() { "ok" } else { "failed" }.to_owned(),
+        detail,
+        ..NewAudit::default()
+    });
+}
+
+/// A run of failed attempts in a row, for the audit: one row when it starts, with its
+/// reason, and one when it ends, with the number of attempts, instead of a row per attempt.
+#[derive(Default)]
+struct Streak(u32);
+
+impl Streak {
+    fn failed(&mut self, store: &Store, why: &str) {
+        if self.0 == 0 {
+            audit_lan(store, "link_failing", Err(why), json!({}));
+        }
+        self.0 += 1;
+    }
+
+    /// `ended`: `connected` or `stopped`.
+    fn end(&mut self, store: &Store, ended: &str) {
+        if self.0 > 0 {
+            audit_lan(
+                store,
+                "link_failing_ended",
+                Ok(()),
+                json!({"attempts": self.0, "ended": ended}),
+            );
+        }
+        self.0 = 0;
     }
 }
 
@@ -500,17 +542,7 @@ impl LanService {
     }
 
     fn audit(&self, name: &str, outcome: Result<(), &str>, detail: Value) {
-        let mut detail = detail;
-        if let (Err(why), Some(object)) = (outcome, detail.as_object_mut()) {
-            object.insert("error".to_owned(), Value::from(truncate(why, 600)));
-        }
-        let _ = self.store.audit(NewAudit {
-            kind: "printer_lan",
-            name: name.to_owned(),
-            outcome: if outcome.is_ok() { "ok" } else { "failed" }.to_owned(),
-            detail,
-            ..NewAudit::default()
-        });
+        audit_lan(&self.store, name, outcome, detail);
     }
 
     fn ca_file(&self) -> Option<PathBuf> {
@@ -756,14 +788,19 @@ impl LanService {
     /// [`LanService::listen_classified`].
     #[cfg(test)]
     fn listen(&self, profile: &PrinterProfile) -> Result<StatusListener, CoreError> {
-        self.listen_classified(profile)
+        self.listen_classified(profile, true)
             .map_err(|failed| failed.error)
     }
 
     /// Opens a session with the configured printer: address, certificate check and access
     /// code are settled before anything is connected to. A failure says its kind, for the
-    /// supervisor.
-    fn listen_classified(&self, profile: &PrinterProfile) -> Result<StatusListener, LinkError> {
+    /// supervisor. Each opened session is audited; a failed one only with `audit_failure`
+    /// (the supervisor audits its failures as streaks).
+    fn listen_classified(
+        &self,
+        profile: &PrinterProfile,
+        audit_failure: bool,
+    ) -> Result<StatusListener, LinkError> {
         let address = self
             .address()
             .and_then(|address| address.ok_or_else(not_set_up))
@@ -791,7 +828,9 @@ impl LanService {
                 Ok(listener)
             }
             Err(error) => {
-                self.audit("session_open", Err(&error.to_string()), detail);
+                if audit_failure {
+                    self.audit("session_open", Err(&error.to_string()), detail);
+                }
                 Err(LinkError {
                     failure: failure_of(&error),
                     error: lan_error(&error),
@@ -815,7 +854,7 @@ impl LanService {
             return Ok(latest);
         }
         // One attempt only; a refused code may be a one-off, so the words say to try again.
-        let listener = self.listen_classified(profile).map_err(|failed| {
+        let listener = self.listen_classified(profile, true).map_err(|failed| {
             if failed.failure == LinkFailure::Refused {
                 CoreError::NotConfigured(format!("{}, or run it once more", failed.error))
             } else {
@@ -886,7 +925,9 @@ impl LanService {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 let mut attempt = 0;
+                // Refusals in a row: any attempt that is not a refusal ends the run.
                 let mut refused = 0;
+                let mut streak = Streak::default();
                 tell(&link, &follower, "connecting", None, None);
                 loop {
                     if stop.load(Ordering::SeqCst) {
@@ -895,6 +936,7 @@ impl LanService {
                     let wait_s = match connector.connect() {
                         Ok(source) => {
                             refused = 0;
+                            streak.end(&store, "connected");
                             tell(&link, &follower, "connected", None, None);
                             match run_session(source, &mut follower, &latest, &stop, &store) {
                                 SessionEnd::Stopped => break,
@@ -914,11 +956,13 @@ impl LanService {
                             error,
                         }) => {
                             refused += 1;
+                            let why = error.to_string();
+                            streak.failed(&store, &why);
                             if refused >= 2 {
+                                streak.end(&store, "stopped");
                                 tell(&link, &follower, "stopped", Some(REFUSED_TWICE), None);
                                 return;
                             }
-                            let why = error.to_string();
                             tell(
                                 &link,
                                 &follower,
@@ -932,13 +976,18 @@ impl LanService {
                             failure: LinkFailure::Certificate | LinkFailure::Setup,
                             error,
                         }) => {
-                            tell(&link, &follower, "stopped", Some(&error.to_string()), None);
+                            let why = error.to_string();
+                            streak.failed(&store, &why);
+                            streak.end(&store, "stopped");
+                            tell(&link, &follower, "stopped", Some(&why), None);
                             return;
                         }
                         Err(LinkError { error, .. }) => {
+                            refused = 0;
                             let wait = retry_after_s(attempt);
                             attempt += 1;
                             let why = error.to_string();
+                            streak.failed(&store, &why);
                             tell(&link, &follower, "not_connected", Some(&why), Some(wait));
                             wait
                         }
@@ -948,6 +997,7 @@ impl LanService {
                         break;
                     }
                 }
+                streak.end(&store, "stopped");
                 tell(&link, &follower, "stopped", Some(STOPPED_BY_PERSON), None);
             })
         };
@@ -1443,6 +1493,73 @@ mod tests {
                 .unwrap()
                 .contains("paired")
         );
+
+        // A refusal, a printer that cannot be reached, a refusal: not in a row either.
+        lan.stop();
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let script = VecDeque::from([
+            Attempt::Fails(LinkFailure::Refused),
+            Attempt::Fails(LinkFailure::Other),
+            Attempt::Fails(LinkFailure::Refused),
+        ]);
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(script, LinkFailure::Certificate)),
+            follower,
+            1000,
+        )
+        .unwrap();
+        let links = links_until_stopped(&mut events).await;
+        assert_eq!(pauses(&links), [REFUSED_RETRY_S, 5, REFUSED_RETRY_S]);
+        assert_ne!(links.last().unwrap().reason.as_deref(), Some(REFUSED_TWICE));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_attempts_are_audited_once_when_a_run_starts_and_once_when_it_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let mut events = core.events();
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let script = VecDeque::from([
+            Attempt::Fails(LinkFailure::Other),
+            Attempt::Fails(LinkFailure::Other),
+            Attempt::Fails(LinkFailure::Other),
+            Attempt::Session(&[REPORT]),
+        ]);
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(script, LinkFailure::Certificate)),
+            follower,
+            1000,
+        )
+        .unwrap();
+        links_until_stopped(&mut events).await;
+        let mut rows = lan.store.list_audit(None, 100).unwrap();
+        rows.reverse();
+        let rows: Vec<(String, String, Value)> = rows
+            .into_iter()
+            .filter(|row| row.kind == "printer_lan")
+            .map(|row| (row.name, row.outcome, row.detail))
+            .collect();
+        let names: Vec<&str> = rows.iter().map(|row| row.0.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "link_failing",
+                "link_failing_ended",
+                "session_end",
+                "link_failing",
+                "link_failing_ended",
+            ]
+        );
+        assert_eq!(rows[0].1, "failed");
+        assert!(
+            rows[0].2["error"]
+                .as_str()
+                .unwrap()
+                .contains("cannot be reached")
+        );
+        assert_eq!(rows[1].2, json!({"attempts": 3, "ended": "connected"}));
+        assert!(rows[3].2["error"].as_str().unwrap().contains("paired"));
+        assert_eq!(rows[4].2, json!({"attempts": 1, "ended": "stopped"}));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1467,9 +1584,11 @@ mod tests {
                 break;
             }
         }
-        let started = std::time::Instant::now();
+        // Stop during the pause: the next change is the stop, with no attempt before it.
         assert!(lan.stop());
-        assert!(started.elapsed() < Duration::from_secs(2));
+        let after = links_until_stopped(&mut events).await;
+        assert_eq!(after.len(), 1, "{after:?}");
+        assert_eq!(after[0].reason.as_deref(), Some(STOPPED_BY_PERSON));
         let link = lan.setup().unwrap().link.unwrap();
         assert_eq!(
             (link.state.as_str(), link.reason.as_deref()),
