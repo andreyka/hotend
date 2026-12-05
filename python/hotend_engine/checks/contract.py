@@ -321,12 +321,25 @@ def _held(requirement, report, data: dict) -> tuple[bool | None, str, dict]:
     held = report.data.get("held") or {}
     verdict = held.get("verdict")
     margin, words = held.get("margin_mm", 0.0), held.get("held_words", "")
+    edge = held.get("edge") or {}
+    rounding, rounding_from = edge.get("rounding_mm", 0.0), edge.get("from")
+    sides = [row for row in held.get("bands", []) if row["kind"] == "side"]
+    openings = {row["band"]: row["openings_guessed"] for row in sides
+                if row.get("openings_guessed")}
+    holding = set(held.get("held_bands") or []) | set(held.get("touching_bands") or [])
+    sloped = [row for row in sides if row["band"] in holding and row.get("ends_on_rounding")]
     data["hold"] = {"verdict": verdict, "reference": requirement.reference,
                     "held_by": held.get("held_by"), "outline": held.get("outline"),
-                    "margin_mm": margin, "way": held.get("way"), "pocket": report.pocket.name}
+                    "margin_mm": margin, "way": held.get("way"), "pocket": report.pocket.name,
+                    "flexible": bool(held.get("flexible")),
+                    "rounding_mm": rounding, "rounding_from": rounding_from,
+                    "on_rounding": [{"band": row["band"], "reach_mm": row["reach_max_mm"]}
+                                    for row in sloped],
+                    "openings_guessed": openings}
+    slope = _slope_note(sloped, rounding)
     if verdict == "held":
         return True, (f"the lip reaches past the thing by at least {margin:g} mm beyond the "
-                      f"loosest gap on {words}"), data
+                      f"loosest gap on {words}{slope}{_openings_note(openings)}"), data
     touching = held.get("touching_bands") or []
     if verdict == "short":
         reach = max((row["overlap_loose_mm"] for row in held.get("bands", [])
@@ -334,15 +347,50 @@ def _held(requirement, report, data: dict) -> tuple[bool | None, str, dict]:
                     default=0.0)
         return None, (f"the lip reaches past the loosest gap by {reach:.2f} mm on "
                       f"{' and '.join(touching)}, under the {margin:g} mm margin, which is a "
-                      "guess; print the lip test piece to try it"), data
+                      f"guess; print the lip test piece to try it{slope}"
+                      f"{_openings_note(openings)}"), data
     if verdict == "not_held":
-        missing = [row["band"] for row in held.get("bands", [])
-                   if row["kind"] == "side" and not (row["overlap_loose_mm"] or 0) > 1e-6]
-        return False, (f"the lip does not reach past the loosest gap on "
-                       f"{', '.join(missing) or 'enough of the rim'}; a holding fit needs two "
-                       "opposite sides or all four corners"), data
+        said = "; ".join(_side_words(row, held) for row in sides) or "no side was found"
+        text = (f"the lip does not hold the thing: {said}; a "
+                "holding fit needs two opposite sides, each held along at least half of its "
+                f"straight length with no gap over {held.get('side_gap', 0.4):.0%} of it, or "
+                "all four corners")
+        if openings:
+            # An opening cut where a guessed position puts it decides a side: not decided.
+            return None, text + _openings_note(openings), data
+        return False, text, data
     return None, (f"The thing's outline is a guess, so the lip cannot be judged yet: as drawn "
                   f"it holds on {words}. Measure the thing, or print the lip test piece."), data
+
+
+def _side_words(row: dict, held: dict) -> str:
+    """One side of a held check in words: holds, or what it lacks."""
+    band, share, gap = row["band"], row["share"], row.get("longest_gap_share")
+    if row["holds"]:
+        return f"{band} holds"
+    if share < held.get("side_share", 0.5) - 1e-12:
+        return f"{band} is held along {share:.0%} of its length"
+    return (f"{band} has a gap of {gap or 0:.0%} of its length "
+            f"({row.get('longest_gap_mm') or 0:.0f} mm)")
+
+
+def _slope_note(sloped: list[dict], rounding: float) -> str:
+    """Where the lip ends on the rounded part of a stated edge: a fact and what follows from
+    it, never a verdict (Hotend does not compute the wedge)."""
+    if not sloped:
+        return ""
+    reach = min(row["reach_max_mm"] for row in sloped)
+    bands = ", ".join(row["band"] for row in sloped)
+    return (f"; the lip ends {reach:.1f} mm in on an edge that rounds {rounding:.1f} mm in "
+            f"({bands}): it bears on a slope, so a pull wedges it open; whether it holds "
+            "depends on how stiff the lip and the wall are")
+
+
+def _openings_note(openings: dict) -> str:
+    if not openings:
+        return ""
+    named = ", ".join(f"{band}: {', '.join(ids)}" for band, ids in openings.items())
+    return f"; openings at guessed positions break the lip ({named})"
 
 
 def hold_question(env: CheckEnv, requirement) -> str:

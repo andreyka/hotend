@@ -76,6 +76,8 @@ class Answer(NamedTuple):
     next: str | None = None
     # Why the requirement cannot be checked at all (a heat limit for TPU): `cannot_check`.
     cannot: str | None = None
+    # A design hint added to an on-a-guess step, never a promise (a lip on a rounded edge).
+    hint: str | None = None
 
 
 NOTHING = Answer(None, [])
@@ -88,10 +90,25 @@ def _own(checks: list[dict], requirement: Any) -> Answer:
 
 
 def _hold(checks: list[dict], requirement: Any) -> Answer:
+    """The hold row. A lip that ends on the rounded part of a stated edge bears on a slope:
+    a guess (how stiff the lip and wall are decides it) with a design hint; openings at
+    guessed positions are guesses too."""
     row = _contract_row(checks, requirement.id)
     if row is None or not isinstance(_data(row).get("hold"), dict):
         return NOTHING
-    return Answer(_data(row).get("met"), [row])
+    hold = _data(row)["hold"]
+    guesses, hint = [], None
+    sloped = hold.get("on_rounding") or []
+    if sloped:
+        bands = ", ".join(str(side.get("band")) for side in sloped)
+        guesses.append(f"the lip ends on the rounded edge ({bands}): it bears on a slope, and "
+                       "how stiff the lip and the wall are decides whether it holds")
+        hint = "a lip that reaches further over the rounding, or a tighter fit, holds better"
+        if hold.get("flexible"):
+            hint += "; a soft lip that gives way is the usual way a case lets go"
+    for band, ids in (hold.get("openings_guessed") or {}).items():
+        guesses.append(f"openings at guessed positions on {band}: {', '.join(ids)}")
+    return Answer(_data(row).get("met"), [row], tuple(guesses), hint=hint)
 
 
 def _way_out(checks: list[dict], requirement: Any) -> Answer:
@@ -321,6 +338,14 @@ def _requirement_state(item: Any, requirement: Any, checks: list[dict], specs: d
         return CHECKED, by, None
     if requirement.kind == "heat_limit":
         return ON_GUESS, by, answer.next
+    state, by, step = _on_guess(requirement, answer, body, by, specs, test_pieces)
+    return state, by, (f"{step}; {answer.hint}" if answer.hint else step)
+
+
+def _on_guess(requirement: Any, answer: Answer, body: list[str], by: str, specs: dict,
+              test_pieces: Any) -> tuple[str, str, str]:
+    """The step of a met requirement that rests on a guess: its test piece, its guessed
+    sizes, or the fit gauge."""
     piece = _piece_for(requirement.id, test_pieces)
     if piece is not None:
         return ON_GUESS, by, f"print test piece {piece}"

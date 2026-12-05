@@ -1826,12 +1826,36 @@ whose source states tolerances `thing_tolerance`, and for a stretch fit
   0.05 to 2.0 mm past its far end, up to 6 mm (design choices, reported in the data), the
   reach R of the material that starts at the outline; each station is in a band (`+x`, `-x`,
   `+y`, `-y`, or a corner `+x+y` ... where it lies in the outer fifth of the outline's extent
-  along both axes). What is left past the loosest printed gap is `R + g0 - 2 G_l` (g0 the
-  drawn gap, G_l the loosest printed one); a station counts when that is at least the
-  margin (`HOLD_MARGIN_MM`: 0.8 flexible, 0.3 stiff, guessed), a band holds when a quarter of
-  its stations count (`HOLD_MIN_SHARE` 0.25, guessed), and the thing is held on two opposite
-  sides or all four corners (`held_by`); a stiff hold with spring cuts counts opposite sides
-  only. The outline is `verified` when the reference's provenance is measured or standard.
+  along both axes; the side bands are the sides' straight length). What is left past the
+  loosest printed gap is `R + g0 - 2 G_l` (g0 the drawn gap, G_l the loosest printed one);
+  a station is engaged when that is above zero, and counts past the margin when it is at
+  least the margin (`HOLD_MARGIN_MM`: 0.8 flexible, 0.3 stiff, guessed). A side holds when
+  at least half of its stations count and no run of stations that do not is longer than
+  40 % of the side (`HOLD_SIDE_SHARE` 0.5, `HOLD_SIDE_GAP` 0.4, guessed; `longest_gap_share`
+  and `longest_gap_mm` per row); a corner band holds when a quarter of its stations count
+  (`HOLD_MIN_SHARE` 0.25, guessed); the thing is held on two opposite sides or all four
+  corners (`held_by`); a stiff hold with spring cuts counts opposite sides only. The same
+  rule on engaged stations alone gives `short`: engaged, under the margin, not decided.
+  The rounding of the thing's edge is a fact reported per side, not taken from the reach
+  (`held.edge`: `rounding_mm` and `from`, `stated` when a component or a declared thing
+  states the section of its edge): where a holding side's lip ends on the rounded part of
+  a stated edge (its reach less than the rounding, `ends_on_rounding` per row) the lip
+  still captures the thing, whose widest outline must pass a narrower opening, but it
+  bears on a slope, so a pull wedges it open and whether it holds depends on how stiff the
+  lip and the wall are. Hotend does not compute that wedge: the row says so ("the lip ends
+  0.6 mm in on an edge that rounds 3.0 mm in: it bears on a slope, so a pull wedges it
+  open; whether it holds depends on how stiff the lip and the wall are"), is a warning and
+  rests on a guess, never a failure and never NOT met for this reason alone; its next step
+  adds a design hint without a promise ("a lip that reaches further over the rounding, or
+  a tighter fit, holds better", and for a flexible family that a soft lip that gives way is
+  the usual way a case lets go). A lip that ends beyond the rounding, an edge whose
+  rounding is not stated, and a reference file (Hotend does not read the rounding off a
+  mesh) get no such sentence and no guess about it. A feature of the component that the
+  build used, whose own numbers are not verified, on a side where the lip dips at it (its
+  overlap under the margin and at least 0.05 mm below the side's median,
+  `OPENING_DIP_MM`), is named in its row (`openings_guessed`): the contract row then says
+  the opening breaks the lip at a guessed position, and a thing not held on that account
+  is not decided rather than NOT met. The outline is `verified` when the reference's provenance is measured or standard.
   The lip is read on every part, a removable frame's included;
 - the trapped verdict of a stiff `hold` gives way only when its pocket has spring cuts
   (`cards.spring_lip`) that are all found cut on the solid, each in a corner band with each

@@ -115,10 +115,17 @@ SNAP_STRAIN_PROVENANCE = "guessed"
 # adjusted from print reports. A flexible lip gives way under a pull, so it needs more.
 HOLD_MARGIN_MM: dict[str, float] = {"flexible": 0.8, "stiff": 0.3}
 HOLD_MARGIN_PROVENANCE = "guessed"
-# A band of the rim holds when at least this share of its stations reaches that far: guessed,
-# so that a single nub does not count and a lip that tapers out along a side does.
+# A corner band of the rim holds when at least this share of its stations reaches that far:
+# guessed, so that a single nub does not count.
 HOLD_MIN_SHARE = 0.25
 HOLD_MIN_SHARE_PROVENANCE = "guessed"
+# A side of the rim holds when at least HOLD_SIDE_SHARE of its straight length reaches that far
+# and no stretch of it that does not is longer than HOLD_SIDE_GAP of that length: both guessed.
+# Half, so a lip along the middle third of a side does not pass for a lip along the side; 40 %,
+# so one button or port cut through the lip leaves the side holding and a run of them does not.
+HOLD_SIDE_SHARE = 0.5
+HOLD_SIDE_GAP = 0.4
+HOLD_SIDE_PROVENANCE = "guessed"
 
 
 # HEAT_SOURCE. The temperature (degrees C) up to which a printed part of each family keeps

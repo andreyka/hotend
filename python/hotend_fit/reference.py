@@ -122,7 +122,8 @@ GAUGE_WALL_MM = 2.0
 # The held check of a `hold` fit (`_verify_hold`). Design choices, reported in the data: the
 # lip is read at these heights past the thing's far end, by rays inward from the thing's
 # outline as far as HOLD_PROBE_MM; a station lies in a corner band when it is in the outer
-# fifth of the outline's extent along both axes, otherwise in the side its normal faces.
+# fifth of the outline's extent along both axes, otherwise in the side its normal faces. The
+# side bands are the straight length the side rule reads (materials.HOLD_SIDE_SHARE).
 HOLD_HEIGHTS_MM = (0.05, 0.5, 1.0, 1.5, 2.0)
 HOLD_PROBE_MM = 6.0
 HOLD_CORNER_SHARE = 0.8
@@ -1760,13 +1761,20 @@ def _verify_hold(pocket: Pocket, report: PocketReport, parts: list, frame: Any,
                  facts: Any) -> dict:
     """The held check of a `hold` fit, per band of the rim (docs/PROTOCOL.md section 4.6):
     how far the lip reaches over the thing at each of GRIP_STATIONS stations, what of it is
-    left past the loosest printed gap, which bands hold by share, whether the thing is held
-    (two opposite sides, or all four corners), whether its outline is verified, and the
-    bound that lets the thing in. Stored as `held` in the pocket's data and returned."""
+    left past the loosest printed gap, where a side's lip ends on the rounded part of the
+    thing's edge (`_edge_rounding`, a fact reported, not taken from the reach), which bands
+    hold (a side by its share and its longest gap, a corner by its share), whether
+    the thing is held (two opposite sides, or all four corners), the openings at guessed
+    positions on a side where the lip does not reach (`_guessed_openings`), whether its
+    outline is verified, and the bound that lets the thing in. Stored as `held` in the
+    pocket's data and returned."""
     from .materials import (
         HOLD_MARGIN_PROVENANCE,
         HOLD_MIN_SHARE,
         HOLD_MIN_SHARE_PROVENANCE,
+        HOLD_SIDE_GAP,
+        HOLD_SIDE_PROVENANCE,
+        HOLD_SIDE_SHARE,
         hold_margin,
     )
 
@@ -1788,20 +1796,41 @@ def _verify_hold(pocket: Pocket, report: PocketReport, parts: list, frame: Any,
     printed = data["robustness"]["printed"].values()
     drawn, tight, loose = pocket.clearance.gap, min(printed), max(printed)
     margin = hold_margin(facts.flexible)
+    rounding, rounding_from = _edge_rounding(pocket)
     overlap = reach + drawn - 2.0 * loose
     spring = pocket.spring_lip
     cut = not facts.flexible and spring is not None
+    engaged, touching_at = overlap >= margin - 1e-9, overlap > 1e-6
+    named = _guessed_openings(pocket, stations, bands, overlap, margin)
+    spacing = sum(float(np.linalg.norm(np.roll(p, -1, axis=0) - p, axis=1).sum())
+                  for p in polygons) / len(stations)
     rows, holds, touches = [], {}, {}
     for band in HOLD_BANDS:
         mine = np.array([b == band for b in bands])
         count = int(mine.sum())
-        share = float((overlap[mine] >= margin - 1e-9).mean()) if count else 0.0
-        touching = float((overlap[mine] > 1e-6).mean()) if count else 0.0
-        holds[band] = count > 0 and share >= HOLD_MIN_SHARE - 1e-12
-        touches[band] = count > 0 and touching >= HOLD_MIN_SHARE - 1e-12
+        share = float(engaged[mine].mean()) if count else 0.0
+        touching = float(touching_at[mine].mean()) if count else 0.0
+        gap = None
+        if band in HOLD_SIDES:
+            order = _side_order(band, [int(i) for i in np.flatnonzero(mine)], stations)
+            gap = _longest_gap([bool(engaged[i]) for i in order])
+            holds[band] = (count > 0 and share >= HOLD_SIDE_SHARE - 1e-12
+                           and gap <= HOLD_SIDE_GAP + 1e-12)
+            touches[band] = (count > 0 and touching >= HOLD_SIDE_SHARE - 1e-12
+                             and _longest_gap([bool(touching_at[i]) for i in order])
+                             <= HOLD_SIDE_GAP + 1e-12)
+        else:
+            holds[band] = count > 0 and share >= HOLD_MIN_SHARE - 1e-12
+            touches[band] = count > 0 and touching >= HOLD_MIN_SHARE - 1e-12
         rows.append({
             "band": band, "kind": "side" if band in HOLD_SIDES else "corner",
             "stations": count, "share": share,
+            "longest_gap_share": gap,
+            "longest_gap_mm": None if gap is None else gap * count * spacing,
+            "openings_guessed": named.get(band, []),
+            # The lip ends on the rounded part of a stated edge: it bears on a slope.
+            "ends_on_rounding": bool(band in HOLD_SIDES and count and rounding_from == "stated"
+                                     and float(reach[mine].max()) < rounding - 1e-9),
             "reach_min_mm": float(reach[mine].min()) if count else 0.0,
             "reach_max_mm": float(reach[mine].max()) if count else 0.0,
             "overlap_loose_mm": float(overlap[mine].max()) if count else None,
@@ -1825,7 +1854,10 @@ def _verify_hold(pocket: Pocket, report: PocketReport, parts: list, frame: Any,
         "family": family, "flexible": facts.flexible, "way": way,
         "margin_mm": margin, "margin_provenance": HOLD_MARGIN_PROVENANCE,
         "min_share": HOLD_MIN_SHARE, "min_share_provenance": HOLD_MIN_SHARE_PROVENANCE,
+        "side_share": HOLD_SIDE_SHARE, "side_gap": HOLD_SIDE_GAP,
+        "side_provenance": HOLD_SIDE_PROVENANCE,
         "corner_share": HOLD_CORNER_SHARE,
+        "edge": {"rounding_mm": rounding, "from": rounding_from},
         "gap_drawn_mm": drawn, "gap_tight_mm": tight, "gap_loose_mm": loose,
         "probe": {"heights_mm": list(HOLD_HEIGHTS_MM), "reach_cap_mm": HOLD_PROBE_MM,
                   "stations": len(stations)},
@@ -1846,6 +1878,81 @@ def _verify_hold(pocket: Pocket, report: PocketReport, parts: list, frame: Any,
                                       (drawn, tight), solids, family)
     data["held"] = held
     return held
+
+
+def _edge_rounding(pocket: Pocket) -> tuple[float, str]:
+    """How far in from its outline the thing's far end is rounded (mm), and where that comes
+    from: `stated` (the section of the edge a component's maker or a declared thing states,
+    read along the pocket's direction), `square` (a component or declared thing whose edges
+    are stated square), `unknown` (a declared thing whose rounding was not given, or a
+    stated section that is not read along this direction) or `mesh` (a reference file:
+    Hotend does not read the rounding off a mesh). Only a stated rounding is reported against
+    the reach: a lip that ends on it bears on a slope (docs/PROTOCOL.md section 4.6); the
+    others say nothing and guess none."""
+    reference, local = pocket.reference, pocket._frame
+    if reference.has_profile(local.direction):
+        profile = reference._profiles[local.direction]
+        widest = min(d for d, _ in profile)
+        return max(profile[-1][0] - widest, 0.0) * pocket.scale, "stated"
+    source = reference.source if isinstance(reference.source, dict) else {}
+    edge = source.get("edge")
+    if (isinstance(edge, dict) and edge.get("radius") is None) or reference._profiles:
+        return 0.0, "unknown"
+    if isinstance(edge, dict) or "component" in source:
+        return 0.0, "square"
+    return 0.0, "mesh"
+
+
+def _longest_gap(engaged: list[bool]) -> float:
+    """The longest run of stations that do not count, as a share of a side's stations in
+    their order along it; a run at either end counts from the end. 1 for no stations."""
+    if not engaged:
+        return 1.0
+    longest = run = 0
+    for flag in engaged:
+        run = 0 if flag else run + 1
+        longest = max(longest, run)
+    return longest / len(engaged)
+
+
+# An opening breaks the lip where the overlap at its station is at least this much below the
+# side's median overlap (mm): a dip in the lip, not a lip that is short all along the side.
+OPENING_DIP_MM = 0.05
+
+
+def _guessed_openings(pocket: Pocket, stations: np.ndarray, bands: list[str],
+                      overlap: np.ndarray, margin: float) -> dict[str, list[str]]:
+    """The features of the pocket's component that the build used, whose own numbers are not
+    verified (an opening cut where a guessed position puts it), and that lie on a side of the
+    rim where the lip does not count at the nearest station because it dips there (its
+    overlap OPENING_DIP_MM or more below the side's median), by side band."""
+    from .components import FACES
+
+    reference, local = pocket.reference, pocket._frame
+    components = getattr(pocket.resolver, "components", None) or {}
+    component = next((c for c in components.values()
+                      if c.reference is reference or c.id == reference.name), None)
+    if component is None:
+        return {}
+    found: dict[str, list[str]] = {}
+    for feature_id in sorted(component.used_features):
+        feature = component.features.get(feature_id)
+        if feature is None or feature.face not in FACES or not feature.unverified():
+            continue
+        axis, sign = FACES[feature.face]
+        normal = np.zeros(3)
+        normal[axis] = sign
+        if abs(float((local.rotation @ normal)[2])) > 0.5:
+            continue  # on the far end or the floor: no side of the rim
+        point = (local.rotation @ np.array(feature.center, dtype=np.float64))[:2]
+        index = int(np.argmin(np.linalg.norm(stations - point, axis=1)))
+        band = bands[index]
+        if band not in HOLD_SIDES or overlap[index] >= margin - 1e-9:
+            continue
+        side = np.array([overlap[i] for i, b in enumerate(bands) if b == band])
+        if overlap[index] <= float(np.median(side)) - OPENING_DIP_MM:
+            found.setdefault(band, []).append(feature_id)
+    return found
 
 
 def _slot_bottom(solids: list, origin: np.ndarray, start: float, floor: float) -> tuple[float, str | None]:

@@ -78,9 +78,12 @@ def outer(pocket, half: float) -> float:
     return half * pocket.scale + pocket.offset + WALL
 
 
-def side_strip(pocket, side: str, reach: float, z: tuple[float, float], span: float = 11.0):
+def side_strip(pocket, side: str, reach: float, z: tuple[float, float], span: float | None = None):
     """A lip on one side of the brick reaching `reach` over it, `span` mm either side of the
-    side's middle (inside its band)."""
+    side's middle (inside its band): by default 11 mm on a short side (22 of its 24 mm band)
+    and 16 on a long one (32 of 48), so a side held by it holds by half its length."""
+    if span is None:
+        span = 11.0 if side[1] == "x" else 16.0
     sign = 1.0 if side[0] == "+" else -1.0
     half = 30.0 if side[1] == "x" else 15.0
     inner, out = half - reach, outer(pocket, half)
@@ -181,8 +184,8 @@ def test_2_bands_on_the_brick_hold_on_opposite_sides_or_all_four_corners(tmp_pat
     grip = row(results, "contract", "requirement")
     assert grip.status == status, grip.message
     if status == "fail":
-        assert "is not met: the lip does not reach past the loosest gap on" in grip.message
-        assert "a holding fit needs two opposite sides or all four corners" in grip.message
+        assert "is not met: the lip does not hold the thing: " in grip.message
+        assert "a holding fit needs two opposite sides, each held along at least half" in grip.message
     else:
         words = "two opposite sides (+x and -x)" if held_by == "opposite_sides" else "all four corners"
         assert f"by at least 0.3 mm beyond the loosest gap on {words}" in grip.message
@@ -252,7 +255,7 @@ def test_3_the_margin_depends_on_the_family(tmp_path, overlap, pla, tpu):
 
 
 @pytest.mark.parametrize(("overlap", "status", "said"), [
-    (0.0, "fail", "is not met: the lip does not reach past the loosest gap"),
+    (0.0, "fail", "is not met: the lip does not hold the thing: "),
     (0.01, "warn", "is not decided: the lip reaches past the loosest gap by 0.01 mm"),
     (0.3, "warn", "is met: the lip reaches past the thing by at least 0.3 mm"),
 ])
