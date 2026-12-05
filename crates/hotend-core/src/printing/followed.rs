@@ -24,9 +24,17 @@
 //!     words say so. A name match is never called the checked file.
 //!
 //!   Anything else is the printer's status, shown as such and never claimed as Hotend's job.
-//! - Once a session's follower matched a job it stays with it: a later report naming
-//!   another job is shown as the printer's status only and neither updates that job nor
-//!   moves the match to another one.
+//! - The follower lives as long as the listening does, across reconnects, and holds one
+//!   job by the name the printer reports. A report of another name ends the hold (a held
+//!   job without an end says it is no longer followed, and asks nothing) and is looked at
+//!   afresh; a report without a name keeps it. After the held job's end, its name reported
+//!   again in a state that is not an end is a new run, looked at afresh.
+//! - An end seen first, for a name that also stands for a job whose end is known (same
+//!   form, layer counts agreeing), matches nothing: it may be that earlier run's end. The
+//!   job is matched once the printer reports the name active. Without such a sibling a
+//!   first-seen end counts (a print that finished while nothing listened).
+//! - A name whose only candidates have their end is shown with that job (the file's newest,
+//!   or the one job of a name form); nothing is written and no job event is sent.
 //! - A followed job keeps the status `handed_off`: Hotend did not start it and cannot tell
 //!   from a name alone that the print is the file it checked. Its detail carries the phase,
 //!   progress, time left and problems the printer reports, and a message that says where
@@ -41,7 +49,7 @@
 
 use std::sync::Arc;
 
-use hotend_printer::{JobEvent, JobOutcome, JobTracker, PrinterStatus};
+use hotend_printer::{JobEvent, JobOutcome, JobTracker, Phase, PrinterStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -177,6 +185,17 @@ struct Matched {
     ended: bool,
 }
 
+/// What the reports of a name lead to.
+enum Found {
+    /// A job to follow: its detail and events follow the reports.
+    Follow(Matched),
+    /// A job the name stands for whose end the printer already reported: shown with the
+    /// reports (`job_id`, `matched_by`), nothing written, no event of the job.
+    Show(String, MatchedBy),
+    /// The printer's status only.
+    Nothing,
+}
+
 /// Whether two layer counts leave a name match standing: equal, or either unknown.
 fn layers_agree(printer: Option<u32>, file: Option<u32>) -> bool {
     !matches!((printer, file), (Some(printer), Some(file)) if printer != file)
@@ -211,12 +230,46 @@ impl Follower {
         ended: Option<String>,
     ) -> LanPrinterStatus {
         let name = reported_key(status);
+        let at_end = matches!(status.phase(), Phase::Finished | Phase::Failed);
+        // The hold belongs to the reported name. Another name ends it, and that report is
+        // looked at afresh; a report without a name keeps it. A held job whose end the
+        // printer did not report says why it is no longer followed, and asks nothing.
+        let other =
+            matches!((&self.matched, &name), (Some(held), Some(name)) if held.name != *name);
+        if other
+            && let Some(held) = self.matched.take()
+            && !held.ended
+        {
+            let now = crate::research::plain(name.as_deref().unwrap_or(""), 120).replace('`', "'");
+            self.let_go(
+                &held,
+                format!(
+                    "no longer followed: the printer now reports another job `{now}` (the \
+                     printer's words)"
+                ),
+            );
+        }
+        // After the held job's end, the same name in a state that is not an end is a new run.
+        if self
+            .matched
+            .as_ref()
+            .is_some_and(|held| held.ended && !at_end && name.as_deref() == Some(&held.name))
+        {
+            self.matched = None;
+        }
         let mut newly = false;
+        let mut shown_only = None;
         if self.matched.is_none()
             && let Some(name) = &name
         {
-            self.matched = self.find(name, status.total_layers);
-            newly = self.matched.is_some();
+            match self.find(name, status.total_layers, at_end) {
+                Found::Follow(matched) => {
+                    self.matched = Some(matched);
+                    newly = true;
+                }
+                Found::Show(job_id, by) => shown_only = Some((job_id, name.clone(), by)),
+                Found::Nothing => {}
+            }
         }
         // A name match whose layer counts turn out unequal ends: the print is not that job.
         let unequal = self.matched.as_ref().is_some_and(|matched| {
@@ -226,17 +279,27 @@ impl Follower {
                 && !layers_agree(status.total_layers, matched.file_layers)
         });
         if unequal && let Some(matched) = self.matched.take() {
-            self.release(&matched, status.total_layers);
+            let message = format!(
+                "no longer followed: the printer's job `{}` has {} layers and the checked \
+                 file has {}, so it is not this job",
+                truncate(&matched.name, 120),
+                status
+                    .total_layers
+                    .map_or_else(|| "an unknown number of".to_owned(), |n| n.to_string()),
+                matched
+                    .file_layers
+                    .map_or_else(|| "an unknown number".to_owned(), |n| n.to_string()),
+            );
+            self.let_go(&matched, message);
         }
-        // Once matched, this follower stays with that job for the session: a report naming
-        // another job (or none) is the printer's status only. It neither changes the matched
-        // job nor moves the match to another job.
+        // The held job follows the reports of its name; a report without a name is the
+        // printer's status only and keeps the hold (a reconnect brings the name back).
         let ours = self
             .matched
             .as_ref()
             .is_some_and(|matched| name.as_deref() == Some(matched.name.as_str()));
         let state = state_of(status, &self.shared.profile);
-        let mut shown = None;
+        let mut shown = shown_only;
         if ours && let Some(mut matched) = self.matched.take() {
             self.follow(&mut matched, status, &state, newly, ended.as_deref());
             shown = Some((matched.job_id.clone(), matched.name.clone(), matched.by));
@@ -278,7 +341,7 @@ impl Follower {
     /// exactly that name; else, when no placed file has it, the one job of the last
     /// [`NAME_MATCH_DAYS`] days whose label it is, provided the layer counts agree
     /// (`printer_layers` against the checked file's). None when no job or more than one has.
-    fn find(&self, name: &str, printer_layers: Option<u32>) -> Option<Matched> {
+    fn find(&self, name: &str, printer_layers: Option<u32>, at_end: bool) -> Found {
         /// A handed-off job as the matcher sees it.
         struct Placed {
             id: String,
@@ -290,11 +353,13 @@ impl Follower {
             ended: bool,
         }
 
-        let jobs = self
+        let Ok(jobs) = self
             .shared
             .store
             .print_jobs_with_status(HANDED_OFF, MATCH_WINDOW)
-            .ok()?;
+        else {
+            return Found::Nothing;
+        };
         let placed: Vec<Placed> = jobs
             .into_iter()
             .filter_map(|job| {
@@ -310,7 +375,7 @@ impl Follower {
             })
             .collect();
         let by_file: Vec<_> = placed.iter().filter(|job| job.key == name).collect();
-        let (found, by) = if by_file.is_empty() {
+        let (open, ended, by) = if by_file.is_empty() {
             let since = crate::util::now_ms() - NAME_MATCH_DAYS * DAY_MS;
             let recent: Vec<_> = placed
                 .iter()
@@ -332,52 +397,54 @@ impl Follower {
             } else {
                 (by_label, MatchedBy::Name)
             };
-            // Candidates whose layer counts are known and unequal are not this print, and a
-            // job the printer already reported the end of is not the one it prints now.
-            let agreeing: Vec<_> = candidates
+            // Candidates whose layer counts are known and unequal are not this print.
+            let (ended, open): (Vec<_>, Vec<_>) = candidates
                 .into_iter()
-                .filter(|job| layers_agree(printer_layers, job.layers) && !job.ended)
-                .collect();
-            (agreeing, by)
+                .filter(|job| layers_agree(printer_layers, job.layers))
+                .partition(|job| job.ended);
+            // Several without an end: no guess.
+            if open.len() > 1 {
+                return Found::Nothing;
+            }
+            (open, ended, by)
         } else {
             // The same file handed off again: the newest hand-off the printer has not
             // reported the end of. Still a match by the file's own name.
-            let newest = by_file
-                .into_iter()
-                .filter(|job| !job.ended)
-                .max_by_key(|job| job.at);
-            (newest.into_iter().collect(), MatchedBy::File)
+            let (ended, open): (Vec<_>, Vec<_>) = by_file.into_iter().partition(|job| job.ended);
+            let newest = open.into_iter().max_by_key(|job| job.at);
+            (newest.into_iter().collect(), ended, MatchedBy::File)
         };
-        let [job] = found.as_slice() else {
-            return None;
-        };
-        Some(Matched {
-            job_id: job.id.clone(),
-            name: name.to_owned(),
-            by,
-            file_layers: job.layers,
-            tracker: JobTracker::new(),
-            ended: false,
-        })
+        match (open.as_slice(), ended.as_slice()) {
+            // An end seen first, with a sibling the name stands for whose end is known: the
+            // end may be that earlier run's. The job is matched once the name is active.
+            ([_], [_, ..]) if at_end => Found::Nothing,
+            ([job], _) => Found::Follow(Matched {
+                job_id: job.id.clone(),
+                name: name.to_owned(),
+                by,
+                file_layers: job.layers,
+                tracker: JobTracker::new(),
+                ended: false,
+            }),
+            // Only jobs with an end: shown with the newest of the file, or the one of a name.
+            ([], [_, ..]) if by == MatchedBy::File => ended
+                .iter()
+                .max_by_key(|job| job.at)
+                .map_or(Found::Nothing, |job| Found::Show(job.id.clone(), by)),
+            ([], [job]) => Found::Show(job.id.clone(), by),
+            _ => Found::Nothing,
+        }
     }
 
-    /// Ends a name match whose layer counts turned out unequal: the job's detail says so,
-    /// and the reports are the printer's status from here on.
-    fn release(&self, matched: &Matched, printer_layers: Option<u32>) {
+    /// Ends the following of a job whose end the printer did not report: its detail says
+    /// why, and a `Status` event says it changed. No end is recorded, so it asks nothing.
+    fn let_go(&self, matched: &Matched, message: String) {
         let Ok(job) = self.shared.store.print_job(&matched.job_id) else {
             return;
         };
         let mut detail: PrintJobDetail =
             serde_json::from_value(job.detail.clone()).unwrap_or_default();
-        detail.message = Some(format!(
-            "no longer followed: the printer's job `{}` has {} layers and the checked file \
-             has {}, so it is not this job",
-            truncate(&matched.name, 120),
-            printer_layers.map_or_else(|| "an unknown number of".to_owned(), |n| n.to_string()),
-            matched
-                .file_layers
-                .map_or_else(|| "an unknown number".to_owned(), |n| n.to_string()),
-        ));
+        detail.message = Some(message);
         if let Ok((job, true)) = self.shared.store.update_print_job(
             &job.id,
             &[HANDED_OFF],

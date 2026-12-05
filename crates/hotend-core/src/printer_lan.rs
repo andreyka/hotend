@@ -1323,6 +1323,10 @@ mod tests {
     enum Attempt {
         Fails(LinkFailure),
         Session(&'static [&'static str]),
+        /// A session of these reports.
+        Reports(Vec<String>),
+        /// Waits for the test before the next attempt.
+        Wait(std::sync::mpsc::Receiver<()>),
     }
 
     /// Connection attempts in order; past the script, an attempt fails as `then`.
@@ -1330,8 +1334,18 @@ mod tests {
 
     impl Connector for ScriptedConnector {
         fn connect(&mut self) -> Result<Box<dyn StatusSource>, LinkError> {
-            let failure = match self.0.pop_front() {
+            let mut next = self.0.pop_front();
+            while let Some(Attempt::Wait(go)) = &next {
+                let _ = go.recv();
+                next = self.0.pop_front();
+            }
+            let failure = match next {
                 Some(Attempt::Session(reports)) => return Ok(Box::new(Scripted::new(reports))),
+                Some(Attempt::Reports(reports)) => {
+                    let reports: Vec<&str> = reports.iter().map(String::as_str).collect();
+                    return Ok(Box::new(Scripted::new(&reports)));
+                }
+                Some(Attempt::Wait(_)) => unreachable!("waits are taken above"),
                 Some(Attempt::Fails(failure)) => failure,
                 None => self.1,
             };
@@ -2311,6 +2325,310 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A report of the job `name` in `state` (`RUNNING`, `FINISH`), 20 layers.
+    fn job_report(name: &str, state: &str, percent: u32) -> String {
+        format!(
+            r#"{{"print": {{"command": "push_status", "gcode_state": "{state}",
+                "subtask_name": "{name}", "mc_percent": {percent}, "total_layer_num": 20}}}}"#
+        )
+    }
+
+    /// Every event until the supervisor stopped.
+    async fn until_stopped(
+        events: &mut tokio::sync::broadcast::Receiver<CoreEvent>,
+    ) -> Vec<CoreEvent> {
+        let mut seen = Vec::new();
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+                .await
+                .expect("the supervisor stops")
+                .unwrap();
+            let last = matches!(&event, CoreEvent::PrinterLink { link } if link.state == "stopped");
+            seen.push(event);
+            if last {
+                return seen;
+            }
+        }
+    }
+
+    /// One supervised run (one follower) over these sessions, then a certificate stop.
+    async fn supervised(core: &Core, sessions: Vec<Vec<String>>) -> Vec<CoreEvent> {
+        let mut events = core.events();
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let script = sessions.into_iter().map(Attempt::Reports).collect();
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(script, LinkFailure::Certificate)),
+            follower,
+            1000,
+        )
+        .unwrap();
+        until_stopped(&mut events).await
+    }
+
+    /// The `Status` events of a job.
+    fn status_events(seen: &[CoreEvent], job_id: &str) -> usize {
+        seen.iter()
+            .filter(|event| {
+                matches!(event, CoreEvent::Print { job_id: id, event: PrintEvent::Status { .. }, .. } if id == job_id)
+            })
+            .count()
+    }
+
+    /// Any job event of a job.
+    fn job_events(seen: &[CoreEvent], job_id: &str) -> usize {
+        seen.iter()
+            .filter(|event| matches!(event, CoreEvent::Print { job_id: id, .. } if id == job_id))
+            .count()
+    }
+
+    async fn linked_core(dir: &Path) -> Core {
+        let core = core(dir).await;
+        core.printer_lan_key_set(CODE.into()).await.unwrap();
+        core.printer_lan_set("192.168.1.50", SERIAL).await.unwrap();
+        core
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn one_follower_follows_another_file_after_the_first_job_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = linked_core(dir.path()).await;
+        let a = format!("Arm-v1-0a1b2c3d-{HASH_A}");
+        let b = format!("Base-v1-0a1b2c3d-{HASH_B}");
+        let job_a = handed_off_job_with_layers(&core, &format!("/h/{a}.gcode.3mf"), 1, Some(20));
+        let job_b = handed_off_job_with_layers(&core, &format!("/h/{b}.gcode.3mf"), 2, Some(20));
+        supervised(
+            &core,
+            vec![
+                vec![job_report(&a, "RUNNING", 10), job_report(&a, "FINISH", 100)],
+                vec![job_report(&b, "RUNNING", 10), job_report(&b, "FINISH", 100)],
+            ],
+        )
+        .await;
+        assert!(
+            core.print_status(&job_a)
+                .await
+                .unwrap()
+                .detail
+                .printer_end
+                .is_some()
+        );
+        let followed = core.print_status(&job_b).await.unwrap();
+        assert!(followed.detail.printer_end.is_some());
+        assert!(followed.asks_report);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn another_name_ends_the_hold_and_a_job_without_an_end_says_so_and_asks_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = linked_core(dir.path()).await;
+        let a = format!("Arm-v1-0a1b2c3d-{HASH_A}");
+        let b = format!("Base-v1-0a1b2c3d-{HASH_B}");
+        let job_a = handed_off_job_with_layers(&core, &format!("/h/{a}.gcode.3mf"), 1, Some(20));
+        let job_b = handed_off_job_with_layers(&core, &format!("/h/{b}.gcode.3mf"), 2, Some(20));
+        supervised(
+            &core,
+            vec![vec![
+                job_report(&a, "RUNNING", 10),
+                job_report(&b, "RUNNING", 5),
+                job_report(&b, "FINISH", 100),
+            ]],
+        )
+        .await;
+        let left = core.print_status(&job_a).await.unwrap();
+        assert!(left.detail.printer_end.is_none());
+        assert!(!left.asks_report);
+        let message = left.detail.message.unwrap();
+        assert!(
+            message.contains(&format!("the printer now reports another job `{b}`")),
+            "{message}"
+        );
+        assert!(
+            core.print_status(&job_b)
+                .await
+                .unwrap()
+                .detail
+                .printer_end
+                .is_some()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_same_file_handed_off_after_an_end_moves_the_hold_only_when_the_printer_runs_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = linked_core(dir.path()).await;
+        let x = format!("Clip-v2-0a1b2c3d-{HASH_A}");
+        let path = format!("/h/{x}.gcode.3mf");
+        let first = handed_off_job_with_layers(&core, &path, 1, Some(20));
+        let mut events = core.events();
+        let (lan, follower) = core.printer_watch_parts_for_tests();
+        let (go, wait) = std::sync::mpsc::channel();
+        let script = VecDeque::from([
+            Attempt::Reports(vec![
+                job_report(&x, "RUNNING", 10),
+                job_report(&x, "FINISH", 100),
+            ]),
+            Attempt::Wait(wait),
+            Attempt::Reports(vec![job_report(&x, "FINISH", 100)]),
+            Attempt::Reports(vec![job_report(&x, "RUNNING", 3)]),
+            Attempt::Reports(vec![job_report(&x, "FINISH", 100)]),
+        ]);
+        lan.start_supervised_with(
+            Box::new(ScriptedConnector(script, LinkFailure::Certificate)),
+            follower,
+            1000,
+        )
+        .unwrap();
+        // The first job's end, then the same file handed off again.
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if matches!(&event, CoreEvent::Print { job_id, event: PrintEvent::Status { job }, .. }
+                if *job_id == first && job.detail.printer_end.is_some())
+            {
+                break;
+            }
+        }
+        let end = core.print_status(&first).await.unwrap().detail.printer_end;
+        let second = handed_off_job_with_layers(&core, &path, 2, Some(20));
+        let before = core.print_status(&second).await.unwrap();
+        go.send(()).unwrap();
+        // The repeated FINISH session, then RUNNING and FINISH sessions.
+        let seen = until_stopped(&mut events).await;
+        let printed: Vec<Option<String>> = printer_jobs(&seen);
+        let at = printed
+            .iter()
+            .position(|id| id.as_deref() == Some(second.as_str()))
+            .expect("the second job is followed");
+        assert!(
+            printed[..at]
+                .iter()
+                .all(|id| id.as_deref() != Some(second.as_str())),
+            "{printed:?}"
+        );
+        let after = core.print_status(&second).await.unwrap();
+        assert_ne!(after, before);
+        assert!(after.detail.printer_end.is_some());
+        assert_eq!(
+            core.print_status(&first).await.unwrap().detail.printer_end,
+            end
+        );
+        // The repeated FINISH was shown with the first job, still held; the second job's
+        // first report is the running one.
+        assert_eq!(
+            printed[at - 1].as_deref(),
+            Some(first.as_str()),
+            "{printed:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_end_seen_first_beside_an_ended_sibling_waits_for_the_name_to_run() {
+        for by_label in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = linked_core(dir.path()).await;
+            let label = "Peg-v1-0a1b2c3d";
+            let path = format!("/h/{label}-{HASH_A}.gcode.3mf");
+            // The form really observed: the label without the file's hash.
+            let name = if by_label {
+                label.to_owned()
+            } else {
+                format!("{label}-{HASH_A}")
+            };
+            let mut events = core.events();
+            let fresh = |reports: Vec<String>| {
+                let reports: Vec<&str> = reports.iter().map(String::as_str).collect();
+                core.printer_watch_source_for_tests(Box::new(Scripted::new(&reports)))
+                    .unwrap();
+            };
+            // A single hand-off whose first report is its end: the end is recorded.
+            let first = handed_off_job_with_layers(&core, &path, 1, Some(20));
+            fresh(vec![job_report(&name, "FINISH", 100)]);
+            until_ended(&mut events).await;
+            assert!(
+                core.print_status(&first)
+                    .await
+                    .unwrap()
+                    .detail
+                    .printer_end
+                    .is_some()
+            );
+            // The same file again; the first report is an end: no match, no question.
+            let second = handed_off_job_with_layers(&core, &path, 2, Some(20));
+            fresh(vec![job_report(&name, "FINISH", 100)]);
+            let seen = until_ended(&mut events).await;
+            assert_eq!(job_events(&seen, &second), 0);
+            assert!(
+                printer_jobs(&seen).iter().all(Option::is_none),
+                "{by_label}"
+            );
+            let waiting = core.print_status(&second).await.unwrap();
+            assert!(waiting.detail.printer_end.is_none() && !waiting.asks_report);
+            // Running, then finished: it is followed and asks.
+            fresh(vec![
+                job_report(&name, "RUNNING", 5),
+                job_report(&name, "FINISH", 100),
+            ]);
+            until_ended(&mut events).await;
+            let done = core.print_status(&second).await.unwrap();
+            assert!(done.detail.printer_end.is_some(), "{by_label}");
+            assert!(done.asks_report, "{by_label}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reconnect_in_the_middle_of_a_print_keeps_the_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = linked_core(dir.path()).await;
+        let a = format!("Arm-v1-0a1b2c3d-{HASH_A}");
+        let job_a = handed_off_job_with_layers(&core, &format!("/h/{a}.gcode.3mf"), 1, Some(20));
+        let seen = supervised(
+            &core,
+            vec![
+                vec![job_report(&a, "RUNNING", 10)],
+                vec![job_report(&a, "RUNNING", 50)],
+                vec![job_report(&a, "FINISH", 100)],
+            ],
+        )
+        .await;
+        // One Status when it was matched, one when its end was recorded.
+        assert_eq!(status_events(&seen, &job_a), 2);
+        let job = core.print_status(&job_a).await.unwrap();
+        assert!(job.detail.printer_end.is_some());
+        assert!(seen.iter().any(|e| matches!(
+            e,
+            CoreEvent::Print { job_id, event: PrintEvent::Progress { percent: 50, .. }, .. } if *job_id == job_a
+        )));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_name_whose_only_job_has_its_end_is_shown_with_it_and_nothing_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = linked_core(dir.path()).await;
+        let a = format!("Arm-v1-0a1b2c3d-{HASH_A}");
+        let job_a = handed_off_job_with_layers(&core, &format!("/h/{a}.gcode.3mf"), 1, Some(20));
+        let mut events = core.events();
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[job_report(
+            &a, "FINISH", 100,
+        )
+        .as_str()])))
+            .unwrap();
+        until_ended(&mut events).await;
+        let before = core.print_status(&job_a).await.unwrap();
+        assert!(before.detail.printer_end.is_some());
+        // The next day: a fresh follower, the printer still shows the finished job.
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[job_report(
+            &a, "FINISH", 100,
+        )
+        .as_str()])))
+            .unwrap();
+        let seen = until_ended(&mut events).await;
+        assert!(matches(&seen).contains(&(Some(job_a.clone()), Some(MatchedBy::File))));
+        assert_eq!(job_events(&seen, &job_a), 0);
+        assert_eq!(core.print_status(&job_a).await.unwrap(), before);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

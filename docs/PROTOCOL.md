@@ -5124,16 +5124,38 @@ through Hotend tells the real rule. Among a form's candidates, those whose layer
 known on both sides and unequal are dropped, and so are those whose end the printer already
 reported; exactly one left matches, none or several is no match. A later report that makes
 the layer counts unequal ends a name match, and the job's message says so. A name match is
-never called the checked file, and its words say it may not be. Once a session
-(`printer_watch_start` to its end) matched a job
-it stays with that job: a later report naming another job is the printer's status only
-(`job_id: null`), does not update the matched job and does not move the match to another
-job; a new session matches afresh. That job then
+never called the checked file, and its words say it may not be.
+
+The follower lives as long as the listening does (`printer_watch_start` to
+`printer_watch_stop`, across the supervisor's reconnects) and holds at most one job, by the
+name the printer reports:
+- A report whose name is present and differs from the held name ends the hold, and that same
+  report is matched afresh. A held job without an end from the printer gets the message that
+  it is no longer followed because the printer now reports another job (that name quoted, one
+  clipped, cleaned line); no end is recorded, so it does not ask for a report. A report
+  without a name keeps the hold.
+- After the held job's end, a report of the same name in a state that is not an end is a new
+  run: the hold ends and the report is matched afresh by the forms above; with nothing found
+  it is the printer's status only and the ended job is not written to.
+- A job that would be newly matched on a report that is already an end, while another job the
+  same name stands for by the same form (layer counts agreeing) already has an end, is not
+  matched: the end may be that earlier run's. It is matched once the printer reports the name
+  active. Without such a sibling a first-seen end counts (a print that finished while nothing
+  listened is recorded).
+- A reconnect that brings the same name back keeps the hold: no second `status` event, the
+  end recorded once.
+- When a form has no candidate without an end but has one with an end (the file form: the
+  newest; a name form: exactly one), the report is shown with that job (`job_id`,
+  `matched_by`) and nothing is written and no `CoreEvent::Print` is sent, so the next day's
+  window still shows a finished job as Hotend's. Where the previous rule holds back a match,
+  no job is shown.
+
+A held job
 gets the events a simulated print has (`CoreEvent::Print`: `status` once, `phase`, `progress`,
 `problem`), and its detail the phase, headline, progress, time left, problems and a message
 saying the values come from the printer's own reports; its status stays `handed_off`
 (Hotend did not start it, and a name is not proof that the print is the checked file). Any
-other report is the printer's status, `job_id: null`, and claims nothing.
+other report, outside the last rule above, is the printer's status, `job_id: null`, and claims nothing.
 
 When the printer reports a followed job's end (finished, cancelled or failed), the job's detail
 keeps `printer_end` once: `PrinterEnd {ended: finished | cancelled | failed, words, at_ms,
