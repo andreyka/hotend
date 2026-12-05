@@ -993,7 +993,9 @@ async fn review_commands(c: &Checker<'_>, id: &str) {
         .ok::<w::ReviewConsentAnswer>("review_consent_ask", at.clone())
         .await;
     assert_eq!(answer["agreed"], true, "{answer}");
-    c.refused("review_run", at).await;
+    let mut run = at.clone();
+    run["runId"] = json!("0190a8a0-0000-7000-8000-000000000001");
+    c.refused("review_run", run).await;
     c_plain(c.shell, "review_consent_withdraw", json!({})).await;
     c_plain(c.shell, "settings_set", json!({"settings": before})).await;
 }

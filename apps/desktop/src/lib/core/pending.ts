@@ -112,8 +112,11 @@ export interface PendingCommands {
   review_consent_ask(projectId: string, version: number): Promise<ReviewConsentAnswer>;
   /** Turns design reviews off. */
   review_consent_withdraw(): Promise<null>;
-  /** A design review of a version, on the person's click; its doubts never block anything. */
-  review_run(projectId: string, version: number): Promise<DesignReview>;
+  /**
+   * A design review of a version, on the person's click; its doubts never block anything.
+   * `runId` is a new UUID: `run_cancel` with it stops the review.
+   */
+  review_run(projectId: string, version: number, runId: string): Promise<DesignReview>;
   /** A project's web research: what it used and has left of each cap. */
   research_status(projectId: string): Promise<ResearchStatus>;
   /**
@@ -192,7 +195,9 @@ export function pendingCommands(client: CoreClient | null): PendingCommands {
     research_consent_withdraw: carried((core) => core.research_consent_withdraw()),
     review_consent_ask: carried((core, projectId: string, version: number) => core.review_consent_ask(projectId, version)),
     review_consent_withdraw: carried((core) => core.review_consent_withdraw()),
-    review_run: carried((core, projectId: string, version: number) => core.review_run(projectId, version)),
+    review_run: carried((core, projectId: string, version: number, runId: string) =>
+      core.review_run(projectId, version, runId),
+    ),
     research_status: carried((core, projectId: string) => core.research_status(projectId)),
     research_caps_set: carried((core, projectId: string, caps: ResearchCaps) => core.research_caps_set(projectId, caps)),
     research_limits_notice: carried((core) => core.research_limits_notice()),

@@ -299,8 +299,9 @@ shell_commands! {
     /// Turns design reviews off.
     fn review_consent_withdraw() -> ();
     /// A design review of a version by the chosen model, on the person's click. Needs their
-    /// agreement; the doubts it returns never block anything.
-    fn review_run(project_id: String, version: u32) -> Wire<DesignReview, w::DesignReview>;
+    /// agreement; the doubts it returns never block anything. `run_id` is a new UUID the
+    /// window chose: `run_cancel` with it stops the review.
+    fn review_run(project_id: String, version: u32, run_id: String) -> Wire<DesignReview, w::DesignReview>;
     /// A project's web research: its state, and what it used and has left of each cap.
     fn research_status(project_id: String) -> Wire<ResearchStatus, w::ResearchStatus>;
     /// Changes a project's web research caps. Lowering applies at once; raising shows

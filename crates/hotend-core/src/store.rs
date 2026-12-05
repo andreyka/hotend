@@ -994,6 +994,27 @@ impl Store {
             .optional()?)
     }
 
+    /// When each audit entry of `kind` newer than `since_ms` was written, of every project.
+    pub fn audit_times(&self, kind: &str, since_ms: i64) -> Result<Vec<i64>, StoreError> {
+        let connection = self.lock();
+        let mut statement =
+            connection.prepare("SELECT at_ms FROM audit WHERE kind = ?1 AND at_ms > ?2")?;
+        let rows = statement.query_map(params![kind, since_ms], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Moves every audit entry of `kind` by `by_ms`: a test's stand-in for a moved clock.
+    #[cfg(test)]
+    #[allow(clippy::expect_used)]
+    pub(crate) fn shift_audit_for_tests(&self, kind: &str, by_ms: i64) {
+        self.lock()
+            .execute(
+                "UPDATE audit SET at_ms = at_ms + ?2 WHERE kind = ?1",
+                params![kind, by_ms],
+            )
+            .expect("the audit moves");
+    }
+
     /// The newest `limit` audit entries (of one project when given), newest first.
     pub fn list_audit(
         &self,

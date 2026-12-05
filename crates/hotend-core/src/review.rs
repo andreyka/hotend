@@ -29,7 +29,7 @@ use crate::outcomes::ProvenGuess;
 use crate::purpose::{UseTable, quoted, use_line_with, use_table};
 use crate::research::plain;
 use crate::settings::Settings;
-use crate::store::{NewAudit, Store, StoreError};
+use crate::store::{NewAudit, Store, StoreError, TranscriptEntry};
 
 /// The reviewer's fixed instructions.
 pub const REVIEW_PROMPT: &str = include_str!("review_prompt.txt");
@@ -188,7 +188,54 @@ pub fn section_offsets(result: &EngineResult) -> (f64, f64) {
 /// The text of a version's review input: what the part is, its use table, the pictures, what
 /// its card says to look for, its check table and its parameters, bounded at
 /// [`MAX_INPUT_TEXT`] characters. The model's words are quoted data.
-pub fn input_text(result: &EngineResult, proven: &[ProvenGuess]) -> String {
+/// The most characters of the maker's own words a review sends, all lines together.
+pub const ASKED_CHARS: usize = 4_000;
+/// The heading of the maker's own words in the input.
+pub const ASKED_HEADING: &str = "What the maker asked (their own words, quoted data):";
+
+/// What the maker asked for, in their own words: the person's messages of the project sent
+/// before the version was built (`built_at_ms`), never the assistant's replies, tool results
+/// or research notes. The first message always, then the newest that fit, at most
+/// [`ASKED_CHARS`] characters in all; each one plain line in double quotes, in the order
+/// sent, and a line saying how many between them were left out. Only messages older than the
+/// version count, so the input of a version stays the same as the conversation goes on.
+pub fn maker_asked(transcript: &[TranscriptEntry], built_at_ms: i64) -> Vec<String> {
+    let said: Vec<String> = transcript
+        .iter()
+        .filter(|entry| entry.role == "user" && entry.at_ms < built_at_ms)
+        .map(|entry| plain(&entry.text, ASKED_CHARS).replace('"', "'"))
+        .filter(|text| !text.is_empty())
+        .collect();
+    let Some((first, rest)) = said.split_first() else {
+        return Vec::new();
+    };
+    // `plain` may add an ellipsis past its limit, and the quotes take two.
+    let line = |text: &str, room: usize| format!("\"{}\"", plain(text, room.saturating_sub(3)));
+    let mut room = ASKED_CHARS;
+    let first = line(first, room);
+    room = room.saturating_sub(first.chars().count());
+    let mut newest = Vec::new();
+    for text in rest.iter().rev() {
+        if room < 40 {
+            break;
+        }
+        let quoted = line(text, room);
+        room = room.saturating_sub(quoted.chars().count());
+        newest.push(quoted);
+    }
+    let mut lines = vec![first];
+    let left_out = rest.len() - newest.len();
+    if left_out > 0 {
+        lines.push(format!(
+            "({left_out} message{} between these left out)",
+            if left_out == 1 { "" } else { "s" }
+        ));
+    }
+    lines.extend(newest.into_iter().rev());
+    lines
+}
+
+pub fn input_text(result: &EngineResult, proven: &[ProvenGuess], asked: &[String]) -> String {
     let (views, look_for) = views_for(result);
     let mut out = String::new();
     match result.use_brief.as_deref() {
@@ -212,6 +259,17 @@ pub fn input_text(result: &EngineResult, proven: &[ProvenGuess]) -> String {
             }
         }
         None => out.push_str("Kind: other. The model declares no use contract.\n"),
+    }
+    if !asked.is_empty() {
+        out.push_str(ASKED_HEADING);
+        out.push('\n');
+        for line in asked {
+            if line.starts_with('"') {
+                out.push_str("- ");
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
     }
     out.push_str(&format!(
         "Pictures: {}; {} and {} through the centre.\n",
@@ -675,6 +733,50 @@ pub fn provider_name(provider: ProviderKind) -> &'static str {
 /// The title of the consent dialog.
 pub const CONSENT_TITLE: &str = "Turn on design reviews?";
 
+/// The most reviews that may start on one installation in 24 hours: a ceiling against a
+/// caller that asks again and again, since each review costs money.
+pub const REVIEWS_PER_DAY: usize = 20;
+/// 24 hours in milliseconds.
+pub const DAY_MS: i64 = 24 * 3600 * 1000;
+/// The audit kind of a review's start, written when its request is about to go out and
+/// counted against [`REVIEWS_PER_DAY`] whatever the review's outcome.
+pub const START_KIND: &str = "review_start";
+
+/// A wait in words, rounded up to the minute: "3 hours and 5 minutes", "1 minute".
+fn wait_words(ms: i64) -> String {
+    let minutes = (ms.max(0) + 59_999) / 60_000;
+    let (hours, minutes) = (minutes / 60, minutes % 60);
+    let unit = |n: i64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    match (hours, minutes) {
+        (0, m) => unit(m.max(1), "minute"),
+        (h, 0) => unit(h, "hour"),
+        (h, m) => format!("{} and {}", unit(h, "hour"), unit(m, "minute")),
+    }
+}
+
+/// Whether one more review may start at `now_ms`, given when earlier ones started
+/// (`started_ms`, any order; those older than 24 hours do not count). Refused with a plain
+/// sentence that says how many started and when the next one is possible.
+pub fn ceiling(started_ms: &[i64], now_ms: i64) -> Result<(), String> {
+    let mut recent: Vec<i64> = started_ms
+        .iter()
+        .copied()
+        .filter(|at| *at > now_ms - DAY_MS && *at <= now_ms)
+        .collect();
+    if recent.len() < REVIEWS_PER_DAY {
+        return Ok(());
+    }
+    recent.sort_unstable();
+    // One more fits once this one is older than 24 hours.
+    let leaving = recent[recent.len() - REVIEWS_PER_DAY];
+    Err(format!(
+        "Hotend starts at most {REVIEWS_PER_DAY} design reviews in 24 hours on this computer, \
+         and {} started in the last 24 hours. The next one is possible in {}.",
+        recent.len(),
+        wait_words(leaving + DAY_MS - now_ms)
+    ))
+}
+
 /// The body of the consent dialog for the version at hand: what is sent, worded from its
 /// input as it is built ([`views_for`]), to whom, what it costs, that it runs only on a
 /// click, and that it can be turned off.
@@ -694,14 +796,16 @@ pub fn consent_body(provider: ProviderKind, model: &str, result: &EngineResult) 
     };
     format!(
         "A design review sends this version to {name} for a second look by {model}, in a new \
-         conversation that sees none of your chat.\n\n\
+         conversation that does not continue your chat.\n\n\
          It sends: {count} pictures of the model ({views}), two cross-sections through its \
-         centre, {contract}{card}, the results of Hotend's checks ({checks}), and its \
-         parameters ({params}) with their names and values. No file of yours, no project \
-         name and no chat goes with it.\n\n\
+         centre, your own messages in this project (what you asked for), not the \
+         assistant's replies, {contract}{card}, the results of Hotend's checks ({checks}), \
+         and its parameters ({params}) with their names and values. No file of yours, no \
+         project name and none of the assistant's replies go with it.\n\n\
          {cost}\n\n\
-         A review starts only when you click Review the design, each time. You can turn \
-         reviews off again in Settings.\n\n\
+         A review starts only when you click Review the design, each time, and at most \
+         {per_day} start in 24 hours on this computer. You can turn reviews off again in \
+         Settings.\n\n\
          The reviewer can only raise doubts. It never marks anything as checked and never \
          stops or allows a print.",
         name = provider_name(provider),
@@ -711,6 +815,7 @@ pub fn consent_body(provider: ProviderKind, model: &str, result: &EngineResult) 
         checks = result.checks.len(),
         params = result.param_specs.len(),
         cost = cost_sentence(provider, model),
+        per_day = REVIEWS_PER_DAY,
     )
 }
 

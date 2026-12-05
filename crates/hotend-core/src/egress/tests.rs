@@ -32,16 +32,22 @@ pub(crate) struct Reply {
     pub chunks: Vec<Vec<u8>>,
 }
 
+/// An answer that sends its chunks and then never ends, and a flag set when the caller hangs
+/// up on it.
+type Stall = (Vec<Vec<u8>>, Arc<std::sync::atomic::AtomicBool>);
+
 #[derive(Clone, Default)]
 struct Shared {
     seen: Arc<Mutex<Vec<Seen>>>,
     replies: Arc<Mutex<std::collections::VecDeque<Reply>>>,
+    stalls: Arc<Mutex<std::collections::VecDeque<Stall>>>,
 }
 
 pub(crate) struct Upstream {
     pub origin: String,
     pub seen: Arc<Mutex<Vec<Seen>>>,
     replies: Arc<Mutex<std::collections::VecDeque<Reply>>>,
+    stalls: Arc<Mutex<std::collections::VecDeque<Stall>>>,
 }
 
 impl Upstream {
@@ -53,6 +59,44 @@ impl Upstream {
     pub(crate) fn queue(&self, reply: Reply) {
         self.replies.lock().unwrap().push_back(reply);
     }
+
+    /// Makes the next request get a streamed answer of `chunks` that then never ends. The
+    /// flag turns true when the caller hangs up on it.
+    pub(crate) fn queue_stall(&self, chunks: Vec<Vec<u8>>) -> Arc<std::sync::atomic::AtomicBool> {
+        let hung_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.stalls
+            .lock()
+            .unwrap()
+            .push_back((chunks, Arc::clone(&hung_up)));
+        hung_up
+    }
+}
+
+/// Sets its flag when dropped: the server drops a body when its caller hangs up.
+struct HungUp(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for HungUp {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn stalled(parts: Vec<Vec<u8>>, hung_up: Arc<std::sync::atomic::AtomicBool>) -> Body {
+    let state = (parts.into_iter(), HungUp(hung_up));
+    let stream = futures_util::stream::unfold(state, |(mut parts, flag)| async move {
+        match parts.next() {
+            Some(part) => {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                Some((Ok::<_, Infallible>(Bytes::from(part)), (parts, flag)))
+            }
+            None => {
+                std::future::pending::<()>().await;
+                drop(flag);
+                None
+            }
+        }
+    });
+    Body::from_stream(stream)
 }
 
 fn streamed(parts: Vec<Vec<u8>>) -> Body {
@@ -87,6 +131,13 @@ async fn respond(
         body: body.to_vec(),
     });
     let response = Response::builder();
+    let stall = shared.stalls.lock().unwrap().pop_front();
+    if let Some((chunks, hung_up)) = stall {
+        return response
+            .header("content-type", "text/event-stream")
+            .body(stalled(chunks, hung_up))
+            .unwrap();
+    }
     if let Some(reply) = shared.replies.lock().unwrap().pop_front() {
         return response
             .status(reply.status)
@@ -140,6 +191,7 @@ pub(crate) async fn spawn_upstream() -> Upstream {
         origin,
         seen: shared.seen,
         replies: shared.replies,
+        stalls: shared.stalls,
     }
 }
 

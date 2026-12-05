@@ -27,6 +27,7 @@ function actions(overrides: Partial<DesignReviewActions> = {}): DesignReviewActi
   return {
     consent: vi.fn(() => Promise.resolve(true)),
     run: vi.fn(() => Promise.resolve(design)),
+    stop: vi.fn(),
     send: vi.fn(() => Promise.resolve()),
     ...overrides,
   };
@@ -77,6 +78,24 @@ describe("the design review of the Print review", () => {
     cleanup();
     const { container } = render(<DesignReviewView design={null} offer={null} actions={actions()} />);
     expect(container.textContent).toBe("");
+  });
+
+  it("stops a review still running when the panel goes away, and only then", async () => {
+    let finish: (review: DesignReview) => void = () => undefined;
+    const act = actions({ run: vi.fn(() => new Promise<DesignReview>((resolve) => (finish = resolve))) });
+    const { unmount } = render(<DesignReviewView design={null} offer={{ consented: true, model: "m" }} actions={act} />);
+    fireEvent.click(screen.getByTestId("design-review-run"));
+    await waitFor(() => expect(screen.getByTestId("design-review-running")).toBeTruthy());
+    unmount();
+    expect(act.stop).toHaveBeenCalledTimes(1);
+    finish(design);
+    cleanup();
+    const done = actions();
+    const second = render(<DesignReviewView design={null} offer={{ consented: true, model: "m" }} actions={done} />);
+    fireEvent.click(screen.getByTestId("design-review-run"));
+    await waitFor(() => expect(screen.getByTestId("design-review-lines")).toBeTruthy());
+    second.unmount();
+    expect(done.stop).not.toHaveBeenCalled();
   });
 
   it("shows a stored review without a button when no review can be asked for", () => {

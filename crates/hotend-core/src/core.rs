@@ -289,6 +289,10 @@ struct Inner {
     /// never both start a run: they would share a conversation and plan their web research
     /// from the same counters.
     starting: Mutex<std::collections::HashSet<String>>,
+    /// Design reviews in progress: run id -> (project id, how to stop it).
+    reviews: Mutex<HashMap<String, (String, CancelHandle)>>,
+    /// A review's time limit in milliseconds (`review_ops::REVIEW_WALL`; tests shorten it).
+    review_wall_ms: std::sync::atomic::AtomicU64,
     /// The printer and material brief each (project, provider kind) history has seen.
     brief_shown: Mutex<crate::brief::ShownBriefs>,
     /// The print results blocks each project's history with each provider has seen.
@@ -309,6 +313,17 @@ impl Inner {
 
     fn results_shown(&self) -> std::sync::MutexGuard<'_, crate::brief::ShownBriefs> {
         self.results_shown.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn reviews(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, CancelHandle)>> {
+        self.reviews.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn review_wall(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            self.review_wall_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
     }
 
     fn starting(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
@@ -487,6 +502,10 @@ impl Core {
                 secrets,
                 runs: Mutex::new(HashMap::new()),
                 starting: Mutex::new(std::collections::HashSet::new()),
+                reviews: Mutex::new(HashMap::new()),
+                review_wall_ms: std::sync::atomic::AtomicU64::new(
+                    u64::try_from(review_ops::REVIEW_WALL.as_millis()).unwrap_or(u64::MAX),
+                ),
                 brief_shown: Mutex::new(crate::brief::ShownBriefs::default()),
                 results_shown: Mutex::new(crate::brief::ShownBriefs::default()),
                 #[cfg(test)]
@@ -728,12 +747,26 @@ impl Core {
         Ok(self.inner.store.create_project(name)?)
     }
 
-    /// A project was closed (the window left it). Discards the spare engine, if any: it
+    /// A project was closed (the window left it). Stops its design review, if one runs (a
+    /// review is for the person looking at it), and discards the spare engine, if any: it
     /// holds nothing of a project, but none waits for a project nobody works on. Nothing is
     /// recorded, and the next build starts a new one.
     pub fn project_closed(&self, project_id: &str) {
-        let _ = project_id;
+        for (project, cancel) in self.inner.reviews().values() {
+            if project == project_id {
+                cancel.cancel();
+            }
+        }
         self.inner.modeler.jobs().discard_spare();
+    }
+
+    /// Shortens a review's time limit, so a test need not wait ten minutes.
+    #[cfg(test)]
+    pub(crate) fn set_review_wall_for_tests(&self, wall: std::time::Duration) {
+        self.inner.review_wall_ms.store(
+            u64::try_from(wall.as_millis()).unwrap_or(u64::MAX),
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     /// The process id of the spare engine's launcher and its job folder, if there is one.
@@ -3358,12 +3391,17 @@ impl Core {
         })
     }
 
-    /// `run_cancel`: asks a run to stop. Returns false when no such run is in progress.
-    /// The run's stream still ends with its final event.
+    /// `run_cancel`: asks a run or a design review to stop. Returns false when no such run
+    /// is in progress. A run's stream still ends with its final event; a review's call
+    /// answers that it was stopped.
     pub async fn run_cancel(&self, run_id: &str) -> bool {
-        match self.inner.runs().get(run_id) {
-            Some(run) => {
-                run.cancel.cancel();
+        if let Some(run) = self.inner.runs().get(run_id) {
+            run.cancel.cancel();
+            return true;
+        }
+        match self.inner.reviews().get(run_id) {
+            Some((_, cancel)) => {
+                cancel.cancel();
                 true
             }
             None => false,

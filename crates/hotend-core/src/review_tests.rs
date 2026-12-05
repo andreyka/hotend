@@ -55,7 +55,7 @@ fn the_instructions_are_pinned() {
     }
 }
 
-const PROMPT_SHA256: &str = "65671a0c59e35666d1f0611e9f3600943ec4ec64e364e6040ec006c708a8c935";
+const PROMPT_SHA256: &str = "a9f7268d0613ddaf6ac13d00601e0ec4c56e32dd4831ca5cf9abaf7a3a84271d";
 
 /// Every kind card Hotend ships is read for its views and look-for lines, and every view it
 /// names is one Hotend can draw; a part of no kind gets the default views and no lines.
@@ -93,7 +93,7 @@ fn the_cards_give_the_views_and_what_to_look_for() {
 #[test]
 fn the_input_is_the_version_alone() {
     let result = result();
-    let text = input_text(&result, &[]);
+    let text = input_text(&result, &[], &[]);
     assert!(
         text.starts_with("Kind: case. Purpose: \"keeps the phone in\".\n"),
         "{text}"
@@ -120,7 +120,7 @@ fn the_input_is_the_version_alone() {
 
     let mut bare = result.clone();
     bare.use_brief = None;
-    let text = input_text(&bare, &[]);
+    let text = input_text(&bare, &[], &[]);
     assert!(text.starts_with("Kind: other. The model declares no use contract.\n"));
     assert!(text.contains("Pictures: iso, front, top;"));
     assert!(!text.contains("Look for"));
@@ -140,7 +140,7 @@ fn the_sections_cut_through_the_centre() {
 #[test]
 fn the_hash_follows_the_input() {
     let result = result();
-    let text = input_text(&result, &[]);
+    let text = input_text(&result, &[], &[]);
     let hash = input_hash("p1", 2, &result, &text);
     assert_eq!(hash, input_hash("p1", 2, &result, &text));
     assert_ne!(hash, input_hash("p1", 3, &result, &text));
@@ -434,7 +434,9 @@ fn the_consent_says_what_is_sent() {
         "what its kind's card says to look for",
         "the results of Hotend's checks (1)",
         "its parameters (2) with their names and values",
-        "No file of yours, no project name and no chat",
+        "in a new conversation that does not continue your chat",
+        "your own messages in this project (what you asked for), not the assistant's replies",
+        "No file of yours, no project name and none of the assistant's replies",
         "about 15 to 30 cents, at most 40 cents, at Anthropic's list prices of December 2026",
         "only when you click Review the design, each time",
         "turn reviews off again in Settings",
@@ -449,6 +451,107 @@ fn the_consent_says_what_is_sent() {
     assert!(body.contains("3 pictures of the model (iso, front, top)"));
     assert!(!body.contains("card says"));
     assert!(body.contains("Hotend does not know the price of gpt-x"));
+}
+
+/// At most 20 reviews start in any 24 hours; the refusal says when the next is possible.
+/// The clock is moved by hand, never waited for.
+#[test]
+fn at_most_twenty_reviews_start_in_a_day() {
+    let hour = 3_600_000;
+    let now = 100 * DAY_MS;
+    assert_eq!(ceiling(&[], now), Ok(()));
+    let nineteen: Vec<i64> = (0..19).map(|i| now - i * hour).collect();
+    assert_eq!(ceiling(&nineteen, now), Ok(()));
+    // Twenty, the oldest 23 hours ago: the next one in an hour.
+    let twenty: Vec<i64> = (0..20).map(|i| now - 23 * hour + i * 60_000).collect();
+    let refused = ceiling(&twenty, now).unwrap_err();
+    assert_eq!(
+        refused,
+        "Hotend starts at most 20 design reviews in 24 hours on this computer, and 20 \
+         started in the last 24 hours. The next one is possible in 1 hour."
+    );
+    // The clock moves on 59 minutes and 30 seconds: still refused, in 1 minute.
+    let later = now + 59 * 60_000 + 30_000;
+    assert!(
+        ceiling(&twenty, later)
+            .unwrap_err()
+            .ends_with("possible in 1 minute.")
+    );
+    // And past the hour: the oldest no longer counts.
+    assert_eq!(ceiling(&twenty, now + hour + 1), Ok(()));
+    // Starts older than a day do not count.
+    let mut mixed: Vec<i64> = (0..20).map(|i| now - DAY_MS - i).collect();
+    mixed.extend((0..19).map(|i| now - i));
+    assert_eq!(ceiling(&mixed, now), Ok(()));
+    mixed.push(now - 2 * hour - 5 * 60_000);
+    let refused = ceiling(&mixed, now).unwrap_err();
+    assert!(
+        refused.ends_with("possible in 21 hours and 55 minutes."),
+        "{refused}"
+    );
+    // The dialog says the number.
+    let body = consent_body(ProviderKind::Anthropic, "claude-fable-5-2", &result());
+    assert!(
+        body.contains("at most 20 start in 24 hours on this computer"),
+        "{body}"
+    );
+}
+
+/// The maker's own words: their messages older than the version, never the assistant's,
+/// the first always and then the newest, at most 4,000 characters, one quoted line each.
+#[test]
+fn the_maker_is_heard_in_their_own_words() {
+    let entry = |id: i64, role: &str, text: &str, at_ms: i64| TranscriptEntry {
+        id,
+        run_id: "r".to_owned(),
+        role: role.to_owned(),
+        text: text.to_owned(),
+        at_ms,
+        remembered: true,
+    };
+    let transcript = vec![
+        entry(1, "user", "A case for my phone,\nwith a \"lip\".", 10),
+        entry(2, "assistant", "ASSISTANT-WORDS: I made a box.", 11),
+        entry(3, "user", "Make it thinner", 12),
+        entry(4, "user", "AFTER-THE-VERSION", 30),
+    ];
+    let asked = maker_asked(&transcript, 20);
+    assert_eq!(
+        asked,
+        [
+            "\"A case for my phone, with a 'lip'.\"",
+            "\"Make it thinner\""
+        ]
+    );
+    assert!(maker_asked(&transcript, 10).is_empty());
+    let text = input_text(&result(), &[], &asked);
+    assert!(
+        text.contains(&format!(
+            "{ASKED_HEADING}\n- \"A case for my phone, with a 'lip'.\"\n- \"Make it thinner\"\n"
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("ASSISTANT-WORDS") && !text.contains("AFTER-THE-VERSION"));
+
+    // Many long messages: the first, then the newest, within the bound, the rest counted.
+    let mut long = vec![entry(0, "user", &format!("FIRST {}", "a".repeat(1_500)), 1)];
+    for i in 1..=10 {
+        long.push(entry(
+            i,
+            "user",
+            &format!("N{i} {}", "b".repeat(900)),
+            1 + i,
+        ));
+    }
+    let asked = maker_asked(&long, 100);
+    let total: usize = asked.iter().map(|line| line.chars().count()).sum();
+    assert!(total <= ASKED_CHARS + 60, "{total}");
+    assert!(asked[0].starts_with("\"FIRST "));
+    assert!(asked.last().unwrap().starts_with("\"N10 "), "{asked:?}");
+    assert!(asked[1].ends_with("between these left out)"), "{asked:?}");
+    // One message longer than the bound alone is cut to it.
+    let huge = maker_asked(&[entry(0, "user", &"c".repeat(9_000), 1)], 2);
+    assert!(huge[0].chars().count() <= ASKED_CHARS);
 }
 
 /// Consent covers the provider and model it was given for.

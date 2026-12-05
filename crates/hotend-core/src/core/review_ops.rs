@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Core, CoreError};
-use crate::agent::{ReviewAnswer, ReviewInput, RunRequest};
+use super::{Core, CoreError, Inner};
+use crate::agent::{CancelHandle, ReviewAnswer, ReviewInput, RunRequest};
 use crate::egress::Effort;
 use crate::engine::{EngineResult, Section, SectionPlane};
 use crate::review::{
@@ -15,10 +15,44 @@ use crate::review::{
 };
 use crate::settings::Settings;
 use crate::store::NewAudit;
-use crate::util::{new_id, now_ms};
+use crate::util::{is_valid_id, now_ms};
 
 /// The longest a review may take before it is stopped.
-const REVIEW_WALL: Duration = Duration::from_secs(600);
+pub(super) const REVIEW_WALL: Duration = Duration::from_secs(600);
+
+/// A review in progress, listed so that `run_cancel` and closing its project can stop it;
+/// unlisted when the review ends, on every path.
+struct ListedReview<'a> {
+    inner: &'a Inner,
+    run_id: String,
+}
+
+impl<'a> ListedReview<'a> {
+    fn new(inner: &'a Inner, run_id: &str, project_id: &str, cancel: CancelHandle) -> Self {
+        inner
+            .reviews()
+            .insert(run_id.to_owned(), (project_id.to_owned(), cancel));
+        Self {
+            inner,
+            run_id: run_id.to_owned(),
+        }
+    }
+}
+
+impl Drop for ListedReview<'_> {
+    fn drop(&mut self) {
+        self.inner.reviews().remove(&self.run_id);
+        // Its grant ends too when the caller went away half-way (a no-op once ended).
+        self.inner.egress.end_run(&self.run_id);
+    }
+}
+
+/// How a review's wait ended.
+enum Waited {
+    Answered(Result<ReviewAnswer, crate::agent::AgentError>),
+    /// The time limit passed; the review was cancelled and has ended.
+    TimedOut,
+}
 
 impl Core {
     /// `review_consent`: records that the person turns design reviews on for the provider and
@@ -102,7 +136,10 @@ impl Core {
         let stored = review::stored(&self.inner.store, project_id, version)
             .ok()
             .flatten()?;
-        let text = review::input_text(result, proven);
+        let built = self.inner.store.version(project_id, version).ok()?;
+        let transcript = self.inner.store.transcript(project_id).ok()?;
+        let asked = review::maker_asked(&transcript, built.created_at_ms);
+        let text = review::input_text(result, proven, &asked);
         review::shown(
             &stored,
             &review::input_hash(project_id, version, result, &text),
@@ -111,18 +148,32 @@ impl Core {
     }
 
     /// `review_run`: a design review of version `version` of a project (the one the print job
-    /// at hand is bound to), by the model chosen now, on the person's click. It needs their agreement for that provider and
-    /// model ([`review::consented`]). One request: the version's pictures and text as
+    /// at hand is bound to), by the model chosen now, on the person's click. `run_id` is a
+    /// new UUID the caller chose, so that it can stop the review with `run_cancel`. It needs
+    /// their agreement for that provider and model ([`review::consented`]), and at most
+    /// [`review::REVIEWS_PER_DAY`] reviews may have started on this installation in the last
+    /// 24 hours ([`review::ceiling`]). One request: the version's pictures and text as
     /// [`review::input_text`] builds them, the fixed instructions, effort medium, at most
     /// [`REVIEW_MAX_TOKENS`] tokens out. The answer is read strictly and kept as an audit
-    /// entry; a review that could not run (no agreement, no pictures, the agent failed) keeps
-    /// nothing. Nothing of it changes the job, its checks or the confirmation's gate.
+    /// entry; a review that could not run (no agreement, no pictures, the agent failed) or
+    /// was stopped (its time limit, `run_cancel`, its project closed) keeps nothing but the
+    /// record that it started. Nothing of it changes the job, its checks or the
+    /// confirmation's gate.
     pub async fn review_run(
         &self,
         project_id: &str,
         version: u32,
+        run_id: &str,
     ) -> Result<DesignReview, CoreError> {
         let inner = &self.inner;
+        if !is_valid_id(run_id)
+            || inner.runs().contains_key(run_id)
+            || inner.reviews().contains_key(run_id)
+        {
+            return Err(CoreError::InvalidInput(
+                "a review needs a new run id (a UUID)".to_owned(),
+            ));
+        }
         let settings = inner.modeler.settings()?;
         let provider = settings.provider.clone().ok_or_else(|| {
             CoreError::NotConfigured(
@@ -141,11 +192,18 @@ impl Core {
                 crate::research::plain(&provider.model, 64)
             )));
         }
+        let now = now_ms();
+        let started = inner
+            .store
+            .audit_times(review::START_KIND, now - review::DAY_MS)?;
+        review::ceiling(&started, now).map_err(CoreError::InvalidInput)?;
         let project_id = inner.store.project(project_id)?.id;
         let detail = inner.modeler.version_detail(&project_id, version)?;
         let result = detail.result;
         let (_, proven) = inner.modeler.guesses_of(&project_id, version, &result);
-        let text = review::input_text(&result, &proven);
+        let transcript = inner.store.transcript(&project_id)?;
+        let asked = review::maker_asked(&transcript, detail.version.created_at_ms);
+        let text = review::input_text(&result, &proven, &asked);
         let hash = review::input_hash(&project_id, version, &result, &text);
         let (views, _) = review::views_for(&result);
 
@@ -180,7 +238,7 @@ impl Core {
             images.extend(cut.into_iter().map(|cut| (name.to_owned(), cut.png)));
         }
 
-        let run_id = new_id();
+        let run_id = run_id.to_owned();
         let grant = inner
             .egress
             .begin_run_with_effort(
@@ -220,19 +278,45 @@ impl Core {
                 return Err(error.into());
             }
         };
-        let waited = tokio::time::timeout(REVIEW_WALL, run.wait()).await;
+        // Counted against the ceiling from here on, whatever the review's outcome.
+        let _ = inner.store.audit(NewAudit {
+            kind: review::START_KIND,
+            name: format!("v{version}"),
+            project_id: Some(project_id.clone()),
+            run_id: Some(run_id.clone()),
+            outcome: "started".to_owned(),
+            detail: json!({"provider": provider.kind.as_str(), "model": provider.model}),
+            ..NewAudit::default()
+        });
+        let cancel = run.cancel_handle();
+        let listed = ListedReview::new(inner, &run_id, &project_id, cancel.clone());
+        let wall = inner.review_wall();
+        // Dropping this future (the caller went away) drops the run, which stops the agent
+        // and its request.
+        let wait = run.wait();
+        tokio::pin!(wait);
+        let waited = tokio::select! {
+            answered = &mut wait => Waited::Answered(answered),
+            () = tokio::time::sleep(wall) => {
+                // Asked to stop, then killed after the grace period: its request ends with it.
+                cancel.cancel();
+                let _ = wait.await;
+                Waited::TimedOut
+            }
+        };
         let totals = inner.egress.end_run(&run_id);
+        drop(listed);
         drop(reservation);
         let answer: ReviewAnswer = match waited {
-            Ok(Ok(answer)) if !answer.cancelled => answer,
-            Ok(Ok(_)) => {
+            Waited::Answered(Ok(answer)) if !answer.cancelled => answer,
+            Waited::Answered(Ok(_)) => {
                 return Err(CoreError::InvalidInput("the review was stopped".to_owned()));
             }
-            Ok(Err(error)) => return Err(error.into()),
-            Err(_) => {
+            Waited::Answered(Err(error)) => return Err(error.into()),
+            Waited::TimedOut => {
                 return Err(CoreError::Setup(format!(
                     "the review took longer than {} seconds and was stopped",
-                    REVIEW_WALL.as_secs()
+                    wall.as_secs()
                 )));
             }
         };

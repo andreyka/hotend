@@ -193,9 +193,10 @@ export const commands = {
 	review_consent_withdraw: (options?: InvokeOptions) => __TAURI_INVOKE<null>("review_consent_withdraw", undefined, options),
 	/**
 	 *  A design review of a version by the chosen model, on the person's click. Needs their
-	 *  agreement; the doubts it returns never block anything.
+	 *  agreement; the doubts it returns never block anything. `run_id` is a new UUID the
+	 *  window chose: `run_cancel` with it stops the review.
 	 */
-	review_run: (projectId: string, version: number, options?: InvokeOptions) => __TAURI_INVOKE<DesignReview>("review_run", { projectId, version }, options),
+	review_run: (projectId: string, version: number, runId: string, options?: InvokeOptions) => __TAURI_INVOKE<DesignReview>("review_run", { projectId, version, runId }, options),
 	/**  A project's web research: its state, and what it used and has left of each cap. */
 	research_status: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<ResearchStatus>("research_status", { projectId }, options),
 	/**

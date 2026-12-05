@@ -733,11 +733,18 @@ impl Shell {
 
     /// A design review of a version by the chosen model, on the person's click; it needs
     /// their agreement, given in the native dialog. Its doubts never block anything.
-    pub async fn review_run(&self, project_id: String, version: u32) -> Outcome<DesignReview> {
+    /// `run_id` is a new UUID the window chose, so that `run_cancel` can stop the review
+    /// when the person leaves the project.
+    pub async fn review_run(
+        &self,
+        project_id: String,
+        version: u32,
+        run_id: String,
+    ) -> Outcome<DesignReview> {
         // On the heap: the review's future is large, and the command table's dispatcher holds
         // the largest of its commands' futures.
         let core = self.core()?;
-        Ok(Box::pin(core.review_run(&project_id, version)).await?)
+        Ok(Box::pin(core.review_run(&project_id, version, &run_id)).await?)
     }
 
     /// Withdraws the agreement (for the chosen source; any agreement ends with it).

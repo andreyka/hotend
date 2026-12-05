@@ -23,6 +23,11 @@ const CASE: &str = include_str!("../../../python/hotend_fit/recipes/device_case.
 /// Stands for the hidden checks of the later scored set: kept beside the project, in its name,
 /// in its conversation and in the script's own comment, and never in what a review sends.
 const MARKER: &str = "SCORED-SET-HIDDEN-CHECK-51c0";
+/// The maker's own words: sent with the review.
+const ASKED: &str = "MAKER-ASKED-a phone case whose lip keeps the phone in";
+/// The assistant's reply, and a message sent after the version was built: never sent.
+const REPLY: &str = "ASSISTANT-REPLY-MARKER-93ab";
+const LATER: &str = "MAKER-LATER-MARKER-5d1e";
 
 /// One streamed Anthropic answer that ends with `stop_reason`.
 fn answer(text: Option<&str>, stop_reason: &str) -> Reply {
@@ -111,12 +116,25 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
         .await
         .unwrap()
         .id;
+    let store = core.store_for_tests();
+    let said = crate::util::new_id();
+    store
+        .append_transcript(&project, &said, "user", ASKED)
+        .unwrap();
+    store
+        .append_transcript(&project, &said, "assistant", &format!("{REPLY} {MARKER}"))
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let code = format!("# {MARKER}\n{CASE}");
     let report = core
         .model_build(&project, &code, BTreeMap::new(), MARKER)
         .await
         .unwrap();
     let version = report.version.expect("the case built").number;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    store
+        .append_transcript(&project, &crate::util::new_id(), "user", LATER)
+        .unwrap();
     std::fs::write(
         tmp.path().join("hidden_checks.json"),
         json!({"marker": MARKER}).to_string(),
@@ -124,7 +142,10 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
     .unwrap();
 
     // Off until the person turns it on: nothing is sent.
-    let refused = core.review_run(&project, version).await.unwrap_err();
+    let refused = core
+        .review_run(&project, version, &crate::util::new_id())
+        .await
+        .unwrap_err();
     assert!(
         matches!(refused, CoreError::NotConfigured(_)),
         "{refused:?}"
@@ -150,7 +171,10 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
          "where": "elsewhere"},
     ]});
     upstream.queue(answer(Some(&findings.to_string()), "end_turn"));
-    let design = core.review_run(&project, version).await.unwrap();
+    let design = core
+        .review_run(&project, version, &crate::util::new_id())
+        .await
+        .unwrap();
     assert_eq!(design.outcome, "ok");
     assert_eq!(design.doubts(), 2);
     assert_eq!(design.findings[0].place.as_deref(), Some("section XZ"));
@@ -175,6 +199,14 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
         !sent.contains(MARKER),
         "the review sent something it must not"
     );
+    assert!(
+        !sent.contains(REPLY),
+        "the review sent the assistant's reply"
+    );
+    assert!(
+        !sent.contains(LATER),
+        "the review sent a message newer than the version"
+    );
     let body: Value = serde_json::from_str(&sent).unwrap();
     assert_eq!(system_text(&body), REVIEW_PROMPT);
     assert_eq!(body["max_tokens"], json!(8000));
@@ -191,6 +223,11 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
     );
     assert!(texts[0].starts_with("Kind: case."), "{}", texts[0]);
     assert!(texts[0].contains("What it must do"), "{}", texts[0]);
+    assert!(
+        texts[0].contains(&format!("{}\n- \"{ASKED}\"\n", review::ASKED_HEADING)),
+        "{}",
+        texts[0]
+    );
     let images = content.iter().filter(|b| b["type"] == "image").count();
     assert_eq!(images, views.len() + 2);
 
@@ -204,11 +241,17 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
     // A refusal and a cut answer keep no doubts; the newest review is the one shown.
     upstream.queue(answer(None, "refusal"));
     assert_eq!(
-        core.review_run(&project, version).await.unwrap().outcome,
+        core.review_run(&project, version, &crate::util::new_id())
+            .await
+            .unwrap()
+            .outcome,
         "refused"
     );
     upstream.queue(answer(Some("{\"findings\": [{\"row\""), "max_tokens"));
-    let cut = core.review_run(&project, version).await.unwrap();
+    let cut = core
+        .review_run(&project, version, &crate::util::new_id())
+        .await
+        .unwrap();
     assert_eq!((cut.outcome.as_str(), cut.doubts()), ("cut", 0));
     let shown = core
         .design_review_of(&project, version, &detail.result, &[])
@@ -217,6 +260,218 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
 
     // Turned off again: nothing more is sent.
     core.review_consent(false).await.unwrap();
-    assert!(core.review_run(&project, version).await.is_err());
+    assert!(
+        core.review_run(&project, version, &crate::util::new_id())
+            .await
+            .is_err()
+    );
     assert_eq!(upstream.seen().len(), 3);
+}
+
+/// A streamed Anthropic answer that begins and then never ends.
+fn begun() -> Vec<Vec<u8>> {
+    let start = json!({"type": "message_start", "message": {
+        "id": "msg_2", "type": "message", "role": "assistant", "model": "claude-fable-5-2",
+        "content": [], "stop_reason": null, "stop_sequence": null,
+        "usage": {"input_tokens": 7900, "output_tokens": 1}}});
+    let block = json!({"type": "content_block_start", "index": 0,
+                       "content_block": {"type": "text", "text": ""}});
+    [start, block]
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap()
+            )
+        })
+        .map(String::into_bytes)
+        .collect()
+}
+
+/// Waits up to `seconds` for `done`.
+async fn within(seconds: u64, done: impl Fn() -> bool) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while std::time::Instant::now() < until {
+        if done() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    done()
+}
+
+/// What shows a stopped review really stopped: the provider was hung up on and the agent
+/// process is gone (its folder is removed after it exits).
+async fn stopped(hung_up: &std::sync::atomic::AtomicBool, jobs: &std::path::Path, run_id: &str) {
+    assert!(
+        within(20, || hung_up.load(std::sync::atomic::Ordering::SeqCst)).await,
+        "the provider's answer is still being read"
+    );
+    assert!(
+        within(20, || !jobs.join(run_id).exists()).await,
+        "the agent process of {run_id} is still there"
+    );
+}
+
+#[tokio::test]
+async fn a_review_stops_at_the_ceiling_its_time_limit_and_when_its_caller_goes() {
+    let test = "a_review_stops_at_the_ceiling_its_time_limit_and_when_its_caller_goes";
+    let Some(runtime) = sandboxed_python(test).await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let jobs = tmp.path().join("jobs");
+    let secrets = Arc::new(MemorySecretStore::default());
+    secrets
+        .set(
+            &provider_key_name(ProviderKind::Anthropic),
+            Secret::new(KEY),
+        )
+        .unwrap();
+    let upstream = spawn_upstream().await;
+    let config = CoreConfig {
+        data_dir: Some(tmp.path().to_path_buf()),
+        agent: Some(AgentCommand::python_module(&runtime)),
+        runtime: Some(runtime),
+        agent_limits: AgentLimits::default(),
+        ..CoreConfig::default()
+    };
+    let core = Core::open_with_upstream_for_tests(config, secrets, &upstream.origin)
+        .await
+        .unwrap();
+    let settings = Settings {
+        provider: Some(ProviderSettings {
+            kind: ProviderKind::Anthropic,
+            model: "claude-fable-5-2".into(),
+        }),
+        ..Settings::default()
+    };
+    core.settings_set(settings).await.unwrap();
+    let project = core.project_create("stand").await.unwrap().id;
+    let report = core
+        .model_build(&project, CASE, BTreeMap::new(), "")
+        .await
+        .unwrap();
+    let version = report.version.expect("the case built").number;
+    core.review_consent(true).await.unwrap();
+    let store = core.store_for_tests();
+
+    // A run id must be a new UUID.
+    let bad = core
+        .review_run(&project, version, "../x")
+        .await
+        .unwrap_err();
+    assert!(matches!(bad, CoreError::InvalidInput(_)), "{bad:?}");
+
+    // Twenty started in the last minutes (of any project and outcome): the next is refused
+    // before anything is rendered or sent, and the refusal says when.
+    for _ in 0..review::REVIEWS_PER_DAY {
+        store
+            .audit(crate::store::NewAudit {
+                kind: review::START_KIND,
+                name: "v1".to_owned(),
+                outcome: "started".to_owned(),
+                ..crate::store::NewAudit::default()
+            })
+            .unwrap();
+    }
+    let refused = core
+        .review_run(&project, version, &crate::util::new_id())
+        .await
+        .unwrap_err();
+    let CoreError::InvalidInput(sentence) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(
+        sentence.starts_with("Hotend starts at most 20 design reviews"),
+        "{sentence}"
+    );
+    assert!(sentence.ends_with("possible in 24 hours."), "{sentence}");
+    // The clock moves 23 and a half hours on (the starts move back as far): still refused.
+    let minute = 60_000;
+    store.shift_audit_for_tests(review::START_KIND, -(review::DAY_MS - 30 * minute));
+    let refused = core
+        .review_run(&project, version, &crate::util::new_id())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.ends_with("possible in 30 minutes."), "{refused}");
+    assert!(upstream.seen().is_empty());
+    // Half an hour more: they no longer count.
+    store.shift_audit_for_tests(review::START_KIND, -31 * minute);
+
+    // Past its time limit (shortened here) the review is cancelled: its request to the
+    // provider ends and the agent process exits, well before the provider would answer.
+    core.set_review_wall_for_tests(std::time::Duration::from_secs(3));
+    let hung_up = upstream.queue_stall(begun());
+    let run_id = crate::util::new_id();
+    let began = std::time::Instant::now();
+    let late = core
+        .review_run(&project, version, &run_id)
+        .await
+        .unwrap_err();
+    assert!(
+        late.to_string()
+            .contains("took longer than 3 seconds and was stopped"),
+        "{late:?}"
+    );
+    assert!(began.elapsed() < std::time::Duration::from_secs(60));
+    stopped(&hung_up, &jobs, &run_id).await;
+    assert_eq!(upstream.seen().len(), 1);
+    core.set_review_wall_for_tests(std::time::Duration::from_secs(600));
+
+    // The person leaves the project (the window's run_cancel, then the core's own call).
+    for close in ["run_cancel", "project_closed"] {
+        let hung_up = upstream.queue_stall(begun());
+        let run_id = crate::util::new_id();
+        let seen = upstream.seen().len();
+        let review = {
+            let (core, project, run_id) = (core.clone(), project.clone(), run_id.clone());
+            tokio::spawn(async move { core.review_run(&project, version, &run_id).await })
+        };
+        assert!(
+            within(120, || upstream.seen().len() > seen).await,
+            "{close}: nothing sent"
+        );
+        if close == "run_cancel" {
+            assert!(core.run_cancel(&run_id).await);
+        } else {
+            core.project_closed(&project);
+        }
+        let answer = review.await.unwrap().unwrap_err();
+        assert!(
+            answer.to_string().contains("was stopped"),
+            "{close}: {answer:?}"
+        );
+        stopped(&hung_up, &jobs, &run_id).await;
+        assert!(!core.run_cancel(&run_id).await, "{close}: still listed");
+    }
+
+    // The window closes: its call is dropped half-way, and that stops the review too.
+    let hung_up = upstream.queue_stall(begun());
+    let run_id = crate::util::new_id();
+    let seen = upstream.seen().len();
+    {
+        let review = core.review_run(&project, version, &run_id);
+        tokio::pin!(review);
+        let sent = async {
+            while upstream.seen().len() == seen {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        tokio::select! {
+            _ = &mut review => panic!("the review ended by itself"),
+            () = sent => {}
+        }
+    }
+    stopped(&hung_up, &jobs, &run_id).await;
+    assert!(!core.run_cancel(&run_id).await);
+
+    // Four started, each counted, none kept as a review.
+    let now = crate::util::now_ms();
+    let started = store
+        .audit_times(review::START_KIND, now - review::DAY_MS)
+        .unwrap();
+    assert_eq!(started.len(), 4);
+    assert!(review::stored(store, &project, version).unwrap().is_none());
 }

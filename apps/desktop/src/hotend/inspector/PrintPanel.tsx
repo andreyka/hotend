@@ -23,7 +23,7 @@ import type {
   UseTable,
   UseTableRow,
 } from "@/lib/core";
-import { usePending } from "@/host/core-context";
+import { useCore, usePending } from "@/host/core-context";
 import { cn } from "@/lib/utils";
 
 import { AmsList, Swatch } from "../Ams";
@@ -634,6 +634,8 @@ export interface DesignReviewActions {
   /** Turns reviews on in the shell's own dialog; true when the person agreed there. */
   consent(): Promise<boolean>;
   run(): Promise<DesignReview>;
+  /** Stops a review still running: the person left the project before it ended. */
+  stop(): void;
   send(message: string): Promise<void>;
 }
 
@@ -664,6 +666,18 @@ export function DesignReviewView({
   const [state, setState] = useState<"idle" | "running" | "declined" | "preview" | "sending" | "sent">("idle");
   const [failure, setFailure] = useState<string | null>(null);
   const [consented, setConsented] = useState(offer?.consented ?? false);
+  // A review still running when the panel goes away (the project was left) is stopped.
+  const running = useRef(false);
+  const stop = useRef(actions.stop);
+  useEffect(() => {
+    stop.current = actions.stop;
+  });
+  useEffect(
+    () => () => {
+      if (running.current) stop.current();
+    },
+    [],
+  );
   if (offer === null && shown === null) return null;
   const review = async () => {
     setFailure(null);
@@ -676,11 +690,14 @@ export function DesignReviewView({
         setConsented(true);
       }
       setState("running");
+      running.current = true;
       setRan(await actions.run());
       setState("idle");
     } catch (thrown) {
       setFailure(failureOf(thrown));
       setState("idle");
+    } finally {
+      running.current = false;
     }
   };
   const message = shown?.message ?? null;
@@ -778,7 +795,9 @@ export function DesignReviewView({
 /** The design review of the job's version, with the shell's commands and the conversation. */
 function DesignReviewSection({ review }: { review: PrintReview }) {
   const pending = usePending();
+  const core = useCore();
   const sendMessage = useHotend((state) => state.sendMessage);
+  const runId = useRef<string | null>(null);
   const { project_id: projectId, version } = review.job;
   return (
     <DesignReviewView
@@ -787,7 +806,14 @@ function DesignReviewSection({ review }: { review: PrintReview }) {
       offer={pending.available ? (review.review_offer ?? null) : null}
       actions={{
         consent: async () => (await pending.review_consent_ask(projectId, version)).agreed,
-        run: () => pending.review_run(projectId, version),
+        run: () => {
+          const id = crypto.randomUUID();
+          runId.current = id;
+          return pending.review_run(projectId, version, id);
+        },
+        stop: () => {
+          if (runId.current !== null) void core.run_cancel(runId.current).catch(() => false);
+        },
         send: (message) => sendMessage(message),
       }}
     />

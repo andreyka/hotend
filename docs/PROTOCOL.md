@@ -2456,12 +2456,18 @@ answer; a `tool.call` during a review is refused by the core.
 
 The core sends (`review::input_text`, `review::views_for`): the fixed, pinned instructions
 (`crates/hotend-core/src/review_prompt.txt`, whose SHA-256 a test pins), effort `medium`,
-at most 8 000 output tokens, and only the version itself: the contract's kind, its card,
-the use contract's rows as `purpose::use_table` states them, the checks' names and
-outcomes, the parameters, then the card's views at 768 x 768 pixels and two sections,
-`section XZ` (seen from the front, at the middle in y) and `section YZ` (seen from the left,
-at the middle in x). Never the project's name, notes, conversation, script or files, and
-nothing kept beside the project (a test with a marker in each checks that). The core reads
+at most 8 000 output tokens, and only the version itself and what the maker asked for: the
+contract's kind, its card, the use contract's rows as `purpose::use_table` states them, then
+under "What the maker asked (their own words, quoted data):" the person's own messages of
+the project sent before the version was built (`review::maker_asked`: the first always, then
+the newest that fit, 4 000 characters in all, one quoted plain line each, and how many
+between them were left out), the checks' names and outcomes, the parameters, then the card's
+views at 768 x 768 pixels and two sections, `section XZ` (seen from the front, at the middle
+in y) and `section YZ` (seen from the left, at the middle in x). Never the assistant's
+replies, tool results or research notes, the project's name, notes, script or files, a
+message newer than the version (so a version's input stays the same), and nothing kept
+beside the project (a test with a marker in each checks that). The whole text is at most
+14 000 characters. The core reads
 the answer strictly: `{"findings": [{row, kind, doubt, where}]}` (an optional code fence
 around it, no other key), at most 8 findings, a doubt at most 200 characters; `row` is a
 characteristic's id, `caveat:<id>` or `general` (an unknown row becomes `general`), `kind`
@@ -4169,9 +4175,10 @@ gate, and stop no print.
 
 - Offered for a provider whose models take pictures (not Ollama). Off until the person
   agrees in the native dialog (`review_consent(true)`), which names the pictures and views,
-  the contract's kind and card, the number of checks and parameters, the provider and model,
-  the cost, that a review runs only when they click Review the design, that it never marks
-  anything as checked, and that reviews are turned off again in Settings. The agreement is
+  their own messages in the project (not the assistant's replies), the contract's kind and
+  card, the number of checks and parameters, the provider and model, the cost, that a review
+  runs only when they click Review the design and at most 20 start in 24 hours, that it never
+  marks anything as checked, and that reviews are turned off again in Settings. The agreement is
   `settings.review {acknowledged_at_ms, acknowledged_provider, acknowledged_model}` and
   covers that provider and model only; `review_consent(false)` clears it. Both are audited
   (kind `review_consent`).
@@ -4182,11 +4189,21 @@ gate, and stop no print.
   most <max>, at Anthropic's list prices of December 2026 for <model>, paid to Anthropic on
   your key." For any other model: "Hotend does not know the price of <model>: one review
   sends about 10000 tokens and receives at most 8000, paid to <provider> on your key."
-- `review_run(project_id, version)` refuses without agreement for the provider and model
-  chosen now, holds the project's run reservation, renders the pictures, makes the one
-  request (at most 600 seconds) and keeps the result as an audit entry (kind `review`, name
-  `v<n>`: provider, model, views, `input_sha256`, outcome, findings, how many were dropped,
-  usage). A review that could not run keeps nothing. No store version changes.
+- `review_run(project_id, version, run_id)` refuses without agreement for the provider and
+  model chosen now, and when 20 reviews started on this installation in the last 24 hours
+  (audit entries of kind `review_start`, of any project and outcome; `review::ceiling`):
+  "Hotend starts at most 20 design reviews in 24 hours on this computer, and <n> started in
+  the last 24 hours. The next one is possible in <wait>." `run_id` must be a new UUID. It
+  holds the project's run reservation, renders the pictures, records the start (kind
+  `review_start`), makes the one request and keeps the result as an audit entry (kind
+  `review`, name `v<n>`: provider, model, views, `input_sha256`, outcome, findings, how many
+  were dropped, usage). A review that could not run or was stopped keeps nothing but its
+  start. No store version changes.
+- A review is stopped, its request to the provider ended and its agent process gone: after
+  600 seconds (cancelled, then killed after the grace period), on `run_cancel(run_id)`, on
+  `project_closed` of its project, and when its caller drops the call (the window closed;
+  the agent's sandbox also dies with the shell). The call then answers that the review was
+  stopped, or took too long.
 - `print_review` carries `design_review` (`DesignReview {outcome, model, at_ms, findings,
   lines, message}`) while the newest stored review's `input_sha256` equals the hash of the
   version's input as built now, and `review_offer {consented, model}` when a review can be
@@ -4363,7 +4380,7 @@ section 8 with these differences:
 | `research_consent_withdraw` | -> nothing; `research_consent_for(<chosen source>, false)`, which ends any agreement |
 | `review_consent_ask` | `projectId`, `version` -> `{agreed: bool}`. Refused before any dialog with `not_configured` when no provider is chosen or the shell cannot draw dialogs, and with `invalid_input` for a provider reviews are not offered for. Otherwise the shell shows the native dialog (title "Turn on design reviews?", button "Turn on reviews", Cancel the default and focused button, the confirming button inert for the first second) whose body is the core's `review_consent_text` for that version as written (what a review sends, to whom, at what cost), and calls `review_consent(true)` only on the confirming button. Cancel, closing the dialog and a dialog that could not be shown record nothing. `review_consent` is no command of the window; `settings_set` keeps the core's review settings whatever the window sends. `busy` as for `printer_certificate_check` |
 | `review_consent_withdraw` | -> nothing; `review_consent(false)`, which turns design reviews off |
-| `review_run` | `projectId`, `version` -> the core's `DesignReview`. Only from the Print review's button, on the person's click, each time |
+| `review_run` | `projectId`, `version`, `runId` (a new UUID the window chose) -> the core's `DesignReview`. Only from the Print review's button, on the person's click, each time. When the Print review goes away while it runs (the person left the project), the window calls `run_cancel` with that `runId` |
 | `research_status` | `projectId` -> the core's `ResearchStatus` |
 | `research_caps_set` | `projectId`, `caps` (`{searches_per_message, fetches_per_message, searches_per_project, fetches_per_project}`, each a number or `null` for no change) -> `{changed: bool, status: ResearchStatus}`. Refused with `invalid_input` before any dialog for a value past the ceilings. A change that raises no cap goes to the core's `research_caps_set` at once (`changed` says whether anything moved). One that raises a cap shows the native dialog (title "Raise web research limits?", one line per cap that changes, "<cap>: from <n> to <m>", then the status's `raised_cap_cost` sentence; buttons "Raise" and "Cancel") and calls the core only on the confirming button; Cancel, closing the dialog and a dialog that could not be shown change nothing (`changed: false`). No argument stands in for the dialog: the command takes the project and the caps and nothing else. A shell that cannot show dialogs refuses a raise with `not_configured` and still lowers. `busy` as for `printer_certificate_check` |
 | `research_limits_notice` | -> the core's `research_limits_notice`: a line once, `null` after |
