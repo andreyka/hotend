@@ -1851,13 +1851,14 @@ pub struct LanPrinterStatus {
 }
 
 /// How a printer's report was tied to a handed-off job (`hotend_core::MatchedBy`): by the
-/// placed file's name, hash included, or by the job's label alone (the print may then not be
-/// the checked file).
+/// placed file's name, hash included, or by the job's label alone, or by that label without
+/// its eight hex digits (the print may then not be the checked file).
 #[derive(Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum MatchedBy {
     File,
     Name,
+    ShortName,
 }
 
 // ---- editable Bambu Studio projects ------------------------------------------------------

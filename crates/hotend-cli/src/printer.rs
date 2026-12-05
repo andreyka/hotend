@@ -250,12 +250,19 @@ pub fn status_lines(status: &LanPrinterStatus) -> Vec<String> {
         .as_deref()
         .map_or_else(|| "none reported".to_owned(), render::clean);
     lines.push(match (&status.job_id, &status.matched_name) {
-        (Some(id), Some(name)) if status.matched_by == Some(MatchedBy::Name) => format!(
-            "job:       {job} (the Hotend job {id} handed off to Bambu Connect, matched only by \
-             the name `{}` it was given, without the file's full hash: the print may not be \
-             the checked file)",
-            render::clean(name)
-        ),
+        (Some(id), Some(name)) if status.matched_by.is_some_and(MatchedBy::by_name) => {
+            let form = if status.matched_by == Some(MatchedBy::ShortName) {
+                "it was given, reported without the file's hash and without the eight hex \
+                 digits of its label"
+            } else {
+                "it was given, without the file's full hash"
+            };
+            format!(
+                "job:       {job} (the Hotend job {id} handed off to Bambu Connect, matched only \
+                 by the name `{}` {form}: the print may not be the checked file)",
+                render::clean(name)
+            )
+        }
         (Some(id), Some(name)) => format!(
             "job:       {job} (the Hotend job {id} handed off to Bambu Connect, matched by the \
              name `{}`)",
@@ -798,5 +805,12 @@ mod tests {
             "{lines}"
         );
         assert!(!lines.contains('\u{1b}'));
+        named.matched_by = Some(MatchedBy::ShortName);
+        let lines = status_lines(&named).join("\n");
+        assert!(
+            lines.contains("without the eight hex digits of its label")
+                && lines.contains("the print may not be the checked file"),
+            "{lines}"
+        );
     }
 }

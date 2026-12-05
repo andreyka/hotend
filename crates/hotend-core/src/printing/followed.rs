@@ -8,14 +8,18 @@
 //!   - by its file ([`MatchedBy::File`]): the name is that of the file a Bambu Connect
 //!     hand-off placed, and exactly one handed-off job has it. The file's name carries its
 //!     hash, so two jobs share it only when they hand off the same file;
-//!   - by its name ([`MatchedBy::Name`]): no placed file has the name, but it is the label
-//!     Hotend gave exactly one handed-off job of the last [`NAME_MATCH_DAYS`] days (the
-//!     placed file's name without its `-<32 hex>` hash). Bambu software was seen once
-//!     (2026-12-04) to report a job by `<label>.3mf`, the hash dropped. When the printer
-//!     reports a total layer count and the checked file's is known, the two must be equal;
-//!     unequal is no match, and a later report that makes them unequal ends the match.
-//!     Unknown on either side leaves the match on the name alone, and its words say so. A
-//!     name match is never called the checked file.
+//!   - by its name: no placed file has the name, but it is the label Hotend gave a
+//!     handed-off job of the last [`NAME_MATCH_DAYS`] days (the placed file's name without
+//!     its `-<32 hex>` hash, [`MatchedBy::Name`]) or, when no job has that label, the label
+//!     without its trailing `-<8 hex>` segment (`slug-vN`, [`MatchedBy::ShortName`]).
+//!     Bambu software was seen once (2026-12-04) to report a job by `<label>.3mf`, the hash
+//!     dropped; whether it drops only the last hash segment or every one that looks like a
+//!     hash is not known, so both forms are taken, and the form reported is shown (the next
+//!     print through Hotend tells the real rule). Among the candidates of a form, those
+//!     whose layer counts are known on both sides and unequal are dropped; exactly one left
+//!     matches, none or several is no match. A later report that makes the counts unequal
+//!     ends the match. Unknown on either side leaves the match on the name alone, and its
+//!     words say so. A name match is never called the checked file.
 //!
 //!   Anything else is the printer's status, shown as such and never claimed as Hotend's job.
 //! - Once a session's follower matched a job it stays with it: a later report naming
@@ -56,6 +60,16 @@ pub enum MatchedBy {
     File,
     /// The job's label alone, without the file's hash (and its layer count, when known).
     Name,
+    /// The job's label without its eight hex digits too (`slug-vN`), and its layer count
+    /// when known.
+    ShortName,
+}
+
+impl MatchedBy {
+    /// Whether the match rests on a name without the file's hash.
+    pub fn by_name(self) -> bool {
+        self != Self::File
+    }
 }
 
 /// A temperature and its target, °C.
@@ -120,6 +134,19 @@ pub(crate) fn label_of(key: &str) -> Option<&str> {
         .then_some(label)
 }
 
+/// A label without its trailing `-` and eight hex digits (`slug-vN-0a1b2c3d` to
+/// `slug-vN`), the form a printer may report when its software drops every segment that
+/// looks like a hash. `None` unless what is left ends in `-v` and a version number.
+pub(crate) fn short_label_of(label: &str) -> Option<&str> {
+    let (short, digits) = label.rsplit_once('-')?;
+    let (_, version) = short.rsplit_once("-v")?;
+    (digits.len() == 8
+        && digits.bytes().all(|b| b.is_ascii_hexdigit())
+        && !version.is_empty()
+        && version.bytes().all(|b| b.is_ascii_digit()))
+    .then_some(short)
+}
+
 /// The name the printer reports for its job: `subtask_name` when it gives one, else the
 /// stem of `gcode_file`. Never both: a report is matched by one name only.
 fn reported_key(status: &PrinterStatus) -> Option<String> {
@@ -178,7 +205,7 @@ impl Follower {
         }
         // A name match whose layer counts turn out unequal ends: the print is not that job.
         let unequal = self.matched.as_ref().is_some_and(|matched| {
-            matched.by == MatchedBy::Name
+            matched.by.by_name()
                 && !matched.ended
                 && name.as_deref() == Some(matched.name.as_str())
                 && !layers_agree(status.total_layers, matched.file_layers)
@@ -253,20 +280,38 @@ impl Follower {
         let by_file: Vec<_> = placed.iter().filter(|(_, _, key, _)| key == name).collect();
         let (found, by) = if by_file.is_empty() {
             let since = crate::util::now_ms() - NAME_MATCH_DAYS * DAY_MS;
-            let by_name: Vec<_> = placed
+            let recent: Vec<_> = placed
                 .iter()
-                .filter(|(_, at, key, _)| *at >= since && label_of(key) == Some(name))
+                .filter(|(_, at, _, _)| *at >= since)
+                .filter_map(|job| Some((job, label_of(&job.2)?)))
                 .collect();
-            (by_name, MatchedBy::Name)
+            let by_label: Vec<_> = recent
+                .iter()
+                .filter(|(_, label)| *label == name)
+                .map(|(job, _)| *job)
+                .collect();
+            let (candidates, by) = if by_label.is_empty() {
+                let short: Vec<_> = recent
+                    .iter()
+                    .filter(|(_, label)| short_label_of(label) == Some(name))
+                    .map(|(job, _)| *job)
+                    .collect();
+                (short, MatchedBy::ShortName)
+            } else {
+                (by_label, MatchedBy::Name)
+            };
+            // Candidates whose layer counts are known and unequal are not this print.
+            let agreeing: Vec<_> = candidates
+                .into_iter()
+                .filter(|(_, _, _, layers)| layers_agree(printer_layers, *layers))
+                .collect();
+            (agreeing, by)
         } else {
             (by_file, MatchedBy::File)
         };
         let [(job_id, _, _, file_layers)] = found.as_slice() else {
             return None;
         };
-        if by == MatchedBy::Name && !layers_agree(printer_layers, *file_layers) {
-            return None;
-        }
         Some(Matched {
             job_id: job_id.clone(),
             name: name.to_owned(),
@@ -376,7 +421,7 @@ impl Follower {
                  Hotend did not start this print and sends the printer nothing",
                 truncate(&matched.name, 120)
             ),
-            MatchedBy::Name => {
+            MatchedBy::Name | MatchedBy::ShortName => {
                 let layers = match (status.total_layers, matched.file_layers) {
                     (Some(layers), Some(_)) => format!(" and its layer count ({layers})"),
                     _ => " alone (the layer counts could not be compared)".to_owned(),
@@ -443,6 +488,21 @@ mod tests {
         assert_eq!(label_of(&format!("Box-v3-{}", &hash[1..])), None);
         assert_eq!(label_of(&format!("-{hash}")), None);
         assert_eq!(label_of(&format!("Box-{}", "g".repeat(32))), None);
+    }
+
+    #[test]
+    fn a_short_label_drops_the_eight_hex_after_the_version() {
+        assert_eq!(short_label_of("Box-v3-0a1b2c3d"), Some("Box-v3"));
+        assert_eq!(short_label_of("My_box_-v12-ABCDEF01"), Some("My_box_-v12"));
+        assert_eq!(
+            short_label_of("Box-v3"),
+            None,
+            "an old label has no hex to drop"
+        );
+        assert_eq!(short_label_of("Box-0a1b2c3d"), None, "no version before it");
+        assert_eq!(short_label_of("Box-v3-0a1b2c3"), None);
+        assert_eq!(short_label_of("Box-vx-0a1b2c3d"), None);
+        assert_eq!(short_label_of("Box-v3-0a1b2c3g"), None);
     }
 
     #[test]

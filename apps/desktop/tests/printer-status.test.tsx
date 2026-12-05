@@ -174,6 +174,14 @@ describe("the printer status of a handed-off print", () => {
     );
     expect(screen.getByTestId("followed").getAttribute("data-state")).toBe("following");
     expect(screen.getByTestId("followed-by-name").textContent).toBe(S.print.followed.byNameOnly);
+    cleanup();
+    await show(
+      standInPending({
+        printer_lan_get: vi.fn(() => Promise.resolve(setup())),
+        printer_watch_latest: vi.fn(() => Promise.resolve(status({ matched_by: "short_name", matched_name: "Print_2-v2" }))),
+      }),
+    );
+    expect(screen.getByTestId("followed-by-name").textContent).toBe(S.print.followed.byNameOnly);
   });
 
   it("follows the printer's reports as they come, and says when a report is not this job's", async () => {

@@ -1496,17 +1496,127 @@ mod tests {
             assert_eq!(core.print_status(job_id).await.unwrap().detail.phase, None);
         }
 
-        // A label is not a placed name: one job whose label is the printer's whole name
-        // with a hash on it is not matched by a name that only begins the same.
-        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[
+        // The short form against the same two: equal counts, and unknown on the printer's
+        // side, are not guessed at.
+        for report in [
             r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
                 "subtask_name": "Cup-v1", "total_layer_num": 12}}"#,
-        ])))
-        .unwrap();
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Cup-v1"}}"#,
+        ] {
+            core.printer_watch_source_for_tests(Box::new(Scripted::new(&[report])))
+                .unwrap();
+            assert!(
+                printer_jobs(&until_ended(&mut events).await)
+                    .iter()
+                    .all(Option::is_none)
+            );
+        }
+    }
+
+    /// The jobs a session's connected `Printer` events were matched to, and how.
+    fn matches(seen: &[CoreEvent]) -> Vec<(Option<String>, Option<MatchedBy>)> {
+        seen.iter()
+            .filter_map(|event| match event {
+                CoreEvent::Printer { status } if status.connected => {
+                    Some((status.job_id.clone(), status.matched_by))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_label_without_its_eight_hex_matches_the_one_job_whose_layers_agree() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        core.printer_lan_key_set(CODE.into()).await.unwrap();
+        core.printer_lan_set("192.168.1.50", SERIAL).await.unwrap();
+        let mut events = core.events();
+        let short = |layers: &str| {
+            format!(
+                r#"{{"print": {{"command": "push_status", "gcode_state": "RUNNING",
+                    "subtask_name": "Hook-v4"{layers}}}}}"#
+            )
+        };
+
+        // One new-label job: the short form matches it, and says it is a name match.
+        let one = handed_off_job_with_layers(
+            &core,
+            &format!("/h/Hook-v4-0a1b2c3d-{HASH_A}.gcode.3mf"),
+            1,
+            Some(30),
+        );
+        let report = short("");
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[report.as_str()])))
+            .unwrap();
+        let seen = until_ended(&mut events).await;
+        assert_eq!(
+            matches(&seen),
+            [(Some(one.clone()), Some(MatchedBy::ShortName))]
+        );
+        let message = core
+            .print_status(&one)
+            .await
+            .unwrap()
+            .detail
+            .message
+            .unwrap();
         assert!(
-            printer_jobs(&until_ended(&mut events).await)
-                .iter()
-                .all(Option::is_none)
+            message.contains("matched only by the job name `Hook-v4` alone")
+                && message.contains("the print may not be the checked file"),
+            "{message}"
+        );
+
+        // A second slice of the same version with another layer count: the one whose count
+        // agrees matches.
+        let other = handed_off_job_with_layers(
+            &core,
+            &format!("/h/Hook-v4-99887766-{HASH_B}.gcode.3mf"),
+            2,
+            Some(31),
+        );
+        for (layers, job) in [(30, &one), (31, &other)] {
+            let report = short(&format!(r#", "total_layer_num": {layers}"#));
+            core.printer_watch_source_for_tests(Box::new(Scripted::new(&[report.as_str()])))
+                .unwrap();
+            let seen = until_ended(&mut events).await;
+            assert_eq!(
+                matches(&seen),
+                [(Some(job.clone()), Some(MatchedBy::ShortName))]
+            );
+        }
+        // Unknown on the printer's side: two candidates, no guess.
+        let report = short("");
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[report.as_str()])))
+            .unwrap();
+        assert_eq!(matches(&until_ended(&mut events).await), [(None, None)]);
+
+        // The full label and the full file name keep their precedence.
+        let full = handed_off_job_with_layers(
+            &core,
+            &format!("/h/Hook-v4-{HASH_A}.gcode.3mf"),
+            3,
+            Some(31),
+        );
+        let report = short(r#", "total_layer_num": 31"#);
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[report.as_str()])))
+            .unwrap();
+        assert_eq!(
+            matches(&until_ended(&mut events).await),
+            [(Some(full.clone()), Some(MatchedBy::Name))],
+            "an old-style job labelled `Hook-v4` is a full-label match"
+        );
+        let file = format!(
+            r#"{{"print": {{"command": "push_status", "gcode_state": "RUNNING",
+                "subtask_name": "Hook-v4-99887766-{HASH_B}", "total_layer_num": 99}}}}"#
+        );
+        core.printer_watch_source_for_tests(Box::new(Scripted::new(&[file.as_str()])))
+            .unwrap();
+        assert_eq!(
+            matches(&until_ended(&mut events).await),
+            [(Some(other.clone()), Some(MatchedBy::File))],
+            "the placed file's name needs no layer count"
         );
     }
 }

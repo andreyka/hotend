@@ -775,10 +775,10 @@ export type LintSeverity = "error" | "warning";
 
 /**
  *  How a printer's report was tied to a handed-off job (`hotend_core::MatchedBy`): by the
- *  placed file's name, hash included, or by the job's label alone (the print may then not be
- *  the checked file).
+ *  placed file's name, hash included, or by the job's label alone, or by that label without
+ *  its eight hex digits (the print may then not be the checked file).
  */
-export type MatchedBy = "file" | "name";
+export type MatchedBy = "file" | "name" | "short_name";
 
 export type MaterialContext = {
 	id: string,
