@@ -56,6 +56,8 @@ export const S = {
     printing: (percent: number | null) => (percent === null ? "Printing" : `Printing ${percent}\u00a0%`),
     simulatedPrint: (percent: number | null) => (percent === null ? "Simulated print" : `Simulated print · ${percent}\u00a0%`),
     working: "Hotend is working…",
+    // A job of the project asks for a report: the printer reported its end.
+    reportAsked: "The printer reports a print ended: report it",
   },
   stages: { design: "Design", prepare: "Prepare", print: "Print", switch: "Stage" },
   marks: {

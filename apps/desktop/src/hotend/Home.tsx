@@ -89,7 +89,8 @@ function Card({ project, card, now }: { project: Project; card: CardInfo | undef
   const live = useHotend((state) => Object.values(state.live).find((job) => job.project_id === project.id) ?? null);
   const working = useHotend((state) => state.runs[project.id]?.status === "running");
   const printing = live ?? card?.printing ?? null;
-  const to = `/hotend/p/${project.id}/${printing && !working ? "print" : "design"}`;
+  const asks = !working && printing === null && (card?.asks.length ?? 0) > 0;
+  const to = `/hotend/p/${project.id}/${(printing || asks) && !working ? "print" : "design"}`;
   return (
     <li className="group relative" data-testid="project-card">
       <Link
@@ -106,7 +107,7 @@ function Card({ project, card, now }: { project: Project; card: CardInfo | undef
           <p
             className="t-ui flex h-5 items-center gap-1.5 text-app-text-2"
             data-testid="card-status"
-            data-state={working ? "working" : printing ? "printing" : undefined}
+            data-state={working ? "working" : printing ? "printing" : asks ? "asks-report" : undefined}
           >
             {working ? (
               <>
@@ -125,6 +126,11 @@ function Card({ project, card, now }: { project: Project; card: CardInfo | undef
                   <span className="num truncate">{S.card.printing(printing.detail.progress_percent)}</span>
                 </>
               )
+            ) : asks ? (
+              <>
+                <StatusIcon kind="question" />
+                <span className="truncate">{S.card.reportAsked}</span>
+              </>
             ) : card === undefined ? null : card.status === null ? (
               S.card.nothing
             ) : (

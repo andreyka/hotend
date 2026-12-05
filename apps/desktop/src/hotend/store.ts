@@ -60,7 +60,12 @@ export type CardInfo = {
   version: number | null;
   status: { kind: VerdictKind; text: string } | null;
   printing: PrintJob | null;
+  /** The jobs that ask for a report now: the printer reported their end, nobody reported yet. */
+  asks: readonly string[];
 };
+
+/** Whether the window asks a report of this job now (PrintReport's `askedReport`). */
+const asksReport = (job: PrintJob) => job.asks_report === true && job.detail.printer_end != null;
 
 /** `again`: no size changed; the version is built again as it is (after a calibration). */
 export type Rebuild = { name: string; label: string; unit: string; value: number; since: number; again?: boolean };
@@ -621,6 +626,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
           version: project.current_version,
           status: detail ? statusLine(proofOf(detail.result, detail.proven ?? [])) : null,
           printing: jobs.find((job) => ACTIVE_JOB.has(job.status)) ?? null,
+          asks: jobs.filter(asksReport).map((job) => job.id),
         };
         set((state) => ({ cards: { ...state.cards, [project.id]: card } }));
       } catch {
@@ -1258,7 +1264,14 @@ export function createHotendStore(client: CoreClient): HotendStore {
                     : [next, ...state.jobs]
                   : state.jobs,
               cards: card
-                ? { ...state.cards, [next.project_id]: { ...card, printing: ACTIVE_JOB.has(next.status) ? next : null } }
+                ? {
+                    ...state.cards,
+                    [next.project_id]: {
+                      ...card,
+                      printing: ACTIVE_JOB.has(next.status) ? next : null,
+                      asks: [...card.asks.filter((id) => id !== next.id), ...(asksReport(next) ? [next.id] : [])],
+                    },
+                  }
                 : state.cards,
             };
           });
