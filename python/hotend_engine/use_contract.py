@@ -227,10 +227,33 @@ def _heat(checks: list[dict], requirement: Any) -> Answer:
 
 
 # requirement kind -> aspect -> reader; `None` is the requirement's own `met`.
+def _stability(checks: list[dict], requirement: Any) -> Answer:
+    """The stability row: met at a sparse and a solid print; at one only, on a guess (the
+    fill decides it); a weight that is not verified is a guess too."""
+    row = _contract_row(checks, requirement.id)
+    if row is None:
+        return NOTHING
+    found = _data(row).get("stability") or {}
+    if found.get("cannot"):
+        return Answer(None, [row], cannot=str(found["cannot"]))
+    met, guesses, step = _data(row).get("met"), [], None
+    if found.get("one_fill"):
+        held = ", ".join(str(fill) for fill in found.get("holds_at") or [])
+        guesses.append(f"it stays up at {held} of solid only: the print's fill decides it")
+        step = "print it solid, or widen or weight the base"
+    if found.get("mass_provenance") not in ("measured", "standard", "verified", "calibrated"):
+        guesses.append(f"the weight of {requirement.reference} is a guess")
+        step = step or f"weigh the {requirement.reference} and give its weight"
+    if met is False:
+        step = "widen the base, or bring the thing's weight over it"
+    return Answer(met, [row], tuple(guesses), step)
+
+
 READERS: dict[str, dict[str | None, Reader]] = {
     "reference_fit": {None: _own, "hold": _hold, "way_out": _way_out,
                       "keep_outs": _keep_outs, "room": _room},
     "heat_limit": {None: _heat},
+    "stability": {None: _stability},
 }
 
 
@@ -336,7 +359,7 @@ def _requirement_state(item: Any, requirement: Any, checks: list[dict], specs: d
     body = _body_unverified(requirement, checks, proof.aspect)
     if not _guesses(requirement, answer, specs, body, proof.aspect):
         return CHECKED, by, None
-    if requirement.kind == "heat_limit":
+    if requirement.kind == "heat_limit" or (requirement.kind == "stability" and answer.next):
         return ON_GUESS, by, answer.next
     state, by, step = _on_guess(requirement, answer, body, by, specs, test_pieces)
     return state, by, (f"{step}; {answer.hint}" if answer.hint else step)
@@ -357,6 +380,8 @@ def _on_guess(requirement: Any, answer: Answer, body: list[str], by: str, specs:
         words = guessed + [f"the {SIZE_WORDS.get(name, name)} of {requirement.reference}"
                            for name in others]
         return ON_GUESS, by, "measure " + ", ".join(words)
+    if requirement.kind == "stability":
+        return ON_GUESS, by, "stand the print with the thing on it and tap the top"
     return ON_GUESS, by, "print the fit gauge"
 
 

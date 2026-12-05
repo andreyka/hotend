@@ -25,6 +25,9 @@
       "what": "The stand does not tip with the device on it",
       "proof_forms": [
         {
+          "requirement": "stability"
+        },
+        {
           "test_piece": true
         },
         {

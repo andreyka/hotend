@@ -613,6 +613,127 @@ def _heat_limit(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
                  f"(a guess: {place.why})"), {"heat": heat}
 
 
+def _thing_mass(env: CheckEnv, requirement, pocket) -> tuple[float | None, str, str]:
+    """The thing's weight in grams, where it comes from and its provenance: the parameter
+    `mass` names, else the stated mass of the component the pocket was made for."""
+    if requirement.mass is not None:
+        value = env.params.get(requirement.mass)
+        spec = env.param_specs.get(requirement.mass, {})
+        ok = isinstance(value, int | float) and value > 0
+        return (float(value) if ok else None), f"parameter {requirement.mass}", str(
+            spec.get("provenance", "guessed"))
+    components = getattr(env.ctx.fit, "components", None) or {}
+    for component in components.values():
+        if component.reference is pocket.reference or component.id == pocket.reference.name:
+            datum = component.envelope.get("mass")
+            if datum is not None and isinstance(datum.value, float) and datum.value > 0:
+                return datum.value, f"component {component.id}", (
+                    datum.provenance if datum.proven else "guessed")
+    return None, "", ""
+
+
+def _stability(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
+    """Whether the stand stays up with the thing on it (hotend_engine.stability): at a
+    sparse and a solid print, the lean before it tips and, when the thing leans, a tap at
+    its centre the way it leans. Never a failure: NOT met is a warning."""
+    from build123d import CenterOf
+
+    from hotend_fit import materials as m
+    from hotend_fit.reference import _matrix_of
+
+    from ..parts import density_g_cm3
+    from ..stability import footprint, lean, mesh_centre, stands
+    from .reference_fit import pocket_reports
+
+    found = {"tip_min_deg": m.TIP_MIN_DEG, "tip_why": m.TIP_MIN_WHY,
+             "tap_n": m.TAP_FORCE_N, "tap_why": m.TAP_FORCE_WHY,
+             "tap_factor": m.TAP_FACTOR, "tap_factor_why": m.TAP_FACTOR_WHY,
+             "lean_min_deg": m.LEAN_MIN_DEG, "lean_why": m.LEAN_MIN_WHY,
+             "fills_why": m.STAND_FILLS_WHY, "provenance": m.STAND_PROVENANCE}
+    data = {"stability": found}
+
+    def cannot(reason: str) -> tuple[None, str, dict]:
+        found["cannot"] = reason
+        return None, reason, data
+
+    placed = [r.pocket for r in pocket_reports(env)
+              if r.pocket.reference.name == requirement.reference and r.pocket.at is not None]
+    if not placed:
+        return cannot(f"no '{requirement.reference}' is placed by a reference fit, so where "
+                      "it stands is not known")
+    pocket = placed[0]
+    mass, mass_from, mass_provenance = _thing_mass(env, requirement, pocket)
+    if mass is None:
+        return cannot(f"the weight of '{requirement.reference}' is not known: give it as a "
+                      "parameter in grams and name it in `mass`")
+    density = density_g_cm3(env.ctx.material)
+    if density is None:
+        return cannot("the material's density is not known, so the stand's weight is not")
+    parts = [part for part in env.parts if not requirement.parts or part.name in requirement.parts]
+    points, volume, moment = [], 0.0, np.zeros(3)
+    for part in parts:
+        vertices, _ = part.shape.tessellate(0.1)
+        points.append(np.array([tuple(v) for v in vertices], dtype=np.float64))
+        size = float(part.shape.volume)
+        centre = part.shape.center(CenterOf.MASS)
+        volume += size
+        moment += size * np.array([centre.X, centre.Y, centre.Z])
+    if volume <= 0 or not points:
+        return cannot("the stand's parts have no volume")
+    every = np.concatenate(points)
+    floor = float(every[:, 2].min())
+    hull = footprint(every, floor)
+    rotation, translation = _matrix_of(pocket.at)
+    reference = pocket.reference
+    thing_centre = mesh_centre(reference.vertices, reference.triangles) @ rotation.T + translation
+    tilt, leaning = lean(rotation, m.LEAN_MIN_DEG)
+    fills = {}
+    for fill in m.STAND_FILLS:
+        fills[f"{fill:g}"] = stands(
+            volume / 1000.0 * density * fill, moment / volume, mass, thing_centre, floor,
+            hull, leaning, tip_min_deg=m.TIP_MIN_DEG, tap_n=m.TAP_FORCE_N,
+            tap_factor=m.TAP_FACTOR)
+    holds = [fill for fill, row in fills.items() if row["stands"]]
+    found.update({"mass_g": mass, "mass_from": mass_from, "mass_provenance": mass_provenance,
+                  "density_g_cm3": density, "stand_volume_mm3": volume,
+                  "footprint": [[float(x), float(y)] for x, y in hull],
+                  "floor_mm": floor, "lean_deg": tilt,
+                  "lean_direction": None if leaning is None else [float(v) for v in leaning],
+                  "fills": fills, "holds_at": holds, "one_fill": 0 < len(holds) < len(fills)})
+    numbers = "; ".join(_stand_words(fill, row, m) for fill, row in fills.items())
+    if leaning is None:
+        numbers += (f"; the thing leans {tilt:.0f} degrees, within {m.LEAN_MIN_DEG:g} of upright "
+                    f"or flat (a guess: {m.LEAN_MIN_WHY}), so the tap is not checked")
+    numbers += (f". The thresholds are guesses: {m.TIP_MIN_DEG:g} degrees ({m.TIP_MIN_WHY}), "
+                f"a {m.TAP_FORCE_N:g} N tap at the thing's centre the way it leans "
+                f"({m.TAP_FORCE_WHY}), outweighed {m.TAP_FACTOR:g} times ({m.TAP_FACTOR_WHY}); "
+                "the downward part of a tap is left out")
+    if len(holds) == len(fills):
+        return True, (f"it stays up with '{requirement.reference}' on it at a sparse and at a "
+                      f"solid print: {numbers}"), data
+    if holds:
+        which = "solid" if holds == [f"{m.STAND_FILLS[-1]:g}"] else "sparse"
+        return True, (f"it stays up with '{requirement.reference}' on it only when printed "
+                      f"{which}, so the fill decides it: {numbers}"), data
+    return False, (f"it tips with '{requirement.reference}' on it at a sparse and at a solid "
+                   f"print: {numbers}"), data
+
+
+def _stand_words(fill: str, row: dict, m) -> str:
+    """One fill of the stability check in words, with its figures."""
+    inside = row["inside_mm"]
+    where = ("outside the footprint" if inside is None or inside <= 0
+             else f"{inside:.0f} mm inside the footprint")
+    said = (f"at {fill} of solid ({row['mass_g']:.0f} g in all) the weight lies {where} and the "
+            f"stand leans {max(row['tip_deg'], 0.0):.0f} degrees before it tips")
+    if row["tap_checked"]:
+        back = row.get("back_mm")
+        said += (f"; a tap turns it with {row['tap_nm']:.3f} N m about the edge "
+                 f"{0.0 if back is None else back:.0f} mm behind, its weight holds it with "
+                 f"{row['weight_nm']:.3f} N m")
+    return said
+
+
 def _no_measure(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     return None, (f"Hotend has no measurement for a requirement of kind "
                   f"`{requirement.kind}`"), {}
@@ -620,7 +741,7 @@ def _no_measure(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
 
 _MEASURES = {"cavity_min": _cavity_min, "outer_max": _outer_max, "wall_min": _wall_min,
              "fit": _fit, "dimension": _dimension, "reference_fit": _reference_fit,
-             "standoff": _standoff, "heat_limit": _heat_limit}
+             "standoff": _standoff, "heat_limit": _heat_limit, "stability": _stability}
 
 
 def contract_questions(env: CheckEnv) -> list[dict]:
@@ -794,9 +915,11 @@ def contract(env: CheckEnv) -> list[CheckResult]:
         elif met is None:
             status = SKIPPED
             message = f"Not checkable: {label.lower()} cannot be checked: {text}."
+        elif met and (data.get("stability") or {}).get("one_fill"):
+            status, message = WARN, f"{label} is met on a guess: {text}."
         elif met:
             status, message = PASS, f"{label} is met: {text}."
-        elif requirement.kind == "heat_limit":
+        elif requirement.kind in ("heat_limit", "stability"):
             status, message = WARN, f"{label} is NOT met: {text}."
         else:
             status, message = FAIL, f"{label} is not met: {text}."

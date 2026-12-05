@@ -259,8 +259,39 @@ class HeatLimit(_Requirement):
         return f"the heat where it is used ({self.place.replace('_', ' ')})"
 
 
+class Stability(_Requirement):
+    """The stand stays up with the thing on it: the combined centre of mass of the parts and
+    of the thing where its reference fit placed it, against the footprint the parts stand
+    on. `reference` is the thing a pocket placed (a request reference or a component);
+    `mass` names the PARAMS entry with its weight in grams (listed in `params` too), else a
+    component's stated mass counts; `parts` are the stand's parts (default: all). Worked out
+    at a sparse and a solid print: met at both, on a guess at one, NOT met at neither (a
+    warning). Without a placed thing, a weight or a density: cannot check.
+
+        {"id": "stable", "kind": "stability", "reference": "phone", "mass": "phone_g",
+         "params": ["phone_g"], "provenance": "measured"}"""
+
+    kind: Literal["stability"]
+    reference: Name
+    mass: Name | None = None
+    parts: tuple[Name, ...] = ()
+
+    @model_validator(mode="after")
+    def _mass_listed(self) -> Stability:
+        if self.mass is not None and self.mass not in self.params:
+            raise ValueError("list the mass parameter in params too")
+        return self
+
+    def parts_named(self) -> tuple[str, ...]:
+        return self.parts
+
+    def subject(self) -> str:
+        return f"the stand staying up with '{self.reference}' on it"
+
+
 Requirement = Annotated[
-    CavityMin | OuterMax | WallMin | Dimension | Fit | ReferenceFit | Standoff | HeatLimit,
+    CavityMin | OuterMax | WallMin | Dimension | Fit | ReferenceFit | Standoff | HeatLimit
+    | Stability,
     Field(discriminator="kind")
 ]
 
@@ -675,8 +706,8 @@ def open_questions(contract: Contract, param_specs: dict[str, dict] | None = Non
     specs = param_specs or {}
     questions = []
     for requirement in contract.requirements:
-        if isinstance(requirement, HeatLimit):
-            continue
+        if isinstance(requirement, HeatLimit | Stability):
+            continue  # their guesses are said in their own row, never asked as a size
         guessed = tuple(
             name for name in requirement.params
             if specs.get(name, {}).get("provenance") == "guessed"

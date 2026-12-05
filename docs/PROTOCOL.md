@@ -1022,7 +1022,10 @@ the least stand-off in mm; optional `at_most`, `feature`: a proud feature of a c
 apart, given as the two coordinates other than the side's axis, in the reference's frame),
 `heat_limit` (`place`: `indoors`, `sunny_window`, `outdoors_shade`, `outdoors_sun`,
 `car_cabin`, `car_dashboard`, `dishwasher` or `steam`; `place_from`: `said` when the request names where the part is
-used, else `assumed`; names no part and no size, and is never a question to measure).
+used, else `assumed`; names no part and no size, and is never a question to measure),
+`stability` (`reference`: the thing a reference fit placed; `mass`: optional, the PARAMS
+entry with its weight in grams, listed in `params` too, else a component's stated mass;
+`parts`: optional, the stand's parts, default all; never a question to measure).
 Every requirement has `id` (unique, `[a-z][a-z0-9_]{0,31}`), `provenance`, and
 optionally `params` (names of the model's PARAMS its numbers come from) and `note`. Parts named
 by a requirement must be listed in `parts`.
@@ -1092,6 +1095,31 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   filled filament and a family the table does not know have no number: not checkable, with
   the reason in `data.heat.cannot`. Not met is a warning, never a failure: the material is
   the person's choice and the model cannot change it.
+- `stability` (hotend_engine/stability.py): the stand stands on its lowest level and touches
+  the table within 0.2 mm of it; the convex hull of those points is the footprint. Its
+  weight is its volume times the material's density times a share of solid, worked out at
+  0.2 and 1.0 because the fill is not known when the model is built; the thing's weight is
+  the `mass` parameter or the component's stated mass, its centre the centre of its volume
+  where the reference fit placed it; a thing with no stated weight is never given a guessed
+  one. At a fill it stays up when the combined centre lies so far inside every edge of the
+  footprint that the stand leans at least 15 degrees before it tips, and when a tap does
+  not turn it: a tap on a screen pushes the thing backwards, the way it leans, so the tap
+  is a 1 N horizontal force at the height of the thing's centre in the direction its
+  upright axis (the one closest to vertical) leans, against the footprint edge on that
+  side, measured from the combined centre along that direction, and the weight's moment
+  must be at least 1.5 times the tap's. The downward part of a real tap is left out, which
+  errs on the safe side. A thing within 5 degrees of upright or flat does not lean: the tap
+  is not checked, with that reason, and only the tip counts (`TIP_MIN_DEG`, `TAP_FORCE_N`,
+  `TAP_FACTOR`, `LEAN_MIN_DEG`, guesses with their reasons in `data.stability`; the message
+  names the figures and says the thresholds are guesses). Met at both fills is a pass; at
+  one only a warning, met on a guess (the fill decides it); at neither NOT met, a warning,
+  never a failure. Without a placed thing, a stated weight or a density: not checkable,
+  with the reason in `data.stability.cannot`. Hotend does not compute friction, a soft
+  material bending or a cable pulling. `data.stability`: `fills` (per fill: `mass_g`,
+  `centre`, `inside_mm`, `tip_deg`, `tips_at_angle`, `tap_checked`, and when checked
+  `back_mm`, `weight_nm`, `tap_nm`, `tips_at_tap`; `stands`), `holds_at`, `one_fill`,
+  `mass_g`, `mass_from`, `mass_provenance`, `density_g_cm3`, `stand_volume_mm3`,
+  `footprint`, `floor_mm`, `lean_deg`, `lean_direction`.
 `data` also has `requirement` (the id), `requirement_kind`, `provenance`, `params`, `parts`,
 `met` (true, false, or null when not measured), `question` and `note` (the requirement's), and
 for a `fit` or `reference_fit` its `fit_class` as declared (null for a `reference_fit` that

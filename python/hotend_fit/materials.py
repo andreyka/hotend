@@ -186,6 +186,23 @@ PLACES: dict[str, Place] = {
 }
 
 
+# STAND_SOURCE. The numbers of the stability check (hotend_engine.stability), all guesses
+# with their reason. The print's fill is not known when the model is built, so the stand's
+# weight is worked out at both ends.
+STAND_FILLS = (0.2, 1.0)
+STAND_FILLS_WHY = ("the fill is not known when the model is built: a sparse print weighs "
+                   "about a fifth of solid, a solid one all of it")
+TIP_MIN_DEG = 15.0
+TIP_MIN_WHY = "a nudge of the desk, a hand or a cable leans a stand this far, and it should come back"
+TAP_FORCE_N = 1.0
+TAP_FORCE_WHY = "a firm tap on a touch screen is about 1 N"
+TAP_FACTOR = 1.5
+TAP_FACTOR_WHY = "the weight must outweigh a tap with room to spare"
+LEAN_MIN_DEG = 5.0
+LEAN_MIN_WHY = "a thing within 5 degrees of upright or flat is not pushed to one side by a tap"
+STAND_PROVENANCE = "guessed"
+
+
 def heat_limit(material: Any = None, family: str = "") -> HeatLimit | str:
     """The heat limit of a request's material (HEAT_SOURCE), or why there is none: TPU, a
     filled filament, a family the table does not know."""
