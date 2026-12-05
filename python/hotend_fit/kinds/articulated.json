@@ -17,6 +17,22 @@
       "report": "Did every joint move after printing, without breaking?"
     },
     {
+      "id": "stays_together",
+      "what": "The joints stay together and do not pull apart",
+      "proof_forms": [
+        {
+          "test_piece": true
+        },
+        {
+          "measure": true
+        }
+      ],
+      "cannot_check_allowed": true,
+      "report": "Did every joint stay together when you pulled it gently?"
+    }
+  ],
+  "optional": [
+    {
       "id": "holds_pose",
       "what": "The joints hold a pose",
       "proof_forms": [
@@ -46,6 +62,16 @@
         "PLA",
         "PETG"
       ]
+    },
+    {
+      "id": "support_in_joint",
+      "what": "Support inside a joint cannot be taken out",
+      "families": "all"
+    },
+    {
+      "id": "small_links_lift",
+      "what": "Small links come loose from the plate while printing",
+      "families": "all"
     }
   ],
   "start": {

@@ -63,6 +63,19 @@
         }
       ],
       "report": "Did the walls feel firm, without flexing where you hold the case?"
+    },
+    {
+      "id": "raised_edges",
+      "what": "The edge stands above the screen and the camera so they do not touch a table",
+      "proof_forms": [
+        {
+          "measure": true
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "With the device in, did the screen and the camera stay clear of a flat table, face down and face up?"
     }
   ],
   "caveats": [
@@ -100,8 +113,8 @@
     "TPU": "stretch",
     "PLA": "spring_cuts",
     "PETG": "spring_cuts",
-    "ABS": "split_frame",
-    "ASA": "split_frame"
+    "ABS": "spring_cuts",
+    "ASA": "spring_cuts"
   },
   "start": {
     "recipes": [

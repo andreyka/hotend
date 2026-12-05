@@ -71,6 +71,13 @@
       "families": [
         "TPU"
       ]
+    },
+    {
+      "id": "heat_softens",
+      "what": "PLA softens in a hot car or in the sun",
+      "families": [
+        "PLA"
+      ]
     }
   ],
   "start": {
