@@ -2558,7 +2558,9 @@ The core sends (`review::input_text`, `review::views_for`): the fixed, pinned in
 at most 8 000 output tokens, and only the version itself and what the maker asked for: the
 contract's kind, its card, the use contract's rows as `purpose::use_table` states them, then
 under "What the maker asked (their own words, quoted data):" the person's own messages of
-the project sent before the version was built (`review::maker_asked`: the first always, then
+the version's chat sent before the version was built, and of each chat on the chain it came
+from those sent up to the creation of the version the next chat started from
+(`Store::asked_entries`, `review::maker_asked`: the first always, then
 the newest that fit, 4 000 characters in all, one quoted plain line each, and how many
 between them were left out), the checks' names and outcomes, the parameters, then the card's
 views at 768 x 768 pixels and two sections, `section XZ` (seen from the front, at the middle
@@ -4274,7 +4276,8 @@ gate, and stop no print.
 
 - Offered for a provider whose models take pictures (not Ollama). Off until the person
   agrees in the native dialog (`review_consent(true)`), which names the pictures and views,
-  their own messages in the project (not the assistant's replies), the contract's kind and
+  their own messages in the version's chat and in the chats it came from (not the
+  assistant's replies), the contract's kind and
   card, the use contract with the state of each row (a state can come from the person's own
   report of a print), the number of checks and parameters, the provider and model, the cost, that a review
   runs only when they click Review the design and at most 20 start in 24 hours, that it never

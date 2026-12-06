@@ -436,7 +436,8 @@ fn the_consent_says_what_is_sent() {
         "the results of Hotend's checks (1)",
         "its parameters (2) with their names and values",
         "in a new conversation that does not continue your chat",
-        "your own messages in this project (what you asked for), not the assistant's replies",
+        "your own messages in the version's chat and in the chats it came from (what you asked \
+         for), not the assistant's replies",
         "No file of yours, no project name and none of the assistant's replies",
         "about 15 to 30 cents, at most 40 cents, at Anthropic's list prices of December 2026",
         "only when you click Review the design, each time",

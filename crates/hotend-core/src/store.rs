@@ -886,12 +886,6 @@ impl Store {
 
     // ---- messages -------------------------------------------------------------------
 
-    /// The readable transcript of a project's active chat, oldest first.
-    pub fn transcript(&self, project_id: &str) -> Result<Vec<TranscriptEntry>, StoreError> {
-        let active = self.active_chat(project_id)?;
-        self.chat_transcript(project_id, &active.id)
-    }
-
     /// Marks every transcript line of a run as not remembered: the run's conversation was
     /// not stored in the agent's history.
     pub fn mark_run_not_remembered(
@@ -1864,7 +1858,10 @@ mod tests {
         store
             .append_chat_transcript(&project.id, &project.id, "r1", "user", "hi")
             .unwrap();
-        assert_eq!(store.transcript(&project.id).unwrap()[0].text, "hi");
+        assert_eq!(
+            store.chat_transcript(&project.id, &project.id).unwrap()[0].text,
+            "hi"
+        );
 
         assert_eq!(store.setting("k").unwrap(), None);
         store.set_setting("k", &json!({"a": 1})).unwrap();

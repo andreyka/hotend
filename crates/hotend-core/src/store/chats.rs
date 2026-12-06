@@ -531,6 +531,68 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The maker's own messages a design review of version `number` reads, oldest first:
+    /// those of the version's chat written before the version, and back along the chats it
+    /// started from, those of each earlier chat written at or before the creation of the
+    /// version the next chat started from. Never a line of the assistant. A message written
+    /// later in any of these chats is not read, so the input of a version stays the same as
+    /// the conversations go on.
+    pub fn asked_entries(
+        &self,
+        project_id: &str,
+        number: u32,
+    ) -> Result<Vec<TranscriptEntry>, StoreError> {
+        let connection = self.lock();
+        let version_of = |number: u32| -> Result<(i64, String), StoreError> {
+            connection
+                .query_row(
+                    &format!(
+                        "SELECT created_at_ms, {CHAT_OF} FROM versions \
+                         WHERE project_id = ?1 AND number = ?2"
+                    ),
+                    params![project_id, number],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?
+                .ok_or_else(|| not_found("version", &format!("{project_id}/{number}")))
+        };
+        let (mut cutoff, mut chat_id) = version_of(number)?;
+        let mut inclusive = false;
+        let mut asked: Vec<TranscriptEntry> = Vec::new();
+        // Each step goes to an older version, so the chain ends; the bound is a guard.
+        for _ in 0..=MAX_CHATS {
+            let chat = chat_in(&connection, project_id, &chat_id)?;
+            let mut statement = connection.prepare(CHAT_TRANSCRIPT)?;
+            let lines = statement
+                .query_map(params![project_id, chat.id], |row| {
+                    Ok(TranscriptEntry {
+                        id: row.get(0)?,
+                        run_id: row.get(1)?,
+                        role: row.get(2)?,
+                        text: row.get(3)?,
+                        at_ms: row.get(4)?,
+                        remembered: row.get(5)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut chosen: Vec<TranscriptEntry> = lines
+                .into_iter()
+                .filter(|line| {
+                    line.role == "user"
+                        && (line.at_ms < cutoff || (inclusive && line.at_ms == cutoff))
+                })
+                .collect();
+            chosen.append(&mut asked);
+            asked = chosen;
+            let Some(start) = chat.start_version else {
+                break;
+            };
+            (cutoff, chat_id) = version_of(start)?;
+            inclusive = true;
+        }
+        Ok(asked)
+    }
+
     /// The hashes of the research notes block a chat's history was last shown and of the
     /// request shape of its last stored run.
     pub fn chat_research_hashes(
@@ -846,7 +908,7 @@ mod tests {
         assert_eq!(provider, "anthropic");
         assert_eq!(serde_json::to_string(&stored).unwrap(), history);
         assert_eq!(store.chat_history("p-200", "p-200").unwrap(), None);
-        assert_eq!(store.transcript("p-100").unwrap().len(), 4);
+        assert_eq!(store.chat_transcript("p-100", "p-100").unwrap().len(), 4);
         let research = store.research_row("p-100").unwrap();
         assert_eq!(
             (
@@ -1057,8 +1119,8 @@ mod tests {
         assert_current_follows_active(&store, &project);
     }
 
-    /// Each chat has its own history and transcript; the project-level transcript and
-    /// research row are the active chat's.
+    /// Each chat has its own history and transcript; the project-level research row is the
+    /// active chat's.
     #[test]
     fn each_chat_keeps_its_own_conversation() {
         let (_tmp, data, store) = fixture();
@@ -1110,7 +1172,6 @@ mod tests {
         };
         assert_eq!(texts(&project), ["main"]);
         assert_eq!(texts(&side.id), ["side"]);
-        assert_eq!(store.transcript(&project).unwrap()[0].text, "side");
         // The research hashes are per chat too.
         store
             .set_chat_research_hashes(&project, &project, Some("n-main"), Some("s-main"))
@@ -1288,6 +1349,75 @@ mod tests {
         assert_eq!(store.chats(&project).unwrap().len(), MAX_CHATS);
         let error = store.chat_create(&project, v1, None).unwrap_err();
         assert!(error.to_string().contains("at most 200 chats"), "{error}");
+    }
+
+    /// A review reads the maker's messages of the version's chat written before it, and of
+    /// each earlier chat on the chain those written up to the version the next chat started
+    /// from; never the assistant's lines, and nothing written later.
+    #[test]
+    fn a_review_reads_the_makers_messages_along_the_chain_of_chats() {
+        let (_tmp, data, store) = fixture();
+        let project = store.create_project("Box 100").unwrap().id;
+        let tick = || std::thread::sleep(std::time::Duration::from_millis(3));
+        let say = |chat: &str, role: &str, text: &str| {
+            tick();
+            store
+                .append_chat_transcript(&project, chat, "r", role, text)
+                .unwrap();
+            tick();
+        };
+        say(&project, "user", "main before one");
+        say(&project, "assistant", "assistant in main");
+        let v1 = build(&store, &data, &project, &project, None);
+        say(&project, "user", "main after one");
+        let side = store.chat_create(&project, v1, None).unwrap();
+        say(&side.id, "user", "side before two");
+        let v2 = build(&store, &data, &project, &side.id, Some(v1));
+        say(&side.id, "user", "side after two");
+        let deeper = store.chat_create(&project, v2, None).unwrap();
+        say(&deeper.id, "user", "deeper before three");
+        say(&deeper.id, "assistant", "assistant in deeper");
+        let v3 = build(&store, &data, &project, &deeper.id, Some(v2));
+        say(&deeper.id, "user", "deeper after three");
+        say(&project, "user", "main much later");
+        let texts = |number: u32| -> Vec<String> {
+            store
+                .asked_entries(&project, number)
+                .unwrap()
+                .into_iter()
+                .map(|line| line.text)
+                .collect()
+        };
+        assert_eq!(
+            texts(v3),
+            ["main before one", "side before two", "deeper before three"]
+        );
+        assert_eq!(texts(v2), ["main before one", "side before two"]);
+        assert_eq!(texts(v1), ["main before one"]);
+        // A line written at the very time the next chat's start version was made counts.
+        let at: i64 = store
+            .lock()
+            .query_row(
+                "SELECT created_at_ms FROM versions WHERE project_id = ?1 AND number = ?2",
+                params![project, v1],
+                |row| row.get(0),
+            )
+            .unwrap();
+        store
+            .lock()
+            .execute(
+                "UPDATE transcript SET at_ms = ?2 WHERE text = ?1",
+                params!["main after one", at],
+            )
+            .unwrap();
+        assert_eq!(
+            texts(v2),
+            ["main before one", "main after one", "side before two"]
+        );
+        assert!(matches!(
+            store.asked_entries(&project, 99),
+            Err(StoreError::NotFound { .. })
+        ));
     }
 
     /// A chat keeps its id, project and start, is never removed, and a project has one

@@ -152,8 +152,8 @@ impl Core {
             .ok()
             .flatten()?;
         let built = self.inner.store.version(project_id, version).ok()?;
-        let transcript = self.inner.store.transcript(project_id).ok()?;
-        let asked = review::maker_asked(&transcript, built.created_at_ms);
+        let entries = self.inner.store.asked_entries(project_id, version).ok()?;
+        let asked = review::maker_asked(&entries, built.created_at_ms);
         let printed = self.inner.modeler.printed_of(project_id, version, result);
         let text = review::input_text(result, proven, &printed, &asked);
         review::shown(
@@ -217,8 +217,8 @@ impl Core {
         let detail = inner.modeler.version_detail(&project_id, version)?;
         let result = detail.result;
         let (_, proven) = inner.modeler.guesses_of(&project_id, version, &result);
-        let transcript = inner.store.transcript(&project_id)?;
-        let asked = review::maker_asked(&transcript, detail.version.created_at_ms);
+        let entries = inner.store.asked_entries(&project_id, version)?;
+        let asked = review::maker_asked(&entries, detail.version.created_at_ms);
         let printed = inner.modeler.printed_of(&project_id, version, &result);
         let text = review::input_text(&result, &proven, &printed, &asked);
         let hash = review::input_hash(&project_id, version, &result, &text);

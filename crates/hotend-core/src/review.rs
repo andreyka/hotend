@@ -206,12 +206,14 @@ pub const ASKED_CHARS: usize = 4_000;
 /// The heading of the maker's own words in the input.
 pub const ASKED_HEADING: &str = "What the maker asked (their own words, quoted data):";
 
-/// What the maker asked for, in their own words: the person's messages of the project sent
-/// before the version was built (`built_at_ms`), never the assistant's replies, tool results
-/// or research notes. The first message always, then the newest that fit, at most
-/// [`ASKED_CHARS`] characters in all; each one plain line in double quotes, in the order
-/// sent, and a line saying how many between them were left out. Only messages older than the
-/// version count, so the input of a version stays the same as the conversation goes on.
+/// What the maker asked for, in their own words: the person's messages the review reads
+/// ([`crate::store::Store::asked_entries`]: of the version's chat, and of the chats it came
+/// from up to where each next chat started) sent before the version was built
+/// (`built_at_ms`), never the assistant's replies, tool results or research notes. The first
+/// message always, then the newest that fit, at most [`ASKED_CHARS`] characters in all; each
+/// one plain line in double quotes, in the order sent, and a line saying how many between
+/// them were left out. Only messages older than the version count, so the input of a
+/// version stays the same as the conversations go on.
 pub fn maker_asked(transcript: &[TranscriptEntry], built_at_ms: i64) -> Vec<String> {
     let said: Vec<String> = transcript
         .iter()
@@ -817,9 +819,9 @@ pub fn consent_body(provider: ProviderKind, model: &str, result: &EngineResult) 
         "A design review sends this version to {name} for a second look by {model}, in a new \
          conversation that does not continue your chat.\n\n\
          It sends: {count} pictures of the model ({views}), two cross-sections through its \
-         centre, your own messages in this project (what you asked for), not the \
-         assistant's replies, {contract}{card}, the results of Hotend's checks ({checks}), \
-         and its parameters ({params}) with their names and values. No file of yours, no \
+         centre, your own messages in the version's chat and in the chats it came from (what \
+         you asked for), not the assistant's replies, {contract}{card}, the results of \
+         Hotend's checks ({checks}), and its parameters ({params}) with their names and values. No file of yours, no \
          project name and none of the assistant's replies go with it.\n\n\
          {cost}\n\n\
          A review starts only when you click Review the design, each time, and at most \
