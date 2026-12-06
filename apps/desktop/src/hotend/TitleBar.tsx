@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 import { AmsList } from "./Ams";
 import { ApiErrorCard, IconButton, PathText, SimTag } from "./bits";
+import { currentOf } from "./chats";
 import { liveState } from "./printerLan";
 import { useHotend, useVerdictInput } from "./context";
 import { proofOf } from "./proof";
@@ -38,7 +39,7 @@ function MarkIcon({ mark }: { mark: Mark }) {
 export function StageSwitch({ projectId, stage }: { projectId: string; stage: Stage }) {
   const input = useVerdictInput();
   const marks = stageMarks(input);
-  const current = input.project?.project.current_version ?? null;
+  const current = currentOf(input.project);
   const problems = current === null ? 0 : proofOf(input.results[current]).problems;
   const words = (name: Stage): string => {
     const mark = marks[name];
@@ -75,10 +76,13 @@ const FORMATS: ExportFormat[] = ["step", "3mf", "stl"];
 /** Export files…: the formats, then a folder. The trigger is the caller's. */
 export function ExportPopover({
   project,
+  version,
   trigger,
   align = "start",
 }: {
-  project: Pick<Project, "id" | "name" | "current_version">;
+  project: Pick<Project, "id" | "name">;
+  /** The version whose files are exported: the shown chat's current one. */
+  version: number;
   trigger: ReactElement;
   align?: "start" | "end";
 }) {
@@ -95,8 +99,6 @@ export function ExportPopover({
     setFiles(null);
     setCopied(false);
     try {
-      const version = project.current_version;
-      if (version === null) return;
       const folder = await client.folder_pick(S.project.exportFolderTitle);
       if (folder === null) return;
       setBusy(true);
@@ -181,8 +183,9 @@ export function ExportPopover({
 /** The project's name; its menu exports the files of the current version. */
 export function ProjectMenu() {
   const project = useHotend((state) => state.project?.project ?? null);
+  const version = useHotend((state) => currentOf(state.project));
   if (!project) return null;
-  if (project.current_version === null) {
+  if (version === null) {
     return (
       <span className="t-heading min-w-0 truncate px-2 text-app-text" data-testid="project-name" title={project.name}>
         {project.name}
@@ -192,6 +195,7 @@ export function ProjectMenu() {
   return (
     <ExportPopover
       project={project}
+      version={version}
       trigger={
         // A long name gives way to the stage switch: it is cut, and the full name is its title.
         <Button

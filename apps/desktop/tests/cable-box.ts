@@ -26,9 +26,11 @@ export function cableBoxClient(answers: Partial<CoreClient> = {}): FakeClient {
   ]);
   return fakeClient({
     projects_list: vi.fn(() => Promise.resolve([{ ...detail.project, current_version: current }])),
-    project_get: vi.fn(() =>
-      Promise.resolve({ ...detail, project: { ...detail.project, current_version: current }, versions }),
-    ),
+    // One chat, the project's first, whose current version is the project's.
+    project_get: vi.fn(() => {
+      const chat = { ...detail.chat, current_version: current };
+      return Promise.resolve({ ...detail, project: { ...detail.project, current_version: current }, chats: [chat], chat, versions });
+    }),
     version_get: vi.fn((_project: string, number: number) => {
       const version = versions.find((entry) => entry.number === number);
       const result = results.get(number);

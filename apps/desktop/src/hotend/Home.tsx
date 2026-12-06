@@ -150,6 +150,7 @@ function Card({ project, card, now }: { project: Project; card: CardInfo | undef
         <div className="absolute top-2 right-2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-popup-open]]:opacity-100">
           <ExportPopover
             project={project}
+            version={project.current_version}
             align="end"
             trigger={
               <IconButton label={S.project.export} className="border border-app-line bg-app-raised shadow-1">

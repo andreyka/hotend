@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 
 import { AmsList, Swatch } from "../Ams";
 import { ErrorCard, PathText, SectionLabel, SimTag, StatusIcon, type StatusKind } from "../bits";
+import { currentOf } from "../chats";
 import { useHotend, useVerdictInput } from "../context";
 import { duration, plainLine, sentence, weightExact } from "../format";
 import { handoffDetail, handoffOf } from "../handoff";
@@ -89,7 +90,7 @@ function useJobSlice(job: PrintJob): SliceOutcome | null {
 
 function What({ job }: { job: PrintJob }) {
   const remembered = useHotend((state) => state.jobPlates[job.id]);
-  const current = useHotend((state) => state.project?.project.current_version ?? null);
+  const current = useHotend((state) => currentOf(state.project));
   const mine = useJobSlice(job);
   const grams = mine ? mine.summary.filament.reduce((sum, use) => sum + use.grams, 0) : null;
   // The plate the job's slice is of, as the core recorded it; else the one its review named.
@@ -831,7 +832,7 @@ function ReviewPanel() {
   const folder = useHotend((state) => state.folder);
   const confirmPrint = useHotend((state) => state.confirmPrint);
   const slice = useHotend((state) => currentSlice(state));
-  const current = useHotend((state) => state.project?.project.current_version ?? null);
+  const current = useHotend((state) => currentOf(state.project));
   const result = useHotend((state) => (current === null ? undefined : state.results[current]));
   const proven = useHotend((state) => (current === null ? undefined : state.proven[current]));
   const standIn = slice?.summary.warnings.some((warning) => warning.code === "fake_slicer") ?? false;
@@ -1214,7 +1215,7 @@ export function PrintPanel() {
   if (job) return <Outcome job={job} />;
   if (!currentSlice(input)) {
     // The same sentence as the verdict bar: what is missing, in the order it is missing.
-    const current = input.project?.project.current_version ?? null;
+    const current = currentOf(input.project);
     const blocking = current === null ? 0 : proofOf(input.results[current]).blocking;
     return (
       <p className="t-ui pt-1 text-app-text-2" data-testid="print-empty">

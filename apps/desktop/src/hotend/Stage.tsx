@@ -17,6 +17,7 @@ import { useTheme } from "@/host/theme";
 import { cn } from "@/lib/utils";
 
 import { ApiErrorCard, Flash, IconButton, SimTag } from "./bits";
+import { currentOf } from "./chats";
 import { useHotend } from "./context";
 import { dimensions, partWords, plain, weight } from "./format";
 import { pickedPlace } from "./pick";
@@ -99,7 +100,7 @@ export function Stage({
   const [webgl] = useState(canShow3d);
 
   const project = detail?.project ?? null;
-  const current = project?.current_version ?? null;
+  const current = currentOf(detail);
   // Print shows the version that is being printed, or was: a design that moved on since
   // does not empty the plate.
   const printed = stage === "print" ? printedVersion(printJob, current) : current;
@@ -390,6 +391,7 @@ export function Stage({
             {stage === "design" && project !== null && current !== null ? (
               <ExportPopover
                 project={project}
+                version={current}
                 align="end"
                 trigger={
                   <IconButton label={S.project.export} data-testid="stage-export">

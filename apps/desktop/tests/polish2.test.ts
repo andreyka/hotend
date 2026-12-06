@@ -98,13 +98,13 @@ describe("the Print stage while the design moves on (the plate was empty at 52 %
 
 describe("the Print stage of a project that cannot be printed (it said 'Slice this version first')", () => {
   it("says there is nothing to print when nothing was built", async () => {
-    const empty = { ...detail, project: { ...detail.project, current_version: null }, versions: [] } as ProjectDetail;
+    const empty = { ...detail, project: { ...detail.project, current_version: null }, chat: { ...detail.chat, current_version: null }, versions: [] } as ProjectDetail;
     const verdict = printVerdict(await input({ project: empty, results: {} }));
     expect(verdict).toMatchObject({ sentence: "Nothing to print yet.", primary: { label: "Go to Design", action: { do: "go", stage: "design" } } });
   });
 
   it("sends the maker to Design when the part has a problem that blocks Prepare", async () => {
-    const broken = { ...detail, project: { ...detail.project, current_version: 1 } } as ProjectDetail;
+    const broken = { ...detail, project: { ...detail.project, current_version: 1 }, chat: { ...detail.chat, current_version: 1 } } as ProjectDetail;
     const verdict = printVerdict(await input({ project: broken, results: { 1: v1.result }, slice: null }));
     expect(verdict).toMatchObject({ icon: "problem", sentence: "Fix 1 problem in Design first.", primary: { label: "Go to Design" } });
   });
@@ -174,6 +174,7 @@ describe("a size change and the problems of the part (the change was blamed for 
     const sized = {
       ...detail,
       project: { ...detail.project, current_version: 3 },
+      chat: { ...detail.chat, current_version: 3 },
       versions: [...detail.versions, { ...v2.version, number: 3, parent: 2, origin: "set_parameter", params: { ...v2.version.params, height: 46 } }],
     } as ProjectDetail;
     // The same result before and after: the size did not make the problem.

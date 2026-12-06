@@ -122,7 +122,7 @@ describe("every place in the window that counts a version's guesses", () => {
     expect(markerLines(null, { version, result: settled, proven })).toEqual([S.card.toMeasure(panel.toMeasure)]);
     // The verdict bar.
     const input = {
-      project: { project: { current_version: 1 }, versions: [version] },
+      project: { project: { current_version: 1 }, chat: { current_version: 1 }, versions: [version] },
       results: { 1: settled },
       proven: { 1: proven },
       look: null,
@@ -195,7 +195,7 @@ describe("every place in the window that counts a version's guesses", () => {
     }
     expect(every.notes).toBe(none.notes + asked.length);
     expect(designVerdict({
-      project: { project: { current_version: 1 }, versions: [version] },
+      project: { project: { current_version: 1 }, chat: { current_version: 1 }, versions: [version] },
       results: { 1: settled },
       proven: { 1: everyGuess },
       look: null,

@@ -3,6 +3,7 @@
 // wins. Nothing here is stored.
 import type { PreviewsMode, PrintJob } from "@/lib/core";
 
+import { currentOf } from "./chats";
 import { clock, duration, sized, weight } from "./format";
 import { handoffDetail } from "./handoff";
 import { proofOf, verdictKind, type Proof } from "./proof";
@@ -86,7 +87,7 @@ export type VerdictInput = Pick<
 };
 
 function current(input: VerdictInput): { number: number | null; proof: Proof } {
-  const number = input.project?.project.current_version ?? null;
+  const number = currentOf(input.project);
   const proven = number === null ? [] : (input.proven?.[number] ?? []);
   return { number, proof: proofOf(number === null ? null : input.results[number], proven) };
 }

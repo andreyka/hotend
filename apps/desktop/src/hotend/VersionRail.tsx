@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import type { EngineResult, ProvenGuess, Version } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
+import { currentOf } from "./chats";
 import { useHotend, useNow } from "./context";
 import { agoInline, sized } from "./format";
 import { countsText, proofOf } from "./proof";
@@ -183,7 +184,7 @@ export function VersionRail({ stage, projectId }: { stage: Stage; projectId: str
 
   const versions = useMemo(() => detail?.versions ?? [], [detail]);
   const dots = useMemo(() => railDots(versions), [versions]);
-  const current = detail?.project.current_version ?? null;
+  const current = currentOf(detail);
   const onStage = stage === "design" ? (look ?? current) : stage === "print" ? printedVersion(printJob, current) : current;
 
   // After "Look at v1" from the keyboard the card is gone: the focus goes to the dot of

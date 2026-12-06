@@ -18,6 +18,7 @@ import type { CheckResult, Orientation, Value } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { ApiErrorCard, SectionLabel, StatusIcon } from "../bits";
+import { currentOf } from "../chats";
 import { useHotend } from "../context";
 import { area, duration, partWords, plain, sentence, weight } from "../format";
 import { proofOf } from "../proof";
@@ -279,7 +280,7 @@ function PlateSection() {
 function SliceSection() {
   const state = useHotend((s) => s);
   const { slice, slicing, quality, setQuality } = state;
-  const version = state.project?.project.current_version ?? null;
+  const version = currentOf(state.project);
   const shown = slice && slice.record.version === version ? slice : null;
   const stale = shown !== null && currentSlice(state) === null;
   const previews = useHost((host) => previewsEffective(host.settings));
@@ -434,7 +435,7 @@ function SliceSection() {
 }
 
 export function PreparePanel() {
-  const current = useHotend((state) => state.project?.project.current_version ?? null);
+  const current = useHotend((state) => currentOf(state.project));
   const result = useHotend((state) => (current === null ? undefined : state.results[current]));
   const preparation = useHotend((state) => state.preparation);
   const preparing = useHotend((state) => state.preparing);

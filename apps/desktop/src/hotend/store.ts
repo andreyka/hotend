@@ -31,11 +31,13 @@ import {
 import { pendingCommands } from "@/lib/core/pending";
 
 import { calibrationState, type CalibrationState } from "./calibration";
+import { currentOf, rememberChat, rememberedChat } from "./chats";
 import type { PrinterLanView } from "./printerLan";
 import { duration, sized, weight } from "./format";
 import { proofOf, statusLine, type VerdictKind } from "./proof";
 import {
   changesProject,
+  liveChatOf,
   liveRunOf,
   noteLiveRun,
   reduceRun,
@@ -112,6 +114,11 @@ export type HotendState = {
    * `run` is the open project's entry.
    */
   runs: Record<string, RunState>;
+  /**
+   * The chats of each project, by project id, whose run ended while another chat was
+   * shown: each is marked in the chat list until it is shown. Nothing switches by itself.
+   */
+  unread: Record<string, string[]>;
   /** The message that was sent and is not in the stored conversation yet. */
   sent: string | null;
   /** The maker's last message, for "Try again". */
@@ -184,7 +191,11 @@ export type HotendState = {
   createProject(name: string): Promise<Project | null>;
   /** Builds the bundled example as a new project. Null when it failed. */
   openExample(name: string, code: string, note: string): Promise<Project | null>;
+  /** Opens the project on the chat the window last showed in it, if it is still there and
+   *  not archived, else on its active chat. */
   openProject(projectId: string): Promise<void>;
+  /** Shows another chat of the open project: reads it, and writes nothing in the core. */
+  showChat(chatId: string): Promise<void>;
   closeProject(): void;
   /** `measured` names the size a measurement in the message is for (Sizes, "To measure"). */
   sendMessage(text: string, measured?: NotApplied): Promise<void>;
@@ -285,7 +296,7 @@ export function versionOf(detail: ProjectDetail | null, number: number | null): 
 export function currentSlice(state: Pick<HotendState, "slice" | "sliceStale" | "quality" | "project" | "preparation">): SliceOutcome | null {
   const { slice } = state;
   if (!slice || state.sliceStale) return null;
-  if (slice.record.version !== state.project?.project.current_version) return null;
+  if (slice.record.version !== currentOf(state.project)) return null;
   if (slice.record.profile !== state.quality) return null;
   if (state.preparation && state.preparation.created_at_ms > slice.record.created_at_ms) return null;
   return slice;
@@ -354,12 +365,26 @@ export function createHotendStore(client: CoreClient): HotendStore {
     };
     const openId = () => get().project?.project.id;
     const isOpen = (projectId: string) => openId() === projectId;
-    // The chat the window works in for a project: the open project's chat, else the
-    // project's active one, else its first chat (whose id is the project's own).
+    // The chat being shown in each open project, from the moment it is asked for: a
+    // reading of the chat that was shown before, answered late, is then not taken.
+    const showing = new Map<string, string>();
+    // The chat the window works in for a project: the one it shows, else the one it last
+    // showed, else the project's active one, else its first chat (whose id is the project's).
     const chatFor = (projectId: string): string => {
       const open = get().project;
+      const asked = showing.get(projectId);
+      if (asked !== undefined) return asked;
       if (open?.project.id === projectId) return open.chat.id;
-      return get().projects?.find((project) => project.id === projectId)?.active_chat ?? projectId;
+      return rememberedChat(projectId) ?? get().projects?.find((project) => project.id === projectId)?.active_chat ?? projectId;
+    };
+    const markRead = (projectId: string, chatId: string) => {
+      set((state) => {
+        const marked = state.unread[projectId] ?? [];
+        if (!marked.includes(chatId)) return {};
+        const rest = marked.filter((id) => id !== chatId);
+        const others = Object.fromEntries(Object.entries(state.unread).filter(([id]) => id !== projectId));
+        return { unread: rest.length === 0 ? others : { ...others, [projectId]: rest } };
+      });
     };
 
     // One way to send a message, for the composer and for a report's fix proposal
@@ -373,13 +398,14 @@ export function createHotendStore(client: CoreClient): HotendStore {
       measuring = measured ? { ...measured, versions: get().project?.versions.length ?? 0 } : null;
       const cleared = { error: null, look: null, refused: null, rebuildError: null, notApplied: null };
       set(typed ? { sent: text, lastMessage: text, sendError: null, ...cleared } : { sent: text, ...cleared });
+      const chatId = chatFor(projectId);
       try {
-        const { run_id } = await client.message_send(projectId, chatFor(projectId), text, answers);
+        const { run_id } = await client.message_send(projectId, chatId, text, answers);
         // A fix that went: "try again" after a failed run sends its text once more.
         if (!typed) set({ lastMessage: text, sendError: null });
-        noteLiveRun(projectId, run_id);
+        noteLiveRun(projectId, run_id, chatId);
         // The first events may have arrived before this answer did.
-        if (get().runs[projectId]?.runId !== run_id) putRun(projectId, startRun(run_id, projectId));
+        if (get().runs[projectId]?.runId !== run_id) putRun(projectId, startRun(run_id, projectId, chatId));
         return null;
       } catch (thrown) {
         // The message was not sent: the composer takes a typed one back (Conversation.tsx),
@@ -409,10 +435,16 @@ export function createHotendStore(client: CoreClient): HotendStore {
      * no end remembered, is a run that is still going. The core has no command that
      * says so itself; `run_cancel` answering false corrects a wrong guess (cancelRun).
      */
-    const resumed = (detail: ProjectDetail): RunState | null => {
-      const projectId = detail.project.id;
+    const resumed = async (projectId: string, shown: ProjectDetail | null): Promise<RunState | null> => {
       const runId = liveRunOf(projectId);
       if (runId === null) return null;
+      // The run's own chat holds its message: the shown one, or read for this.
+      const chatId = liveChatOf(projectId);
+      const detail = shown?.chat.id === chatId ? shown : await client.project_get(projectId, chatId).catch(() => null);
+      if (detail === null) {
+        noteLiveRun(projectId, null);
+        return null;
+      }
       const last = detail.transcript.at(-1);
       const memory = rememberedRun(runId);
       const going =
@@ -424,7 +456,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         noteLiveRun(projectId, null);
         return null;
       }
-      return resumeRun(runId, projectId, memory);
+      return resumeRun(runId, projectId, memory, chatId);
     };
 
     // The measurement the running message carries, and how many versions there were.
@@ -540,7 +572,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
     };
 
     const readLayout = async (projectId: string) => {
-      const version = get().project?.project.current_version ?? null;
+      const version = currentOf(get().project);
       if (version === null) {
         set({ preparation: null, slice: null, sliceStale: false, wholeSlice: null });
         return;
@@ -549,7 +581,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         client.preparation_get(projectId, version),
         client.slice_get(projectId, version),
       ]);
-      if (!isOpen(projectId) || get().project?.project.current_version !== version) return;
+      if (!isOpen(projectId) || currentOf(get().project) !== version) return;
       set((state) => ({
         preparation,
         // A slice made in this session stays on screen, marked as changed, when the
@@ -567,7 +599,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
     // The mesh and the layout of the version the newest print is of (see `jobPreparation`).
     const readJobView = async (projectId: string) => {
       const job = newestJob(get().jobs);
-      const current = get().project?.project.current_version ?? null;
+      const current = currentOf(get().project);
       if (!job || job.status === "pending" || job.version === current) {
         if ((get().jobPreparation !== null || get().jobSlice !== null) && isOpen(projectId)) set({ jobPreparation: null, jobSlice: null });
         return;
@@ -596,8 +628,10 @@ export function createHotendStore(client: CoreClient): HotendStore {
     const refresh = async (projectId: string) => {
       try {
         const before = get().project;
-        const detail = await client.project_get(projectId, chatFor(projectId));
-        if (!isOpen(projectId)) return;
+        const chatId = chatFor(projectId);
+        const detail = await client.project_get(projectId, chatId);
+        // Closed, or another chat asked for since.
+        if (!isOpen(projectId) || chatFor(projectId) !== chatId) return;
         const knew = new Set(before?.versions.map((version) => version.number));
         const made = detail.versions.some((version) => !knew.has(version.number));
         const added = detail.versions.filter((version) => !knew.has(version.number)).map((version) => version.number);
@@ -608,12 +642,12 @@ export function createHotendStore(client: CoreClient): HotendStore {
         }));
         const live = get().run;
         if (live?.status === "running" && before) putRun(projectId, withMarks(live, added));
-        const current = detail.project.current_version;
+        const current = currentOf(detail);
         await Promise.all([
           ...detail.versions.map((version) => readResult(projectId, version.number)),
           ...(current === null ? [] : [readMesh(projectId, current)]),
         ]);
-        if (current !== before?.project.current_version) {
+        if (current !== currentOf(before)) {
           set({ plate: 1, review: null, reviewError: null, reviewNote: null, prepareError: null, sliceError: null });
           await readLayout(projectId);
           await readJobView(projectId);
@@ -673,7 +707,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
     const runSize = async (name: string, value: number, again = false) => {
       const state = get();
       const detail = state.project;
-      const current = detail?.project.current_version ?? null;
+      const current = currentOf(detail);
       if (!detail || current === null) return;
       const projectId = detail.project.id;
       const spec = state.results[current]?.param_specs?.[name];
@@ -802,6 +836,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       folder: null,
       error: null,
       ...EMPTY_PROJECT,
+      unread: {},
 
       async loadProjects() {
         try {
@@ -813,7 +848,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
             ...projects
               .filter((project) => get().runs[project.id] === undefined && liveRunOf(project.id) !== null)
               .map(async (project) => {
-                const run = resumed(await client.project_get(project.id, project.active_chat));
+                const run = await resumed(project.id, null);
                 if (run && get().runs[project.id] === undefined) putRun(project.id, run);
               }),
           ]);
@@ -866,8 +901,17 @@ export function createHotendStore(client: CoreClient): HotendStore {
         // changed with the settings: every version's views are read again below and replace
         // the ones held (`forgetViews`), which stay on screen until then.
         try {
-          const detail = await client.project_get(projectId, chatFor(projectId));
-          const taken = get().run ?? resumed(detail);
+          showing.delete(projectId);
+          const remembered = rememberedChat(projectId);
+          const kept = remembered === null ? null : await client.project_get(projectId, remembered).catch(() => null);
+          const detail =
+            kept !== null && !kept.chat.archived
+              ? kept
+              : await client.project_get(projectId, kept?.project.active_chat ?? get().projects?.find((project) => project.id === projectId)?.active_chat ?? projectId);
+          showing.set(projectId, detail.chat.id);
+          if (detail.chat.id !== remembered) rememberChat(projectId, detail.chat.id);
+          markRead(projectId, detail.chat.id);
+          const taken = get().run ?? (await resumed(projectId, detail));
           const asked = taken ? (detail.transcript.findLast((entry) => entry.run_id === taken.runId && entry.role === "user")?.text ?? null) : null;
           set((state) => ({
             project: detail,
@@ -875,7 +919,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
             runs: taken ? { ...state.runs, [projectId]: taken } : state.runs,
             lastMessage: state.lastMessage ?? asked,
           }));
-          const current = detail.project.current_version;
+          const current = currentOf(detail);
           // What the Proof says of fits depends on whether this printer was measured.
           void client.calibration_get().then(
             (calibration) => {
@@ -894,9 +938,21 @@ export function createHotendStore(client: CoreClient): HotendStore {
         }
       },
 
+      async showChat(chatId) {
+        const projectId = openId();
+        if (projectId === undefined || chatFor(projectId) === chatId) return;
+        showing.set(projectId, chatId);
+        rememberChat(projectId, chatId);
+        markRead(projectId, chatId);
+        // What was said or refused in the chat shown before stays with it.
+        set({ look: null, redo: [], sendError: null, refused: null, rebuildError: null, notApplied: null });
+        await refresh(projectId);
+      },
+
       closeProject() {
         const detail = get().project;
         if (detail) seenVersions[detail.project.id] = new Set(detail.versions.map((version) => version.number));
+        if (detail) showing.delete(detail.project.id);
         // `runs` stays: a run does not end because the maker went to Home.
         set({ ...EMPTY_PROJECT });
       },
@@ -934,7 +990,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       async lookAt(version) {
         const detail = get().project;
         if (!detail) return;
-        const current = detail.project.current_version;
+        const current = currentOf(detail);
         const look = version === current ? null : version;
         if (look !== null) await readMesh(detail.project.id, look);
         set({ look });
@@ -953,7 +1009,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
       async undo() {
         const detail = get().project;
-        const current = versionOf(detail, detail?.project.current_version ?? null);
+        const current = versionOf(detail, currentOf(detail));
         if (!current || current.parent === null) return;
         const from = current.number;
         if (await revert(current.parent)) set((state) => ({ redo: [...state.redo, from] }));
@@ -976,7 +1032,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
       rebuildCurrent() {
         const state = get();
-        const current = state.project?.project.current_version ?? null;
+        const current = currentOf(state.project);
         const version = versionOf(state.project, current);
         const specs = current === null ? undefined : state.results[current]?.param_specs;
         // The core rebuilds a version when a size is set, to the value it has too.
@@ -997,7 +1053,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
       async enterPrepare(materialId) {
         const detail = get().project;
-        const version = detail?.project.current_version ?? null;
+        const version = currentOf(detail);
         if (!detail || version === null || get().preparing) return;
         const projectId = detail.project.id;
         const stored = get().preparation;
@@ -1054,7 +1110,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
       async sliceNow() {
         const projectId = openId();
-        const version = get().project?.project.current_version ?? null;
+        const version = currentOf(get().project);
         if (projectId === undefined || version === null || get().slicing) return;
         set({ slicing: true, sliceError: null });
         try {
@@ -1072,7 +1128,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
       async sliceTestPiece(name) {
         const projectId = openId();
-        const version = get().project?.project.current_version ?? null;
+        const version = currentOf(get().project);
         if (projectId === undefined || version === null || get().slicing) return false;
         set({ slicing: true, sliceError: null });
         try {
@@ -1092,7 +1148,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
       async showWholePart() {
         const projectId = openId();
-        const version = get().project?.project.current_version ?? null;
+        const version = currentOf(get().project);
         if (projectId === undefined || version === null || get().slicing) return;
         // Asked again: the slice the button named may have gone since (a new layout).
         const whole = await client.slice_get(projectId, version).catch(() => null);
@@ -1307,11 +1363,17 @@ export function createHotendStore(client: CoreClient): HotendStore {
           known?.runId === event.run_id
             ? known
             : memory?.status === "running"
-              ? resumeRun(event.run_id, of, memory)
-              : startRun(event.run_id, of);
+              ? resumeRun(event.run_id, of, memory, event.chat_id)
+              : startRun(event.run_id, of, event.chat_id);
         const next = reduceRun(run, event.event);
         putRun(of, next);
         if (next.status !== "running") noteLiveRun(of, null);
+        if (run.status === "running" && next.status !== "running" && event.chat_id !== chatFor(of)) {
+          set((state) => {
+            const marked = state.unread[of] ?? [];
+            return marked.includes(event.chat_id) ? {} : { unread: { ...state.unread, [of]: [...marked, event.chat_id] } };
+          });
+        }
         if (!changesProject(event.event)) return;
         const ended = event.event.kind !== "agent";
         if (of !== projectId) {

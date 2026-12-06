@@ -628,6 +628,17 @@ export const S = {
     noRun: "Add an AI key to ask Hotend.",
     whileRun: "Hotend is working on this",
   },
+  chats: {
+    label: "Chats",
+    fold: "Hide the chats",
+    unfold: "Show the chats",
+    fromVersion: (n: number) => `from version ${n}`,
+    working: "Hotend is working in this chat",
+    unread: "New answer",
+    showArchived: "Show archived",
+    archived: "Archived",
+    shown: (name: string) => `Chat: ${name}`,
+  },
   rail: {
     label: "Versions",
     sameProof: (counts: string) => `Same proof: ${counts}.`,

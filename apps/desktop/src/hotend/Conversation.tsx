@@ -16,6 +16,8 @@ import type { ResearchNeeded } from "@/lib/core/agent-events";
 import { cn } from "@/lib/utils";
 
 import { ErrorCard, StatusIcon } from "./bits";
+import { ChatList } from "./ChatList";
+import { currentOf } from "./chats";
 import { useHotend } from "./context";
 import { Markdown } from "./markdown";
 import { proofOf, statusLine } from "./proof";
@@ -316,7 +318,7 @@ function RunError({
   const navigate = useNavigate();
   const sendError = useHotend((state) => state.sendError);
   const cancelRun = useHotend((state) => state.cancelRun);
-  const current = useHotend((state) => state.project?.project.current_version ?? null);
+  const current = useHotend((state) => currentOf(state.project));
   const settings = useHost((state) => state.settings);
   const provider = settings?.provider ? H.providers[settings.provider.kind] : "your provider";
   const code = sendErrorKind && sendError ? ("code" in sendError ? sendError.code : sendError.kind) : (run?.error?.code ?? null);
@@ -416,7 +418,7 @@ function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: R
   const cancelRun = useHotend((state) => state.cancelRun);
   const run = useHotend((state) => state.run);
   const look = useHotend((state) => state.look);
-  const current = useHotend((state) => state.project?.project.current_version ?? null);
+  const current = useHotend((state) => currentOf(state.project));
   const sent = useHotend((state) => state.sent);
   const sendError = useHotend((state) => state.sendError);
   const lastMessage = useHotend((state) => state.lastMessage);
@@ -542,8 +544,14 @@ export function Conversation({ projectId }: { projectId: string }) {
   const detail = useHotend((state) => state.project);
   const results = useHotend((state) => state.results);
   const provenOf = useHotend((state) => state.proven);
-  const run = useHotend((state) => state.run);
-  const sent = useHotend((state) => state.sent);
+  const projectRun = useHotend((state) => state.run);
+  const unread = useHotend((state) => state.unread[projectId]);
+  const showChat = useHotend((state) => state.showChat);
+  // A run's stream, its message and its error are shown in the chat it was sent in only.
+  const elsewhere = projectRun !== null && detail !== null && projectRun.chatId !== detail.chat.id;
+  const run = elsewhere ? null : projectRun;
+  const sentHere = useHotend((state) => state.sent);
+  const sent = elsewhere ? null : sentHere;
   const sendError = useHotend((state) => state.sendError);
   const lastMessage = useHotend((state) => state.lastMessage);
   const look = useHotend((state) => state.look);
@@ -560,7 +568,7 @@ export function Conversation({ projectId }: { projectId: string }) {
   const liveId = run === null || storedOnly ? null : run.runId;
   const liveVersions = useMemo(() => new Set(storedOnly ? [] : run?.marks.map((mark) => mark.version)), [run?.marks, storedOnly]);
   const items = useMemo(() => (detail ? storedItems(detail, liveId, liveVersions) : []), [detail, liveId, liveVersions]);
-  const stage = look ?? detail?.project.current_version ?? null;
+  const stage = look ?? currentOf(detail);
   const empty = detail !== null && detail.versions.length === 0 && detail.transcript.length === 0 && sent === null && run === null;
 
   // Stays at the newest line while the maker has not scrolled away from it.
@@ -571,7 +579,7 @@ export function Conversation({ projectId }: { projectId: string }) {
 
   const userShown = run !== null && detail?.transcript.some((entry) => entry.run_id === run.runId && entry.role === "user");
   const proposal = run ? proposedPrint(run) : null;
-  const currentVersion = detail?.project.current_version ?? null;
+  const currentVersion = currentOf(detail);
 
   const marker = (version: Version) =>
     detail ? (
@@ -591,6 +599,15 @@ export function Conversation({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-app-panel" data-testid="conversation">
+      {detail ? (
+        <ChatList
+          chats={detail.chats}
+          shownId={detail.chat.id}
+          workingId={projectRun?.status === "running" ? projectRun.chatId : null}
+          unread={unread ?? []}
+          onShow={(chatId) => void showChat(chatId)}
+        />
+      ) : null}
       <div
         ref={scroller}
         role="log"
@@ -702,7 +719,7 @@ export function Conversation({ projectId }: { projectId: string }) {
           </div>
         ) : null}
 
-        {sendError || run?.status === "error" || run?.status === "budget" ? (
+        {(sendError && !elsewhere) || run?.status === "error" || run?.status === "budget" ? (
           <RunError
             run={run}
             sendErrorKind={sendError !== null}

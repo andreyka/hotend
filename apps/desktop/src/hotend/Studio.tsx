@@ -10,6 +10,7 @@ import { useHost } from "@/host/core-context";
 import { cn } from "@/lib/utils";
 
 import { ApiErrorCard } from "./bits";
+import { currentOf } from "./chats";
 import { useHotend, useHotendStore, useVerdictInput } from "./context";
 import { Conversation } from "./Conversation";
 import { EXAMPLE_CODE } from "./example";
@@ -121,7 +122,7 @@ export function Studio() {
   const stage: StageName | null =
     stageParam === "design" || stageParam === "prepare" || stageParam === "print" ? stageParam : null;
   const loaded = detail?.project.id === projectId;
-  const current = loaded ? (detail.project.current_version ?? null) : null;
+  const current = loaded ? currentOf(detail) : null;
   const currentResult = current === null ? undefined : results[current];
   // What keeps a version out of Prepare is what the engine failed; a requirement that is
   // not met is the maker's to decide about, and the verdict says so.
@@ -218,7 +219,7 @@ export function Studio() {
     (action: VerdictAction) => {
       const state = store.getState();
       const ui = useStudioUi.getState();
-      const now = state.project?.project.current_version ?? null;
+      const now = currentOf(state.project);
       const proof = proofOf(now === null ? undefined : state.results[now]);
       switch (action.do) {
         case "open-settings":

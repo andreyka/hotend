@@ -266,7 +266,7 @@ describe("guesses", () => {
     expect(both.guesses[2]?.line).toBeNull();
     // The design verdict names the first of them.
     const input = {
-      project: { project: { current_version: 1 }, versions: [{ number: 1, origin: "write_model_code", parent: null, params: {} }] },
+      project: { project: { current_version: 1 }, chat: { current_version: 1 }, versions: [{ number: 1, origin: "write_model_code", parent: null, params: {} }] },
       results: { 1: result },
       look: null,
       run: null,

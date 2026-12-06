@@ -15,6 +15,7 @@ import { isNotAvailable, type Snapshot, type SnapshotExport } from "@/lib/core/p
 import { cn } from "@/lib/utils";
 
 import { ApiErrorCard, PathText, StatusIcon } from "./bits";
+import { currentOf } from "./chats";
 import { useHotend, useNow } from "./context";
 import { ago } from "./format";
 import { checkSnapshotName, exportSources, MAX_SNAPSHOT_NAME, type NameProblem } from "./snapshots";
@@ -380,7 +381,7 @@ export function SnapshotsPanel({
 
 /** The rail's button: how many snapshots there are, and the list in a popover. */
 export function SnapshotsButton({ projectId }: { projectId: string }) {
-  const current = useHotend((state) => state.project?.project.current_version ?? null);
+  const current = useHotend((state) => currentOf(state.project));
   const chatId = useHotend((state) => state.project?.chat.id ?? projectId);
   const reloadProject = useHotend((state) => state.reloadProject);
   const [count, setCount] = useState<number | null>(null);

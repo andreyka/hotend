@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 
 import { Flash, SectionLabel, StatusIcon } from "../bits";
 import { quantityWords } from "../calibration";
+import { currentOf } from "../chats";
 import { useHotend } from "../context";
 import { partWords } from "../format";
 import { proofOf, readable, type ProofCounts, type ProofGroup, type ProofLine } from "../proof";
@@ -66,7 +67,7 @@ function Line({
   // Whether this printer was measured, and whether the version on the stage was built since.
   const calibration = useHotend((state) => state.calibration ?? null);
   const measuredAt = calibration?.at ?? null;
-  const builtAt = useHotend((state) => versionOf(state.project, state.look ?? state.project?.project.current_version ?? null)?.created_at_ms ?? null);
+  const builtAt = useHotend((state) => versionOf(state.project, state.look ?? currentOf(state.project))?.created_at_ms ?? null);
   const fits: "general" | "stale" | "measured" =
     !line.uncalibrated || measuredAt === null ? "general" : builtAt !== null && builtAt < measuredAt ? "stale" : "measured";
   const talk = useHost(canTalk);

@@ -50,6 +50,8 @@ export type RunStatus = "running" | "done" | "budget" | "cancelled" | "error";
 export type RunState = {
   runId: string;
   projectId: string;
+  /** The chat the message was sent in: its stream is shown in that chat only. */
+  chatId: string;
   status: RunStatus;
   /** The assistant's text so far. */
   text: string;
@@ -79,10 +81,12 @@ export type RunState = {
   research: ResearchNeeded | null;
 };
 
-export function startRun(runId: string, projectId: string): RunState {
+/** `chatId` is the project's first chat unless named: its id is the project's own. */
+export function startRun(runId: string, projectId: string, chatId: string = projectId): RunState {
   return {
     runId,
     projectId,
+    chatId,
     status: "running",
     text: "",
     thinking: false,
@@ -102,9 +106,9 @@ export function startRun(runId: string, projectId: string): RunState {
  * A run that was going when the window was loaded again: what the window remembers of
  * it, and nothing of its text, which the core stores when the run ends.
  */
-export function resumeRun(runId: string, projectId: string, memory: RunMemory | null): RunState {
+export function resumeRun(runId: string, projectId: string, memory: RunMemory | null, chatId: string = projectId): RunState {
   return {
-    ...startRun(runId, projectId),
+    ...startRun(runId, projectId, chatId),
     marks: memory?.marks ?? [],
     offset: memory?.chars ?? 0,
     earlier: memory?.steps ?? [],
@@ -467,20 +471,28 @@ export function textSegments(text: string, marks: readonly { version: number; of
  * run does not outlive the core, and a new session starts with a new core.
  */
 const LIVE_KEY = "hotend.live";
+/** The chat of each of those runs, by project id. */
+const LIVE_CHATS_KEY = "hotend.live.chats";
 
-function readLive(): Record<string, string> {
+function readLive(key: string = LIVE_KEY): Record<string, string> {
   try {
-    const stored: unknown = JSON.parse(window.sessionStorage.getItem(LIVE_KEY) ?? "{}");
+    const stored: unknown = JSON.parse(window.sessionStorage.getItem(key) ?? "{}");
     return typeof stored === "object" && stored !== null && !Array.isArray(stored) ? (stored as Record<string, string>) : {};
   } catch {
     return {};
   }
 }
 
-export function noteLiveRun(projectId: string, runId: string | null): void {
+/** `chatId` is the chat the run was sent in; the project's first chat unless named. */
+export function noteLiveRun(projectId: string, runId: string | null, chatId: string = projectId): void {
   try {
-    const rest = Object.fromEntries(Object.entries(readLive()).filter(([id]) => id !== projectId));
-    window.sessionStorage.setItem(LIVE_KEY, JSON.stringify(runId === null ? rest : { ...rest, [projectId]: runId }));
+    for (const [key, value] of [
+      [LIVE_KEY, runId],
+      [LIVE_CHATS_KEY, chatId],
+    ] as const) {
+      const rest = Object.fromEntries(Object.entries(readLive(key)).filter(([id]) => id !== projectId));
+      window.sessionStorage.setItem(key, JSON.stringify(runId === null ? rest : { ...rest, [projectId]: value }));
+    }
   } catch {
     // A reload then does not take the run up again; its result is read when it ends.
   }
@@ -489,4 +501,10 @@ export function noteLiveRun(projectId: string, runId: string | null): void {
 export function liveRunOf(projectId: string): string | null {
   const runId = readLive()[projectId];
   return typeof runId === "string" ? runId : null;
+}
+
+/** The chat of the run `liveRunOf` names: the project's first chat when the note has none. */
+export function liveChatOf(projectId: string): string {
+  const chatId = readLive(LIVE_CHATS_KEY)[projectId];
+  return typeof chatId === "string" ? chatId : projectId;
 }
