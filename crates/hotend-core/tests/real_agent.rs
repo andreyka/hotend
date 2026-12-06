@@ -112,6 +112,7 @@ async fn the_real_agent_plays_the_cable_box_demo_through_the_gateway() {
         .core
         .message_send(
             &f.project_id,
+            None,
             "A box that hides a power strip on my desk, with a lid that snaps on.",
         )
         .await
@@ -163,7 +164,7 @@ async fn the_real_agent_plays_the_cable_box_demo_through_the_gateway() {
     assert!(!of_type(&agent, "usage").is_empty());
 
     // The engine really built both versions: the planted thin wall, then the fix.
-    let detail = f.core.project_get(&f.project_id).await.unwrap();
+    let detail = f.core.project_get(&f.project_id, None).await.unwrap();
     let statuses: Vec<VersionStatus> = detail.versions.iter().map(|v| v.status).collect();
     assert_eq!(
         statuses,
@@ -200,7 +201,10 @@ async fn the_real_agent_plays_the_cable_box_demo_through_the_gateway() {
     // The stored history is the agent's own format and holds the pictures as they were
     // sent, so the next message only appends to what the provider cached.
     let store = hotend_core::store::Store::open(&f.tmp.path().join("hotend.db")).unwrap();
-    let (kind, history) = store.history(&f.project_id).unwrap().unwrap();
+    let (kind, history) = store
+        .chat_history(&f.project_id, &f.project_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(kind, "anthropic");
     let text = serde_json::to_string(&history).unwrap();
     assert!(
@@ -215,7 +219,11 @@ async fn the_real_agent_plays_the_cable_box_demo_through_the_gateway() {
     assert!(text.len() < 2_000_000, "{} bytes of history", text.len());
 
     // A second message continues the same conversation in a new agent process.
-    let run = f.core.message_send(&f.project_id, "Thanks!").await.unwrap();
+    let run = f
+        .core
+        .message_send(&f.project_id, None, "Thanks!")
+        .await
+        .unwrap();
     let events = common::collect(run).await;
     assert_eq!(
         events.last().unwrap(),
@@ -225,7 +233,10 @@ async fn the_real_agent_plays_the_cable_box_demo_through_the_gateway() {
         },
         "{events:?}"
     );
-    let (_, longer) = store.history(&f.project_id).unwrap().unwrap();
+    let (_, longer) = store
+        .chat_history(&f.project_id, &f.project_id)
+        .unwrap()
+        .unwrap();
     assert!(longer.len() > history.len());
     assert_eq!(longer[..history.len()], history[..]);
 }
@@ -238,7 +249,7 @@ async fn the_real_agent_stops_at_the_turn_budget() {
     };
     let run = f
         .core
-        .message_send(&f.project_id, "A cable box, please.")
+        .message_send(&f.project_id, None, "A cable box, please.")
         .await
         .unwrap();
     let events = common::collect(run).await;
@@ -251,10 +262,15 @@ async fn the_real_agent_stops_at_the_turn_budget() {
         "{events:?}"
     );
     // Two model turns: list the cards, write the first version. The work done is kept.
-    let detail = f.core.project_get(&f.project_id).await.unwrap();
+    let detail = f.core.project_get(&f.project_id, None).await.unwrap();
     assert_eq!(detail.versions.len(), 1);
     let store = hotend_core::store::Store::open(&f.tmp.path().join("hotend.db")).unwrap();
-    assert!(store.history(&f.project_id).unwrap().is_some());
+    assert!(
+        store
+            .chat_history(&f.project_id, &f.project_id)
+            .unwrap()
+            .is_some()
+    );
 }
 
 /// `python/tests/agent` checks the agent against a copy of the tool list; this keeps the copy

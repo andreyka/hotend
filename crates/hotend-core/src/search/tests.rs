@@ -1447,17 +1447,31 @@ fn the_default_path_plans_exactly_as_before() {
     assert_eq!(planned.agent["search"], false);
     // With its client: no provider entry, the gateway's two tools, the service named.
     let client = SearchClient::new(SearchService::Keenable, None);
-    let planned =
-        crate::research::plan_with(&store, &settings, &project, "run3", Ok(Some(client)), "hi")
-            .unwrap();
+    let planned = crate::research::plan_with(
+        &store,
+        &settings,
+        &project,
+        &project,
+        "run3",
+        Ok(Some(client)),
+        "hi",
+    )
+    .unwrap();
     assert!(planned.grant.is_none() && planned.service.is_some());
     assert_eq!(planned.agent["search"], true);
     assert_eq!(planned.agent["service"], "keenable");
     // A client of another service than the chosen one is not used.
     let wrong = SearchClient::new(SearchService::Tavily, Some(Secret::new(KEY)));
-    let planned =
-        crate::research::plan_with(&store, &settings, &project, "run4", Ok(Some(wrong)), "hi")
-            .unwrap();
+    let planned = crate::research::plan_with(
+        &store,
+        &settings,
+        &project,
+        &project,
+        "run4",
+        Ok(Some(wrong)),
+        "hi",
+    )
+    .unwrap();
     assert!(planned.service.is_none());
 }
 
@@ -1832,6 +1846,7 @@ async fn a_used_up_or_stopped_project_sends_nothing_through_the_service() {
         &store,
         &settings,
         &project,
+        &project,
         "run1",
         Ok(Some(client)),
         "https://maker.example/tamper?ref=1",
@@ -1866,9 +1881,16 @@ async fn a_used_up_or_stopped_project_sends_nothing_through_the_service() {
         None,
     );
     let client = SearchClient::with_base(SearchService::Keenable, None, &base);
-    let planned =
-        crate::research::plan_with(&store, &settings, &project, "run2", Ok(Some(client)), "hi")
-            .unwrap();
+    let planned = crate::research::plan_with(
+        &store,
+        &settings,
+        &project,
+        &project,
+        "run2",
+        Ok(Some(client)),
+        "hi",
+    )
+    .unwrap();
     assert_eq!(planned.status.state, ResearchState::Stopped);
     assert!(planned.service.is_none());
     assert_eq!(planned.agent["search"], false);
@@ -1906,6 +1928,7 @@ async fn a_key_store_that_cannot_be_read_is_needs_key_never_keyless() {
             &store,
             &settings,
             &project,
+            &project,
             "run1",
             Err(crate::research::KeyUnreadable),
             "hi",
@@ -1942,9 +1965,16 @@ async fn a_key_store_that_cannot_be_read_is_needs_key_never_keyless() {
     settings.research.acknowledged_at_ms = Some(1);
     settings.research.acknowledged_source = Some(SearchSource::Keenable);
     let client = SearchClient::with_base(SearchService::Keenable, None, &base);
-    let planned =
-        crate::research::plan_with(&store, &settings, &project, "run2", Ok(Some(client)), "hi")
-            .unwrap();
+    let planned = crate::research::plan_with(
+        &store,
+        &settings,
+        &project,
+        &project,
+        "run2",
+        Ok(Some(client)),
+        "hi",
+    )
+    .unwrap();
     assert_eq!(planned.status.state, ResearchState::On);
     assert!(planned.status.keyless);
     assert!(seen.lock().unwrap().is_empty());

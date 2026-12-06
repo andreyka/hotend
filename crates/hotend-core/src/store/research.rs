@@ -164,11 +164,20 @@ impl Store {
         Ok(())
     }
 
-    /// A project's research settings and counters; the defaults for a project that never
-    /// used research.
+    /// A project's research settings and counters, with the active chat's two hashes; the
+    /// defaults for a project that never used research.
     pub fn research_row(&self, project_id: &str) -> Result<ResearchRow, StoreError> {
         let active = self.active_chat(project_id)?;
-        let (notes_shown_hash, shape_hash) = self.chat_research_hashes(project_id, &active.id)?;
+        self.research_row_in(project_id, &active.id)
+    }
+
+    /// [`Self::research_row`] with the two hashes of chat `chat_id`.
+    pub fn research_row_in(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Result<ResearchRow, StoreError> {
+        let (notes_shown_hash, shape_hash) = self.chat_research_hashes(project_id, chat_id)?;
         let row = self
             .lock()
             .query_row(
@@ -265,18 +274,6 @@ impl Store {
             params![project_id, refused],
         )?;
         Ok(())
-    }
-
-    /// Stores the hashes of the notes block and of the request shape of the active chat's
-    /// last stored run. A value that is `None` keeps what is stored.
-    pub fn set_research_hashes(
-        &self,
-        project_id: &str,
-        notes_shown: Option<&str>,
-        shape: Option<&str>,
-    ) -> Result<(), StoreError> {
-        let active = self.active_chat(project_id)?;
-        self.set_chat_research_hashes(project_id, &active.id, notes_shown, shape)
     }
 
     /// Records a page the provider found or read. A page seen again keeps its text and
@@ -624,16 +621,18 @@ mod tests {
             .unwrap();
         store.set_research_refused(&project, true, true).unwrap();
         store
-            .set_research_hashes(&project, Some("n1"), None)
+            .set_chat_research_hashes(&project, &project, Some("n1"), None)
             .unwrap();
         store
-            .set_research_hashes(&project, Some("n2"), Some("s1"))
+            .set_chat_research_hashes(&project, &project, Some("n2"), Some("s1"))
             .unwrap();
         store
-            .set_research_hashes(&project, Some("n3"), None)
+            .set_chat_research_hashes(&project, &project, Some("n3"), None)
             .unwrap();
         // Nothing new to remember keeps both.
-        store.set_research_hashes(&project, None, None).unwrap();
+        store
+            .set_chat_research_hashes(&project, &project, None, None)
+            .unwrap();
         let row = store.research_row(&project).unwrap();
         assert_eq!(
             (

@@ -131,6 +131,7 @@ fn seeded(data: &Path, statuses: &[&str]) -> Vec<String> {
         .create_version(
             &dir,
             &project.id,
+            &project.id,
             &staged,
             NewVersion {
                 parent: None,

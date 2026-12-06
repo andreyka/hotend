@@ -69,7 +69,7 @@ impl Fixture {
     async fn run(&self, steps: Value) {
         let mut run: MessageRun = self
             .core
-            .message_send(&self.project_id, &json!({"steps": steps}).to_string())
+            .message_send(&self.project_id, None, &json!({"steps": steps}).to_string())
             .await
             .unwrap();
         let all = async { while run.next().await.is_some() {} };
@@ -81,7 +81,10 @@ impl Fixture {
     /// The `brief` parameter of the last stored run, as the scripted agent logged it.
     fn brief(&self) -> Value {
         let store = crate::store::Store::open(&self.tmp.path().join("hotend.db")).unwrap();
-        let (_, history) = store.history(&self.project_id).unwrap().unwrap();
+        let (_, history) = store
+            .chat_history(&self.project_id, &self.project_id)
+            .unwrap()
+            .unwrap();
         history.last().unwrap()["log"][0]["params"]["brief"].clone()
     }
 
@@ -153,7 +156,7 @@ async fn a_refused_provider_switch_leaves_the_shown_brief_alone() {
     f.set_provider(ProviderKind::Openai).await;
     let refused = f
         .core
-        .message_send(&f.project_id, &json!({"steps": log()}).to_string())
+        .message_send(&f.project_id, None, &json!({"steps": log()}).to_string())
         .await;
     assert!(refused.is_err());
     f.set_provider(ProviderKind::Anthropic).await;
@@ -165,7 +168,10 @@ impl Fixture {
     /// The text of the newest user message of the stored conversation.
     fn last_user_text(&self) -> String {
         let store = crate::store::Store::open(&self.tmp.path().join("hotend.db")).unwrap();
-        let (_, history) = store.history(&self.project_id).unwrap().unwrap();
+        let (_, history) = store
+            .chat_history(&self.project_id, &self.project_id)
+            .unwrap()
+            .unwrap();
         history
             .iter()
             .rev()
@@ -194,6 +200,7 @@ impl Fixture {
         let version = store
             .create_version(
                 &data,
+                &self.project_id,
                 &self.project_id,
                 &staged,
                 crate::store::NewVersion {

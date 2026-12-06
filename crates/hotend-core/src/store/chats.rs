@@ -140,18 +140,19 @@ pub(super) fn active_in(connection: &Connection, project_id: &str) -> Result<Cha
     chat_in(connection, project_id, &active)
 }
 
+/// Why a write in an archived chat is refused.
+pub const CHAT_ARCHIVED: &str = "this chat is archived and read only; bring it back first";
+
 /// Refuses a write in an archived chat.
 pub(super) fn writable(chat: &Chat) -> Result<(), StoreError> {
     if chat.archived {
-        return Err(StoreError::Invalid(
-            "this chat is archived and read only; bring it back first".to_owned(),
-        ));
+        return Err(StoreError::Invalid(CHAT_ARCHIVED.to_owned()));
     }
     Ok(())
 }
 
 /// The numbers of the versions on a chat's line, in order.
-fn line_in(connection: &Connection, chat: &Chat) -> Result<Vec<u32>, StoreError> {
+pub(super) fn line_in(connection: &Connection, chat: &Chat) -> Result<Vec<u32>, StoreError> {
     let mut statement = connection.prepare(&format!(
         "WITH RECURSIVE start(number) AS ( \
              SELECT ?3 WHERE ?3 IS NOT NULL \
@@ -225,8 +226,16 @@ impl Store {
     }
 
     /// Starts a new chat from an existing version of the same project. It becomes the active
-    /// chat, with that version as its current one and an empty conversation.
-    pub fn chat_create(&self, project_id: &str, from_version: u32) -> Result<Chat, StoreError> {
+    /// chat, with that version as its current one and an empty conversation. Without `name`
+    /// it is named after its start version until its first message names it; a given name
+    /// is checked like a rename and ends Hotend's naming.
+    pub fn chat_create(
+        &self,
+        project_id: &str,
+        from_version: u32,
+        name: Option<&str>,
+    ) -> Result<Chat, StoreError> {
+        let given = name.map(chat_name).transpose()?;
         let mut connection = self.lock();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         active_in(&transaction, project_id)?;
@@ -255,24 +264,25 @@ impl Store {
         let chat = Chat {
             id: new_id(),
             project_id: project_id.to_owned(),
-            name: start_name(from_version),
+            auto_name: given.is_none(),
+            name: given.unwrap_or_else(|| start_name(from_version)),
             start_version: Some(from_version),
             current_version: Some(from_version),
             archived: false,
-            auto_name: true,
             created_at_ms: at,
             updated_at_ms: at,
         };
         transaction.execute(
             "INSERT INTO chats (id, project_id, name, start_version, current_version, \
              archived, auto_name, created_at_ms, updated_at_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, 1, ?6, ?6)",
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?7)",
             params![
                 chat.id,
                 chat.project_id,
                 chat.name,
                 chat.start_version,
                 chat.current_version,
+                chat.auto_name,
                 at
             ],
         )?;
@@ -585,22 +595,28 @@ mod tests {
         dir
     }
 
-    /// Builds the next version in the project's active chat, with `parent` as its parent.
-    fn build(store: &Store, data: &DataDir, project: &str, parent: Option<u32>) -> u32 {
+    /// A version made in a chat, with `parent` as its parent.
+    fn new_version(parent: Option<u32>) -> NewVersion {
+        NewVersion {
+            parent,
+            origin: "write_model_code".into(),
+            note: String::new(),
+            status: VersionStatus::Ok,
+            code_sha256: "00".into(),
+            params: BTreeMap::new(),
+        }
+    }
+
+    /// Builds the next version in chat `chat`, with `parent` as its parent.
+    fn build(store: &Store, data: &DataDir, project: &str, chat: &str, parent: Option<u32>) -> u32 {
         let marker = format!("{project}-{}", store.list_versions(project).unwrap().len());
         store
             .create_version(
                 data,
                 project,
+                chat,
                 &staged(data, &marker),
-                NewVersion {
-                    parent,
-                    origin: "write_model_code".into(),
-                    note: String::new(),
-                    status: VersionStatus::Ok,
-                    code_sha256: "00".into(),
-                    params: BTreeMap::new(),
-                },
+                new_version(parent),
             )
             .unwrap()
             .number
@@ -829,7 +845,7 @@ mod tests {
         let (provider, stored) = store.chat_history("p-100", "p-100").unwrap().unwrap();
         assert_eq!(provider, "anthropic");
         assert_eq!(serde_json::to_string(&stored).unwrap(), history);
-        assert_eq!(store.history("p-200").unwrap(), None);
+        assert_eq!(store.chat_history("p-200", "p-200").unwrap(), None);
         assert_eq!(store.transcript("p-100").unwrap().len(), 4);
         let research = store.research_row("p-100").unwrap();
         assert_eq!(
@@ -913,7 +929,7 @@ mod tests {
             (project.id.as_str(), FIRST_CHAT_NAME, None, false, false)
         );
         assert_eq!(store.active_chat(&project.id).unwrap().id, project.id);
-        let one = build(&store, &data, &project.id, None);
+        let one = build(&store, &data, &project.id, &project.id, None);
         // A new version writes its chat, the first chat's included.
         let written: Option<String> = store
             .lock()
@@ -935,25 +951,25 @@ mod tests {
         let (_tmp, data, store) = fixture();
         let project = store.create_project("Box 100").unwrap().id;
         let main = project.clone();
-        let v1 = build(&store, &data, &project, None);
-        let v2 = build(&store, &data, &project, Some(v1));
-        let v3 = build(&store, &data, &project, Some(v2));
+        let v1 = build(&store, &data, &project, &project, None);
+        let v2 = build(&store, &data, &project, &project, Some(v1));
+        let v3 = build(&store, &data, &project, &project, Some(v2));
         // A chat from version 2: active, at version 2, with Hotend's name.
-        let side = store.chat_create(&project, v2).unwrap();
+        let side = store.chat_create(&project, v2, None).unwrap();
         assert_eq!(side.start_version, Some(v2));
         assert_eq!(side.current_version, Some(v2));
         assert_eq!(side.name, "From version 2");
         assert!(side.auto_name);
         assert_eq!(store.active_chat(&project).unwrap().id, side.id);
         assert_current_follows_active(&store, &project);
-        let v4 = build(&store, &data, &project, Some(v2));
+        let v4 = build(&store, &data, &project, &side.id, Some(v2));
         assert_eq!(store.version_chat(&project, v4).unwrap(), side.id);
         assert_current_follows_active(&store, &project);
         assert_eq!(store.chat_line(&project, &main).unwrap(), [v1, v2, v3]);
         assert_eq!(store.chat_line(&project, &side.id).unwrap(), [v1, v2, v4]);
         // A chat from version 4 of the side chat: its line goes back through the side chat.
-        let deeper = store.chat_create(&project, v4).unwrap();
-        let v5 = build(&store, &data, &project, Some(v4));
+        let deeper = store.chat_create(&project, v4, None).unwrap();
+        let v5 = build(&store, &data, &project, &deeper.id, Some(v4));
         assert_eq!(
             store.chat_line(&project, &deeper.id).unwrap(),
             [v1, v2, v4, v5]
@@ -999,13 +1015,34 @@ mod tests {
             store.set_chat_current_version(&project, &main, 99),
             Err(StoreError::NotFound { .. })
         ));
-        // The project-level setter is the active chat's.
+        // A version is made in the chat it names, and its parent must be on that chat's
+        // line: refused otherwise, with nothing stored and the staged folder left.
         store.chat_use(&project, &main).unwrap();
-        assert!(matches!(
-            store.set_current_version(&project, v4),
-            Err(StoreError::NotOnLine { .. })
-        ));
-        store.set_current_version(&project, v2).unwrap();
+        for (chat, parent) in [(&main, v4), (&side.id, v3), (&deeper.id, v3)] {
+            let staged = staged(&data, &format!("off-{chat}-{parent}"));
+            let error = store
+                .create_version(&data, &project, chat, &staged, new_version(Some(parent)))
+                .unwrap_err();
+            assert!(
+                matches!(error, StoreError::NotOnLine { version } if version == parent),
+                "{chat} {parent}: {error}"
+            );
+            assert!(staged.join("model.py").is_file());
+        }
+        assert_eq!(store.list_versions(&project).unwrap().len(), 5);
+        assert_eq!(store.active_chat(&project).unwrap().id, main);
+        // A build in the side chat while the first chat is active: the side chat's version,
+        // and the side chat becomes the active one.
+        let v6 = build(&store, &data, &project, &side.id, Some(v4));
+        assert_eq!(store.version_chat(&project, v6).unwrap(), side.id);
+        assert_eq!(store.active_chat(&project).unwrap().id, side.id);
+        assert_eq!(
+            store.chat(&project, &main).unwrap().current_version,
+            Some(v3)
+        );
+        assert_current_follows_active(&store, &project);
+        store.chat_use(&project, &main).unwrap();
+        store.set_chat_current_version(&project, &main, v2).unwrap();
         assert_eq!(
             store.chat(&project, &main).unwrap().current_version,
             Some(v2)
@@ -1020,24 +1057,25 @@ mod tests {
         assert_current_follows_active(&store, &project);
     }
 
-    /// Each chat has its own history and transcript; the project-level calls are the active
-    /// chat's.
+    /// Each chat has its own history and transcript; the project-level transcript and
+    /// research row are the active chat's.
     #[test]
     fn each_chat_keeps_its_own_conversation() {
         let (_tmp, data, store) = fixture();
         let project = store.create_project("Box 100").unwrap().id;
-        let v1 = build(&store, &data, &project, None);
+        let v1 = build(&store, &data, &project, &project, None);
         store
-            .set_history(
+            .set_chat_history(
+                &project,
                 &project,
                 "anthropic",
                 &[json!({"role": "user", "content": "main"})],
             )
             .unwrap();
         store
-            .append_transcript(&project, "r-1", "user", "main")
+            .append_chat_transcript(&project, &project, "r-1", "user", "main")
             .unwrap();
-        let side = store.chat_create(&project, v1).unwrap();
+        let side = store.chat_create(&project, v1, None).unwrap();
         // A new chat starts empty: nothing of the first chat is copied.
         assert_eq!(store.chat_history(&project, &side.id).unwrap(), None);
         assert!(
@@ -1046,7 +1084,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert_eq!(store.history(&project).unwrap(), None);
         store
             .set_chat_history(
                 &project,
@@ -1097,8 +1134,8 @@ mod tests {
         let (_tmp, data, store) = fixture();
         let one = store.create_project("Box 100").unwrap().id;
         let two = store.create_project("Box 200").unwrap().id;
-        let v1 = build(&store, &data, &one, None);
-        let side = store.chat_create(&one, v1).unwrap();
+        let v1 = build(&store, &data, &one, &one, None);
+        let side = store.chat_create(&one, v1, None).unwrap();
         let not_found = |result: Result<_, StoreError>| {
             assert!(matches!(result, Err(StoreError::NotFound { .. })));
         };
@@ -1118,8 +1155,8 @@ mod tests {
                 .map(|_| ()),
         );
         // Version 1 belongs to the first project only.
-        not_found(store.chat_create(&two, v1).map(|_| ()));
-        not_found(store.chat_create(&one, 99).map(|_| ()));
+        not_found(store.chat_create(&two, v1, None).map(|_| ()));
+        not_found(store.chat_create(&one, 99, None).map(|_| ()));
         not_found(store.chats("no-such-project").map(|_| ()));
         assert_eq!(store.chats(&two).unwrap().len(), 1);
     }
@@ -1130,9 +1167,9 @@ mod tests {
     fn an_archived_chat_is_read_only_and_never_active() {
         let (_tmp, data, store) = fixture();
         let project = store.create_project("Box 100").unwrap().id;
-        let v1 = build(&store, &data, &project, None);
-        let v2 = build(&store, &data, &project, Some(v1));
-        let side = store.chat_create(&project, v1).unwrap();
+        let v1 = build(&store, &data, &project, &project, None);
+        let v2 = build(&store, &data, &project, &project, Some(v1));
+        let side = store.chat_create(&project, v1, None).unwrap();
         // The only other chat: archiving the first chat leaves the side chat active.
         let archived = store.chat_archive(&project, &project, true).unwrap();
         assert!(archived.archived);
@@ -1154,7 +1191,7 @@ mod tests {
         }
         assert_eq!(store.chat_line(&project, &project).unwrap(), [v1, v2]);
         store.chat_transcript(&project, &project).unwrap();
-        let from_archived = store.chat_create(&project, v2).unwrap();
+        let from_archived = store.chat_create(&project, v2, None).unwrap();
         assert_eq!(from_archived.start_version, Some(v2));
         // Archiving the active chat: the most recently changed chat not archived takes over.
         store
@@ -1194,14 +1231,14 @@ mod tests {
 
         let (_tmp, data, store) = fixture();
         let project = store.create_project("Box 100").unwrap().id;
-        let v1 = build(&store, &data, &project, None);
+        let v1 = build(&store, &data, &project, &project, None);
         // The first chat keeps its name whatever is said in it.
         let first = store
             .chat_name_from_message(&project, &project, "a box 100 mm wide")
             .unwrap();
         assert_eq!(first.name, FIRST_CHAT_NAME);
         // A new chat is named from its first message, once.
-        let side = store.chat_create(&project, v1).unwrap();
+        let side = store.chat_create(&project, v1, None).unwrap();
         let long = format!("make the lid\n{}", "a".repeat(100));
         let named = store
             .chat_name_from_message(&project, &side.id, &long)
@@ -1214,7 +1251,7 @@ mod tests {
             .unwrap();
         assert_eq!(again.name, named.name);
         // A message with nothing visible leaves Hotend's name in place.
-        let other = store.chat_create(&project, v1).unwrap();
+        let other = store.chat_create(&project, v1, None).unwrap();
         let kept = store
             .chat_name_from_message(&project, &other.id, " \u{200B} ")
             .unwrap();
@@ -1241,15 +1278,15 @@ mod tests {
     fn a_project_has_at_most_200_chats_archived_ones_counted() {
         let (_tmp, data, store) = fixture();
         let project = store.create_project("Box 100").unwrap().id;
-        let v1 = build(&store, &data, &project, None);
+        let v1 = build(&store, &data, &project, &project, None);
         for index in 1..MAX_CHATS {
-            let chat = store.chat_create(&project, v1).unwrap();
+            let chat = store.chat_create(&project, v1, None).unwrap();
             if index % 2 == 0 {
                 store.chat_archive(&project, &chat.id, true).unwrap();
             }
         }
         assert_eq!(store.chats(&project).unwrap().len(), MAX_CHATS);
-        let error = store.chat_create(&project, v1).unwrap_err();
+        let error = store.chat_create(&project, v1, None).unwrap_err();
         assert!(error.to_string().contains("at most 200 chats"), "{error}");
     }
 
@@ -1259,9 +1296,9 @@ mod tests {
     fn a_chat_keeps_its_start_and_is_never_removed() {
         let (_tmp, data, store) = fixture();
         let project = store.create_project("Box 100").unwrap().id;
-        let v1 = build(&store, &data, &project, None);
-        let v2 = build(&store, &data, &project, Some(v1));
-        let side = store.chat_create(&project, v1).unwrap();
+        let v1 = build(&store, &data, &project, &project, None);
+        let v2 = build(&store, &data, &project, &project, Some(v1));
+        let side = store.chat_create(&project, v1, None).unwrap();
         let connection = store.lock();
         for (sql, refused) in [
             (

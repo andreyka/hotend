@@ -892,9 +892,9 @@ impl Modeler {
         Ok(plate_plan)
     }
 
-    /// The plan of a plate of a version (the current one when `version` is `None`; plate 1
-    /// when `plate` is `None`), preparing the version first when needed. A plan whose brim
-    /// needs more room than the layout kept lays the version out again, once.
+    /// The plan of a plate of a version (the active chat's current one when `version` is
+    /// `None`; plate 1 when `plate` is `None`), preparing the version first when needed. A
+    /// plan whose brim needs more room than the layout kept lays the version out again, once.
     pub async fn print_plan(
         &self,
         scope: &JobScope,
@@ -902,10 +902,7 @@ impl Modeler {
         version: Option<u32>,
         plate: Option<u32>,
     ) -> Result<(Preparation, PlatePlan), ModelingError> {
-        let number = match version {
-            Some(number) => self.store.version(project_id, number)?.number,
-            None => self.current_version(project_id)?.number,
-        };
+        let number = self.version_or_active(project_id, version)?;
         let plate = plate.unwrap_or(1);
         let mut preparation = self
             .prepared_for_print(scope, project_id, number, None)
@@ -935,8 +932,8 @@ impl Modeler {
         }
     }
 
-    /// The plan of a plate of the current version as it stands, for the agent's read-only
-    /// `print_plan`: computed in memory from the stored preparation. Unlike
+    /// The plan of a plate of chat `chat_id`'s current version as it stands, for the agent's
+    /// read-only `print_plan`: computed in memory from the stored preparation. Unlike
     /// [`Self::print_plan`] it writes no plan record and never lays the version out (either
     /// could change the plan a pending print job was made with, so that the job no longer
     /// passes review: `plan_changed`). `Ok(None)` when the version has no preparation made
@@ -944,9 +941,10 @@ impl Modeler {
     pub fn plan_as_it_stands(
         &self,
         project_id: &str,
+        chat_id: &str,
         plate: Option<u32>,
     ) -> Result<Option<PlanAsItStands>, ModelingError> {
-        let number = self.current_version(project_id)?.number;
+        let number = self.current_version(project_id, chat_id)?.number;
         let plate = plate.unwrap_or(1);
         let settings = self.settings()?;
         let preparation = match self.preparation(project_id, number)? {

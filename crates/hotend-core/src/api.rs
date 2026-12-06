@@ -109,12 +109,27 @@ const NOT_IMPORTABLE_OTHER_WAYS: &str = "Other ways: make the editable Bambu Stu
 const STORAGE: &str = "Check that Hotend's data folder exists, is writable and has free \
                        space, then try again.";
 
+/// The next step of a store refusal that is the caller's to correct: a version off a chat's
+/// line, or a value the store does not take (an archived chat written to, a chat name, the
+/// chat limit). `None` for every other store error.
+fn chat_refusal(error: &StoreError) -> Option<&'static str> {
+    match error {
+        StoreError::NotOnLine { .. } => Some("Start a new chat from that version."),
+        StoreError::Invalid(_) => Some("Correct the value and try again."),
+        _ => None,
+    }
+}
+
 fn modeling(error: &ModelingError, message: String) -> ApiError {
     match error {
         ModelingError::Store(StoreError::NotFound { .. }) => ApiError::NotFound {
             message,
             next_step: "Reload the project list and pick an existing project or version."
                 .to_owned(),
+        },
+        ModelingError::Store(store) if chat_refusal(store).is_some() => ApiError::InvalidInput {
+            message,
+            next_step: chat_refusal(store).unwrap_or_default().to_owned(),
         },
         ModelingError::Store(_) | ModelingError::Path(_) | ModelingError::Io { .. } => {
             ApiError::Storage {
@@ -156,6 +171,10 @@ impl From<&CoreError> for ApiError {
             CoreError::Store(StoreError::NotFound { .. }) => Self::NotFound {
                 message,
                 next_step: "Reload the list and pick an existing item.".to_owned(),
+            },
+            CoreError::Store(store) if chat_refusal(store).is_some() => Self::InvalidInput {
+                message,
+                next_step: chat_refusal(store).unwrap_or_default().to_owned(),
             },
             CoreError::Store(_) | CoreError::Path(_) => Self::Storage {
                 message,
@@ -293,6 +312,10 @@ impl From<&CoreError> for ApiError {
             CoreError::Busy => Self::Busy {
                 message,
                 next_step: "Wait for the running message to finish, or cancel it.".to_owned(),
+            },
+            CoreError::ChatBusy => Self::Busy {
+                message,
+                next_step: "Wait for the other chat's message to finish, or stop it.".to_owned(),
             },
             CoreError::InvalidInput(_) => Self::InvalidInput {
                 message,

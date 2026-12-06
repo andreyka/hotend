@@ -1349,7 +1349,7 @@ async fn the_real_bambu_studio_slices_petg_on_every_plate_but_the_cool_plate() {
         settings.plate_type = Some(plate.into());
         core.settings_set(settings.clone()).await.unwrap();
         let built = core
-            .model_build(&project, model, Default::default(), "")
+            .model_build(&project, None, model, Default::default(), "")
             .await
             .unwrap();
         assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -1456,7 +1456,7 @@ async fn the_real_bambu_studio_takes_pla_on_the_high_temp_and_engineering_plates
             settings.plate_type = Some(plate.into());
             core.settings_set(settings.clone()).await.unwrap();
             let built = core
-                .model_build(&project, model, Default::default(), "")
+                .model_build(&project, None, model, Default::default(), "")
                 .await
                 .unwrap();
             assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -1614,7 +1614,7 @@ async fn the_real_bambu_studio_slices_with_supports_and_the_files_pass_to_review
             core.settings_set(settings).await.unwrap();
             let project = core.project_create(name).await.unwrap().id;
             let built = core
-                .model_build(&project, model, Default::default(), "")
+                .model_build(&project, None, model, Default::default(), "")
                 .await
                 .unwrap();
             assert!(built.version.is_some(), "{name}: {:?}", built.result.error);
@@ -1758,7 +1758,10 @@ async fn the_real_bambu_studio_takes_a_block_just_under_the_tall_height_to_revie
         async move {
             let project = core.project_create("tall block").await.unwrap().id;
             let params = std::collections::BTreeMap::from([("height".to_owned(), height)]);
-            let built = core.model_build(&project, model, params, "").await.unwrap();
+            let built = core
+                .model_build(&project, None, model, params, "")
+                .await
+                .unwrap();
             assert!(built.version.is_some(), "{:?}", built.result.error);
             project
         }
@@ -1830,7 +1833,7 @@ async fn a_slender_generic_tpu_block_at_level_2_is_sliced_and_proven() {
     let params =
         std::collections::BTreeMap::from([("side".to_owned(), 30.0), ("height".to_owned(), 130.0)]);
     let built = core
-        .model_build(&project, &model, params, "")
+        .model_build(&project, None, &model, params, "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -1934,7 +1937,7 @@ async fn the_print_summary_of_a_real_slice_carries_the_files_own_figures() {
     let model = include_str!("../../../python/tests/models/plain_block.py");
     let project = core.project_create("summary block").await.unwrap().id;
     let built = core
-        .model_build(&project, model, Default::default(), "")
+        .model_build(&project, None, model, Default::default(), "")
         .await
         .unwrap();
     let version = built.version.unwrap().number;
@@ -2118,7 +2121,7 @@ async fn a_test_piece_is_sliced_by_the_real_bambu_studio_and_reviewed_apart_from
     );
     let project = core.project_create("Region case").await.unwrap().id;
     let built = core
-        .model_build(&project, &model, Default::default(), "")
+        .model_build(&project, None, &model, Default::default(), "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);

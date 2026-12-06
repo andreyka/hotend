@@ -204,7 +204,7 @@ pub async fn run(command: SnapshotCommand, data_dir: Option<PathBuf>) -> Result<
         }
         SnapshotCommand::Restore { name, project } => {
             let project = app::find_project(&core, project.project.as_deref()).await?;
-            let version = core.snapshot_restore(&project.id, &name).await?;
+            let version = core.snapshot_restore(&project.id, None, &name).await?;
             println!(
                 "version {} (snapshot \"{}\") is the current version of {} again; the later \
                  versions stay, and the next change continues from version {}",

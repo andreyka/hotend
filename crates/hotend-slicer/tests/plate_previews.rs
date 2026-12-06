@@ -99,7 +99,7 @@ async fn the_previews_are_hotends_thumbnails_in_the_spools_colour_until_the_pers
     assert_eq!(settings.previews_effective(), PreviewsMode::HotendMade);
     let project = core.project_create("Cable box").await.unwrap();
     let built = core
-        .model_build(&project.id, MODEL, Default::default(), "")
+        .model_build(&project.id, None, MODEL, Default::default(), "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);

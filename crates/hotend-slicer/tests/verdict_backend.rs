@@ -114,7 +114,7 @@ mod unix {
 
     async fn build_check(core: &Core, project: &str) -> SlicerCheck {
         let report = core
-            .model_build(project, &model(), Default::default(), "")
+            .model_build(project, None, &model(), Default::default(), "")
             .await
             .unwrap();
         let verdict = report.printability.expect("a verdict");
@@ -183,7 +183,7 @@ mod unix {
             SlicerCheck::Checked { .. }
         ));
         // What the verdict was made for holds the keymap's revision, the dry run's data.
-        let detail = core.project_get(&project.id).await.unwrap();
+        let detail = core.project_get(&project.id, None).await.unwrap();
         let current = detail.project.current_version.unwrap();
         let stored = core.version_get(&project.id, current).await.unwrap();
         let revisions = stored.printability.unwrap().made_for.unwrap().revisions;
@@ -236,7 +236,7 @@ mod unix {
         let project = core.project_create("block").await.unwrap();
         build_check(&core, &project.id).await;
         let version = core
-            .project_get(&project.id)
+            .project_get(&project.id, None)
             .await
             .unwrap()
             .project

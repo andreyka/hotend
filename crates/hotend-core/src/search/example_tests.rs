@@ -803,7 +803,11 @@ impl Played {
     }
 
     async fn say(&self, project: &str, message: &str) -> Ran {
-        let mut run = self.core.message_send(project, message).await.unwrap();
+        let mut run = self
+            .core
+            .message_send(project, None, message)
+            .await
+            .unwrap();
         let mut ran = Ran {
             calls: Vec::new(),
             said: String::new(),
@@ -1133,7 +1137,12 @@ async fn a_kind_without_a_card_makes_one_purpose_search_and_its_note_is_a_source
     assert_eq!(ran.names(), ["write_model_code"]);
     // Its write built: the clip's USE is one its card takes.
     assert_eq!(
-        t.core.project_get(&clip).await.unwrap().versions.len(),
+        t.core
+            .project_get(&clip, None)
+            .await
+            .unwrap()
+            .versions
+            .len(),
         1,
         "{:?}",
         ran.calls

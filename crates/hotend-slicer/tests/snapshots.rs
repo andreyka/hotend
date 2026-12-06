@@ -113,7 +113,7 @@ async fn built(test: &str) -> Option<Fixture> {
     .unwrap();
     let project = core.project_create("Cable box").await.unwrap();
     let built = core
-        .model_build(&project.id, MODEL, Default::default(), "")
+        .model_build(&project.id, None, MODEL, Default::default(), "")
         .await
         .unwrap();
     assert_eq!(built.version.map(|v| v.number), Some(1));
@@ -304,6 +304,7 @@ async fn a_snapshot_exports_its_versions_files_and_the_exact_printed_file() {
     let wider = core
         .model_build(
             project,
+            None,
             MODEL,
             BTreeMap::from([("width".to_owned(), 130.0)]),
             "wider",
@@ -460,7 +461,7 @@ async fn a_snapshot_exports_its_versions_files_and_the_exact_printed_file() {
     }
     // No export, and no snapshot, changed a version or the current version.
     assert_eq!(tree(&fixture.versions_dir()), versions);
-    let detail = core.project_get(project).await.unwrap();
+    let detail = core.project_get(project, None).await.unwrap();
     assert_eq!(detail.project.current_version, Some(2));
     let audit = core.audit_log(Some(project), 200).await.unwrap();
     let exports: Vec<&str> = audit
@@ -590,7 +591,7 @@ async fn an_agents_snapshot_keeps_the_printed_file_too() {
         {"say": "Saved this state as a snapshot."}
     ]);
     let mut run = core
-        .message_send(project, &json!({"steps": steps}).to_string())
+        .message_send(project, None, &json!({"steps": steps}).to_string())
         .await
         .unwrap();
     let mut events = Vec::new();
@@ -691,6 +692,7 @@ async fn going_back_to_a_snapshot_keeps_the_newer_line_and_branches_from_it() {
     for width in [120.0, 130.0] {
         core.model_build(
             project,
+            None,
             MODEL,
             BTreeMap::from([("width".to_owned(), width)]),
             "",
@@ -704,9 +706,9 @@ async fn going_back_to_a_snapshot_keeps_the_newer_line_and_branches_from_it() {
     let line = tree(&fixture.versions_dir());
 
     // Back to the start: version 1 is current; versions 2 and 3 are untouched.
-    let restored = core.snapshot_restore(project, "START").await.unwrap();
+    let restored = core.snapshot_restore(project, None, "START").await.unwrap();
     assert_eq!(restored.number, 1);
-    let detail = core.project_get(project).await.unwrap();
+    let detail = core.project_get(project, None).await.unwrap();
     assert_eq!(detail.project.current_version, Some(1));
     assert_eq!(detail.versions.len(), 3);
     assert_eq!(tree(&fixture.versions_dir()), line);
@@ -715,6 +717,7 @@ async fn going_back_to_a_snapshot_keeps_the_newer_line_and_branches_from_it() {
     let next = core
         .model_build(
             project,
+            None,
             MODEL,
             BTreeMap::from([("width".to_owned(), 110.0)]),
             "from the start",
@@ -739,14 +742,14 @@ async fn going_back_to_a_snapshot_keeps_the_newer_line_and_branches_from_it() {
         );
     }
     assert_eq!(
-        core.snapshot_restore(project, "widest")
+        core.snapshot_restore(project, None, "widest")
             .await
             .unwrap()
             .number,
         3
     );
     assert_eq!(
-        core.project_get(project)
+        core.project_get(project, None)
             .await
             .unwrap()
             .project
@@ -758,7 +761,7 @@ async fn going_back_to_a_snapshot_keeps_the_newer_line_and_branches_from_it() {
     assert_eq!(removed.version, 3);
     assert_eq!(core.versions_list(project).await.unwrap().len(), 4);
     assert!(matches!(
-        core.snapshot_restore(project, "widest").await,
+        core.snapshot_restore(project, None, "widest").await,
         Err(CoreError::Store(_))
     ));
     let audit = core.audit_log(Some(project), 200).await.unwrap();

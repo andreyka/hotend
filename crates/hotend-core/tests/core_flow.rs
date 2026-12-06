@@ -74,7 +74,7 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
         {"say": "Done."}
     ]);
     let run = core
-        .message_send(&project.id, &json!({"steps": steps}).to_string())
+        .message_send(&project.id, None, &json!({"steps": steps}).to_string())
         .await
         .unwrap();
     let run_id = run.run_id.clone();
@@ -89,14 +89,20 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
     );
 
     // What the agent was told, call by call.
-    let detail = core.project_get(&project.id).await.unwrap();
+    let detail = core.project_get(&project.id, None).await.unwrap();
     assert_eq!(
         detail.transcript.last().unwrap().text,
         "Designing the box. Done."
     );
     let history: Value = {
         let store = hotend_core::store::Store::open(&t.tmp.path().join("hotend.db")).unwrap();
-        json!(store.history(&project.id).unwrap().unwrap().1)
+        json!(
+            store
+                .chat_history(&project.id, &project.id)
+                .unwrap()
+                .unwrap()
+                .1
+        )
     };
     let log = tool_log(&history);
     let code_of = |i: usize| log[i]["error"]["code"].as_str().unwrap_or("").to_owned();
@@ -333,19 +339,19 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
 
     // parameter_set, checks_run and export_run from the UI side.
     let report = core
-        .parameter_set(&project.id, "height", 50.0)
+        .parameter_set(&project.id, None, "height", 50.0)
         .await
         .unwrap();
     let third = report.version.expect("a valid value creates a version");
     assert_eq!((third.number, third.origin.as_str()), (3, "set_parameter"));
     let report = core
-        .parameter_set(&project.id, "height", 1.0)
+        .parameter_set(&project.id, None, "height", 1.0)
         .await
         .unwrap();
     assert!(report.version.is_none());
     assert_eq!(report.result.error.unwrap().kind, "ParameterError");
     assert!(matches!(
-        core.parameter_set(&project.id, "Bad Name", 1.0).await,
+        core.parameter_set(&project.id, None, "Bad Name", 1.0).await,
         Err(CoreError::Modeling(_))
     ));
 
@@ -409,9 +415,9 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
     );
 
     // Reverting changes which version is current, nothing else.
-    core.version_revert(&project.id, 1).await.unwrap();
+    core.version_revert(&project.id, None, 1).await.unwrap();
     assert_eq!(
-        core.project_get(&project.id)
+        core.project_get(&project.id, None)
             .await
             .unwrap()
             .project
@@ -419,7 +425,11 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
         Some(1)
     );
     assert_eq!(
-        core.project_get(&project.id).await.unwrap().versions.len(),
+        core.project_get(&project.id, None)
+            .await
+            .unwrap()
+            .versions
+            .len(),
         3
     );
 }
@@ -530,7 +540,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
     assert!(wire[0]["description"].as_str().unwrap().len() > 20);
 
     // State preconditions and argument caps, without starting a single job.
-    let session = RunSession::new("run-a", &project.id);
+    let session = RunSession::new("run-a", &project.id, &project.id);
     let call = async |session: &RunSession, name: &str, args: Value| {
         gateway.call(session, name, args).await
     };
@@ -572,7 +582,12 @@ async fn gateway_policy_slicing_and_print_proposals() {
         ("start_print", json!({})),
         ("run_shell", json!({"command": "id"})),
     ] {
-        let outcome = call(&RunSession::new("run-b", &project.id), name, args.clone()).await;
+        let outcome = call(
+            &RunSession::new("run-b", &project.id, &project.id),
+            name,
+            args.clone(),
+        )
+        .await;
         let code = outcome.error.expect(name).code;
         assert!(
             code == "invalid_arguments" || code == "unknown_tool",
@@ -580,7 +595,11 @@ async fn gateway_policy_slicing_and_print_proposals() {
         );
     }
     let unknown_project = call(
-        &RunSession::new("run-c", "0190aaaa-0000-7000-8000-000000000000"),
+        &RunSession::new(
+            "run-c",
+            "0190aaaa-0000-7000-8000-000000000000",
+            "0190aaaa-0000-7000-8000-000000000000",
+        ),
         "list_cards",
         json!({}),
     )
@@ -606,7 +625,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
     .await;
     assert_eq!(limited.error.unwrap().code, "rate_limited");
     // The per-tool cap: propose_print allows three calls per run.
-    let session = RunSession::new("run-d", &project.id);
+    let session = RunSession::new("run-d", &project.id, &project.id);
     for _ in 0..3 {
         call(&session, "propose_print", json!({"note": ""})).await;
     }
@@ -630,7 +649,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
     // A run that only makes refused calls: they use up the run's calls like any other,
     // the audit log gets a bounded number of entries and one summary, and the session
     // says the run must end.
-    let session = RunSession::new("run-flood", &project.id);
+    let session = RunSession::new("run-flood", &project.id, &project.id);
     for index in 0..30 {
         let outcome = call(&session, "run_shell", json!({"command": index})).await;
         let code = outcome.error.unwrap().code;
@@ -660,7 +679,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
 
     // Every argument the schema of `read_docs` allows is accepted: a topic and a query
     // that together are longer than one search text may be.
-    let session = RunSession::new("run-docs", &project.id);
+    let session = RunSession::new("run-docs", &project.id, &project.id);
     let docs = call(
         &session,
         "read_docs",
@@ -677,7 +696,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
     assert!(widest.error.is_none(), "{widest:?}");
 
     // Build one version, then slice: not configured, then with a backend.
-    let session = RunSession::new("run-e", &project.id);
+    let session = RunSession::new("run-e", &project.id, &project.id);
     let small =
         "from build123d import *\nPARAMS = {}\ndef build(p, ctx):\n    return Box(20, 20, 10)\n";
     let built = call(
@@ -919,7 +938,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
 
     // A version that failed an error-severity check is not sliced and not proposed.
     let failing = core.project_create("thin wall").await.unwrap();
-    let session = RunSession::new("run-thin", &failing.id);
+    let session = RunSession::new("run-thin", &failing.id, &failing.id);
     let thin = common::with_use(&common::model("broken_thin_wall.py"));
     let built = call(&session, "write_model_code", json!({"code": thin})).await;
     assert!(
@@ -1079,7 +1098,12 @@ async fn opening_a_core_removes_what_a_killed_core_left_behind() {
     assert_eq!(sweep[0].detail["job_folders"], 1);
     assert_eq!(sweep[0].detail["staging_folders"], 1);
     assert_eq!(
-        alone.project_get(&project.id).await.unwrap().project.name,
+        alone
+            .project_get(&project.id, None)
+            .await
+            .unwrap()
+            .project
+            .name,
         "left behind"
     );
 }
@@ -1130,6 +1154,7 @@ async fn param_set_of_a_guessed_size_outside_its_range_says_the_range_is_hotends
     let project = core.project_create("ranges").await.unwrap();
     core.model_build(
         &project.id,
+        None,
         &common::model("cable_box.py"),
         Default::default(),
         "",
@@ -1137,7 +1162,7 @@ async fn param_set_of_a_guessed_size_outside_its_range_says_the_range_is_hotends
     .await
     .unwrap();
     let guessed = core
-        .parameter_set(&project.id, "width", 250.0)
+        .parameter_set(&project.id, None, "width", 250.0)
         .await
         .unwrap();
     assert!(guessed.version.is_none());
@@ -1154,7 +1179,10 @@ async fn param_set_of_a_guessed_size_outside_its_range_says_the_range_is_hotends
         shown.contains("Inside width goes from 60 to 200 mm. That range is Hotend's own choice"),
         "{shown}"
     );
-    let style = core.parameter_set(&project.id, "wall", 9.0).await.unwrap();
+    let style = core
+        .parameter_set(&project.id, None, "wall", 9.0)
+        .await
+        .unwrap();
     assert!(style.version.is_none());
     let error = style.result.error.unwrap();
     assert_eq!(error.kind, "ParameterError");
@@ -1164,7 +1192,7 @@ async fn param_set_of_a_guessed_size_outside_its_range_says_the_range_is_hotends
     );
     // Inside the range, a guessed size is built as before.
     let inside = core
-        .parameter_set(&project.id, "width", 200.0)
+        .parameter_set(&project.id, None, "width", 200.0)
         .await
         .unwrap();
     assert!(inside.version.is_some(), "{:?}", inside.result.error);
@@ -1180,7 +1208,7 @@ async fn no_tool_of_the_gateway_can_start_or_confirm_a_print() {
     let gateway = core.gateway();
     let project = core.project_create("no print").await.unwrap();
     let code = common::model("box.py");
-    core.model_build(&project.id, &code, Default::default(), "")
+    core.model_build(&project.id, None, &code, Default::default(), "")
         .await
         .unwrap();
     let mut settings = core.settings_get().await.unwrap();
@@ -1204,7 +1232,7 @@ async fn no_tool_of_the_gateway_can_start_or_confirm_a_print() {
     // with the words an agent might use to push a print through.
     let specs = core.tool_specs();
     assert!(!specs.is_empty());
-    let session = RunSession::new("run-print-attempt", &project.id);
+    let session = RunSession::new("run-print-attempt", &project.id, &project.id);
     for spec in &specs {
         let outcome = gateway
             .call(&session, spec.name, valid_arguments(spec.name, &code))
@@ -1242,7 +1270,7 @@ async fn no_tool_of_the_gateway_can_start_or_confirm_a_print() {
         );
     }
     // The facade's print commands are not tools.
-    let other = RunSession::new("run-print-names", &project.id);
+    let other = RunSession::new("run-print-names", &project.id, &project.id);
     for name in [
         "print_confirm",
         "print_review",
@@ -1327,6 +1355,7 @@ async fn preparation_questions_gauges_and_calibration_through_the_facade() {
     let built = core
         .model_build(
             &project.id,
+            None,
             &common::model("cable_box.py"),
             Default::default(),
             "",
@@ -1502,7 +1531,7 @@ async fn preparation_questions_gauges_and_calibration_through_the_facade() {
 
     // The next build uses the stored table.
     let rebuilt = core
-        .parameter_set(&project.id, "width", 130.0)
+        .parameter_set(&project.id, None, "width", 130.0)
         .await
         .unwrap();
     assert!(rebuilt.version.is_some(), "{:?}", rebuilt.result.error);
@@ -1510,10 +1539,10 @@ async fn preparation_questions_gauges_and_calibration_through_the_facade() {
     // Versions, revert, measure.
     let versions = core.versions_list(&project.id).await.unwrap();
     assert_eq!(versions.len(), 2);
-    let reverted = core.version_revert(&project.id, 1).await.unwrap();
+    let reverted = core.version_revert(&project.id, None, 1).await.unwrap();
     assert_eq!(reverted.number, 1);
     assert_eq!(
-        core.project_get(&project.id)
+        core.project_get(&project.id, None)
             .await
             .unwrap()
             .project
@@ -1547,7 +1576,7 @@ async fn record_source_exists_only_for_a_run_with_web_research() {
     assert_eq!(with[15].name, "record_source");
 
     // Without research the tool is unknown, like any made-up name, and counts as a refusal.
-    let plain = RunSession::new("run-plain", &project.id);
+    let plain = RunSession::new("run-plain", &project.id, &project.id);
     let outcome = gateway.call(&plain, "record_source", args.clone()).await;
     let error = outcome.error.unwrap();
     assert_eq!(error.code, "unknown_tool");
@@ -1559,7 +1588,7 @@ async fn record_source_exists_only_for_a_run_with_web_research() {
 
     // With research it is validated like every tool, and a number from a page that the
     // project's research never saw is not stored. That is an answer, not a refusal.
-    let session = RunSession::new("run-research", &project.id).with_research(true);
+    let session = RunSession::new("run-research", &project.id, &project.id).with_research(true);
     assert!(session.has_research());
     let unseen = gateway.call(&session, "record_source", args.clone()).await;
     assert_eq!(unseen.error.unwrap().code, "unknown_source");
@@ -1622,7 +1651,7 @@ async fn the_look_reviews_views_count_against_no_cap_and_never_as_a_refusal() {
     let core = &t.core;
     let gateway = core.gateway();
     let project = core.project_create("look").await.unwrap();
-    let session = RunSession::new("run-look", &project.id);
+    let session = RunSession::new("run-look", &project.id, &project.id);
 
     // Not due before any build: answered, never a refusal.
     for _ in 0..25 {
@@ -1794,7 +1823,13 @@ async fn a_supported_piece_too_large_for_its_supports_room_is_laid_out_alone() {
         let project = core.project_create("beam").await.unwrap();
         let params = std::collections::BTreeMap::from([("length".to_owned(), length)]);
         let built = core
-            .model_build(&project.id, &common::model("support_beam.py"), params, "")
+            .model_build(
+                &project.id,
+                None,
+                &common::model("support_beam.py"),
+                params,
+                "",
+            )
             .await
             .unwrap();
         assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -1882,7 +1917,7 @@ async fn a_run_leaves_a_timeline_of_its_steps_and_their_durations() {
         {"say": "Done."}
     ]);
     let run = core
-        .message_send(&project.id, &json!({"steps": steps}).to_string())
+        .message_send(&project.id, None, &json!({"steps": steps}).to_string())
         .await
         .unwrap();
     let run_id = run.run_id.clone();
@@ -1962,7 +1997,7 @@ async fn a_timeline_that_cannot_be_written_never_fails_a_run() {
         {"say": "Done."}
     ]);
     let run = core
-        .message_send(&project.id, &json!({"steps": steps}).to_string())
+        .message_send(&project.id, None, &json!({"steps": steps}).to_string())
         .await
         .unwrap();
     let events = common::collect(run).await;
@@ -1970,7 +2005,7 @@ async fn a_timeline_that_cannot_be_written_never_fails_a_run() {
         matches!(events.last(), Some(RunEvent::Finished { error: None, .. })),
         "{events:?}"
     );
-    let detail = core.project_get(&project.id).await.unwrap();
+    let detail = core.project_get(&project.id, None).await.unwrap();
     assert_eq!(detail.versions.len(), 1);
     assert!(core.timeline_get(&project.id).await.is_err());
 }
@@ -1997,7 +2032,7 @@ async fn a_job_notice_before_the_first_words_is_not_the_first_text() {
         {"say": "Built."}
     ]);
     let run = core
-        .message_send(&project.id, &json!({"steps": steps}).to_string())
+        .message_send(&project.id, None, &json!({"steps": steps}).to_string())
         .await
         .unwrap();
     let events = common::collect(run).await;
@@ -2048,7 +2083,7 @@ async fn a_tall_plate_is_blocked_and_the_same_part_turned_down_is_planned() {
     )
     .unwrap();
     let built = core
-        .model_build(&project.id, &recipe, Default::default(), "")
+        .model_build(&project.id, None, &recipe, Default::default(), "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -2160,6 +2195,7 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
     let built = core
         .model_build(
             &project.id,
+            None,
             &two_pieces(r#"["cam_w"]"#),
             Default::default(),
             "",
@@ -2270,6 +2306,7 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
     let built = core
         .model_build(
             &project.id,
+            None,
             &two_pieces(r#"["cam_w"]"#),
             [("cam_w".to_owned(), 58.0)].into(),
             "",
@@ -2287,6 +2324,7 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
     let built = core
         .model_build(
             &project.id,
+            None,
             &two_pieces(r#"["cam_w"]"#),
             [("cam_w".to_owned(), 59.0)].into(),
             "",
@@ -2306,6 +2344,7 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
     // A piece that tries no guess (the floor is measured) is not offered.
     core.model_build(
         &project.id,
+        None,
         &two_pieces(r#"["floor"]"#),
         Default::default(),
         "",

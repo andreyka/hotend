@@ -124,7 +124,9 @@ pub(crate) fn offline_version(
         code_sha256: String::new(),
         params: std::collections::BTreeMap::new(),
     };
-    store.create_version(&data, &project, &staged, new).unwrap();
+    store
+        .create_version(&data, &project, &project, &staged, new)
+        .unwrap();
     let modeler = Arc::new(crate::modeling::Modeler::new(data, store, jobs));
     (tmp, modeler, project)
 }

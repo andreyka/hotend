@@ -17,7 +17,7 @@ async fn a_job_that_ran_without_the_sandbox_says_so_in_the_audit_log() {
     };
     let project = t.core.project_create("unsandboxed").await.unwrap();
     let call = async |run: &str| {
-        let session = RunSession::new(run, &project.id);
+        let session = RunSession::new(run, &project.id, &project.id);
         let listed = t
             .core
             .gateway()

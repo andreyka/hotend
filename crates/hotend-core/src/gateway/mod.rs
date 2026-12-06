@@ -204,12 +204,14 @@ struct Counts {
     look_pending: bool,
 }
 
-/// The calls made by one agent run on one project: its rate counters, its refusal count
-/// and the switch that stops its jobs when the run ends.
+/// The calls made by one agent run in one chat of a project: its rate counters, its refusal
+/// count and the switch that stops its jobs when the run ends. The run works on its chat's
+/// current version from start to end, whichever chat is the active one meanwhile.
 #[derive(Debug)]
 pub struct RunSession {
     run_id: String,
     project_id: String,
+    chat_id: String,
     counts: Mutex<Counts>,
     stop: watch::Sender<bool>,
     exhausted: watch::Sender<bool>,
@@ -224,11 +226,16 @@ pub struct RunSession {
 }
 
 impl RunSession {
-    /// A session for one run. Create one per `agent.run`.
-    pub fn new(run_id: impl Into<String>, project_id: impl Into<String>) -> Self {
+    /// A session for one run in chat `chat_id` of a project. Create one per `agent.run`.
+    pub fn new(
+        run_id: impl Into<String>,
+        project_id: impl Into<String>,
+        chat_id: impl Into<String>,
+    ) -> Self {
         Self {
             run_id: run_id.into(),
             project_id: project_id.into(),
+            chat_id: chat_id.into(),
             counts: Mutex::new(Counts::default()),
             stop: watch::channel(false).0,
             exhausted: watch::channel(false).0,
@@ -268,6 +275,11 @@ impl RunSession {
     /// The project the run works on.
     pub fn project_id(&self) -> &str {
         &self.project_id
+    }
+
+    /// The chat the run works in.
+    pub fn chat_id(&self) -> &str {
+        &self.chat_id
     }
 
     /// Ends the session: engine jobs of calls still in flight are stopped and those calls
@@ -532,7 +544,11 @@ impl Gateway {
 
     async fn look_views_now(&self, session: &RunSession) -> Result<ToolOutcome, ModelingError> {
         let project_id = session.project_id.as_str();
-        let current = self.modeler.store().project(project_id)?.current_version;
+        let current = self
+            .modeler
+            .store()
+            .chat(project_id, &session.chat_id)?
+            .current_version;
         if current.is_none() {
             return Err(ModelingError::NoCurrentVersion);
         }
@@ -542,6 +558,7 @@ impl Gateway {
             .render_views(
                 &session.scope(),
                 project_id,
+                &session.chat_id,
                 views,
                 None,
                 [LOOK_VIEW_PX, LOOK_VIEW_PX],
@@ -692,21 +709,20 @@ impl Gateway {
             }
             *used += 1;
         }
-        let project = match self.modeler.store().project(&session.project_id) {
-            Ok(project) => project,
+        // The run's own chat, never the active one: another chat may be shown meanwhile.
+        let chat = match self
+            .modeler
+            .store()
+            .chat(&session.project_id, &session.chat_id)
+        {
+            Ok(chat) => chat,
             Err(error) => return ModelingError::from(error).into(),
         };
-        if tool.spec.needs_current_version && project.current_version.is_none() {
+        if tool.spec.needs_current_version && chat.current_version.is_none() {
             return ModelingError::NoCurrentVersion.into();
         }
         match self
-            .execute(
-                session,
-                tool.spec.name,
-                args,
-                project.current_version,
-                detail,
-            )
+            .execute(session, tool.spec.name, args, chat.current_version, detail)
             .await
         {
             Ok(outcome) => outcome,
@@ -724,6 +740,7 @@ impl Gateway {
     ) -> Result<ToolOutcome, ModelingError> {
         let scope = session.scope();
         let project_id = session.project_id.as_str();
+        let chat_id = session.chat_id.as_str();
         let text = |key: &str| {
             args.get(key)
                 .and_then(Value::as_str)
@@ -739,7 +756,13 @@ impl Gateway {
                 // The assistant's script: its USE must be the use contract.
                 let mut report = self
                     .modeler
-                    .build_version_by_assistant(&scope, project_id, &text("code"), &text("note"))
+                    .build_version_by_assistant(
+                        &scope,
+                        project_id,
+                        chat_id,
+                        &text("code"),
+                        &text("note"),
+                    )
                     .await?;
                 detail["status"] = json!(report.result.status.as_str());
                 detail["version"] = json!(report.version.as_ref().map(|v| v.number));
@@ -771,7 +794,7 @@ impl Gateway {
                     .unwrap_or(f64::NAN);
                 let mut report = self
                     .modeler
-                    .set_parameter(&scope, project_id, &text("name"), value)
+                    .set_parameter(&scope, project_id, chat_id, &text("name"), value)
                     .await?;
                 detail["status"] = json!(report.result.status.as_str());
                 detail["version"] = json!(report.version.as_ref().map(|v| v.number));
@@ -797,7 +820,7 @@ impl Gateway {
                 });
                 let result = self
                     .modeler
-                    .run_checks(&scope, project_id, only, false)
+                    .run_checks(&scope, project_id, chat_id, only, false)
                     .await?;
                 detail["status"] = json!(result.status.as_str());
                 let proven = self.proven_questions(project_id, current, &result);
@@ -827,7 +850,14 @@ impl Gateway {
                 };
                 let rendered = self
                     .modeler
-                    .render_views(&scope, project_id, views, section, [VIEW_PX, VIEW_PX])
+                    .render_views(
+                        &scope,
+                        project_id,
+                        chat_id,
+                        views,
+                        section,
+                        [VIEW_PX, VIEW_PX],
+                    )
                     .await?;
                 Ok(views_outcome(current, &rendered, section))
             }
@@ -837,7 +867,10 @@ impl Gateway {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                let results = self.modeler.measure(&scope, project_id, queries).await?;
+                let results = self
+                    .modeler
+                    .measure(&scope, project_id, chat_id, queries)
+                    .await?;
                 Ok(ToolOutcome::text(render::measure_report(&results)))
             }
             "read_docs" => {
@@ -897,8 +930,9 @@ impl Gateway {
             }
             "slice" => {
                 let plate = args.get("plate").and_then(Value::as_u64).map(|p| p as u32);
+                let number = current.ok_or(ModelingError::NoCurrentVersion)?;
                 match self
-                    .slice_current(&scope, project_id, &text("profile"), plate, None)
+                    .slice_current(&scope, project_id, number, &text("profile"), plate, None)
                     .await
                 {
                     Ok(outcome) => {
@@ -911,7 +945,12 @@ impl Gateway {
                     Err(error) => Ok(error.into()),
                 }
             }
-            "propose_print" => match self.propose_print(project_id, &text("note"), None) {
+            "propose_print" => match self.propose_print(
+                project_id,
+                current.ok_or(ModelingError::NoCurrentVersion)?,
+                &text("note"),
+                None,
+            ) {
                 Ok(job) => {
                     detail["pending_print_job"] = json!(job.id);
                     Ok(ToolOutcome::text(render::proposal_report(&job)))
@@ -926,7 +965,10 @@ impl Gateway {
                     Err(message) => return Ok(ToolOutcome::failure("invalid_sweep", message)),
                 };
                 detail["settings"] = json!(settings.len());
-                let result = self.modeler.sweep(&scope, project_id, settings).await?;
+                let result = self
+                    .modeler
+                    .sweep(&scope, project_id, chat_id, settings)
+                    .await?;
                 detail["status"] = json!(result.status.as_str());
                 Ok(ToolOutcome::text(render::sweep_report(
                     &result,
@@ -950,7 +992,8 @@ impl Gateway {
                 let explain = args.get("explain").and_then(Value::as_bool) == Some(true);
                 // Read-only: computed from the stored layout, never stored and never laid
                 // out again, so a pending print job's plan cannot change under it.
-                let Some(stands) = self.modeler.plan_as_it_stands(project_id, plate)? else {
+                let Some(stands) = self.modeler.plan_as_it_stands(project_id, chat_id, plate)?
+                else {
                     return Ok(ToolOutcome::failure(
                         "not_prepared",
                         "the current version is not laid out on plates for the printer and \
@@ -1077,8 +1120,8 @@ impl Gateway {
         self.slice_backend().ok()
     }
 
-    /// Slices one plate of the current version with the injected backend and records the
-    /// result. The version is laid out on plates first (print preparation) unless it already
+    /// Slices one plate of version `number` (the caller's chat's current version) with the
+    /// injected backend and records the result. The version is laid out on plates first (print preparation) unless it already
     /// is for the printer and material in the settings; the slicer reads the plate's 3MF.
     /// The sliced file is hashed here; a backend that reports a different hash or a file
     /// outside its output folder is refused.
@@ -1096,6 +1139,7 @@ impl Gateway {
         &self,
         scope: &JobScope,
         project_id: &str,
+        number: u32,
         profile: &str,
         plate: Option<u32>,
         test_piece: Option<&str>,
@@ -1104,7 +1148,7 @@ impl Gateway {
         let mut known = SliceAuditFacts::default();
         // On the heap: the slice's state is large, and a caller's stack need not hold it.
         let result = Box::pin(self.slice_plate(
-            scope, project_id, profile, plate, test_piece, false, &mut known,
+            scope, project_id, number, profile, plate, test_piece, false, &mut known,
         ))
         .await;
         self.audit_slice(project_id, plate.unwrap_or(1), &known, &result);
@@ -1197,6 +1241,7 @@ impl Gateway {
         &self,
         scope: &JobScope,
         project_id: &str,
+        number: u32,
         profile: &str,
         plate: Option<u32>,
         test_piece: Option<&str>,
@@ -1204,7 +1249,11 @@ impl Gateway {
         known: &mut SliceAuditFacts,
     ) -> Result<SliceOutcome, SliceFailure> {
         let backend = self.slice_backend()?;
-        let version = self.modeler.current_version(project_id)?;
+        let version = self
+            .modeler
+            .store()
+            .version(project_id, number)
+            .map_err(ModelingError::from)?;
         known.version = Some(version.number);
         printable(&version)?;
         let settings = self.modeler.settings().map_err(ModelingError::from)?;
@@ -1273,6 +1322,7 @@ impl Gateway {
             return Box::pin(self.slice_plate(
                 scope,
                 project_id,
+                number,
                 profile,
                 Some(plate),
                 test_piece,
@@ -1633,17 +1683,22 @@ impl Gateway {
         Ok(Some((record, preparation)))
     }
 
-    /// Creates a pending print job from the newest slice of the current version: of the
-    /// whole version, or of the test piece `test_piece` ([`Self::slice_of_the_layout`]).
+    /// Creates a pending print job from the newest slice of version `number` (the caller's
+    /// chat's current version): of the whole version, or of the test piece `test_piece` ([`Self::slice_of_the_layout`]).
     /// This only writes a record for the user to review.
     pub fn propose_print(
         &self,
         project_id: &str,
+        number: u32,
         note: &str,
         test_piece: Option<&str>,
     ) -> Result<PendingPrintJob, SliceFailure> {
         self.slice_backend()?;
-        let version = self.modeler.current_version(project_id)?;
+        let version = self
+            .modeler
+            .store()
+            .version(project_id, number)
+            .map_err(ModelingError::from)?;
         printable(&version)?;
         let store = self.modeler.store();
         let (record, _) = self
@@ -1672,8 +1727,8 @@ impl Gateway {
         Ok(job)
     }
 
-    /// What the editable Bambu Studio project of one plate of the current version is made
-    /// from: the backend's request, for the current layout and the plate's current print
+    /// What the editable Bambu Studio project of one plate of version `number` (the caller's
+    /// chat's current version) is made from: the backend's request, for the current layout and the plate's current print
     /// plan, and the slice of that plan by a real slicer. Refused with the stand-in slicer
     /// or no slicer (`stand_in_slicer`, `slicer_not_installed`), for a blocked plan (the
     /// plan's code), and while there is no slice of the same plan of the same layout made
@@ -1684,10 +1739,15 @@ impl Gateway {
     pub(crate) async fn project_plan(
         &self,
         project_id: &str,
+        number: u32,
         plate: Option<u32>,
     ) -> Result<ProjectPlan, SliceFailure> {
         let backend = self.slice_backend()?;
-        let version = self.modeler.current_version(project_id)?;
+        let version = self
+            .modeler
+            .store()
+            .version(project_id, number)
+            .map_err(ModelingError::from)?;
         printable(&version)?;
         let settings = self.modeler.settings().map_err(ModelingError::from)?;
         let plate = plate.unwrap_or(1);

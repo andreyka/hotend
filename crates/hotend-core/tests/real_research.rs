@@ -165,7 +165,7 @@ fn requests(events: &[Value]) -> Vec<Request> {
 /// Sends one message, waits for the run and requires a normal end.
 async fn send(core: &Core, project_id: &str, label: &str, text: &str) -> Sent {
     let before = core.research_status(project_id).await.unwrap();
-    let mut run = core.message_send(project_id, text).await.unwrap();
+    let mut run = core.message_send(project_id, None, text).await.unwrap();
     let mut events = Vec::new();
     let end = tokio::time::timeout(Duration::from_secs(900), async {
         loop {
@@ -394,7 +394,7 @@ async fn one_small_message_searches_the_web_through_the_real_provider() {
     assert_eq!(before.state, ResearchState::On, "{}", before.message);
     assert!(before.search && before.fetch);
 
-    let mut run = core.message_send(&project.id, MESSAGE).await.unwrap();
+    let mut run = core.message_send(&project.id, None, MESSAGE).await.unwrap();
     let mut events = Vec::new();
     let end = tokio::time::timeout(Duration::from_secs(300), async {
         loop {

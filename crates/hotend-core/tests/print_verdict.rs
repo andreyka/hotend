@@ -36,6 +36,7 @@ async fn verdict_on(
     let built = core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             Default::default(),
             "",
@@ -204,6 +205,7 @@ async fn two_builds(
         let built = core
             .model_build(
                 &project.id,
+                None,
                 &common::model("plain_block.py"),
                 Default::default(),
                 "",
@@ -645,6 +647,7 @@ async fn a_stored_verdict_is_shown_only_for_the_settings_it_was_made_for() {
     let built = core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             Default::default(),
             "",
@@ -706,6 +709,7 @@ async fn stored_block(core: &hotend_core::Core) -> (String, u32, Vec<VerdictRow>
     let built = core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             Default::default(),
             "",
@@ -933,7 +937,7 @@ async fn a_stored_verdict_over_any_bound_is_no_verdict() {
 }
 
 async fn build(core: &hotend_core::Core, project: &str, code: &str) -> BuildReport {
-    core.model_build(project, code, Default::default(), "")
+    core.model_build(project, None, code, Default::default(), "")
         .await
         .unwrap()
 }

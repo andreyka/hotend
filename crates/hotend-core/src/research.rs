@@ -1054,27 +1054,38 @@ pub(crate) fn plan(
     project_id: &str,
     run_id: &str,
 ) -> Result<RunPlan, StoreError> {
-    plan_with(store, settings, project_id, run_id, Ok(None), "")
+    plan_with(
+        store,
+        settings,
+        project_id,
+        project_id,
+        run_id,
+        Ok(None),
+        "",
+    )
 }
 
 /// The key store could not be asked for the search service's key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct KeyUnreadable;
 
-/// Decides what the next run of a project gets. `search` is the client of the chosen search
+/// Decides what the next run of a project, in chat `chat_id`, gets: the notes block is new
+/// or not to that chat's history. `search` is the client of the chosen search
 /// service (with the key, when one is stored), `None` for the provider's own search and for
 /// `off`, or [`KeyUnreadable`] when the key store could not be asked (the run then gets no
 /// research through the service); `user_text` is the maker's message of the run (an
 /// address in it may be fetched).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_with(
     store: &Arc<Store>,
     settings: &Settings,
     project_id: &str,
+    chat_id: &str,
     run_id: &str,
     search: Result<Option<SearchClient>, KeyUnreadable>,
     user_text: &str,
 ) -> Result<RunPlan, StoreError> {
-    let row = store.research_row(project_id)?;
+    let row = store.research_row_in(project_id, chat_id)?;
     let (search, key) = match search {
         // A client of another service than the chosen one is not used.
         Ok(search) => {
@@ -1208,8 +1219,8 @@ pub(crate) fn plan_with(
     })
 }
 
-/// After a run whose conversation was stored: remembers which notes block the model has now
-/// seen and the shape of the requests it was held with.
+/// After a run in chat `chat_id` whose conversation was stored: remembers in that chat which
+/// notes block the model has now seen and the shape of the requests it was held with.
 ///
 /// What the model has seen is the block of the time the run was planned, and the notes it
 /// recorded itself during the run. Everything else that changed meanwhile (the allowance
@@ -1218,6 +1229,7 @@ pub(crate) fn plan_with(
 pub(crate) fn remember_run(
     store: &Store,
     project_id: &str,
+    chat_id: &str,
     shown: &Shown,
     shape: Option<&str>,
 ) -> Result<(), StoreError> {
@@ -1240,8 +1252,9 @@ pub(crate) fn remember_run(
     let shape = shape
         .filter(|shape| is_shape(shape))
         .map(|shape| format!("{shape}.{}", shown.entries));
-    store.set_research_hashes(
+    store.set_chat_research_hashes(
         project_id,
+        chat_id,
         Some(&shown_key(shown.provider, &block)),
         shape.as_deref(),
     )
@@ -2505,13 +2518,17 @@ pub(crate) fn after_build(
     if !searched {
         return Ok(());
     }
-    // Numbers the maker wrote in a message are theirs.
-    let typed: Vec<f64> = store
-        .transcript(project_id)?
-        .iter()
-        .filter(|line| line.role == "user")
-        .flat_map(|line| numbers_in(&line.text))
-        .collect();
+    // Numbers the maker wrote in a message, in any chat of the project, are theirs.
+    let mut typed: Vec<f64> = Vec::new();
+    for chat in store.chats(project_id)? {
+        typed.extend(
+            store
+                .chat_transcript(project_id, &chat.id)?
+                .iter()
+                .filter(|line| line.role == "user")
+                .flat_map(|line| numbers_in(&line.text)),
+        );
+    }
     let mut in_use = notes.iter().filter(active).count();
     let mut added = 0;
     for (name, spec) in &result.param_specs {
@@ -2821,12 +2838,19 @@ mod tests {
         );
         assert!(block.ends_with("| unconfirmed, quote checked"), "{block}");
         // Once a stored run has shown it, it is not sent again until it changes.
-        remember_run(&store, &project, &planned.shown, Some("0123456789abcdef")).unwrap();
+        remember_run(
+            &store,
+            &project,
+            &project,
+            &planned.shown,
+            Some("0123456789abcdef"),
+        )
+        .unwrap();
         let planned = plan(&store, &on, &project, "run4").unwrap();
         assert_eq!(planned.agent["notes"], "");
         assert_eq!(planned.agent["shape"], "0123456789abcdef");
         // A shape that is not a hash is not stored.
-        remember_run(&store, &project, &planned.shown, Some("<script>")).unwrap();
+        remember_run(&store, &project, &project, &planned.shown, Some("<script>")).unwrap();
         assert_eq!(
             plan(&store, &on, &project, "run4").unwrap().agent["shape"],
             "0123456789abcdef"
@@ -3377,7 +3401,7 @@ mod tests {
         let first = plan(&store, &anthropic, &project, "run1").unwrap();
         let block = first.agent["notes"].as_str().unwrap().to_owned();
         assert!(block.contains("used up"), "{block}");
-        remember_run(&store, &project, &first.shown, None).unwrap();
+        remember_run(&store, &project, &project, &first.shown, None).unwrap();
         // The same provider: nothing new.
         assert_eq!(
             plan(&store, &anthropic, &project, "run2").unwrap().agent["notes"],
@@ -3386,7 +3410,7 @@ mod tests {
         // A run with another provider is remembered as that provider's.
         let openai = settings(ProviderKind::Openai);
         let other = plan(&store, &openai, &project, "run3").unwrap();
-        remember_run(&store, &project, &other.shown, None).unwrap();
+        remember_run(&store, &project, &project, &other.shown, None).unwrap();
         assert!(
             store
                 .research_row(&project)
@@ -3398,7 +3422,7 @@ mod tests {
         // shown to another provider's history, so it is given again, once.
         let back = plan(&store, &anthropic, &project, "run4").unwrap();
         assert_eq!(back.agent["notes"], block);
-        remember_run(&store, &project, &back.shown, None).unwrap();
+        remember_run(&store, &project, &project, &back.shown, None).unwrap();
         assert_eq!(
             plan(&store, &anthropic, &project, "run5").unwrap().agent["notes"],
             ""
@@ -3416,11 +3440,16 @@ mod tests {
         let block = first.agent["notes"].as_str().unwrap().to_owned();
         // As an older build stored it: the hash of the block alone.
         store
-            .set_research_hashes(&project, Some(&notes_hash(&block_of(&first))), None)
+            .set_chat_research_hashes(
+                &project,
+                &project,
+                Some(&notes_hash(&block_of(&first))),
+                None,
+            )
             .unwrap();
         let again = plan(&store, &anthropic, &project, "run2").unwrap();
         assert_eq!(again.agent["notes"], block);
-        remember_run(&store, &project, &again.shown, None).unwrap();
+        remember_run(&store, &project, &project, &again.shown, None).unwrap();
         assert_eq!(
             store.research_row(&project).unwrap().notes_shown_hash,
             format!("anthropic:{}", notes_hash(&block_of(&again)))
@@ -3688,7 +3717,14 @@ mod tests {
         let first = plan(&store, &on, &project, "run1").unwrap();
         assert_eq!(first.agent["notes"], "");
         store.add_research_use(&project, 40, 0, 40, 0).unwrap();
-        remember_run(&store, &project, &first.shown, Some("0123456789abcdef")).unwrap();
+        remember_run(
+            &store,
+            &project,
+            &project,
+            &first.shown,
+            Some("0123456789abcdef"),
+        )
+        .unwrap();
         let second = plan(&store, &on, &project, "run2").unwrap();
         assert_eq!(second.status.state, ResearchState::BudgetUsed);
         let notes = second.agent["notes"].as_str().unwrap();
@@ -3700,7 +3736,14 @@ mod tests {
             "{notes}"
         );
         // Told once: the run after it gets nothing new.
-        remember_run(&store, &project, &second.shown, Some("0123456789abcdef")).unwrap();
+        remember_run(
+            &store,
+            &project,
+            &project,
+            &second.shown,
+            Some("0123456789abcdef"),
+        )
+        .unwrap();
         let third = plan(&store, &on, &project, "run3").unwrap();
         assert_eq!(third.agent["notes"], "");
         // A run whose conversation was not stored has shown nothing: the block comes again.
@@ -3709,7 +3752,7 @@ mod tests {
             .unwrap();
         let lifted = plan(&store, &on, &project, "run3b").unwrap();
         assert_eq!(lifted.status.state, ResearchState::On);
-        remember_run(&store, &project, &lifted.shown, None).unwrap();
+        remember_run(&store, &project, &project, &lifted.shown, None).unwrap();
         store.add_research_use(&project, 40, 0, 0, 0).unwrap();
         let fourth = plan(&store, &on, &project, "run4").unwrap();
         assert!(fourth.agent["notes"].as_str().unwrap().contains("used up"));
@@ -3725,13 +3768,13 @@ mod tests {
             &args("rim", 70.0, "mm", PAGE, "Rim diameter: 70 mm"),
         )
         .unwrap();
-        remember_run(&store, &project, &before.shown, None).unwrap();
+        remember_run(&store, &project, &project, &before.shown, None).unwrap();
         let after = plan(&store, &on, &project, "run2").unwrap();
         assert_eq!(after.agent["notes"], "");
         store
             .set_research_note_state(&project, "r1", "rejected")
             .unwrap();
-        remember_run(&store, &project, &after.shown, None).unwrap();
+        remember_run(&store, &project, &project, &after.shown, None).unwrap();
         let told = plan(&store, &on, &project, "run3").unwrap();
         let block = told.agent["notes"].as_str().unwrap();
         assert!(
@@ -3753,7 +3796,14 @@ mod tests {
         // A project from before shapes were stored: the agent is told nothing.
         let first = plan(&store, &on, &project, "run1").unwrap();
         assert_eq!(first.agent["shape"], Value::Null);
-        remember_run(&store, &project, &first.shown, Some("0123456789abcdef")).unwrap();
+        remember_run(
+            &store,
+            &project,
+            &project,
+            &first.shown,
+            Some("0123456789abcdef"),
+        )
+        .unwrap();
         let same = plan(&store, &on, &project, "run2").unwrap();
         assert_eq!(same.agent["shape"], "0123456789abcdef");
 
@@ -3793,12 +3843,26 @@ mod tests {
             assert_ne!(shape, "0123456789abcdef", "{what}");
             assert!(!shape.is_empty(), "{what}");
             // Once a run was held with the new entries, the shape is current again.
-            remember_run(&store, &project, &changed.shown, Some("0123456789abcdef")).unwrap();
+            remember_run(
+                &store,
+                &project,
+                &project,
+                &changed.shown,
+                Some("0123456789abcdef"),
+            )
+            .unwrap();
             let settled = plan(&store, &settings, &project, "run4").unwrap();
             assert_eq!(settled.agent["shape"], "0123456789abcdef", "{what}");
             store.set_research_settings(&project, &json!({})).unwrap();
             let back = plan(&store, &on, &project, "run5").unwrap();
-            remember_run(&store, &project, &back.shown, Some("0123456789abcdef")).unwrap();
+            remember_run(
+                &store,
+                &project,
+                &project,
+                &back.shown,
+                Some("0123456789abcdef"),
+            )
+            .unwrap();
         }
         // What does not reach a tool entry leaves the shape alone.
         store
@@ -4027,7 +4091,8 @@ mod tests {
     fn a_number_set_while_the_web_was_read_is_asked_about() {
         let (_tmp, store, project) = store();
         store
-            .append_transcript(
+            .append_chat_transcript(
+                &project,
                 &project,
                 "run1",
                 "user",
@@ -4240,7 +4305,14 @@ mod tests {
                 _ => assert_ne!(source, "off", "{what}"),
             }
             // The same for the next message, which is given the shape the run reported.
-            remember_run(&store, &project, &planned.shown, Some("0123456789abcdef")).unwrap();
+            remember_run(
+                &store,
+                &project,
+                &project,
+                &planned.shown,
+                Some("0123456789abcdef"),
+            )
+            .unwrap();
             let again = plan(&store, &off, &project, "run2").unwrap();
             let mut expected = off_params.clone();
             expected["shape"] = json!("0123456789abcdef");

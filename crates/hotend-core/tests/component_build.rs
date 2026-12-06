@@ -71,7 +71,7 @@ async fn a_case_for_a_shipped_device_goes_through_the_core_to_plates_files_and_g
     let id = project.id.as_str();
 
     // ---- build: the agent's tool call, as in the window ----
-    let session = RunSession::new("run-component", id);
+    let session = RunSession::new("run-component", id, id);
     let code = json!({"code": common::with_use(&common::model(CASE)), "note": "case"});
     let outcome = core
         .gateway()
@@ -208,7 +208,7 @@ async fn a_case_for_a_shipped_device_goes_through_the_core_to_plates_files_and_g
     assert_eq!(update.changes[0].quantity, "hole_offset");
 
     // ---- another version from a slider, now with the calibrated printer ----
-    let report = core.parameter_set(id, "wall", 1.6).await.unwrap();
+    let report = core.parameter_set(id, None, "wall", 1.6).await.unwrap();
     assert_eq!(report.version.expect("a version").number, 2);
     the_phone(&report.result);
 
@@ -238,7 +238,7 @@ async fn a_device_design_that_fails_its_checks_is_read_too() {
     let core = &t.core;
     let project = core.project_create("case in PLA").await.unwrap();
     let build = async |code: String| {
-        core.model_build(&project.id, &code, BTreeMap::new(), "")
+        core.model_build(&project.id, None, &code, BTreeMap::new(), "")
             .await
             .unwrap()
     };
@@ -314,7 +314,7 @@ async fn a_device_file_of_the_data_folder_reaches_the_build_the_catalogue_and_th
                   plate -= Pos(-10, 0, -5) * Box(20, 30, 20)\n    \
                   pocket.place(Pos(0, 0, 0))\n    return {'plate': plate}\n";
     let report = core
-        .model_build(&project.id, script, BTreeMap::new(), "")
+        .model_build(&project.id, None, script, BTreeMap::new(), "")
         .await
         .unwrap();
     assert_eq!(
@@ -340,7 +340,7 @@ async fn a_device_file_of_the_data_folder_reaches_the_build_the_catalogue_and_th
     );
 
     // The catalogue, as the assistant reads it.
-    let session = RunSession::new("run-devices", &project.id);
+    let session = RunSession::new("run-devices", &project.id, &project.id);
     let listed = core
         .gateway()
         .call(&session, "list_components", json!({}))
@@ -416,7 +416,7 @@ def build(p, ctx):
     return {"plate": plate}
 "#;
     let report = core
-        .model_build(&project.id, script, BTreeMap::new(), "")
+        .model_build(&project.id, None, script, BTreeMap::new(), "")
         .await
         .unwrap();
     assert_eq!(

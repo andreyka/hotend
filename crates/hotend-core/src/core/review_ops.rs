@@ -224,8 +224,10 @@ impl Core {
         let hash = review::input_hash(&project_id, version, &result, &text);
         let (views, _) = review::views_for(&result);
 
-        // Held for the whole review: no message runs in this project meanwhile.
-        let reservation = inner.reserve_run(&project_id)?;
+        // Held for the whole review, in the reviewed version's chat: no message runs in this
+        // project meanwhile, and the active chat does not change.
+        let chat_id = inner.store.version_chat(&project_id, version)?;
+        let reservation = inner.reserve_run(&project_id, &chat_id)?;
         let scope = Self::scope(&project_id);
         let size = [REVIEW_VIEW_PX, REVIEW_VIEW_PX];
         let mut images: Vec<(String, Vec<u8>)> = inner
@@ -270,6 +272,7 @@ impl Core {
         let request = RunRequest {
             run_id: run_id.clone(),
             project_id: project_id.clone(),
+            chat_id,
             provider: provider.kind,
             model: provider.model.clone(),
             base_url: grant.base_url.to_owned(),

@@ -215,6 +215,15 @@ sequenceDiagram
 6. **Version.** Every build that finishes is stored as an immutable version, marked as
    passing or as failing its checks; only a passing version is offered for printing.
    Changing a slider is a new build and a new version, and reverting never deletes anything.
+
+   **Chats.** A project has chats. Each starts from a version and has its own conversation,
+   current version and line: the versions it made, and its start version with that
+   version's ancestors. Going back is allowed along the chat's line only; a version off it
+   starts a new chat. A message run holds its chat from start to end. Known limit of this
+   release: one message runs at a time in a project, and while it runs nothing may make
+   another chat the active one. A new chat, a change of chat, archiving the active chat, and
+   a message, an edit, a revert or a restore in another chat are refused as busy. Viewing,
+   slicing, preparing, exporting and the print plan stay free.
 7. **Design review, optional.** On the person's click, after their agreement, the core sends
    one request with no tools to the person's own model: pictures and sections of the version,
    the use contract's rows and the person's own messages, nothing else of the project. The

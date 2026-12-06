@@ -459,14 +459,34 @@ impl Modeler {
         crate::devices::DeviceFolder::of_data_dir(self.data.root())
     }
 
-    /// The current version of a project.
-    pub fn current_version(&self, project_id: &str) -> Result<Version, ModelingError> {
+    /// The current version of chat `chat_id` of a project.
+    pub fn current_version(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Result<Version, ModelingError> {
         let number = self
             .store
-            .project(project_id)?
+            .chat(project_id, chat_id)?
             .current_version
             .ok_or(ModelingError::NoCurrentVersion)?;
         Ok(self.store.version(project_id, number)?)
+    }
+
+    /// Version `version` of a project, checked to exist, or with `None` the current version
+    /// of its active chat.
+    pub fn version_or_active(
+        &self,
+        project_id: &str,
+        version: Option<u32>,
+    ) -> Result<u32, ModelingError> {
+        match version {
+            Some(number) => Ok(self.store.version(project_id, number)?.number),
+            None => {
+                let active = self.store.active_chat(project_id)?;
+                Ok(self.current_version(project_id, &active.id)?.number)
+            }
+        }
     }
 
     /// A version with its stored engine result. The sources of its brief (`USE`) are only the
@@ -644,18 +664,23 @@ impl Modeler {
         std::fs::read_to_string(&path).map_err(|source| ModelingError::Io { path, source })
     }
 
-    /// Builds `code` and, if it built, stores the result as the project's next version.
+    /// Builds `code` and, if it built, stores the result as the next version of chat
+    /// `chat_id`, whose current version is its parent.
+    #[allow(clippy::too_many_arguments)]
     pub async fn build_version(
         &self,
         scope: &JobScope,
         project_id: &str,
+        chat_id: &str,
         code: &str,
         params: BTreeMap<String, f64>,
         origin: &str,
         note: &str,
     ) -> Result<BuildReport, ModelingError> {
-        self.build_version_as(scope, project_id, code, params, origin, note, false)
-            .await
+        self.build_version_as(
+            scope, project_id, chat_id, code, params, origin, note, false,
+        )
+        .await
     }
 
     /// `build_version` for a script the assistant wrote (`write_model_code`): its
@@ -667,12 +692,14 @@ impl Modeler {
         &self,
         scope: &JobScope,
         project_id: &str,
+        chat_id: &str,
         code: &str,
         note: &str,
     ) -> Result<BuildReport, ModelingError> {
         self.build_version_as(
             scope,
             project_id,
+            chat_id,
             code,
             BTreeMap::new(),
             "write_model_code",
@@ -687,6 +714,7 @@ impl Modeler {
         &self,
         scope: &JobScope,
         project_id: &str,
+        chat_id: &str,
         code: &str,
         params: BTreeMap<String, f64>,
         origin: &str,
@@ -700,7 +728,7 @@ impl Modeler {
         }
         let lock = self.project_lock(project_id);
         let _guard = lock.lock().await;
-        let parent = self.store.project(project_id)?.current_version;
+        let parent = self.store.chat(project_id, chat_id)?.current_version;
         let settings = self.settings()?;
         let built_for = BuiltFor::of(
             &settings,
@@ -811,7 +839,7 @@ impl Modeler {
         };
         let version = match self
             .store
-            .create_version(&self.data, project_id, &staging, new)
+            .create_version(&self.data, project_id, chat_id, &staging, new)
         {
             Ok(version) => version,
             Err(error) => {
@@ -1039,11 +1067,13 @@ impl Modeler {
         })
     }
 
-    /// Rebuilds the current version with one parameter changed, as a new version.
+    /// Rebuilds the current version of chat `chat_id` with one parameter changed, as the
+    /// chat's new version.
     pub async fn set_parameter(
         &self,
         scope: &JobScope,
         project_id: &str,
+        chat_id: &str,
         name: &str,
         value: f64,
     ) -> Result<BuildReport, ModelingError> {
@@ -1052,13 +1082,14 @@ impl Modeler {
                 "a parameter needs a valid name and a finite number".to_owned(),
             ));
         }
-        let current = self.current_version(project_id)?;
+        let current = self.current_version(project_id, chat_id)?;
         let code = self.read_code(&current)?;
         let mut params = current.params.clone();
         params.insert(name.to_owned(), value);
         self.build_version(
             scope,
             project_id,
+            chat_id,
             &code,
             params,
             "set_parameter",
@@ -1067,15 +1098,16 @@ impl Modeler {
         .await
     }
 
-    /// Runs the checks on the current version without creating a version.
+    /// Runs the checks on the current version of chat `chat_id` without creating a version.
     pub async fn run_checks(
         &self,
         scope: &JobScope,
         project_id: &str,
+        chat_id: &str,
         only: Option<Vec<String>>,
         sample_ranges: bool,
     ) -> Result<EngineResult, ModelingError> {
-        let current = self.current_version(project_id)?;
+        let current = self.current_version(project_id, chat_id)?;
         let code = self.read_code(&current)?;
         let (context, mut files) = self.context()?;
         files.push(("model.py", JobFile::Bytes(code.into_bytes())));
@@ -1103,6 +1135,7 @@ impl Modeler {
         &self,
         scope: &JobScope,
         project_id: &str,
+        chat_id: &str,
         settings: Vec<BTreeMap<String, f64>>,
     ) -> Result<EngineResult, ModelingError> {
         if settings.is_empty() || settings.len() > crate::engine::MAX_SWEEP_SETTINGS {
@@ -1111,7 +1144,7 @@ impl Modeler {
                 crate::engine::MAX_SWEEP_SETTINGS
             )));
         }
-        let current = self.current_version(project_id)?;
+        let current = self.current_version(project_id, chat_id)?;
         let code = self.read_code(&current)?;
         let (context, mut files) = self.context()?;
         files.push(("model.py", JobFile::Bytes(code.into_bytes())));
@@ -1144,16 +1177,18 @@ impl Modeler {
             .collect())
     }
 
-    /// Renders views of the current version, optionally cut open by a section plane.
+    /// Renders views of the current version of chat `chat_id`, optionally cut open by a
+    /// section plane.
     pub async fn render_views(
         &self,
         scope: &JobScope,
         project_id: &str,
+        chat_id: &str,
         views: Vec<String>,
         section: Option<Section>,
         size: [u32; 2],
     ) -> Result<Vec<RenderedView>, ModelingError> {
-        let current = self.current_version(project_id)?;
+        let current = self.current_version(project_id, chat_id)?;
         self.render_version_views(scope, project_id, current.number, views, section, size)
             .await
     }
@@ -1212,14 +1247,16 @@ impl Modeler {
         .map_err(ModelingError::Job)
     }
 
-    /// Exact measurements on the current version. Returns one result object per query.
+    /// Exact measurements on the current version of chat `chat_id`. Returns one result
+    /// object per query.
     pub async fn measure(
         &self,
         scope: &JobScope,
         project_id: &str,
+        chat_id: &str,
         queries: Vec<Value>,
     ) -> Result<Vec<Value>, ModelingError> {
-        let current = self.current_version(project_id)?;
+        let current = self.current_version(project_id, chat_id)?;
         let request = EngineRequest::Measure(MeasureRequest {
             queries,
             limits: EngineLimits::default(),
@@ -1274,8 +1311,9 @@ impl Modeler {
         ))
     }
 
-    /// Exports a version (the current one when `version` is `None`) into `destination`,
-    /// an existing folder the user chose. Existing files of the same name are replaced.
+    /// Exports a version (the active chat's current one when `version` is `None`) into
+    /// `destination`, an existing folder the user chose. Existing files of the same name are
+    /// replaced.
     pub async fn export(
         &self,
         scope: &JobScope,
@@ -1304,10 +1342,7 @@ impl Modeler {
                 destination.display()
             )));
         }
-        let number = match version {
-            Some(number) => self.store.version(project_id, number)?.number,
-            None => self.current_version(project_id)?.number,
-        };
+        let number = self.version_or_active(project_id, version)?;
         let request = EngineRequest::Export(ExportRequest {
             formats,
             parts,

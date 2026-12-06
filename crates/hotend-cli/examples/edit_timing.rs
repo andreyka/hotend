@@ -94,7 +94,7 @@ async fn run(args: Args) -> Result<bool, String> {
         }
         let started = Instant::now();
         let outcome = core
-            .parameter_set(&project.id, &args.name, value)
+            .parameter_set(&project.id, None, &args.name, value)
             .await
             .map_err(|e| e.to_string())?;
         let seconds = started.elapsed().as_secs_f64();

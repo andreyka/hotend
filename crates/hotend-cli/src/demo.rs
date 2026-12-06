@@ -156,7 +156,7 @@ pub async fn run(
     show.step("Describe");
     println!("{}", said("You:   ", USER_TEXT));
 
-    let mut run = core.message_send(&project.id, USER_TEXT).await?;
+    let mut run = core.message_send(&project.id, None, USER_TEXT).await?;
     let end = loop {
         match run.next().await {
             Some(RunEvent::Agent { event }) => show.event(&event).await?,
@@ -343,7 +343,7 @@ impl<'a> Transcript<'a> {
     /// After a build: the failed checks of a version that did not pass, or the full check
     /// summary as its own step for one that did.
     async fn after_build(&mut self) -> Result<(), CliError> {
-        let detail = self.core.project_get(self.project_id).await?;
+        let detail = self.core.project_get(self.project_id, None).await?;
         let Some(version) = detail.versions.last() else {
             self.detail("no version was created");
             return Ok(());
@@ -396,7 +396,7 @@ impl<'a> Transcript<'a> {
     async fn mesh_step(&mut self) -> Result<(), CliError> {
         let Some(number) = self
             .core
-            .project_get(self.project_id)
+            .project_get(self.project_id, None)
             .await?
             .project
             .current_version
@@ -554,7 +554,7 @@ async fn collect(
     out: &Path,
     printed: bool,
 ) -> Result<Artefacts, CliError> {
-    let detail = core.project_get(project_id).await?;
+    let detail = core.project_get(project_id, None).await?;
     let number = detail
         .project
         .current_version

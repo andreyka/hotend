@@ -84,6 +84,7 @@ async fn the_build_after_the_first_runs_on_the_spare_and_says_so() {
     let first = core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",
@@ -92,7 +93,10 @@ async fn the_build_after_the_first_runs_on_the_spare_and_says_so() {
         .unwrap();
     assert!(first.version.is_some(), "{:?}", first.result.error);
     let (_, spare_dir) = spare_ready(core).await;
-    let second = core.parameter_set(&project.id, "side", 70.0).await.unwrap();
+    let second = core
+        .parameter_set(&project.id, None, "side", 70.0)
+        .await
+        .unwrap();
     assert!(second.version.is_some(), "{:?}", second.result.error);
 
     let jobs = job_entries(core, &project.id).await;
@@ -139,6 +143,7 @@ async fn spares_die_with_the_core_at_the_idle_limit_and_on_project_close() {
     t.core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",
@@ -159,6 +164,7 @@ async fn spares_die_with_the_core_at_the_idle_limit_and_on_project_close() {
     t.core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",
@@ -179,6 +185,7 @@ async fn spares_die_with_the_core_at_the_idle_limit_and_on_project_close() {
     t.core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",
@@ -195,7 +202,7 @@ async fn spares_die_with_the_core_at_the_idle_limit_and_on_project_close() {
     // The next build starts cold, and a new spare follows it.
     let report = t
         .core
-        .parameter_set(&project.id, "side", 70.0)
+        .parameter_set(&project.id, None, "side", 70.0)
         .await
         .unwrap();
     assert!(report.version.is_some());
@@ -228,12 +235,15 @@ async fn a_build_with_a_device_file_runs_on_the_spare_as_it_does_cold() {
                   pocket.place(Pos(0, 0, 0))\n    \
                   return {'plate': plate}\n";
     let first = core
-        .model_build(&project.id, script, BTreeMap::new(), "")
+        .model_build(&project.id, None, script, BTreeMap::new(), "")
         .await
         .unwrap();
     assert!(first.version.is_some(), "{:?}", first.result.error);
     let (_, spare_dir) = spare_ready(core).await;
-    let second = core.parameter_set(&project.id, "back", 2.5).await.unwrap();
+    let second = core
+        .parameter_set(&project.id, None, "back", 2.5)
+        .await
+        .unwrap();
     assert!(second.version.is_some(), "{:?}", second.result.error);
 
     let jobs = job_entries(core, &project.id).await;
@@ -281,7 +291,7 @@ async fn every_sample_model_gives_the_same_result_warm_as_cold() {
         let cold_project = cold.core.project_create(name).await.unwrap();
         let cold_report = cold
             .core
-            .model_build(&cold_project.id, &code, BTreeMap::new(), "")
+            .model_build(&cold_project.id, None, &code, BTreeMap::new(), "")
             .await
             .unwrap();
         let warm_project = warm.core.project_create(name).await.unwrap();
@@ -290,6 +300,7 @@ async fn every_sample_model_gives_the_same_result_warm_as_cold() {
             warm.core
                 .model_build(
                     &warm_project.id,
+                    None,
                     &common::model("plain_block.py"),
                     BTreeMap::new(),
                     "",
@@ -300,7 +311,7 @@ async fn every_sample_model_gives_the_same_result_warm_as_cold() {
         spare_ready(&warm.core).await;
         let warm_report = warm
             .core
-            .model_build(&warm_project.id, &code, BTreeMap::new(), "")
+            .model_build(&warm_project.id, None, &code, BTreeMap::new(), "")
             .await
             .unwrap();
         let last = job_entries(&warm.core, &warm_project.id).await;
@@ -390,13 +401,14 @@ async fn a_warm_job_sees_the_environment_of_a_cold_one() {
     let project = cold.core.project_create("env").await.unwrap();
     let cold_report = cold
         .core
-        .model_build(&project.id, ENVIRONMENT_REPORT, BTreeMap::new(), "")
+        .model_build(&project.id, None, ENVIRONMENT_REPORT, BTreeMap::new(), "")
         .await
         .unwrap();
     let project = warm.core.project_create("env").await.unwrap();
     warm.core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",
@@ -406,7 +418,7 @@ async fn a_warm_job_sees_the_environment_of_a_cold_one() {
     spare_ready(&warm.core).await;
     let warm_report = warm
         .core
-        .model_build(&project.id, ENVIRONMENT_REPORT, BTreeMap::new(), "")
+        .model_build(&project.id, None, ENVIRONMENT_REPORT, BTreeMap::new(), "")
         .await
         .unwrap();
     assert!(
@@ -486,6 +498,7 @@ async fn an_error_from_the_go_kills_the_spare_and_runs_the_job_cold() {
     t.core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",
@@ -498,7 +511,7 @@ async fn an_error_from_the_go_kills_the_spare_and_runs_the_job_cold() {
     assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSTOP) }, 0);
     let report = t
         .core
-        .parameter_set(&project.id, "side", 70.0)
+        .parameter_set(&project.id, None, "side", 70.0)
         .await
         .unwrap();
     assert!(report.version.is_some(), "{:?}", report.result.error);
@@ -527,6 +540,7 @@ async fn a_spare_killed_with_sigkill_is_cleaned_up() {
     t.core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",
@@ -564,6 +578,7 @@ async fn a_spare_holds_no_secret_and_nothing_of_a_project() {
     t.core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",

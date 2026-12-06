@@ -127,7 +127,7 @@ async fn sliced(test: &str) -> Option<Fixture> {
     .unwrap();
     let project = core.project_create("Cable box").await.unwrap();
     let built = core
-        .model_build(&project.id, MODEL, Default::default(), "")
+        .model_build(&project.id, None, MODEL, Default::default(), "")
         .await
         .unwrap();
     assert_eq!(
@@ -185,7 +185,7 @@ async fn agent_builds_the_next_version(core: &Core, project: &str) {
         {"say": "Built the next version."}
     ]);
     let mut run = core
-        .message_send(project, &json!({"steps": steps}).to_string())
+        .message_send(project, None, &json!({"steps": steps}).to_string())
         .await
         .expect("a listed print job does not make the project busy");
     let mut events = Vec::new();
@@ -245,7 +245,7 @@ async fn a_handed_off_job_never_blocks_design_and_nothing_of_it_changes() {
 
     agent_builds_the_next_version(core, project).await;
 
-    let detail = core.project_get(project).await.unwrap();
+    let detail = core.project_get(project, None).await.unwrap();
     assert_eq!(detail.project.current_version, Some(2));
     assert_eq!(detail.versions.len(), 2);
     let after: PrintJob = core.print_status(&job.id).await.unwrap();
@@ -290,7 +290,7 @@ async fn a_reviewed_job_of_the_last_version_still_confirms_after_the_next_is_bui
 
     agent_builds_the_next_version(core, project).await;
     assert_eq!(
-        core.project_get(project)
+        core.project_get(project, None)
             .await
             .unwrap()
             .project

@@ -47,7 +47,7 @@ pub async fn param(command: ParamCommand, data_dir: Option<PathBuf>) -> Result<(
     } = command;
     let core = open(data_dir).await?;
     let project = app::find_project(&core, project.project.as_deref()).await?;
-    let outcome = core.parameter_set(&project.id, &name, value).await?;
+    let outcome = core.parameter_set(&project.id, None, &name, value).await?;
     if json {
         print_json(&outcome)?;
     } else {
@@ -118,7 +118,7 @@ pub async fn versions(
 pub async fn revert(args: RevertArgs, data_dir: Option<PathBuf>) -> Result<(), CliError> {
     let core = open(data_dir).await?;
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
-    let version = core.version_revert(&project.id, args.version).await?;
+    let version = core.version_revert(&project.id, None, args.version).await?;
     println!(
         "version {} is the current version of {} again; no version was changed or removed",
         version.number,

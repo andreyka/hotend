@@ -63,7 +63,7 @@ async fn fixture(test: &str, limits: AgentLimits) -> Option<Fixture> {
 impl Fixture {
     async fn send(&self, steps: Value) -> MessageRun {
         self.core
-            .message_send(&self.project_id, &json!({"steps": steps}).to_string())
+            .message_send(&self.project_id, None, &json!({"steps": steps}).to_string())
             .await
             .unwrap()
     }
@@ -71,7 +71,7 @@ impl Fixture {
     fn history(&self) -> Option<Vec<Value>> {
         let store = crate::store::Store::open(&self.tmp.path().join("hotend.db")).unwrap();
         store
-            .history(&self.project_id)
+            .chat_history(&self.project_id, &self.project_id)
             .unwrap()
             .map(|(_, history)| history)
     }
@@ -199,7 +199,7 @@ async fn a_run_reaches_the_gateway_and_the_egress_and_its_history_is_stored() {
     assert!(!seen[0].headers.contains_key("authorization"));
 
     // Transcript and audit.
-    let detail = f.core.project_get(&f.project_id).await.unwrap();
+    let detail = f.core.project_get(&f.project_id, None).await.unwrap();
     let roles: Vec<&str> = detail.transcript.iter().map(|t| t.role.as_str()).collect();
     assert_eq!(roles, ["user", "assistant"]);
     assert_eq!(detail.transcript[1].text, said.trim());
@@ -338,7 +338,7 @@ async fn a_crashed_agent_is_a_typed_failure_and_stores_nothing() {
             ..
         }
     ));
-    let detail = f.core.project_get(&f.project_id).await.unwrap();
+    let detail = f.core.project_get(&f.project_id, None).await.unwrap();
     let lines: Vec<(&str, &str, bool)> = detail
         .transcript
         .iter()
@@ -351,8 +351,14 @@ async fn a_crashed_agent_is_a_typed_failure_and_stores_nothing() {
     assert_eq!(f.history(), None);
 
     // A run that works is remembered, and its history has nothing of the failed ones.
-    collect(f.core.message_send(&f.project_id, "hi").await.unwrap()).await;
-    let detail = f.core.project_get(&f.project_id).await.unwrap();
+    collect(
+        f.core
+            .message_send(&f.project_id, None, "hi")
+            .await
+            .unwrap(),
+    )
+    .await;
+    let detail = f.core.project_get(&f.project_id, None).await.unwrap();
     let last: Vec<bool> = detail.transcript[5..]
         .iter()
         .map(|t| t.remembered)
@@ -396,7 +402,7 @@ async fn after_a_failed_run_the_next_message_is_told_what_it_left_and_goes_on() 
     // Nothing half-done: the conversation is as it was, the version is whole, no job
     // folder and no run are left.
     assert_eq!(f.history(), None);
-    let detail = f.core.project_get(&f.project_id).await.unwrap();
+    let detail = f.core.project_get(&f.project_id, None).await.unwrap();
     assert_eq!(
         detail.versions.iter().map(|v| v.number).collect::<Vec<_>>(),
         [1]
@@ -431,7 +437,7 @@ async fn after_a_failed_run_the_next_message_is_told_what_it_left_and_goes_on() 
     // the transcript keeps the maker's text alone.
     let events = collect(
         f.core
-            .message_send(&f.project_id, "make it taller")
+            .message_send(&f.project_id, None, "make it taller")
             .await
             .unwrap(),
     )
@@ -455,7 +461,7 @@ async fn after_a_failed_run_the_next_message_is_told_what_it_left_and_goes_on() 
         said.contains("{\"steps\""),
         "the failed message is quoted: {said}"
     );
-    let detail = f.core.project_get(&f.project_id).await.unwrap();
+    let detail = f.core.project_get(&f.project_id, None).await.unwrap();
     let last: Vec<(&str, &str, bool)> = detail.transcript[detail.transcript.len() - 2..]
         .iter()
         .map(|t| (t.role.as_str(), t.text.as_str(), t.remembered))
@@ -465,7 +471,13 @@ async fn after_a_failed_run_the_next_message_is_told_what_it_left_and_goes_on() 
     assert!(f.history().is_some());
 
     // Told once: the message after that is the maker's alone.
-    let events = collect(f.core.message_send(&f.project_id, "thanks").await.unwrap()).await;
+    let events = collect(
+        f.core
+            .message_send(&f.project_id, None, "thanks")
+            .await
+            .unwrap(),
+    )
+    .await;
     assert_eq!(
         events.iter().filter_map(text_of).collect::<String>(),
         "echo: thanks"
@@ -512,7 +524,7 @@ async fn a_crashed_engine_worker_is_restarted_once_and_the_person_is_told() {
     // The build of the restart is the version; the tool call saw no error.
     let history = f.history().unwrap();
     assert_eq!(history[1]["log"][0]["response"]["result"]["ok"], true);
-    let detail = f.core.project_get(&f.project_id).await.unwrap();
+    let detail = f.core.project_get(&f.project_id, None).await.unwrap();
     assert_eq!(detail.versions.len(), 1);
     assert!(
         detail.transcript[1]
@@ -659,7 +671,7 @@ async fn an_agent_that_dies_or_finishes_with_a_build_in_flight_leaves_nothing_be
     f.assert_the_build_was_stopped_and_recorded(&run_id).await;
     assert!(
         f.core
-            .project_get(&f.project_id)
+            .project_get(&f.project_id, None)
             .await
             .unwrap()
             .versions
@@ -815,7 +827,7 @@ async fn one_run_per_project_and_dropping_the_core_stops_the_agent() {
         .await;
     assert!(run.next().await.is_some());
     assert!(launchers_for(&jobs) >= 1, "the agent should be running");
-    let second = f.core.message_send(&f.project_id, "again").await;
+    let second = f.core.message_send(&f.project_id, None, "again").await;
     assert!(matches!(second, Err(CoreError::Busy)));
 
     let Fixture { core, tmp, .. } = f;
@@ -839,13 +851,24 @@ async fn a_message_needs_a_provider_a_key_and_text() {
         return;
     };
     assert!(matches!(
-        f.core.message_send(&f.project_id, "  ").await,
+        f.core.message_send(&f.project_id, None, "  ").await,
         Err(CoreError::InvalidInput(_))
     ));
-    assert!(f.core.message_send("not-a-project", "hi").await.is_err());
+    assert!(
+        f.core
+            .message_send("not-a-project", None, "hi")
+            .await
+            .is_err()
+    );
 
     // A plain message is echoed by the fake agent.
-    let events = collect(f.core.message_send(&f.project_id, "hi").await.unwrap()).await;
+    let events = collect(
+        f.core
+            .message_send(&f.project_id, None, "hi")
+            .await
+            .unwrap(),
+    )
+    .await;
     assert_eq!(
         events.iter().filter_map(text_of).collect::<String>(),
         "echo: hi"
@@ -858,10 +881,18 @@ async fn a_message_needs_a_provider_a_key_and_text() {
         model: "m".into(),
     });
     f.core.settings_set(settings.clone()).await.unwrap();
-    let error = f.core.message_send(&f.project_id, "hi").await.unwrap_err();
+    let error = f
+        .core
+        .message_send(&f.project_id, None, "hi")
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("anthropic"), "{error}");
     let fresh = f.core.project_create("fresh").await.unwrap();
-    let error = f.core.message_send(&fresh.id, "hi").await.unwrap_err();
+    let error = f
+        .core
+        .message_send(&fresh.id, None, "hi")
+        .await
+        .unwrap_err();
     assert!(matches!(
         error,
         CoreError::Egress(crate::egress::EgressError::NoCredential { .. })
@@ -870,7 +901,7 @@ async fn a_message_needs_a_provider_a_key_and_text() {
     settings.provider = None;
     f.core.settings_set(settings).await.unwrap();
     assert!(matches!(
-        f.core.message_send(&fresh.id, "hi").await,
+        f.core.message_send(&fresh.id, None, "hi").await,
         Err(CoreError::NotConfigured(_))
     ));
     assert_eq!(f.jobs_left(), 0);

@@ -97,7 +97,7 @@ fn tree(dir: &Path) -> BTreeMap<String, String> {
 /// version, its stored layouts, slices and print jobs.
 async fn state(core: &Core, data: &Path, project_id: &str) -> (BTreeMap<String, String>, Value) {
     let files = tree(&data.join("projects").join(project_id));
-    let detail = core.project_get(project_id).await.unwrap();
+    let detail = core.project_get(project_id, None).await.unwrap();
     let mut layouts = Vec::new();
     for version in &detail.versions {
         layouts.push(json!({
@@ -124,7 +124,7 @@ async fn call_every_read_only_tool(
 ) -> BTreeMap<&'static str, Option<String>> {
     let before = state(core, data, project_id).await;
     let gateway = core.gateway();
-    let session = RunSession::new(run, project_id);
+    let session = RunSession::new(run, project_id, project_id);
     let mut codes = BTreeMap::new();
     for tool in READ_ONLY {
         let outcome = gateway.call(&session, tool, arguments(tool)).await;
@@ -178,6 +178,7 @@ async fn the_read_only_tools_leave_the_project_byte_for_byte_unchanged() {
     let built = core
         .model_build(
             &project.id,
+            None,
             &common::model("box.py"),
             Default::default(),
             "",
@@ -210,7 +211,7 @@ async fn the_read_only_tools_leave_the_project_byte_for_byte_unchanged() {
     core.settings_set(settings).await.unwrap();
     let codes = call_every_read_only_tool(core, data, &project.id, "run-prepared").await;
     assert!(codes.values().all(Option::is_none), "{codes:?}");
-    let session = RunSession::new("run-plan", &project.id);
+    let session = RunSession::new("run-plan", &project.id, &project.id);
     let plan = core.gateway().call(&session, "print_plan", json!({})).await;
     assert!(plan.error.is_none(), "{plan:?}");
     assert!(
@@ -239,7 +240,7 @@ async fn the_agents_snapshot_writes_only_the_label() {
             .map(|w| BTreeMap::from([("width".to_owned(), w)]))
             .unwrap_or_default();
         let built = core
-            .model_build(&project.id, &common::model("box.py"), params, "")
+            .model_build(&project.id, None, &common::model("box.py"), params, "")
             .await
             .unwrap();
         assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -258,7 +259,7 @@ async fn the_agents_snapshot_writes_only_the_label() {
         {"say": "Saved this state as a snapshot."}
     ]);
     let run = core
-        .message_send(&project.id, &json!({"steps": steps}).to_string())
+        .message_send(&project.id, None, &json!({"steps": steps}).to_string())
         .await
         .unwrap();
     let events = common::collect(run).await;

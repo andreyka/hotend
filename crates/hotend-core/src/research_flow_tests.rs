@@ -66,7 +66,7 @@ impl Fixture {
     async fn run(&self, steps: Value) -> Vec<RunEvent> {
         let mut run: MessageRun = self
             .core
-            .message_send(&self.project_id, &json!({"steps": steps}).to_string())
+            .message_send(&self.project_id, None, &json!({"steps": steps}).to_string())
             .await
             .unwrap();
         let mut events = Vec::new();
@@ -84,7 +84,10 @@ impl Fixture {
     /// What the scripted agent logged in the last stored run.
     fn log(&self) -> Vec<Value> {
         let store = crate::store::Store::open(&self.tmp.path().join("hotend.db")).unwrap();
-        let (_, history) = store.history(&self.project_id).unwrap().unwrap();
+        let (_, history) = store
+            .chat_history(&self.project_id, &self.project_id)
+            .unwrap()
+            .unwrap();
         history.last().unwrap()["log"].as_array().unwrap().clone()
     }
 
@@ -487,7 +490,12 @@ async fn a_fetched_pdf_is_not_kept_and_a_refusing_provider_switches_research_off
         "{:?}",
         events.last()
     );
-    assert!(store.history(&f.project_id).unwrap().is_some());
+    assert!(
+        store
+            .chat_history(&f.project_id, &f.project_id)
+            .unwrap()
+            .is_some()
+    );
     let status = core.research_status(&f.project_id).await.unwrap();
     assert_eq!((status.searches_used, status.fetches_used), (0, 1));
     assert_eq!(research_events(&events)[0]["fetches"], 1);
@@ -520,7 +528,7 @@ async fn a_fetched_pdf_is_not_kept_and_a_refusing_provider_switches_research_off
 
     // An agent that hands the PDF back in its conversation: nothing is stored (the egress
     // would refuse to send it again), and the person is told which page and what to do.
-    let before = store.history(&f.project_id).unwrap();
+    let before = store.chat_history(&f.project_id, &f.project_id).unwrap();
     f.upstream.queue(reply());
     let kept = json!({"kind": "response", "parts": [{"part_kind": "builtin-tool-return",
         "tool_name": "web_fetch", "tool_call_id": "srvtoolu_1", "content": fetched}]});
@@ -538,7 +546,10 @@ async fn a_fetched_pdf_is_not_kept_and_a_refusing_provider_switches_research_off
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(store.history(&f.project_id).unwrap(), before);
+    assert_eq!(
+        store.chat_history(&f.project_id, &f.project_id).unwrap(),
+        before
+    );
     assert_eq!(
         core.research_status(&f.project_id)
             .await
@@ -644,8 +655,8 @@ async fn a_second_message_while_a_run_starts_is_busy_and_the_cap_holds() {
     f.upstream.queue(transcript("search_turn"));
     let steps = json!({"steps": [{"params": ["research"]}, research_request()]}).to_string();
     let (first, second) = tokio::join!(
-        core.message_send(&f.project_id, &steps),
-        core.message_send(&f.project_id, &steps),
+        core.message_send(&f.project_id, None, &steps),
+        core.message_send(&f.project_id, None, &steps),
     );
     let (mut run, refused) = match (first, second) {
         (Ok(run), Err(error)) | (Err(error), Ok(run)) => (run, error),
@@ -671,7 +682,10 @@ async fn a_second_message_while_a_run_starts_is_busy_and_the_cap_holds() {
         ResearchState::BudgetUsed
     );
     // The reservation is gone with the run: the next message starts.
-    let mut next = core.message_send(&f.project_id, &steps).await.unwrap();
+    let mut next = core
+        .message_send(&f.project_id, None, &steps)
+        .await
+        .unwrap();
     while next.next().await.is_some() {}
 }
 

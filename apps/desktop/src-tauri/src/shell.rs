@@ -127,7 +127,7 @@ impl Shell {
     }
 
     pub async fn project_get(&self, project_id: String) -> Outcome<ProjectDetail> {
-        Ok(self.core()?.project_get(&project_id).await?)
+        Ok(self.core()?.project_get(&project_id, None).await?)
     }
 
     pub async fn versions_list(&self, project_id: String) -> Outcome<Vec<Version>> {
@@ -148,7 +148,10 @@ impl Shell {
     }
 
     pub async fn version_revert(&self, project_id: String, number: u32) -> Outcome<Version> {
-        Ok(self.core()?.version_revert(&project_id, number).await?)
+        Ok(self
+            .core()?
+            .version_revert(&project_id, None, number)
+            .await?)
     }
 
     pub async fn questions_list(
@@ -176,7 +179,7 @@ impl Shell {
     ) -> Outcome<BuildReport> {
         Ok(self
             .core()?
-            .model_build(&project_id, &code, params, &note)
+            .model_build(&project_id, None, &code, params, &note)
             .await?)
     }
 
@@ -188,7 +191,7 @@ impl Shell {
     ) -> Outcome<BuildReport> {
         Ok(self
             .core()?
-            .parameter_set(&project_id, &name, value)
+            .parameter_set(&project_id, None, &name, value)
             .await?)
     }
 
@@ -261,7 +264,10 @@ impl Shell {
 
     /// Makes the snapshot's version the current one again.
     pub async fn snapshot_restore(&self, project_id: String, name: String) -> Outcome<Version> {
-        Ok(self.core()?.snapshot_restore(&project_id, &name).await?)
+        Ok(self
+            .core()?
+            .snapshot_restore(&project_id, None, &name)
+            .await?)
     }
 
     /// Writes a snapshot's files into a new folder below `folder`, which must be a folder
@@ -794,7 +800,7 @@ impl Shell {
         // Dropping the run's own stream does not stop the run.
         let run = self
             .core()?
-            .message_send_answering(&project_id, &text, answers.as_deref())
+            .message_send_answering(&project_id, None, &text, answers.as_deref())
             .await?;
         Ok(MessageStarted { run_id: run.run_id })
     }

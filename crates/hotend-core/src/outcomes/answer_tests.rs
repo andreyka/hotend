@@ -69,6 +69,7 @@ fn version_of(f: &Fixture, result: &Value, code: &str) -> u32 {
         .create_version(
             &f.data,
             &f.project,
+            &f.project,
             &staged,
             NewVersion {
                 parent,

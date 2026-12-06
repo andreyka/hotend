@@ -72,7 +72,7 @@ pub struct PhoneCase {
 pub async fn phone_case(core: &Core) -> PhoneCase {
     let project = core.project_create("Phone case").await.unwrap().id;
     let built = core
-        .model_build(&project, MODEL, Default::default(), "")
+        .model_build(&project, None, MODEL, Default::default(), "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);

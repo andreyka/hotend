@@ -286,7 +286,7 @@ async fn only_the_current_proposal_is_sent_as_the_fix_of_a_report() {
         let core = f.core.clone();
         let project = f.project.clone();
         async move {
-            core.message_send_answering(&project, &text, Some(&answers))
+            core.message_send_answering(&project, None, &text, Some(&answers))
                 .await
                 .map(drop)
         }
@@ -311,7 +311,7 @@ async fn only_the_current_proposal_is_sent_as_the_fix_of_a_report() {
     let other = f.core.project_create("Other").await.unwrap().id;
     let message = invalid(
         f.core
-            .message_send_answering(&other, &fix.message, Some(&fix.report_id))
+            .message_send_answering(&other, None, &fix.message, Some(&fix.report_id))
             .await
             .map(drop)
             .unwrap_err(),
@@ -498,7 +498,7 @@ async fn the_proposal_counts_the_fixes_already_asked_for_its_report() {
     // missing provider of this fixture).
     let error = f
         .core
-        .message_send_answering(&f.project, &after.message, Some(&after.report_id))
+        .message_send_answering(&f.project, None, &after.message, Some(&after.report_id))
         .await
         .map(drop)
         .unwrap_err();

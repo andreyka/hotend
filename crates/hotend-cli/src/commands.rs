@@ -101,7 +101,7 @@ pub async fn project(command: ProjectCommand, data_dir: Option<PathBuf>) -> Resu
         }
         ProjectCommand::Show { project, json } => {
             let found = app::find_project(&core, project.as_deref()).await?;
-            let detail = core.project_get(&found.id).await?;
+            let detail = core.project_get(&found.id, None).await?;
             let pending = core.print_jobs(&found.id).await?;
             if json {
                 return print_json(&json!({"project": detail.project,
@@ -213,7 +213,7 @@ pub async fn build(args: BuildArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
         println!("project {}  {}", project.id, render::clean(&project.name));
     }
     let outcome = core
-        .model_build(&project.id, &code, params, &args.note)
+        .model_build(&project.id, None, &code, params, &args.note)
         .await?;
     print!(
         "{}",

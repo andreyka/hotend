@@ -862,7 +862,15 @@ async fn a_hostile_result_never_becomes_a_version() {
     for (what, mutation, expected) in cases {
         engine.tamper_with(mutation);
         let error = modeler
-            .build_version(&scope, &project.id, BOX_MODEL, BTreeMap::new(), "test", "")
+            .build_version(
+                &scope,
+                &project.id,
+                &project.id,
+                BOX_MODEL,
+                BTreeMap::new(),
+                "test",
+                "",
+            )
             .await
             .expect_err(what);
         let ModelingError::Job(error) = error else {
@@ -909,7 +917,15 @@ async fn a_hostile_result_never_becomes_a_version() {
     // The same script without tampering does become a version.
     engine.tamper_with("    pass");
     let report = modeler
-        .build_version(&scope, &project.id, BOX_MODEL, BTreeMap::new(), "test", "")
+        .build_version(
+            &scope,
+            &project.id,
+            &project.id,
+            BOX_MODEL,
+            BTreeMap::new(),
+            "test",
+            "",
+        )
         .await
         .unwrap();
     assert_eq!(report.version.unwrap().number, 1);
@@ -942,12 +958,29 @@ async fn a_hostile_views_job_gives_no_picture() {
         ..JobScope::default()
     };
     let version = modeler
-        .build_version(&scope, &project.id, BOX_MODEL, BTreeMap::new(), "test", "")
+        .build_version(
+            &scope,
+            &project.id,
+            &project.id,
+            BOX_MODEL,
+            BTreeMap::new(),
+            "test",
+            "",
+        )
         .await
         .unwrap()
         .version
         .unwrap();
-    let render = || modeler.render_views(&scope, &project.id, vec!["iso".into()], None, [64, 64]);
+    let render = || {
+        modeler.render_views(
+            &scope,
+            &project.id,
+            &project.id,
+            vec!["iso".into()],
+            None,
+            [64, 64],
+        )
+    };
     let cases: [(&str, &str); 3] = [
         (
             "a view that is not an image",

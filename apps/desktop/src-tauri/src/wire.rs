@@ -163,11 +163,36 @@ pub struct TranscriptEntry {
     pub remembered: bool,
 }
 
+/// One conversation of a project.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct Chat {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    /// The version it started from; absent only for the project's first chat.
+    pub start_version: Option<u32>,
+    /// The version its tools and edits act on.
+    pub current_version: Option<u32>,
+    /// Hidden and read only.
+    pub archived: bool,
+    /// Whether Hotend still names it from its first message.
+    pub auto_name: bool,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct ProjectDetail {
     pub project: Project,
     pub versions: Vec<Version>,
+    /// The conversation of the chat shown.
     pub transcript: Vec<TranscriptEntry>,
+    /// The project's chats, archived ones included, most recently changed first.
+    pub chats: Vec<Chat>,
+    /// The chat shown.
+    pub chat: Chat,
+    /// The versions on the shown chat's line, in order.
+    pub line: Vec<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]

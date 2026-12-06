@@ -119,21 +119,27 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
     let store = core.store_for_tests();
     let said = crate::util::new_id();
     store
-        .append_transcript(&project, &said, "user", ASKED)
+        .append_chat_transcript(&project, &project, &said, "user", ASKED)
         .unwrap();
     store
-        .append_transcript(&project, &said, "assistant", &format!("{REPLY} {MARKER}"))
+        .append_chat_transcript(
+            &project,
+            &project,
+            &said,
+            "assistant",
+            &format!("{REPLY} {MARKER}"),
+        )
         .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let code = format!("# {MARKER}\n{CASE}");
     let report = core
-        .model_build(&project, &code, BTreeMap::new(), MARKER)
+        .model_build(&project, None, &code, BTreeMap::new(), MARKER)
         .await
         .unwrap();
     let version = report.version.expect("the case built").number;
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     store
-        .append_transcript(&project, &crate::util::new_id(), "user", LATER)
+        .append_chat_transcript(&project, &project, &crate::util::new_id(), "user", LATER)
         .unwrap();
     std::fs::write(
         tmp.path().join("hidden_checks.json"),
@@ -349,7 +355,7 @@ async fn a_review_stops_at_the_ceiling_its_time_limit_and_when_its_caller_goes()
     core.settings_set(settings).await.unwrap();
     let project = core.project_create("stand").await.unwrap().id;
     let report = core
-        .model_build(&project, CASE, BTreeMap::new(), "")
+        .model_build(&project, None, CASE, BTreeMap::new(), "")
         .await
         .unwrap();
     let version = report.version.expect("the case built").number;

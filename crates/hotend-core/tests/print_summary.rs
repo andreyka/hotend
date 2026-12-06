@@ -106,7 +106,7 @@ async fn opened(test: &str, warning: &'static str) -> Option<(common::TestCore, 
 async fn built(core: &Core, model: &str, params: BTreeMap<String, f64>) -> (String, u32) {
     let project = core.project_create("summary").await.unwrap();
     let report = core
-        .model_build(&project.id, &common::model(model), params, "")
+        .model_build(&project.id, None, &common::model(model), params, "")
         .await
         .unwrap();
     (project.id, report.version.unwrap().number)
@@ -316,6 +316,7 @@ async fn a_build_reports_its_verdict_alone_and_shows_it_not_sliced() {
     let report = core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",

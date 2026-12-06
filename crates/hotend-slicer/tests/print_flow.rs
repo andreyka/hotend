@@ -66,7 +66,7 @@ async fn sliced_for(test: &str, printer: PrinterOptions, plate: Option<&str>) ->
     .unwrap();
     let project = core.project_create("Cable box").await.unwrap();
     let built = core
-        .model_build(&project.id, MODEL, Default::default(), "")
+        .model_build(&project.id, None, MODEL, Default::default(), "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -934,7 +934,7 @@ async fn a_layout_in_which_nothing_fits_is_stored_and_says_why() {
     // 2 mm margin a plate keeps. The version exists and fails its build-volume check.
     let project = core.project_create("Slab").await.unwrap();
     let built = core
-        .model_build(&project.id, &slab(254.0), Default::default(), "")
+        .model_build(&project.id, None, &slab(254.0), Default::default(), "")
         .await
         .unwrap();
     let version = built
@@ -972,7 +972,7 @@ async fn a_layout_in_which_nothing_fits_is_stored_and_says_why() {
     // piece and what to do about it.
     let project = core.project_create("Smaller bed").await.unwrap();
     let built = core
-        .model_build(&project.id, &slab(240.0), Default::default(), "")
+        .model_build(&project.id, None, &slab(240.0), Default::default(), "")
         .await
         .unwrap();
     assert_eq!(
@@ -1069,7 +1069,7 @@ async fn a_version_built_for_another_material_says_so_when_it_is_prepared() {
     core.print_cancel(&job.id).await.unwrap();
 
     // Built again for the new material, the warning is gone.
-    core.model_build(&fixture.project, MODEL, Default::default(), "for TPU")
+    core.model_build(&fixture.project, None, MODEL, Default::default(), "for TPU")
         .await
         .unwrap()
         .version
@@ -1179,7 +1179,7 @@ async fn the_stand_in_makes_no_editable_project_and_nothing_can_be_handed_over()
             .unwrap()
             .is_empty()
     );
-    let version = core.project_get(&fixture.project).await.unwrap();
+    let version = core.project_get(&fixture.project, None).await.unwrap();
     let number = version.project.current_version.unwrap();
     let projects = core
         .data_dir()
@@ -1677,7 +1677,7 @@ async fn a_plate_that_needs_supports_reaches_the_program_with_supports_on() {
     let project = core.project_create("Phone dock").await.unwrap();
     let dock = include_str!("../../../python/tests/models/phone_dock.py");
     let built = core
-        .model_build(&project.id, dock, Default::default(), "")
+        .model_build(&project.id, None, dock, Default::default(), "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -1755,7 +1755,7 @@ async fn the_review_says_when_supports_are_on_and_what_they_cost() {
     ] {
         let project = core.project_create("Supports").await.unwrap();
         let built = core
-            .model_build(&project.id, model, Default::default(), "")
+            .model_build(&project.id, None, model, Default::default(), "")
             .await
             .unwrap();
         assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -1813,7 +1813,7 @@ async fn the_long_supported_beam_laid_out_alone_slices_and_reviews_without_a_new
     let params = std::collections::BTreeMap::from([("length".to_owned(), 225.0)]);
     let beam = include_str!("../../../python/tests/models/support_beam.py");
     let built = core
-        .model_build(&project.id, beam, params, "")
+        .model_build(&project.id, None, beam, params, "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -1888,7 +1888,7 @@ async fn a_test_piece_goes_through_the_same_review_and_confirmation_as_the_whole
     "size": [70, 30, 4]}, "tests": ["cam_w"], "label": "Camera opening"}}"#,
     );
     let built = core
-        .model_build(&project.id, &code, Default::default(), "")
+        .model_build(&project.id, None, &code, Default::default(), "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);

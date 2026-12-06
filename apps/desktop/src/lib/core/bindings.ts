@@ -395,6 +395,23 @@ export type CertificatePin = {
 	confirmed_at_ms: number,
 };
 
+/**  One conversation of a project. */
+export type Chat = {
+	id: string,
+	project_id: string,
+	name: string,
+	/**  The version it started from; absent only for the project's first chat. */
+	start_version: number | null,
+	/**  The version its tools and edits act on. */
+	current_version: number | null,
+	/**  Hidden and read only. */
+	archived: boolean,
+	/**  Whether Hotend still names it from its first message. */
+	auto_name: boolean,
+	created_at_ms: number,
+	updated_at_ms: number,
+};
+
 export type CheckResult = {
 	id: string,
 	status: CheckStatus,
@@ -1408,7 +1425,14 @@ export type ProjectDestination =
 export type ProjectDetail = {
 	project: Project,
 	versions: Version[],
+	/**  The conversation of the chat shown. */
 	transcript: TranscriptEntry[],
+	/**  The project's chats, archived ones included, most recently changed first. */
+	chats: Chat[],
+	/**  The chat shown. */
+	chat: Chat,
+	/**  The versions on the shown chat's line, in order. */
+	line: number[],
 };
 
 /**  The keys an editable project lists as changed from the system presets, per preset. */

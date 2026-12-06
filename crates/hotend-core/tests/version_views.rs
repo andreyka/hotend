@@ -35,6 +35,7 @@ async fn builds_and_size_sets_render_no_picture_and_views_are_rendered_on_reques
     let built = core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",
@@ -48,7 +49,10 @@ async fn builds_and_size_sets_render_no_picture_and_views_are_rendered_on_reques
         "a build",
     );
     // A size set by the maker (the window's and `hotend param set`'s path).
-    let set = core.parameter_set(&project.id, "side", 81.0).await.unwrap();
+    let set = core
+        .parameter_set(&project.id, None, "side", 81.0)
+        .await
+        .unwrap();
     let second = set.version.unwrap().number;
     let detail = core.version_get(&project.id, second).await.unwrap();
     no_views(&detail.dir, &detail.result, "a size set");
@@ -94,6 +98,7 @@ async fn a_version_built_with_its_picture_still_opens_and_keeps_it() {
     let built = core
         .model_build(
             &project.id,
+            None,
             &common::model("plain_block.py"),
             BTreeMap::new(),
             "",
@@ -127,7 +132,7 @@ async fn a_version_built_with_its_picture_still_opens_and_keeps_it() {
     );
     assert_eq!(detail.result.parts.len(), before.result.parts.len());
     // The project opens with it, and pictures are still rendered from the geometry.
-    let project_detail = core.project_get(&project.id).await.unwrap();
+    let project_detail = core.project_get(&project.id, None).await.unwrap();
     assert_eq!(project_detail.versions.len(), 1);
     let rendered = core
         .views_render(&project.id, vec!["front".into()], None, [256, 256])

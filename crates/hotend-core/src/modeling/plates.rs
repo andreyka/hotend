@@ -360,8 +360,8 @@ impl Modeler {
         )
     }
 
-    /// Lays a version (the current one when `version` is `None`) out on plates and stores
-    /// the result with the version, replacing an earlier preparation.
+    /// Lays a version (the active chat's current one when `version` is `None`) out on plates
+    /// and stores the result with the version, replacing an earlier preparation.
     pub async fn prepare(
         &self,
         scope: &JobScope,
@@ -411,10 +411,7 @@ impl Modeler {
                 )));
             }
         }
-        let number = match version {
-            Some(number) => self.store.version(project_id, number)?.number,
-            None => self.current_version(project_id)?.number,
-        };
+        let number = self.version_or_active(project_id, version)?;
         let result = self.version_detail(project_id, number)?.result;
         // A test piece is laid out one copy, the way the build judged it: a choice of copies
         // or orientations is the caller's slip, and so is a piece the version does not offer.
@@ -683,8 +680,8 @@ impl Modeler {
     }
 
     /// Exports the test gauges of feature cards as plates into `destination`, an existing
-    /// folder the user chose. Without `cards`, the gauges of every card the project's current
-    /// version uses.
+    /// folder the user chose. Without `cards`, the gauges of every card the current version of
+    /// the project's active chat uses.
     pub async fn gauge(
         &self,
         scope: &JobScope,
@@ -705,7 +702,7 @@ impl Modeler {
             }
             (Some(_), _) => {}
             (None, Some(project_id)) => {
-                let number = self.current_version(project_id)?.number;
+                let number = self.version_or_active(project_id, None)?;
                 files.extend(self.geometry_files(project_id, number)?);
             }
             (None, None) => {

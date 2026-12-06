@@ -108,7 +108,7 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
         core.settings_set(saved).await?;
     }
     let outcome = outcome?;
-    let detail = core.project_get(&project.id).await?;
+    let detail = core.project_get(&project.id, None).await?;
     let made = detail
         .versions
         .iter()
@@ -216,7 +216,7 @@ pub struct Streamed {
 /// Sends the message and prints the agent's text and tool activity as it happens. Ctrl-C
 /// asks the run to stop; the core stops the agent process if it does not.
 async fn stream(core: &Core, project_id: &str, text: &str) -> Result<Streamed, CliError> {
-    let mut run = core.message_send(project_id, text).await?;
+    let mut run = core.message_send(project_id, None, text).await?;
     let mut printer = StreamPrinter::default();
     let mut cancelled = false;
     let end = loop {

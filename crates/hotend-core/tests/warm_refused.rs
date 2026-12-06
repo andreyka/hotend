@@ -52,10 +52,13 @@ async fn a_spare_that_refuses_to_start_warm_means_cold_from_then_on() {
     let core = &t.core;
     let project = core.project_create("block").await.unwrap();
     let build = || async {
-        core.parameter_set(&project.id, "side", 70.0).await.unwrap();
+        core.parameter_set(&project.id, None, "side", 70.0)
+            .await
+            .unwrap();
     };
     core.model_build(
         &project.id,
+        None,
         &common::model("plain_block.py"),
         BTreeMap::new(),
         "",

@@ -81,7 +81,7 @@ async fn a_family_stored_against_the_table_is_repaired_once_when_the_table_is_kn
     core.settings_set(settings).await.unwrap();
     let project = core.project_create("Cable box").await.unwrap();
     let built = core
-        .model_build(&project.id, MODEL, Default::default(), "")
+        .model_build(&project.id, None, MODEL, Default::default(), "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);

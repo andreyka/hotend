@@ -86,9 +86,13 @@ def run(params: dict, run_request_id: int) -> None:
     stop_reason = "done"
     shape = None
     try:
-        # The core may add a note of its own after the maker's text (after a failed run);
-        # the script is the JSON object at the start (the whole text stays in the history).
-        script, _ = json.JSONDecoder().raw_decode(text)
+        # The core may add a note of its own after the maker's text (after a failed run) and
+        # one before it (the first message of a chat started from a version); the script is
+        # the JSON object after that one (the whole text stays in the history).
+        start = 0
+        if text.startswith("[Hotend note: this chat starts from version"):
+            start = text.index("]\n\n") + 3
+        script, _ = json.JSONDecoder().raw_decode(text, start)
         steps = script["steps"]
     except (ValueError, KeyError, TypeError):
         steps = [{"say": f"echo: {text}"}]

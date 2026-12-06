@@ -87,7 +87,7 @@ async fn a_confirmed_job_keeps_the_sticking_settings_it_was_sliced_with() {
     .unwrap();
     let project = core.project_create("Shell").await.unwrap();
     let built = core
-        .model_build(&project.id, REGION_CASE, Default::default(), "")
+        .model_build(&project.id, None, REGION_CASE, Default::default(), "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
@@ -257,7 +257,7 @@ async fn only_a_report_that_raises_the_floor_changes_the_plan() {
     .unwrap();
     let project = core.project_create("Shell").await.unwrap();
     let built = core
-        .model_build(&project.id, REGION_CASE, Default::default(), "")
+        .model_build(&project.id, None, REGION_CASE, Default::default(), "")
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);

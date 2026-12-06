@@ -181,6 +181,8 @@ impl AgentError {
 pub struct RunRequest {
     pub run_id: String,
     pub project_id: String,
+    /// The chat the run works in: its tools act on that chat's current version.
+    pub chat_id: String,
     pub provider: ProviderKind,
     pub model: String,
     /// From [`crate::egress::Egress::begin_run`].
@@ -405,7 +407,7 @@ impl AgentSupervisor {
         let (signal, watcher) = watch::channel(Signal::None);
         let context = RunContext {
             session: Arc::new(
-                RunSession::new(&request.run_id, &request.project_id)
+                RunSession::new(&request.run_id, &request.project_id, &request.chat_id)
                     .with_research(request.research_tools)
                     .with_web(request.web.clone()),
             ),

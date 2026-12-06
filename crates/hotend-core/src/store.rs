@@ -29,7 +29,9 @@ use serde_json::Value;
 use crate::paths::{DataDir, PathError};
 use crate::util::{new_id, now_ms, truncate};
 
-pub use chats::{Chat, FIRST_CHAT_NAME, MAX_CHAT_NAME, MAX_CHATS, chat_name, start_name};
+pub use chats::{
+    CHAT_ARCHIVED, Chat, FIRST_CHAT_NAME, MAX_CHAT_NAME, MAX_CHATS, chat_name, start_name,
+};
 pub use outcomes::{
     HistoryReset, MAX_DECISION_BYTES, MAX_OUTCOMES_PER_JOB, NewPrintOutcome, OutcomeAnswer,
     PrintOutcomeRecord, PrintedFacts,
@@ -480,7 +482,7 @@ pub struct AuditEntry {
     pub at_ms: i64,
     pub project_id: Option<String>,
     pub run_id: Option<String>,
-    /// `tool`, `job`, `egress`, `secret`, `agent` or `version`.
+    /// `tool`, `job`, `egress`, `secret`, `agent`, `version` or `chat`, among others.
     pub kind: String,
     /// The tool, op, provider or key name.
     pub name: String,
@@ -759,17 +761,11 @@ impl Store {
             .ok_or_else(|| not_found("project", id))
     }
 
-    /// Makes an existing version on the active chat's line the current one (revert or redo).
-    pub fn set_current_version(&self, project_id: &str, number: u32) -> Result<(), StoreError> {
-        let active = self.active_chat(project_id)?;
-        self.set_chat_current_version(project_id, &active.id, number)?;
-        Ok(())
-    }
-
     // ---- versions -------------------------------------------------------------------
 
-    /// Stores a finished build as the next version of a project, in its active chat, and makes
-    /// it current.
+    /// Stores a finished build as the next version of a project, made in chat `chat_id`, and
+    /// makes it that chat's current version and the chat the active one. A parent that is not
+    /// on the chat's line is refused (`NotOnLine`); a version without a parent is not checked.
     ///
     /// `staged` is a complete folder on the same filesystem as the data directory. In one
     /// transaction the next number is taken, the folder is renamed to `versions/<n>` and the
@@ -778,6 +774,7 @@ impl Store {
         &self,
         data: &DataDir,
         project_id: &str,
+        chat_id: &str,
         staged: &Path,
         new: NewVersion,
     ) -> Result<Version, StoreError> {
@@ -791,8 +788,13 @@ impl Store {
         if known.is_none() {
             return Err(not_found("project", project_id));
         }
-        let chat = chats::active_in(&transaction, project_id)?;
+        let chat = chats::chat_in(&transaction, project_id, chat_id)?;
         chats::writable(&chat)?;
+        if let Some(parent) = new.parent
+            && !chats::line_in(&transaction, &chat)?.contains(&parent)
+        {
+            return Err(StoreError::NotOnLine { version: parent });
+        }
         let number: u32 = transaction.query_row(
             "SELECT COALESCE(MAX(number), 0) + 1 FROM versions WHERE project_id = ?1",
             [project_id],
@@ -883,37 +885,6 @@ impl Store {
     }
 
     // ---- messages -------------------------------------------------------------------
-
-    /// The provider-native history of a project's active chat and the provider kind it
-    /// belongs to. The history is opaque to the core: it is stored and handed back to the
-    /// agent as is.
-    pub fn history(&self, project_id: &str) -> Result<Option<(String, Vec<Value>)>, StoreError> {
-        let active = self.active_chat(project_id)?;
-        self.chat_history(project_id, &active.id)
-    }
-
-    /// Replaces the history of a project's active chat.
-    pub fn set_history(
-        &self,
-        project_id: &str,
-        provider: &str,
-        history: &[Value],
-    ) -> Result<(), StoreError> {
-        let active = self.active_chat(project_id)?;
-        self.set_chat_history(project_id, &active.id, provider, history)
-    }
-
-    /// Appends a line to the readable transcript of a project's active chat.
-    pub fn append_transcript(
-        &self,
-        project_id: &str,
-        run_id: &str,
-        role: &str,
-        text: &str,
-    ) -> Result<(), StoreError> {
-        let active = self.active_chat(project_id)?;
-        self.append_chat_transcript(project_id, &active.id, run_id, role, text)
-    }
 
     /// The readable transcript of a project's active chat, oldest first.
     pub fn transcript(&self, project_id: &str) -> Result<Vec<TranscriptEntry>, StoreError> {
@@ -1793,6 +1764,7 @@ mod tests {
             .create_version(
                 &data,
                 &project.id,
+                &project.id,
                 &staged(&data, "one"),
                 new_version("first"),
             )
@@ -1800,6 +1772,7 @@ mod tests {
         let second = store
             .create_version(
                 &data,
+                &project.id,
                 &project.id,
                 &staged(&data, "two"),
                 new_version("second"),
@@ -1831,7 +1804,13 @@ mod tests {
         let (_tmp, data, store) = fixture();
         let dir = staged(&data, "orphan");
         let error = store
-            .create_version(&data, &crate::util::new_id(), &dir, new_version("x"))
+            .create_version(
+                &data,
+                &crate::util::new_id(),
+                &crate::util::new_id(),
+                &dir,
+                new_version("x"),
+            )
             .unwrap_err();
         assert!(matches!(error, StoreError::NotFound { .. }));
         assert!(
@@ -1849,34 +1828,41 @@ mod tests {
                 .create_version(
                     &data,
                     &project.id,
+                    &project.id,
                     &staged(&data, marker),
                     new_version(marker),
                 )
                 .unwrap();
         }
-        store.set_current_version(&project.id, 1).unwrap();
+        store
+            .set_chat_current_version(&project.id, &project.id, 1)
+            .unwrap();
         assert_eq!(store.project(&project.id).unwrap().current_version, Some(1));
-        assert!(store.set_current_version(&project.id, 7).is_err());
+        assert!(
+            store
+                .set_chat_current_version(&project.id, &project.id, 7)
+                .is_err()
+        );
     }
 
     #[test]
     fn history_transcript_settings_and_audit_round_trip() {
         let (_tmp, _data, store) = fixture();
         let project = store.create_project("p").unwrap();
-        assert_eq!(store.history(&project.id).unwrap(), None);
+        assert_eq!(store.chat_history(&project.id, &project.id).unwrap(), None);
         let history = vec![json!({"role": "user", "content": "hi"})];
         store
-            .set_history(&project.id, "anthropic", &history)
+            .set_chat_history(&project.id, &project.id, "anthropic", &history)
             .unwrap();
         store
-            .set_history(&project.id, "anthropic", &history)
+            .set_chat_history(&project.id, &project.id, "anthropic", &history)
             .unwrap();
         assert_eq!(
-            store.history(&project.id).unwrap(),
+            store.chat_history(&project.id, &project.id).unwrap(),
             Some(("anthropic".to_owned(), history))
         );
         store
-            .append_transcript(&project.id, "r1", "user", "hi")
+            .append_chat_transcript(&project.id, &project.id, "r1", "user", "hi")
             .unwrap();
         assert_eq!(store.transcript(&project.id).unwrap()[0].text, "hi");
 
@@ -1920,7 +1906,13 @@ mod tests {
         let (_tmp, data, store) = fixture();
         let project = store.create_project("p").unwrap();
         store
-            .create_version(&data, &project.id, &staged(&data, "s"), new_version("s"))
+            .create_version(
+                &data,
+                &project.id,
+                &project.id,
+                &staged(&data, "s"),
+                new_version("s"),
+            )
             .unwrap();
         assert_eq!(store.latest_slice(&project.id, 1).unwrap(), None);
         let record = SliceRecord {

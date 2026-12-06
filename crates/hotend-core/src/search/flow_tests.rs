@@ -62,7 +62,7 @@ fn tool_text(entry: &Value) -> String {
 
 async fn run(core: &Core, project: &str, steps: Value) -> Vec<RunEvent> {
     let mut run = core
-        .message_send(project, &json!({"steps": steps}).to_string())
+        .message_send(project, None, &json!({"steps": steps}).to_string())
         .await
         .unwrap();
     let mut events = Vec::new();
@@ -78,7 +78,7 @@ async fn run(core: &Core, project: &str, steps: Value) -> Vec<RunEvent> {
 
 fn log(tmp: &tempfile::TempDir, project: &str) -> Vec<Value> {
     let store = crate::store::Store::open(&tmp.path().join("hotend.db")).unwrap();
-    let (_, history) = store.history(project).unwrap().unwrap();
+    let (_, history) = store.chat_history(project, project).unwrap().unwrap();
     history.last().unwrap()["log"].as_array().unwrap().clone()
 }
 

@@ -566,7 +566,13 @@ async fn self_test(runtime: PythonRuntime) -> Result<String, String> {
         .await
         .map_err(text)?;
     let report = core
-        .model_build(&project.id, SELFTEST_MODEL, Default::default(), "self-test")
+        .model_build(
+            &project.id,
+            None,
+            SELFTEST_MODEL,
+            Default::default(),
+            "self-test",
+        )
         .await
         .map_err(text)?;
     let result = &report.result;
@@ -680,7 +686,7 @@ async fn agent_self_test(runtime: PythonRuntime) -> Result<String, String> {
         .await
         .map_err(text)?;
     let mut run = core
-        .message_send(&project.id, "Which feature cards are there?")
+        .message_send(&project.id, None, "Which feature cards are there?")
         .await
         .map_err(text)?;
     let (mut tools, mut tools_ok) = (0u32, 0u32);

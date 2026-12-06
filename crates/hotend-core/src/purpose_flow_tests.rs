@@ -76,7 +76,7 @@ async fn a_family_change_leads_through_the_rebuild_to_the_other_branch() {
     let project = core.project_create("device case").await.unwrap().id;
     let steps = json!({"steps": [{"tool": "write_model_code", "args": {"code": CASE}}]});
     let mut run: MessageRun = core
-        .message_send(&project, &steps.to_string())
+        .message_send(&project, None, &steps.to_string())
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(240), async {
@@ -132,7 +132,10 @@ async fn a_family_change_leads_through_the_rebuild_to_the_other_branch() {
     // The rebuild path: a size set again to its own value builds for PLA.
     settings.material = material("pla-basic", "PLA");
     core.settings_set(settings.clone()).await.unwrap();
-    let report = core.parameter_set(&project, "lip", 1.4).await.unwrap();
+    let report = core
+        .parameter_set(&project, None, "lip", 1.4)
+        .await
+        .unwrap();
     let second = report.version.expect("a new version").number;
     assert!(second > 1);
     let detail = core.version_get(&project, second).await.unwrap();

@@ -164,7 +164,7 @@ pub(crate) async fn confirm_print(
     let _open = lock.try_hold()?;
     let review = core.print_review(job_id, delivery).await?;
     let project = core
-        .project_get(&review.job.project_id)
+        .project_get(&review.job.project_id, None)
         .await
         .map(|detail| detail.project.name)
         .unwrap_or_else(|_| "Project".to_owned());
@@ -250,7 +250,7 @@ impl ProjectHandOver for Core {
     }
 
     async fn project_name(&self, project_id: &str) -> String {
-        self.project_get(project_id)
+        self.project_get(project_id, None)
             .await
             .map(|detail| detail.project.name)
             .unwrap_or_else(|_| PROJECT.to_owned())

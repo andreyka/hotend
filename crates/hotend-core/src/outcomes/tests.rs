@@ -78,6 +78,7 @@ impl Fixture {
             .create_version(
                 &self.data,
                 &self.project,
+                &self.project,
                 &staged,
                 NewVersion {
                     parent,
@@ -1435,7 +1436,9 @@ async fn the_results_block_holds_the_version_line_bounded_and_quoted() {
             None,
         ));
     }
-    f.store().set_current_version(&f.project, 1).unwrap();
+    f.store()
+        .set_chat_current_version(&f.project, &f.project, 1)
+        .unwrap();
     let branch = f.version(&shell_result(), "pla-generic", None);
     assert_eq!(branch, 4);
     jobs.push(f.job(

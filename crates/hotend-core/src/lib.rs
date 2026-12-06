@@ -31,6 +31,8 @@ pub mod api;
 pub mod brief;
 #[cfg(test)]
 mod brief_flow_tests;
+#[cfg(test)]
+mod chats_flow_tests;
 pub mod core;
 pub mod devices;
 pub mod doctor;
