@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use hotend_core::modeling::VerdictOptions;
-use hotend_core::{Core, CoreConfig, PrinterOptions, Project, ProviderKind, SecretBackend};
+use hotend_core::{Chat, Core, CoreConfig, PrinterOptions, Project, ProviderKind, SecretBackend};
 use hotend_slicer::Programs;
 
 use crate::error::CliError;
@@ -123,22 +123,74 @@ pub async fn find_or_create_project(
     }
 }
 
-enum Lookup<'a> {
+/// The chat `reference` names in the project: its id, its name, or the start of its id.
+/// Archived chats are found too; the core decides what may be done with them.
+pub async fn find_chat(core: &Core, project_id: &str, reference: &str) -> Result<Chat, CliError> {
+    let chats = core.project_get(project_id, None).await?.chats;
+    match lookup(&chats, reference) {
+        Lookup::One(chat) => Ok(chat.clone()),
+        Lookup::None => Err(CliError::setup(format!(
+            "no chat matches `{reference}`; `hotend chats list --all` shows the chats"
+        ))),
+        Lookup::Ambiguous(ids) => Err(CliError::setup(format!(
+            "`{reference}` matches several chats; name one by id: {}",
+            ids.join(", ")
+        ))),
+    }
+}
+
+/// The chat a `--chat` option names, or `None` for the project's active chat.
+pub async fn chat_option(
+    core: &Core,
+    project_id: &str,
+    reference: Option<&str>,
+) -> Result<Option<Chat>, CliError> {
+    match reference {
+        Some(reference) => Ok(Some(find_chat(core, project_id, reference).await?)),
+        None => Ok(None),
+    }
+}
+
+/// Something found by id or by name.
+trait Named {
+    fn id(&self) -> &str;
+    fn name(&self) -> &str;
+}
+
+impl Named for Project {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Named for Chat {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+enum Lookup<'a, T> {
     None,
-    One(&'a Project),
+    One(&'a T),
     Ambiguous(Vec<String>),
 }
 
-fn lookup<'a>(projects: &'a [Project], reference: &str) -> Lookup<'a> {
-    if let Some(exact) = projects.iter().find(|p| p.id == reference) {
+fn lookup<'a, T: Named>(items: &'a [T], reference: &str) -> Lookup<'a, T> {
+    if let Some(exact) = items.iter().find(|p| p.id() == reference) {
         return Lookup::One(exact);
     }
-    let by_name: Vec<&Project> = projects.iter().filter(|p| p.name == reference).collect();
+    let by_name: Vec<&T> = items.iter().filter(|p| p.name() == reference).collect();
     // An id prefix must be long enough that a short name is not mistaken for one.
-    let by_prefix: Vec<&Project> = if reference.len() >= 8 {
-        projects
+    let by_prefix: Vec<&T> = if reference.len() >= 8 {
+        items
             .iter()
-            .filter(|p| p.id.starts_with(reference))
+            .filter(|p| p.id().starts_with(reference))
             .collect()
     } else {
         Vec::new()
@@ -151,7 +203,7 @@ fn lookup<'a>(projects: &'a [Project], reference: &str) -> Lookup<'a> {
     match matches.as_slice() {
         [] => Lookup::None,
         [one] => Lookup::One(one),
-        many => Lookup::Ambiguous(many.iter().map(|p| p.id.clone()).collect()),
+        many => Lookup::Ambiguous(many.iter().map(|p| p.id().to_owned()).collect()),
     }
 }
 
@@ -219,7 +271,7 @@ mod tests {
             project("0192f3a4-1111-7000-8000-000000000002", "Bracket"),
             project("0192ffff-2222-7000-8000-000000000003", "Bracket"),
         ];
-        let id = |found: Lookup<'_>| match found {
+        let id = |found: Lookup<'_, Project>| match found {
             Lookup::One(p) => p.id.clone(),
             Lookup::None => "none".into(),
             Lookup::Ambiguous(ids) => format!("{} matches", ids.len()),

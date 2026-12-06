@@ -101,14 +101,18 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
     // reason, which the agent can pass on.
     app::install_slicer(&core, false)?;
 
-    let before = project.current_version;
-    let outcome = stream(&core, &project.id, &args.text).await;
+    let chat = app::chat_option(&core, &project.id, args.chat.chat.as_deref()).await?;
+    let chat_id = chat.as_ref().map(|chat| chat.id.clone());
+    let before = chat
+        .as_ref()
+        .map_or(project.current_version, |chat| chat.current_version);
+    let outcome = stream(&core, &project.id, chat_id.as_deref(), &args.text).await;
     if args.script.is_some() {
         // The placeholder provider of a scripted run is not the user's choice.
         core.settings_set(saved).await?;
     }
     let outcome = outcome?;
-    let detail = core.project_get(&project.id, None).await?;
+    let detail = core.project_get(&project.id, chat_id.as_deref()).await?;
     let made = detail
         .versions
         .iter()
@@ -215,8 +219,13 @@ pub struct Streamed {
 
 /// Sends the message and prints the agent's text and tool activity as it happens. Ctrl-C
 /// asks the run to stop; the core stops the agent process if it does not.
-async fn stream(core: &Core, project_id: &str, text: &str) -> Result<Streamed, CliError> {
-    let mut run = core.message_send(project_id, None, text).await?;
+async fn stream(
+    core: &Core,
+    project_id: &str,
+    chat_id: Option<&str>,
+    text: &str,
+) -> Result<Streamed, CliError> {
+    let mut run = core.message_send(project_id, chat_id, text).await?;
     let mut printer = StreamPrinter::default();
     let mut cancelled = false;
     let end = loop {

@@ -19,6 +19,7 @@
 mod app;
 mod baseline;
 mod chat;
+mod chats;
 mod commands;
 mod demo;
 mod doctor;
@@ -139,6 +140,10 @@ enum Command {
     Views(ViewsArgs),
     /// Send a message to the AI agent, using your own provider key.
     Chat(ChatArgs),
+    /// List a project's chats, start one from a version, choose the active one, rename or
+    /// archive one.
+    #[command(subcommand)]
+    Chats(chats::ChatsCommand),
     /// Web research: let the agent look up real products, parts and standards through the
     /// AI provider's web search; see what it found and confirm or reject its numbers.
     #[command(subcommand)]
@@ -175,10 +180,12 @@ enum ProjectCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Show a project's versions, pending print jobs and conversation.
+    /// Show a project's versions, pending print jobs and the conversation of a chat.
     Show {
         /// Project id, the start of an id, or a name (default: the most recently changed).
         project: Option<String>,
+        #[command(flatten)]
+        chat: ChatArg,
         #[arg(long)]
         json: bool,
     },
@@ -190,6 +197,15 @@ struct ProjectArg {
     /// Project id, the start of an id, or a name (default: the most recently changed).
     #[arg(long, short, value_name = "PROJECT")]
     project: Option<String>,
+}
+
+/// Which chat of the project a command acts in.
+#[derive(Debug, Args)]
+struct ChatArg {
+    /// Chat id, the start of an id, or a name (default: the project's active chat; see
+    /// `hotend chats`).
+    #[arg(long, value_name = "CHAT")]
+    chat: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -205,12 +221,16 @@ struct BuildArgs {
     /// A note stored with the version.
     #[arg(long, default_value = "")]
     note: String,
+    #[command(flatten)]
+    chat: ChatArg,
 }
 
 #[derive(Debug, Args)]
 struct ChecksArgs {
     #[command(flatten)]
     project: ProjectArg,
+    #[command(flatten)]
+    chat: ChatArg,
     /// Run only these checks (comma separated).
     #[arg(long, value_delimiter = ',', value_name = "CHECK")]
     only: Vec<String>,
@@ -297,6 +317,8 @@ enum ParamCommand {
         value: f64,
         #[command(flatten)]
         project: ProjectArg,
+        #[command(flatten)]
+        chat: ChatArg,
         #[arg(long)]
         json: bool,
     },
@@ -306,6 +328,8 @@ enum ParamCommand {
 struct MeasureArgs {
     #[command(flatten)]
     project: ProjectArg,
+    #[command(flatten)]
+    chat: ChatArg,
     /// A measurement as a JSON object (PROTOCOL.md section 4); repeat for several.
     #[arg(long = "query", value_name = "JSON", required = true)]
     queries: Vec<String>,
@@ -315,10 +339,13 @@ struct MeasureArgs {
 
 #[derive(Debug, Args)]
 struct RevertArgs {
-    /// The version to make current again.
+    /// The version to make current again. It must be on the chat's line of versions; start
+    /// a chat from a version of another chat with `hotend chats new --from`.
     version: u32,
     #[command(flatten)]
     project: ProjectArg,
+    #[command(flatten)]
+    chat: ChatArg,
 }
 
 #[derive(Debug, Args)]
@@ -686,6 +713,8 @@ struct AuditArgs {
 struct ViewsArgs {
     #[command(flatten)]
     project: ProjectArg,
+    #[command(flatten)]
+    chat: ChatArg,
     /// View to render: iso, front, back, left, right, top, bottom. Repeat for several.
     #[arg(long = "view", value_name = "NAME", default_values_t = [String::from("iso")])]
     views: Vec<String>,
@@ -784,6 +813,8 @@ struct ChatArgs {
     project: String,
     /// What to tell the agent.
     text: String,
+    #[command(flatten)]
+    chat: ChatArg,
     /// The AI provider. Saved in the settings; needed the first time.
     #[arg(long, value_enum, requires = "model")]
     provider: Option<ProviderArg>,
@@ -1054,6 +1085,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::Brief(args) => ops::brief(args, data_dir).await,
         Command::Views(args) => commands::views(args, data_dir).await,
         Command::Chat(args) => chat::run(args, data_dir).await,
+        Command::Chats(command) => chats::run(command, data_dir).await,
         Command::Research(command) => research::run(command, data_dir).await,
         Command::Key(command) => commands::key(command, data_dir).await,
     }

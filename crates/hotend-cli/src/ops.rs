@@ -43,18 +43,27 @@ pub async fn param(command: ParamCommand, data_dir: Option<PathBuf>) -> Result<(
         name,
         value,
         project,
+        chat,
         json,
     } = command;
     let core = open(data_dir).await?;
     let project = app::find_project(&core, project.project.as_deref()).await?;
-    let outcome = core.parameter_set(&project.id, None, &name, value).await?;
+    let chat = app::chat_option(&core, &project.id, chat.chat.as_deref()).await?;
+    let before = chat
+        .as_ref()
+        .map_or(project.current_version, |chat| chat.current_version);
+    let outcome = core
+        .parameter_set(
+            &project.id,
+            chat.as_ref().map(|chat| chat.id.as_str()),
+            &name,
+            value,
+        )
+        .await?;
     if json {
         print_json(&outcome)?;
     } else {
-        print!(
-            "{}",
-            render::clean(&report::build_report(&outcome, project.current_version))
-        );
+        print!("{}", render::clean(&report::build_report(&outcome, before)));
     }
     if outcome.version.is_some() && outcome.result.status == EngineStatus::Ok {
         Ok(())
@@ -81,7 +90,14 @@ pub async fn measure(args: MeasureArgs, data_dir: Option<PathBuf>) -> Result<(),
         .collect::<Result<_, _>>()?;
     let core = open(data_dir).await?;
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
-    let results = core.measure_run(&project.id, None, queries).await?;
+    let chat = app::chat_option(&core, &project.id, args.chat.chat.as_deref()).await?;
+    let results = core
+        .measure_run(
+            &project.id,
+            chat.as_ref().map(|chat| chat.id.as_str()),
+            queries,
+        )
+        .await?;
     if args.json {
         return print_json(&results);
     }
@@ -118,7 +134,14 @@ pub async fn versions(
 pub async fn revert(args: RevertArgs, data_dir: Option<PathBuf>) -> Result<(), CliError> {
     let core = open(data_dir).await?;
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
-    let version = core.version_revert(&project.id, None, args.version).await?;
+    let chat = app::chat_option(&core, &project.id, args.chat.chat.as_deref()).await?;
+    let version = core
+        .version_revert(
+            &project.id,
+            chat.as_ref().map(|chat| chat.id.as_str()),
+            args.version,
+        )
+        .await?;
     println!(
         "version {} is the current version of {} again; no version was changed or removed",
         version.number,

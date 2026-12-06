@@ -1321,6 +1321,95 @@ fn snapshots_are_named_listed_exported_and_gone_back_to() {
     assert_eq!(actions, ["create", "export", "restore", "delete"]);
 }
 
+/// `hotend chats`: a chat starts from a version with its own line of versions; commands act
+/// in the active chat or in the one `--chat` names; going back off a chat's line is refused
+/// with the way out; a chat is renamed, archived and brought back.
+#[test]
+fn chats_are_started_used_renamed_and_archived() {
+    if !ready("chats_are_started_used_renamed_and_archived") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let data = data.to_str().unwrap();
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python/tests/models/box.py");
+    let at = |args: &[&str]| {
+        let mut all = vec!["--data-dir", data];
+        all.extend_from_slice(args);
+        hotend(&all)
+    };
+    ok(at(&["build", model.to_str().unwrap()]));
+    ok(at(&["param", "set", "width", "50"]));
+    let listed = ok(at(&["chats", "list"]));
+    assert!(listed.stdout.contains("Main *"), "{}", listed.stdout);
+
+    // A chat from version 1 becomes the active chat, at version 1, named by Hotend.
+    let made = json_of(at(&["chats", "new", "--from", "1", "--json"]));
+    assert_eq!(made["name"], "From version 1");
+    assert_eq!(made["start_version"], 1);
+    assert_eq!(made["current_version"], 1);
+    let side = made["id"].as_str().unwrap().to_owned();
+    ok(at(&["chats", "rename", &side, "Wider lid"]));
+    // A change without --chat lands in the active chat: version 3 from version 1.
+    ok(at(&["param", "set", "width", "60"]));
+    let shown = json_of(at(&["project", "show", "--json"]));
+    assert_eq!(shown["chat"]["name"], "Wider lid");
+    assert_eq!(shown["chat"]["current_version"], 3);
+    assert_eq!(shown["line"], serde_json::json!([1, 3]));
+    // Main still holds version 2; --chat shows it without changing the active chat, and a
+    // change there makes it the active chat.
+    let main = json_of(at(&["project", "show", "--chat", "Main", "--json"]));
+    assert_eq!(main["chat"]["current_version"], 2);
+    assert_eq!(main["line"], serde_json::json!([1, 2]));
+    assert_eq!(main["project"]["active_chat"], side.as_str());
+    ok(at(&["param", "set", "width", "55", "--chat", "Main"]));
+    let main = json_of(at(&["project", "show", "--chat", "Main", "--json"]));
+    assert_eq!(main["chat"]["current_version"], 4);
+    assert_ne!(main["project"]["active_chat"], side.as_str());
+
+    // Going back to version 2 is off the side chat's line: refused, with the way out.
+    let refused = run(at(&["revert", "2", "--chat", &side]));
+    assert_eq!(refused.code, 2, "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("not on this chat's line")
+            && refused
+                .stderr
+                .contains("`hotend chats new --from 2` starts one."),
+        "{}",
+        refused.stderr
+    );
+    ok(at(&["revert", "1", "--chat", &side]));
+
+    // Use, archive and bring back.
+    let used = ok(at(&["chats", "use", "Main"]));
+    assert!(
+        used.stdout.contains("its current version is 4"),
+        "{}",
+        used.stdout
+    );
+    let archived = ok(at(&["chats", "archive", "Wider lid"]));
+    assert!(archived.stdout.contains("archived"), "{}", archived.stdout);
+    let listed = ok(at(&["chats", "list"]));
+    assert!(
+        !listed.stdout.contains("Wider lid") && listed.stdout.contains("1 archived"),
+        "{}",
+        listed.stdout
+    );
+    let all = json_of(at(&["chats", "list", "--all", "--json"]));
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    // An archived chat is read only.
+    let edit = run(at(&["param", "set", "width", "70", "--chat", "Wider lid"]));
+    assert_ne!(edit.code, 0, "{}", edit.stdout);
+    ok(at(&["chats", "archive", "--bring-back", &side]));
+    let missing = run(at(&["chats", "use", "No such chat"]));
+    assert_eq!(missing.code, 2, "{}", missing.stderr);
+    assert!(
+        missing.stderr.contains("no chat matches"),
+        "{}",
+        missing.stderr
+    );
+}
+
 #[test]
 fn a_model_file_is_built_checked_exported_rendered_and_sliced() {
     if !ready("a_model_file_is_built_checked_exported_rendered_and_sliced") {

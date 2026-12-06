@@ -11,7 +11,7 @@ use clap::Subcommand;
 use hotend_core::{SecretBackend, Snapshot, SnapshotExport};
 
 use crate::error::CliError;
-use crate::{ProjectArg, app, render, table};
+use crate::{ChatArg, ProjectArg, app, render, table};
 
 #[derive(Debug, Subcommand)]
 pub enum SnapshotCommand {
@@ -56,6 +56,10 @@ pub enum SnapshotCommand {
         name: String,
         #[command(flatten)]
         project: ProjectArg,
+        /// The chat to make the version current in; its version must be on that chat's
+        /// line of versions.
+        #[command(flatten)]
+        chat: ChatArg,
     },
     /// Remove a snapshot's name. Its version and every file stay.
     Delete {
@@ -202,9 +206,20 @@ pub async fn run(command: SnapshotCommand, data_dir: Option<PathBuf>) -> Result<
                 Printed::Warning(line) => eprintln!("warning: {line}"),
             }
         }
-        SnapshotCommand::Restore { name, project } => {
+        SnapshotCommand::Restore {
+            name,
+            project,
+            chat,
+        } => {
             let project = app::find_project(&core, project.project.as_deref()).await?;
-            let version = core.snapshot_restore(&project.id, None, &name).await?;
+            let chat = app::chat_option(&core, &project.id, chat.chat.as_deref()).await?;
+            let version = core
+                .snapshot_restore(
+                    &project.id,
+                    chat.as_ref().map(|chat| chat.id.as_str()),
+                    &name,
+                )
+                .await?;
             println!(
                 "version {} (snapshot \"{}\") is the current version of {} again; the later \
                  versions stay, and the next change continues from version {}",

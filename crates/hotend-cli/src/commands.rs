@@ -99,16 +99,34 @@ pub async fn project(command: ProjectCommand, data_dir: Option<PathBuf>) -> Resu
                 table::render(&["id", "name", "current version"], &rows)
             );
         }
-        ProjectCommand::Show { project, json } => {
+        ProjectCommand::Show {
+            project,
+            chat,
+            json,
+        } => {
             let found = app::find_project(&core, project.as_deref()).await?;
-            let detail = core.project_get(&found.id, None).await?;
+            let chat = app::chat_option(&core, &found.id, chat.chat.as_deref()).await?;
+            let detail = core
+                .project_get(&found.id, chat.as_ref().map(|chat| chat.id.as_str()))
+                .await?;
             let pending = core.print_jobs(&found.id).await?;
             if json {
                 return print_json(&json!({"project": detail.project,
                     "versions": detail.versions, "transcript": detail.transcript,
+                    "chats": detail.chats, "chat": detail.chat, "line": detail.line,
                     "print_jobs": pending}));
             }
             println!("project {}  {}", found.id, render::clean(&found.name));
+            println!(
+                "chat    {}  {}{}",
+                detail.chat.id,
+                render::clean(&detail.chat.name),
+                if detail.chat.id == detail.project.active_chat {
+                    " (active)"
+                } else {
+                    ""
+                }
+            );
             println!(
                 "folder  {}",
                 core.data_dir().join("projects").join(&found.id).display()
@@ -119,12 +137,12 @@ pub async fn project(command: ProjectCommand, data_dir: Option<PathBuf>) -> Resu
                 println!("\nversions (* = current):");
                 print!(
                     "{}",
-                    render::versions_table(&detail.versions, detail.project.current_version)
+                    render::versions_table(&detail.versions, detail.chat.current_version)
                 );
                 // What the core gives for the current version: its print summary while a
                 // slice of it is current, otherwise its print verdict and where the slice
                 // stands.
-                if let Some(number) = detail.project.current_version
+                if let Some(number) = detail.chat.current_version
                     && let Some(shown) = core.version_get(&found.id, number).await?.print_rows
                 {
                     use hotend_core::modeling::summary_text::PrintRowsKind;
@@ -212,13 +230,20 @@ pub async fn build(args: BuildArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
     } else {
         println!("project {}  {}", project.id, render::clean(&project.name));
     }
+    let chat = app::chat_option(&core, &project.id, args.chat.chat.as_deref()).await?;
+    let before = chat
+        .as_ref()
+        .map_or(project.current_version, |chat| chat.current_version);
     let outcome = core
-        .model_build(&project.id, None, &code, params, &args.note)
+        .model_build(
+            &project.id,
+            chat.as_ref().map(|chat| chat.id.as_str()),
+            &code,
+            params,
+            &args.note,
+        )
         .await?;
-    print!(
-        "{}",
-        render::clean(&report::build_report(&outcome, project.current_version))
-    );
+    print!("{}", render::clean(&report::build_report(&outcome, before)));
     match &outcome.version {
         Some(version) => {
             let detail = core.version_get(&project.id, version.number).await?;
@@ -236,9 +261,20 @@ pub async fn build(args: BuildArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
 pub async fn checks(args: ChecksArgs, data_dir: Option<PathBuf>) -> Result<(), CliError> {
     let core = app::open_core(data_dir, SecretBackend::from_env()).await?;
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
+    let chat = app::chat_option(&core, &project.id, args.chat.chat.as_deref()).await?;
     let only = (!args.only.is_empty()).then_some(args.only);
-    let result = core.checks_run(&project.id, None, only, false).await?;
-    let version = project.current_version.unwrap_or(0);
+    let result = core
+        .checks_run(
+            &project.id,
+            chat.as_ref().map(|chat| chat.id.as_str()),
+            only,
+            false,
+        )
+        .await?;
+    let version = chat
+        .as_ref()
+        .map_or(project.current_version, |chat| chat.current_version)
+        .unwrap_or(0);
     println!("project {}  {}", project.id, render::clean(&project.name));
     print!(
         "{}",
@@ -347,10 +383,11 @@ pub async fn views(args: ViewsArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
     let section = args.section.as_deref().map(parse_section).transpose()?;
     let core = app::open_core(data_dir, SecretBackend::from_env()).await?;
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
+    let chat = app::chat_option(&core, &project.id, args.chat.chat.as_deref()).await?;
     let rendered = core
         .views_render(
             &project.id,
-            None,
+            chat.as_ref().map(|chat| chat.id.as_str()),
             args.views,
             section,
             [args.size, args.size],
