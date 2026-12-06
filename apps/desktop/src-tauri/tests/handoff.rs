@@ -118,20 +118,20 @@ async fn pending_job(shell: &Shell) -> (String, Value) {
     call(
         shell,
         "model_build",
-        json!({"projectId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
+        json!({"projectId": project_id, "chatId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
     )
     .await;
     let sliced = call(
         shell,
         "slice_run",
-        json!({"projectId": project_id, "profile": "demo-0.20mm", "plate": null}),
+        json!({"projectId": project_id, "version": 1, "profile": "demo-0.20mm", "plate": null}),
     )
     .await;
     assert_eq!(sliced["summary"]["status"], "ok", "{sliced}");
     let job = call(
         shell,
         "print_propose",
-        json!({"projectId": project_id, "note": ""}),
+        json!({"projectId": project_id, "version": 1, "note": ""}),
     )
     .await;
     (project_id, job)

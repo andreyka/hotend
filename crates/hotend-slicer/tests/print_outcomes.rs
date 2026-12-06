@@ -92,7 +92,7 @@ async fn a_confirmed_job_keeps_the_sticking_settings_it_was_sliced_with() {
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
     let sliced = core
-        .slice_run(&project.id, "demo-0.20mm", None, None)
+        .slice_run(&project.id, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     let plan_sha256 = sliced.record.job["plan_sha256"]
@@ -113,7 +113,10 @@ async fn a_confirmed_job_keeps_the_sticking_settings_it_was_sliced_with() {
     );
 
     let out = tempfile::tempdir().unwrap();
-    let job = core.print_propose(&project.id, "", None).await.unwrap();
+    let job = core
+        .print_propose(&project.id, None, "", None)
+        .await
+        .unwrap();
     assert_eq!(core.print_decision(&job.id).await.unwrap(), None);
     let review = core
         .print_review(
@@ -207,7 +210,7 @@ async fn a_confirmed_job_keeps_the_sticking_settings_it_was_sliced_with() {
 
 /// Exports a newly proposed job of the current slice and returns its id.
 async fn exported(core: &Core, project: &str, out: &std::path::Path) -> String {
-    let job = core.print_propose(project, "", None).await.unwrap();
+    let job = core.print_propose(project, None, "", None).await.unwrap();
     let review = core
         .print_review(
             &job.id,
@@ -268,7 +271,7 @@ async fn only_a_report_that_raises_the_floor_changes_the_plan() {
             .to_owned()
     };
     let first = core
-        .slice_run(&project.id, "demo-0.20mm", None, None)
+        .slice_run(&project.id, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     let plan1 = plan_of(&first);
@@ -318,7 +321,7 @@ async fn only_a_report_that_raises_the_floor_changes_the_plan() {
     // The build's verdict was made without that floor: it says so.
     assert!(verdict_stale().await);
     let second = core
-        .slice_run(&project.id, "demo-0.20mm", None, None)
+        .slice_run(&project.id, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     let plan2 = plan_of(&second);

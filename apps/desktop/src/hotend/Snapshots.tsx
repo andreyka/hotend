@@ -223,11 +223,14 @@ type Listing = { state: "loading" } | { state: "unavailable" } | { state: "ready
  */
 export function SnapshotsPanel({
   projectId,
+  chatId,
   current,
   onRestored,
   onCount,
 }: {
   projectId: string;
+  /** The chat a restore makes the snapshot's version current in. */
+  chatId: string;
   current: number | null;
   onRestored(): Promise<void> | void;
   onCount?: (count: number | null) => void;
@@ -355,7 +358,7 @@ export function SnapshotsPanel({
               }}
               onRestore={() => {
                 void act(async () => {
-                  await pending.snapshot_restore(projectId, snapshot.name);
+                  await pending.snapshot_restore(projectId, chatId, snapshot.name);
                   await onRestored();
                 });
               }}
@@ -378,6 +381,7 @@ export function SnapshotsPanel({
 /** The rail's button: how many snapshots there are, and the list in a popover. */
 export function SnapshotsButton({ projectId }: { projectId: string }) {
   const current = useHotend((state) => state.project?.project.current_version ?? null);
+  const chatId = useHotend((state) => state.project?.chat.id ?? projectId);
   const reloadProject = useHotend((state) => state.reloadProject);
   const [count, setCount] = useState<number | null>(null);
   return (
@@ -389,7 +393,7 @@ export function SnapshotsButton({ projectId }: { projectId: string }) {
         {S.snapshots.open(count ?? 0)}
       </PopoverTrigger>
       <PopoverContent side="top" align="end">
-        <SnapshotsPanel projectId={projectId} current={current} onRestored={reloadProject} onCount={setCount} />
+        <SnapshotsPanel projectId={projectId} chatId={chatId} current={current} onRestored={reloadProject} onCount={setCount} />
       </PopoverContent>
     </Popover>
   );

@@ -671,6 +671,8 @@ pub enum CoreEvent {
     Run {
         run_id: String,
         project_id: String,
+        /// The chat the run holds from start to end.
+        chat_id: String,
         event: RunEvent,
     },
     /// An event of a print job.

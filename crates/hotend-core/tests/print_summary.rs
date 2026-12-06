@@ -180,7 +180,7 @@ async fn a_current_slice_gives_the_summary_and_otherwise_the_verdict_and_one_sli
     // A current slice: the summary, whole and in order, which the slice's outcome carries
     // too (alone and as what is shown).
     let outcome = core
-        .slice_run(&project, "standard", None, None)
+        .slice_run(&project, None, "standard", None, None)
         .await
         .unwrap();
     let shown_now = print_rows(core, &project, version).await;
@@ -340,7 +340,7 @@ async fn a_stand_in_slice_says_its_figures_are_rough_and_nothing_was_checked() {
     };
     let core = &t.core;
     let (project, version) = built(core, "plain_block.py", BTreeMap::new()).await;
-    core.slice_run(&project, "standard", None, None)
+    core.slice_run(&project, None, "standard", None, None)
         .await
         .unwrap();
     let (summary, rows) = shown(core, &project, version).await;
@@ -376,7 +376,7 @@ async fn a_slice_record_outside_its_bounds_is_no_slice_and_one_without_made_for_
     };
     let core = &t.core;
     let (project, version) = built(core, "plain_block.py", BTreeMap::new()).await;
-    core.slice_run(&project, "standard", None, None)
+    core.slice_run(&project, None, "standard", None, None)
         .await
         .unwrap();
     let store = hotend_core::store::Store::open(&t.tmp.path().join("hotend.db")).unwrap();
@@ -477,7 +477,7 @@ async fn the_keys_of_a_two_plate_version_differ_and_an_unsliced_plate_is_said() 
     let prepared = core.prepare_run(&project, None, options).await.unwrap();
     assert_eq!(prepared.plates.len(), 2);
 
-    core.slice_run(&project, "standard", Some(1), None)
+    core.slice_run(&project, None, "standard", Some(1), None)
         .await
         .unwrap();
     let (summary, rows) = shown(core, &project, version).await;
@@ -489,7 +489,7 @@ async fn the_keys_of_a_two_plate_version_differ_and_an_unsliced_plate_is_said() 
         "Plate 2 of 2 has no slice for the current layout and settings."
     );
 
-    core.slice_run(&project, "standard", Some(2), None)
+    core.slice_run(&project, None, "standard", Some(2), None)
         .await
         .unwrap();
     let (_, rows) = shown(core, &project, version).await;
@@ -544,7 +544,7 @@ async fn the_guesses_a_requirement_rests_on_are_question_rows_of_the_verdict_and
         verdict_then(&verdict, no_slice_row())
     );
     // Sliced: the summary opens with the same rows, then the plate's own.
-    core.slice_run(&project, "standard", None, None)
+    core.slice_run(&project, None, "standard", None, None)
         .await
         .unwrap();
     let summary = print_rows(core, &project, version).await;

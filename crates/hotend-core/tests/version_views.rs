@@ -60,6 +60,7 @@ async fn builds_and_size_sets_render_no_picture_and_views_are_rendered_on_reques
     let rendered = core
         .views_render(
             &project.id,
+            None,
             vec!["iso".into(), "top".into()],
             None,
             [256, 256],
@@ -135,7 +136,7 @@ async fn a_version_built_with_its_picture_still_opens_and_keeps_it() {
     let project_detail = core.project_get(&project.id, None).await.unwrap();
     assert_eq!(project_detail.versions.len(), 1);
     let rendered = core
-        .views_render(&project.id, vec!["front".into()], None, [256, 256])
+        .views_render(&project.id, None, vec!["front".into()], None, [256, 256])
         .await
         .unwrap();
     assert!(rendered[0].png.starts_with(PNG));

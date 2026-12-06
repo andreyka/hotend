@@ -123,22 +123,22 @@ async fn a_case_for_a_shipped_device_goes_through_the_core_to_plates_files_and_g
     assert_eq!(index["print"]["components"], json!(["sample_phone"]));
 
     // ---- what the window does on a version ----
-    let checks = core.checks_run(id, None, false).await.unwrap();
+    let checks = core.checks_run(id, None, None, false).await.unwrap();
     assert_eq!(checks.status, EngineStatus::Ok);
     the_phone(&checks);
     let few = core
-        .checks_run(id, Some(vec!["contract".into()]), false)
+        .checks_run(id, None, Some(vec!["contract".into()]), false)
         .await
         .unwrap();
     the_phone(&few);
     assert!(few.checks.iter().any(|c| c.id == "contract"));
     let measured = core
-        .measure_run(id, vec![json!({"kind": "bbox", "part": "case"})])
+        .measure_run(id, None, vec![json!({"kind": "bbox", "part": "case"})])
         .await
         .unwrap();
     assert_eq!(measured[0]["ok"], true);
     let views = core
-        .views_render(id, vec!["iso".into()], None, [320, 240])
+        .views_render(id, None, vec!["iso".into()], None, [320, 240])
         .await
         .unwrap();
     assert_eq!(views.len(), 1);
@@ -178,7 +178,7 @@ async fn a_case_for_a_shipped_device_goes_through_the_core_to_plates_files_and_g
     // ---- the ring gauge of the device's pocket, from `print.components` of the version ----
     let gauges_dir = tempfile::tempdir().unwrap();
     let gauges = core
-        .gauge_export(Some(id), None, None, gauges_dir.path())
+        .gauge_export(Some(id), None, None, None, gauges_dir.path())
         .await
         .unwrap();
     assert!(gauges.warnings.is_empty(), "{:?}", gauges.warnings);

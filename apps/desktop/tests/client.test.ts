@@ -49,12 +49,12 @@ describe("the bridge transport", () => {
     vi.stubGlobal("fetch", fetch);
     const client = bridgeClient(ADDRESS);
 
-    expect(await client.project_get("p1")).toEqual({ project: { id: "p1" } });
+    expect(await client.project_get("p1", "c1")).toEqual({ project: { id: "p1" } });
     const [url, request] = fetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("http://127.0.0.1:4455/invoke/project_get");
     expect(request.method).toBe("POST");
     expect(request.headers).toMatchObject({ authorization: "Bearer s3cret" });
-    expect(JSON.parse(request.body as string)).toEqual({ projectId: "p1" });
+    expect(JSON.parse(request.body as string)).toEqual({ projectId: "p1", chatId: "c1" });
   });
 
   it("sends an empty object for a command without arguments", async () => {
@@ -67,7 +67,7 @@ describe("the bridge transport", () => {
   it("rejects with the core's own error, as the window's transport does", async () => {
     const error = { kind: "not_found", message: "No such project.", next_step: "Open Home." };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer({ ok: false, error })));
-    await expect(bridgeClient(ADDRESS).project_get("nope")).rejects.toEqual(error);
+    await expect(bridgeClient(ADDRESS).project_get("nope", "nope")).rejects.toEqual(error);
   });
 
   it("says so when the bridge itself refuses", async () => {

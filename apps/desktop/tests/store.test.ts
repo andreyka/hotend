@@ -12,10 +12,12 @@ const project = (current_version: number | null): Project => ({
   created_at_ms: 1,
   updated_at_ms: 2,
   current_version,
+  active_chat: "p1",
 });
 
 const run = (event: Extract<ShellEvent, { channel: "run" }>["event"], project_id = PROJECT): ShellEvent => ({
   channel: "run",
+  chat_id: project_id,
   run_id: "r1",
   project_id,
   event,
@@ -65,8 +67,8 @@ describe("the Hotend store", () => {
       return number === 1 ? detail : { ...detail, result: { ...detail.result, artifacts: withoutViews } };
     });
     const parameter_set = client.parameter_set;
-    client.parameter_set = vi.fn(async (project: string, name: string, value: number) => {
-      const report = await parameter_set(project, name, value);
+    client.parameter_set = vi.fn(async (project: string, chat: string, name: string, value: number) => {
+      const report = await parameter_set(project, chat, name, value);
       return { ...report, result: { ...report.result, artifacts: withoutViews } };
     });
     const store = createHotendStore(client);
@@ -90,12 +92,12 @@ describe("the Hotend store", () => {
     let release: (report: BuildReport) => void = () => undefined;
     const client = cableBoxClient();
     const real = client.parameter_set;
-    const parameter_set = vi.fn((projectId: string, name: string, value: number) =>
+    const parameter_set = vi.fn((projectId: string, chatId: string, name: string, value: number) =>
       parameter_set.mock.calls.length === 1
         ? new Promise<BuildReport>((resolve) => {
             release = resolve;
           })
-        : real(projectId, name, value),
+        : real(projectId, chatId, name, value),
     );
     const store = createHotendStore({ ...client, parameter_set });
     await store.getState().openProject(PROJECT);
@@ -107,12 +109,12 @@ describe("the Hotend store", () => {
     expect(store.getState().queued).toEqual({ height: 46 });
     expect(parameter_set).toHaveBeenCalledTimes(1);
 
-    release(await real(PROJECT, "height", 44));
+    release(await real(PROJECT, PROJECT, "height", 44));
     await settled();
     await settled();
     await settled();
     // 45 was never built: only the first value and the last.
-    expect(parameter_set.mock.calls.map((call) => call[2])).toEqual([44, 46]);
+    expect(parameter_set.mock.calls.map((call) => call[3])).toEqual([44, 46]);
     expect(store.getState().rebuild).toBeNull();
     expect(store.getState().project?.project.current_version).toBe(4);
     expect(store.getState().project?.versions.at(-1)?.params.height).toBe(46);
@@ -144,7 +146,7 @@ describe("the Hotend store", () => {
     const store = createHotendStore(client);
     await store.getState().openProject(PROJECT);
     await store.getState().undo();
-    expect(client.version_revert).toHaveBeenCalledWith(PROJECT, 1);
+    expect(client.version_revert).toHaveBeenCalledWith(PROJECT, PROJECT, 1);
     expect(store.getState().project?.project.current_version).toBe(1);
     expect(store.getState().redo).toEqual([2]);
     await store.getState().redoNext();
@@ -182,9 +184,9 @@ describe("the Hotend store", () => {
     const store = createHotendStore(cableBoxClient({ message_send }));
     await store.getState().openProject(PROJECT);
     await store.getState().sendMessage("Make it taller");
-    expect(message_send).toHaveBeenLastCalledWith(PROJECT, "Make it taller", null);
+    expect(message_send).toHaveBeenLastCalledWith(PROJECT, PROJECT, "Make it taller", null);
     await store.getState().askFix({ report_id: "o1", message: "Please propose ONE change", measure_first: false, asked: 0 });
-    expect(message_send).toHaveBeenLastCalledWith(PROJECT, "Please propose ONE change", "o1");
+    expect(message_send).toHaveBeenLastCalledWith(PROJECT, PROJECT, "Please propose ONE change", "o1");
     expect(store.getState().sent).toBe("Please propose ONE change");
   });
 

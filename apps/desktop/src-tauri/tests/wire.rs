@@ -178,7 +178,7 @@ async fn pictures_are_rendered_on_request(c: &Checker<'_>, id: &str, built: u64,
     let rendered = c
         .ok::<Vec<w::RenderedView>>(
             "views_render",
-            json!({"projectId": id, "views": ["iso", "top"], "size": [320, 240], "section": null}),
+            json!({"projectId": id, "chatId": id, "views": ["iso", "top"], "size": [320, 240], "section": null}),
         )
         .await;
     assert_eq!(rendered.as_array().unwrap().len(), 2);
@@ -203,7 +203,7 @@ async fn pictures_are_rendered_on_request(c: &Checker<'_>, id: &str, built: u64,
     assert_eq!(old["result"]["artifacts"]["views"]["iso"], "views/iso.png");
     assert_eq!(old["print_rows"], before["print_rows"]);
     assert_eq!(old["result"]["parts"], before["result"]["parts"]);
-    c.ok::<w::ProjectDetail>("project_get", json!({"projectId": id}))
+    c.ok::<w::ProjectDetail>("project_get", json!({"projectId": id, "chatId": id}))
         .await;
 }
 
@@ -283,8 +283,11 @@ async fn typescript_types_walk() {
     c.ok::<w::Calibration>("calibration_get", json!({})).await;
     c.ok::<w::DoctorReport>("doctor_report", json!({"skipSelfTests": true}))
         .await;
-    c.refused("project_get", json!({"projectId": "no-such-project"}))
-        .await;
+    c.refused(
+        "project_get",
+        json!({"projectId": "no-such-project", "chatId": "no-such-project"}),
+    )
+    .await;
     // The printer's status setup. No address yet: the certificate check and the watch are
     // refused before anything is looked at or connected to (and no check is made later,
     // once an address is set: that would reach the network).
@@ -304,7 +307,7 @@ async fn typescript_types_walk() {
         .await;
     c.refused(
         "slice_run",
-        json!({"projectId": id, "profile": "demo-0.20mm", "plate": null}),
+        json!({"projectId": id, "version": 1, "profile": "demo-0.20mm", "plate": null}),
     )
     .await;
 
@@ -312,10 +315,12 @@ async fn typescript_types_walk() {
     let started = c
         .ok::<w::MessageStarted>(
             "message_send",
-            json!({"projectId": id, "text": "A cable box, please."}),
+            json!({"projectId": id, "chatId": id, "text": "A cable box, please."}),
         )
         .await;
     let run_id = started["run_id"].as_str().unwrap().to_owned();
+    // The project's first chat has the project's id.
+    assert_eq!(started["chat_id"], id);
     let finished = |events: &[CoreEvent]| {
         events.iter().any(|event| {
             let json = serde_json::to_value(event).unwrap();
@@ -331,7 +336,7 @@ async fn typescript_types_walk() {
     assert!(finished(&events.lock().unwrap()), "the scripted run ended");
 
     let detail = c
-        .ok::<w::ProjectDetail>("project_get", json!({"projectId": id}))
+        .ok::<w::ProjectDetail>("project_get", json!({"projectId": id, "chatId": id}))
         .await;
     assert!(detail["transcript"].as_array().unwrap().len() >= 2);
     let current = detail["project"]["current_version"].as_u64().unwrap();
@@ -345,17 +350,20 @@ async fn typescript_types_walk() {
     let version = c
         .ok::<w::VersionDetail>("version_get", json!({"projectId": id, "number": current}))
         .await;
-    c.ok::<Vec<w::Question>>("questions_list", json!({"projectId": id, "version": null}))
-        .await;
+    c.ok::<Vec<w::Question>>(
+        "questions_list",
+        json!({"projectId": id, "version": current}),
+    )
+    .await;
     c.ok::<w::EngineResult>(
         "checks_run",
-        json!({"projectId": id, "checks": null, "sampleRanges": false}),
+        json!({"projectId": id, "chatId": id, "checks": null, "sampleRanges": false}),
     )
     .await;
     c.ok::<Vec<w::RenderedView>>(
         "views_render",
         json!({
-            "projectId": id, "views": ["iso"], "size": [320, 240],
+            "projectId": id, "chatId": id, "views": ["iso"], "size": [320, 240],
             "section": arg(w::Section { plane: w::SectionPlane::XZ, offset: w::Num(0.0) }),
         }),
     )
@@ -374,7 +382,7 @@ async fn typescript_types_walk() {
     let rebuilt = c
         .ok::<w::BuildReport>(
             "parameter_set",
-            json!({"projectId": id, "name": name, "value": arg(w::Num(middle))}),
+            json!({"projectId": id, "chatId": id, "name": name, "value": arg(w::Num(middle))}),
         )
         .await;
     assert!(rebuilt["version"].is_object(), "{rebuilt}");
@@ -383,7 +391,8 @@ async fn typescript_types_walk() {
         .ok::<w::BuildReport>(
             "model_build",
             json!({
-                "projectId": id, "code": "raise RuntimeError('not a model')", "note": "broken",
+                "projectId": id, "chatId": id,
+                "code": "raise RuntimeError('not a model')", "note": "broken",
                 "params": arg(BTreeMap::from([("wall".to_owned(), w::Num(2.0))])),
             }),
         )
@@ -393,10 +402,11 @@ async fn typescript_types_walk() {
     // ---- layout, files, gauges, calibration ----
     let folder = c_plain(&shell, "folder_pick", json!({"title": "Export to"})).await;
     let folder = folder.as_str().unwrap();
+    let latest = rebuilt["version"]["number"].as_u64().unwrap();
     c.ok::<w::Preparation>(
         "prepare_run",
         json!({
-            "projectId": id, "version": null,
+            "projectId": id, "version": latest,
             "options": arg(w::PrepareOptions {
                 copies: BTreeMap::from([("lid".to_owned(), 2)]),
                 orientations: BTreeMap::new(),
@@ -405,7 +415,6 @@ async fn typescript_types_walk() {
         }),
     )
     .await;
-    let latest = rebuilt["version"]["number"].as_u64().unwrap();
     let stored = c
         .ok::<Option<w::Preparation>>(
             "preparation_get",
@@ -419,7 +428,7 @@ async fn typescript_types_walk() {
         .ok::<Vec<w::ExportedFile>>(
             "export_run",
             json!({
-                "projectId": id, "version": null, "parts": null, "destination": folder,
+                "projectId": id, "version": latest, "parts": null, "destination": folder,
                 "formats": arg(vec![w::ExportFormat::Step, w::ExportFormat::ThreeMf, w::ExportFormat::Stl]),
             }),
         )
@@ -448,7 +457,7 @@ async fn typescript_types_walk() {
     assert!(exported["printed"].is_null(), "{exported}");
     c.ok::<w::GaugeExport>(
         "gauge_export",
-        json!({"projectId": id, "cards": null, "nozzleId": null, "destination": folder}),
+        json!({"projectId": id, "version": latest, "cards": null, "nozzleId": null, "destination": folder}),
     )
     .await;
     c.ok::<w::CalibrationUpdate>(
@@ -465,15 +474,15 @@ async fn typescript_types_walk() {
     c.ok::<w::Calibration>("calibration_get", json!({})).await;
 
     // ---- slicing ----
-    c.ok::<Option<w::SliceOutcome>>("slice_get", json!({"projectId": id, "version": null}))
+    c.ok::<Option<w::SliceOutcome>>("slice_get", json!({"projectId": id, "version": latest}))
         .await;
     c.ok::<w::SliceOutcome>(
         "slice_run",
-        json!({"projectId": id, "profile": "demo-0.20mm", "plate": null}),
+        json!({"projectId": id, "version": latest, "profile": "demo-0.20mm", "plate": null}),
     )
     .await;
     let slice = c
-        .ok::<Option<w::SliceOutcome>>("slice_get", json!({"projectId": id, "version": null}))
+        .ok::<Option<w::SliceOutcome>>("slice_get", json!({"projectId": id, "version": latest}))
         .await;
     assert!(slice.is_object());
     let kind = slicers[0]["kind"].as_str().unwrap();
@@ -502,12 +511,18 @@ async fn typescript_types_walk() {
     // test thread's stack otherwise.
     Box::pin(async {
         let first = c
-            .ok::<w::PrintJob>("print_propose", json!({"projectId": id, "note": "first"}))
+            .ok::<w::PrintJob>(
+                "print_propose",
+                json!({"projectId": id, "version": latest, "note": "first"}),
+            )
             .await;
         c.ok::<w::PrintJob>("print_cancel", json!({"jobId": first["id"]}))
             .await;
         let job = c
-            .ok::<w::PrintJob>("print_propose", json!({"projectId": id, "note": "second"}))
+            .ok::<w::PrintJob>(
+                "print_propose",
+                json!({"projectId": id, "version": latest, "note": "second"}),
+            )
             .await;
         let job_id = job["id"].as_str().unwrap();
         for delivery in [
@@ -567,7 +582,7 @@ async fn typescript_types_walk() {
     let printed = c
         .ok::<w::Snapshot>(
             "snapshot_create",
-            json!({"projectId": id, "name": "Printed box", "version": null, "note": ""}),
+            json!({"projectId": id, "name": "Printed box", "version": latest, "note": ""}),
         )
         .await;
     assert!(printed["printed_job_id"].is_string(), "{printed}");
@@ -583,7 +598,7 @@ async fn typescript_types_walk() {
     );
     c.ok::<w::Version>(
         "snapshot_restore",
-        json!({"projectId": id, "name": "First box"}),
+        json!({"projectId": id, "chatId": id, "name": "First box"}),
     )
     .await;
     c.ok::<w::Snapshot>(
@@ -600,7 +615,7 @@ async fn typescript_types_walk() {
     // are checked on the core's own values in the test below.
     c.refused(
         "print_project_make",
-        json!({"projectId": id, "plate": null}),
+        json!({"projectId": id, "version": latest, "plate": null}),
     )
     .await;
     for command in ["print_project_review", "print_project_confirm"] {
@@ -624,11 +639,55 @@ async fn typescript_types_walk() {
         .await;
     c.ok::<Vec<w::AuditEntry>>("audit_log", json!({"projectId": id, "limit": 5}))
         .await;
-    c.ok::<w::Version>("version_revert", json!({"projectId": id, "number": 2}))
-        .await;
-    c.ok::<w::ProjectDetail>("project_get", json!({"projectId": id}))
+    c.ok::<w::Version>(
+        "version_revert",
+        json!({"projectId": id, "chatId": id, "number": 2}),
+    )
+    .await;
+    c.ok::<w::ProjectDetail>("project_get", json!({"projectId": id, "chatId": id}))
         .await;
     c.ok::<Vec<w::Project>>("projects_list", json!({})).await;
+
+    // ---- chats: a new one from version 1, renamed, shown, refused off its line, archived
+    // and brought back ----
+    let side = c
+        .ok::<w::Chat>(
+            "chat_create",
+            json!({"projectId": id, "fromVersion": 1, "name": null}),
+        )
+        .await;
+    let side_id = side["id"].as_str().unwrap();
+    assert_eq!(side["start_version"], 1);
+    c.ok::<w::Chat>(
+        "chat_rename",
+        json!({"projectId": id, "chatId": side_id, "name": "Taller box"}),
+    )
+    .await;
+    let shown = c
+        .ok::<w::ProjectDetail>("project_get", json!({"projectId": id, "chatId": side_id}))
+        .await;
+    assert_eq!(shown["chat"]["name"], "Taller box");
+    assert_eq!(shown["line"], json!([1]));
+    let off = c
+        .refused(
+            "version_revert",
+            json!({"projectId": id, "chatId": side_id, "number": latest}),
+        )
+        .await;
+    assert!(
+        matches!(off, ApiError::NotOnLine { version, .. } if u64::from(version) == latest),
+        "{off:?}"
+    );
+    c.ok::<w::Chat>(
+        "chat_archive",
+        json!({"projectId": id, "chatId": side_id, "archived": true}),
+    )
+    .await;
+    c.ok::<w::Chat>(
+        "chat_archive",
+        json!({"projectId": id, "chatId": side_id, "archived": false}),
+    )
+    .await;
 
     // ---- the events of all of that ----
     collector.abort();
@@ -637,6 +696,10 @@ async fn typescript_types_walk() {
     for event in events {
         let sent = serde_json::to_value(ShellEvent::from_core(event)).unwrap();
         same_through::<w::ShellEvent>("an event", &sent);
+        // Every event of a run names the run's chat: the window shows it in that chat only.
+        if sent["channel"] == "run" {
+            assert_eq!(sent["chat_id"], id, "{sent}");
+        }
         let inner = &sent["event"];
         let detail = inner["event"]["type"]
             .as_str()
@@ -1137,4 +1200,142 @@ fn the_baseline_mirror_describes_what_the_core_sends() {
         };
         same_through::<w::BaselineKept>("baseline_keep", &serde_json::to_value(&kept).unwrap());
     }
+}
+
+/// The window names the chat and the version in every call that acts on one: a call without
+/// them is refused before anything runs, and a project's gauges need their version.
+#[tokio::test]
+async fn a_call_without_its_chat_or_version_is_refused() {
+    let shell = Shell::new(
+        Err(ApiError::Internal {
+            message: "no core in this test".to_owned(),
+            next_step: "none".to_owned(),
+        }),
+        Desktop {
+            prompt: Arc::new(Confirms),
+            can_confirm: true,
+            pickers: Arc::new(PicksFolder(PathBuf::from("/nowhere"))),
+            links: Arc::new(OpensNothing),
+        },
+    );
+    let p = "0123456789abcdef0123456789abcdef";
+    let options = arg(w::PrepareOptions {
+        copies: BTreeMap::new(),
+        orientations: BTreeMap::new(),
+        test_piece: None,
+    });
+    let formats = arg(vec![w::ExportFormat::Step]);
+    let calls = [
+        ("project_get", "chatId", json!({"projectId": p})),
+        (
+            "message_send",
+            "chatId",
+            json!({"projectId": p, "text": "hi", "answers": null}),
+        ),
+        (
+            "parameter_set",
+            "chatId",
+            json!({"projectId": p, "name": "w", "value": 1.0}),
+        ),
+        (
+            "model_build",
+            "chatId",
+            json!({"projectId": p, "code": "x", "params": {}, "note": ""}),
+        ),
+        (
+            "version_revert",
+            "chatId",
+            json!({"projectId": p, "number": 1}),
+        ),
+        (
+            "snapshot_restore",
+            "chatId",
+            json!({"projectId": p, "name": "s"}),
+        ),
+        (
+            "measure_run",
+            "chatId",
+            json!({"projectId": p, "queries": []}),
+        ),
+        (
+            "checks_run",
+            "chatId",
+            json!({"projectId": p, "checks": null, "sampleRanges": false}),
+        ),
+        (
+            "views_render",
+            "chatId",
+            json!({"projectId": p, "views": [], "section": null, "size": [1, 1]}),
+        ),
+        (
+            "slice_run",
+            "version",
+            json!({"projectId": p, "profile": "x", "plate": null, "testPiece": null}),
+        ),
+        ("slice_get", "version", json!({"projectId": p})),
+        (
+            "prepare_run",
+            "version",
+            json!({"projectId": p, "options": options}),
+        ),
+        (
+            "export_run",
+            "version",
+            json!({"projectId": p, "formats": formats, "parts": null, "destination": "/x"}),
+        ),
+        ("questions_list", "version", json!({"projectId": p})),
+        (
+            "snapshot_create",
+            "version",
+            json!({"projectId": p, "name": "s", "note": ""}),
+        ),
+        (
+            "print_project_make",
+            "version",
+            json!({"projectId": p, "plate": null}),
+        ),
+        (
+            "print_propose",
+            "version",
+            json!({"projectId": p, "note": "", "testPiece": null}),
+        ),
+    ];
+    for (command, missing, args) in calls {
+        match ipc::dispatch(&shell, command, args.clone()).await {
+            Err(DispatchError::BadArguments { reason, .. }) => assert!(
+                reason.contains(&format!("missing field `{missing}`")),
+                "{command}: {reason}"
+            ),
+            other => panic!("{command} without `{missing}` was not refused: {other:?}"),
+        }
+        // A null is no chat and no version either.
+        let mut null = args;
+        null[missing] = Value::Null;
+        assert!(
+            matches!(
+                ipc::dispatch(&shell, command, null).await,
+                Err(DispatchError::BadArguments { .. })
+            ),
+            "{command} with a null `{missing}` was not refused"
+        );
+    }
+    for args in [
+        json!({"projectId": p, "version": null, "cards": null, "nozzleId": null, "destination": "/x"}),
+        json!({"projectId": null, "version": 1, "cards": null, "nozzleId": null, "destination": "/x"}),
+    ] {
+        match ipc::dispatch(&shell, "gauge_export", args).await {
+            Err(DispatchError::Failed(ApiError::InvalidInput { message, .. })) => {
+                assert!(message.contains("version"), "{message}");
+            }
+            other => panic!("gauge_export: {other:?}"),
+        }
+    }
+}
+
+/// The other chat's run is refused with a kind of its own, which the mirror describes.
+#[test]
+fn the_chat_busy_refusal_has_its_mirror() {
+    let busy = serde_json::to_value(ApiError::from(hotend_core::CoreError::ChatBusy)).unwrap();
+    assert_eq!(busy["kind"], "chat_busy");
+    same_through::<w::ApiError>("chat_busy", &busy);
 }

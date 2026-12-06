@@ -19,6 +19,7 @@ async function buildCableBox(bridge: Bridge): Promise<Built> {
   const project = await invoke<{ id: string }>(bridge, "project_create", { name: "Cable box" });
   const report = await invoke<{ version: { number: number } | null }>(bridge, "model_build", {
     projectId: project.id,
+    chatId: project.id,
     code: readFileSync(MODEL, "utf8"),
     params: {},
     note: "viewport test",

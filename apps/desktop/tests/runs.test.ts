@@ -12,6 +12,8 @@ const RUN = "run-1";
 
 const event = (inner: Extract<ShellEvent, { channel: "run" }>["event"], project_id = PROJECT, run_id = RUN): ShellEvent => ({
   channel: "run",
+  // The project's first chat, whose id is the project's own.
+  chat_id: project_id,
   run_id,
   project_id,
   event: inner,

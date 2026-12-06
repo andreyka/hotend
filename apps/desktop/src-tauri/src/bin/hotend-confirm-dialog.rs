@@ -119,19 +119,19 @@ async fn run(app: tauri::AppHandle, options: Options) -> Result<(), String> {
     call(
         &shell,
         "model_build",
-        json!({"projectId": id, "code": code, "params": {}, "note": "dialog"}),
+        json!({"projectId": id, "chatId": id, "code": code, "params": {}, "note": "dialog"}),
     )
     .await?;
     call(
         &shell,
         "slice_run",
-        json!({"projectId": id, "profile": "demo-0.20mm", "plate": null}),
+        json!({"projectId": id, "version": 1, "profile": "demo-0.20mm", "plate": null}),
     )
     .await?;
     let job = call(
         &shell,
         "print_propose",
-        json!({"projectId": id, "note": "dialog"}),
+        json!({"projectId": id, "version": 1, "note": "dialog"}),
     )
     .await?;
     for _ in 0..options.asks {

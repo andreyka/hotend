@@ -105,7 +105,7 @@ async fn the_previews_are_hotends_thumbnails_in_the_spools_colour_until_the_pers
     assert!(built.version.is_some(), "{:?}", built.result.error);
 
     let grey = core
-        .slice_run(&project.id, "demo-0.20mm", None, None)
+        .slice_run(&project.id, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     assert_eq!(
@@ -135,7 +135,7 @@ async fn the_previews_are_hotends_thumbnails_in_the_spools_colour_until_the_pers
     .await
     .unwrap();
     let red = core
-        .slice_run(&project.id, "demo-0.20mm", None, None)
+        .slice_run(&project.id, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     assert_eq!(red.preparation.thumbnail_colour.as_deref(), Some("#d03a2f"));
@@ -152,7 +152,7 @@ async fn the_previews_are_hotends_thumbnails_in_the_spools_colour_until_the_pers
     .await
     .unwrap();
     let own = core
-        .slice_run(&project.id, "demo-0.20mm", None, None)
+        .slice_run(&project.id, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     assert!(plate_picture(&own.output_path).is_none());
@@ -177,7 +177,7 @@ async fn the_previews_are_hotends_thumbnails_in_the_spools_colour_until_the_pers
     .await
     .unwrap();
     let chosen = core
-        .slice_run(&project.id, "demo-0.20mm", None, None)
+        .slice_run(&project.id, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     let (_, _, pixels) = plate_picture(&chosen.output_path).expect("a plate preview");

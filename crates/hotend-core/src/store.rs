@@ -427,6 +427,9 @@ pub struct Project {
     pub updated_at_ms: i64,
     /// The version the tools and the UI act on; `None` until the first build succeeds.
     pub current_version: Option<u32>,
+    /// The project's active chat: the one a command without a chat acts on (the first
+    /// chat's id is the project's own).
+    pub active_chat: String,
 }
 
 /// How a build ended when it produced a version.
@@ -704,12 +707,14 @@ impl Store {
                 "a project name must have 1 to {MAX_PROJECT_NAME} characters"
             )));
         }
+        let id = new_id();
         let project = Project {
-            id: new_id(),
+            id: id.clone(),
             name: name.to_owned(),
             created_at_ms: now_ms(),
             updated_at_ms: now_ms(),
             current_version: None,
+            active_chat: id,
         };
         let mut connection = self.lock();
         let transaction = connection.transaction()?;
@@ -741,7 +746,8 @@ impl Store {
     pub fn list_projects(&self) -> Result<Vec<Project>, StoreError> {
         let connection = self.lock();
         let mut statement = connection.prepare(
-            "SELECT id, name, created_at_ms, updated_at_ms, current_version FROM projects \
+            "SELECT id, name, created_at_ms, updated_at_ms, current_version, \
+             COALESCE(active_chat, id) FROM projects \
              ORDER BY updated_at_ms DESC, id DESC",
         )?;
         let rows = statement.query_map([], project_from_row)?;
@@ -752,7 +758,8 @@ impl Store {
     pub fn project(&self, id: &str) -> Result<Project, StoreError> {
         self.lock()
             .query_row(
-                "SELECT id, name, created_at_ms, updated_at_ms, current_version FROM projects \
+                "SELECT id, name, created_at_ms, updated_at_ms, current_version, \
+             COALESCE(active_chat, id) FROM projects \
                  WHERE id = ?1",
                 [id],
                 project_from_row,
@@ -1608,6 +1615,7 @@ fn project_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
         created_at_ms: row.get(2)?,
         updated_at_ms: row.get(3)?,
         current_version: row.get(4)?,
+        active_chat: row.get(5)?,
     })
 }
 

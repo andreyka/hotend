@@ -54,7 +54,7 @@ export function cableBoxClient(answers: Partial<CoreClient> = {}): FakeClient {
       }),
     ),
     // One changed size makes the next version, as the core does.
-    parameter_set: vi.fn((_project: string, name: string, value: number) => {
+    parameter_set: vi.fn((_project: string, _chat: string, name: string, value: number) => {
       const parent = versions.find((entry) => entry.number === current);
       if (!parent) return Promise.reject(new Error("no current version"));
       const number = Math.max(...versions.map((entry) => entry.number)) + 1;
@@ -65,7 +65,7 @@ export function cableBoxClient(answers: Partial<CoreClient> = {}): FakeClient {
       current = number;
       return Promise.resolve({ version, result: results.get(number) ?? result });
     }),
-    version_revert: vi.fn((_project: string, number: number) => {
+    version_revert: vi.fn((_project: string, _chat: string, number: number) => {
       current = number;
       const version = versions.find((entry) => entry.number === number);
       return version ? Promise.resolve(version) : Promise.reject(new Error("no such version"));

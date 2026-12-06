@@ -18,6 +18,7 @@ async function buildCableBox(bridge: Bridge): Promise<string> {
   const project = await invoke<{ id: string }>(bridge, "project_create", { name: "Cable box" });
   const report = await invoke<{ version: { number: number } | null }>(bridge, "model_build", {
     projectId: project.id,
+    chatId: project.id,
     code: readFileSync(MODEL, "utf8"),
     params: {},
     note: "polish 2 test",
@@ -267,7 +268,7 @@ test("the keyboard focus stays with the maker: Look at an older version, and the
   test.setTimeout(5 * MINUTE);
   await page.setViewportSize({ width: 1280, height: 800 });
   const projectId = await buildCableBox(bridge);
-  await invoke(bridge, "parameter_set", { projectId, name: "height", value: 46 });
+  await invoke(bridge, "parameter_set", { projectId, chatId: projectId, name: "height", value: 46 });
   await openDesign(page, bridge, projectId);
   await expect(page.getByTestId("dot-2")).toBeVisible();
 
@@ -392,7 +393,7 @@ test("Calibration offers only projects that have a fit to gauge, and says once w
   // A part without a snap, a slide or a screw hole: there is no gauge to make of it.
   const plain = await invoke<{ id: string }>(bridge, "project_create", { name: "Thin cup" });
   const cup = fileURLToPath(new URL("../../../python/tests/models/broken_thin_wall.py", import.meta.url));
-  await invoke(bridge, "model_build", { projectId: plain.id, code: readFileSync(cup, "utf8"), params: {}, note: "polish 2 test" });
+  await invoke(bridge, "model_build", { projectId: plain.id, chatId: plain.id, code: readFileSync(cup, "utf8"), params: {}, note: "polish 2 test" });
   await open(page, bridge, "/settings/calibration");
   await expect(page.getByTestId("gauge-no-fits")).toContainText("nothing to gauge yet");
   await expect(page.getByTestId("gauge-export")).toHaveCount(0);
@@ -400,7 +401,7 @@ test("Calibration offers only projects that have a fit to gauge, and says once w
 
   // With a project that has fits, that one is offered, though the cup is the newer of the two.
   await buildCableBox(bridge);
-  await invoke(bridge, "parameter_set", { projectId: plain.id, name: "wall", value: 0.4 });
+  await invoke(bridge, "parameter_set", { projectId: plain.id, chatId: plain.id, name: "wall", value: 0.4 });
   await page.reload();
   const section = page.getByTestId("settings-calibration");
   await expect(section.getByRole("combobox")).toContainText("Cable box", { timeout: MINUTE });

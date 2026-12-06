@@ -565,7 +565,10 @@ function CalibrationSection() {
       const folder = await client.folder_pick(H.calibration.exportTitle);
       if (folder === null) return;
       setBusy("export");
-      setGauge({ folder, result: await client.gauge_export(chosen, null, null, folder) });
+      // The project's gauges are those of its active chat's current version.
+      const version = withFits.find((project) => project.id === chosen)?.current_version ?? null;
+      if (version === null) return;
+      setGauge({ folder, result: await client.gauge_export(chosen, version, null, null, folder) });
       setMeasured({});
       setRecordError(null);
     } catch (thrown) {
@@ -612,14 +615,15 @@ function CalibrationSection() {
     if (chosen === null) return;
     setBusy("rebuild");
     try {
-      const detail = await client.project_get(chosen);
+      const active = withFits.find((project) => project.id === chosen)?.active_chat ?? chosen;
+      const detail = await client.project_get(chosen, active);
       const current = detail.versions.find((version) => version.number === detail.project.current_version);
       const [name, value] = Object.entries(current?.params ?? {})[0] ?? [];
       if (name === undefined || value === undefined) {
         setRebuilt("refused");
         return;
       }
-      const report = await client.parameter_set(chosen, name, value);
+      const report = await client.parameter_set(chosen, detail.chat.id, name, value);
       setRebuilt(report.version ? { version: report.version.number } : "refused");
       void loadProjects();
     } catch {

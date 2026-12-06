@@ -209,7 +209,7 @@ describe("the project is handed over only through the shell's confirmation", () 
     expect(screen.queryByTestId("start-print")).toBeNull();
     expect(screen.queryByTestId("project-confirm")).toBeNull();
     await click("project-make");
-    expect(make).toHaveBeenCalledWith(PROJECT, 1);
+    expect(make).toHaveBeenCalledWith(PROJECT, 2, 1);
     expect(reviewProject).toHaveBeenCalledWith("export-1", { kind: "bambu_studio" });
     expect(screen.getByTestId("project-made").textContent).toBe(S.print.project.made(1));
     expect(screen.getByTestId("project-review").textContent).toContain("It goes to D:\\Models\\Hotend");

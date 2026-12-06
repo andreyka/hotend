@@ -660,7 +660,7 @@ pub async fn print(command: PrintCommand, data_dir: Option<PathBuf>) -> Result<(
             // The core proposes only where slicing is set up. No slicer runs here: the job
             // refers to the file a slice already made.
             app::install_slicer(&core, false)?;
-            let job = core.print_propose(&project.id, &note, None).await?;
+            let job = core.print_propose(&project.id, None, &note, None).await?;
             if json {
                 return print_json(&job);
             }
@@ -759,7 +759,7 @@ pub async fn print(command: PrintCommand, data_dir: Option<PathBuf>) -> Result<(
             let core = app::open_core(data_dir, hotend_core::SecretBackend::from_env()).await?;
             let project = app::find_project(&core, project.project.as_deref()).await?;
             app::install_slicer(&core, fake)?;
-            let made = core.print_project_make(&project.id, plate).await?;
+            let made = core.print_project_make(&project.id, None, plate).await?;
             let Some(folder) = out else {
                 if json {
                     return print_json(&made);

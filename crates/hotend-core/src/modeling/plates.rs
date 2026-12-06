@@ -686,6 +686,7 @@ impl Modeler {
         &self,
         scope: &JobScope,
         project_id: Option<&str>,
+        version: Option<u32>,
         cards: Option<Vec<CardRef>>,
         nozzle_id: Option<i64>,
         destination: &Path,
@@ -702,7 +703,7 @@ impl Modeler {
             }
             (Some(_), _) => {}
             (None, Some(project_id)) => {
-                let number = self.version_or_active(project_id, None)?;
+                let number = self.version_or_active(project_id, version)?;
                 files.extend(self.geometry_files(project_id, number)?);
             }
             (None, None) => {

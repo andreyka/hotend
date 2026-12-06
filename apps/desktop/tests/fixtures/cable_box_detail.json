@@ -1,5 +1,34 @@
 {
+ "chat": {
+  "archived": false,
+  "auto_name": false,
+  "created_at_ms": 1794949348168,
+  "current_version": 2,
+  "id": "01a1eb51-7b48-7046-9384-bd1bfc2b4e51",
+  "name": "Main",
+  "project_id": "01a1eb51-7b48-7046-9384-bd1bfc2b4e51",
+  "start_version": null,
+  "updated_at_ms": 1794949378382
+ },
+ "chats": [
+  {
+   "archived": false,
+   "auto_name": false,
+   "created_at_ms": 1794949348168,
+   "current_version": 2,
+   "id": "01a1eb51-7b48-7046-9384-bd1bfc2b4e51",
+   "name": "Main",
+   "project_id": "01a1eb51-7b48-7046-9384-bd1bfc2b4e51",
+   "start_version": null,
+   "updated_at_ms": 1794949378382
+  }
+ ],
+ "line": [
+  1,
+  2
+ ],
  "project": {
+  "active_chat": "01a1eb51-7b48-7046-9384-bd1bfc2b4e51",
   "created_at_ms": 1794949348168,
   "current_version": 2,
   "id": "01a1eb51-7b48-7046-9384-bd1bfc2b4e51",

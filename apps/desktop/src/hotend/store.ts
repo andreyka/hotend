@@ -354,6 +354,13 @@ export function createHotendStore(client: CoreClient): HotendStore {
     };
     const openId = () => get().project?.project.id;
     const isOpen = (projectId: string) => openId() === projectId;
+    // The chat the window works in for a project: the open project's chat, else the
+    // project's active one, else its first chat (whose id is the project's own).
+    const chatFor = (projectId: string): string => {
+      const open = get().project;
+      if (open?.project.id === projectId) return open.chat.id;
+      return get().projects?.find((project) => project.id === projectId)?.active_chat ?? projectId;
+    };
 
     // One way to send a message, for the composer and for a report's fix proposal
     // (`answers`: the report's id). Answers the refusal when it was not sent. A fix proposal
@@ -367,7 +374,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       const cleared = { error: null, look: null, refused: null, rebuildError: null, notApplied: null };
       set(typed ? { sent: text, lastMessage: text, sendError: null, ...cleared } : { sent: text, ...cleared });
       try {
-        const { run_id } = await client.message_send(projectId, text, answers);
+        const { run_id } = await client.message_send(projectId, chatFor(projectId), text, answers);
         // A fix that went: "try again" after a failed run sends its text once more.
         if (!typed) set({ lastMessage: text, sendError: null });
         noteLiveRun(projectId, run_id);
@@ -540,7 +547,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       }
       const [preparation, slice] = await Promise.all([
         client.preparation_get(projectId, version),
-        client.slice_get(projectId, null),
+        client.slice_get(projectId, version),
       ]);
       if (!isOpen(projectId) || get().project?.project.current_version !== version) return;
       set((state) => ({
@@ -589,7 +596,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
     const refresh = async (projectId: string) => {
       try {
         const before = get().project;
-        const detail = await client.project_get(projectId);
+        const detail = await client.project_get(projectId, chatFor(projectId));
         if (!isOpen(projectId)) return;
         const knew = new Set(before?.versions.map((version) => version.number));
         const made = detail.versions.some((version) => !knew.has(version.number));
@@ -676,7 +683,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       // A build that starts takes the last refusal with it: one message at a time.
       set({ rebuild: { name, label, unit, value, since: Date.now(), again }, refused: null, rebuildError: null, notApplied: null });
       try {
-        const report = await client.parameter_set(projectId, name, value);
+        const report = await client.parameter_set(projectId, chatFor(projectId), name, value);
         if (!isOpen(projectId)) return;
         if (report.version) {
           set((s) => ({
@@ -715,7 +722,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       const projectId = openId();
       if (projectId === undefined) return false;
       try {
-        await client.version_revert(projectId, number);
+        await client.version_revert(projectId, chatFor(projectId), number);
         set({ look: null, refused: null, rebuildError: null });
         await refresh(projectId);
         return true;
@@ -762,7 +769,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
           if (old.id !== job?.id) await client.print_cancel(old.id);
         }
         // The job is of the slice in view: of the whole version, or of its test piece.
-        job ??= await client.print_propose(projectId, "", testPieceOf(slice));
+        job ??= await client.print_propose(projectId, slice.record.version, "", testPieceOf(slice));
         const delivery = deliveryChoice() ?? { kind: "simulated_printer" };
         const answer = await client.print_review(job.id, delivery);
         await readJobs(projectId);
@@ -806,7 +813,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
             ...projects
               .filter((project) => get().runs[project.id] === undefined && liveRunOf(project.id) !== null)
               .map(async (project) => {
-                const run = resumed(await client.project_get(project.id));
+                const run = resumed(await client.project_get(project.id, project.active_chat));
                 if (run && get().runs[project.id] === undefined) putRun(project.id, run);
               }),
           ]);
@@ -831,7 +838,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       async openExample(name, code, note) {
         try {
           const project = await client.project_create(name);
-          const report = await client.model_build(project.id, code, {}, note);
+          const report = await client.model_build(project.id, project.active_chat, code, {}, note);
           if (!report.version) {
             fail({
               kind: "engine",
@@ -859,7 +866,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         // changed with the settings: every version's views are read again below and replace
         // the ones held (`forgetViews`), which stay on screen until then.
         try {
-          const detail = await client.project_get(projectId);
+          const detail = await client.project_get(projectId, chatFor(projectId));
           const taken = get().run ?? resumed(detail);
           const asked = taken ? (detail.transcript.findLast((entry) => entry.run_id === taken.runId && entry.role === "user")?.text ?? null) : null;
           set((state) => ({
@@ -999,7 +1006,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         try {
           let preparation = await client.preparation_get(projectId, version);
           if (!preparation || preparation.material_id !== materialId) {
-            preparation = await client.prepare_run(projectId, null, stored?.options ?? { copies: {}, orientations: {} });
+            preparation = await client.prepare_run(projectId, version, stored?.options ?? { copies: {}, orientations: {} });
           }
           if (isOpen(projectId)) set({ preparation });
           await readLayout(projectId);
@@ -1020,7 +1027,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         };
         set({ preparing: true, prepareError: null });
         try {
-          const preparation = await client.prepare_run(projectId, null, options);
+          const preparation = await client.prepare_run(projectId, stored.version, options);
           if (isOpen(projectId)) {
             set((state) => ({
               preparation,
@@ -1047,10 +1054,11 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
       async sliceNow() {
         const projectId = openId();
-        if (projectId === undefined || get().slicing) return;
+        const version = get().project?.project.current_version ?? null;
+        if (projectId === undefined || version === null || get().slicing) return;
         set({ slicing: true, sliceError: null });
         try {
-          const slice = await client.slice_run(projectId, get().quality, get().plate, null);
+          const slice = await client.slice_run(projectId, version, get().quality, get().plate, null);
           if (isOpen(projectId)) {
             set({ slice, sliceStale: false, wholeSlice: null, preparation: slice.preparation, review: null, wantReview: true });
             await readRows(projectId, slice.record.version);
@@ -1064,13 +1072,14 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
       async sliceTestPiece(name) {
         const projectId = openId();
-        if (projectId === undefined || get().slicing) return false;
+        const version = get().project?.project.current_version ?? null;
+        if (projectId === undefined || version === null || get().slicing) return false;
         set({ slicing: true, sliceError: null });
         try {
           // The piece has a layout of its own; the version's layout stays in view.
-          const slice = await client.slice_run(projectId, get().quality, 1, name);
+          const slice = await client.slice_run(projectId, version, get().quality, 1, name);
           // The whole part's current slice, if the core holds one: the way back needs no slice.
-          const wholeSlice = await client.slice_get(projectId, null).catch(() => null);
+          const wholeSlice = await client.slice_get(projectId, version).catch(() => null);
           if (isOpen(projectId)) set({ slice, sliceStale: false, wholeSlice, review: null, wantReview: true });
           return true;
         } catch (thrown) {
@@ -1083,9 +1092,10 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
       async showWholePart() {
         const projectId = openId();
-        if (projectId === undefined || get().slicing) return;
+        const version = get().project?.project.current_version ?? null;
+        if (projectId === undefined || version === null || get().slicing) return;
         // Asked again: the slice the button named may have gone since (a new layout).
-        const whole = await client.slice_get(projectId, null).catch(() => null);
+        const whole = await client.slice_get(projectId, version).catch(() => null);
         if (!isOpen(projectId)) return;
         if (whole === null) {
           await get().sliceNow();
@@ -1307,7 +1317,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
         if (of !== projectId) {
           // The project is closed: its versions are read for the run's marks, and its card
           // is read again when the run ends.
-          void client.project_get(of).then((detail) => {
+          void client.project_get(of, event.chat_id).then((detail) => {
             const now = get().runs[of];
             if (now?.runId !== next.runId) return;
             const seen = (seenVersions[of] ??= new Set(detail.versions.map((version) => version.number)));

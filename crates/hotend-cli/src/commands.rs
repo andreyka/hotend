@@ -237,7 +237,7 @@ pub async fn checks(args: ChecksArgs, data_dir: Option<PathBuf>) -> Result<(), C
     let core = app::open_core(data_dir, SecretBackend::from_env()).await?;
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
     let only = (!args.only.is_empty()).then_some(args.only);
-    let result = core.checks_run(&project.id, only, false).await?;
+    let result = core.checks_run(&project.id, None, only, false).await?;
     let version = project.current_version.unwrap_or(0);
     println!("project {}  {}", project.id, render::clean(&project.name));
     print!(
@@ -304,7 +304,7 @@ pub async fn slice(args: SliceArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
     app::install_slicer(&core, args.fake)?;
     let outcome = core
-        .slice_run(&project.id, &args.profile, args.plate, None)
+        .slice_run(&project.id, None, &args.profile, args.plate, None)
         .await?;
     if args.json {
         return print_json(&outcome);
@@ -348,7 +348,13 @@ pub async fn views(args: ViewsArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
     let core = app::open_core(data_dir, SecretBackend::from_env()).await?;
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
     let rendered = core
-        .views_render(&project.id, args.views, section, [args.size, args.size])
+        .views_render(
+            &project.id,
+            None,
+            args.views,
+            section,
+            [args.size, args.size],
+        )
         .await?;
     for view in rendered {
         let name = match section {

@@ -162,14 +162,17 @@ fn pending_job(bridge: &Bridge) -> String {
     let id = project["id"].as_str().unwrap();
     let built = bridge.data(
         "model_build",
-        json!({"projectId": id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
+        json!({"projectId": id, "chatId": id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
     );
     assert_eq!(built["version"]["number"], 1, "{built}");
     bridge.data(
         "slice_run",
-        json!({"projectId": id, "profile": "demo-0.20mm", "plate": null}),
+        json!({"projectId": id, "version": 1, "profile": "demo-0.20mm", "plate": null}),
     );
-    let job = bridge.data("print_propose", json!({"projectId": id, "note": "test"}));
+    let job = bridge.data(
+        "print_propose",
+        json!({"projectId": id, "version": 1, "note": "test"}),
+    );
     assert_eq!(job["status"], "pending");
     job["id"].as_str().unwrap().to_owned()
 }
@@ -271,7 +274,10 @@ fn the_bridge_serves_only_this_computer_and_only_with_its_token() {
     assert_eq!(not_json.status, 400);
 
     // A command's own failure is the core's error, as the window's transport gives it.
-    let missing = bridge.invoke("project_get", json!({"projectId": "nope"}));
+    let missing = bridge.invoke(
+        "project_get",
+        json!({"projectId": "nope", "chatId": "nope"}),
+    );
     assert_eq!(missing["ok"], false);
     assert_eq!(missing["error"]["kind"], "not_found");
     assert!(missing["error"]["next_step"].is_string());

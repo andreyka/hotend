@@ -135,6 +135,6 @@ pub use crate::settings::{
 };
 pub use crate::snapshot::{MissingPrinted, PrintedFile, SnapshotExport, SnapshotFile};
 pub use crate::store::{
-    AuditEntry, OutcomeAnswer, PendingPrintJob, PrintedFacts, Project, ResearchLogEntry,
+    AuditEntry, Chat, OutcomeAnswer, PendingPrintJob, PrintedFacts, Project, ResearchLogEntry,
     ResearchNote, ResearchSource, SliceRecord, Snapshot, TranscriptEntry, Version, VersionStatus,
 };

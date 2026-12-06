@@ -581,7 +581,7 @@ async fn collect(
     std::fs::create_dir_all(&views_dir)?;
     let views = VIEWS.iter().map(|name| (*name).to_owned()).collect();
     for view in core
-        .views_render(project_id, views, None, [768, 768])
+        .views_render(project_id, None, views, None, [768, 768])
         .await?
     {
         let name = PathBuf::from("views").join(format!("{}.png", view.name));

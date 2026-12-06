@@ -78,7 +78,7 @@ export function ExportPopover({
   trigger,
   align = "start",
 }: {
-  project: Pick<Project, "id" | "name">;
+  project: Pick<Project, "id" | "name" | "current_version">;
   trigger: ReactElement;
   align?: "start" | "end";
 }) {
@@ -95,10 +95,12 @@ export function ExportPopover({
     setFiles(null);
     setCopied(false);
     try {
+      const version = project.current_version;
+      if (version === null) return;
       const folder = await client.folder_pick(S.project.exportFolderTitle);
       if (folder === null) return;
       setBusy(true);
-      setFiles({ folder, files: await client.export_run(project.id, null, formats, null, folder) });
+      setFiles({ folder, files: await client.export_run(project.id, version, formats, null, folder) });
     } catch (thrown) {
       setError(toApiError(thrown));
     } finally {

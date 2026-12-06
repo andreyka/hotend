@@ -132,7 +132,12 @@ fn is_chat_busy<T: std::fmt::Debug>(result: Result<T, CoreError>) {
     assert!(matches!(error, CoreError::ChatBusy), "{error:?}");
     let api = ApiError::from(&error);
     assert!(
-        matches!(&api, ApiError::Busy { message, .. } if message == BUSY),
+        matches!(
+            &api,
+            ApiError::ChatBusy { message, next_step }
+                if message == BUSY
+                    && next_step == "Wait for the other chat's message to finish, or stop it."
+        ),
         "{api:?}"
     );
 }
@@ -356,7 +361,12 @@ async fn a_version_off_the_chat_line_is_refused() {
             "{error:?}"
         );
         let api = ApiError::from(error);
-        let ApiError::InvalidInput { message, next_step } = &api else {
+        let ApiError::NotOnLine {
+            message,
+            next_step,
+            version: 2,
+        } = &api
+        else {
             panic!("{api:?}");
         };
         assert_eq!(

@@ -106,7 +106,7 @@ describe("a size the maker chooses", () => {
       await settled();
     });
     expect(client.parameter_set).toHaveBeenCalledTimes(1);
-    expect(client.parameter_set).toHaveBeenCalledWith(PROJECT, "height", 46);
+    expect(client.parameter_set).toHaveBeenCalledWith(PROJECT, PROJECT, "height", 46);
     expect(store.getState().project?.project.current_version).toBe(3);
     expect(field("height").value).toBe("46");
     expect(row("height").getAttribute("data-busy")).toBeNull();
@@ -136,7 +136,7 @@ describe("a size the maker chooses", () => {
       await settled();
     });
     expect(screen.queryByTestId("size-beyond")).toBeNull();
-    expect(client.parameter_set).toHaveBeenCalledWith(PROJECT, "wall", 2.4);
+    expect(client.parameter_set).toHaveBeenCalledWith(PROJECT, PROJECT, "wall", 2.4);
   });
 
   it("hints that a measurement outside a guessed size's range is Hotend's choice, builds nothing, and can still ask Hotend", async () => {
@@ -224,7 +224,7 @@ describe("a size the maker chooses", () => {
   it("says when a measurement was not applied, with the model's value back in the field", async () => {
     const message_send = vi.fn().mockResolvedValue({ run_id: "r1" });
     const store = await open(cableBoxClient({ message_send }));
-    const finished: ShellEvent = { channel: "run", run_id: "r1", project_id: PROJECT, event: { kind: "finished", stop_reason: "done", error: null } };
+    const finished: ShellEvent = { channel: "run", run_id: "r1", project_id: PROJECT, chat_id: PROJECT, event: { kind: "finished", stop_reason: "done", error: null } };
     await act(async () => {
       await store.getState().sendMessage("I measured Inside width: 185 mm. Use this value and mark it as measured.", { name: "width", value: 185 });
       store.getState().receive(finished);

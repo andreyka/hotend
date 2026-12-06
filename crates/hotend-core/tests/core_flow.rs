@@ -356,7 +356,7 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
     ));
 
     let checks = core
-        .checks_run(&project.id, Some(vec!["valid_solid".into()]), false)
+        .checks_run(&project.id, None, Some(vec!["valid_solid".into()]), false)
         .await
         .unwrap();
     assert_eq!(checks.checks.len(), 2);
@@ -365,7 +365,7 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
         "running checks writes no artefacts"
     );
     assert!(matches!(
-        core.checks_run(&project.id, Some(vec!["rm -rf".into()]), false)
+        core.checks_run(&project.id, None, Some(vec!["rm -rf".into()]), false)
             .await,
         Err(CoreError::InvalidInput(_))
     ));
@@ -710,7 +710,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
         "{built:?}"
     );
     let error = core
-        .slice_run(&project.id, "0.20mm", None, None)
+        .slice_run(&project.id, None, "0.20mm", None, None)
         .await
         .unwrap_err();
     assert!(
@@ -741,7 +741,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
     // Until the person says which plate is on the bed, the plan is blocked and so is the
     // slice, with the plan's code and sentence.
     let blocked = core
-        .slice_run(&project.id, "0.20mm", None, None)
+        .slice_run(&project.id, None, "0.20mm", None, None)
         .await
         .unwrap_err();
     assert!(
@@ -853,7 +853,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
         ]
     );
     let summary = core
-        .slice_run(&project.id, "0.20mm", Some(1), None)
+        .slice_run(&project.id, None, "0.20mm", Some(1), None)
         .await
         .unwrap();
     assert_eq!(summary.summary.layers, 175);
@@ -955,7 +955,7 @@ async fn gateway_policy_slicing_and_print_proposals() {
         assert!(error.message.contains("failed its checks"), "{name}");
     }
     let error = core
-        .slice_run(&failing.id, "0.20mm", None, None)
+        .slice_run(&failing.id, None, "0.20mm", None, None)
         .await
         .unwrap_err();
     assert!(
@@ -1217,11 +1217,11 @@ async fn no_tool_of_the_gateway_can_start_or_confirm_a_print() {
     core.set_slice_backend(Arc::new(FakeSlicer {
         lie_about_hash: false,
     }));
-    core.slice_run(&project.id, "0.20mm", None, None)
+    core.slice_run(&project.id, None, "0.20mm", None, None)
         .await
         .unwrap();
     let job = core
-        .print_propose(&project.id, "from the user", None)
+        .print_propose(&project.id, None, "from the user", None)
         .await
         .unwrap();
     assert_eq!(job.status, "pending");
@@ -1469,7 +1469,7 @@ async fn preparation_questions_gauges_and_calibration_through_the_facade() {
     // Gauges of the version's cards, exported to a folder of the user's.
     let out = tempfile::tempdir().unwrap();
     let gauges = core
-        .gauge_export(Some(&project.id), None, None, out.path())
+        .gauge_export(Some(&project.id), None, None, None, out.path())
         .await
         .unwrap();
     let cards: Vec<&str> = gauges.gauges.iter().map(|g| g.card.as_str()).collect();
@@ -1550,7 +1550,11 @@ async fn preparation_questions_gauges_and_calibration_through_the_facade() {
         Some(1)
     );
     let measured = core
-        .measure_run(&project.id, vec![json!({"kind": "volume", "part": "lid"})])
+        .measure_run(
+            &project.id,
+            None,
+            vec![json!({"kind": "volume", "part": "lid"})],
+        )
         .await
         .unwrap();
     assert_eq!(measured.len(), 1);
@@ -2206,7 +2210,7 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
 
     // The offer comes with a slice of the whole version, from its own figures.
     let full = core
-        .slice_run(&project.id, "0.20mm", None, None)
+        .slice_run(&project.id, None, "0.20mm", None, None)
         .await
         .unwrap();
     let offer = full
@@ -2225,7 +2229,7 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
 
     // The piece: laid out and sliced on its own, the whole version's layout untouched.
     let piece = core
-        .slice_run(&project.id, "0.20mm", None, Some("camera"))
+        .slice_run(&project.id, None, "0.20mm", None, Some("camera"))
         .await
         .unwrap();
     assert_eq!(
@@ -2260,28 +2264,34 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
     assert_eq!(shown.test_piece_offer.as_ref(), Some(&offer));
 
     // One rule for proposing, by kind: never the piece for the whole part, nor the reverse.
-    let whole_job = core.print_propose(&project.id, "", None).await.unwrap();
+    let whole_job = core
+        .print_propose(&project.id, None, "", None)
+        .await
+        .unwrap();
     assert_eq!(whole_job.slice_sha256, full.summary.sha256);
     let piece_job = core
-        .print_propose(&project.id, "", Some("camera"))
+        .print_propose(&project.id, None, "", Some("camera"))
         .await
         .unwrap();
     assert_eq!(piece_job.slice_sha256, piece.summary.sha256);
     // Slicing the whole version again leaves the piece's slice the one its proposal takes.
     let again = core
-        .slice_run(&project.id, "0.20mm", None, None)
+        .slice_run(&project.id, None, "0.20mm", None, None)
         .await
         .unwrap();
     let piece_job = core
-        .print_propose(&project.id, "", Some("camera"))
+        .print_propose(&project.id, None, "", Some("camera"))
         .await
         .unwrap();
     assert_eq!(piece_job.slice_sha256, piece.summary.sha256);
-    let whole_job = core.print_propose(&project.id, "", None).await.unwrap();
+    let whole_job = core
+        .print_propose(&project.id, None, "", None)
+        .await
+        .unwrap();
     assert_eq!(whole_job.slice_sha256, again.summary.sha256);
     // A piece the version does not offer is the caller's slip.
     let error = core
-        .slice_run(&project.id, "0.20mm", None, Some("lid"))
+        .slice_run(&project.id, None, "0.20mm", None, Some("lid"))
         .await
         .unwrap_err();
     assert!(
@@ -2314,10 +2324,13 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
-    core.slice_run(&project.id, "0.20mm", None, Some("camera"))
+    core.slice_run(&project.id, None, "0.20mm", None, Some("camera"))
         .await
         .unwrap();
-    let error = core.print_propose(&project.id, "", None).await.unwrap_err();
+    let error = core
+        .print_propose(&project.id, None, "", None)
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("has not been sliced"), "{error}");
     assert!(core.slice_get(&project.id, None).await.unwrap().is_none());
     // And sliced only whole: no test piece to propose.
@@ -2332,11 +2345,11 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
         .await
         .unwrap();
     assert!(built.version.is_some(), "{:?}", built.result.error);
-    core.slice_run(&project.id, "0.20mm", None, None)
+    core.slice_run(&project.id, None, "0.20mm", None, None)
         .await
         .unwrap();
     let error = core
-        .print_propose(&project.id, "", Some("camera"))
+        .print_propose(&project.id, None, "", Some("camera"))
         .await
         .unwrap_err();
     assert!(error.to_string().contains("has not been sliced"), "{error}");
@@ -2352,7 +2365,7 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
     .await
     .unwrap();
     let full = core
-        .slice_run(&project.id, "0.20mm", None, None)
+        .slice_run(&project.id, None, "0.20mm", None, None)
         .await
         .unwrap();
     assert!(full.test_piece_offer.is_none());

@@ -33,8 +33,8 @@ use std::sync::Arc;
 
 use hotend_core::engine::Section;
 use hotend_core::{
-    ApiError, AuditEntry, BaselineKept, BuildReport, Calibration, CalibrationUpdate, CardRef, Core,
-    DeliveryChoice, DoctorReport, EditableProject, EngineResult, ExportFormat, ExportedFile,
+    ApiError, AuditEntry, BaselineKept, BuildReport, Calibration, CalibrationUpdate, CardRef, Chat,
+    Core, DeliveryChoice, DoctorReport, EditableProject, EngineResult, ExportFormat, ExportedFile,
     GaugeExport, GaugeReading, HandOffStatus, LanPrinterStatus, Preparation, PrepareOptions,
     PrintJob, PrintOutcomeInput, PrintReview, PrinterInfo, PrinterLanSetup, Project,
     ProjectDestination, ProjectDetail, ProjectReview, ProviderKind, Question, RenderedView,
@@ -57,6 +57,8 @@ use hotend_core::review::DesignReview;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MessageStarted {
     pub run_id: String,
+    /// The chat the run holds.
+    pub chat_id: String,
 }
 
 /// What `printer_lan_get` answers: the core's setup, which says where the access code would
@@ -126,8 +128,53 @@ impl Shell {
         Ok(self.core()?.project_create(&name).await?)
     }
 
-    pub async fn project_get(&self, project_id: String) -> Outcome<ProjectDetail> {
-        Ok(self.core()?.project_get(&project_id, None).await?)
+    /// A project with the conversation and line of chat `chat_id`. Changes nothing: the
+    /// window's shown chat is its own state.
+    pub async fn project_get(&self, project_id: String, chat_id: String) -> Outcome<ProjectDetail> {
+        Ok(self
+            .core()?
+            .project_get(&project_id, Some(&chat_id))
+            .await?)
+    }
+
+    // ---- chats --------------------------------------------------------------------------
+
+    /// A new chat from version `from_version`, with an empty conversation.
+    pub async fn chat_create(
+        &self,
+        project_id: String,
+        from_version: u32,
+        name: Option<String>,
+    ) -> Outcome<Chat> {
+        Ok(self
+            .core()?
+            .chat_create(&project_id, from_version, name.as_deref())
+            .await?)
+    }
+
+    pub async fn chat_rename(
+        &self,
+        project_id: String,
+        chat_id: String,
+        name: String,
+    ) -> Outcome<Chat> {
+        Ok(self
+            .core()?
+            .chat_rename(&project_id, &chat_id, &name)
+            .await?)
+    }
+
+    /// Archives a chat (read only and hidden), or brings it back.
+    pub async fn chat_archive(
+        &self,
+        project_id: String,
+        chat_id: String,
+        archived: bool,
+    ) -> Outcome<Chat> {
+        Ok(self
+            .core()?
+            .chat_archive(&project_id, &chat_id, archived)
+            .await?)
     }
 
     pub async fn versions_list(&self, project_id: String) -> Outcome<Vec<Version>> {
@@ -147,76 +194,88 @@ impl Shell {
         })
     }
 
-    pub async fn version_revert(&self, project_id: String, number: u32) -> Outcome<Version> {
+    pub async fn version_revert(
+        &self,
+        project_id: String,
+        chat_id: String,
+        number: u32,
+    ) -> Outcome<Version> {
         Ok(self
             .core()?
-            .version_revert(&project_id, None, number)
+            .version_revert(&project_id, Some(&chat_id), number)
             .await?)
     }
 
-    pub async fn questions_list(
-        &self,
-        project_id: String,
-        version: Option<u32>,
-    ) -> Outcome<Vec<Question>> {
-        Ok(self.core()?.questions_list(&project_id, version).await?)
+    pub async fn questions_list(&self, project_id: String, version: u32) -> Outcome<Vec<Question>> {
+        Ok(self
+            .core()?
+            .questions_list(&project_id, Some(version))
+            .await?)
     }
 
     pub async fn measure_run(
         &self,
         project_id: String,
+        chat_id: String,
         queries: Vec<Value>,
     ) -> Outcome<Vec<Value>> {
-        Ok(self.core()?.measure_run(&project_id, queries).await?)
+        Ok(self
+            .core()?
+            .measure_run(&project_id, Some(&chat_id), queries)
+            .await?)
     }
 
     pub async fn model_build(
         &self,
         project_id: String,
+        chat_id: String,
         code: String,
         params: BTreeMap<String, f64>,
         note: String,
     ) -> Outcome<BuildReport> {
         Ok(self
             .core()?
-            .model_build(&project_id, None, &code, params, &note)
+            .model_build(&project_id, Some(&chat_id), &code, params, &note)
             .await?)
     }
 
     pub async fn parameter_set(
         &self,
         project_id: String,
+        chat_id: String,
         name: String,
         value: f64,
     ) -> Outcome<BuildReport> {
         Ok(self
             .core()?
-            .parameter_set(&project_id, None, &name, value)
+            .parameter_set(&project_id, Some(&chat_id), &name, value)
             .await?)
     }
 
     pub async fn checks_run(
         &self,
         project_id: String,
+        chat_id: String,
         checks: Option<Vec<String>>,
         sample_ranges: bool,
     ) -> Outcome<EngineResult> {
         Ok(self
             .core()?
-            .checks_run(&project_id, checks, sample_ranges)
+            .checks_run(&project_id, Some(&chat_id), checks, sample_ranges)
             .await?)
     }
 
     pub async fn views_render(
         &self,
         project_id: String,
+        chat_id: String,
         views: Vec<String>,
         section: Option<Section>,
         size: [u32; 2],
     ) -> Outcome<Vec<RenderedView>> {
         Ok(self
             .core()?
-            .views_render(&project_id, views, section, size)
+            .views_render(&project_id, Some(&chat_id), views, section, size)
             .await?)
     }
 
@@ -224,7 +283,7 @@ impl Shell {
     pub async fn export_run(
         &self,
         project_id: String,
-        version: Option<u32>,
+        version: u32,
         formats: Vec<ExportFormat>,
         parts: Option<Vec<String>>,
         destination: String,
@@ -233,7 +292,7 @@ impl Shell {
         let destination = PathBuf::from(destination);
         self.grants.check(Picked::Folder, &destination)?;
         Ok(core
-            .export_run(&project_id, version, formats, parts, &destination)
+            .export_run(&project_id, Some(version), formats, parts, &destination)
             .await?)
     }
 
@@ -243,17 +302,17 @@ impl Shell {
         Ok(self.core()?.snapshots_list(&project_id).await?)
     }
 
-    /// Names a version (the current one by default). Changes no version.
+    /// Names a version. Changes no version.
     pub async fn snapshot_create(
         &self,
         project_id: String,
         name: String,
-        version: Option<u32>,
+        version: u32,
         note: String,
     ) -> Outcome<Snapshot> {
         Ok(self
             .core()?
-            .snapshot_create(&project_id, &name, version, &note)
+            .snapshot_create(&project_id, &name, Some(version), &note)
             .await?)
     }
 
@@ -262,11 +321,16 @@ impl Shell {
         Ok(self.core()?.snapshot_delete(&project_id, &name).await?)
     }
 
-    /// Makes the snapshot's version the current one again.
-    pub async fn snapshot_restore(&self, project_id: String, name: String) -> Outcome<Version> {
+    /// Makes the snapshot's version the current one of chat `chat_id` again.
+    pub async fn snapshot_restore(
+        &self,
+        project_id: String,
+        chat_id: String,
+        name: String,
+    ) -> Outcome<Version> {
         Ok(self
             .core()?
-            .snapshot_restore(&project_id, None, &name)
+            .snapshot_restore(&project_id, Some(&chat_id), &name)
             .await?)
     }
 
@@ -290,12 +354,12 @@ impl Shell {
     pub async fn prepare_run(
         &self,
         project_id: String,
-        version: Option<u32>,
+        version: u32,
         options: PrepareOptions,
     ) -> Outcome<Preparation> {
         Ok(self
             .core()?
-            .prepare_run(&project_id, version, options)
+            .prepare_run(&project_id, Some(version), options)
             .await?)
     }
 
@@ -307,19 +371,35 @@ impl Shell {
         Ok(self.core()?.preparation_get(&project_id, version).await?)
     }
 
-    /// Writes gauge plates into a folder the person picked.
+    /// Writes gauge plates into a folder the person picked. A project is named with the
+    /// version whose cards are meant, and a version only with its project.
     pub async fn gauge_export(
         &self,
         project_id: Option<String>,
+        version: Option<u32>,
         cards: Option<Vec<CardRef>>,
         nozzle_id: Option<i64>,
         destination: String,
     ) -> Outcome<GaugeExport> {
+        if project_id.is_some() != version.is_some() {
+            return Err(ApiError::InvalidInput {
+                message: "a project is named with the version whose gauges are meant, and a \
+                          version only with its project"
+                    .to_owned(),
+                next_step: "Name both, or neither.".to_owned(),
+            });
+        }
         let core = self.core()?;
         let destination = PathBuf::from(destination);
         self.grants.check(Picked::Folder, &destination)?;
         Ok(core
-            .gauge_export(project_id.as_deref(), cards, nozzle_id, &destination)
+            .gauge_export(
+                project_id.as_deref(),
+                version,
+                cards,
+                nozzle_id,
+                &destination,
+            )
             .await?)
     }
 
@@ -340,22 +420,29 @@ impl Shell {
     pub async fn slice_run(
         &self,
         project_id: String,
+        version: u32,
         profile: String,
         plate: Option<u32>,
         test_piece: Option<String>,
     ) -> Outcome<SliceOutcome> {
         Ok(self
             .core()?
-            .slice_run(&project_id, &profile, plate, test_piece.as_deref())
+            .slice_run(
+                &project_id,
+                Some(version),
+                &profile,
+                plate,
+                test_piece.as_deref(),
+            )
             .await?)
     }
 
     pub async fn slice_get(
         &self,
         project_id: String,
-        version: Option<u32>,
+        version: u32,
     ) -> Outcome<Option<SliceOutcome>> {
-        Ok(self.core()?.slice_get(&project_id, version).await?)
+        Ok(self.core()?.slice_get(&project_id, Some(version)).await?)
     }
 
     pub async fn slicers_list(&self) -> Outcome<Vec<SlicerInstallation>> {
@@ -385,12 +472,13 @@ impl Shell {
     pub async fn print_propose(
         &self,
         project_id: String,
+        version: u32,
         note: String,
         test_piece: Option<String>,
     ) -> Outcome<PrintJob> {
         Ok(self
             .core()?
-            .print_propose(&project_id, &note, test_piece.as_deref())
+            .print_propose(&project_id, Some(version), &note, test_piece.as_deref())
             .await?)
     }
 
@@ -527,14 +615,18 @@ impl Shell {
         Ok(self.core()?.handoff_status().await?)
     }
 
-    /// Makes the editable Bambu Studio project of one plate of the current version. Nothing
-    /// is opened or handed over.
+    /// Makes the editable Bambu Studio project of one plate of a version. Nothing is opened
+    /// or handed over.
     pub async fn print_project_make(
         &self,
         project_id: String,
+        version: u32,
         plate: Option<u32>,
     ) -> Outcome<EditableProject> {
-        Ok(self.core()?.print_project_make(&project_id, plate).await?)
+        Ok(self
+            .core()?
+            .print_project_make(&project_id, Some(version), plate)
+            .await?)
     }
 
     pub async fn print_projects(&self, project_id: String) -> Outcome<Vec<EditableProject>> {
@@ -794,15 +886,19 @@ impl Shell {
     pub async fn message_send(
         &self,
         project_id: String,
+        chat_id: String,
         text: String,
         answers: Option<String>,
     ) -> Outcome<MessageStarted> {
         // Dropping the run's own stream does not stop the run.
         let run = self
             .core()?
-            .message_send_answering(&project_id, None, &text, answers.as_deref())
+            .message_send_answering(&project_id, Some(&chat_id), &text, answers.as_deref())
             .await?;
-        Ok(MessageStarted { run_id: run.run_id })
+        Ok(MessageStarted {
+            run_id: run.run_id.clone(),
+            chat_id: run.chat_id.clone(),
+        })
     }
 
     pub async fn run_cancel(&self, run_id: String) -> Outcome<bool> {

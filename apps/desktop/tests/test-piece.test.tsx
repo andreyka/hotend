@@ -112,11 +112,11 @@ describe("the post-slice verdict", () => {
 
 describe("slicing and proposing a test piece", () => {
   it("slices the piece by name and proposes the job of the slice in view, by its kind", async () => {
-    const slice_run = vi.fn((_project: string, _profile: string, _plate: number | null, piece: string | null) =>
+    const slice_run = vi.fn((_project: string, _version: number, _profile: string, _plate: number | null, piece: string | null) =>
       Promise.resolve(piece === null ? slice({ offer: OFFER }) : slice({ piece: true })),
     );
     let jobs: PrintJob[] = [];
-    const print_propose = vi.fn((_project: string, _note: string, piece: string | null) => {
+    const print_propose = vi.fn((_project: string, _version: number, _note: string, piece: string | null) => {
       const made = { id: "j", project_id: PROJECT, version: 2, slice_sha256: piece ? "sha-of-the-piece" : "sha-of-the-whole", status: "pending", detail: {} } as unknown as PrintJob;
       jobs = [made];
       return Promise.resolve(made);
@@ -134,26 +134,26 @@ describe("slicing and proposing a test piece", () => {
     await store.getState().openProject(PROJECT);
     store.setState({ quality: "demo-0.20mm", preparation: plates() });
     expect(await store.getState().sliceTestPiece("camera")).toBe(true);
-    expect(slice_run).toHaveBeenLastCalledWith(PROJECT, "demo-0.20mm", 1, "camera");
+    expect(slice_run).toHaveBeenLastCalledWith(PROJECT, 2, "demo-0.20mm", 1, "camera");
     // The version's own layout stays in view.
     expect(store.getState().preparation).toEqual(plates());
     expect(testPieceOf(store.getState().slice)).toBe("camera");
     await store.getState().enterPrint();
     await settled();
-    expect(print_propose).toHaveBeenLastCalledWith(PROJECT, "", "camera");
+    expect(print_propose).toHaveBeenLastCalledWith(PROJECT, 2, "", "camera");
     // The whole part again: proposed as the whole part.
     await store.getState().sliceNow();
-    expect(slice_run).toHaveBeenLastCalledWith(PROJECT, "demo-0.20mm", 1, null);
+    expect(slice_run).toHaveBeenLastCalledWith(PROJECT, 2, "demo-0.20mm", 1, null);
     expect(testPieceOf(store.getState().slice)).toBeNull();
     await store.getState().reviewAgain();
     await settled();
-    expect(print_propose).toHaveBeenLastCalledWith(PROJECT, "", null);
+    expect(print_propose).toHaveBeenLastCalledWith(PROJECT, 2, "", null);
   });
 });
 
 describe("back from a test piece to the whole part", () => {
   async function pieceInView(whole: SliceOutcome | null) {
-    const slice_run = vi.fn((_project: string, _profile: string, _plate: number | null, piece: string | null) =>
+    const slice_run = vi.fn((_project: string, _version: number, _profile: string, _plate: number | null, piece: string | null) =>
       Promise.resolve(piece === null ? slice({ offer: OFFER, sha: "sha-sliced-again" }) : slice({ piece: true })),
     );
     const slice_get = vi.fn(() => Promise.resolve(whole));
@@ -184,7 +184,7 @@ describe("back from a test piece to the whole part", () => {
     expect(verdict?.quiet).toEqual({ label: "Slice the whole part", action: { do: "slice" } });
     await store.getState().showWholePart();
     expect(slice_run).toHaveBeenCalledTimes(2);
-    expect(slice_run).toHaveBeenLastCalledWith(PROJECT, "demo-0.20mm", 1, null);
+    expect(slice_run).toHaveBeenLastCalledWith(PROJECT, 2, "demo-0.20mm", 1, null);
     expect(store.getState().slice?.summary.sha256).toBe("sha-sliced-again");
   });
 });
@@ -262,7 +262,7 @@ describe("Prepare", () => {
       fireEvent.click(screen.getByRole("button", { name: S.prepare.testIt }));
       await settled();
     });
-    expect(slice_run).toHaveBeenCalledWith(PROJECT, "demo-0.20mm", 1, "port");
+    expect(slice_run).toHaveBeenCalledWith(PROJECT, 2, "demo-0.20mm", 1, "port");
     expect(screen.getByTestId("slice-test-piece").textContent).toBe("Test piece: only the camera opening region of 'case', not the whole part.");
   });
 });

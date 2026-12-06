@@ -93,7 +93,7 @@ async fn edits(shell: &Shell, core: &Core, edits: usize, pause: Duration) -> Vec
     let built = call(
         shell,
         "model_build",
-        json!({"projectId": id, "code": code, "params": {}, "note": "first"}),
+        json!({"projectId": id, "chatId": id, "code": code, "params": {}, "note": "first"}),
     )
     .await;
     assert!(built["version"].is_object(), "{built}");
@@ -117,7 +117,7 @@ async fn edits(shell: &Shell, core: &Core, edits: usize, pause: Duration) -> Vec
         let report = call(
             shell,
             "parameter_set",
-            json!({"projectId": id, "name": name, "value": values[index % 2]}),
+            json!({"projectId": id, "chatId": id, "name": name, "value": values[index % 2]}),
         )
         .await;
         let seconds = started.elapsed().as_secs_f64();

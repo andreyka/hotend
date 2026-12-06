@@ -191,6 +191,7 @@ mod tests {
             created_at_ms: 0,
             updated_at_ms: 0,
             current_version: None,
+            active_chat: id.to_owned(),
         }
     }
 

@@ -37,7 +37,7 @@ async function show(pending: PendingCommands | null, client: Partial<CoreClient>
   render(
     <CoreContext value={core}>
       <PendingContext value={pending}>
-        <SnapshotsPanel projectId={PROJECT} current={current} onRestored={onRestored} />
+        <SnapshotsPanel projectId={PROJECT} chatId={PROJECT} current={current} onRestored={onRestored} />
       </PendingContext>
     </CoreContext>,
   );
@@ -198,7 +198,7 @@ describe("the snapshots list", () => {
     const restore = vi.fn(() => Promise.resolve({} as never));
     const { onRestored } = await show(standInPending({ snapshots_list: vi.fn(() => Promise.resolve([snap("First try", 1)])), snapshot_restore: restore }));
     await click("snapshot-restore");
-    expect(restore).toHaveBeenCalledWith(PROJECT, "First try");
+    expect(restore).toHaveBeenCalledWith(PROJECT, PROJECT, "First try");
     expect(onRestored).toHaveBeenCalledTimes(1);
   });
 

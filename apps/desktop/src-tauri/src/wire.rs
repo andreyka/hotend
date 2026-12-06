@@ -127,6 +127,9 @@ pub struct Project {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub current_version: Option<u32>,
+    /// The chat a command without a chat acts on: the CLI's and the agent's default. The
+    /// window names the chat it shows in every call instead.
+    pub active_chat: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]
@@ -2555,6 +2558,17 @@ pub enum ApiError {
         message: String,
         next_step: String,
     },
+    /// Another chat of the project has a message in progress.
+    ChatBusy {
+        message: String,
+        next_step: String,
+    },
+    /// `version` is not on the chat's line: offer a new chat from it.
+    NotOnLine {
+        message: String,
+        next_step: String,
+        version: u32,
+    },
     NoModel {
         message: String,
         next_step: String,
@@ -2604,6 +2618,8 @@ pub enum ApiError {
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct MessageStarted {
     pub run_id: String,
+    /// The chat the run holds; its events carry the same id.
+    pub chat_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]
@@ -2669,6 +2685,8 @@ pub enum ShellEvent {
     Run {
         run_id: String,
         project_id: String,
+        /// The chat of the run: the window shows its stream in that chat only.
+        chat_id: String,
         event: RunEvent,
     },
     Print {

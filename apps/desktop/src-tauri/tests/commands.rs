@@ -198,21 +198,21 @@ async fn pending_job(shell: &Shell) -> (String, Value) {
     let built = call(
         shell,
         "model_build",
-        json!({"projectId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
+        json!({"projectId": project_id, "chatId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
     )
     .await;
     assert_eq!(built["version"]["number"], 1, "{built}");
     let sliced = call(
         shell,
         "slice_run",
-        json!({"projectId": project_id, "profile": "demo-0.20mm", "plate": null}),
+        json!({"projectId": project_id, "version": 1, "profile": "demo-0.20mm", "plate": null}),
     )
     .await;
     assert_eq!(sliced["summary"]["status"], "ok", "{sliced}");
     let job = call(
         shell,
         "print_propose",
-        json!({"projectId": project_id, "note": "from the test"}),
+        json!({"projectId": project_id, "version": 1, "note": "from the test"}),
     )
     .await;
     assert_eq!(job["status"], "pending");
@@ -525,7 +525,7 @@ async fn paths_keys_and_links_are_the_shells_not_the_windows() {
     let built = call(
         shell,
         "model_build",
-        json!({"projectId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
+        json!({"projectId": project_id, "chatId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
     )
     .await;
     assert_eq!(built["version"]["number"], 1, "{built}");
@@ -535,7 +535,7 @@ async fn paths_keys_and_links_are_the_shells_not_the_windows() {
     let folder = outside.path().join("exports");
     std::fs::create_dir_all(&folder).unwrap();
     let export = json!({
-        "projectId": project_id, "version": null, "formats": ["step"], "parts": null,
+        "projectId": project_id, "version": 1, "formats": ["step"], "parts": null,
         "destination": folder,
     });
     let error = refused(shell, "export_run", export.clone()).await;
@@ -563,7 +563,7 @@ async fn paths_keys_and_links_are_the_shells_not_the_windows() {
             shell,
             "export_run",
             json!({
-                "projectId": project_id, "version": null, "formats": ["step"], "parts": null,
+                "projectId": project_id, "version": 1, "formats": ["step"], "parts": null,
                 "destination": other,
             }),
         )
@@ -671,7 +671,10 @@ async fn paths_keys_and_links_are_the_shells_not_the_windows() {
     let reads = [
         ("settings_get", json!({})),
         ("projects_list", json!({})),
-        ("project_get", json!({"projectId": project_id})),
+        (
+            "project_get",
+            json!({"projectId": project_id, "chatId": project_id}),
+        ),
         ("versions_list", json!({"projectId": project_id})),
         ("printers_list", json!({})),
         ("slicers_list", json!({})),
@@ -833,7 +836,7 @@ async fn a_snapshot_is_exported_only_into_a_folder_picked_for_it() {
     let built = call(
         shell,
         "model_build",
-        json!({"projectId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
+        json!({"projectId": project_id, "chatId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
     )
     .await;
     assert_eq!(built["version"]["number"], 1, "{built}");
@@ -846,7 +849,7 @@ async fn a_snapshot_is_exported_only_into_a_folder_picked_for_it() {
     let snapshot = call(
         shell,
         "snapshot_create",
-        json!({"projectId": project_id, "name": "First box", "version": null, "note": ""}),
+        json!({"projectId": project_id, "name": "First box", "version": 1, "note": ""}),
     )
     .await;
     assert_eq!(snapshot["name"], "First box");
@@ -945,7 +948,7 @@ async fn a_snapshot_is_exported_only_into_a_folder_picked_for_it() {
         shell,
         "export_run",
         json!({
-            "projectId": project_id, "version": null, "formats": ["step"], "parts": null,
+            "projectId": project_id, "version": 1, "formats": ["step"], "parts": null,
             "destination": only_snapshots,
         }),
     )
@@ -957,13 +960,13 @@ async fn a_snapshot_is_exported_only_into_a_folder_picked_for_it() {
     call(
         shell,
         "parameter_set",
-        json!({"projectId": project_id, "name": "wall", "value": 2.5}),
+        json!({"projectId": project_id, "chatId": project_id, "name": "wall", "value": 2.5}),
     )
     .await;
     let restored = call(
         shell,
         "snapshot_restore",
-        json!({"projectId": project_id, "name": "First box"}),
+        json!({"projectId": project_id, "chatId": project_id, "name": "First box"}),
     )
     .await;
     assert_eq!(restored["number"], 1, "{restored}");
@@ -981,7 +984,7 @@ async fn a_snapshot_is_exported_only_into_a_folder_picked_for_it() {
     let error = refused(
         shell,
         "snapshot_restore",
-        json!({"projectId": project_id, "name": "First box"}),
+        json!({"projectId": project_id, "chatId": project_id, "name": "First box"}),
     )
     .await;
     assert_eq!(kind(&error), "not_found", "{error:?}");
@@ -1682,7 +1685,7 @@ async fn an_editable_project_is_handed_over_only_through_the_native_prompt() {
     let error = refused(
         shell,
         "print_project_make",
-        json!({"projectId": project_id, "plate": null}),
+        json!({"projectId": project_id, "version": 1, "plate": null}),
     )
     .await;
     assert!(
@@ -1996,7 +1999,7 @@ async fn design_reviews_are_turned_on_only_in_the_native_dialog() {
     let built = call(
         shell,
         "model_build",
-        json!({"projectId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
+        json!({"projectId": project_id, "chatId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
     )
     .await;
     assert_eq!(built["version"]["number"], 1, "{built}");

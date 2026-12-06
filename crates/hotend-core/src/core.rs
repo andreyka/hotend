@@ -235,6 +235,8 @@ pub struct ProjectDetail {
 pub struct MessageRun {
     /// The id to pass to [`Core::run_cancel`].
     pub run_id: String,
+    /// The chat the run holds from start to end.
+    pub chat_id: String,
     events: broadcast::Receiver<RunEvent>,
     done: bool,
 }
@@ -878,7 +880,12 @@ impl Core {
     /// The current version of a project's active chat, for the calls the window does not
     /// yet name a version for.
     fn active_version(&self, project_id: &str) -> Result<u32, CoreError> {
-        Ok(self.inner.modeler.version_or_active(project_id, None)?)
+        self.version_or_active(project_id, None)
+    }
+
+    /// Version `version` of the project, or the current version of its active chat.
+    fn version_or_active(&self, project_id: &str, version: Option<u32>) -> Result<u32, CoreError> {
+        Ok(self.inner.modeler.version_or_active(project_id, version)?)
     }
 
     /// Writes the audit entry of a chat command.
@@ -1089,11 +1096,12 @@ impl Core {
         Ok(questions)
     }
 
-    /// `measure_run`: exact measurements on the current version of the active chat; one
-    /// result per query (PROTOCOL.md section 3.2, `measure`).
+    /// `measure_run`: exact measurements on the current version of chat `chat_id` (the
+    /// active chat when `None`); one result per query (PROTOCOL.md section 3.2, `measure`).
     pub async fn measure_run(
         &self,
         project_id: &str,
+        chat_id: Option<&str>,
         queries: Vec<serde_json::Value>,
     ) -> Result<Vec<serde_json::Value>, CoreError> {
         if queries.is_empty() || queries.len() > 32 {
@@ -1101,7 +1109,7 @@ impl Core {
                 "give between 1 and 32 measurements".to_owned(),
             ));
         }
-        let chat = self.inner.store.active_chat(project_id)?;
+        let chat = self.chat_of(project_id, chat_id)?;
         Ok(self
             .inner
             .modeler
@@ -1137,16 +1145,17 @@ impl Core {
             .await?)
     }
 
-    /// Renders PNG views of the current version of the active chat, optionally cut open by a
-    /// section plane.
+    /// Renders PNG views of the current version of chat `chat_id` (the active chat when
+    /// `None`), optionally cut open by a section plane.
     pub async fn views_render(
         &self,
         project_id: &str,
+        chat_id: Option<&str>,
         views: Vec<String>,
         section: Option<Section>,
         size: [u32; 2],
     ) -> Result<Vec<RenderedView>, CoreError> {
-        let chat = self.inner.store.active_chat(project_id)?;
+        let chat = self.chat_of(project_id, chat_id)?;
         Ok(self
             .inner
             .modeler
@@ -1192,11 +1201,12 @@ impl Core {
         Ok(report)
     }
 
-    /// `checks_run`: runs the checks (all, or the named ones) on the current version of the
-    /// active chat.
+    /// `checks_run`: runs the checks (all, or the named ones) on the current version of chat
+    /// `chat_id` (the active chat when `None`).
     pub async fn checks_run(
         &self,
         project_id: &str,
+        chat_id: Option<&str>,
         checks: Option<Vec<String>>,
         sample_ranges: bool,
     ) -> Result<EngineResult, CoreError> {
@@ -1211,7 +1221,7 @@ impl Core {
                 crate::gateway::CHECK_IDS.join(", ")
             )));
         }
-        let chat = self.inner.store.active_chat(project_id)?;
+        let chat = self.chat_of(project_id, chat_id)?;
         Ok(self
             .inner
             .modeler
@@ -1612,19 +1622,26 @@ impl Core {
 
     /// `gauge_export`: writes the test gauges of feature cards as plates (3MF and
     /// pictures) into `destination`, an existing folder. Without `cards`, the gauges of
-    /// every card the project's current version uses.
+    /// every card version `version` of the project uses (the active chat's current one when
+    /// `None`); a version without a project is refused.
     pub async fn gauge_export(
         &self,
         project_id: Option<&str>,
+        version: Option<u32>,
         cards: Option<Vec<CardRef>>,
         nozzle_id: Option<i64>,
         destination: &Path,
     ) -> Result<GaugeExport, CoreError> {
+        if project_id.is_none() && version.is_some() {
+            return Err(CoreError::InvalidInput(
+                "a version is named only with its project".to_owned(),
+            ));
+        }
         let scope = project_id.map(Self::scope).unwrap_or_default();
         Ok(self
             .inner
             .modeler
-            .gauge(&scope, project_id, cards, nozzle_id, destination)
+            .gauge(&scope, project_id, version, cards, nozzle_id, destination)
             .await?)
     }
 
@@ -1773,8 +1790,9 @@ impl Core {
         Ok(settings)
     }
 
-    /// `slice_run`: prepares the current version if it is not (plates for the printer and
-    /// material in the settings) and slices one plate. Fails with the code `not_configured`
+    /// `slice_run`: prepares version `version` (the active chat's current one when `None`)
+    /// if it is not (plates for the printer and material in the settings) and slices one
+    /// plate. Fails with the code `not_configured`
     /// until a slicer backend is installed with [`Core::set_slice_backend`].
     ///
     /// With `test_piece`, the version's test piece of that name instead, laid out and sliced
@@ -1782,11 +1800,12 @@ impl Core {
     pub async fn slice_run(
         &self,
         project_id: &str,
+        version: Option<u32>,
         profile: &str,
         plate: Option<u32>,
         test_piece: Option<&str>,
     ) -> Result<SliceOutcome, CoreError> {
-        let number = self.active_version(project_id)?;
+        let number = self.version_or_active(project_id, version)?;
         Ok(self
             .inner
             .gateway
@@ -1821,13 +1840,15 @@ impl Core {
         Ok(self.inner.prints.printers()?)
     }
 
-    /// `print_propose`: creates a pending print job from the newest slice of the current
-    /// version: of the whole version, or with `test_piece` of that test piece. A slice of
+    /// `print_propose`: creates a pending print job from the newest slice of version
+    /// `version` (the active chat's current one when `None`): of the whole version, or with
+    /// `test_piece` of that test piece. A slice of
     /// the other kind is never taken. It only writes a record; a person confirms it with
     /// [`Core::print_confirm`].
     pub async fn print_propose(
         &self,
         project_id: &str,
+        version: Option<u32>,
         note: &str,
         test_piece: Option<&str>,
     ) -> Result<PrintJob, CoreError> {
@@ -1836,7 +1857,7 @@ impl Core {
                 "the note is longer than 500 bytes".to_owned(),
             ));
         }
-        let number = self.active_version(project_id)?;
+        let number = self.version_or_active(project_id, version)?;
         Ok(self
             .inner
             .gateway
@@ -2337,9 +2358,10 @@ impl Core {
     pub async fn print_project_make(
         &self,
         project_id: &str,
+        version: Option<u32>,
         plate: Option<u32>,
     ) -> Result<EditableProject, CoreError> {
-        let number = self.active_version(project_id)?;
+        let number = self.version_or_active(project_id, version)?;
         let plan = self
             .inner
             .gateway
@@ -3463,6 +3485,7 @@ impl Core {
                 let _ = all_events.send(CoreEvent::Run {
                     run_id: id.clone(),
                     project_id: project_id.clone(),
+                    chat_id: chat_id.clone(),
                     event,
                 });
             };
@@ -3685,7 +3708,7 @@ impl Core {
             run_id.clone(),
             ActiveRun {
                 project_id: project.id,
-                chat_id: chat.id,
+                chat_id: chat.id.clone(),
                 cancel,
                 task,
             },
@@ -3694,6 +3717,7 @@ impl Core {
         drop(reservation);
         Ok(MessageRun {
             run_id,
+            chat_id: chat.id,
             events: receiver,
             done: false,
         })

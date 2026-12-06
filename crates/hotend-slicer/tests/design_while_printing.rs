@@ -136,7 +136,7 @@ async fn sliced(test: &str) -> Option<Fixture> {
         "{:?}",
         built.result.error
     );
-    core.slice_run(&project.id, "demo-0.20mm", None, None)
+    core.slice_run(&project.id, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     Some(Fixture {
@@ -218,7 +218,7 @@ async fn a_handed_off_job_never_blocks_design_and_nothing_of_it_changes() {
 
     // Version 1 is handed over (the stand-in opener opens nothing).
     let job = core
-        .print_propose(project, "hand off v1", None)
+        .print_propose(project, None, "hand off v1", None)
         .await
         .unwrap();
     let review = core
@@ -281,7 +281,10 @@ async fn a_reviewed_job_of_the_last_version_still_confirms_after_the_next_is_bui
     let core = &fixture.core;
     let project = fixture.project.as_str();
 
-    let job = core.print_propose(project, "print v1", None).await.unwrap();
+    let job = core
+        .print_propose(project, None, "print v1", None)
+        .await
+        .unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
         .await

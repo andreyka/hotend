@@ -567,7 +567,7 @@ describe("a slice made before Hotend-made plate previews were switched on", () =
       fireEvent.click(again);
       await settled();
     });
-    expect(sliceRun).toHaveBeenCalledWith(PROJECT, store.getState().quality, 1, null);
+    expect(sliceRun).toHaveBeenCalledWith(PROJECT, 2, store.getState().quality, 1, null);
     expect(store.getState().slice?.summary.sha256).toBe("sha-with-previews");
   });
 

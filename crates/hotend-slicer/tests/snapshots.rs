@@ -203,7 +203,7 @@ fn step_entities(bytes: &[u8]) -> Vec<String> {
 /// Proposes the current slice and hands it over to Bambu Connect (the stand-in opens
 /// nothing): the job and the file it placed.
 async fn hand_off(core: &Core, project: &str, note: &str) -> (hotend_core::PrintJob, PathBuf) {
-    let job = core.print_propose(project, note, None).await.unwrap();
+    let job = core.print_propose(project, None, note, None).await.unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::BambuConnect)
         .await
@@ -251,11 +251,11 @@ async fn a_snapshot_exports_its_versions_files_and_the_exact_printed_file() {
     let project = fixture.project.as_str();
 
     // Version 1 is sliced and handed over to Bambu Connect (the stand-in opens nothing).
-    core.slice_run(project, "demo-0.20mm", None, None)
+    core.slice_run(project, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     let job = core
-        .print_propose(project, "hand off v1", None)
+        .print_propose(project, None, "hand off v1", None)
         .await
         .unwrap();
     let review = core
@@ -294,7 +294,7 @@ async fn a_snapshot_exports_its_versions_files_and_the_exact_printed_file() {
     )
     .await
     .unwrap();
-    core.slice_run(project, "demo-0.20mm", None, None)
+    core.slice_run(project, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     let (again_job, _) = hand_off(core, project, "hand off v1 again").await;
@@ -489,7 +489,7 @@ async fn a_snapshot_made_before_the_print_exports_no_printed_file() {
     };
     let core = &fixture.core;
     let project = fixture.project.as_str();
-    core.slice_run(project, "demo-0.20mm", None, None)
+    core.slice_run(project, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     // Named before version 1 was printed: it records no print, and a later print of the
@@ -520,7 +520,7 @@ async fn a_printed_file_that_is_gone_everywhere_still_exports_the_model_and_says
     };
     let core = &fixture.core;
     let project = fixture.project.as_str();
-    core.slice_run(project, "demo-0.20mm", None, None)
+    core.slice_run(project, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     let (job, handed) = hand_off(core, project, "hand off").await;
@@ -580,7 +580,7 @@ async fn an_agents_snapshot_keeps_the_printed_file_too() {
     };
     let core = &fixture.core;
     let project = fixture.project.as_str();
-    core.slice_run(project, "demo-0.20mm", None, None)
+    core.slice_run(project, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     let (job, handed) = hand_off(core, project, "hand off").await;

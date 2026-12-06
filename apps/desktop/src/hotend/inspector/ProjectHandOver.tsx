@@ -98,12 +98,12 @@ export function ProjectHandOver() {
   const shownError = error ?? current?.error ?? null;
 
   const make = async () => {
-    if (sliceKey === null || projectId === null) return;
+    if (sliceKey === null || projectId === null || version === null) return;
     setMaking(true);
     setError(null);
     setNote(null);
     try {
-      setMadeHere({ key: sliceKey, value: await client.print_project_make(projectId, plate) });
+      setMadeHere({ key: sliceKey, value: await client.print_project_make(projectId, version, plate) });
     } catch (thrown) {
       setError(toApiError(thrown));
     } finally {

@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use hotend_core::engine::Section;
 use hotend_core::{
-    ApiError, AuditEntry, BaselineKept, BuildReport, Calibration, CalibrationUpdate, CardRef,
+    ApiError, AuditEntry, BaselineKept, BuildReport, Calibration, CalibrationUpdate, CardRef, Chat,
     DeliveryChoice, DoctorReport, EditableProject, EngineResult, ExportFormat, ExportedFile,
     GaugeExport, GaugeReading, HandOffStatus, LanPrinterStatus, Preparation, PrepareOptions,
     PrintJob, PrintOutcomeInput, PrintReview, PrinterInfo, Project, ProjectDestination,
@@ -137,63 +137,76 @@ shell_commands! {
     fn projects_list() -> Wire<Vec<Project>, Vec<w::Project>>;
     /// A new, empty project.
     fn project_create(name: String) -> Wire<Project, w::Project>;
-    /// A project with its versions and conversation.
-    fn project_get(project_id: String) -> Wire<ProjectDetail, w::ProjectDetail>;
+    /// A project with its versions, its chats, and the conversation and line of one chat.
+    /// Changes nothing.
+    fn project_get(project_id: String, chat_id: String) -> Wire<ProjectDetail, w::ProjectDetail>;
+
+    // ---- chats ----
+    /// A new chat from a version of the project, with an empty conversation and an
+    /// optional name.
+    fn chat_create(project_id: String, from_version: u32, name: Option<String>) -> Wire<Chat, w::Chat>;
+    /// Renames a chat.
+    fn chat_rename(project_id: String, chat_id: String, name: String) -> Wire<Chat, w::Chat>;
+    /// Archives a chat (`archived`), which makes it read only and hidden, or brings it back.
+    fn chat_archive(project_id: String, chat_id: String, archived: bool) -> Wire<Chat, w::Chat>;
     /// The versions of a project, oldest first.
     fn versions_list(project_id: String) -> Wire<Vec<Version>, Vec<w::Version>>;
     /// A version with the engine's result: parameters, parts, checks.
     fn version_get(project_id: String, number: u32) -> Wire<VersionDetail, w::VersionDetail>;
     /// The text of a version's `mesh.json`, which three-cad-viewer loads unchanged.
     fn version_mesh(project_id: String, number: u32) -> String;
-    /// Makes an earlier version the current one again. Nothing is changed or removed.
-    fn version_revert(project_id: String, number: u32) -> Wire<Version, w::Version>;
-    /// What the contract of a version (the current one by default) still asks the maker.
-    fn questions_list(project_id: String, version: Option<u32>) -> Wire<Vec<Question>, Vec<w::Question>>;
-    /// Exact measurements on the current version, one answer per query.
-    fn measure_run(project_id: String, queries: Vec<Value>) -> Vec<Value>;
-    /// Builds a model script and stores it as the next version if it built.
-    fn model_build(project_id: String, code: String, params: Wire<BTreeMap<String, f64>, BTreeMap<String, w::Num>>, note: String) -> Wire<BuildReport, w::BuildReport>;
-    /// Rebuilds the current version with one size changed. A refused value is a report
-    /// without a version.
-    fn parameter_set(project_id: String, name: String, value: Wire<f64, w::Num>) -> Wire<BuildReport, w::BuildReport>;
-    /// Runs the checks (all, or the named ones) on the current version.
-    fn checks_run(project_id: String, checks: Option<Vec<String>>, sample_ranges: bool) -> Wire<EngineResult, w::EngineResult>;
-    /// Renders PNG views of the current version, optionally cut open.
-    fn views_render(project_id: String, views: Vec<String>, section: Wire<Option<Section>, Option<w::Section>>, size: [u32; 2]) -> Wire<Vec<RenderedView>, Vec<w::RenderedView>>;
+    /// Makes an earlier version on the chat's line the chat's current one again. Nothing is
+    /// changed or removed; a version off the line is refused (`not_on_line`).
+    fn version_revert(project_id: String, chat_id: String, number: u32) -> Wire<Version, w::Version>;
+    /// What the contract of a version still asks the maker.
+    fn questions_list(project_id: String, version: u32) -> Wire<Vec<Question>, Vec<w::Question>>;
+    /// Exact measurements on the chat's current version, one answer per query.
+    fn measure_run(project_id: String, chat_id: String, queries: Vec<Value>) -> Vec<Value>;
+    /// Builds a model script and stores it as the chat's next version if it built.
+    fn model_build(project_id: String, chat_id: String, code: String, params: Wire<BTreeMap<String, f64>, BTreeMap<String, w::Num>>, note: String) -> Wire<BuildReport, w::BuildReport>;
+    /// Rebuilds the chat's current version with one size changed. A refused value is a
+    /// report without a version.
+    fn parameter_set(project_id: String, chat_id: String, name: String, value: Wire<f64, w::Num>) -> Wire<BuildReport, w::BuildReport>;
+    /// Runs the checks (all, or the named ones) on the chat's current version.
+    fn checks_run(project_id: String, chat_id: String, checks: Option<Vec<String>>, sample_ranges: bool) -> Wire<EngineResult, w::EngineResult>;
+    /// Renders PNG views of the chat's current version, optionally cut open.
+    fn views_render(project_id: String, chat_id: String, views: Vec<String>, section: Wire<Option<Section>, Option<w::Section>>, size: [u32; 2]) -> Wire<Vec<RenderedView>, Vec<w::RenderedView>>;
     /// Writes STEP, 3MF or STL files of a version into a folder picked with `folder_pick`.
-    fn export_run(project_id: String, version: Option<u32>, formats: Wire<Vec<ExportFormat>, Vec<w::ExportFormat>>, parts: Option<Vec<String>>, destination: String) -> Wire<Vec<ExportedFile>, Vec<w::ExportedFile>>;
+    fn export_run(project_id: String, version: u32, formats: Wire<Vec<ExportFormat>, Vec<w::ExportFormat>>, parts: Option<Vec<String>>, destination: String) -> Wire<Vec<ExportedFile>, Vec<w::ExportedFile>>;
 
     // ---- snapshots ----
     /// The snapshots of a project, oldest first.
     fn snapshots_list(project_id: String) -> Wire<Vec<Snapshot>, Vec<w::Snapshot>>;
-    /// Names a version (the current one when `version` is null). Changes no version.
-    fn snapshot_create(project_id: String, name: String, version: Option<u32>, note: String) -> Wire<Snapshot, w::Snapshot>;
+    /// Names a version. Changes no version.
+    fn snapshot_create(project_id: String, name: String, version: u32, note: String) -> Wire<Snapshot, w::Snapshot>;
     /// Removes a snapshot's name; the version and its files stay.
     fn snapshot_delete(project_id: String, name: String) -> Wire<Snapshot, w::Snapshot>;
-    /// Makes the snapshot's version the current one again. Nothing is removed.
-    fn snapshot_restore(project_id: String, name: String) -> Wire<Version, w::Version>;
+    /// Makes the snapshot's version the chat's current one again. Nothing is removed; a
+    /// version off the chat's line is refused (`not_on_line`).
+    fn snapshot_restore(project_id: String, chat_id: String, name: String) -> Wire<Version, w::Version>;
     /// Writes a snapshot's files into a new folder below a folder picked with `folder_pick`
     /// under the title "Save snapshot files" (and under no other title).
     fn snapshot_export(project_id: String, name: String, folder: String) -> Wire<SnapshotExport, w::SnapshotExport>;
 
     // ---- preparation, gauges, calibration ----
     /// Lays a version out for printing: orientation of each part, copies, plates.
-    fn prepare_run(project_id: String, version: Option<u32>, options: Wire<PrepareOptions, w::PrepareOptions>) -> Wire<Preparation, w::Preparation>;
+    fn prepare_run(project_id: String, version: u32, options: Wire<PrepareOptions, w::PrepareOptions>) -> Wire<Preparation, w::Preparation>;
     /// The stored layout of a version, if it was prepared.
     fn preparation_get(project_id: String, version: u32) -> Wire<Option<Preparation>, Option<w::Preparation>>;
-    /// Writes gauge plates into a folder picked with `folder_pick`.
-    fn gauge_export(project_id: Option<String>, cards: Wire<Option<Vec<CardRef>>, Option<Vec<w::CardRef>>>, nozzle_id: Option<i64>, destination: String) -> Wire<GaugeExport, w::GaugeExport>;
+    /// Writes gauge plates into a folder picked with `folder_pick`. A project is named with
+    /// the version whose cards are meant.
+    fn gauge_export(project_id: Option<String>, version: Option<u32>, cards: Wire<Option<Vec<CardRef>>, Option<Vec<w::CardRef>>>, nozzle_id: Option<i64>, destination: String) -> Wire<GaugeExport, w::GaugeExport>;
     /// The calibration table of the printer in the settings.
     fn calibration_get() -> Wire<Calibration, w::Calibration>;
     /// Records caliper readings of a printed gauge. The core dates them.
     fn calibration_record(readings: Wire<Vec<GaugeReading>, Vec<w::GaugeReading>>, nozzle_id: Option<i64>) -> Wire<CalibrationUpdate, w::CalibrationUpdate>;
 
     // ---- slicing ----
-    /// Prepares the current version if needed and slices one plate.
+    /// Prepares a version if needed and slices one plate.
     /// With `test_piece`, that test piece of the version, laid out and sliced on its own.
-    fn slice_run(project_id: String, profile: String, plate: Option<u32>, test_piece: Option<String>) -> Wire<SliceOutcome, w::SliceOutcome>;
+    fn slice_run(project_id: String, version: u32, profile: String, plate: Option<u32>, test_piece: Option<String>) -> Wire<SliceOutcome, w::SliceOutcome>;
     /// The newest slice of a version as it is laid out now.
-    fn slice_get(project_id: String, version: Option<u32>) -> Wire<Option<SliceOutcome>, Option<w::SliceOutcome>>;
+    fn slice_get(project_id: String, version: u32) -> Wire<Option<SliceOutcome>, Option<w::SliceOutcome>>;
     /// Every slicer kind of the build, installed or not.
     fn slicers_list() -> Wire<Vec<SlicerInstallation>, Vec<w::SlicerInstallation>>;
     /// Makes a slicer the one in use. `executable` must come from `file_pick`.
@@ -202,10 +215,10 @@ shell_commands! {
     // ---- printing ----
     /// The printers (one, simulated) and the ways a confirmed job can be delivered.
     fn printers_list() -> Wire<Vec<PrinterInfo>, Vec<w::PrinterInfo>>;
-    /// Proposes the sliced file of the current version as a pending print job.
+    /// Proposes the sliced file of a version as a pending print job.
     /// With `test_piece`, from the newest slice of that test piece; without, of the whole
     /// version. A slice of the other kind is never taken.
-    fn print_propose(project_id: String, note: String, test_piece: Option<String>) -> Wire<PrintJob, w::PrintJob>;
+    fn print_propose(project_id: String, version: u32, note: String, test_piece: Option<String>) -> Wire<PrintJob, w::PrintJob>;
     /// The print jobs of a project, newest first.
     fn print_jobs(project_id: String) -> Wire<Vec<PrintJob>, Vec<w::PrintJob>>;
     /// One print job as it is now.
@@ -225,9 +238,9 @@ shell_commands! {
     fn baseline_keep(job_id: String) -> Wire<BaselineKept, w::BaselineKept>;
     /// The hand-off as it is set up now: the folder, its Windows form, what opens a file.
     fn handoff_status() -> Wire<HandOffStatus, w::HandOffStatus>;
-    /// Makes the editable Bambu Studio project of one plate of the current version (plate 1
-    /// by default). Nothing is opened or handed over.
-    fn print_project_make(project_id: String, plate: Option<u32>) -> Wire<EditableProject, w::EditableProject>;
+    /// Makes the editable Bambu Studio project of one plate of a version (plate 1 by
+    /// default). Nothing is opened or handed over.
+    fn print_project_make(project_id: String, version: u32, plate: Option<u32>) -> Wire<EditableProject, w::EditableProject>;
     /// The editable projects of a project, newest first.
     fn print_projects(project_id: String) -> Wire<Vec<EditableProject>, Vec<w::EditableProject>>;
     /// Checks an editable project again and returns what a person must see before it is
@@ -319,10 +332,10 @@ shell_commands! {
     fn doctor_report(skip_self_tests: bool) -> Wire<DoctorReport, w::DoctorReport>;
 
     // ---- the agent ----
-    /// Sends a message to the agent. The run's events arrive on the event stream. With
-    /// `answers` (a report's id) the message must be that report's fix proposal, byte for
-    /// byte, and the run is linked to the report.
-    fn message_send(project_id: String, text: String, answers: Option<String>) -> Wire<MessageStarted, w::MessageStarted>;
+    /// Sends a message to the agent in chat `chat_id`. The run's events arrive on the event
+    /// stream, each with the chat's id. With `answers` (a report's id) the message must be
+    /// that report's fix proposal, byte for byte, and the run is linked to the report.
+    fn message_send(project_id: String, chat_id: String, text: String, answers: Option<String>) -> Wire<MessageStarted, w::MessageStarted>;
     /// Asks a run to stop. False when no such run is in progress.
     fn run_cancel(run_id: String) -> bool;
 

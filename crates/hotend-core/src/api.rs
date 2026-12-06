@@ -23,6 +23,16 @@ pub enum ApiError {
     NotConfigured { message: String, next_step: String },
     /// The project already has a message in progress.
     Busy { message: String, next_step: String },
+    /// Another chat of the project has a message in progress; this chat may not change or
+    /// become the active one until it ends.
+    ChatBusy { message: String, next_step: String },
+    /// `version` is not on the line of the chat that asked to go back to it; a new chat
+    /// from it is the way there.
+    NotOnLine {
+        message: String,
+        next_step: String,
+        version: u32,
+    },
     /// The project has no model yet.
     NoModel { message: String, next_step: String },
     /// A sandboxed engine job failed. `code` is the job error's stable code.
@@ -70,6 +80,8 @@ impl ApiError {
             | Self::InvalidInput { message, .. }
             | Self::NotConfigured { message, .. }
             | Self::Busy { message, .. }
+            | Self::ChatBusy { message, .. }
+            | Self::NotOnLine { message, .. }
             | Self::NoModel { message, .. }
             | Self::Engine { message, .. }
             | Self::Slicer { message, .. }
@@ -88,6 +100,8 @@ impl ApiError {
             | Self::InvalidInput { next_step, .. }
             | Self::NotConfigured { next_step, .. }
             | Self::Busy { next_step, .. }
+            | Self::ChatBusy { next_step, .. }
+            | Self::NotOnLine { next_step, .. }
             | Self::NoModel { next_step, .. }
             | Self::Engine { next_step, .. }
             | Self::Slicer { next_step, .. }
@@ -109,16 +123,18 @@ const NOT_IMPORTABLE_OTHER_WAYS: &str = "Other ways: make the editable Bambu Stu
 const STORAGE: &str = "Check that Hotend's data folder exists, is writable and has free \
                        space, then try again.";
 
-/// The next step of a store refusal that is the caller's to correct: a version off a chat's
-/// line, or a value the store does not take (an archived chat written to, a chat name, the
-/// chat limit). `None` for every other store error.
+/// The next step of a store refusal that is the caller's to correct: a value the store does
+/// not take (an archived chat written to, a chat name, the chat limit). `None` for every
+/// other store error.
 fn chat_refusal(error: &StoreError) -> Option<&'static str> {
     match error {
-        StoreError::NotOnLine { .. } => Some("Start a new chat from that version."),
         StoreError::Invalid(_) => Some("Correct the value and try again."),
         _ => None,
     }
 }
+
+/// The next step of a version off the chat's line.
+const NOT_ON_LINE: &str = "Start a new chat from that version.";
 
 fn modeling(error: &ModelingError, message: String) -> ApiError {
     match error {
@@ -126,6 +142,11 @@ fn modeling(error: &ModelingError, message: String) -> ApiError {
             message,
             next_step: "Reload the project list and pick an existing project or version."
                 .to_owned(),
+        },
+        ModelingError::Store(StoreError::NotOnLine { version }) => ApiError::NotOnLine {
+            message,
+            next_step: NOT_ON_LINE.to_owned(),
+            version: *version,
         },
         ModelingError::Store(store) if chat_refusal(store).is_some() => ApiError::InvalidInput {
             message,
@@ -171,6 +192,11 @@ impl From<&CoreError> for ApiError {
             CoreError::Store(StoreError::NotFound { .. }) => Self::NotFound {
                 message,
                 next_step: "Reload the list and pick an existing item.".to_owned(),
+            },
+            CoreError::Store(StoreError::NotOnLine { version }) => Self::NotOnLine {
+                message,
+                next_step: NOT_ON_LINE.to_owned(),
+                version: *version,
             },
             CoreError::Store(store) if chat_refusal(store).is_some() => Self::InvalidInput {
                 message,
@@ -313,7 +339,7 @@ impl From<&CoreError> for ApiError {
                 message,
                 next_step: "Wait for the running message to finish, or cancel it.".to_owned(),
             },
-            CoreError::ChatBusy => Self::Busy {
+            CoreError::ChatBusy => Self::ChatBusy {
                 message,
                 next_step: "Wait for the other chat's message to finish, or stop it.".to_owned(),
             },
@@ -355,6 +381,40 @@ mod tests {
 
         let missing = ApiError::from(CoreError::Modeling(ModelingError::NoCurrentVersion));
         assert!(matches!(missing, ApiError::NoModel { .. }));
+    }
+
+    /// The other chat's run and a version off the chat's line have kinds of their own, so
+    /// the window can say why and offer a new chat from that version.
+    #[test]
+    fn the_chat_refusals_have_their_own_kinds() {
+        let busy = serde_json::to_value(ApiError::from(CoreError::ChatBusy)).unwrap();
+        assert_eq!(
+            busy,
+            serde_json::json!({
+                "kind": "chat_busy",
+                "message": "Another chat in this project is working. Wait until it finishes or \
+                            stop it.",
+                "next_step": "Wait for the other chat's message to finish, or stop it.",
+            })
+        );
+        for error in [
+            CoreError::Store(StoreError::NotOnLine { version: 7 }),
+            CoreError::Modeling(ModelingError::Store(StoreError::NotOnLine { version: 7 })),
+        ] {
+            let api = ApiError::from(&error);
+            let json = serde_json::to_value(&api).unwrap();
+            assert_eq!(
+                json,
+                serde_json::json!({
+                    "kind": "not_on_line",
+                    "message": "Version 7 is not on this chat's line. Start a new chat from \
+                                version 7.",
+                    "next_step": "Start a new chat from that version.",
+                    "version": 7,
+                })
+            );
+            assert_eq!(serde_json::from_value::<ApiError>(json).unwrap(), api);
+        }
     }
 
     /// A Bambu Connect refusal of a file without the plate preview says what to do in the

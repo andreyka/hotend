@@ -70,9 +70,9 @@ export interface PendingCommands {
   readonly available: boolean;
 
   snapshots_list(projectId: string): Promise<Snapshot[]>;
-  snapshot_create(projectId: string, name: string, version: number | null, note: string): Promise<Snapshot>;
+  snapshot_create(projectId: string, name: string, version: number, note: string): Promise<Snapshot>;
   snapshot_delete(projectId: string, name: string): Promise<Snapshot>;
-  snapshot_restore(projectId: string, name: string): Promise<Version>;
+  snapshot_restore(projectId: string, chatId: string, name: string): Promise<Version>;
   /** `folder` must come from `folder_pick` with the title "Save snapshot files", and no other. */
   snapshot_export(projectId: string, name: string, folder: string): Promise<SnapshotExport>;
 
@@ -166,11 +166,13 @@ export function pendingCommands(client: CoreClient | null): PendingCommands {
   return {
     available: client !== null,
     snapshots_list: carried((core, projectId: string) => core.snapshots_list(projectId)),
-    snapshot_create: carried((core, projectId: string, name: string, version: number | null, note: string) =>
+    snapshot_create: carried((core, projectId: string, name: string, version: number, note: string) =>
       core.snapshot_create(projectId, name, version, note),
     ),
     snapshot_delete: carried((core, projectId: string, name: string) => core.snapshot_delete(projectId, name)),
-    snapshot_restore: carried((core, projectId: string, name: string) => core.snapshot_restore(projectId, name)),
+    snapshot_restore: carried((core, projectId: string, chatId: string, name: string) =>
+      core.snapshot_restore(projectId, chatId, name),
+    ),
     snapshot_export: carried((core, projectId: string, name: string, folder: string) =>
       core.snapshot_export(projectId, name, folder),
     ),

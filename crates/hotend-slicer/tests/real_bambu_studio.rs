@@ -1231,7 +1231,10 @@ async fn the_phone_case_in_tpu_is_sliced_by_the_real_bambu_studio_through_the_co
 
     // The review: the check passes the file; it lists the two TPU lines under the TPU sentence
     // once, and the plan's note on the unstated hardness once.
-    let job = core.print_propose(&case.project, "", None).await.unwrap();
+    let job = core
+        .print_propose(&case.project, None, "", None)
+        .await
+        .unwrap();
     let review = core
         .print_review(&job.id, DeliveryChoice::BambuConnect)
         .await
@@ -1269,7 +1272,7 @@ async fn the_phone_case_in_tpu_is_sliced_by_the_real_bambu_studio_through_the_co
     // entry of the delivery names the three lines the check let through for TPU only.
     let out = tempfile::tempdir().unwrap();
     let job = core
-        .print_propose(&case.project, "export", None)
+        .print_propose(&case.project, None, "export", None)
         .await
         .unwrap();
     let delivery = DeliveryChoice::ExportToFolder {
@@ -1353,7 +1356,9 @@ async fn the_real_bambu_studio_slices_petg_on_every_plate_but_the_cool_plate() {
             .await
             .unwrap();
         assert!(built.version.is_some(), "{:?}", built.result.error);
-        let sliced = core.slice_run(&project, "demo-0.20mm", None, None).await;
+        let sliced = core
+            .slice_run(&project, None, "demo-0.20mm", None, None)
+            .await;
         if plate == "cool" {
             // PLT-1: blocked by the plan, before the slicer runs.
             let error = sliced.unwrap_err().to_string();
@@ -1388,7 +1393,7 @@ async fn the_real_bambu_studio_slices_petg_on_every_plate_but_the_cool_plate() {
             Some("0"),
             "{plate}"
         );
-        let job = core.print_propose(&project, "", None).await.unwrap();
+        let job = core.print_propose(&project, None, "", None).await.unwrap();
         // The G-code check and the review: the file passes the check (its chamber cooling line
         // of the print, `M142 P1 R50 S55 U0 V0.5 O55`, is taken by the row held to PETG jobs)
         // and the reviewed proposal names PETG. A refusal is reported with its line. Nothing
@@ -1460,7 +1465,10 @@ async fn the_real_bambu_studio_takes_pla_on_the_high_temp_and_engineering_plates
                 .await
                 .unwrap();
             assert!(built.version.is_some(), "{:?}", built.result.error);
-            let slice = match core.slice_run(&project, "demo-0.20mm", None, None).await {
+            let slice = match core
+                .slice_run(&project, None, "demo-0.20mm", None, None)
+                .await
+            {
                 Ok(slice) => slice,
                 Err(error) => {
                     stops.push(format!("{material} on {plate}: slice: {error}"));
@@ -1496,7 +1504,7 @@ async fn the_real_bambu_studio_takes_pla_on_the_high_temp_and_engineering_plates
                     "{proof:?} longer than {slice_row:?}"
                 );
             }
-            let job = match core.print_propose(&project, "", None).await {
+            let job = match core.print_propose(&project, None, "", None).await {
                 Ok(job) => job,
                 Err(error) => {
                     stops.push(format!("{material} on {plate}: proposal: {error}"));
@@ -1647,7 +1655,10 @@ async fn the_real_bambu_studio_slices_with_supports_and_the_files_pass_to_review
                 Some(serde_json::json!(place)),
                 "{name}"
             );
-            let slice = match core.slice_run(&project, "demo-0.20mm", None, None).await {
+            let slice = match core
+                .slice_run(&project, None, "demo-0.20mm", None, None)
+                .await
+            {
                 Ok(slice) => slice,
                 Err(error) => {
                     stops.push(format!("{material}, {name}: slice: {error}"));
@@ -1672,7 +1683,7 @@ async fn the_real_bambu_studio_slices_with_supports_and_the_files_pass_to_review
                 .find(|warning| warning.code == "supports_at_edge")
                 .map_or("none", |warning| warning.message.as_str());
             println!("{material}, {name}: supports_at_edge: {edge}");
-            let job = match core.print_propose(&project, "", None).await {
+            let job = match core.print_propose(&project, None, "", None).await {
                 Ok(job) => job,
                 Err(error) => {
                     stops.push(format!("{material}, {name}: proposal: {error}"));
@@ -1771,7 +1782,7 @@ async fn the_real_bambu_studio_takes_a_block_just_under_the_tall_height_to_revie
     let plan = core.print_plan_get(&project, None, None).await.unwrap();
     assert!(plan.blocked.is_none(), "{:?}", plan.blocked);
     let slice = core
-        .slice_run(&project, "demo-0.20mm", None, None)
+        .slice_run(&project, None, "demo-0.20mm", None, None)
         .await
         .unwrap();
     let codes: Vec<&str> = slice
@@ -1781,7 +1792,7 @@ async fn the_real_bambu_studio_takes_a_block_just_under_the_tall_height_to_revie
         .map(|warning| warning.code.as_str())
         .collect();
     assert!(codes.contains(&"print_settings_proven"), "{codes:?}");
-    let job = core.print_propose(&project, "", None).await.unwrap();
+    let job = core.print_propose(&project, None, "", None).await.unwrap();
     core.print_review(&job.id, DeliveryChoice::BambuConnect)
         .await
         .unwrap();
@@ -1791,7 +1802,7 @@ async fn the_real_bambu_studio_takes_a_block_just_under_the_tall_height_to_revie
     let plan = core.print_plan_get(&tall, None, None).await.unwrap();
     assert_eq!(plan.blocked.unwrap().code, "tall_part_unmeasured");
     let error = core
-        .slice_run(&tall, "demo-0.20mm", None, None)
+        .slice_run(&tall, None, "demo-0.20mm", None, None)
         .await
         .unwrap_err();
     match &error {
@@ -1862,7 +1873,7 @@ async fn a_slender_generic_tpu_block_at_level_2_is_sliced_and_proven() {
         assert_eq!(decision(field), value, "{field}");
     }
     let slice = core
-        .slice_run(&project, "demo-0.20mm", None, None)
+        .slice_run(&project, None, "demo-0.20mm", None, None)
         .await
         .unwrap_or_else(|error| panic!("the block was not sliced: {error}"));
     assert!(
@@ -1955,7 +1966,7 @@ async fn the_print_summary_of_a_real_slice_carries_the_files_own_figures() {
     assert_eq!(before.rows.last().unwrap().key, "no_slice");
 
     let slice = core
-        .slice_run(&project, "demo-0.20mm", None, None)
+        .slice_run(&project, None, "demo-0.20mm", None, None)
         .await
         .unwrap_or_else(|error| panic!("the block was not sliced: {error}"));
     let summary = &slice.summary;
@@ -2135,7 +2146,7 @@ async fn a_test_piece_is_sliced_by_the_real_bambu_studio_and_reviewed_apart_from
             .any(|warning| warning.code == "print_settings_proven")
     };
     let whole = core
-        .slice_run(&project, "demo-0.20mm", None, None)
+        .slice_run(&project, None, "demo-0.20mm", None, None)
         .await
         .unwrap_or_else(|error| panic!("the whole part was not sliced: {error}"));
     assert!(proven(&whole), "{:?}", whole.summary.warnings);
@@ -2145,7 +2156,7 @@ async fn a_test_piece_is_sliced_by_the_real_bambu_studio_and_reviewed_apart_from
         .expect("the camera piece is offered");
     assert_eq!(offer.piece.name, "camera");
     let piece = core
-        .slice_run(&project, "demo-0.20mm", None, Some("camera"))
+        .slice_run(&project, None, "demo-0.20mm", None, Some("camera"))
         .await
         .unwrap_or_else(|error| panic!("the test piece was not sliced: {error}"));
     assert!(proven(&piece), "{:?}", piece.summary.warnings);
@@ -2167,7 +2178,7 @@ async fn a_test_piece_is_sliced_by_the_real_bambu_studio_and_reviewed_apart_from
 
     // Proposals by kind: with the piece its file, without it the whole part's.
     let piece_job = core
-        .print_propose(&project, "", Some("camera"))
+        .print_propose(&project, None, "", Some("camera"))
         .await
         .unwrap();
     assert_eq!(piece_job.slice_sha256, piece.summary.sha256);
@@ -2183,7 +2194,7 @@ async fn a_test_piece_is_sliced_by_the_real_bambu_studio_and_reviewed_apart_from
     assert_eq!(facts.piece.label, "Camera opening");
     assert_eq!(review.pieces, ["case_camera"]);
     core.print_cancel(&piece_job.id).await.unwrap();
-    let whole_job = core.print_propose(&project, "", None).await.unwrap();
+    let whole_job = core.print_propose(&project, None, "", None).await.unwrap();
     assert_eq!(whole_job.slice_sha256, whole.summary.sha256);
     let review = core
         .print_review(&whole_job.id, DeliveryChoice::BambuConnect)

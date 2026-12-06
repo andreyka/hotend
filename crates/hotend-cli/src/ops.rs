@@ -81,7 +81,7 @@ pub async fn measure(args: MeasureArgs, data_dir: Option<PathBuf>) -> Result<(),
         .collect::<Result<_, _>>()?;
     let core = open(data_dir).await?;
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
-    let results = core.measure_run(&project.id, queries).await?;
+    let results = core.measure_run(&project.id, None, queries).await?;
     if args.json {
         return print_json(&results);
     }
@@ -834,7 +834,7 @@ pub async fn gauge(args: GaugeArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
         (None, Some(cards))
     };
     let export = core
-        .gauge_export(project.as_deref(), cards, args.nozzle, &args.out)
+        .gauge_export(project.as_deref(), None, cards, args.nozzle, &args.out)
         .await?;
     if args.json {
         return print_json(&export);

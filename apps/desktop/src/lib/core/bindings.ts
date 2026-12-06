@@ -12,63 +12,84 @@ export const commands = {
 	projects_list: (options?: InvokeOptions) => __TAURI_INVOKE<Project[]>("projects_list", undefined, options),
 	/**  A new, empty project. */
 	project_create: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<Project>("project_create", { name }, options),
-	/**  A project with its versions and conversation. */
-	project_get: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectDetail>("project_get", { projectId }, options),
+	/**
+	 *  A project with its versions, its chats, and the conversation and line of one chat.
+	 *  Changes nothing.
+	 */
+	project_get: (projectId: string, chatId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectDetail>("project_get", { projectId, chatId }, options),
+	/**
+	 *  A new chat from a version of the project, with an empty conversation and an
+	 *  optional name.
+	 */
+	chat_create: (projectId: string, fromVersion: number, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Chat>("chat_create", { projectId, fromVersion, name }, options),
+	/**  Renames a chat. */
+	chat_rename: (projectId: string, chatId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<Chat>("chat_rename", { projectId, chatId, name }, options),
+	/**  Archives a chat (`archived`), which makes it read only and hidden, or brings it back. */
+	chat_archive: (projectId: string, chatId: string, archived: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Chat>("chat_archive", { projectId, chatId, archived }, options),
 	/**  The versions of a project, oldest first. */
 	versions_list: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<Version[]>("versions_list", { projectId }, options),
 	/**  A version with the engine's result: parameters, parts, checks. */
 	version_get: (projectId: string, number: number, options?: InvokeOptions) => __TAURI_INVOKE<VersionDetail>("version_get", { projectId, number }, options),
 	/**  The text of a version's `mesh.json`, which three-cad-viewer loads unchanged. */
 	version_mesh: (projectId: string, number: number, options?: InvokeOptions) => __TAURI_INVOKE<string>("version_mesh", { projectId, number }, options),
-	/**  Makes an earlier version the current one again. Nothing is changed or removed. */
-	version_revert: (projectId: string, number: number, options?: InvokeOptions) => __TAURI_INVOKE<Version>("version_revert", { projectId, number }, options),
-	/**  What the contract of a version (the current one by default) still asks the maker. */
-	questions_list: (projectId: string, version: number | null, options?: InvokeOptions) => __TAURI_INVOKE<Question[]>("questions_list", { projectId, version }, options),
-	/**  Exact measurements on the current version, one answer per query. */
-	measure_run: (projectId: string, queries: Value[], options?: InvokeOptions) => __TAURI_INVOKE<Value[]>("measure_run", { projectId, queries }, options),
-	/**  Builds a model script and stores it as the next version if it built. */
-	model_build: (projectId: string, code: string, params: { [key in string]: number }, note: string, options?: InvokeOptions) => __TAURI_INVOKE<BuildReport>("model_build", { projectId, code, params, note }, options),
 	/**
-	 *  Rebuilds the current version with one size changed. A refused value is a report
-	 *  without a version.
+	 *  Makes an earlier version on the chat's line the chat's current one again. Nothing is
+	 *  changed or removed; a version off the line is refused (`not_on_line`).
 	 */
-	parameter_set: (projectId: string, name: string, value: number, options?: InvokeOptions) => __TAURI_INVOKE<BuildReport>("parameter_set", { projectId, name, value }, options),
-	/**  Runs the checks (all, or the named ones) on the current version. */
-	checks_run: (projectId: string, checks: string[] | null, sampleRanges: boolean, options?: InvokeOptions) => __TAURI_INVOKE<EngineResult>("checks_run", { projectId, checks, sampleRanges }, options),
-	/**  Renders PNG views of the current version, optionally cut open. */
-	views_render: (projectId: string, views: string[], section: Section | null, size: [number, number], options?: InvokeOptions) => __TAURI_INVOKE<RenderedView[]>("views_render", { projectId, views, section, size }, options),
+	version_revert: (projectId: string, chatId: string, number: number, options?: InvokeOptions) => __TAURI_INVOKE<Version>("version_revert", { projectId, chatId, number }, options),
+	/**  What the contract of a version still asks the maker. */
+	questions_list: (projectId: string, version: number, options?: InvokeOptions) => __TAURI_INVOKE<Question[]>("questions_list", { projectId, version }, options),
+	/**  Exact measurements on the chat's current version, one answer per query. */
+	measure_run: (projectId: string, chatId: string, queries: Value[], options?: InvokeOptions) => __TAURI_INVOKE<Value[]>("measure_run", { projectId, chatId, queries }, options),
+	/**  Builds a model script and stores it as the chat's next version if it built. */
+	model_build: (projectId: string, chatId: string, code: string, params: { [key in string]: number }, note: string, options?: InvokeOptions) => __TAURI_INVOKE<BuildReport>("model_build", { projectId, chatId, code, params, note }, options),
+	/**
+	 *  Rebuilds the chat's current version with one size changed. A refused value is a
+	 *  report without a version.
+	 */
+	parameter_set: (projectId: string, chatId: string, name: string, value: number, options?: InvokeOptions) => __TAURI_INVOKE<BuildReport>("parameter_set", { projectId, chatId, name, value }, options),
+	/**  Runs the checks (all, or the named ones) on the chat's current version. */
+	checks_run: (projectId: string, chatId: string, checks: string[] | null, sampleRanges: boolean, options?: InvokeOptions) => __TAURI_INVOKE<EngineResult>("checks_run", { projectId, chatId, checks, sampleRanges }, options),
+	/**  Renders PNG views of the chat's current version, optionally cut open. */
+	views_render: (projectId: string, chatId: string, views: string[], section: Section | null, size: [number, number], options?: InvokeOptions) => __TAURI_INVOKE<RenderedView[]>("views_render", { projectId, chatId, views, section, size }, options),
 	/**  Writes STEP, 3MF or STL files of a version into a folder picked with `folder_pick`. */
-	export_run: (projectId: string, version: number | null, formats: ExportFormat[], parts: string[] | null, destination: string, options?: InvokeOptions) => __TAURI_INVOKE<ExportedFile[]>("export_run", { projectId, version, formats, parts, destination }, options),
+	export_run: (projectId: string, version: number, formats: ExportFormat[], parts: string[] | null, destination: string, options?: InvokeOptions) => __TAURI_INVOKE<ExportedFile[]>("export_run", { projectId, version, formats, parts, destination }, options),
 	/**  The snapshots of a project, oldest first. */
 	snapshots_list: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<Snapshot[]>("snapshots_list", { projectId }, options),
-	/**  Names a version (the current one when `version` is null). Changes no version. */
-	snapshot_create: (projectId: string, name: string, version: number | null, note: string, options?: InvokeOptions) => __TAURI_INVOKE<Snapshot>("snapshot_create", { projectId, name, version, note }, options),
+	/**  Names a version. Changes no version. */
+	snapshot_create: (projectId: string, name: string, version: number, note: string, options?: InvokeOptions) => __TAURI_INVOKE<Snapshot>("snapshot_create", { projectId, name, version, note }, options),
 	/**  Removes a snapshot's name; the version and its files stay. */
 	snapshot_delete: (projectId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<Snapshot>("snapshot_delete", { projectId, name }, options),
-	/**  Makes the snapshot's version the current one again. Nothing is removed. */
-	snapshot_restore: (projectId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<Version>("snapshot_restore", { projectId, name }, options),
+	/**
+	 *  Makes the snapshot's version the chat's current one again. Nothing is removed; a
+	 *  version off the chat's line is refused (`not_on_line`).
+	 */
+	snapshot_restore: (projectId: string, chatId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<Version>("snapshot_restore", { projectId, chatId, name }, options),
 	/**
 	 *  Writes a snapshot's files into a new folder below a folder picked with `folder_pick`
 	 *  under the title "Save snapshot files" (and under no other title).
 	 */
 	snapshot_export: (projectId: string, name: string, folder: string, options?: InvokeOptions) => __TAURI_INVOKE<SnapshotExport>("snapshot_export", { projectId, name, folder }, options),
 	/**  Lays a version out for printing: orientation of each part, copies, plates. */
-	prepare_run: (projectId: string, version: number | null, options: PrepareOptions, _options?: InvokeOptions) => __TAURI_INVOKE<Preparation>("prepare_run", { projectId, version, options }, _options),
+	prepare_run: (projectId: string, version: number, options: PrepareOptions, _options?: InvokeOptions) => __TAURI_INVOKE<Preparation>("prepare_run", { projectId, version, options }, _options),
 	/**  The stored layout of a version, if it was prepared. */
 	preparation_get: (projectId: string, version: number, options?: InvokeOptions) => __TAURI_INVOKE<Preparation | null>("preparation_get", { projectId, version }, options),
-	/**  Writes gauge plates into a folder picked with `folder_pick`. */
-	gauge_export: (projectId: string | null, cards: CardRef[] | null, nozzleId: number | null, destination: string, options?: InvokeOptions) => __TAURI_INVOKE<GaugeExport>("gauge_export", { projectId, cards, nozzleId, destination }, options),
+	/**
+	 *  Writes gauge plates into a folder picked with `folder_pick`. A project is named with
+	 *  the version whose cards are meant.
+	 */
+	gauge_export: (projectId: string | null, version: number | null, cards: CardRef[] | null, nozzleId: number | null, destination: string, options?: InvokeOptions) => __TAURI_INVOKE<GaugeExport>("gauge_export", { projectId, version, cards, nozzleId, destination }, options),
 	/**  The calibration table of the printer in the settings. */
 	calibration_get: (options?: InvokeOptions) => __TAURI_INVOKE<Calibration>("calibration_get", undefined, options),
 	/**  Records caliper readings of a printed gauge. The core dates them. */
 	calibration_record: (readings: GaugeReading[], nozzleId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<CalibrationUpdate>("calibration_record", { readings, nozzleId }, options),
 	/**
-	 *  Prepares the current version if needed and slices one plate.
+	 *  Prepares a version if needed and slices one plate.
 	 *  With `test_piece`, that test piece of the version, laid out and sliced on its own.
 	 */
-	slice_run: (projectId: string, profile: string, plate: number | null, testPiece: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SliceOutcome>("slice_run", { projectId, profile, plate, testPiece }, options),
+	slice_run: (projectId: string, version: number, profile: string, plate: number | null, testPiece: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SliceOutcome>("slice_run", { projectId, version, profile, plate, testPiece }, options),
 	/**  The newest slice of a version as it is laid out now. */
-	slice_get: (projectId: string, version: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SliceOutcome | null>("slice_get", { projectId, version }, options),
+	slice_get: (projectId: string, version: number, options?: InvokeOptions) => __TAURI_INVOKE<SliceOutcome | null>("slice_get", { projectId, version }, options),
 	/**  Every slicer kind of the build, installed or not. */
 	slicers_list: (options?: InvokeOptions) => __TAURI_INVOKE<SlicerInstallation[]>("slicers_list", undefined, options),
 	/**  Makes a slicer the one in use. `executable` must come from `file_pick`. */
@@ -76,11 +97,11 @@ export const commands = {
 	/**  The printers (one, simulated) and the ways a confirmed job can be delivered. */
 	printers_list: (options?: InvokeOptions) => __TAURI_INVOKE<PrinterInfo[]>("printers_list", undefined, options),
 	/**
-	 *  Proposes the sliced file of the current version as a pending print job.
+	 *  Proposes the sliced file of a version as a pending print job.
 	 *  With `test_piece`, from the newest slice of that test piece; without, of the whole
 	 *  version. A slice of the other kind is never taken.
 	 */
-	print_propose: (projectId: string, note: string, testPiece: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PrintJob>("print_propose", { projectId, note, testPiece }, options),
+	print_propose: (projectId: string, version: number, note: string, testPiece: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PrintJob>("print_propose", { projectId, version, note, testPiece }, options),
 	/**  The print jobs of a project, newest first. */
 	print_jobs: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<PrintJob[]>("print_jobs", { projectId }, options),
 	/**  One print job as it is now. */
@@ -107,10 +128,10 @@ export const commands = {
 	/**  The hand-off as it is set up now: the folder, its Windows form, what opens a file. */
 	handoff_status: (options?: InvokeOptions) => __TAURI_INVOKE<HandOffStatus>("handoff_status", undefined, options),
 	/**
-	 *  Makes the editable Bambu Studio project of one plate of the current version (plate 1
-	 *  by default). Nothing is opened or handed over.
+	 *  Makes the editable Bambu Studio project of one plate of a version (plate 1 by
+	 *  default). Nothing is opened or handed over.
 	 */
-	print_project_make: (projectId: string, plate: number | null, options?: InvokeOptions) => __TAURI_INVOKE<EditableProject>("print_project_make", { projectId, plate }, options),
+	print_project_make: (projectId: string, version: number, plate: number | null, options?: InvokeOptions) => __TAURI_INVOKE<EditableProject>("print_project_make", { projectId, version, plate }, options),
 	/**  The editable projects of a project, newest first. */
 	print_projects: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<EditableProject[]>("print_projects", { projectId }, options),
 	/**
@@ -215,11 +236,11 @@ export const commands = {
 	/**  What this machine has and lacks. Works even when the core could not start. */
 	doctor_report: (skipSelfTests: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DoctorReport>("doctor_report", { skipSelfTests }, options),
 	/**
-	 *  Sends a message to the agent. The run's events arrive on the event stream. With
-	 *  `answers` (a report's id) the message must be that report's fix proposal, byte for
-	 *  byte, and the run is linked to the report.
+	 *  Sends a message to the agent in chat `chat_id`. The run's events arrive on the event
+	 *  stream, each with the chat's id. With `answers` (a report's id) the message must be
+	 *  that report's fix proposal, byte for byte, and the run is linked to the report.
 	 */
-	message_send: (projectId: string, text: string, answers: string | null, options?: InvokeOptions) => __TAURI_INVOKE<MessageStarted>("message_send", { projectId, text, answers }, options),
+	message_send: (projectId: string, chatId: string, text: string, answers: string | null, options?: InvokeOptions) => __TAURI_INVOKE<MessageStarted>("message_send", { projectId, chatId, text, answers }, options),
 	/**  Asks a run to stop. False when no such run is in progress. */
 	run_cancel: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("run_cancel", { runId }, options),
 	/**  The system's folder picker. Null when the person cancelled. */
@@ -263,7 +284,11 @@ export type AnsweredReport = {
 };
 
 /**  Why a command failed: what happened (`message`) and what the maker can do (`next_step`). */
-export type ApiError = { kind: "not_found"; message: string; next_step: string } | { kind: "invalid_input"; message: string; next_step: string } | { kind: "not_configured"; message: string; next_step: string } | { kind: "busy"; message: string; next_step: string } | { kind: "no_model"; message: string; next_step: string } | { kind: "engine"; code: string; message: string; next_step: string } | { kind: "slicer"; code: string; message: string; next_step: string } | 
+export type ApiError = { kind: "not_found"; message: string; next_step: string } | { kind: "invalid_input"; message: string; next_step: string } | { kind: "not_configured"; message: string; next_step: string } | { kind: "busy"; message: string; next_step: string } | 
+/**  Another chat of the project has a message in progress. */
+{ kind: "chat_busy"; message: string; next_step: string } | 
+/**  `version` is not on the chat's line: offer a new chat from it. */
+{ kind: "not_on_line"; message: string; next_step: string; version: number } | { kind: "no_model"; message: string; next_step: string } | { kind: "engine"; code: string; message: string; next_step: string } | { kind: "slicer"; code: string; message: string; next_step: string } | 
 /**
  *  `reason` is a stable sub-code of some codes: for `not_importable`,
  *  `slice_before_previews` (slicing again is all it takes) or `previews_off`.
@@ -845,6 +870,8 @@ export type MaterialContext = {
 /**  What `message_send` answers. The run's events arrive on the event stream. */
 export type MessageStarted = {
 	run_id: string,
+	/**  The chat the run holds; its events carry the same id. */
+	chat_id: string,
 };
 
 /**
@@ -1398,6 +1425,11 @@ export type Project = {
 	created_at_ms: number,
 	updated_at_ms: number,
 	current_version: number | null,
+	/**
+	 *  The chat a command without a chat acts on: the CLI's and the agent's default. The
+	 *  window names the chat it shows in every call instead.
+	 */
+	active_chat: string,
 };
 
 /**
@@ -1798,7 +1830,9 @@ export type Settings = {
  *  What the shell streams to the window: the core's events, and `lagged` when the window
  *  read too slowly and `missed` events were dropped (read the current state again).
  */
-export type ShellEvent = { channel: "run"; run_id: string; project_id: string; event: RunEvent } | { channel: "print"; job_id: string; project_id: string; simulated: boolean; event: PrintEvent } | 
+export type ShellEvent = { channel: "run"; run_id: string; project_id: string; 
+/**  The chat of the run: the window shows its stream in that chat only. */
+chat_id: string; event: RunEvent } | { channel: "print"; job_id: string; project_id: string; simulated: boolean; event: PrintEvent } | 
 /**  What a printer followed over the local network reported (read-only). */
 { channel: "printer"; status: LanPrinterStatus } | 
 /**  A change of the supervised connection to the printer. */
