@@ -192,6 +192,10 @@ it: the settings, versions that carry a use contract, print layouts and print re
 since. It shows errors instead of refusing the folder. To go back, restore a copy of the data
 folder made before the update.
 
+This release adds chats to the project database (schema 9). An earlier build refuses a data
+folder this release has opened: it says the database is newer than it understands, and
+changes nothing. To go back, restore a copy of the data folder made before the update.
+
 From this release on, stored data is read across builds: a build reads what it knows of data a
 newer build wrote and leaves the rest out; settings saved by an older build lose what it did
 not know, which comes back as its safe default in the newer build; a version made by a newer
@@ -320,11 +324,14 @@ data directory: `--data-dir`, else `HOTEND_DATA_DIR`, else the platform's data f
 | `hotend brief [<project>]` | Prints the printer and material brief exactly as a message sends it to the AI provider: built from your settings and Hotend's own data, sent again only after it changed |
 | `hotend timeline [<project>] [--json]` | How long each step took (runs, tool calls, builds and their phases, preparation, plan, slice, proof, G-code check): totals per kind, then the slowest steps. Kept on this computer only |
 | `hotend chat <project> "<text>" --provider <kind> --model <id> [--secrets keyring\|env\|file]` | Sends a message to the real agent with your key and streams its text and tool calls. Ctrl-C stops it |
+| `hotend chats list [--all]` / `new [--from <n>] [--name <text>]` / `use <chat>` / `rename <chat> <name>` / `archive <chat> [--bring-back]` | A project's chats: each starts from a version and has its own conversation and line of versions. `new` starts one and makes it the active chat; `use` chooses the active chat; an archived chat is hidden and read only |
 | `hotend research status` / `on` / `off` / `source` / ... | Web research: turns it on after a typed `yes`, chooses where it comes from (the AI provider, Keenable, Tavily or off), shows what was found and confirms or rejects its numbers |
 | `hotend key set <provider>` / `hotend key status` | Stores a key (of an AI provider, Keenable or Tavily) in the system keychain (typed at a hidden prompt or piped in, never an argument); shows which keys are set, never the keys |
 
 A project is named by id, by the start of an id, or by name; most commands default to the
-most recently changed project; most take `--json`. Exit codes: 0 done, 1 the outcome is a
+most recently changed project; most take `--json`. A chat is named the same way. Commands that
+act in a chat (`project show`, `build`, `checks`, `param set`, `measure`, `revert`, `snapshot
+restore`, `views`, `chat`) act in the project's active chat unless `--chat` names another. Exit codes: 0 done, 1 the outcome is a
 failure (a model that does not build, a failed check, a job that was not confirmed), 2 the
 command could not run.
 

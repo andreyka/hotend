@@ -123,8 +123,9 @@ How the core (`hotend-core`) keeps this:
 - A data folder that has entries in `projects/` but no `hotend.db` is refused when a core opens
   it, and nothing is created or changed (also no lock file): a new, empty database would show
   none of the projects.
-- The `messages` table holds, per project, the provider-native history the agent returned (opaque
-  to the core) and a plain transcript (user text, assistant text) for the UI. A transcript line
+- The `chat_messages` table holds, per chat, the provider-native history the agent returned
+  (opaque to the core), and the `transcript` table a plain transcript (user text, assistant
+  text) for the UI, each line with its chat. A transcript line
   has `remembered`: false for the lines of a run whose conversation did not reach the stored
   history (the run failed, ended with `stop_reason: "error"`, or was stopped before the agent
   answered), so the next message continues without them. The lines stay in the transcript: they
@@ -171,6 +172,22 @@ How the core (`hotend-core`) keeps this:
   both tables are only ever added: triggers refuse every update and every delete. The
   migration is one way: once a build with it has opened a data folder, an older build
   refuses that folder (it is newer than the older build understands).
+- Migration 9 of the store adds chats: a project holds several conversations, each starting
+  from a version. The table `chats` (`id, project_id, name, start_version, current_version,
+  archived, auto_name, notes_shown_hash, shape_hash, created_at_ms, updated_at_ms`) has one
+  row per chat; the conversation a project had becomes its first chat, named `Main`, whose id
+  is the project's own id and which has no start version (a unique index allows one). A chat
+  keeps its id, project and start version, and is never removed (triggers). `chat_messages`
+  (`chat_id, provider, history_json, updated_at_ms`) replaces `messages`, which is dropped.
+  `versions`, `transcript` and `projects` gain `chat_id`, `chat_id` and `active_chat`; an
+  empty `chat_id` means the project's first chat (rows from before chats). The web research
+  notes' two hashes move from `project_research` to the chat. A chat's line is the versions
+  it made and its start version with all of that version's ancestors; its current version
+  moves along that line only (`StoreError::NotOnLine` otherwise). The project's
+  `current_version` is always its active chat's: both are written in one transaction. An
+  archived chat is read only and never active, and the last chat that is not archived
+  cannot be archived. A chat name is one line of visible characters, 1 to 80 characters,
+  and a project has at most 200 chats. The migration is one way, like migration 8.
 
 Stored data across builds. A new stored field has a serde default that is its safe value. An
 older build reads what it knows and leaves the rest out: at four places only, the settings row,
@@ -3442,32 +3459,36 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 
 | Command | Arguments | Result |
 | --- | --- | --- |
-| `projects_list` | | `Vec<Project {id, name, created_at_ms, updated_at_ms, current_version}>`, most recently changed first |
+| `projects_list` | | `Vec<Project {id, name, created_at_ms, updated_at_ms, current_version, active_chat}>`, most recently changed first; `current_version` is the active chat's |
 | `project_create` | `name` | `Project` |
-| `project_get` | `project_id` | `ProjectDetail {project, versions, transcript}`; a transcript line is `{id, run_id, role, text, at_ms, remembered}` (section 1) |
+| `project_get` | `project_id`, `chat_id: Option` (default: the active chat) | `ProjectDetail {project, versions, transcript, chats, chat, line}`: every version of the project, the chats (`Chat {id, project_id, name, start_version, current_version, archived, auto_name, created_at_ms, updated_at_ms}`, last changed first), and the chat's transcript and line (version numbers, oldest first); a transcript line is `{id, run_id, role, text, at_ms, remembered}` (section 1). Showing a chat never makes it the active one |
+| `chat_create` | `project_id`, `from_version`, `name: Option` | `Chat`: a chat from that version, with an empty conversation and that version current; it becomes the active chat. Without a name Hotend names it "From version N", then after its first message. Refused while a run goes in the project (`chat_busy`, or `busy` in the same chat) |
+| `chat_rename` | `project_id`, `chat_id`, `name` | `Chat`; Hotend no longer names it. Allowed while a run goes |
+| `chat_archive` | `project_id`, `chat_id`, `archived` | `Chat`: archived (hidden, read only) or brought back. Archiving the active chat makes the most recently changed other chat active. Archiving is refused while a run goes in the project; bringing back is free. The last chat that is not archived cannot be archived (`invalid_input`) |
+| `chat_use` | `project_id`, `chat_id` | `Chat`: makes it the active chat, with its own current version (the command line's `chats use`; the window names the chat in each call instead). Refused for an archived chat, and while a run goes in another chat |
 | `versions_list` | `project_id` | `Vec<Version {project_id, number, created_at_ms, parent, origin, note, status, code_sha256, params}>`, oldest first |
 | `version_get` | `project_id`, `number` | `VersionDetail {version, dir, result, printability, verdict_rows, print_rows, proven?}` (`result` is the engine result, section 3.3; `printability` the stored print verdict, `verdict_rows` its rows people read and `print_rows` what the core shows of the version, below; `proven` the guesses a person's own report of a print proves, section 8.2, "Reports of a print", absent when none) |
 | `version_mesh` | `project_id`, `number` | the bytes of `mesh.json` |
-| `version_revert` | `project_id`, `number` | `Version`: that version is the current one again; nothing is changed or removed, the next build continues from it |
+| `version_revert` | `project_id`, `chat_id: Option`, `number` | `Version`: that version is the chat's current one again; nothing is changed or removed, the next build continues from it. A version off the chat's line is refused with `not_on_line` |
 | `questions_list` | `project_id`, `version: Option<u32>` (default: the current one) | `Vec<Question {requirement, text}>`: what the contract asks the user (section 4.1) |
-| `measure_run` | `project_id`, `queries: Vec<JSON object>` (section 3.2 `measure`) | `Vec<JSON object>`, one answer per query, in order |
-| `model_build` | `project_id`, `code`, `params`, `note` | `BuildReport {version: Option<Version>, result, printability, verdict_rows, print_rows}`; the same path as the `write_model_code` tool. `printability`, `verdict_rows` and `print_rows` (below) are absent when the model script failed |
-| `parameter_set` | `project_id`, `name`, `value` | `BuildReport`; a refused value is a report without a version. A guessed size outside its declared range is refused with `result.error.message` "<label> goes from <min> to <max> <unit>. That range is Hotend's own choice for a guess: ask Hotend to widen it." (`hotend_core::guesses::range_refusal`); every other refusal keeps the engine's message, and the assistant's `set_parameter` always does |
-| `checks_run` | `project_id`, `checks: Option<Vec<String>>`, `sample_ranges` | the engine result of a check-only build of the current version |
-| `views_render` | `project_id`, `views`, `section: Option<Section>`, `size` | `Vec<RenderedView {name, png}>` of the current version; as JSON `png` is base64 |
+| `measure_run` | `project_id`, `chat_id: Option`, `queries: Vec<JSON object>` (section 3.2 `measure`) | `Vec<JSON object>`, one answer per query, in order |
+| `model_build` | `project_id`, `chat_id: Option`, `code`, `params`, `note` | `BuildReport {version: Option<Version>, result, printability, verdict_rows, print_rows}`; the same path as the `write_model_code` tool. `printability`, `verdict_rows` and `print_rows` (below) are absent when the model script failed |
+| `parameter_set` | `project_id`, `chat_id: Option`, `name`, `value` | `BuildReport`; a refused value is a report without a version. A guessed size outside its declared range is refused with `result.error.message` "<label> goes from <min> to <max> <unit>. That range is Hotend's own choice for a guess: ask Hotend to widen it." (`hotend_core::guesses::range_refusal`); every other refusal keeps the engine's message, and the assistant's `set_parameter` always does |
+| `checks_run` | `project_id`, `chat_id: Option`, `checks: Option<Vec<String>>`, `sample_ranges` | the engine result of a check-only build of the chat's current version |
+| `views_render` | `project_id`, `chat_id: Option`, `views`, `section: Option<Section>`, `size` | `Vec<RenderedView {name, png}>` of the chat's current version; as JSON `png` is base64 |
 | `export_run` | `project_id`, `version: Option<u32>`, `formats`, `parts: Option<Vec<String>>`, `destination` folder | `Vec<ExportedFile {format, part, path, bytes, sha256}>` |
 | `snapshot_create` | `project_id`, `name`, `version: Option<u32>` (default: the current one), `note` | `Snapshot {id, project_id, name, version, note, created_at_ms, printed_job_id, printed_sha256}` (below, "Snapshots"); refused (`invalid_input`) for a name taken in the project or not one plain line of 1 to 80 characters, a note over 500, (`not_found`) for a version the project does not have, (`no_model`) without a current version |
 | `snapshots_list` | `project_id` | `Vec<Snapshot>`, oldest first |
 | `snapshot_delete` | `project_id`, `name` | `Snapshot` as it was: the name is removed, its version and every file stay |
-| `snapshot_restore` | `project_id`, `name` | `Version`: the snapshot's version is the current one again (`version_revert`); the later versions stay, and the next build has it as its `parent` |
+| `snapshot_restore` | `project_id`, `chat_id: Option`, `name` | `Version`: the snapshot's version is the chat's current one again (`version_revert`, so a version off the chat's line is refused with `not_on_line`); the later versions stay, and the next build has it as its `parent` |
 | `snapshot_export` | `project_id`, `name`, `folder` (an existing folder, as an absolute path, that the person chose) | `SnapshotExport {snapshot, folder, files: [{kind: "step" \| "3mf" \| "printed" \| "manifest", source: "copied" \| "exported" \| "written", path, bytes, sha256}], printed: Option<PrintedFile {job_id, delivery, status, file_name, sha256}>, printed_missing: Option<MissingPrinted {job_id, sha256, message}>}`: the files written into a new folder `<folder>/<project> - <snapshot> (v<n>)/` (below); refused (`invalid_input`) when that folder already exists |
 | `prepare_run` | `project_id`, `version: Option<u32>`, `PrepareOptions {copies: {part: n}, orientations: {part: "+x" \| "-x" \| "+y" \| "-y" \| "+z" \| "-z"}, test_piece: Option<region>}` | `Preparation` (section 1): the version laid out for the printer and material in the settings; stored with the version, replacing an earlier one. With `test_piece`, that test piece of the version alone, one copy, stored under `prepare-test/<region>/` (section 4.1, "Test pieces"); copies or orientations with it, or a piece the version does not offer, are `invalid_input` |
 | `preparation_get` | `project_id`, `version` | `Option<Preparation>` |
-| `slice_run` | `project_id`, `profile`, `plate: Option<u32>`, `test_piece: Option<region>` | `SliceOutcome {record: SliceRecord, summary: SliceSummary, preparation: Preparation, output_path, summary_rows, print_rows, test_piece_offer}` (`test_piece_offer`, present after a slice of the whole version when the core offers a test piece: `{piece: {name, label, part}, share, grams, others}`; with `test_piece`, the piece is laid out and sliced on its own and `record.job.test_piece` names it; section 4.1, "Test pieces") (`record.job` is `{plate, printer_id, material: {id, family}, pieces, prepared_at_ms, made_for, ...}`: what was sliced, with the plate of the layout and what it was made for; `summary_rows` the version's print summary alone and `print_rows` what the core shows of it, below); prepares first when needed (section 6). Errors: `not_configured`, `failed_checks`, `no_plate`, the slicer's codes |
+| `slice_run` | `project_id`, `version: Option<u32>` (default: the active chat's current one), `profile`, `plate: Option<u32>`, `test_piece: Option<region>` | `SliceOutcome {record: SliceRecord, summary: SliceSummary, preparation: Preparation, output_path, summary_rows, print_rows, test_piece_offer}` (`test_piece_offer`, present after a slice of the whole version when the core offers a test piece: `{piece: {name, label, part}, share, grams, others}`; with `test_piece`, the piece is laid out and sliced on its own and `record.job.test_piece` names it; section 4.1, "Test pieces") (`record.job` is `{plate, printer_id, material: {id, family}, pieces, prepared_at_ms, made_for, ...}`: what was sliced, with the plate of the layout and what it was made for; `summary_rows` the version's print summary alone and `print_rows` what the core shows of it, below); prepares first when needed (section 6). Errors: `not_configured`, `failed_checks`, `no_plate`, the slicer's codes |
 | `slice_get` | `project_id`, `version: Option<u32>` | `Option<SliceOutcome>`: the newest slice of the version as it is laid out now |
 | `slicers_list` | | `Vec<SlicerInstallation>` (section 6): every slicer kind of the build, installed or not, with the printers it serves |
 | `slicer_choose` | `kind`, `executable: Option<path>` | `Settings`: stores the program for that kind (when given) and, when the printer in the settings is sliced by another slicer, switches to the first printer this one serves (`prusa-slicer` -> `prusa-mk4s`) |
-| `gauge_export` | `project_id: Option`, `cards: Option<Vec<CardRef {card, args}>>`, `nozzle_id: Option`, `destination` folder | `GaugeExport {gauges, plates, unplaced, warnings, files: [{plate, kind: "3mf" \| "view", path}]}`: the gauge plate of the given cards, or of the cards the project's current version uses |
+| `gauge_export` | `project_id: Option`, `version: Option` (only with a project; default: the active chat's current one), `cards: Option<Vec<CardRef {card, args}>>`, `nozzle_id: Option`, `destination` folder | `GaugeExport {gauges, plates, unplaced, warnings, files: [{plate, kind: "3mf" \| "view", path}]}`: the gauge plate of the given cards, or of the cards the project's current version uses |
 | `calibration_get` | | `Calibration {printer_id, table: Option<JSON>}` (section 4.2) for the printer in the settings |
 | `calibration_record` | `readings: Vec<GaugeReading {feature: "hole" \| "peg", drawn, measured}>`, `nozzle_id: Option` | `CalibrationUpdate {printer_id, material_id, nozzle_id, measured_at, changes, entry_provenance, table}`; `measured_at` is the core's clock (RFC 3339, UTC), never the caller's |
 | `baseline_list` | | `Vec<ProvenBaseline {printer_id, plate_type, material_id, printed_on, source, values, recorded_at_ms}>`: the usable proven baselines of the data folder (below, "Proven baselines") |
@@ -3476,7 +3497,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `baseline_remove` | `printer_id`, `plate_type`, `material_id` | `BaselineRemoval {removed: Option<ProvenBaseline>, invalid: Vec<InvalidBaseline>}`: every record of the three is removed, the usable one and any that cannot be used; both empty when there was none |
 | `baseline_remove_invalid` | | `Vec<InvalidBaseline>`: every record that cannot be used on its own (those `baseline_invalid` lists, a record without a printer, plate or material among them, but not the copies of a key recorded twice) is removed, and only those; usable records are written back as they were. Empty, and nothing written, when there was none |
 | `printers_list` | | `Vec<PrinterInfo {id, name, model, serial, simulated, state: PrinterState, deliveries: Vec<DeliveryInfo>}>`. `DeliveryInfo {kind, name, enabled, disabled_reason, sends_file, starts_print, controls_print, live_status, reports_result, can, cannot, cost, needs}` lists only the ways this build can deliver, by the `kind` a `DeliveryChoice` names (`simulated_printer`, `bambu_connect`, `export_to_folder`), each in the words of its own `capabilities()` (section 9, "Delivery"). A way that is not built, such as direct control of a real printer, has no entry. `bambu_connect` has `enabled: false` and a `disabled_reason` on every host while the hand-off folder chosen in the settings cannot be used (missing, not a folder, under WSL not on a Windows drive, a comma in its Windows path), and under WSL while none is chosen |
-| `print_propose` | `project_id`, `note`, `test_piece: Option<region>` | `PrintJob` with `status: "pending"`, bound to the SHA-256 of the current version's sliced file: the newest slice of the whole version, or with `test_piece` of that piece; never one of the other kind (section 4.1, "Test pieces") |
+| `print_propose` | `project_id`, `version: Option<u32>` (default: the active chat's current one), `note`, `test_piece: Option<region>` | `PrintJob` with `status: "pending"`, bound to the SHA-256 of the current version's sliced file: the newest slice of the whole version, or with `test_piece` of that piece; never one of the other kind (section 4.1, "Test pieces") |
 | `print_jobs` | `project_id` | `Vec<PrintJob>`, newest first |
 | `print_status` | `job_id` | `PrintJob {id, project_id, version, slice_sha256, note, status, delivery, created_at_ms, updated_at_ms, detail: {simulated, phase, headline, progress_percent, remaining_minutes, message, problems, findings, link, path, layers, printer_end}, outcome?, outcomes_count?, reportable, asks_report?, report_rows?, fit_followups?, baseline_offer?, fix_request?}`. `outcome` is the newest report of how the print came out (`{id, outcome, defects, rows: [{ref, answer, measured?, printed?}], words, simulated, test_piece, created_at_ms}`) and `outcomes_count` how many there are (both absent before one); `reportable` is true while the job takes a report; `asks_report` is true when the window asks for a report of it now (section 8.2, "Reports of a print"); `report_rows` (`[{ref, kind: fit|size|question|use, label, value, unit}]`, only while it does) are the fits and guesses of its decision, and the characteristics of the printed version's use contract, that a report can answer about; `fit_followups` (`[{requirement, label, answer, sizes: [{name, label, value, unit, measured}], test_piece}]`) say what follows each fit the newest report calls too tight or too loose; `fix_request` (`{report_id, message, measure_first, asked}`) is the fix proposal under the newest report (section 8.2). `print_jobs` fills `report_rows` and `fit_followups` only for the jobs the Print panel can show a form for: the newest job, and up to three more, the newest jobs of a real printer that take a report and have none; every other job of the list carries `outcome`, `outcomes_count` and `reportable` only. `print_status` of one job always fills them |
 | `print_review` | `job_id`, `DeliveryChoice` (`{"kind": "simulated_printer"}`, `{"kind": "bambu_connect"}` or `{"kind": "export_to_folder", "folder"}`) | `PrintReview {job, delivery, simulated, printer, summary: PrintSummary, review_text, warnings, plate_previews_by_hotend, spools, test_piece, guesses, proven?}`: the confirmation summary and the text a person confirms, both computed from the sliced file (section 8.2); `test_piece` (`{piece: {name, label, part}, share_of_full_time, note}`) for a job sliced from a test piece, else `null`; `guesses` the version's guesses no report of a print proves and `proven` those one does (section 8.2, "Reports of a print") |
@@ -3489,7 +3510,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `print_history_reset` | the same three ids | `PrintHistory` after a restart: reports made before it no longer raise the sticking level; they are kept, and the restart is audited (`print`/`history_reset`). Not a tool of the assistant |
 | `print_outcome_record` | `job_id`, `PrintOutcomeInput {outcome, defects, rows, words}` | `PrintJob` with the report added (section 8.2, "Reports of a print"); `invalid_input`, naming the field first, for a report the job does not take. Not a tool of the assistant |
 | `handoff_status` | | `HandOffStatus {host, chosen, folder, windows_folder, problem, opener, opens}`: the Bambu Connect hand-off as it is set up now |
-| `print_project_make` | `project_id`, `plate: Option` | `EditableProject` (section 8.2) |
+| `print_project_make` | `project_id`, `version: Option`, `plate: Option` | `EditableProject` (section 8.2) |
 | `print_projects` | `project_id` | `Vec<EditableProject>`, newest first |
 | `print_project_review` | `project_export_id`, `ProjectDestination` (`{"kind": "bambu_studio"}` or `{"kind": "folder", "folder"}`) | `ProjectReview {project, destination, file_name, handoff, review_text, warnings, notice}`; a folder destination is answered as its canonical path (on Windows without the `\\?\` prefix), and the review text names where the project goes. Refused before any dialog when the folder's path would not show as what it is on one line: a control character, any white space but the plain space (a tab, a line break, U+2028, U+2029, a no-break or ideographic space) or an invisible or bidirectional format character (U+200B to U+200F, U+202A to U+202E, U+2060 to U+206F, U+FEFF and the rest of Unicode's Cf) — `delivery_failed` for a folder, `handoff_folder` for the hand-off folder |
 | `print_project_deliver` | a `&ConfirmationAuthority`, `project_export_id`, `shown` | `EditableProject` as handed over; refused (`project_stale`) when the plate's print plan changed since the review, and (`delivery_failed`, "review the project again") when the review text said that nothing opens the project and the opener now would, or the other way round |
@@ -3512,7 +3533,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `search_key_delete` | `SearchService` | nothing |
 | `search_key_status` | `SearchService` | `bool`: whether a key is stored |
 | `doctor_report` | `skip_self_tests` | `DoctorReport {ok, hotend, debug_build, checks: [{id, label, status, required, detail, fix}], sandbox, slicers, keys_from_environment}` (section 8.1; `keys_from_environment` lists the providers whose key the store in use reads from the environment, where it wins over a stored key: only with the environment and file stores); `hotend_core::doctor::report` gives the same without an open core |
-| `message_send` | `project_id`, `text`, `answers?` | `MessageRun {run_id}` (`answers`, a report's id, only with that report's fix proposal: section 8.2, "A fix in one action"), a stream of `RunEvent`: `{"kind": "agent", "event"}`, then one of `{"kind": "finished", "stop_reason", "error"}` or `{"kind": "failed", "code", "message"}` |
+| `message_send` | `project_id`, `chat_id: Option` (default: the active chat), `text`, `answers?` | `MessageRun {run_id, chat_id}` (`answers`, a report's id, only with that report's fix proposal: section 8.2, "A fix in one action"), a stream of `RunEvent`: `{"kind": "agent", "event"}`, then one of `{"kind": "finished", "stop_reason", "error"}` or `{"kind": "failed", "code", "message"}` |
 | `run_cancel` | `run_id` | whether the run was still going |
 
 **Print verdict (`BuildReport.printability`).** Worked out after every build that made a
@@ -3673,8 +3694,8 @@ change.
 
 **Errors.** Every command fails with `CoreError`; the interface receives `ApiError`
 (`From<CoreError>`), a tagged enum of plain data: `{"kind", "message", "next_step"}` with
-`kind` one of `not_found`, `invalid_input`, `not_configured`, `busy`, `no_model`, `secrets`,
-`storage`, `internal`, or with a stable `code` as well: `engine` (the job codes of section
+`kind` one of `not_found`, `invalid_input`, `not_configured`, `busy`, `chat_busy`,
+`not_on_line`, `no_model`, `secrets`, `storage`, `internal`, or with a stable `code` as well: `engine` (the job codes of section
 3.1), `slicer` (section 6), `agent`, and `print` (`not_pending`, `slice_changed`,
 `plan_changed`, `gcode_rejected`, `not_reviewed`, `summary_mismatch`, `bed_type_not_chosen`,
 `plate_changed`, `unsupported`, `no_spool`, `delivery_failed`, `handoff_folder`,
@@ -3698,12 +3719,16 @@ left out of the JSON when there is none.
 `slice_changed` is a sliced file that is missing or not the proposed one, or a version laid
 out again after it was sliced; `plan_changed` is a job whose plate's print plan (the
 settings, the spool, the nozzle or the proven baseline) changed after it was sliced (section
-8.2). Both mean: slice again; the window says which. `message` says what happened and
-`next_step` what the user can do; neither ever contains a key.
+8.2). Both mean: slice again; the window says which. `chat_busy` is a call refused because a
+run goes in another chat of the project (next step: wait for it or stop it); `not_on_line`
+carries `version` as well, a step back to a version off the chat's line (next step: "Start a
+new chat from that version."). `message` says what happened and `next_step` what the user
+can do; neither ever contains a key.
 
 **Events.** `Core::events()` subscribes to one broadcast channel of `CoreEvent`, a tagged
-enum: `{"channel": "run", "run_id", "project_id", "event": RunEvent}` for every event of every
-agent run (the same values `message_send` streams), and `{"channel": "print", "job_id",
+enum: `{"channel": "run", "run_id", "project_id", "chat_id", "event": RunEvent}` for every
+event of every agent run, with the chat it was sent in (the same values `message_send`
+streams; the job runner's notices inside a run are among them), and `{"channel": "print", "job_id",
 "project_id", "simulated", "event": PrintEvent}` with `PrintEvent` one of `{"type": "status",
 "job": PrintJob}`, `{"type": "phase", "phase", "headline"}`, `{"type": "progress", "percent",
 "remaining_minutes"}`, `{"type": "problem", "problem": {message, raw_code, meaning, blocking,
@@ -3714,7 +3739,7 @@ current state.
 the agent's tool list and `Core::simulated_printer_wire_log()` what the simulated printer
 received; both are for tests and the demo.
 
-One run per project at a time (`busy` otherwise). Provider keys live in the OS keychain
+One run per project at a time (`busy` in its own chat, `chat_busy` in another). Provider keys live in the OS keychain
 (service `hotend`, entry `provider-key.<kind>`); with `HOTEND_SECRETS=env` set, the core
 instead reads them from the providers' usual environment variables (`ANTHROPIC_API_KEY`,
 `OPENAI_API_KEY`, `GOOGLE_API_KEY` or `GEMINI_API_KEY`, `OPENROUTER_API_KEY`) and cannot
@@ -3916,13 +3941,17 @@ checks its stored record, before the slicer runs:
 
 `hotend` is a thin layer over the methods above; it holds no logic of its own beyond
 choosing a project, asking at the terminal and printing. Most commands take `--project` and
-`--json`.
+`--json`. `project show`, `build`, `param set`, `revert`, `snapshot restore`, `checks`,
+`measure`, `views` and `chat` act in the project's active chat, or in the one `--chat` names
+(showing it changes nothing; a change in it makes it the active chat, as in the core). A step back off the chat's line exits with 2, and its message adds
+"`hotend chats new --from <n>` starts one."
 
 | Command | Facade |
 | --- | --- |
 | `doctor [--json]` | `hotend_core::doctor::report`, plus the row for the stand-in slicer |
 | `demo [--out <dir>] [--simulate-print]` | the whole loop, see below |
-| `project new\|list\|show` | `project_create`, `projects_list`, `project_get` + `print_jobs` |
+| `project new\|list\|show [--chat <chat>]` | `project_create`, `projects_list`, `project_get` + `print_jobs`; `show` names the chat it shows, and its JSON adds `chats`, `chat` and `line` |
+| `chats list [--all]`, `chats new [--from n] [--name text]`, `chats use <chat>`, `chats rename <chat> <name>`, `chats archive <chat> [--bring-back]` | `project_get` (its `chats`; the active one marked, archived ones with `--all`), `chat_create` (default: from the active chat's current version), `chat_use`, `chat_rename`, `chat_archive`. A chat is named by id, by name or by the start of its id (8 characters at least) |
 | `build <model.py> [--param name=value]` | `model_build` |
 | `param set <name> <value>` | `parameter_set` |
 | `versions`, `revert <n>` | `versions_list` (the table's `from` column is each version's `parent`), `version_revert` |
@@ -4517,7 +4546,9 @@ section 8 with these differences:
 | `settings_set` (hand-off folder) | a `handoff_folder` other than the stored one must be a folder the person picked with `folder_pick` in this session under the hand-off picker's own title, "Choose the Bambu Connect hand-off folder" (granted as `Picked::HandOffFolder`); a folder picked under any other title, an export's for instance, is refused (`invalid_input`, "was not chosen as the Bambu Connect hand-off folder", with "Choose the hand-off folder with its Choose button in Settings, Printer."); `null` clears it |
 | `print_project_review` | a `folder` destination needs a picked folder; refused with `busy` while a confirmation dialog is open |
 | `print_project_confirm` | arguments `project_export_id` and `ProjectDestination` only, answer `{confirmed: bool, project: EditableProject}`. Like `print_confirm` it reviews the project itself, shows the native dialog (title "Save this project and open it in Bambu Studio?", "Save this project for Bambu Studio?" with the stand-in opener, or "Save this Bambu Studio project?" for a folder), puts the `review_text` below the heading "What Hotend checked of this project. This is what you confirm:", and calls `print_project_deliver` only on the confirming button, with the dialog's body. There is no `print_project_deliver` command |
-| `message_send` | `project_id`, `text`, `answers` (`null`, or a report's id for its fix proposal) -> answers `{run_id}` only; the run's events arrive on the event stream |
+| `message_send` | `project_id`, `chat_id`, `text`, `answers` (`null`, or a report's id for its fix proposal) -> answers `{run_id, chat_id}` only; the run's events arrive on the event stream |
+| the commands of a chat | `chat_id` is required (`chatId` on the wire) for `project_get`, `message_send`, `parameter_set`, `model_build`, `version_revert`, `snapshot_restore`, `measure_run`, `checks_run` and `views_render`, and `version` for `slice_run`, `slice_get`, `prepare_run`, `export_run`, `questions_list`, `snapshot_create`, `print_project_make`, `print_propose`, and `gauge_export` when it names a project (`gauge_export` refuses a version without a project, and a project without a version). A call without them is refused before anything runs (`invalid_input`) |
+| `chat_create`, `chat_rename`, `chat_archive` | as in section 8. Commands of the table with their permission names, not granted to the window yet: no screen calls them |
 | `doctor_report` | also answers when the core could not be opened |
 | `folder_pick`, `file_pick` | `title` -> the path picked in the system's dialog, or `null`. The only source of paths the shell accepts, each for what it was picked as (a folder to write into, the hand-off folder, or a slicer program). A folder picked under exactly "Choose the Bambu Connect hand-off folder" (`grants::HANDOFF_TITLE`, the window's `H.handoff.pickTitle`) is granted as the hand-off folder and as nothing else, so it is not a folder for an export either; a folder picked under exactly "Save snapshot files" (`grants::SNAPSHOT_TITLE`) is granted as the snapshot export folder and as nothing else; a folder picked under any other title is a folder to write into and never the hand-off or snapshot folder. The dialog shows `title` only when it is one of the interface's own picker titles (`grants.rs`: `FOLDER_TITLES`, and "Choose the <slicer> program" for a known slicer); any other text is replaced by "Choose a folder" or "Choose a slicer program" |
 | `open_link` | `link`, one of `anthropic_keys`, `openai_keys`, `google_keys`, `openrouter_keys`, `ollama_download` -> nothing. The shell holds the address; it opens `https` addresses of the listed hosts only, in the system browser. The window cannot pass an address |

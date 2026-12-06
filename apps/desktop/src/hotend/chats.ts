@@ -1,6 +1,6 @@
 // The chat the window shows in each project: the window's own view state, kept in its
 // storage across restarts and never in the store. Showing a chat writes nothing in the
-// core; the core's active chat changes only when a chat is made or used.
+// core; the core's active chat is the one last made, used or changed in.
 import type { Chat, ProjectDetail } from "@/lib/core";
 
 import type { RunState } from "./run";

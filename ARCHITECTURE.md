@@ -224,6 +224,13 @@ sequenceDiagram
    another chat the active one. A new chat, a change of chat, archiving the active chat, and
    a message, an edit, a revert or a restore in another chat are refused as busy. Viewing,
    slicing, preparing, exporting and the print plan stay free.
+
+   The window names the chat in every call that acts in one, and the version in every call
+   that acts on one; a call without them is refused. Which chat it shows is the window's
+   own view state per project, kept in the window's storage and never in the store: showing
+   a chat writes nothing. The core's active chat is the one last made, used or changed: a
+   message, an edit, a revert or a restore in a chat makes it the active one. A run's events carry its chat, and the window shows the stream in that chat only.
+   The command line acts in the active chat unless `--chat` names another.
 7. **Design review, optional.** On the person's click, after their agreement, the core sends
    one request with no tools to the person's own model: pictures and sections of the version,
    the use contract's rows and the person's own messages, nothing else of the project. The
@@ -312,8 +319,7 @@ that a newer build wrote, and leaves the rest out; every other error in stored d
 before, and input from the engine, the agent or a caller is still refused on an unknown field.
 A change to the store's tables is one way: an older build refuses a data folder a newer one
 has opened, and going back means restoring a copy of the folder made before. This release
-changed no table, but it stores fields that an earlier release reads strictly, so going back
-from it also means restoring a copy.
+changes the tables (migration 9, chats), so an earlier build refuses a folder it has opened.
 
 Keys are not in the data folder. They live in the OS keychain or, if you choose, in the
 environment or in a file of your own that only the core reads.
