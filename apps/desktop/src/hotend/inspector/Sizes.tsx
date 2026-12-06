@@ -17,6 +17,7 @@ import type { EngineResult, ProvenGuess } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
 import { ApiErrorCard, Flash, SectionLabel, StatusIcon } from "../bits";
+import { chatLock } from "../chats";
 import { useHotend } from "../context";
 import { partWords, plain, sized, unitLabel } from "../format";
 import { outOfRange, percentOf, sizesOf, snapped, spanOf, stepOf, type Size, type SizeSpan } from "../sizes";
@@ -460,6 +461,7 @@ export function Sizes({
   proven?: readonly ProvenGuess[];
 }) {
   const running = useHotend((state) => state.run?.status === "running");
+  const chatLocked = useHotend(chatLock);
   const talk = useHost(canTalk);
   const openSize = useStudioUi((state) => state.openSize);
   const [showFixed, setShowFixed] = useState(false);
@@ -469,7 +471,7 @@ export function Sizes({
   const measure = sizes.filter((size) => size.group === "measure" && !proven.some((entry) => entry.guess.name === size.name));
   const choices = sizes.filter((size) => size.group === "choices");
   const fixed = sizes.filter((size) => size.group === "fixed");
-  const locked = running ? S.sizes.working : readOnly !== null ? S.sizes.readOnly(readOnly) : null;
+  const locked = chatLocked ?? (running ? S.sizes.working : readOnly !== null ? S.sizes.readOnly(readOnly) : null);
   const measureLocked = locked ?? (talk ? null : S.sizes.needsKey);
   // The first row is open when the project opens; after that the maker's choice holds.
   const notApplied = useHotend((state) => state.notApplied);

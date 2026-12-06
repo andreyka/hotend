@@ -15,7 +15,7 @@ import { isNotAvailable, type Snapshot, type SnapshotExport } from "@/lib/core/p
 import { cn } from "@/lib/utils";
 
 import { ApiErrorCard, PathText, StatusIcon } from "./bits";
-import { currentOf } from "./chats";
+import { chatLock, currentOf } from "./chats";
 import { useHotend, useNow } from "./context";
 import { ago } from "./format";
 import { checkSnapshotName, exportSources, MAX_SNAPSHOT_NAME, type NameProblem } from "./snapshots";
@@ -128,17 +128,25 @@ function Row({
   current,
   busy,
   now,
+  offLine,
+  locked,
   onExport,
   onRestore,
   onDelete,
+  onNewChat,
 }: {
   snapshot: Snapshot;
   current: number | null;
   busy: boolean;
   now: number;
+  /** The snapshot's version is not on the shown chat's line. */
+  offLine: boolean;
+  /** Why the shown chat cannot be changed now, or null. */
+  locked: string | null;
   onExport(): void;
   onRestore(): void;
   onDelete(): void;
+  onNewChat?: () => void;
 }) {
   const [asking, setAsking] = useState(false);
   const isCurrent = snapshot.version === current;
@@ -187,12 +195,18 @@ function Row({
           <Button variant="outline" size="sm" disabled={busy} onClick={onExport} data-testid="snapshot-export">
             {S.snapshots.exportButton}
           </Button>
-          {isCurrent ? null : (
+          {isCurrent ? null : offLine ? (
+            onNewChat ? (
+              <Button variant="outline" size="sm" disabled={busy} onClick={onNewChat} data-testid="snapshot-new-chat">
+                {S.chats.newChatFrom}
+              </Button>
+            ) : null
+          ) : (
             <Button
               variant="outline"
               size="sm"
-              disabled={busy}
-              title={S.snapshots.restoreHint(snapshot.version)}
+              disabled={busy || locked !== null}
+              title={locked ?? S.snapshots.restoreHint(snapshot.version)}
               onClick={onRestore}
               data-testid="snapshot-restore"
             >
@@ -212,6 +226,15 @@ function Row({
           </Button>
         </div>
       )}
+      {!isCurrent && offLine && !onNewChat ? (
+        <p className="t-caption text-app-text-2" data-testid="snapshot-off-line">
+          {S.chats.offLine}
+        </p>
+      ) : !isCurrent && !offLine && locked !== null ? (
+        <p className="t-caption text-app-text-2" data-testid="snapshot-locked">
+          {locked}
+        </p>
+      ) : null}
     </li>
   );
 }
@@ -226,13 +249,22 @@ export function SnapshotsPanel({
   projectId,
   chatId,
   current,
+  line,
+  locked = null,
   onRestored,
   onCount,
+  onNewChatFrom,
 }: {
   projectId: string;
   /** The chat a restore makes the snapshot's version current in. */
   chatId: string;
   current: number | null;
+  /** That chat's line of versions; without it every version is on it. */
+  line?: readonly number[];
+  /** Why that chat cannot be changed now, or null. */
+  locked?: string | null;
+  /** Starts a chat from a snapshot's version off the line, when the window can. */
+  onNewChatFrom?: (version: number) => void;
   onRestored(): Promise<void> | void;
   onCount?: (count: number | null) => void;
 }) {
@@ -349,6 +381,9 @@ export function SnapshotsPanel({
               current={current}
               busy={busy}
               now={now}
+              offLine={line !== undefined && !line.includes(snapshot.version)}
+              locked={locked}
+              onNewChat={onNewChatFrom ? () => onNewChatFrom(snapshot.version) : undefined}
               onExport={() => {
                 void act(async () => {
                   setExported(null);
@@ -383,6 +418,8 @@ export function SnapshotsPanel({
 export function SnapshotsButton({ projectId }: { projectId: string }) {
   const current = useHotend((state) => currentOf(state.project));
   const chatId = useHotend((state) => state.project?.chat.id ?? projectId);
+  const line = useHotend((state) => state.project?.line);
+  const locked = useHotend(chatLock);
   const reloadProject = useHotend((state) => state.reloadProject);
   const [count, setCount] = useState<number | null>(null);
   return (
@@ -394,7 +431,15 @@ export function SnapshotsButton({ projectId }: { projectId: string }) {
         {S.snapshots.open(count ?? 0)}
       </PopoverTrigger>
       <PopoverContent side="top" align="end">
-        <SnapshotsPanel projectId={projectId} chatId={chatId} current={current} onRestored={reloadProject} onCount={setCount} />
+        <SnapshotsPanel
+          projectId={projectId}
+          chatId={chatId}
+          current={current}
+          line={line}
+          locked={locked}
+          onRestored={reloadProject}
+          onCount={setCount}
+        />
       </PopoverContent>
     </Popover>
   );

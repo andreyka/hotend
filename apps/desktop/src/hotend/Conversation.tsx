@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 
 import { ErrorCard, StatusIcon } from "./bits";
 import { ChatList } from "./ChatList";
-import { currentOf } from "./chats";
+import { chatLock, currentOf } from "./chats";
 import { useHotend } from "./context";
 import { Markdown } from "./markdown";
 import { proofOf, statusLine } from "./proof";
@@ -416,7 +416,8 @@ function RunError({
 function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: ReactNode }) {
   const sendMessage = useHotend((state) => state.sendMessage);
   const cancelRun = useHotend((state) => state.cancelRun);
-  const run = useHotend((state) => state.run);
+  // The run of the shown chat: another chat's run is stopped in its own chat.
+  const run = useHotend((state) => (state.run?.chatId === state.project?.chat.id ? state.run : null));
   const look = useHotend((state) => state.look);
   const current = useHotend((state) => currentOf(state.project));
   const sent = useHotend((state) => state.sent);
@@ -539,7 +540,22 @@ function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: R
   );
 }
 
-export function Conversation({ projectId }: { projectId: string }) {
+/** In place of the message box of an archived chat: one line, with Bring back when the
+ *  window can bring a chat back. */
+export function ArchivedLine({ onBringBack }: { onBringBack?: () => void }) {
+  return (
+    <div className="flex shrink-0 items-center justify-between gap-2 border-t border-app-line p-3" data-testid="archived-line">
+      <p className="t-caption text-app-text-2">{S.chats.archivedLine}</p>
+      {onBringBack ? (
+        <Button variant="outline" size="sm" onClick={onBringBack} data-testid="bring-back">
+          {S.chats.bringBack}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export function Conversation({ projectId, onBringBack }: { projectId: string; onBringBack?: (chatId: string) => void }) {
   const navigate = useNavigate();
   const detail = useHotend((state) => state.project);
   const results = useHotend((state) => state.results);
@@ -551,6 +567,7 @@ export function Conversation({ projectId }: { projectId: string }) {
   const elsewhere = projectRun !== null && detail !== null && projectRun.chatId !== detail.chat.id;
   const run = elsewhere ? null : projectRun;
   const sentHere = useHotend((state) => state.sent);
+  const locked = useHotend(chatLock);
   const sent = elsewhere ? null : sentHere;
   const sendError = useHotend((state) => state.sendError);
   const lastMessage = useHotend((state) => state.lastMessage);
@@ -731,19 +748,27 @@ export function Conversation({ projectId }: { projectId: string }) {
         ) : null}
       </div>
 
-      <Composer
-        empty={detail?.versions.length === 0}
-        disabledReason={
-          talk ? null : (
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <p className="t-caption text-app-text-2">{S.talk.noKey}</p>
-              <Button variant="outline" size="sm" onClick={() => void navigate("/settings/ai")}>
-                {S.runError.openSettings}
-              </Button>
-            </div>
-          )
-        }
-      />
+      {detail?.chat.archived ? (
+        <ArchivedLine onBringBack={onBringBack ? () => onBringBack(detail.chat.id) : undefined} />
+      ) : (
+        <Composer
+          empty={detail?.versions.length === 0}
+          disabledReason={
+            locked !== null ? (
+              <p className="t-caption mb-2 text-app-text-2" data-testid="chat-busy">
+                {locked}
+              </p>
+            ) : talk ? null : (
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="t-caption text-app-text-2">{S.talk.noKey}</p>
+                <Button variant="outline" size="sm" onClick={() => void navigate("/settings/ai")}>
+                  {S.runError.openSettings}
+                </Button>
+              </div>
+            )
+          }
+        />
+      )}
     </div>
   );
 }

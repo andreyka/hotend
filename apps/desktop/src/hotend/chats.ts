@@ -3,6 +3,9 @@
 // core; the core's active chat changes only when a chat is made or used.
 import type { Chat, ProjectDetail } from "@/lib/core";
 
+import type { RunState } from "./run";
+import { S } from "./strings";
+
 const SHOWN_KEY = "hotend.chats";
 const SHOWN_KEPT = 200;
 
@@ -42,4 +45,23 @@ export function currentOf(detail: Pick<ProjectDetail, "chat"> | null | undefined
 /** The chats a list shows, in the core's order: the archived ones only when asked for. */
 export function listedChats(chats: readonly Chat[], showArchived: boolean): Chat[] {
   return chats.filter((chat) => showArchived || !chat.archived);
+}
+
+/** True while a run goes in another chat of the project than the one shown. */
+export function runElsewhere(state: { run: RunState | null; project: Pick<ProjectDetail, "chat"> | null }): boolean {
+  return state.run?.status === "running" && state.project !== null && state.run.chatId !== state.project.chat.id;
+}
+
+/**
+ * Why the shown chat cannot be changed now, in the words the screen says, or null: it is
+ * archived, or a run goes in another chat. A run in the chat itself has its own words.
+ */
+export function chatLock(state: { run: RunState | null; project: Pick<ProjectDetail, "chat"> | null }): string | null {
+  if (state.project?.chat.archived) return S.chats.archivedLocked;
+  return runElsewhere(state) ? S.chats.busy : null;
+}
+
+/** True when the version is on the shown chat's line: going back to it stays in the chat. */
+export function onLine(detail: Pick<ProjectDetail, "line"> | null | undefined, version: number): boolean {
+  return detail?.line.includes(version) ?? false;
 }

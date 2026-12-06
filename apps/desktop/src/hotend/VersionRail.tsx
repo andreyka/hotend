@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import type { EngineResult, ProvenGuess, Version } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
-import { currentOf } from "./chats";
+import { chatLock, currentOf, onLine } from "./chats";
 import { useHotend, useNow } from "./context";
 import { agoInline, sized } from "./format";
 import { countsText, proofOf } from "./proof";
@@ -59,8 +59,11 @@ function Card({
   current,
   onStage,
   now,
+  offLine,
+  locked,
   onLook,
   onUse,
+  onNewChat,
 }: {
   version: Version;
   before: Version | null;
@@ -71,9 +74,15 @@ function Card({
   current: number | null;
   onStage: number | null;
   now: number;
+  /** Not on the shown chat's line: going back to it would leave the chat. */
+  offLine: boolean;
+  /** Why the shown chat cannot be changed now, or null. */
+  locked: string | null;
   /** `byKey`: the button was pressed from the keyboard, so the focus needs a place to go. */
   onLook(byKey: boolean): void;
   onUse(): void;
+  /** Starts a chat from this version, when the window can. */
+  onNewChat?: () => void;
 }) {
   const diff = diffVersions(before ? { version: before, result: beforeResult } : null, { version, result });
   const proof = proofOf(result, proven);
@@ -150,16 +159,35 @@ function Card({
               {S.rail.lookAt(version.number)}
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={onUse} data-testid="use-version">
-            {S.rail.use(version.number)}
-          </Button>
+          {!offLine ? (
+            <Button variant="outline" size="sm" disabled={locked !== null} title={locked ?? undefined} onClick={onUse} data-testid="use-version">
+              {S.rail.use(version.number)}
+            </Button>
+          ) : onNewChat ? (
+            <Button variant="outline" size="sm" onClick={onNewChat} data-testid="new-chat-from">
+              {S.chats.newChatFrom}
+            </Button>
+          ) : (
+            <p className="t-caption self-center text-app-text-2" data-testid="off-line">
+              {S.chats.offLine}
+            </p>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-export function VersionRail({ stage, projectId }: { stage: Stage; projectId: string }) {
+export function VersionRail({
+  stage,
+  projectId,
+  onNewChatFrom,
+}: {
+  stage: Stage;
+  projectId: string;
+  /** Starts a chat from a version off the shown chat's line, when the window can. */
+  onNewChatFrom?: (version: number) => void;
+}) {
   const navigate = useNavigate();
   const detail = useHotend((state) => state.project);
   const results = useHotend((state) => state.results);
@@ -169,6 +197,7 @@ export function VersionRail({ stage, projectId }: { stage: Stage; projectId: str
   const printJob = useHotend((state) => (stage === "print" ? shownJob(state) : null));
   const lookVersion = useHotend((state) => state.lookAt);
   const makeCurrent = useHotend((state) => state.useVersion);
+  const locked = useHotend(chatLock);
   const now = useNow(true);
 
   // Looking at a version happens in Design: from another stage the window goes there.
@@ -182,7 +211,13 @@ export function VersionRail({ stage, projectId }: { stage: Stage; projectId: str
   const [card, setCard] = useState<{ version: number; left: number } | null>(null);
   const [focusOn, setFocusOn] = useState<number | null>(null);
 
-  const versions = useMemo(() => detail?.versions ?? [], [detail]);
+  // The shown chat's line of versions, or every version of the project.
+  const [all, setAll] = useState(false);
+  const everyVersion = useMemo(() => detail?.versions ?? [], [detail]);
+  const versions = useMemo(
+    () => (all ? everyVersion : everyVersion.filter((version) => onLine(detail, version.number))),
+    [all, everyVersion, detail],
+  );
   const dots = useMemo(() => railDots(versions), [versions]);
   const current = currentOf(detail);
   const onStage = stage === "design" ? (look ?? current) : stage === "print" ? printedVersion(printJob, current) : current;
@@ -259,11 +294,13 @@ export function VersionRail({ stage, projectId }: { stage: Stage; projectId: str
           const failing = result ? proofOf(result).problems > 0 : false;
           const small = version.origin === "set_parameter";
           const here = stageDot?.version.number === number;
-          const newer = number > current;
+          const away = !onLine(detail, number);
+          const newer = number > current && !away;
           const name = [
             dotName(version, result),
             dot.run > 1 ? S.rail.collapsedName(dot.run) : null,
             newer ? S.rail.newer : null,
+            away ? S.rail.otherChat : null,
             here ? S.rail.onStage : null,
           ]
             .filter(Boolean)
@@ -280,7 +317,8 @@ export function VersionRail({ stage, projectId }: { stage: Stage; projectId: str
               aria-current={here ? "true" : undefined}
               tabIndex={(tabStop === number || (focusOn === null && here)) ? 0 : -1}
               // The ring is drawn inside the button: the strip scrolls and would cut one outside it.
-              className={cn("app-ring-inset group flex h-8 shrink-0 items-center justify-center gap-0.5 rounded-tag px-1.5", newer && "opacity-40")}
+              data-off-line={away || undefined}
+              className={cn("app-ring-inset group flex h-8 shrink-0 items-center justify-center gap-0.5 rounded-tag px-1.5", (newer || away) && "opacity-40")}
               onMouseEnter={(event) => {
                 open(number, event.currentTarget);
               }}
@@ -326,6 +364,20 @@ export function VersionRail({ stage, projectId }: { stage: Stage; projectId: str
           {agoInline(stageVersion.created_at_ms, now)}
         </p>
       ) : null}
+      {everyVersion.length > (detail?.line.length ?? 0) || all ? (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="shrink-0"
+          aria-pressed={all}
+          data-testid="rail-all"
+          onClick={() => {
+            setAll(!all);
+          }}
+        >
+          {all ? S.chats.lineOnly : S.chats.allVersions}
+        </Button>
+      ) : null}
       <SnapshotsButton projectId={projectId} />
 
       {card && shown ? (
@@ -340,6 +392,16 @@ export function VersionRail({ stage, projectId }: { stage: Stage; projectId: str
               current={current}
               onStage={onStage}
               now={now}
+              offLine={!onLine(detail, shown.number)}
+              locked={locked}
+              onNewChat={
+                onNewChatFrom
+                  ? () => {
+                      onNewChatFrom(shown.number);
+                      setCard(null);
+                    }
+                  : undefined
+              }
               onLook={(byKey) => {
                 focusStage.current = byKey;
                 void lookAt(shown.number);

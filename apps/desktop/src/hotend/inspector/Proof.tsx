@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 
 import { Flash, SectionLabel, StatusIcon } from "../bits";
 import { quantityWords } from "../calibration";
-import { currentOf } from "../chats";
+import { chatLock, currentOf } from "../chats";
 import { useHotend } from "../context";
 import { partWords } from "../format";
 import { proofOf, readable, type ProofCounts, type ProofGroup, type ProofLine } from "../proof";
@@ -61,6 +61,7 @@ function Line({
   const showOnly = useStudioUi((state) => state.showOnly);
   const sendMessage = useHotend((state) => state.sendMessage);
   const running = useHotend((state) => state.run?.status === "running");
+  const chatLocked = useHotend(chatLock);
   const reading = useHotend((state) => state.look !== null);
   const rebuilding = useHotend((state) => state.rebuild !== null);
   const rebuildCurrent = useHotend((state) => state.rebuildCurrent);
@@ -77,7 +78,7 @@ function Line({
   const open = override ?? first;
   const failing = line.status === "fail" || line.unmet;
   const part = line.spot?.part ?? (line.parts.length === 1 ? (line.parts[0] ?? null) : null);
-  const askLocked = running ? S.proof.whileRun : talk ? null : S.proof.noRun;
+  const askLocked = chatLocked ?? (running ? S.proof.whileRun : talk ? null : S.proof.noRun);
   const skipped = line.status === "skipped";
 
   return (
@@ -181,7 +182,7 @@ function Line({
                 </Button>
               ) : null}
               {line.uncalibrated && fits === "stale" && !reading ? (
-                <Button variant="outline" size="sm" disabled={rebuilding || running} onClick={rebuildCurrent} data-testid="rebuild-measured">
+                <Button variant="outline" size="sm" disabled={rebuilding || running || chatLocked !== null} onClick={rebuildCurrent} data-testid="rebuild-measured">
                   {S.proof.rebuildWithMeasurements}
                 </Button>
               ) : null}
