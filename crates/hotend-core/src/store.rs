@@ -323,7 +323,8 @@ const MIGRATIONS: &[&str] = &[
     // conversation a project had becomes its first chat, whose id is the project's own id.
     // Versions are not touched: an empty `chat_id` means the first chat (store/chats.rs reads
     // it in one place), and their triggers stay as they are. The history moves to
-    // `chat_messages` and `messages` is dropped. The two research hashes move to the chat;
+    // `chat_messages` and `messages` is dropped. A chat's transcript is read through the same
+    // expression, which `transcript_by_chat` indexes. The two research hashes move to the chat;
     // `project_research.notes_shown_hash` and `shape_hash` are no longer read.
     "
     CREATE TABLE chats (
@@ -369,7 +370,8 @@ const MIGRATIONS: &[&str] = &[
         SELECT project_id, provider, history_json, updated_at_ms FROM messages;
     UPDATE transcript SET chat_id = project_id;
     UPDATE projects SET active_chat = id;
-    CREATE INDEX transcript_by_chat ON transcript(chat_id, id);
+    CREATE INDEX transcript_by_chat
+        ON transcript(project_id, COALESCE(chat_id, project_id), id);
     DROP TABLE messages;
     ",
 ];

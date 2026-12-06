@@ -37,8 +37,13 @@ pub const FIRST_CHAT_NAME: &str = "Main";
 /// How many characters of its first message name a new chat.
 const AUTO_NAME_CHARS: usize = 48;
 
-/// The one place that decides which chat a version row or a transcript row belongs to.
+/// The one place that decides which chat a version row or a transcript row belongs to. The
+/// index `transcript_by_chat` (migration 9) is on this exact expression.
 pub(super) const CHAT_OF: &str = "COALESCE(chat_id, project_id)";
+
+/// A chat's transcript, oldest first; served by the index `transcript_by_chat`.
+const CHAT_TRANSCRIPT: &str = "SELECT id, run_id, role, text, at_ms, remembered FROM transcript \
+     WHERE project_id = ?1 AND COALESCE(chat_id, project_id) = ?2 ORDER BY id";
 
 /// One conversation of a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -502,10 +507,7 @@ impl Store {
     ) -> Result<Vec<TranscriptEntry>, StoreError> {
         let connection = self.lock();
         chat_in(&connection, project_id, chat_id)?;
-        let mut statement = connection.prepare(&format!(
-            "SELECT id, run_id, role, text, at_ms, remembered FROM transcript \
-             WHERE project_id = ?1 AND {CHAT_OF} = ?2 ORDER BY id"
-        ))?;
+        let mut statement = connection.prepare(CHAT_TRANSCRIPT)?;
         let rows = statement.query_map(params![project_id, chat_id], |row| {
             Ok(TranscriptEntry {
                 id: row.get(0)?,
@@ -563,7 +565,9 @@ mod tests {
     use rusqlite::{Connection, params};
     use serde_json::json;
 
-    use super::{Chat, FIRST_CHAT_NAME, MAX_CHAT_NAME, MAX_CHATS, chat_name};
+    use super::{
+        CHAT_OF, CHAT_TRANSCRIPT, Chat, FIRST_CHAT_NAME, MAX_CHAT_NAME, MAX_CHATS, chat_name,
+    };
     use crate::paths::DataDir;
     use crate::store::{MIGRATIONS, NewVersion, Store, StoreError, VersionStatus, migrate_with};
 
@@ -863,6 +867,32 @@ mod tests {
             "{error}"
         );
         assert!(error.to_string().contains("update Hotend"), "{error}");
+    }
+
+    /// A chat's transcript is read through the index on the chat expression, with the SQLite
+    /// that ships in the build, on a store without statistics.
+    #[test]
+    fn a_chat_transcript_is_read_through_its_index() {
+        assert!(CHAT_TRANSCRIPT.contains(CHAT_OF));
+        let (_tmp, _data, store) = fixture();
+        let project = store.create_project("Box 100").unwrap().id;
+        for index in 0..100 {
+            store
+                .append_chat_transcript(&project, &project, "r-1", "user", &format!("line {index}"))
+                .unwrap();
+        }
+        let connection = store.lock();
+        let plan: Vec<String> = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {CHAT_TRANSCRIPT}"))
+            .unwrap()
+            .query_map(params![project, project], |row| row.get(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            plan,
+            ["SEARCH transcript USING INDEX transcript_by_chat (project_id=? AND <expr>=?)"]
+        );
     }
 
     #[test]
