@@ -242,13 +242,22 @@ async fn a_run_in_one_chat_makes_the_others_busy() {
         .await
         .unwrap();
     let side = f.core.chat_create(&f.project, 1, None).await.unwrap();
+    let spare = f.core.chat_create(&f.project, 1, None).await.unwrap();
+    f.core
+        .chat_archive(&f.project, &spare.id, true)
+        .await
+        .unwrap();
+    f.core.chat_use(&f.project, &side.id).await.unwrap();
     let mut run = f.start(&side.id, json!([{"sleep": 60}])).await;
 
     let core = &f.core;
     let p = f.project.as_str();
     is_chat_busy(core.chat_create(p, 1, None).await);
     is_chat_busy(core.chat_use(p, &main).await);
+    // Archiving is refused whichever chat is named: the running one, and one that is neither
+    // active nor running, where a message could otherwise start and end archived.
     is_chat_busy(core.chat_archive(p, &side.id, true).await);
+    is_chat_busy(core.chat_archive(p, &main, true).await);
     is_chat_busy(core.message_send(p, Some(&main), "hello").await);
     is_chat_busy(
         core.model_build(p, Some(&main), BOX, BTreeMap::new(), "")
@@ -264,12 +273,18 @@ async fn a_run_in_one_chat_makes_the_others_busy() {
         .unwrap_err();
     assert!(matches!(error, CoreError::Busy), "{error:?}");
 
-    // Free: showing, renaming, archiving and bringing back a chat that is not active, and a
-    // revert in the running chat itself.
+    // Free: showing, renaming and bringing back a chat, and a revert in the running chat
+    // itself.
     core.project_get(p, Some(&main)).await.unwrap();
     core.chat_rename(p, &main, "Main try").await.unwrap();
-    core.chat_archive(p, &main, true).await.unwrap();
-    core.chat_archive(p, &main, false).await.unwrap();
+    assert!(
+        !core
+            .chat_archive(p, &spare.id, false)
+            .await
+            .unwrap()
+            .archived
+    );
+    assert!(!core.store_for_tests().chat(p, &main).unwrap().archived);
     core.version_revert(p, Some(&side.id), 1).await.unwrap();
     assert_eq!(core.store_for_tests().active_chat(p).unwrap().id, side.id);
 
@@ -299,9 +314,11 @@ async fn a_run_in_one_chat_makes_the_others_busy() {
         names,
         [
             ("create".to_owned(), side.id.clone()),
+            ("create".to_owned(), spare.id.clone()),
+            ("archive".to_owned(), spare.id.clone()),
+            ("use".to_owned(), side.id.clone()),
             ("rename".to_owned(), main.clone()),
-            ("archive".to_owned(), main.clone()),
-            ("bring_back".to_owned(), main.clone()),
+            ("bring_back".to_owned(), spare.id.clone()),
             ("use".to_owned(), main.clone()),
         ]
     );
