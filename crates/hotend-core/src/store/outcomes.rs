@@ -616,7 +616,8 @@ mod tests {
     }
 
     /// A store written by a build that stopped at migration 7, with an invented job in it,
-    /// opens at 8: the job is kept, without a decision, and the new tables are there.
+    /// opens at the newest schema (8 and later): the job is kept, without a decision, and the
+    /// tables of migration 8 are there.
     #[test]
     fn a_store_at_version_7_opens_at_8_and_its_old_job_has_no_decision() {
         let tmp = tempfile::tempdir().unwrap();
@@ -654,7 +655,7 @@ mod tests {
             .lock()
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, MIGRATIONS.len() as i64);
         assert_eq!(store.print_job("j1").unwrap().status, "exported");
         assert_eq!(store.print_decision("j1").unwrap(), None);
         assert!(store.print_outcomes_of_job("j1").unwrap().is_empty());

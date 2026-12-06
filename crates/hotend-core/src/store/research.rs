@@ -37,9 +37,9 @@ pub struct ResearchRow {
     pub refused_search: bool,
     /// The provider said web fetch is switched off for the account.
     pub refused_fetch: bool,
-    /// Hash of the notes block the model was last shown.
+    /// Hash of the notes block the active chat's history was last shown.
     pub notes_shown_hash: String,
-    /// Hash of the instructions and tools of the last stored run.
+    /// Hash of the instructions and tools of the active chat's last stored run.
     pub shape_hash: String,
 }
 
@@ -167,13 +167,13 @@ impl Store {
     /// A project's research settings and counters; the defaults for a project that never
     /// used research.
     pub fn research_row(&self, project_id: &str) -> Result<ResearchRow, StoreError> {
-        self.project(project_id)?;
+        let active = self.active_chat(project_id)?;
+        let (notes_shown_hash, shape_hash) = self.chat_research_hashes(project_id, &active.id)?;
         let row = self
             .lock()
             .query_row(
                 "SELECT settings_json, searches, fetches, billed_searches, result_bytes, \
-                 refused_search, refused_fetch, notes_shown_hash, shape_hash \
-                 FROM project_research WHERE project_id = ?1",
+                 refused_search, refused_fetch FROM project_research WHERE project_id = ?1",
                 [project_id],
                 |row| {
                     Ok((
@@ -186,8 +186,8 @@ impl Store {
                             result_bytes: row.get::<_, i64>(4)?.max(0) as u64,
                             refused_search: row.get(5)?,
                             refused_fetch: row.get(6)?,
-                            notes_shown_hash: row.get(7)?,
-                            shape_hash: row.get(8)?,
+                            notes_shown_hash: notes_shown_hash.clone(),
+                            shape_hash: shape_hash.clone(),
                         },
                     ))
                 },
@@ -196,6 +196,8 @@ impl Store {
         let Some((settings, mut row)) = row else {
             return Ok(ResearchRow {
                 settings: Value::Object(serde_json::Map::new()),
+                notes_shown_hash,
+                shape_hash,
                 ..ResearchRow::default()
             });
         };
@@ -265,21 +267,16 @@ impl Store {
         Ok(())
     }
 
-    /// Stores the hashes of the notes block and of the request shape of the last stored run.
-    /// A value that is `None` keeps what is stored.
+    /// Stores the hashes of the notes block and of the request shape of the active chat's
+    /// last stored run. A value that is `None` keeps what is stored.
     pub fn set_research_hashes(
         &self,
         project_id: &str,
         notes_shown: Option<&str>,
         shape: Option<&str>,
     ) -> Result<(), StoreError> {
-        self.ensure_research_row(project_id)?;
-        self.lock().execute(
-            "UPDATE project_research SET notes_shown_hash = COALESCE(?2, notes_shown_hash), \
-             shape_hash = COALESCE(?3, shape_hash) WHERE project_id = ?1",
-            params![project_id, notes_shown, shape],
-        )?;
-        Ok(())
+        let active = self.active_chat(project_id)?;
+        self.set_chat_research_hashes(project_id, &active.id, notes_shown, shape)
     }
 
     /// Records a page the provider found or read. A page seen again keeps its text and

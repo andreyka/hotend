@@ -1,14 +1,18 @@
-//! The project store: one SQLite file with projects, versions, messages, the audit log,
-//! settings, slice records, pending print jobs, snapshots and what web research found.
+//! The project store: one SQLite file with projects, their chats and versions, the chats'
+//! conversations, the audit log, settings, slice records, pending print jobs, snapshots and
+//! what web research found.
 //!
 //! Guarantees:
 //! - The schema is created and upgraded by numbered migrations (`PRAGMA user_version`).
 //! - A version row can be inserted but never updated or deleted (enforced by triggers), and
 //!   its folder is moved into place in the same transaction that inserts the row.
+//! - A project's conversations are its chats (`chats`): a version belongs to the chat that
+//!   made it, and a project's current version is always its active chat's.
 //! - A print job's decision is written at most once, and a print outcome or a history reset
 //!   is never updated or deleted (triggers; see `outcomes`).
 //! - Nothing secret is stored here. Audit entries hold argument hashes, not arguments.
 
+mod chats;
 mod outcomes;
 mod research;
 mod snapshots;
@@ -25,6 +29,7 @@ use serde_json::Value;
 use crate::paths::{DataDir, PathError};
 use crate::util::{new_id, now_ms, truncate};
 
+pub use chats::{Chat, FIRST_CHAT_NAME, MAX_CHAT_NAME, MAX_CHATS, chat_name, start_name};
 pub use outcomes::{
     HistoryReset, MAX_DECISION_BYTES, MAX_OUTCOMES_PER_JOB, NewPrintOutcome, OutcomeAnswer,
     PrintOutcomeRecord, PrintedFacts,
@@ -40,7 +45,7 @@ pub use timeline::{
 
 /// Longest project name, in characters.
 pub const MAX_PROJECT_NAME: usize = 120;
-/// Largest stored agent history per project.
+/// Largest stored agent history per chat.
 pub const MAX_HISTORY_BYTES: usize = 32 * 1024 * 1024;
 /// Largest JSON detail of one audit entry.
 const MAX_AUDIT_DETAIL_BYTES: usize = 16 * 1024;
@@ -314,6 +319,59 @@ const MIGRATIONS: &[&str] = &[
     CREATE TRIGGER print_history_resets_are_not_removed BEFORE DELETE ON print_history_resets
         BEGIN SELECT RAISE(ABORT, 'a history reset is never removed'); END;
     ",
+    // 9: chats. A project holds several conversations, each starting from a version; the
+    // conversation a project had becomes its first chat, whose id is the project's own id.
+    // Versions are not touched: an empty `chat_id` means the first chat (store/chats.rs reads
+    // it in one place), and their triggers stay as they are. The history moves to
+    // `chat_messages` and `messages` is dropped. The two research hashes move to the chat;
+    // `project_research.notes_shown_hash` and `shape_hash` are no longer read.
+    "
+    CREATE TABLE chats (
+        id               TEXT PRIMARY KEY,
+        project_id       TEXT NOT NULL REFERENCES projects(id),
+        name             TEXT NOT NULL,
+        start_version    INTEGER,
+        current_version  INTEGER,
+        archived         INTEGER NOT NULL DEFAULT 0,
+        auto_name        INTEGER NOT NULL DEFAULT 0,
+        notes_shown_hash TEXT NOT NULL DEFAULT '',
+        shape_hash       TEXT NOT NULL DEFAULT '',
+        created_at_ms    INTEGER NOT NULL,
+        updated_at_ms    INTEGER NOT NULL,
+        FOREIGN KEY (project_id, start_version) REFERENCES versions(project_id, number),
+        FOREIGN KEY (project_id, current_version) REFERENCES versions(project_id, number)
+    );
+    CREATE UNIQUE INDEX chats_one_first ON chats(project_id) WHERE start_version IS NULL;
+    CREATE INDEX chats_by_project ON chats(project_id, updated_at_ms);
+    CREATE TRIGGER chats_keep_their_start
+        BEFORE UPDATE OF id, project_id, start_version ON chats
+        BEGIN SELECT RAISE(ABORT, 'a chat keeps its start'); END;
+    CREATE TRIGGER chats_are_not_removed BEFORE DELETE ON chats
+        BEGIN SELECT RAISE(ABORT, 'a chat is never removed'); END;
+    CREATE TABLE chat_messages (
+        chat_id       TEXT PRIMARY KEY REFERENCES chats(id),
+        provider      TEXT NOT NULL,
+        history_json  TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+    );
+    ALTER TABLE versions ADD COLUMN chat_id TEXT REFERENCES chats(id);
+    ALTER TABLE transcript ADD COLUMN chat_id TEXT REFERENCES chats(id);
+    ALTER TABLE projects ADD COLUMN active_chat TEXT REFERENCES chats(id);
+    INSERT INTO chats (id, project_id, name, start_version, current_version, archived,
+                       auto_name, notes_shown_hash, shape_hash, created_at_ms, updated_at_ms)
+        SELECT p.id, p.id, 'Main', NULL, p.current_version, 0, 0,
+               COALESCE(r.notes_shown_hash, ''), COALESCE(r.shape_hash, ''),
+               p.created_at_ms, MAX(p.updated_at_ms, COALESCE(m.updated_at_ms, 0))
+        FROM projects p
+        LEFT JOIN project_research r ON r.project_id = p.id
+        LEFT JOIN messages m ON m.project_id = p.id;
+    INSERT INTO chat_messages (chat_id, provider, history_json, updated_at_ms)
+        SELECT project_id, provider, history_json, updated_at_ms FROM messages;
+    UPDATE transcript SET chat_id = project_id;
+    UPDATE projects SET active_chat = id;
+    CREATE INDEX transcript_by_chat ON transcript(chat_id, id);
+    DROP TABLE messages;
+    ",
 ];
 
 /// Why a store operation failed.
@@ -343,6 +401,11 @@ pub enum StoreError {
     /// A data path could not be built.
     #[error(transparent)]
     Path(#[from] PathError),
+    /// A version is not on the line of the chat that asked to go back to it.
+    #[error(
+        "Version {version} is not on this chat's line. Start a new chat from version {version}."
+    )]
+    NotOnLine { version: u32 },
     /// A version folder could not be moved into place.
     #[error("cannot store the version folder {path}: {source}")]
     Io {
@@ -644,8 +707,11 @@ impl Store {
             updated_at_ms: now_ms(),
             current_version: None,
         };
-        self.lock().execute(
-            "INSERT INTO projects (id, name, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4)",
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO projects (id, name, created_at_ms, updated_at_ms, active_chat) \
+             VALUES (?1, ?2, ?3, ?4, NULL)",
             params![
                 project.id,
                 project.name,
@@ -653,6 +719,17 @@ impl Store {
                 project.updated_at_ms
             ],
         )?;
+        // The first chat has the project's id.
+        transaction.execute(
+            "INSERT INTO chats (id, project_id, name, start_version, current_version, archived, \
+             auto_name, created_at_ms, updated_at_ms) VALUES (?1, ?1, ?2, NULL, NULL, 0, 0, ?3, ?3)",
+            params![project.id, FIRST_CHAT_NAME, project.created_at_ms],
+        )?;
+        transaction.execute(
+            "UPDATE projects SET active_chat = id WHERE id = ?1",
+            [&project.id],
+        )?;
+        transaction.commit()?;
         Ok(project)
     }
 
@@ -680,27 +757,17 @@ impl Store {
             .ok_or_else(|| not_found("project", id))
     }
 
-    /// Makes an existing version the project's current one (revert or redo).
+    /// Makes an existing version on the active chat's line the current one (revert or redo).
     pub fn set_current_version(&self, project_id: &str, number: u32) -> Result<(), StoreError> {
-        let connection = self.lock();
-        let exists: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM versions WHERE project_id = ?1 AND number = ?2)",
-            params![project_id, number],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            return Err(not_found("version", &format!("{project_id}/{number}")));
-        }
-        connection.execute(
-            "UPDATE projects SET current_version = ?2, updated_at_ms = ?3 WHERE id = ?1",
-            params![project_id, number, now_ms()],
-        )?;
+        let active = self.active_chat(project_id)?;
+        self.set_chat_current_version(project_id, &active.id, number)?;
         Ok(())
     }
 
     // ---- versions -------------------------------------------------------------------
 
-    /// Stores a finished build as the next version of a project and makes it current.
+    /// Stores a finished build as the next version of a project, in its active chat, and makes
+    /// it current.
     ///
     /// `staged` is a complete folder on the same filesystem as the data directory. In one
     /// transaction the next number is taken, the folder is renamed to `versions/<n>` and the
@@ -722,6 +789,8 @@ impl Store {
         if known.is_none() {
             return Err(not_found("project", project_id));
         }
+        let chat = chats::active_in(&transaction, project_id)?;
+        chats::writable(&chat)?;
         let number: u32 = transaction.query_row(
             "SELECT COALESCE(MAX(number), 0) + 1 FROM versions WHERE project_id = ?1",
             [project_id],
@@ -745,7 +814,8 @@ impl Store {
             })?;
         transaction.execute(
             "INSERT INTO versions (project_id, number, created_at_ms, parent, origin, note, \
-             status, code_sha256, params_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             status, code_sha256, params_json, chat_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 version.project_id,
                 version.number,
@@ -755,12 +825,15 @@ impl Store {
                 version.note,
                 version.status.as_str(),
                 version.code_sha256,
-                params_json
+                params_json,
+                chat.id
             ],
         )?;
-        transaction.execute(
-            "UPDATE projects SET current_version = ?2, updated_at_ms = ?3 WHERE id = ?1",
-            params![project_id, number, version.created_at_ms],
+        chats::make_active(
+            &transaction,
+            &chat,
+            Some(number),
+            Some(version.created_at_ms),
         )?;
         let target = data.version_dir(project_id, number)?;
         let io = |source| StoreError::Io {
@@ -809,56 +882,26 @@ impl Store {
 
     // ---- messages -------------------------------------------------------------------
 
-    /// The provider-native history of a project and the provider kind it belongs to.
-    /// The history is opaque to the core: it is stored and handed back to the agent as is.
+    /// The provider-native history of a project's active chat and the provider kind it
+    /// belongs to. The history is opaque to the core: it is stored and handed back to the
+    /// agent as is.
     pub fn history(&self, project_id: &str) -> Result<Option<(String, Vec<Value>)>, StoreError> {
-        let row: Option<(String, String)> = self
-            .lock()
-            .query_row(
-                "SELECT provider, history_json FROM messages WHERE project_id = ?1",
-                [project_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        row.map(|(provider, json)| {
-            serde_json::from_str(&json)
-                .map(|history| (provider, history))
-                .map_err(|source| StoreError::Corrupt {
-                    what: "message history",
-                    source,
-                })
-        })
-        .transpose()
+        let active = self.active_chat(project_id)?;
+        self.chat_history(project_id, &active.id)
     }
 
-    /// Replaces a project's history.
+    /// Replaces the history of a project's active chat.
     pub fn set_history(
         &self,
         project_id: &str,
         provider: &str,
         history: &[Value],
     ) -> Result<(), StoreError> {
-        let json = serde_json::to_string(history).map_err(|source| StoreError::Corrupt {
-            what: "message history",
-            source,
-        })?;
-        if json.len() > MAX_HISTORY_BYTES {
-            return Err(StoreError::Invalid(format!(
-                "the conversation history is larger than {MAX_HISTORY_BYTES} bytes; start a new \
-                 project"
-            )));
-        }
-        self.lock().execute(
-            "INSERT INTO messages (project_id, provider, history_json, updated_at_ms) \
-             VALUES (?1, ?2, ?3, ?4) ON CONFLICT(project_id) DO UPDATE SET \
-             provider = excluded.provider, history_json = excluded.history_json, \
-             updated_at_ms = excluded.updated_at_ms",
-            params![project_id, provider, json, now_ms()],
-        )?;
-        Ok(())
+        let active = self.active_chat(project_id)?;
+        self.set_chat_history(project_id, &active.id, provider, history)
     }
 
-    /// Appends a line to the readable transcript.
+    /// Appends a line to the readable transcript of a project's active chat.
     pub fn append_transcript(
         &self,
         project_id: &str,
@@ -866,32 +909,14 @@ impl Store {
         role: &str,
         text: &str,
     ) -> Result<(), StoreError> {
-        self.lock().execute(
-            "INSERT INTO transcript (project_id, run_id, role, text, at_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![project_id, run_id, role, text, now_ms()],
-        )?;
-        Ok(())
+        let active = self.active_chat(project_id)?;
+        self.append_chat_transcript(project_id, &active.id, run_id, role, text)
     }
 
-    /// The readable transcript of a project, oldest first.
+    /// The readable transcript of a project's active chat, oldest first.
     pub fn transcript(&self, project_id: &str) -> Result<Vec<TranscriptEntry>, StoreError> {
-        let connection = self.lock();
-        let mut statement = connection.prepare(
-            "SELECT id, run_id, role, text, at_ms, remembered FROM transcript \
-             WHERE project_id = ?1 ORDER BY id",
-        )?;
-        let rows = statement.query_map([project_id], |row| {
-            Ok(TranscriptEntry {
-                id: row.get(0)?,
-                run_id: row.get(1)?,
-                role: row.get(2)?,
-                text: row.get(3)?,
-                at_ms: row.get(4)?,
-                remembered: row.get(5)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let active = self.active_chat(project_id)?;
+        self.chat_transcript(project_id, &active.id)
     }
 
     /// Marks every transcript line of a run as not remembered: the run's conversation was
@@ -1583,12 +1608,17 @@ const VERSION_COLUMNS: &str = "SELECT project_id, number, created_at_ms, parent,
                                status, code_sha256, params_json FROM versions";
 
 fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
-    let supported = MIGRATIONS.len() as i64;
+    migrate_with(connection, MIGRATIONS)
+}
+
+/// Runs the `migrations` a database has not had yet; a database with more is refused.
+fn migrate_with(connection: &mut Connection, migrations: &[&str]) -> Result<(), StoreError> {
+    let supported = migrations.len() as i64;
     let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if found > supported {
         return Err(StoreError::TooNew { found, supported });
     }
-    for (index, sql) in MIGRATIONS.iter().enumerate().skip(found.max(0) as usize) {
+    for (index, sql) in migrations.iter().enumerate().skip(found.max(0) as usize) {
         let transaction = connection.transaction()?;
         transaction.execute_batch(sql)?;
         transaction.pragma_update(None, "user_version", index as i64 + 1)?;
