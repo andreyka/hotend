@@ -109,6 +109,11 @@ impl Pickers for ScriptedPickers {
     fn pick_file(&self, _title: &str) -> Option<PathBuf> {
         None
     }
+
+    fn pick_picture(&self, title: &str) -> Option<PathBuf> {
+        self.1.lock().unwrap().push(title.to_owned());
+        None
+    }
 }
 
 #[derive(Default)]
@@ -2074,4 +2079,19 @@ async fn design_reviews_are_turned_on_only_in_the_native_dialog() {
         Value::Null
     );
     assert_eq!(fx.prompt.times_asked(), 2);
+}
+
+#[tokio::test]
+async fn a_picture_is_picked_only_in_the_shells_picker_and_only_for_a_known_report() {
+    let fx = fixture().await;
+    let shell = &fx.shell;
+    // A report the core does not know: refused before any picker opens.
+    let unknown = json!({"reportId": "00000000-0000-4000-8000-0000000000ee"});
+    let error = refused(shell, "print_picture_add", unknown.clone()).await;
+    assert_eq!(kind(&error), "invalid_input");
+    let error = refused(shell, "print_picture_list", unknown).await;
+    assert_eq!(kind(&error), "invalid_input");
+    let error = refused(shell, "print_picture_add", json!({"reportId": "../x"})).await;
+    assert_eq!(kind(&error), "invalid_input");
+    assert!(fx.pickers.1.lock().unwrap().is_empty());
 }

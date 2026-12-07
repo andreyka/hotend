@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-print-picture-list"
+description = "Enables the print_picture_list command without any pre-configured scope."
+commands.allow = ["print_picture_list"]
+
+[[permission]]
+identifier = "deny-print-picture-list"
+description = "Denies the print_picture_list command without any pre-configured scope."
+commands.deny = ["print_picture_list"]

@@ -51,6 +51,11 @@ impl Pickers for PicksFolder {
     fn pick_file(&self, _title: &str) -> Option<PathBuf> {
         None
     }
+
+    fn pick_picture(&self, title: &str) -> Option<PathBuf> {
+        assert_eq!(title, hotend_desktop::shell::PICTURE_TITLE);
+        None
+    }
 }
 
 struct OpensNothing;
@@ -568,6 +573,7 @@ async fn typescript_types_walk() {
             )
             .await;
         assert_eq!(reported["outcome"]["outcome"], "fine");
+        Box::pin(picture_commands(&c, &reported["outcome"]["id"])).await;
         let refused = c.refused("baseline_keep", json!({"jobId": job_id})).await;
         assert!(
             refused.message().starts_with("job: "),
@@ -765,6 +771,9 @@ async fn typescript_types_walk() {
         // Refused for the simulated print above; its answer is checked on the core's values
         // below (`the_baseline_mirror_describes_what_the_core_sends`).
         "baseline_keep",
+        // Refused above (no such picture); its answer is a list of pictures, checked on the
+        // core's values below (`the_picture_mirror_describes_what_the_core_sends`).
+        "print_picture_remove",
     ];
     let mut covered: BTreeSet<String> = c.checked.lock().unwrap().clone();
     covered.extend(plain.iter().map(|name| (*name).to_owned()));
@@ -1338,4 +1347,44 @@ fn the_chat_busy_refusal_has_its_mirror() {
     let busy = serde_json::to_value(ApiError::from(hotend_core::CoreError::ChatBusy)).unwrap();
     assert_eq!(busy["kind"], "chat_busy");
     same_through::<w::ApiError>("chat_busy", &busy);
+}
+
+/// The picture commands on a report without pictures: the list is empty, the picker here
+/// offers none (read as cancelled), and removing a picture it does not have is refused.
+async fn picture_commands(c: &Checker<'_>, report_id: &Value) {
+    let report = json!({"reportId": report_id});
+    let none = c
+        .ok::<Vec<w::PersonPicture>>("print_picture_list", report.clone())
+        .await;
+    assert_eq!(none, json!([]));
+    let cancelled = c
+        .ok::<Option<Vec<w::PersonPicture>>>("print_picture_add", report.clone())
+        .await;
+    assert!(cancelled.is_null());
+    let mut unknown = report;
+    unknown["sha256"] = json!("a".repeat(64));
+    let refused = c.refused("print_picture_remove", unknown).await;
+    assert!(
+        refused.message().contains("not with this report"),
+        "{}",
+        refused.message()
+    );
+}
+
+/// A person's picture of a print, as the core sends it in the answers of `print_picture_add`,
+/// `print_picture_list` and `print_picture_remove`.
+#[test]
+fn the_picture_mirror_describes_what_the_core_sends() {
+    let picture = hotend_core::PersonPicture {
+        sha256: "b".repeat(64),
+        width: 1568,
+        height: 1045,
+        name: "corner of the case.jpg".to_owned(),
+        added_at_ms: 1_700_000_000_000,
+        preview_png_base64: "iVBORw0KGgo=".to_owned(),
+    };
+    let list = serde_json::to_value(vec![picture.clone(), picture]).unwrap();
+    same_through::<Vec<w::PersonPicture>>("print_picture_list", &list);
+    same_through::<Option<Vec<w::PersonPicture>>>("print_picture_add", &list);
+    same_through::<Vec<w::PersonPicture>>("print_picture_remove", &json!([]));
 }

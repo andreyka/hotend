@@ -35,11 +35,11 @@ use hotend_core::engine::Section;
 use hotend_core::{
     ApiError, AuditEntry, BaselineKept, BuildReport, Calibration, CalibrationUpdate, CardRef, Chat,
     Core, DeliveryChoice, DoctorReport, EditableProject, EngineResult, ExportFormat, ExportedFile,
-    GaugeExport, GaugeReading, HandOffStatus, LanPrinterStatus, Preparation, PrepareOptions,
-    PrintJob, PrintOutcomeInput, PrintReview, PrinterInfo, PrinterLanSetup, Project,
-    ProjectDestination, ProjectDetail, ProjectReview, ProviderKind, Question, RenderedView,
-    ResearchCaps, ResearchStatus, SearchService, SearchSource, SearchSourceOption, Settings,
-    SliceOutcome, SlicerInstallation, Snapshot, SnapshotExport, Version, VersionDetail,
+    GaugeExport, GaugeReading, HandOffStatus, LanPrinterStatus, PersonPicture, Preparation,
+    PrepareOptions, PrintJob, PrintOutcomeInput, PrintReview, PrinterInfo, PrinterLanSetup,
+    Project, ProjectDestination, ProjectDetail, ProjectReview, ProviderKind, Question,
+    RenderedView, ResearchCaps, ResearchStatus, SearchService, SearchSource, SearchSourceOption,
+    Settings, SliceOutcome, SlicerInstallation, Snapshot, SnapshotExport, Version, VersionDetail,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -52,6 +52,9 @@ use crate::grants::{self, PathGrants, Picked, Pickers};
 use crate::links::LinkOpener;
 use crate::wire::LinkId;
 use hotend_core::review::DesignReview;
+
+/// The title of the picker a picture of a print is chosen in.
+pub const PICTURE_TITLE: &str = "Choose a picture of the print";
 
 /// What `message_send` answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -537,6 +540,45 @@ impl Shell {
 
     pub async fn baseline_keep(&self, job_id: String) -> Outcome<BaselineKept> {
         Ok(self.core()?.baseline_keep(&job_id).await?)
+    }
+
+    /// Asks the person for a picture of the print in the system's own picker, with the
+    /// shell's fixed title, and adds it to the report. The page names the report only: the
+    /// file comes from the picker, never from the page. A report the core does not know is
+    /// refused before the picker opens. `None` when the person cancelled.
+    pub async fn print_picture_add(
+        &self,
+        report_id: String,
+    ) -> Outcome<Option<Vec<PersonPicture>>> {
+        let core = self.core()?;
+        core.print_pictures(&report_id).await?;
+        let pickers = Arc::clone(&self.desktop.pickers);
+        let choice = tokio::task::spawn_blocking(move || pickers.pick_picture(PICTURE_TITLE))
+            .await
+            .unwrap_or(None);
+        let Some(path) = choice else {
+            return Ok(None);
+        };
+        // Boxed: the engine job's future is large, and every command's dispatch carries the
+        // largest of them.
+        Ok(Some(
+            Box::pin(core.print_picture_add(&report_id, &path)).await?,
+        ))
+    }
+
+    pub async fn print_picture_list(&self, report_id: String) -> Outcome<Vec<PersonPicture>> {
+        Ok(self.core()?.print_pictures(&report_id).await?)
+    }
+
+    pub async fn print_picture_remove(
+        &self,
+        report_id: String,
+        sha256: String,
+    ) -> Outcome<Vec<PersonPicture>> {
+        Ok(self
+            .core()?
+            .print_picture_remove(&report_id, &sha256)
+            .await?)
     }
 
     fn check_delivery(&self, delivery: &DeliveryChoice) -> Outcome<()> {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-print-picture-add"
+description = "Enables the print_picture_add command without any pre-configured scope."
+commands.allow = ["print_picture_add"]
+
+[[permission]]
+identifier = "deny-print-picture-add"
+description = "Denies the print_picture_add command without any pre-configured scope."
+commands.deny = ["print_picture_add"]

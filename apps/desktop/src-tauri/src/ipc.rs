@@ -19,11 +19,11 @@ use hotend_core::engine::Section;
 use hotend_core::{
     ApiError, AuditEntry, BaselineKept, BuildReport, Calibration, CalibrationUpdate, CardRef, Chat,
     DeliveryChoice, DoctorReport, EditableProject, EngineResult, ExportFormat, ExportedFile,
-    GaugeExport, GaugeReading, HandOffStatus, LanPrinterStatus, Preparation, PrepareOptions,
-    PrintJob, PrintOutcomeInput, PrintReview, PrinterInfo, Project, ProjectDestination,
-    ProjectDetail, ProjectReview, ProviderKind, Question, RenderedView, ResearchCaps,
-    ResearchStatus, SearchService, SearchSource, SearchSourceOption, Settings, SliceOutcome,
-    SlicerInstallation, Snapshot, SnapshotExport, Version, VersionDetail,
+    GaugeExport, GaugeReading, HandOffStatus, LanPrinterStatus, PersonPicture, Preparation,
+    PrepareOptions, PrintJob, PrintOutcomeInput, PrintReview, PrinterInfo, Project,
+    ProjectDestination, ProjectDetail, ProjectReview, ProviderKind, Question, RenderedView,
+    ResearchCaps, ResearchStatus, SearchService, SearchSource, SearchSourceOption, Settings,
+    SliceOutcome, SlicerInstallation, Snapshot, SnapshotExport, Version, VersionDetail,
 };
 use serde_json::Value;
 use tauri::ipc::Channel;
@@ -236,6 +236,14 @@ shell_commands! {
     /// Keeps the sticking settings of a print reported fine as the proven baseline of its
     /// printer, plate and material, from what it was confirmed with; no value is typed.
     fn baseline_keep(job_id: String) -> Wire<BaselineKept, w::BaselineKept>;
+    /// Opens the system's picker for a picture of the print and adds the one chosen to the
+    /// report, drawn again by the engine; at most three per report. `null` when cancelled.
+    /// Nothing is sent anywhere.
+    fn print_picture_add(report_id: String) -> Wire<Option<Vec<PersonPicture>>, Option<Vec<w::PersonPicture>>>;
+    /// The person's pictures of a report, oldest first, with their previews.
+    fn print_picture_list(report_id: String) -> Wire<Vec<PersonPicture>, Vec<w::PersonPicture>>;
+    /// Removes one of a report's pictures; the ones left. A chat that took it keeps its own.
+    fn print_picture_remove(report_id: String, sha256: String) -> Wire<Vec<PersonPicture>, Vec<w::PersonPicture>>;
     /// The hand-off as it is set up now: the folder, its Windows form, what opens a file.
     fn handoff_status() -> Wire<HandOffStatus, w::HandOffStatus>;
     /// Makes the editable Bambu Studio project of one plate of a version (plate 1 by

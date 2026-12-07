@@ -36,6 +36,10 @@ const NOT_GRANTED: &[&str] = &[
     "checks_run",
     "views_render",
     "audit_log",
+    // Granted with the screen that calls them.
+    "print_picture_add",
+    "print_picture_list",
+    "print_picture_remove",
 ];
 
 /// The interface's own source files (src/), without the generated bindings.

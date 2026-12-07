@@ -114,6 +114,13 @@ impl Pickers for NativePickers {
             .blocking_pick_file()
             .and_then(|path| path.into_path().ok())
     }
+
+    fn pick_picture(&self, title: &str) -> Option<PathBuf> {
+        self.dialog(title)
+            .add_filter("Pictures", &["jpg", "jpeg", "png", "webp", "gif"])
+            .blocking_pick_file()
+            .and_then(|path| path.into_path().ok())
+    }
 }
 
 /// The person's own browser, through the operating system's opener.

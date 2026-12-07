@@ -125,6 +125,16 @@ export const commands = {
 	 *  printer, plate and material, from what it was confirmed with; no value is typed.
 	 */
 	baseline_keep: (jobId: string, options?: InvokeOptions) => __TAURI_INVOKE<BaselineKept>("baseline_keep", { jobId }, options),
+	/**
+	 *  Opens the system's picker for a picture of the print and adds the one chosen to the
+	 *  report, drawn again by the engine; at most three per report. `null` when cancelled.
+	 *  Nothing is sent anywhere.
+	 */
+	print_picture_add: (reportId: string, options?: InvokeOptions) => __TAURI_INVOKE<PersonPicture[] | null>("print_picture_add", { reportId }, options),
+	/**  The person's pictures of a report, oldest first, with their previews. */
+	print_picture_list: (reportId: string, options?: InvokeOptions) => __TAURI_INVOKE<PersonPicture[]>("print_picture_list", { reportId }, options),
+	/**  Removes one of a report's pictures; the ones left. A chat that took it keeps its own. */
+	print_picture_remove: (reportId: string, sha256: string, options?: InvokeOptions) => __TAURI_INVOKE<PersonPicture[]>("print_picture_remove", { reportId, sha256 }, options),
 	/**  The hand-off as it is set up now: the folder, its Windows form, what opens a file. */
 	handoff_status: (options?: InvokeOptions) => __TAURI_INVOKE<HandOffStatus>("handoff_status", undefined, options),
 	/**
@@ -962,6 +972,20 @@ export type PartSummary = {
 	is_valid: boolean,
 	is_manifold: boolean,
 	color: string,
+};
+
+/**
+ *  A person's own picture of a print, kept with their report (`hotend_core::PersonPicture`):
+ *  drawn again by the engine. `name` is the picked file's name cleaned to one plain line
+ *  (data, may be empty); the preview is a PNG in base64.
+ */
+export type PersonPicture = {
+	sha256: string,
+	width: number,
+	height: number,
+	name: string,
+	added_at_ms: number,
+	preview_png_base64: string,
 };
 
 /**  A code with its sentence. */

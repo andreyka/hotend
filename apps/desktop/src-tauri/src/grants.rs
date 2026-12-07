@@ -101,6 +101,12 @@ pub fn program_title(asked: &str) -> String {
 pub trait Pickers: Send + Sync {
     fn pick_folder(&self, title: &str) -> Option<PathBuf>;
     fn pick_file(&self, title: &str) -> Option<PathBuf>;
+    /// A picture (JPEG, PNG, WebP or GIF). It grants no path: the core reads the file once
+    /// and refuses anything that is not a picture. Pickers that offer none return `None`, as
+    /// when the person cancels.
+    fn pick_picture(&self, _title: &str) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Pickers that never return a choice.

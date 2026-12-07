@@ -1716,6 +1716,19 @@ pub struct BaselineKept {
     pub replaced: Option<ProvenBaseline>,
 }
 
+/// A person's own picture of a print, kept with their report (`hotend_core::PersonPicture`):
+/// drawn again by the engine. `name` is the picked file's name cleaned to one plain line
+/// (data, may be empty); the preview is a PNG in base64.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct PersonPicture {
+    pub sha256: String,
+    pub width: u32,
+    pub height: u32,
+    pub name: String,
+    pub added_at_ms: i64,
+    pub preview_png_base64: String,
+}
+
 /// The proven baseline an offer would replace.
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct ReplacedBaseline {

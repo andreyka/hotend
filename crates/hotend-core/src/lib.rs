@@ -109,6 +109,7 @@ pub use crate::modeling::{
     PlanNotice, PlatePlanSummary, Preparation, PrepareOptions, PrintPlanView, ProvenBaseline,
     RenderedView, VersionDetail,
 };
+pub use crate::pictures::PersonPicture;
 /// Suggestions from one look for printers on the local network (`Core::printer_discover`).
 pub mod printer_discovery {
     pub use hotend_printer::Serial;
