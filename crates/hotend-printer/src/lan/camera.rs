@@ -22,6 +22,10 @@
 //!     Digest was refused with the same nonce and the camera offered Basic too; then SETUP of the described video track, carried on the
 //!     same connection, and PLAY: the requests RTSP needs before a stream sends anything. No
 //!     other request (the connection is closed, without TEARDOWN).
+//!
+//!   Once SETUP is sent, interleaved frames (RFC 2326 10.12: `$`, a channel byte, a two-byte
+//!   length, the data) that come before an answer are read past and counted as received;
+//!   so are a few empty lines before an answer's status line.
 //!   - framed pictures ([`Form::Frames`]): the one 80-byte sign-in packet.
 //!
 //!   Nothing goes to the status link, no setting is changed and no command is sent.
@@ -52,6 +56,7 @@
 //! (observed; the source does not describe it, so its words are printed as numbers and not
 //! read further): [`Refusal::CameraError`].
 
+use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -89,6 +94,8 @@ pub const MAX_SIGN_INS: usize = 3;
 /// Caps on an RTSP answer before the stream.
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 64 * 1024;
+/// The most bytes of empty lines read past before an answer's status line.
+const MAX_BLANK_BYTES: usize = 8;
 /// The largest picture a frame header may announce.
 const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 /// How much of the first picture is kept to find its kind and size.
@@ -217,6 +224,20 @@ pub enum Refusal {
     },
     /// The camera did something this test does not follow (a fixed sentence).
     Protocol(&'static str),
+    /// What came where the answer to `request` was waited for was not RTSP: its class
+    /// (`stream data`, `blank lines`, `other text` or `other bytes`) and how many bytes had
+    /// arrived, never the bytes.
+    NotRtsp {
+        request: &'static str,
+        what: &'static str,
+        bytes: usize,
+    },
+    /// The camera did something this test does not follow while the answer to `request` was
+    /// waited for (a fixed sentence).
+    InAnswer {
+        request: &'static str,
+        sentence: &'static str,
+    },
 }
 
 impl Refusal {
@@ -246,6 +267,71 @@ impl Refusal {
                 format!("the camera answered {request} with RTSP status {code}")
             }
             Self::Protocol(sentence) => (*sentence).to_owned(),
+            Self::NotRtsp {
+                request,
+                what,
+                bytes,
+            } => format!(
+                "the answer to {request} is not RTSP: {what} came instead ({bytes} bytes had \
+                 arrived)"
+            ),
+            Self::InAnswer { request, sentence } => {
+                format!("{sentence}, while waiting for the answer to {request}")
+            }
+        }
+    }
+}
+
+/// The transport the camera chose in its SETUP answer, as fixed facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Transport {
+    /// Whether the stream is interleaved on the RTSP connection.
+    pub interleaved: bool,
+    /// Its two channel numbers, when stated.
+    pub channels: Option<(u8, u8)>,
+}
+
+fn transport(value: &str) -> Transport {
+    let interleaved = value
+        .split(';')
+        .find_map(|part| part.trim().strip_prefix("interleaved="));
+    Transport {
+        interleaved: interleaved.is_some(),
+        channels: interleaved.and_then(|pair| {
+            let (a, b) = pair.split_once('-')?;
+            Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+        }),
+    }
+}
+
+/// Counts interleaved frames (`$`, channel, two-byte length, data) in what it is fed, until
+/// the data is not in such frames.
+#[derive(Debug, Default)]
+struct Frames {
+    counts: BTreeMap<u8, u64>,
+    head: Vec<u8>,
+    skip: usize,
+    lost: bool,
+}
+
+impl Frames {
+    fn feed(&mut self, mut data: &[u8]) {
+        while !data.is_empty() && !self.lost {
+            if self.skip > 0 {
+                let n = self.skip.min(data.len());
+                self.skip -= n;
+                data = &data[n..];
+                continue;
+            }
+            self.head.push(data[0]);
+            data = &data[1..];
+            if self.head[0] != b'$' {
+                self.lost = true;
+            } else if self.head.len() == 4 {
+                *self.counts.entry(self.head[1]).or_default() += 1;
+                self.skip = usize::from(u16::from_be_bytes([self.head[2], self.head[3]]));
+                self.head.clear();
+            }
         }
     }
 }
@@ -282,6 +368,12 @@ pub struct PortReport {
     pub read_ms: u64,
     /// Why there was no stream, or why it stopped early.
     pub refusal: Option<Refusal>,
+    /// The transport the camera chose in its SETUP answer.
+    pub transport: Option<Transport>,
+    /// Interleaved frames read, per channel (the first four channels).
+    pub frames: Vec<(u8, u64)>,
+    /// Whether data came that was not in interleaved frames after frames had come.
+    pub unframed: bool,
 }
 
 impl PortReport {
@@ -302,6 +394,9 @@ impl PortReport {
             capped: false,
             read_ms: 0,
             refusal: None,
+            transport: None,
+            frames: Vec::new(),
+            unframed: false,
         }
     }
 
@@ -364,6 +459,28 @@ impl PortReport {
             );
             lines.push(format!("  stream: {stream}; {codec}; {size}"));
         }
+        if let Some(transport) = self.transport {
+            lines.push(match (transport.interleaved, transport.channels) {
+                (true, Some((a, b))) => {
+                    format!("  transport: interleaved on the connection, channels {a} and {b}")
+                }
+                (true, None) => {
+                    "  transport: interleaved on the connection, channels not stated".to_owned()
+                }
+                (false, _) => "  transport: not interleaved on the connection".to_owned(),
+            });
+        }
+        if !self.frames.is_empty() {
+            let counts: Vec<String> = self
+                .frames
+                .iter()
+                .map(|(channel, count)| format!("channel {channel}: {count}"))
+                .collect();
+            lines.push(format!("  interleaved frames: {}", counts.join("; ")));
+            if self.unframed {
+                lines.push("  then data that was not in interleaved frames".to_owned());
+            }
+        }
         if self.stream.is_some() || self.bytes > 0 {
             lines.push(format!(
                 "  received: {} bytes in {:.1} s{}",
@@ -406,10 +523,21 @@ pub fn look(
         cap: limits.max_bytes as u64,
         capped: false,
         keep,
+        frames: Frames::default(),
     };
     let outcome = run(target, trust, code, limits, &mut counter, &mut report);
     report.bytes = counter.bytes;
     report.capped = counter.capped;
+    if target.form == Form::Rtsp {
+        report.frames = counter
+            .frames
+            .counts
+            .iter()
+            .take(4)
+            .map(|(channel, count)| (*channel, *count))
+            .collect();
+        report.unframed = !report.frames.is_empty() && counter.frames.lost;
+    }
     if let Err(refusal) = outcome {
         report.refusal = Some(refusal);
     }
@@ -439,6 +567,8 @@ struct Counter<'a> {
     cap: u64,
     capped: bool,
     keep: Option<&'a mut dyn Write>,
+    /// The interleaved frames among what was taken.
+    frames: Frames,
 }
 
 impl Counter<'_> {
@@ -451,6 +581,7 @@ impl Counter<'_> {
         {
             self.keep = None;
         }
+        self.frames.feed(taken);
         self.bytes += taken.len() as u64;
         if self.bytes >= self.cap {
             self.capped = true;
@@ -608,10 +739,91 @@ impl Link {
         }
     }
 
-    /// One RTSP answer, before the stream. `gone` is the refusal for a closed connection.
-    fn answer(&mut self, gone: Refusal) -> Result<Answer, Refusal> {
+    /// One RTSP answer, before the stream, to `request`. `gone` is the refusal for a closed
+    /// connection. With `stream` (once SETUP is sent), interleaved frames before the answer
+    /// are read past and counted there; a few empty lines before it are read past always.
+    /// A protocol refusal names the request it waited on.
+    fn answer(
+        &mut self,
+        gone: Refusal,
+        request: &'static str,
+        stream: Option<&mut Counter<'_>>,
+    ) -> Result<Answer, Refusal> {
+        self.answer_to(gone, request, stream)
+            .map_err(|refusal| match refusal {
+                Refusal::Protocol(sentence) => Refusal::InAnswer { request, sentence },
+                other => other,
+            })
+    }
+
+    fn answer_to(
+        &mut self,
+        gone: Refusal,
+        request: &'static str,
+        mut stream: Option<&mut Counter<'_>>,
+    ) -> Result<Answer, Refusal> {
         let mut chunk = [0u8; 4096];
+        let mut blank = 0;
         loop {
+            // Empty lines before the status line, a few bytes at most.
+            loop {
+                let line = if self.pending.starts_with(b"\r\n") {
+                    2
+                } else if self.pending.first() == Some(&b'\n') {
+                    1
+                } else {
+                    break;
+                };
+                blank += line;
+                if blank > MAX_BLANK_BYTES {
+                    return Err(Refusal::NotRtsp {
+                        request,
+                        what: "blank lines",
+                        bytes: blank,
+                    });
+                }
+                self.pending.drain(..line);
+            }
+            if self.pending.is_empty() || self.pending == b"\r" {
+                self.fill(&mut chunk, &gone)?;
+                continue;
+            }
+            if self.pending[0] == b'$' {
+                let Some(counter) = stream.as_deref_mut() else {
+                    return Err(Refusal::NotRtsp {
+                        request,
+                        what: "stream data",
+                        bytes: self.pending.len(),
+                    });
+                };
+                // An interleaved frame: read whole, counted as received.
+                if self.pending.len() < 4 {
+                    self.fill(&mut chunk, &gone)?;
+                    continue;
+                }
+                let size = 4 + usize::from(u16::from_be_bytes([self.pending[2], self.pending[3]]));
+                while self.pending.len() < size {
+                    self.fill(&mut chunk, &gone)?;
+                }
+                counter.take(&self.pending[..size]);
+                self.pending.drain(..size);
+                continue;
+            }
+            if !self.pending.starts_with(b"RTSP/") {
+                if b"RTSP/".starts_with(&self.pending) {
+                    self.fill(&mut chunk, &gone)?;
+                    continue;
+                }
+                let text = self
+                    .pending
+                    .iter()
+                    .all(|b| (0x20..0x7f).contains(b) || matches!(b, b'\r' | b'\n' | b'\t'));
+                return Err(Refusal::NotRtsp {
+                    request,
+                    what: if text { "other text" } else { "other bytes" },
+                    bytes: self.pending.len(),
+                });
+            }
             if let Some(end) = find(&self.pending, b"\r\n\r\n") {
                 let head = parse_head(&self.pending[..end])?;
                 let length = head
@@ -1224,7 +1436,7 @@ fn rtsp(
     let accept = [("Accept", "application/sdp")];
     let mut sequence = 1;
     link.send(request("DESCRIBE", &url, sequence, &accept, None).as_bytes())?;
-    let mut answer = link.answer(CLOSED)?;
+    let mut answer = link.answer(CLOSED, "DESCRIBE", None)?;
     let mut sign_in = None;
     if answer.code == 401 {
         let offered = challenges(answer.headers_named("www-authenticate"));
@@ -1246,7 +1458,7 @@ fn rtsp(
             let header = chosen.header("DESCRIBE", &url, code);
             link.send(request("DESCRIBE", &url, sequence, &accept, Some(&header)).as_bytes())?;
             drop(header);
-            answer = link.answer(CLOSED_AFTER_ASKING)?;
+            answer = link.answer(CLOSED_AFTER_ASKING, "DESCRIBE", None)?;
             let digest = matches!(chosen.challenge, Challenge::Digest { .. });
             let again =
                 (answer.code == 401).then(|| challenges(answer.headers_named("www-authenticate")));
@@ -1349,13 +1561,14 @@ fn rtsp(
         .as_bytes(),
     )?;
     drop(header);
-    let answer = link.answer(CLOSED)?;
+    let answer = link.answer(CLOSED, "SETUP", Some(&mut *counter))?;
     if answer.code != 200 {
         return Err(Refusal::Answered {
             request: "SETUP",
             code: answer.code,
         });
     }
+    report.transport = answer.header("transport").map(transport);
     let session = answer
         .header("session")
         .and_then(|s| s.split(';').next())
@@ -1378,7 +1591,7 @@ fn rtsp(
         .as_bytes(),
     )?;
     drop(header);
-    let answer = link.answer(CLOSED)?;
+    let answer = link.answer(CLOSED, "PLAY", Some(&mut *counter))?;
     if answer.code != 200 {
         return Err(Refusal::Answered {
             request: "PLAY",
@@ -1390,7 +1603,7 @@ fn rtsp(
     let started = Instant::now();
     let until = started + limits.read_for;
     let leftover = std::mem::take(&mut link.pending);
-    if leftover.first() == Some(&b'$') {
+    if leftover.first() == Some(&b'$') || !counter.frames.counts.is_empty() {
         report.stream = Some("RTSP, described in SDP; RTP carried on the connection");
     }
     counter.take(&leftover);
@@ -1949,5 +2162,81 @@ mod tests {
         ] {
             assert!(!refusal.line().is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    #[test]
+    fn frames_are_counted_per_channel_until_the_data_is_not_framed() {
+        let mut frames = Frames::default();
+        let data = [b'$', 0, 0, 2, 7, 7, b'$', 1, 0, 1, 9, b'$', 0, 0, 0];
+        // Fed in pieces, split inside a head and inside data.
+        frames.feed(&data[..2]);
+        frames.feed(&data[2..5]);
+        frames.feed(&data[5..]);
+        assert_eq!(frames.counts.get(&0), Some(&2));
+        assert_eq!(frames.counts.get(&1), Some(&1));
+        assert!(!frames.lost);
+        frames.feed(b"RTSP/1.0 200 OK");
+        assert!(frames.lost);
+        frames.feed(&[b'$', 0, 0, 0]);
+        assert_eq!(frames.counts.get(&0), Some(&2), "nothing counted once lost");
+    }
+
+    #[test]
+    fn the_transport_is_told_as_fixed_facts() {
+        assert_eq!(
+            transport("RTP/AVP/TCP;unicast;interleaved=0-1;ssrc=1234"),
+            Transport {
+                interleaved: true,
+                channels: Some((0, 1))
+            }
+        );
+        assert_eq!(
+            transport("RTP/AVP;unicast;client_port=5000-5001"),
+            Transport {
+                interleaved: false,
+                channels: None
+            }
+        );
+        let mut report = PortReport::new(322, Form::Rtsp);
+        report.transport = Some(transport("RTP/AVP/TCP;interleaved=2-3"));
+        report.frames = vec![(2, 40), (3, 1)];
+        report.unframed = true;
+        report.refusal = Some(Refusal::NotRtsp {
+            request: "PLAY",
+            what: "other text",
+            bytes: 17,
+        });
+        let text = report.lines().join("\n");
+        assert!(
+            text.contains("transport: interleaved on the connection, channels 2 and 3"),
+            "{text}"
+        );
+        assert!(
+            text.contains("interleaved frames: channel 2: 40; channel 3: 1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("then data that was not in interleaved frames"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "the answer to PLAY is not RTSP: other text came instead (17 bytes had arrived)"
+            ),
+            "{text}"
+        );
+        let waited = Refusal::InAnswer {
+            request: "SETUP",
+            sentence: "the camera closed the connection",
+        };
+        assert_eq!(
+            waited.line(),
+            "the camera closed the connection, while waiting for the answer to SETUP"
+        );
     }
 }

@@ -18,7 +18,7 @@ use hotend_printer::AccessCode;
 use hotend_printer::ident::Serial;
 use hotend_printer::lan::Trust;
 use hotend_printer::lan::camera::{
-    CameraTarget, Form, Limits, PortReport, Refusal, SignInTry, digest_response, look,
+    CameraTarget, Form, Limits, PortReport, Refusal, SignInTry, Transport, digest_response, look,
 };
 use hotend_printer::lan::tls::Issuers;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -107,6 +107,14 @@ enum Camera {
     RtspNewNonce,
     /// RTSP asking for Digest with algorithm MD5 named, wanting it named in the answer.
     RtspNamedMd5,
+    /// RTSP with Basic; two interleaved frames come before its PLAY answer.
+    RtspFramesBeforePlay,
+    /// RTSP with Basic; one interleaved frame comes before its SETUP answer.
+    RtspFrameBeforeSetup,
+    /// RTSP with Basic; an empty line comes before its SETUP answer.
+    RtspBlankBeforeSetup,
+    /// RTSP with Basic; PLAY is answered with something that is not RTSP.
+    RtspPlayNeither,
     /// The framed form: after the right packet, JPEG pictures every `every`.
     Frames { every: Duration },
     /// The framed form: after the right packet, one 8-byte error reply, then it closes.
@@ -212,7 +220,11 @@ fn serve(
         | Camera::RtspAlwaysStale
         | Camera::RtspQuotedOnly
         | Camera::RtspNewNonce
-        | Camera::RtspNamedMd5 => serve_rtsp(camera, &mut stream, &record),
+        | Camera::RtspNamedMd5
+        | Camera::RtspFramesBeforePlay
+        | Camera::RtspFrameBeforeSetup
+        | Camera::RtspBlankBeforeSetup
+        | Camera::RtspPlayNeither => serve_rtsp(camera, &mut stream, &record),
         Camera::Frames { every } => serve_frames(every, &mut stream, &record),
         Camera::FramesError => serve_frames_error(&mut stream, &record),
         Camera::Silent | Camera::CloseAtOnce => {}
@@ -275,7 +287,12 @@ fn signed_in(camera: Camera, request: &str, nonce: &str) -> bool {
         return false;
     };
     match camera {
-        Camera::RtspBasic | Camera::RtspDigestRefusedBasicTaken => authorization == BASIC,
+        Camera::RtspBasic
+        | Camera::RtspDigestRefusedBasicTaken
+        | Camera::RtspFramesBeforePlay
+        | Camera::RtspFrameBeforeSetup
+        | Camera::RtspBlankBeforeSetup
+        | Camera::RtspPlayNeither => authorization == BASIC,
         Camera::RtspQuotedOnly if !all_quoted(authorization) => false,
         Camera::RtspNamedMd5 if !authorization.ends_with(", algorithm=MD5") => false,
         Camera::RtspDigest
@@ -317,7 +334,11 @@ const SDP: &str = "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=Stand-in\r\nm=video 0 RTP/
 
 fn serve_rtsp(camera: Camera, stream: &mut (impl Read + Write), record: &Mutex<Vec<u8>>) {
     let challenge = match camera {
-        Camera::RtspBasic => "Basic realm=\"cam\"",
+        Camera::RtspBasic
+        | Camera::RtspFramesBeforePlay
+        | Camera::RtspFrameBeforeSetup
+        | Camera::RtspBlankBeforeSetup
+        | Camera::RtspPlayNeither => "Basic realm=\"cam\"",
         Camera::RtspNamedMd5 => "Digest realm=\"cam\", nonce=\"n0nce\", algorithm=MD5",
         _ => "Digest realm=\"cam\", nonce=\"n0nce\"",
     };
@@ -382,6 +403,22 @@ fn serve_rtsp(camera: Camera, stream: &mut (impl Read + Write), record: &Mutex<V
             }
             _ => format!("RTSP/1.0 455 Method Not Valid\r\nCSeq: {sequence}\r\n\r\n"),
         };
+        let answer = match (camera, method) {
+            (Camera::RtspPlayNeither, "PLAY") => "HTTP/1.0 400 Bad Request\r\n\r\n".to_owned(),
+            _ => answer,
+        };
+        // What some cameras put on the connection before an answer.
+        let before: &[u8] = match (camera, method) {
+            (Camera::RtspFramesBeforePlay, "PLAY") => {
+                &[b'$', 0, 0, 4, 1, 2, 3, 4, b'$', 1, 0, 2, 9, 9]
+            }
+            (Camera::RtspFrameBeforeSetup, "SETUP") => &[b'$', 0, 0, 3, 1, 2, 3],
+            (Camera::RtspBlankBeforeSetup, "SETUP") => b"\r\n",
+            _ => &[],
+        };
+        if stream.write_all(before).is_err() {
+            return;
+        }
         if stream.write_all(answer.as_bytes()).is_err() {
             return;
         }
@@ -945,5 +982,89 @@ fn a_new_nonce_without_stale_is_answered_once_more() {
         "{text}"
     );
     assert!(!text.contains("n0nce"), "{text}");
+    holds_nothing_identifying(&report, &stand_in);
+}
+
+#[test]
+fn interleaved_frames_before_the_play_answer_are_read_past_and_counted() {
+    let stand_in = StandIn::start(Camera::RtspFramesBeforePlay);
+    let mut kept = Vec::new();
+    let report = look(
+        &stand_in.target(Form::Rtsp),
+        &stand_in.pinned(),
+        &code(),
+        short(),
+        Some(&mut kept),
+    );
+    assert_eq!(report.refusal, None, "{report:#?}");
+    assert_eq!(
+        report.transport,
+        Some(Transport {
+            interleaved: true,
+            channels: Some((0, 1))
+        })
+    );
+    // The two frames before the answer, then the stream's frames on channel 0.
+    assert_eq!(report.frames[1], (1, 1), "{:?}", report.frames);
+    assert!(
+        report.frames[0].0 == 0 && report.frames[0].1 > 1,
+        "{:?}",
+        report.frames
+    );
+    assert!(!report.unframed);
+    // They are received and kept like the stream.
+    assert_eq!(
+        &kept[..14],
+        &[b'$', 0, 0, 4, 1, 2, 3, 4, b'$', 1, 0, 2, 9, 9]
+    );
+    assert_eq!(kept.len() as u64, report.bytes);
+    assert_eq!(
+        stand_in.methods(),
+        ["DESCRIBE", "DESCRIBE", "SETUP", "PLAY"]
+    );
+    let text = report.lines().join("\n");
+    assert!(
+        text.contains("transport: interleaved on the connection, channels 0 and 1"),
+        "{text}"
+    );
+    assert!(text.contains("interleaved frames: channel 0: "), "{text}");
+    holds_nothing_identifying(&report, &stand_in);
+}
+
+#[test]
+fn a_frame_or_an_empty_line_before_the_setup_answer_is_read_past() {
+    for camera in [Camera::RtspFrameBeforeSetup, Camera::RtspBlankBeforeSetup] {
+        let stand_in = StandIn::start(camera);
+        let report = rtsp_look(&stand_in);
+        assert_eq!(report.refusal, None, "{camera:?}: {report:#?}");
+        assert!(report.bytes > 0, "{camera:?}");
+        assert_eq!(
+            stand_in.methods(),
+            ["DESCRIBE", "DESCRIBE", "SETUP", "PLAY"]
+        );
+    }
+}
+
+#[test]
+fn an_answer_that_is_not_rtsp_names_the_request_it_answered() {
+    let stand_in = StandIn::start(Camera::RtspPlayNeither);
+    let report = rtsp_look(&stand_in);
+    assert!(
+        matches!(
+            report.refusal,
+            Some(Refusal::NotRtsp {
+                request: "PLAY",
+                what: "other text",
+                ..
+            })
+        ),
+        "{report:#?}"
+    );
+    let text = report.lines().join("\n");
+    assert!(
+        text.contains("the answer to PLAY is not RTSP: other text came instead"),
+        "{text}"
+    );
+    assert!(!text.contains("HTTP"), "{text}");
     holds_nothing_identifying(&report, &stand_in);
 }
