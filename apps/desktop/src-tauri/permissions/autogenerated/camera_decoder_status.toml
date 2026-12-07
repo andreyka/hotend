@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-camera-decoder-status"
+description = "Enables the camera_decoder_status command without any pre-configured scope."
+commands.allow = ["camera_decoder_status"]
+
+[[permission]]
+identifier = "deny-camera-decoder-status"
+description = "Denies the camera_decoder_status command without any pre-configured scope."
+commands.deny = ["camera_decoder_status"]

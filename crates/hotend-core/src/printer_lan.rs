@@ -520,6 +520,41 @@ fn no_access_code() -> CoreError {
     ))
 }
 
+/// What a camera still needs from the link ([`crate::camera`]). No `Debug`: it holds the
+/// address, the serial and the pin.
+pub(crate) struct StillInputs {
+    pub(crate) ip: Ipv4Addr,
+    pub(crate) serial: Serial,
+    pub(crate) trust: Trust,
+    pub(crate) code: AccessCode,
+}
+
+impl LanService {
+    /// The linked printer's address, serial, certificate check and access code, settled the
+    /// way a status session settles them, without connecting. Each refusal is a fixed
+    /// sentence for the person: it never names the address, the serial or a fingerprint.
+    pub(crate) fn still_inputs(&self) -> Result<StillInputs, &'static str> {
+        let address = self.address().ok().flatten().ok_or(
+            "The printer is not linked: link it in Settings, Printer, before using its camera.",
+        )?;
+        let (ip, serial) = address
+            .parsed()
+            .map_err(|_| "The saved printer address or serial cannot be used.")?;
+        let (trust, _) = self.trust(&address).map_err(|_| {
+            "The printer's certificate cannot be checked: confirm it again in Settings, Printer."
+        })?;
+        let code = self.access_code().map_err(
+            |_| "Hotend has no access code for the printer: enter it in Settings, Printer.",
+        )?;
+        Ok(StillInputs {
+            ip,
+            serial,
+            trust,
+            code,
+        })
+    }
+}
+
 /// What the camera test needs from the link ([`crate::camera_test`]). No `Debug`: it holds
 /// the address, the serial and the pin.
 #[cfg(feature = "camera-test")]

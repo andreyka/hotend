@@ -28,6 +28,8 @@ pub const OPENH264_FILE: &str = "libopenh264-2.7.0-linux64.8.so";
 /// The SHA-256 of that file, unpacked: Cisco's published value for it.
 pub const OPENH264_SHA256: &str =
     "1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3";
+/// The sentence Cisco's licence asks for where the person controls the decoder.
+pub const CISCO_NOTICE: &str = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
 /// The helper's name, beside the sandbox launcher.
 pub const HELPER: &str = "hotend-decode";
 /// In a debug build, a path that replaces the helper (the tests' stand-in). A release build
@@ -69,6 +71,63 @@ pub enum DecoderStatus {
     Differs,
     /// No decoder is pinned for this system yet (only Linux x86-64 is).
     NotAvailable,
+}
+
+/// What the window shows about the decoder.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CameraDecoder {
+    pub status: DecoderStatus,
+    /// The file Hotend fetches and uses.
+    pub file: String,
+    /// [`CISCO_NOTICE`].
+    pub notice: String,
+    /// Whether the decode helper sits beside the application.
+    pub helper_found: bool,
+}
+
+impl CameraDecoder {
+    pub fn of(data: &DataDir) -> Self {
+        Self {
+            status: decoder_status(data),
+            file: OPENH264_FILE.to_owned(),
+            notice: CISCO_NOTICE.to_owned(),
+            helper_found: helper_path().is_ok(),
+        }
+    }
+}
+
+/// A picture taken now, drawn again: shown, stored nowhere.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CameraPicture {
+    pub width: u32,
+    pub height: u32,
+    /// The redrawn preview, a PNG, in base64.
+    pub preview_png_base64: String,
+    pub taken_at_ms: i64,
+}
+
+/// Removes the fetched decoder, a regular file only; nothing to remove is not an error.
+pub fn remove_decoder(data: &DataDir) -> std::io::Result<()> {
+    let path = decoder_path(data);
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(meta) if meta.is_dir() => Err(std::io::Error::other("not a file")),
+        Ok(_) => std::fs::remove_file(&path),
+    }
+}
+
+impl DecodeError {
+    /// What the person is told: the error's own sentence, with a capital and a full stop.
+    pub fn sentence(&self) -> String {
+        let text = self.to_string();
+        let mut chars = text.chars();
+        let first = chars
+            .next()
+            .map(|c| c.to_uppercase().collect::<String>())
+            .unwrap_or_default();
+        format!("{first}{}.", chars.as_str())
+    }
 }
 
 /// Whether a decoder is pinned for the system Hotend runs on.
@@ -353,6 +412,22 @@ mod tests {
     async fn decode(setup: &Setup, body: &str) -> Result<Vec<u8>, DecodeError> {
         let helper = stand_in(&setup.tools, body);
         decode_with(&setup.library, &setup.jobs, &helper, b"\0\0\0\x01\x67").await
+    }
+
+    #[test]
+    fn removing_the_decoder_removes_the_file_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = DataDir::resolve(Some(&tmp.path().join("d"))).unwrap();
+        remove_decoder(&data).unwrap();
+        std::fs::create_dir_all(decoder_dir(&data)).unwrap();
+        std::fs::write(decoder_path(&data), b"made up").unwrap();
+        std::fs::write(decoder_dir(&data).join("other"), b"kept").unwrap();
+        remove_decoder(&data).unwrap();
+        assert!(!decoder_path(&data).exists());
+        assert!(decoder_dir(&data).join("other").exists());
+        let status = CameraDecoder::of(&data);
+        assert_eq!(status.notice, CISCO_NOTICE);
+        assert_eq!(status.file, OPENH264_FILE);
     }
 
     #[test]

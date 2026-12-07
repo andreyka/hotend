@@ -2567,6 +2567,134 @@ impl Core {
         Ok(crate::pictures::list(&self.inner.data, &report.id)?)
     }
 
+    /// `camera_decoder_status`: where the camera's video decoder stands, its file hashed now
+    /// ([`crate::camera`]).
+    pub async fn camera_decoder_status(&self) -> Result<crate::camera::CameraDecoder, CoreError> {
+        let data = self.inner.data.clone();
+        tokio::task::spawn_blocking(move || crate::camera::CameraDecoder::of(&data))
+            .await
+            .map_err(|error| CoreError::Setup(error.to_string()))
+    }
+
+    /// `camera_decoder_remove`: removes the fetched decoder; audited. Fetch it again to use the
+    /// camera.
+    pub async fn camera_decoder_remove(&self) -> Result<crate::camera::CameraDecoder, CoreError> {
+        let data = self.inner.data.clone();
+        let status = tokio::task::spawn_blocking(move || {
+            crate::camera::remove_decoder(&data).map(|()| crate::camera::CameraDecoder::of(&data))
+        })
+        .await
+        .map_err(|error| CoreError::Setup(error.to_string()))?
+        .map_err(|_| {
+            CoreError::InvalidInput("The video decoder could not be removed.".to_owned())
+        })?;
+        let _ = self.inner.store.audit(NewAudit {
+            project_id: None,
+            run_id: None,
+            kind: "camera",
+            name: "decoder_remove".to_owned(),
+            args_sha256: None,
+            outcome: "ok".to_owned(),
+            detail: serde_json::json!({}),
+        });
+        Ok(status)
+    }
+
+    /// `camera_take_picture`: one still from the linked printer's camera, now: taken by the
+    /// receive-only still client (`hotend_printer::lan::still`), decoded by the helper in the
+    /// sandbox and drawn again by the engine like a picked picture ([`crate::camera`]). Needs
+    /// the camera switched on in Settings, the decoder fetched and unchanged, and the printer
+    /// linked with its status being read. The redrawn preview is returned and stored nowhere;
+    /// nothing is sent anywhere. Audited by sizes.
+    pub async fn camera_take_picture(&self) -> Result<crate::camera::CameraPicture, CoreError> {
+        let settings = self.inner.modeler.settings()?;
+        if !settings.camera.enabled {
+            return Err(CoreError::NotConfigured(
+                "Switch the camera on in Settings, Printer, first.".to_owned(),
+            ));
+        }
+        let refused =
+            |error: crate::camera::DecodeError| CoreError::NotConfigured(error.sentence());
+        crate::camera::checked_decoder(&self.inner.data).map_err(refused)?;
+        let helper = crate::camera::helper_path().map_err(refused)?;
+        let inputs = self
+            .inner
+            .lan
+            .still_inputs()
+            .map_err(|sentence| CoreError::NotConfigured(sentence.to_owned()))?;
+        let reading = self.inner.lan.latest();
+        if !reading.is_some_and(|status| status.connected && status.ended.is_none()) {
+            return Err(CoreError::NotConfigured(
+                "The printer is not connected: Hotend takes a picture only while it reads the \
+                 printer's status."
+                    .to_owned(),
+            ));
+        }
+        let crate::printer_lan::StillInputs {
+            ip,
+            serial,
+            trust,
+            code,
+        } = inputs;
+        let target = hotend_printer::lan::camera::CameraTarget::new(
+            ip,
+            hotend_printer::lan::camera::RTSP_PORT,
+            serial,
+            hotend_printer::lan::camera::Form::Rtsp,
+        )
+        .map_err(|_| {
+            CoreError::NotConfigured(
+                "The saved printer address is not on your own network.".to_owned(),
+            )
+        })?;
+        let still = tokio::task::spawn_blocking(move || {
+            hotend_printer::lan::still::take_still(
+                &target,
+                &trust,
+                &code,
+                hotend_printer::lan::still::still_limits(std::time::Duration::from_secs(3)),
+            )
+        })
+        .await
+        .map_err(|error| CoreError::Setup(error.to_string()))?
+        .map_err(|refusal| {
+            CoreError::InvalidInput(format!("The camera gave no picture: {}.", refusal.line()))
+        })?;
+        let png = crate::camera::decode_still(&self.inner.data, &helper, &still.annex_b)
+            .await
+            .map_err(|error| CoreError::InvalidInput(error.sentence()))?;
+        let drawn = crate::redraw::redraw(
+            self.inner.modeler.jobs(),
+            &crate::jobs::JobScope::default(),
+            png,
+            crate::attachments::SIDES,
+        )
+        .await?;
+        let _ = self.inner.store.audit(NewAudit {
+            project_id: None,
+            run_id: None,
+            kind: "camera",
+            name: "take_picture".to_owned(),
+            args_sha256: Some(drawn.preview.sha256.clone()),
+            outcome: "ok".to_owned(),
+            detail: serde_json::json!({
+                "still_bytes": still.annex_b.len(),
+                "slices": still.slices,
+                "width": drawn.normal.width,
+                "height": drawn.normal.height,
+            }),
+        });
+        Ok(crate::camera::CameraPicture {
+            width: drawn.normal.width,
+            height: drawn.normal.height,
+            preview_png_base64: {
+                use base64::Engine as _;
+                base64::engine::general_purpose::STANDARD.encode(&drawn.preview.bytes)
+            },
+            taken_at_ms: crate::util::now_ms(),
+        })
+    }
+
     /// `print_decision`: the decision a print job keeps from its confirmation: the guesses the
     /// person was shown, the version's fits and the sticking settings of its plan
     /// ([`crate::outcomes::Decision`]). `None` for a job that was never confirmed, or that has

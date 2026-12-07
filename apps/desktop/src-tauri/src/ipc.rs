@@ -253,6 +253,13 @@ shell_commands! {
     fn print_picture_list(report_id: String) -> Wire<Vec<PersonPicture>, Vec<w::PersonPicture>>;
     /// Removes one of a report's pictures; the ones left. A chat that took it keeps its own.
     fn print_picture_remove(report_id: String, sha256: String) -> Wire<Vec<PersonPicture>, Vec<w::PersonPicture>>;
+    /// Where the camera's video decoder stands (its file hashed now), Cisco's sentence and
+    /// whether the decode helper is installed.
+    fn camera_decoder_status() -> Wire<hotend_core::camera::CameraDecoder, w::CameraDecoder>;
+    /// Removes the fetched decoder; where it stands then.
+    fn camera_decoder_remove() -> Wire<hotend_core::camera::CameraDecoder, w::CameraDecoder>;
+    /// One picture from the printer's camera now, drawn again; stored nowhere, sent nowhere.
+    fn camera_take_picture() -> Wire<hotend_core::camera::CameraPicture, w::CameraPicture>;
     /// The hand-off as it is set up now: the folder, its Windows form, what opens a file.
     fn handoff_status() -> Wire<HandOffStatus, w::HandOffStatus>;
     /// Makes the editable Bambu Studio project of one plate of a version (plate 1 by

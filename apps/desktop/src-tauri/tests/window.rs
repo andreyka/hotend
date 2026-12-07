@@ -36,6 +36,10 @@ const NOT_GRANTED: &[&str] = &[
     "checks_run",
     "views_render",
     "audit_log",
+    // Granted with the camera card that calls them.
+    "camera_decoder_status",
+    "camera_decoder_remove",
+    "camera_take_picture",
 ];
 
 /// The interface's own source files (src/), without the generated bindings.

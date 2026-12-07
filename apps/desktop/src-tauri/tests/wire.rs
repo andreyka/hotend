@@ -621,6 +621,21 @@ async fn typescript_types_walk() {
     .await;
 
     // ---- the hand-off and editable projects ----
+    // ---- the camera ----
+    let decoder = c
+        .ok::<w::CameraDecoder>("camera_decoder_status", json!({}))
+        .await;
+    assert_ne!(decoder["status"], "ready");
+    assert_eq!(decoder["notice"], hotend_core::camera::CISCO_NOTICE);
+    c.ok::<w::CameraDecoder>("camera_decoder_remove", json!({}))
+        .await;
+    let off = c.refused("camera_take_picture", json!({})).await;
+    assert!(
+        off.message().contains("Switch the camera on"),
+        "{}",
+        off.message()
+    );
+
     c.ok::<w::HandOffStatus>("handoff_status", json!({})).await;
     c.ok::<Vec<w::EditableProject>>("print_projects", json!({"projectId": id}))
         .await;
@@ -786,6 +801,9 @@ async fn typescript_types_walk() {
         // Refused above (no such picture); its answer is a list of pictures, checked on the
         // core's values below (`the_picture_mirror_describes_what_the_core_sends`).
         "print_picture_remove",
+        // Refused here (the camera is off); its answer is checked on the core's values
+        // below (`the_camera_mirrors_describe_what_the_core_sends`).
+        "camera_take_picture",
     ];
     let mut covered: BTreeSet<String> = c.checked.lock().unwrap().clone();
     covered.extend(plain.iter().map(|name| (*name).to_owned()));
@@ -1399,6 +1417,39 @@ fn the_picture_mirror_describes_what_the_core_sends() {
     same_through::<Vec<w::PersonPicture>>("print_picture_list", &list);
     same_through::<Option<Vec<w::PersonPicture>>>("print_picture_add", &list);
     same_through::<Vec<w::PersonPicture>>("print_picture_remove", &json!([]));
+}
+
+/// The camera's decoder in each state and a picture taken, as the core sends them.
+#[test]
+fn the_camera_mirrors_describe_what_the_core_sends() {
+    use hotend_core::camera::{CameraDecoder, CameraPicture, DecoderStatus};
+    for status in [
+        DecoderStatus::NotFetched,
+        DecoderStatus::Ready,
+        DecoderStatus::Differs,
+        DecoderStatus::NotAvailable,
+    ] {
+        let decoder = CameraDecoder {
+            status,
+            file: hotend_core::camera::OPENH264_FILE.to_owned(),
+            notice: hotend_core::camera::CISCO_NOTICE.to_owned(),
+            helper_found: true,
+        };
+        same_through::<w::CameraDecoder>(
+            "camera_decoder_status",
+            &serde_json::to_value(decoder).unwrap(),
+        );
+    }
+    let picture = CameraPicture {
+        width: 1568,
+        height: 882,
+        preview_png_base64: "iVBORw0KGgo=".to_owned(),
+        taken_at_ms: 1_700_000_000_000,
+    };
+    same_through::<w::CameraPicture>(
+        "camera_take_picture",
+        &serde_json::to_value(picture).unwrap(),
+    );
 }
 
 /// A chat's attachment commands: an empty list, a cancelled pick, a report's picture that

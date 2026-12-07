@@ -2379,6 +2379,10 @@ pub struct Settings {
     /// Read only for the window: `settings_set` keeps the core's, whatever is sent here.
     #[serde(default)]
     pub pictures: Value,
+    /// The printer's camera: off until the person sets it up; the AI check of stills during
+    /// a print on by default.
+    #[serde(default)]
+    pub camera: CameraSettings,
     /// The diameter of the nozzle fitted to the printer: 0.2, 0.4, 0.6 or 0.8 mm; `null`
     /// until the person says, and 0.4 mm is then assumed.
     pub nozzle_diameter_mm: Option<Num>,
@@ -2400,6 +2404,65 @@ pub struct Settings {
     /// the core's, whatever is sent here.
     #[serde(default)]
     pub previews_chosen: bool,
+}
+
+/// The settings' `camera` (`hotend_core::settings::CameraSettings`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct CameraSettings {
+    /// Whether Hotend uses the camera at all.
+    pub enabled: bool,
+    /// Whether stills taken during a print go to the person's model for a look.
+    pub ai_check: bool,
+    /// How many looks a print gets at most: 3, 5 or 10.
+    pub ai_checks_per_print: u32,
+    /// Whether the person dismissed the offer to set the camera up.
+    pub offer_dismissed: bool,
+}
+
+impl Default for CameraSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ai_check: true,
+            ai_checks_per_print: 5,
+            offer_dismissed: false,
+        }
+    }
+}
+
+/// Where the camera's video decoder stands.
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum DecoderStatus {
+    /// Not fetched yet.
+    NotFetched,
+    /// Fetched, and its SHA-256 is the one Hotend pins.
+    Ready,
+    /// A file whose SHA-256 differs: not used.
+    Differs,
+    /// No decoder is pinned for this system yet.
+    NotAvailable,
+}
+
+/// The camera's video decoder (`hotend_core::camera::CameraDecoder`): where it stands, the
+/// file Hotend fetches, Cisco's sentence to show where it is controlled, and whether the
+/// decode helper is installed.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct CameraDecoder {
+    pub status: DecoderStatus,
+    pub file: String,
+    pub notice: String,
+    pub helper_found: bool,
+}
+
+/// A picture from the camera, drawn again (`hotend_core::camera::CameraPicture`): the
+/// preview is a PNG in base64.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct CameraPicture {
+    pub width: u32,
+    pub height: u32,
+    pub preview_png_base64: String,
+    pub taken_at_ms: i64,
 }
 
 /// The settings' `previews`.

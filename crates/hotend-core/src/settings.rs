@@ -61,6 +61,38 @@ impl PictureSettings {
     }
 }
 
+/// The choices of AI checks per print ([`CameraSettings::ai_checks_per_print`]).
+pub const AI_CHECKS_PER_PRINT: [u32; 3] = [3, 5, 10];
+
+/// The printer's camera ([`crate::camera`]). Off until the person sets it up: the video
+/// decoder is fetched on their own press, and live view is switched on at the printer.
+/// `ai_check` is the one standing agreement that stills taken during a print the person
+/// started go to their own model for a look, at most `ai_checks_per_print` times a print; on
+/// by default, and shown with the provider and model where the camera is switched on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CameraSettings {
+    /// Whether Hotend uses the camera at all.
+    pub enabled: bool,
+    /// Whether stills taken during a print go to the person's model for a look.
+    pub ai_check: bool,
+    /// How many looks a print gets at most: one of [`AI_CHECKS_PER_PRINT`].
+    pub ai_checks_per_print: u32,
+    /// Whether the person dismissed the offer to set the camera up.
+    pub offer_dismissed: bool,
+}
+
+impl Default for CameraSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ai_check: true,
+            ai_checks_per_print: 5,
+            offer_dismissed: false,
+        }
+    }
+}
+
 /// How the assistant may use the provider's web search and web fetch. These are the limits
 /// for every project; a project can switch research off or narrow it (see
 /// [`crate::research::ProjectResearch`]).
@@ -414,6 +446,8 @@ pub struct Settings {
     pub review: ReviewSettings,
     /// The agreements that attached pictures go to a provider ([`PictureSettings`]).
     pub pictures: PictureSettings,
+    /// The printer's camera ([`CameraSettings`]).
+    pub camera: CameraSettings,
     // ---- print settings: what the plan is computed from --------------------------------
     /// The diameter of the nozzle fitted to the printer, in mm: one of
     /// [`NOZZLE_DIAMETERS_MM`]. `None` until the person says; 0.4 mm is then assumed and
@@ -486,6 +520,7 @@ impl Default for Settings {
             research: ResearchSettings::default(),
             review: ReviewSettings::default(),
             pictures: PictureSettings::default(),
+            camera: CameraSettings::default(),
             nozzle_diameter_mm: None,
             spool: SpoolSettings::default(),
             handoff_folder: None,
@@ -683,6 +718,9 @@ impl Settings {
                 self.printer_id
             ));
         }
+        if !AI_CHECKS_PER_PRINT.contains(&self.camera.ai_checks_per_print) {
+            return Err("camera.ai_checks_per_print must be 3, 5 or 10".into());
+        }
         if !slug(&self.material.id) || self.material.family.len() > 32 {
             return Err("material.id must be a short lower-case id".into());
         }
@@ -757,6 +795,32 @@ mod tests {
         );
         assert!(read.pictures.consented(ProviderKind::Anthropic));
         assert!(!read.pictures.consented(ProviderKind::Openai));
+    }
+
+    /// Settings stored before the camera existed read with the camera off and the AI check
+    /// on; camera settings written by a later build are read with its keys left out.
+    #[test]
+    fn camera_settings_are_off_by_default_and_read_from_older_and_later_builds() {
+        let mut stored = serde_json::to_value(Settings::default()).unwrap();
+        stored.as_object_mut().unwrap().remove("camera");
+        let read = from_stored(stored.clone()).unwrap();
+        assert_eq!(
+            read.camera,
+            CameraSettings {
+                enabled: false,
+                ai_check: true,
+                ai_checks_per_print: 5,
+                offer_dismissed: false
+            }
+        );
+        stored["camera"] = serde_json::json!({"enabled": true, "ai_checks_per_print": 10,
+            "later": 1});
+        let read = from_stored(stored).unwrap();
+        assert!(read.camera.enabled && read.camera.ai_check);
+        assert_eq!(read.camera.ai_checks_per_print, 10);
+        let mut bad = Settings::default();
+        bad.camera.ai_checks_per_print = 4;
+        assert!(bad.validate().unwrap_err().contains("3, 5 or 10"));
     }
 
     #[test]

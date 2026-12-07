@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-camera-decoder-remove"
+description = "Enables the camera_decoder_remove command without any pre-configured scope."
+commands.allow = ["camera_decoder_remove"]
+
+[[permission]]
+identifier = "deny-camera-decoder-remove"
+description = "Denies the camera_decoder_remove command without any pre-configured scope."
+commands.deny = ["camera_decoder_remove"]

@@ -145,6 +145,15 @@ export const commands = {
 	print_picture_list: (reportId: string, options?: InvokeOptions) => __TAURI_INVOKE<PersonPicture[]>("print_picture_list", { reportId }, options),
 	/**  Removes one of a report's pictures; the ones left. A chat that took it keeps its own. */
 	print_picture_remove: (reportId: string, sha256: string, options?: InvokeOptions) => __TAURI_INVOKE<PersonPicture[]>("print_picture_remove", { reportId, sha256 }, options),
+	/**
+	 *  Where the camera's video decoder stands (its file hashed now), Cisco's sentence and
+	 *  whether the decode helper is installed.
+	 */
+	camera_decoder_status: (options?: InvokeOptions) => __TAURI_INVOKE<CameraDecoder>("camera_decoder_status", undefined, options),
+	/**  Removes the fetched decoder; where it stands then. */
+	camera_decoder_remove: (options?: InvokeOptions) => __TAURI_INVOKE<CameraDecoder>("camera_decoder_remove", undefined, options),
+	/**  One picture from the printer's camera now, drawn again; stored nowhere, sent nowhere. */
+	camera_take_picture: (options?: InvokeOptions) => __TAURI_INVOKE<CameraPicture>("camera_take_picture", undefined, options),
 	/**  The hand-off as it is set up now: the folder, its Windows form, what opens a file. */
 	handoff_status: (options?: InvokeOptions) => __TAURI_INVOKE<HandOffStatus>("handoff_status", undefined, options),
 	/**
@@ -443,6 +452,41 @@ export type CalibrationUpdate = {
 	table: Value,
 };
 
+/**
+ *  The camera's video decoder (`hotend_core::camera::CameraDecoder`): where it stands, the
+ *  file Hotend fetches, Cisco's sentence to show where it is controlled, and whether the
+ *  decode helper is installed.
+ */
+export type CameraDecoder = {
+	status: DecoderStatus,
+	file: string,
+	notice: string,
+	helper_found: boolean,
+};
+
+/**
+ *  A picture from the camera, drawn again (`hotend_core::camera::CameraPicture`): the
+ *  preview is a PNG in base64.
+ */
+export type CameraPicture = {
+	width: number,
+	height: number,
+	preview_png_base64: string,
+	taken_at_ms: number,
+};
+
+/**  The settings' `camera` (`hotend_core::settings::CameraSettings`). */
+export type CameraSettings = {
+	/**  Whether Hotend uses the camera at all. */
+	enabled: boolean,
+	/**  Whether stills taken during a print go to the person's model for a look. */
+	ai_check: boolean,
+	/**  How many looks a print gets at most: 3, 5 or 10. */
+	ai_checks_per_print: number,
+	/**  Whether the person dismissed the offer to set the camera up. */
+	offer_dismissed: boolean,
+};
+
 /**  One number for each cap a person changes (`hotend_core::CapNumbers`). */
 export type CapNumbers = {
 	searches_per_message: number,
@@ -543,6 +587,17 @@ export type CpuLeases = {
 	on: boolean,
 	reason: string | null,
 };
+
+/**  Where the camera's video decoder stands. */
+export type DecoderStatus = 
+/**  Not fetched yet. */
+"not_fetched" | 
+/**  Fetched, and its SHA-256 is the one Hotend pins. */
+"ready" | 
+/**  A file whose SHA-256 differs: not used. */
+"differs" | 
+/**  No decoder is pinned for this system yet. */
+"not_available";
 
 export type DeliveryChoice = { kind: "simulated_printer" } | { kind: "bambu_connect" } | { kind: "export_to_folder"; folder: string };
 
@@ -1924,6 +1979,11 @@ export type Settings = {
 	 *  Read only for the window: `settings_set` keeps the core's, whatever is sent here.
 	 */
 	pictures?: Value,
+	/**
+	 *  The printer's camera: off until the person sets it up; the AI check of stills during
+	 *  a print on by default.
+	 */
+	camera?: CameraSettings,
 	/**
 	 *  The diameter of the nozzle fitted to the printer: 0.2, 0.4, 0.6 or 0.8 mm; `null`
 	 *  until the person says, and 0.4 mm is then assumed.

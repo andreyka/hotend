@@ -717,6 +717,22 @@ impl Shell {
 
     // ---- editable Bambu Studio projects -------------------------------------------------
 
+    /// Where the camera's video decoder stands.
+    pub async fn camera_decoder_status(&self) -> Outcome<hotend_core::camera::CameraDecoder> {
+        Ok(self.core()?.camera_decoder_status().await?)
+    }
+
+    /// Removes the fetched decoder.
+    pub async fn camera_decoder_remove(&self) -> Outcome<hotend_core::camera::CameraDecoder> {
+        Ok(self.core()?.camera_decoder_remove().await?)
+    }
+
+    /// One picture from the printer's camera now, drawn again.
+    pub async fn camera_take_picture(&self) -> Outcome<hotend_core::camera::CameraPicture> {
+        // Boxed: the decode and redraw futures are large.
+        Ok(Box::pin(self.core()?.camera_take_picture()).await?)
+    }
+
     /// The hand-off as it is set up now: the folder, its Windows form, what opens a file,
     /// and why no hand-off can be made, if none can.
     pub async fn handoff_status(&self) -> Outcome<HandOffStatus> {

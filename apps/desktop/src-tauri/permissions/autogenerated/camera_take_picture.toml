@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-camera-take-picture"
+description = "Enables the camera_take_picture command without any pre-configured scope."
+commands.allow = ["camera_take_picture"]
+
+[[permission]]
+identifier = "deny-camera-take-picture"
+description = "Denies the camera_take_picture command without any pre-configured scope."
+commands.deny = ["camera_take_picture"]
