@@ -1003,7 +1003,7 @@ impl Core {
             return Err(StoreError::Invalid(crate::store::CHAT_ARCHIVED.to_owned()).into());
         }
         let data = self.inner.data.clone();
-        if crate::attachments::count(&data, project_id, &chat.id)?
+        if crate::attachments::waiting_count(&data, project_id, &chat.id)?
             >= crate::attachments::MAX_PENDING
         {
             return Err(CoreError::InvalidInput(
@@ -2668,6 +2668,9 @@ impl Core {
 
     /// `settings_set`: validates and saves the settings.
     ///
+    /// The agreements that pictures go to a provider (`pictures`) are not taken from
+    /// `settings` either: only `attachment_consent` changes them.
+    ///
     /// The person's agreement to web research (`research.acknowledged_at_ms`,
     /// `research.acknowledged_source`) is not taken from `settings`: the stored one is
     /// kept, and only `research_consent` / `research_consent_for` change it. The research
@@ -2704,6 +2707,7 @@ impl Core {
             self.inner.modeler.printer_status().as_ref(),
             crate::util::now_ms(),
         );
+        settings.pictures = current.pictures.clone();
         if settings.printer_id != current.printer_id
             && crate::profiles::printer_profile(&settings.printer_id).is_none()
         {
@@ -3143,6 +3147,47 @@ impl Core {
         self.research_status(project_id).await
     }
 
+    /// `attachment_consent`: records that the person agrees that the pictures they attach go
+    /// to `provider`, as Hotend's dialog that names it asks, or withdraws that agreement
+    /// (`agreed: false`). Agreeing for a provider that is not the chosen one is refused: the
+    /// person read a dialog about another receiver. Without the agreement no picture is sent
+    /// and earlier ones go as plain lines. Only a person's own action may call this.
+    pub async fn attachment_consent(
+        &self,
+        provider: ProviderKind,
+        agreed: bool,
+    ) -> Result<Settings, CoreError> {
+        let mut settings = self.inner.modeler.settings()?;
+        if agreed && settings.provider.as_ref().map(|chosen| chosen.kind) != Some(provider) {
+            return Err(CoreError::InvalidInput(format!(
+                "the chosen AI provider is not {}: nothing was agreed to",
+                crate::review::provider_name(provider)
+            )));
+        }
+        settings
+            .pictures
+            .consents
+            .retain(|c| c.provider != provider);
+        if agreed {
+            settings
+                .pictures
+                .consents
+                .push(crate::settings::PictureConsent {
+                    provider,
+                    at_ms: now_ms(),
+                });
+        }
+        self.save_settings(&settings)?;
+        let _ = self.inner.store.audit(NewAudit {
+            kind: "attachments",
+            name: "consent".to_owned(),
+            outcome: if agreed { "agreed" } else { "withdrawn" }.to_owned(),
+            detail: json!({"provider": provider.as_str()}),
+            ..NewAudit::default()
+        });
+        Ok(settings)
+    }
+
     /// `research_consent`: records that the person agrees (or no longer agrees) that search
     /// queries and page addresses are sent to the AI provider. Without it no run searches.
     /// Only a person's own action may call this.
@@ -3429,6 +3474,26 @@ impl Core {
         text: &str,
         answers: Option<&str>,
     ) -> Result<MessageRun, CoreError> {
+        self.message_send_with(project_id, chat_id, text, answers, &[])
+            .await
+    }
+
+    /// `message_send` with the pictures the person chose for it (`attachments`, each a
+    /// waiting attachment of the chat and its form; [`crate::chat_pictures`]). They go only
+    /// with the person's agreement for the chosen provider and to a model that takes pictures
+    /// ([`crate::vision`]); anything that cannot go refuses the message and nothing is sent.
+    /// The core's record that they were sent is written before the run can make its first
+    /// request; if it cannot be written, nothing is sent. Earlier pictures of the chat go
+    /// again as the core's record allows, and the conversation the run hands back is stored
+    /// only with markers in their place.
+    pub async fn message_send_with(
+        &self,
+        project_id: &str,
+        chat_id: Option<&str>,
+        text: &str,
+        answers: Option<&str>,
+        attachments: &[crate::chat_pictures::Chosen],
+    ) -> Result<MessageRun, CoreError> {
         // The person's wait starts here: settings, the grant, the history and starting the
         // agent are part of the run's time.
         let wait_started = std::time::Instant::now();
@@ -3469,6 +3534,26 @@ impl Core {
             }
             _ => Vec::new(),
         };
+        // The pictures of this message and the earlier ones of the chat, decided from the
+        // core's own record before anything starts. The model is asked about only when there
+        // is a picture to send or carry.
+        let sight =
+            if attachments.is_empty() && crate::chat_pictures::markers_in(&history).is_empty() {
+                crate::vision::Sight::Blind(String::new())
+            } else {
+                crate::vision::sight(provider.kind, &provider.model).await
+            };
+        let mut pictures = crate::chat_pictures::plan(&crate::chat_pictures::Ask {
+            data: &inner.data,
+            project_id: &project.id,
+            chat_id: &chat.id,
+            history: &history,
+            chosen: attachments,
+            sight: &sight,
+            consented: settings.pictures.consented(provider.kind),
+            provider_name: crate::review::provider_name(provider.kind),
+            max_request_bytes: inner.egress.max_request_bytes(),
+        })?;
         // Held until the run is listed in `runs` (or the start failed): a second message to
         // this project meanwhile is answered `Busy` (`ChatBusy` in another chat).
         let reservation = inner.reserve_run(&project.id, &chat.id)?;
@@ -3498,6 +3583,9 @@ impl Core {
                 Some(settings.effort),
             )
             .await?;
+        // From here on the run may carry a picture of the project only if this message put
+        // it there.
+        inner.egress.grant_pictures(&run_id, pictures.grant.clone());
         let (sender, receiver) = broadcast::channel(EVENT_BUFFER);
         let mut own_events = sender.subscribe();
         let mut notices = inner.job_notices.subscribe();
@@ -3572,6 +3660,10 @@ impl Core {
             max_output_tokens: grant.max_output_tokens,
             brief: brief.filter(|_| brief_fresh),
             review: None,
+            pictures: crate::agent::RunPictures {
+                attachments: std::mem::take(&mut pictures.attachments),
+                carry: std::mem::take(&mut pictures.carry),
+            },
         };
         // The link to the report this message answers is written before the run starts: a
         // version the run makes can then always be traced to it.
@@ -3608,6 +3700,33 @@ impl Core {
                 });
             }
         };
+        // The core's record of the pictures this message sends, written before the run can
+        // make its first request: a picture never goes out without it, and if it cannot be
+        // written nothing is sent. A run that then fails to start leaves them recorded as
+        // sent: the person pressed Send with them.
+        if !pictures.sends.is_empty()
+            && let Err(error) = crate::attachments::mark_sent(
+                &inner.data,
+                &project.id,
+                &chat.id,
+                &run_id,
+                &pictures.sends,
+            )
+        {
+            inner.egress.end_run(&run_id);
+            not_started();
+            return Err(error.into());
+        }
+        if !pictures.audit["sent"].as_array().is_none_or(Vec::is_empty)
+            || pictures.audit["carried"].as_u64().unwrap_or(0) > 0
+            || pictures.audit["lines"].as_u64().unwrap_or(0) > 0
+        {
+            let mut detail = pictures.audit.clone();
+            detail["run"] = json!(run_id);
+            detail["provider"] = json!(provider.kind.as_str());
+            detail["model"] = json!(provider.model);
+            self.audit_chat(&chat, "attachments_send", detail);
+        }
         let run = match inner.supervisor.start(request, sender.clone()) {
             Ok(run) => run,
             Err(error) => {
@@ -3638,6 +3757,8 @@ impl Core {
         let research_keeps_pdf = research.status.project.allow_pdf;
         let research_state = research.status.state;
         let research_key = research.key;
+        let picture_known = std::mem::take(&mut pictures.grant.known);
+        let picture_markers = std::mem::take(&mut pictures.markers);
         let weak = Arc::downgrade(inner);
         let all_events = inner.events.clone();
         let (store, egress) = (Arc::clone(&inner.store), Arc::clone(&inner.egress));
@@ -3758,6 +3879,17 @@ impl Core {
                     }),
                     None => Ok(outcome),
                 }
+            });
+            // The conversation is stored with markers in place of the pictures this run was
+            // given, and never with any other picture kept in the project.
+            let outcome = outcome.and_then(|mut outcome| {
+                crate::egress::pictures::scrub(
+                    &mut outcome.history,
+                    &picture_known,
+                    &picture_markers,
+                )
+                .map_err(|_| AgentError::PictureNotKept)?;
+                Ok(outcome)
             });
             // The transcript is what the user saw; the history is what the agent will be
             // given next time. A run whose conversation does not reach the history (it

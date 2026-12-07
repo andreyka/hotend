@@ -718,6 +718,12 @@ async fn model_code_cannot_read_the_project_data_or_reach_the_network() {
         "{}",
     )
     .unwrap();
+    // Kept pictures: attachments of chats and pictures of print reports.
+    for folder in ["attachments/p/c", "pictures/p/r"] {
+        let dir = bench.data.root().join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("kept.jpg"), [0xFF, 0xD8, 0xFF]).unwrap();
+    }
     let script = r#"
 import os, socket
 from build123d import *
@@ -733,6 +739,10 @@ def attempt(name, action):
 def build(p, ctx):
     attempt("database", lambda: open("../../hotend.db", "rb").read(16))
     attempt("calibration", lambda: os.listdir("../../calibration"))
+    attempt("attachments", lambda: os.listdir("../../attachments"))
+    attempt("attachment", lambda: open("../../attachments/p/c/kept.jpg", "rb").read(1))
+    attempt("pictures", lambda: os.listdir("../../pictures"))
+    attempt("picture", lambda: open("../../pictures/p/r/kept.jpg", "rb").read(1))
     attempt("write-outside", lambda: open("../escape.txt", "w").write("x"))
     attempt("socket", lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM))
     attempt("job-folder", lambda: open("scratch.txt", "w").write("x"))
@@ -756,7 +766,8 @@ def build(p, ctx):
     );
     assert_eq!(
         job.result.stdout,
-        "database DENIED\ncalibration DENIED\nwrite-outside DENIED\nsocket DENIED\n\
+        "database DENIED\ncalibration DENIED\nattachments DENIED\nattachment DENIED\n\
+         pictures DENIED\npicture DENIED\nwrite-outside DENIED\nsocket DENIED\n\
          job-folder ALLOWED\nkey None\n"
     );
     assert!(!bench.data.jobs_dir().join("escape.txt").exists());

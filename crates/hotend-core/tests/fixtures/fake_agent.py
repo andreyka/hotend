@@ -21,10 +21,20 @@ Steps:
   {"shape": "0123abcd"}                    returns that request shape with the result
   {"keep": {...}}                          appends that object to the returned history, the
                                            way the real agent stores a part of an answer
+  {"try_read": [path, ...]}                tries to list each folder or read each file and
+                                           logs {"tried": {path: "ALLOWED" or "DENIED"}}
+  {"echo_attachment": n}                   appends a maker's message holding the n-th picture
+                                           of `user_message.attachments` the way the agent's
+                                           library stores a picture
+
+A logged parameter never holds a picture: each `jpeg_b64` is logged as "sha256:" and the
+SHA-256 of its bytes.
 """
 
 import base64
+import hashlib
 import json
+import os
 import queue
 import sys
 import threading
@@ -76,6 +86,17 @@ def call(method: str, params: dict) -> tuple[dict, list[dict]]:
         if message.get("id") == request_id and "method" not in message:
             return message, notifications
         notifications.append(message)
+
+
+def without_pictures(value):
+    """`value` with each `jpeg_b64` replaced by the SHA-256 of its bytes."""
+    if isinstance(value, dict):
+        return {key: ("sha256:" + hashlib.sha256(base64.b64decode(item)).hexdigest()
+                      if key == "jpeg_b64" else without_pictures(item))
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [without_pictures(item) for item in value]
+    return value
 
 
 def run(params: dict, run_request_id: int) -> None:
@@ -156,7 +177,7 @@ def run(params: dict, run_request_id: int) -> None:
         elif "stop_reason" in step:
             stop_reason = step["stop_reason"]
         elif "params" in step:
-            seen = {name: params.get(name) for name in step["params"]}
+            seen = {name: without_pictures(params.get(name)) for name in step["params"]}
             if "tools" in seen:
                 seen["tools"] = [tool["name"] for tool in params["tools"]]
             log.append({"params": seen})
@@ -164,6 +185,25 @@ def run(params: dict, run_request_id: int) -> None:
             shape = step["shape"]
         elif "keep" in step:
             history.append(step["keep"])
+        elif "try_read" in step:
+            tried = {}
+            for path in step["try_read"]:
+                try:
+                    if os.path.isdir(path):
+                        os.listdir(path)
+                    else:
+                        with open(path, "rb") as file:
+                            file.read(1)
+                    tried[path] = "ALLOWED"
+                except OSError:
+                    tried[path] = "DENIED"
+            log.append({"tried": tried})
+        elif "echo_attachment" in step:
+            picture = params["user_message"]["attachments"][step["echo_attachment"]]
+            history.append({"kind": "request", "parts": [{"part_kind": "user-prompt", "content": [
+                "the maker's text",
+                {"data": picture["jpeg_b64"], "media_type": "image/jpeg",
+                 "identifier": "hotend-attachment-" + picture["sha256"], "kind": "binary"}]}]})
     if state["cancelled"]:
         stop_reason = "cancelled"
     history.append({"role": "assistant", "log": log})

@@ -629,6 +629,13 @@ export type EngineResult = {
 	entry_provenance?: string | null,
 	test_pieces?: TestPiece[],
 	use_brief?: UseBrief | null,
+	/**
+	 *  A picture drawn again for a chat attachment (`hotend_core::engine::PictureOut`): the
+	 *  core reads it and keeps the files; no command sends one to the window.
+	 */
+	picture?: Value | null,
+	/**  Why a picked file was not drawn again, one of the core's fixed reasons. */
+	picture_refused?: string | null,
 };
 
 export type EngineStatus = "ok" | "model_error" | "check_error" | "timeout" | "internal_error";
@@ -1824,6 +1831,12 @@ export type Settings = {
 	 *  window: `settings_set` keeps the core's, whatever is sent here.
 	 */
 	review?: Value,
+	/**
+	 *  The person's agreements that attached pictures go to a provider
+	 *  (`hotend_core::settings::PictureSettings`): `consents`, each a `provider` and `at_ms`.
+	 *  Read only for the window: `settings_set` keeps the core's, whatever is sent here.
+	 */
+	pictures?: Value,
 	/**
 	 *  The diameter of the nozzle fitted to the printer: 0.2, 0.4, 0.6 or 0.8 mm; `null`
 	 *  until the person says, and 0.4 mm is then assumed.

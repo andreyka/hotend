@@ -771,6 +771,13 @@ pub struct EngineResult {
     pub test_pieces: Vec<TestPiece>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_brief: Option<UseBrief>,
+    /// A picture drawn again for a chat attachment (`hotend_core::engine::PictureOut`): the
+    /// core reads it and keeps the files; no command sends one to the window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Value>,
+    /// Why a picked file was not drawn again, one of the core's fixed reasons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_refused: Option<String>,
 }
 
 /// What the product is for and what it needs, as the script's `USE` declares it
@@ -2296,6 +2303,11 @@ pub struct Settings {
     /// window: `settings_set` keeps the core's, whatever is sent here.
     #[serde(default)]
     pub review: Value,
+    /// The person's agreements that attached pictures go to a provider
+    /// (`hotend_core::settings::PictureSettings`): `consents`, each a `provider` and `at_ms`.
+    /// Read only for the window: `settings_set` keeps the core's, whatever is sent here.
+    #[serde(default)]
+    pub pictures: Value,
     /// The diameter of the nozzle fitted to the printer: 0.2, 0.4, 0.6 or 0.8 mm; `null`
     /// until the person says, and 0.4 mm is then assumed.
     pub nozzle_diameter_mm: Option<Num>,

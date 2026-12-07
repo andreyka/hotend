@@ -37,6 +37,30 @@ pub struct ReviewSettings {
     pub acknowledged_model: Option<String>,
 }
 
+/// The person's agreement that pictures they attach to a message go to an AI provider, given
+/// in Hotend's dialog that names the provider: one per provider. Set by `attachment_consent`
+/// only; no setting sends pictures by itself, each goes on the person's own Send.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PictureSettings {
+    pub consents: Vec<PictureConsent>,
+}
+
+/// One agreement of [`PictureSettings`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureConsent {
+    pub provider: ProviderKind,
+    pub at_ms: i64,
+}
+
+impl PictureSettings {
+    /// Whether the person agreed that pictures go to `provider`.
+    pub fn consented(&self, provider: ProviderKind) -> bool {
+        self.consents.iter().any(|c| c.provider == provider)
+    }
+}
+
 /// How the assistant may use the provider's web search and web fetch. These are the limits
 /// for every project; a project can switch research off or narrow it (see
 /// [`crate::research::ProjectResearch`]).
@@ -388,6 +412,8 @@ pub struct Settings {
     pub research: ResearchSettings,
     /// The design review by the person's model ([`crate::review`]).
     pub review: ReviewSettings,
+    /// The agreements that attached pictures go to a provider ([`PictureSettings`]).
+    pub pictures: PictureSettings,
     // ---- print settings: what the plan is computed from --------------------------------
     /// The diameter of the nozzle fitted to the printer, in mm: one of
     /// [`NOZZLE_DIAMETERS_MM`]. `None` until the person says; 0.4 mm is then assumed and
@@ -459,6 +485,7 @@ impl Default for Settings {
             slicer_executables: BTreeMap::new(),
             research: ResearchSettings::default(),
             review: ReviewSettings::default(),
+            pictures: PictureSettings::default(),
             nozzle_diameter_mm: None,
             spool: SpoolSettings::default(),
             handoff_folder: None,

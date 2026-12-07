@@ -32,6 +32,9 @@ pub mod attachments;
 pub mod brief;
 #[cfg(test)]
 mod brief_flow_tests;
+pub mod chat_pictures;
+#[cfg(test)]
+mod chat_pictures_flow_tests;
 #[cfg(test)]
 mod chats_flow_tests;
 pub mod core;
@@ -71,6 +74,7 @@ pub mod sweep;
 #[cfg(test)]
 mod testutil;
 pub mod util;
+pub mod vision;
 
 /// The character classes a confirmation refuses or drops, for the desktop's dialog.
 pub use hotend_printer::is_hidden_format;

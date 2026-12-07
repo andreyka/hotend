@@ -5,7 +5,8 @@
 //! the project that could go out (each sent form and each preview, `known`) and of the forms
 //! the core itself put into this run's messages (`granted`). Every request body is walked, and
 //! every string in it that holds a JPEG or a PNG as base64 (bare, as the providers' image
-//! blocks carry it, or in a `data:` address) is decoded and hashed. A kept picture that is not
+//! blocks carry it, or in a `data:` address) is decoded and hashed, and so is each unbroken
+//! run of base64 inside a longer text that starts like a picture. A kept picture that is not
 //! granted refuses the request: so the agent can send no attachment the person did not send
 //! with this message or that the core does not carry from the chat.
 //!
@@ -15,7 +16,7 @@
 //! alphabet is read as well as the standard one. Pictures the engine drew during the run and
 //! any picture that is not kept pass as before.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine as _;
 use base64::alphabet;
@@ -81,6 +82,35 @@ fn picture_in(text: &str) -> Option<Vec<u8>> {
     (bytes.starts_with(JPEG) || bytes.starts_with(PNG)).then_some(bytes)
 }
 
+fn is_base64_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_' | b'=')
+}
+
+/// Every picture a string of a request holds as base64: the whole string read leniently
+/// ([`picture_in`]), and each unbroken run of base64 inside a longer text that starts like a
+/// picture (a picture pasted into a message, or a `data:` address in a sentence).
+fn pictures_in(text: &str) -> Vec<Vec<u8>> {
+    let mut found: Vec<Vec<u8>> = picture_in(text).into_iter().collect();
+    let bytes = text.as_bytes();
+    for start in STARTS {
+        let mut from = 0;
+        while let Some(at) = text[from..].find(start) {
+            let begin = from + at;
+            let end = bytes[begin..]
+                .iter()
+                .position(|b| !is_base64_byte(*b))
+                .map_or(bytes.len(), |length| begin + length);
+            if let Some(picture) = picture_in(&text[begin..end])
+                && !found.contains(&picture)
+            {
+                found.push(picture);
+            }
+            from = end.max(begin + start.len());
+        }
+    }
+    found
+}
+
 /// `Err` with the reason when `body` carries a picture of the project that the grant does not
 /// name.
 pub(crate) fn check(body: &Value, grant: &PictureGrant) -> Result<(), String> {
@@ -91,7 +121,7 @@ pub(crate) fn check(body: &Value, grant: &PictureGrant) -> Result<(), String> {
     while let Some(value) = stack.pop() {
         match value {
             Value::String(text) => {
-                if let Some(bytes) = picture_in(text) {
+                for bytes in pictures_in(text) {
                     let hash = sha256_hex(&bytes);
                     if grant.known.contains(&hash) && !grant.granted.contains(&hash) {
                         return Err(
@@ -108,6 +138,64 @@ pub(crate) fn check(body: &Value, grant: &PictureGrant) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The SHA-256 of the picture an item of a conversation is, if it is one the way the agent's
+/// library stores a picture: an object of kind `binary` with the picture in `data`.
+fn held(item: &Value) -> Option<String> {
+    if item["kind"] != "binary" {
+        return None;
+    }
+    item["data"]
+        .as_str()
+        .and_then(picture_in)
+        .map(|bytes| sha256_hex(&bytes))
+}
+
+fn put_markers(value: &mut Value, markers: &BTreeMap<String, String>) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                match held(item).and_then(|hash| markers.get(&hash)) {
+                    Some(marker) => *item = Value::String(marker.clone()),
+                    None => put_markers(item, markers),
+                }
+            }
+        }
+        Value::Object(fields) => {
+            for field in fields.values_mut() {
+                put_markers(field, markers);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A conversation the agent handed back, before the core stores it: an item that holds a
+/// form the core put into this run becomes that form's marker (`markers`, by the form's
+/// SHA-256); then any picture of the project (`known`) still in it refuses it, so the stored
+/// conversation never holds an attachment's bytes, whatever the agent did.
+pub(crate) fn scrub(
+    history: &mut Vec<Value>,
+    known: &BTreeSet<String>,
+    markers: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if known.is_empty() {
+        return Ok(());
+    }
+    let mut whole = Value::Array(std::mem::take(history));
+    put_markers(&mut whole, markers);
+    let result = check(
+        &whole,
+        &PictureGrant {
+            known: known.clone(),
+            granted: BTreeSet::new(),
+        },
+    );
+    if let Value::Array(items) = whole {
+        *history = items;
+    }
+    result
 }
 
 #[cfg(test)]
@@ -213,6 +301,20 @@ mod tests {
                 }
             }
         }
+        // Inside a longer text, as a bare run or in a data address.
+        let standard = base64::engine::general_purpose::STANDARD.encode(KEPT);
+        for text in [
+            format!("here it is: {standard} as asked"),
+            format!("<img src=\"data:image/jpeg;base64,{standard}\">"),
+            format!("{{\"note\":\"{}\"}}", URL_SAFE_NO_PAD.encode(KEPT)),
+        ] {
+            assert!(check(&json!({"text": text}), &grant).is_err(), "{text}");
+        }
+        let sent = base64::engine::general_purpose::STANDARD.encode(SENT);
+        assert_eq!(
+            check(&json!({"text": format!("look: {sent}.")}), &grant),
+            Ok(())
+        );
         let address = format!("DATA:image/jpeg ;BASE64,{}", URL_SAFE_NO_PAD.encode(KEPT));
         assert!(check(&json!({"url": address}), &grant).is_err());
         for spelling in spellings(SENT) {
@@ -220,6 +322,42 @@ mod tests {
                 assert_eq!(check(&body, &grant), Ok(()), "{body}");
             }
         }
+    }
+
+    /// A returned conversation: the forms sent in the run become their markers, any other
+    /// kept picture refuses it, other pictures stay.
+    #[test]
+    fn a_returned_conversation_keeps_markers_and_no_kept_picture() {
+        let known: BTreeSet<String> = [KEPT, SENT, PREVIEW]
+            .iter()
+            .map(|b| sha256_hex(b))
+            .collect();
+        let markers: BTreeMap<String, String> = [(sha256_hex(SENT), "[marker of sent]".to_owned())]
+            .into_iter()
+            .collect();
+        let item = |bytes: &[u8]| {
+            json!({"data": base64::engine::general_purpose::STANDARD.encode(bytes),
+                   "media_type": "image/jpeg", "kind": "binary"})
+        };
+        let message = |items: Vec<Value>| {
+            json!({"kind": "request", "parts": [{"part_kind": "user-prompt",
+                                                 "content": items}]})
+        };
+        let mut history = vec![message(vec![json!("look"), item(SENT), item(OTHER)])];
+        assert_eq!(scrub(&mut history, &known, &markers), Ok(()));
+        assert_eq!(
+            history[0]["parts"][0]["content"],
+            json!(["look", "[marker of sent]", item(OTHER)])
+        );
+        for bytes in [KEPT, PREVIEW] {
+            let mut history = vec![message(vec![json!("look"), item(bytes)])];
+            assert!(scrub(&mut history, &known, &markers).is_err());
+        }
+        // A sent form as a bare string, not an item of its own, is not put back: refused.
+        let mut history = vec![json!({"note": URL.encode(SENT)})];
+        assert!(scrub(&mut history, &known, &markers).is_err());
+        let mut history = vec![message(vec![json!("look"), item(KEPT)])];
+        assert_eq!(scrub(&mut history, &BTreeSet::new(), &markers), Ok(()));
     }
 
     #[test]

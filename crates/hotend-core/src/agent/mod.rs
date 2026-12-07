@@ -136,6 +136,13 @@ pub enum AgentError {
          used-up limits or model requests that are not allowed) and was stopped"
     )]
     TooManyRefusals { limit: u32 },
+    /// The conversation the agent handed back held a picture kept on this computer that the
+    /// core did not put into this run ([`crate::egress::pictures`]).
+    #[error(
+        "the assistant's conversation held a picture kept on this computer that Hotend did \
+         not send with this message, so this answer was not remembered"
+    )]
+    PictureNotKept,
     /// The run fetched something from the web that Hotend does not keep in a conversation,
     /// and the agent handed it back in the conversation all the same.
     #[error(
@@ -172,6 +179,7 @@ impl AgentError {
             Self::Abandoned => "abandoned",
             Self::TooManyRefusals { .. } => "too_many_refusals",
             Self::WebResultNotKept { .. } => "web_result_not_kept",
+            Self::PictureNotKept => "picture_not_kept",
         }
     }
 }
@@ -208,6 +216,24 @@ pub struct RunRequest {
     /// A design review ([`crate::review`]): the run sends `review.run` with this input instead
     /// of `agent.run`, and answers no `tool.call`. Set by [`AgentSupervisor::start_review`].
     pub review: Option<ReviewInput>,
+    /// The pictures the core puts into the run ([`crate::chat_pictures`]).
+    pub pictures: RunPictures,
+}
+
+/// `user_message.attachments` and `carry` of `agent.run`, as the core decided them.
+#[derive(Clone, Default)]
+pub struct RunPictures {
+    pub attachments: Vec<Value>,
+    pub carry: Vec<Value>,
+}
+
+impl std::fmt::Debug for RunPictures {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunPictures")
+            .field("attachments", &self.attachments.len())
+            .field("carry", &self.carry.len())
+            .finish()
+    }
 }
 
 /// What a design review sends: the fixed instructions, the input text and named PNG pictures.
@@ -617,7 +643,8 @@ async fn run_loop(
                          "base_url": request.base_url},
             "egress_token": request.egress_token,
             "history": request.history,
-            "user_message": {"text": request.user_text, "attachments": []},
+            "user_message": {"text": request.user_text,
+                             "attachments": request.pictures.attachments},
             "tools": context.gateway.tool_specs_for_session(&context.session),
             "budget": {"max_turns": request.max_turns,
                        "max_output_tokens": request.max_output_tokens},
@@ -628,6 +655,9 @@ async fn run_loop(
     }
     if let Some(brief) = &request.brief {
         run_message["params"]["brief"] = json!(brief);
+    }
+    if !request.pictures.carry.is_empty() {
+        run_message["params"]["carry"] = json!(request.pictures.carry);
     }
     if let Some(review) = &request.review {
         let images: Vec<Value> = review

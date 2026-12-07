@@ -142,7 +142,7 @@ fn a_chat_holds_at_most_four_waiting_pictures() {
     for seed in 1..=4 {
         keep_seed(&data, C1, seed);
     }
-    assert_eq!(count(&data, P1, C1).unwrap(), 4);
+    assert_eq!(waiting_count(&data, P1, C1).unwrap(), 4);
     let refused = keep(&data, P1, C1, redrawn(5), String::new(), String::new()).unwrap_err();
     assert_eq!(
         message(refused),
@@ -389,4 +389,116 @@ fn a_form_is_read_back_only_as_a_jpeg_of_its_pixels_at_its_size() {
         read_form(&data, P1, C1, &other, Detail::Fine).unwrap(),
         None
     );
+}
+
+#[test]
+fn sent_pictures_do_not_wait_stay_with_the_chat_and_can_wait_again() {
+    let (_tmp, data) = data();
+    let kept: Vec<AttachmentEntry> = (1..=4).map(|seed| keep_seed(&data, C1, seed).0).collect();
+    let sends: Vec<(String, Detail)> = kept
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            (
+                e.sha256.clone(),
+                if i == 0 { Detail::Fine } else { Detail::Normal },
+            )
+        })
+        .collect();
+    mark_sent(&data, P1, C1, "run-1", &sends).unwrap();
+    assert_eq!(waiting_count(&data, P1, C1).unwrap(), 0);
+    let first = entry(&data, P1, C1, &kept[0].sha256).unwrap().unwrap();
+    assert!(!first.waiting);
+    assert_eq!(first.sent.len(), 1);
+    assert_eq!(first.sent[0].run_id, "run-1");
+    assert_eq!(first.sent[0].form_sha256, kept[0].fine_sha256);
+    // A fifth picture after four were sent is taken.
+    assert!(keep_seed(&data, C1, 5).1);
+    // A sent picture is not removed.
+    assert_eq!(
+        message(remove(&data, P1, C1, &kept[1].sha256).unwrap_err()),
+        "That picture was sent with a message and stays with the chat."
+    );
+    // Taken again, it waits again; removed then, it only stops waiting and stays.
+    let (again, now_waiting) = keep_seed(&data, C1, 1);
+    assert!(now_waiting && again.waiting);
+    assert_eq!(waiting_count(&data, P1, C1).unwrap(), 2);
+    let off = remove(&data, P1, C1, &kept[0].sha256).unwrap();
+    assert!(!off.waiting);
+    assert_eq!(off.sent.len(), 1);
+    assert_eq!(
+        read_form(&data, P1, C1, &off, Detail::Fine).unwrap(),
+        Some(jpeg_head(160, 120, 1))
+    );
+    let listed = list(&data, P1, C1).unwrap();
+    assert_eq!(listed.len(), 5);
+    assert!(listed.iter().take(4).all(|a| a.sent && !a.waiting));
+    assert!(!listed[4].sent && listed[4].waiting);
+}
+
+#[test]
+fn a_send_is_recorded_only_for_waiting_pictures_and_all_or_nothing() {
+    let (_tmp, data) = data();
+    let a = keep_seed(&data, C1, 1).0;
+    let b = keep_seed(&data, C1, 2).0;
+    mark_sent(
+        &data,
+        P1,
+        C1,
+        "run-1",
+        &[(a.sha256.clone(), Detail::Normal)],
+    )
+    .unwrap();
+    let before = entries(&data, P1, C1).unwrap();
+    for sends in [
+        vec![
+            (b.sha256.clone(), Detail::Normal),
+            (a.sha256.clone(), Detail::Normal),
+        ],
+        vec![(sha256_hex(b"no such picture"), Detail::Normal)],
+    ] {
+        assert_eq!(
+            message(mark_sent(&data, P1, C1, "run-2", &sends).unwrap_err()),
+            "That picture no longer waits to be sent with this chat: add it again."
+        );
+        assert_eq!(entries(&data, P1, C1).unwrap(), before);
+    }
+    // Another chat's picture is not this chat's to send.
+    assert!(
+        mark_sent(
+            &data,
+            P1,
+            C2,
+            "run-2",
+            &[(b.sha256.clone(), Detail::Normal)]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn the_project_knows_every_kept_form_and_preview_of_its_chats() {
+    let (_tmp, data) = data();
+    assert!(project_known(&data, P1).unwrap().is_empty());
+    let a = keep_seed(&data, C1, 1).0;
+    let b = keep_seed(&data, C2, 2).0;
+    let known = project_known(&data, P1).unwrap();
+    let expected: std::collections::BTreeSet<String> = [
+        a.sha256.clone(),
+        a.fine_sha256.clone(),
+        sha256_hex(&png_head(32, 24, 1)),
+        b.sha256.clone(),
+        b.fine_sha256.clone(),
+        sha256_hex(&png_head(32, 24, 2)),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(known, expected);
+    // Another project knows none of them.
+    assert!(
+        project_known(&data, "00000000-0000-4000-8000-000000000002")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(project_known(&data, "../x").is_err());
 }

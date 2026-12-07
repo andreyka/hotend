@@ -434,10 +434,18 @@ impl Egress {
         })
     }
 
+    /// The most bytes one model request may carry.
+    pub fn max_request_bytes(&self) -> usize {
+        self.limits.max_request_bytes
+    }
+
     /// Gives an open run its picture grant: from then on a request that carries a picture of
     /// the project the grant does not name is refused ([`pictures`]). Returns whether the run
     /// is open.
     pub fn grant_pictures(&self, run_id: &str, grant: PictureGrant) -> bool {
+        if grant.known.is_empty() {
+            return self.runs().contains_key(run_id);
+        }
         match self.runs().get_mut(run_id) {
             Some(run) => {
                 run.pictures = Some(Arc::new(grant));

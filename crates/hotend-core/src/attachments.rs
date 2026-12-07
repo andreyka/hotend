@@ -11,8 +11,11 @@
 //!   the cleaned name, when). It is written to a temporary file and renamed; the files it
 //!   names are written before it, so a crash leaves at most files no index names.
 //!
-//! The index only describes: whether an attachment was sent is told by the conversation
-//! that sent it, and every form is checked against its hash when it is read to be sent.
+//! Whether an attachment was sent is what the core itself recorded when it sent it: at
+//! `message_send` the core writes each send (the run, the form, when) into the index, which
+//! only the core writes ([`mark_sent`]). The conversation the agent hands back only places a
+//! picture in it and never tells that one was sent. Every form is checked against its hash
+//! when it is read to be sent.
 //! The picked file's name is untrusted and kept only cleaned to one plain line
 //! ([`crate::research::plain`]); it is never audited.
 //!
@@ -80,6 +83,21 @@ pub enum Detail {
     Fine,
 }
 
+/// One send of an attachment, as the core recorded it when it sent the message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    /// The run of the message it went with.
+    pub run_id: String,
+    pub detail: Detail,
+    /// SHA-256 of the form that went.
+    pub form_sha256: String,
+    pub at_ms: i64,
+}
+
+fn waiting_by_default() -> bool {
+    true
+}
+
 /// An attachment as the index describes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentEntry {
@@ -107,6 +125,12 @@ pub struct AttachmentEntry {
     /// The form a message takes unless the person chooses the other.
     pub detail: Detail,
     pub added_at_ms: i64,
+    /// Whether it waits for the next message. A sent picture taken again waits again.
+    #[serde(default = "waiting_by_default")]
+    pub waiting: bool,
+    /// Every time the core sent it, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<Sent>,
 }
 
 impl AttachmentEntry {
@@ -133,6 +157,10 @@ pub struct Attachment {
     pub animated: bool,
     pub detail: Detail,
     pub added_at_ms: i64,
+    /// Whether it waits for the next message.
+    pub waiting: bool,
+    /// Whether the core has sent it with a message of this chat.
+    pub sent: bool,
     /// The preview, a PNG, in base64.
     pub preview_png_base64: String,
 }
@@ -318,16 +346,24 @@ pub fn clean_name(path: &Path) -> String {
     crate::research::plain(&name, NAME_CHARS - 1)
 }
 
-/// How many attachments the chat holds.
-pub fn count(data: &DataDir, project_id: &str, chat_id: &str) -> Result<usize, AttachmentError> {
+/// How many attachments of the chat wait for the next message; sent ones do not count.
+pub fn waiting_count(
+    data: &DataDir,
+    project_id: &str,
+    chat_id: &str,
+) -> Result<usize, AttachmentError> {
     let dir = folder(data, project_id, chat_id)?;
     let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(read_index(&dir)?.len())
+    Ok(read_index(&dir)?.iter().filter(|e| e.waiting).count())
 }
 
-/// Keeps a picture drawn again with a chat. The same picture twice is kept once; past
-/// [`MAX_PENDING`] it is refused. Returns the entry kept (or already there) and whether it is
-/// new.
+fn full() -> AttachmentError {
+    invalid("A message takes at most four pictures: remove one before adding another.")
+}
+
+/// Keeps a picture drawn again with a chat. The same picture twice is kept once; a picture
+/// the chat already sent waits again; past [`MAX_PENDING`] waiting it is refused. Returns the
+/// entry kept (or already there) and whether it now waits where it did not.
 pub fn keep(
     data: &DataDir,
     project_id: &str,
@@ -340,13 +376,21 @@ pub fn keep(
     let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = read_index(&dir)?;
     sweep(&dir, &entries)?;
-    if let Some(entry) = entries.iter().find(|e| e.sha256 == drawn.normal.sha256) {
-        return Ok((entry.clone(), false));
+    let waiting = entries.iter().filter(|e| e.waiting).count();
+    if let Some(at) = entries.iter().position(|e| e.sha256 == drawn.normal.sha256) {
+        if entries[at].waiting {
+            return Ok((entries[at].clone(), false));
+        }
+        if waiting >= MAX_PENDING {
+            return Err(full());
+        }
+        // Sent with an earlier message and taken again: the kept forms go again.
+        entries[at].waiting = true;
+        write_index(&dir, &entries)?;
+        return Ok((entries[at].clone(), true));
     }
-    if entries.len() >= MAX_PENDING {
-        return Err(invalid(
-            "A message takes at most four pictures: remove one before adding another.",
-        ));
+    if waiting >= MAX_PENDING {
+        return Err(full());
     }
     std::fs::create_dir_all(&dir)?;
     // The files first, the index last: a crash in between leaves files no index names.
@@ -377,6 +421,8 @@ pub fn keep(
         animated: drawn.animated,
         detail: Detail::Normal,
         added_at_ms: now_ms(),
+        waiting: true,
+        sent: Vec::new(),
     };
     entries.push(entry.clone());
     write_index(&dir, &entries)?;
@@ -412,6 +458,8 @@ pub fn list(
             animated: entry.animated,
             detail: entry.detail,
             added_at_ms: entry.added_at_ms,
+            waiting: entry.waiting,
+            sent: !entry.sent.is_empty(),
             preview_png_base64: base64::engine::general_purpose::STANDARD.encode(preview),
         });
     }
@@ -463,8 +511,106 @@ pub fn read_form(
     }
 }
 
+/// Every attachment of a chat as the index describes it, oldest first.
+pub fn entries(
+    data: &DataDir,
+    project_id: &str,
+    chat_id: &str,
+) -> Result<Vec<AttachmentEntry>, AttachmentError> {
+    let dir = folder(data, project_id, chat_id)?;
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    read_index(&dir)
+}
+
+/// Records that the core sent these attachments (each with the form named) with the message
+/// of run `run_id`: each must be waiting; it stops waiting and the send is written to the
+/// index. All or nothing: one that does not wait refuses them all and nothing is written.
+/// Only `message_send` calls this, before the run can make its first request: a picture
+/// never goes out without its record.
+pub fn mark_sent(
+    data: &DataDir,
+    project_id: &str,
+    chat_id: &str,
+    run_id: &str,
+    sends: &[(String, Detail)],
+) -> Result<(), AttachmentError> {
+    let dir = folder(data, project_id, chat_id)?;
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut entries = read_index(&dir)?;
+    let at_ms = now_ms();
+    for (sha256, detail) in sends {
+        let Some(entry) = entries
+            .iter_mut()
+            .find(|e| &e.sha256 == sha256 && e.waiting)
+        else {
+            return Err(invalid(
+                "That picture no longer waits to be sent with this chat: add it again.",
+            ));
+        };
+        let form_sha256 = entry.form_sha256(*detail).to_owned();
+        entry.waiting = false;
+        entry.sent.push(Sent {
+            run_id: run_id.to_owned(),
+            detail: *detail,
+            form_sha256,
+            at_ms,
+        });
+    }
+    write_index(&dir, &entries)
+}
+
+/// The SHA-256 of every file that could go out of every chat of a project: each kept form by
+/// its name and each preview by its bytes. Read from the files themselves, not the index, so
+/// a damaged index or a file no index names still counts. A folder or file that is a link is
+/// not followed.
+pub fn project_known(
+    data: &DataDir,
+    project_id: &str,
+) -> Result<std::collections::BTreeSet<String>, AttachmentError> {
+    if !is_valid_id(project_id) {
+        return Err(invalid("a project id is a Hotend id; this one is not"));
+    }
+    let mut known = std::collections::BTreeSet::new();
+    let root = data.root().join("attachments").join(project_id);
+    for dir in [data.root().join("attachments"), root.clone()] {
+        match std::fs::symlink_metadata(&dir) {
+            Ok(meta) if !meta.is_dir() => {
+                return Err(invalid("the attachments folder is not as Hotend left it"));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(known),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for chat in std::fs::read_dir(&root)? {
+        let chat = chat?;
+        let name = chat.file_name().to_string_lossy().into_owned();
+        if !is_valid_id(&name) || !chat.file_type()?.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(chat.path())? {
+            let file = file?;
+            if !file.file_type()?.is_file() {
+                continue;
+            }
+            let name = file.file_name().to_string_lossy().into_owned();
+            if let Some(sha256) = name.strip_suffix(".jpg").filter(|s| is_sha256(s)) {
+                known.insert(sha256.to_owned());
+            } else if name.ends_with(".png")
+                && let Ok(bytes) = read_capped(&file.path(), MAX_PREVIEW_BYTES)
+            {
+                known.insert(sha256_hex(&bytes));
+            }
+        }
+    }
+    Ok(known)
+}
+
 /// Removes an attachment of a chat: its line of the index first, then its files (a file that
-/// is a link: the link only). Returns the entry removed.
+/// is a link: the link only). A picture the core sent stays with the chat, which shows it in
+/// its conversation: if it waits again it only stops waiting, and otherwise it is refused.
+/// Returns the entry removed or taken off the next message.
 pub fn remove(
     data: &DataDir,
     project_id: &str,
@@ -482,6 +628,16 @@ pub fn remove(
     let Some(at) = entries.iter().position(|e| e.sha256 == sha256) else {
         return Err(invalid("That attachment is not with this chat."));
     };
+    if !entries[at].sent.is_empty() {
+        if !entries[at].waiting {
+            return Err(invalid(
+                "That picture was sent with a message and stays with the chat.",
+            ));
+        }
+        entries[at].waiting = false;
+        write_index(&dir, &entries)?;
+        return Ok(entries[at].clone());
+    }
     let entry = entries.remove(at);
     write_index(&dir, &entries)?;
     for file in [

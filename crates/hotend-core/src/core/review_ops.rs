@@ -290,6 +290,7 @@ impl Core {
                 text,
                 images,
             }),
+            pictures: crate::agent::RunPictures::default(),
         };
         let run = match inner.supervisor.start_review(request) {
             Ok(run) => run,
