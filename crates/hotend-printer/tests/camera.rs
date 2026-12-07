@@ -100,6 +100,13 @@ enum Camera {
     RtspTwoInOneLine,
     /// RTSP asking for Digest and answering every sign-in stale with a new nonce.
     RtspAlwaysStale,
+    /// RTSP asking for Digest without naming an algorithm, refusing any Authorization value
+    /// that holds a field whose value is not in quotes.
+    RtspQuotedOnly,
+    /// RTSP asking for Digest; the first sign-in is refused with a new nonce, without stale.
+    RtspNewNonce,
+    /// RTSP asking for Digest with algorithm MD5 named, wanting it named in the answer.
+    RtspNamedMd5,
     /// The framed form: after the right packet, JPEG pictures every `every`.
     Frames { every: Duration },
     /// The framed form: after the right packet, one 8-byte error reply, then it closes.
@@ -202,7 +209,10 @@ fn serve(
         | Camera::RtspDigestStale
         | Camera::RtspDigestRefusedBasicTaken
         | Camera::RtspTwoInOneLine
-        | Camera::RtspAlwaysStale => serve_rtsp(camera, &mut stream, &record),
+        | Camera::RtspAlwaysStale
+        | Camera::RtspQuotedOnly
+        | Camera::RtspNewNonce
+        | Camera::RtspNamedMd5 => serve_rtsp(camera, &mut stream, &record),
         Camera::Frames { every } => serve_frames(every, &mut stream, &record),
         Camera::FramesError => serve_frames_error(&mut stream, &record),
         Camera::Silent | Camera::CloseAtOnce => {}
@@ -266,10 +276,15 @@ fn signed_in(camera: Camera, request: &str, nonce: &str) -> bool {
     };
     match camera {
         Camera::RtspBasic | Camera::RtspDigestRefusedBasicTaken => authorization == BASIC,
+        Camera::RtspQuotedOnly if !all_quoted(authorization) => false,
+        Camera::RtspNamedMd5 if !authorization.ends_with(", algorithm=MD5") => false,
         Camera::RtspDigest
         | Camera::RtspDigestStale
         | Camera::RtspTwoInOneLine
-        | Camera::RtspAlwaysStale => {
+        | Camera::RtspAlwaysStale
+        | Camera::RtspQuotedOnly
+        | Camera::RtspNewNonce
+        | Camera::RtspNamedMd5 => {
             let mut words = request.split_whitespace();
             let method = words.next().unwrap_or_default();
             let target = words.next().unwrap_or_default();
@@ -285,12 +300,25 @@ fn signed_in(camera: Camera, request: &str, nonce: &str) -> bool {
     }
 }
 
+/// Whether every field of a Digest value is `name="value"`, as a strict reader wants.
+fn all_quoted(authorization: &str) -> bool {
+    let Some(fields) = authorization.strip_prefix("Digest ") else {
+        return false;
+    };
+    fields.split(", ").all(|field| {
+        field.split_once('=').is_some_and(|(_, value)| {
+            value.len() >= 2 && value.starts_with('"') && value.ends_with('"')
+        })
+    })
+}
+
 const SDP: &str = "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=Stand-in\r\nm=video 0 RTP/AVP 96\r\n\
                    a=rtpmap:96 H264/90000\r\na=framesize:96 1280-720\r\na=control:track1\r\n";
 
 fn serve_rtsp(camera: Camera, stream: &mut (impl Read + Write), record: &Mutex<Vec<u8>>) {
     let challenge = match camera {
         Camera::RtspBasic => "Basic realm=\"cam\"",
+        Camera::RtspNamedMd5 => "Digest realm=\"cam\", nonce=\"n0nce\", algorithm=MD5",
         _ => "Digest realm=\"cam\", nonce=\"n0nce\"",
     };
     let mut nonce = "n0nce".to_owned();
@@ -306,8 +334,17 @@ fn serve_rtsp(camera: Camera, stream: &mut (impl Read + Write), record: &Mutex<V
                 Camera::RtspAlwaysStale => true,
                 _ => false,
             };
-        if stale || !signed_in(camera, &request, &nonce) {
-            let answer = if stale {
+        // A camera that gives a new nonce with every refusal, without saying stale.
+        let renew = signed && matches!(camera, Camera::RtspNewNonce) && stales == 0;
+        if stale || renew || !signed_in(camera, &request, &nonce) {
+            let answer = if renew {
+                stales += 1;
+                nonce = format!("n0nce{stales}");
+                format!(
+                    "RTSP/1.0 401 Unauthorized\r\nCSeq: {sequence}\r\nWWW-Authenticate: Digest \
+                     realm=\"cam\", nonce=\"{nonce}\"\r\n\r\n"
+                )
+            } else if stale {
                 stales += 1;
                 nonce = format!("n0nce{stales}");
                 format!(
@@ -771,11 +808,23 @@ fn rtsp_look(stand_in: &StandIn) -> PortReport {
     )
 }
 
-const fn sent(scheme: &'static str, accepted: bool, stale: bool) -> SignInTry {
+/// A sign-in the camera took.
+const fn taken(scheme: &'static str) -> SignInTry {
     SignInTry {
         scheme,
-        accepted,
+        accepted: true,
+        stale: false,
+        new_nonce: None,
+    }
+}
+
+/// A Digest sign-in the camera refused.
+const fn refused_digest(stale: bool, new_nonce: bool) -> SignInTry {
+    SignInTry {
+        scheme: "Digest",
+        accepted: false,
         stale,
+        new_nonce: Some(new_nonce),
     }
 }
 
@@ -785,10 +834,7 @@ fn a_stale_nonce_is_answered_once_more_with_the_new_one() {
     let report = rtsp_look(&stand_in);
     assert_eq!(report.refusal, None, "{report:#?}");
     assert_eq!(report.accepted, Some(true));
-    assert_eq!(
-        report.tries,
-        [sent("Digest", false, true), sent("Digest", true, false)]
-    );
+    assert_eq!(report.tries, [refused_digest(true, true), taken("Digest")]);
     assert_eq!(
         stand_in.methods(),
         ["DESCRIBE", "DESCRIBE", "DESCRIBE", "SETUP", "PLAY"]
@@ -796,7 +842,9 @@ fn a_stale_nonce_is_answered_once_more_with_the_new_one() {
     assert_eq!(stand_in.connections.load(Ordering::SeqCst), 1);
     let text = report.lines().join("\n");
     assert!(
-        text.contains("sign-in try 1: Digest, not accepted, the camera said stale"),
+        text.contains(
+            "sign-in try 1: Digest, not accepted, the camera said stale, the camera sent a new nonce"
+        ),
         "{text}"
     );
     assert!(text.contains("sign-in try 2: Digest, accepted"), "{text}");
@@ -810,10 +858,7 @@ fn a_refused_digest_is_followed_by_basic_once_when_the_camera_offered_it() {
     assert_eq!(report.refusal, None, "{report:#?}");
     assert_eq!(report.sign_in, Some("Basic"));
     assert_eq!(report.accepted, Some(true));
-    assert_eq!(
-        report.tries,
-        [sent("Digest", false, false), sent("Basic", true, false)]
-    );
+    assert_eq!(report.tries, [refused_digest(false, false), taken("Basic")]);
     let schemes: Vec<&str> = report.offered.iter().map(|offer| offer.scheme).collect();
     assert_eq!(schemes, ["Basic", "Digest"]);
     assert_eq!(stand_in.connections.load(Ordering::SeqCst), 1);
@@ -831,7 +876,7 @@ fn two_challenges_in_one_header_line_are_both_read() {
     let report = rtsp_look(&stand_in);
     assert_eq!(report.refusal, None, "{report:#?}");
     assert_eq!(report.sign_in, Some("Digest"));
-    assert_eq!(report.tries, [sent("Digest", true, false)]);
+    assert_eq!(report.tries, [taken("Digest")]);
     let schemes: Vec<&str> = report.offered.iter().map(|offer| offer.scheme).collect();
     assert_eq!(schemes, ["Basic", "Digest"]);
     assert_eq!(report.offered[1].algorithm.as_deref(), Some("MD5"));
@@ -849,9 +894,9 @@ fn at_most_three_sign_ins_are_sent_on_one_connection() {
     assert_eq!(
         report.tries,
         [
-            sent("Digest", false, true),
-            sent("Digest", false, true),
-            sent("Digest", false, true)
+            refused_digest(true, true),
+            refused_digest(true, true),
+            refused_digest(true, true)
         ]
     );
     assert_eq!(
@@ -859,5 +904,46 @@ fn at_most_three_sign_ins_are_sent_on_one_connection() {
         ["DESCRIBE", "DESCRIBE", "DESCRIBE", "DESCRIBE"]
     );
     assert_eq!(stand_in.connections.load(Ordering::SeqCst), 1);
+    holds_nothing_identifying(&report, &stand_in);
+}
+
+#[test]
+fn an_unnamed_algorithm_is_not_named_in_the_answer_and_every_value_is_quoted() {
+    let stand_in = StandIn::start(Camera::RtspQuotedOnly);
+    let report = rtsp_look(&stand_in);
+    assert_eq!(report.refusal, None, "{report:#?}");
+    assert_eq!(report.tries, [taken("Digest")]);
+    let sent = String::from_utf8_lossy(&stand_in.received()).into_owned();
+    assert!(!sent.contains("algorithm="), "{sent}");
+    holds_nothing_identifying(&report, &stand_in);
+}
+
+#[test]
+fn a_named_md5_is_named_in_the_answer() {
+    let stand_in = StandIn::start(Camera::RtspNamedMd5);
+    let report = rtsp_look(&stand_in);
+    assert_eq!(report.refusal, None, "{report:#?}");
+    assert_eq!(report.tries, [taken("Digest")]);
+    let sent = String::from_utf8_lossy(&stand_in.received()).into_owned();
+    assert!(sent.contains(", algorithm=MD5\r\n"), "{sent}");
+}
+
+#[test]
+fn a_new_nonce_without_stale_is_answered_once_more() {
+    let stand_in = StandIn::start(Camera::RtspNewNonce);
+    let report = rtsp_look(&stand_in);
+    assert_eq!(report.refusal, None, "{report:#?}");
+    assert_eq!(report.tries, [refused_digest(false, true), taken("Digest")]);
+    assert_eq!(
+        stand_in.methods(),
+        ["DESCRIBE", "DESCRIBE", "DESCRIBE", "SETUP", "PLAY"]
+    );
+    assert_eq!(stand_in.connections.load(Ordering::SeqCst), 1);
+    let text = report.lines().join("\n");
+    assert!(
+        text.contains("sign-in try 1: Digest, not accepted, the camera sent a new nonce"),
+        "{text}"
+    );
+    assert!(!text.contains("n0nce"), "{text}");
     holds_nothing_identifying(&report, &stand_in);
 }

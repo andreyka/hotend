@@ -18,8 +18,8 @@
 //! - **Receive only.** One TCP connection per port, never re-opened. What is written on it:
 //!   - RTSP ([`Form::Rtsp`]): DESCRIBE; once more with the sign-in when the camera asks for
 //!     it, and at most [`MAX_SIGN_INS`] times in all: again with the camera's new nonce when
-//!     it says the last one was stale, or once with Basic when Digest was refused and the
-//!     camera offered Basic too; then SETUP of the described video track, carried on the
+//!     it refuses a Digest sign-in with another nonce (stale or not), or once with Basic when
+//!     Digest was refused with the same nonce and the camera offered Basic too; then SETUP of the described video track, carried on the
 //!     same connection, and PLAY: the requests RTSP needs before a stream sends anything. No
 //!     other request (the connection is closed, without TEARDOWN).
 //!   - framed pictures ([`Form::Frames`]): the one 80-byte sign-in packet.
@@ -326,13 +326,18 @@ impl PortReport {
             lines.push(format!("  camera offered: {}", offered.join(", ")));
         }
         for (index, sent) in self.tries.iter().enumerate() {
-            let verdict = if sent.accepted {
-                "accepted"
+            let mut verdict = if sent.accepted {
+                "accepted".to_owned()
             } else if sent.stale {
-                "not accepted, the camera said stale"
+                "not accepted, the camera said stale".to_owned()
             } else {
-                "not accepted"
+                "not accepted".to_owned()
             };
+            match sent.new_nonce {
+                Some(true) => verdict.push_str(", the camera sent a new nonce"),
+                Some(false) => verdict.push_str(", the same nonce"),
+                None => {}
+            }
             lines.push(format!(
                 "  sign-in try {}: {}, {verdict}",
                 index + 1,
@@ -803,6 +808,9 @@ enum Challenge {
         nonce: String,
         opaque: Option<String>,
         qop: bool,
+        /// Whether the challenge named its algorithm (MD5): the answer names it only then,
+        /// as common clients do.
+        algorithm: bool,
     },
 }
 
@@ -986,6 +994,9 @@ pub struct SignInTry {
     pub accepted: bool,
     /// For a refused Digest: whether the camera said the nonce was stale.
     pub stale: bool,
+    /// For a refused Digest: whether the camera's answer carried another nonce than the
+    /// one signed with (never the nonce itself).
+    pub new_nonce: Option<bool>,
 }
 
 /// The challenge to answer: Digest with MD5 when offered (it does not send the code),
@@ -1000,7 +1011,10 @@ fn choose(offered: &[(String, Params)]) -> Option<Challenge> {
                     .find(|(k, _)| k == name)
                     .map(|(_, v)| v.clone())
             };
-            let md5 = get("algorithm").is_none_or(|a| a.eq_ignore_ascii_case("md5"));
+            let algorithm = get("algorithm");
+            let md5 = algorithm
+                .as_deref()
+                .is_none_or(|a| a.eq_ignore_ascii_case("md5"));
             let (Some(realm), Some(nonce)) = (get("realm"), get("nonce")) else {
                 continue;
             };
@@ -1018,6 +1032,7 @@ fn choose(offered: &[(String, Params)]) -> Option<Challenge> {
                 nonce,
                 opaque,
                 qop,
+                algorithm: algorithm.is_some(),
             });
         }
         basic |= scheme.eq_ignore_ascii_case("basic");
@@ -1136,6 +1151,7 @@ impl SignIn {
                 nonce,
                 opaque,
                 qop,
+                algorithm,
             } => {
                 self.count += 1;
                 let nc = format!("{:08x}", self.count);
@@ -1148,10 +1164,14 @@ impl SignIn {
                     uri,
                     qop.then_some((nc.as_str(), self.cnonce.as_str())),
                 );
+                // Every value in quotes; the algorithm only when the camera named one.
                 let mut value = format!(
                     "Digest username=\"{CAMERA_USER}\", realm=\"{realm}\", nonce=\"{nonce}\", \
-                     uri=\"{uri}\", response=\"{response}\", algorithm=MD5"
+                     uri=\"{uri}\", response=\"{response}\""
                 );
+                if *algorithm {
+                    value.push_str(", algorithm=MD5");
+                }
                 if *qop {
                     value.push_str(&format!(", qop=auth, nc={nc}, cnonce=\"{}\"", self.cnonce));
                 }
@@ -1236,20 +1256,34 @@ fn rtsp(
                         .iter()
                         .any(|offer| offer.scheme == "Digest" && offer.stale)
                 });
+            // The Digest challenge of the refusal, and whether its nonce is another one.
+            let renewed = again
+                .as_ref()
+                .and_then(|again| choose(again))
+                .filter(|next| matches!(next, Challenge::Digest { .. }));
+            let new_nonce = match (&chosen.challenge, &renewed) {
+                (Challenge::Digest { nonce: old, .. }, Some(Challenge::Digest { nonce, .. })) => {
+                    Some(nonce != old)
+                }
+                (Challenge::Digest { .. }, None) if again.is_some() => Some(false),
+                _ => None,
+            };
             report.tries.push(SignInTry {
                 scheme: chosen.scheme(),
                 accepted: again.is_none(),
                 stale,
+                new_nonce,
             });
-            let Some(again) = again else {
+            if again.is_none() {
                 break;
-            };
-            // At most three tries: the new nonce after a stale one, or Basic once after a
-            // refused Digest when the camera offered Basic too.
+            }
+            // At most three tries: Digest again with the camera's new nonce (stale or not),
+            // or Basic once after a Digest refused with the same nonce when the camera
+            // offered Basic too.
             let next = if report.tries.len() >= MAX_SIGN_INS {
                 None
-            } else if stale {
-                choose(&again).filter(|next| matches!(next, Challenge::Digest { .. }))
+            } else if stale || new_nonce == Some(true) {
+                renewed
             } else if digest
                 && basic_offered
                 && !report.tries.iter().any(|sent| sent.scheme == "Basic")
@@ -1621,6 +1655,7 @@ mod tests {
                 nonce: "abc123".into(),
                 opaque: Some("xyz".into()),
                 qop: true,
+                algorithm: false,
             })
         );
         let sha = [
@@ -1653,6 +1688,7 @@ mod tests {
                 nonce: "n1".into(),
                 opaque: None,
                 qop: true,
+                algorithm: true,
             })
         );
         // A scheme without parameters, spaces around `=`, names in any case.
@@ -1667,6 +1703,7 @@ mod tests {
                 nonce: "n2".into(),
                 opaque: None,
                 qop: false,
+                algorithm: true,
             })
         );
         let offered = offers(&found);
@@ -1691,11 +1728,13 @@ mod tests {
                 scheme: "Digest",
                 accepted: false,
                 stale: true,
+                new_nonce: Some(true),
             },
             SignInTry {
                 scheme: "Basic",
                 accepted: true,
                 stale: false,
+                new_nonce: None,
             },
         ];
         let text = report.lines().join("\n");
@@ -1708,7 +1747,10 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("sign-in try 1: Digest, not accepted, the camera said stale"),
+            text.contains(
+                "sign-in try 1: Digest, not accepted, the camera said stale, the camera sent a \
+                 new nonce"
+            ),
             "{text}"
         );
         assert!(text.contains("sign-in try 2: Basic, accepted"), "{text}");
