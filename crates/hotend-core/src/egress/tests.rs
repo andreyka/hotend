@@ -1476,3 +1476,67 @@ async fn other_providers_get_no_effort_field() {
     assert!(seen[1].get("output_config").is_none(), "{}", seen[1]);
     assert!(seen[1].get("reasoning_effort").is_none(), "{}", seen[1]);
 }
+
+/// A run carries only the pictures of the project the core granted it; the others are
+/// refused before anything reaches the provider.
+#[tokio::test]
+async fn a_run_carries_only_the_pictures_it_was_granted() {
+    let f = fixture(EgressLimits::default()).await;
+    let grant = f
+        .egress
+        .begin_run("run", None, ProviderKind::Anthropic, "m", None)
+        .await
+        .unwrap();
+    let kept = b"\xFF\xD8\xFF\xE0invented kept picture".to_vec();
+    let sent = b"\xFF\xD8\xFF\xE0invented sent picture".to_vec();
+    let body = |bytes: &[u8]| {
+        json!({"model": "m", "max_tokens": 10, "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "look"},
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                          "data": BASE64.encode(bytes)}}]}]})
+    };
+    // Before a grant, as before.
+    send(
+        &f.egress,
+        request("run", &grant.token, "/v1/messages", &body(&kept)),
+    )
+    .await
+    .0
+    .unwrap();
+    assert!(
+        f.egress.grant_pictures(
+            "run",
+            PictureGrant {
+                known: [&kept, &sent]
+                    .into_iter()
+                    .map(|b| crate::util::sha256_hex(b))
+                    .collect(),
+                granted: [crate::util::sha256_hex(&sent)].into_iter().collect(),
+            }
+        )
+    );
+    let before = f.upstream.seen().len();
+    let (refused, events) = send(
+        &f.egress,
+        request("run", &grant.token, "/v1/messages", &body(&kept)),
+    )
+    .await;
+    assert!(
+        matches!(&refused, Err(EgressError::Denied { reason }) if reason.contains("picture")),
+        "{refused:?}"
+    );
+    assert!(events.is_empty());
+    assert_eq!(
+        f.upstream.seen().len(),
+        before,
+        "nothing reached the provider"
+    );
+    send(
+        &f.egress,
+        request("run", &grant.token, "/v1/messages", &body(&sent)),
+    )
+    .await
+    .0
+    .unwrap();
+    assert!(!f.egress.grant_pictures("closed", PictureGrant::default()));
+}

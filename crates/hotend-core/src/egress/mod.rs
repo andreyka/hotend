@@ -33,6 +33,7 @@
 //!   scrubbed from the response body should an upstream echo it.
 
 pub mod effort;
+pub mod pictures;
 pub mod providers;
 pub mod research;
 
@@ -49,6 +50,7 @@ use tokio::sync::mpsc;
 use zeroize::Zeroize;
 
 pub use effort::Effort;
+pub use pictures::PictureGrant;
 pub use providers::{
     Auth, BodyRule, ModelPlace, PathRule, ProviderKind, ProviderRule, ResearchKind, ResearchRule,
     Route, ServerToolRule, ToolRule,
@@ -244,6 +246,8 @@ struct RunState {
     /// The result opens a later response of the run (a paused turn, or a call made in one
     /// group with a gateway tool).
     research_pending: tap::Pending,
+    /// The pictures of the project and the ones this run may carry ([`pictures`]).
+    pictures: Option<Arc<PictureGrant>>,
 }
 
 /// Whether `url` names this computer: `localhost` or a loopback address.
@@ -420,6 +424,7 @@ impl Egress {
                 research_turn: Turn::default(),
                 research_paused: false,
                 research_pending: tap::Pending::new(),
+                pictures: None,
             },
         );
         Ok(RunGrant {
@@ -427,6 +432,19 @@ impl Egress {
             base_url: rule.sdk_base_url,
             max_output_tokens: self.limits.max_output_tokens,
         })
+    }
+
+    /// Gives an open run its picture grant: from then on a request that carries a picture of
+    /// the project the grant does not name is refused ([`pictures`]). Returns whether the run
+    /// is open.
+    pub fn grant_pictures(&self, run_id: &str, grant: PictureGrant) -> bool {
+        match self.runs().get_mut(run_id) {
+            Some(run) => {
+                run.pictures = Some(Arc::new(grant));
+                true
+            }
+            None => false,
+        }
     }
 
     /// Closes a run; its token stops working. Returns what the run used. A web call that
@@ -517,7 +535,7 @@ impl Egress {
     ) -> Result<(), EgressError> {
         // 1. The caller: an open run and its token. Every request counts against the
         //    run's cap, also the ones that are refused further down.
-        let (provider, model, effort, research, left) = {
+        let (provider, model, effort, research, left, pictures) = {
             let runs = self.runs();
             let run = runs
                 .get(&request.run_id)
@@ -542,6 +560,7 @@ impl Egress {
                 run.effort,
                 run.research.clone(),
                 left,
+                run.pictures.clone(),
             )
         };
         let rule = provider.rule();
@@ -575,6 +594,11 @@ impl Egress {
             .decode(request.body_b64.as_bytes())
             .map_err(|_| EgressError::Invalid("body_b64 is not base64"))?;
         facts.request_bytes = body.len() as u64;
+        if let Some(grant) = &pictures {
+            let json: Value = serde_json::from_slice(&body)
+                .map_err(|_| EgressError::Invalid("the request body is not JSON"))?;
+            pictures::check(&json, grant).map_err(|reason| EgressError::Denied { reason })?;
+        }
         let allowance = research.as_ref().map(|grant| (grant, &left));
         let run = RunModel {
             model: &model,
