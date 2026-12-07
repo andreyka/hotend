@@ -189,7 +189,7 @@ def test_an_input_outside_the_job_folder_is_an_error(tmp_path):
 
 @pytest.mark.parametrize("field,value", [
     ("side", 4097), ("fine_side", 10), ("preview_side", 2000), ("quality", 101),
-    ("max_pixels", 0), ("max_bytes", 1000),
+    ("max_pixels", 0), ("max_bytes", 1000), ("fine_max_bytes", 17 * 1024 * 1024),
 ])
 def test_requests_out_of_bounds_are_refused(tmp_path, field, value):
     job_dir = prepare_job(tmp_path / field, {"op": "picture", "input_path": "input.bin",
@@ -308,7 +308,8 @@ def _noise(width: int, height: int) -> Image.Image:
 def test_a_busy_picture_steps_down_in_quality_to_fit_the_byte_cap(tmp_path):
     cap = 64 * 1024
     result = _job(tmp_path, "busy", _encoded(_noise(300, 300), "PNG"),
-                  side=300, fine_side=300, preview_side=32, max_bytes=cap)
+                  side=300, fine_side=300, preview_side=32, max_bytes=cap,
+                  fine_max_bytes=cap)
     picture = result["picture"]
     assert (picture["fine_quality"], picture["fine_subsampling"]) != (88, "4:4:4")
     for name in ("normal.jpg", "fine.jpg"):
@@ -318,14 +319,38 @@ def test_a_busy_picture_steps_down_in_quality_to_fit_the_byte_cap(tmp_path):
 def test_a_picture_too_busy_at_every_quality_is_refused(tmp_path):
     data = _encoded(_noise(1000, 1000), "PNG")
     assert _refused(tmp_path, "too-busy", data, side=1000, fine_side=1000,
-                    preview_side=32, max_bytes=64 * 1024) == "too_busy"
+                    preview_side=32, max_bytes=64 * 1024,
+                    fine_max_bytes=64 * 1024) == "too_busy"
 
 
-def test_a_busy_picture_at_the_sent_sides_fits_the_core_s_byte_cap(tmp_path):
-    cap = 12 * 1024 * 1024
+def test_a_busy_picture_at_the_sent_sides_fits_the_byte_caps_without_lower_steps(tmp_path):
+    caps = {"normal.jpg": 1536 * 1024, "fine.jpg": 3 * 1024 * 1024}
     result = _job(tmp_path, "busy-full", _encoded(_noise(2576, 2576), "PNG", compress_level=1),
-                  side=1568, fine_side=2576, preview_side=384, max_bytes=cap)
+                  side=1568, fine_side=2576, preview_side=384,
+                  max_bytes=caps["normal.jpg"], fine_max_bytes=caps["fine.jpg"])
     picture = result["picture"]
     assert (picture["fine_width"], picture["width"]) == (2576, 1568)
-    for name in ("normal.jpg", "fine.jpg"):
+    assert picture["quality"] >= 50 and picture["fine_quality"] >= 50
+    for name, cap in caps.items():
         assert (tmp_path / "busy-full" / name).stat().st_size <= cap, name
+
+
+def test_a_grey_picture_of_16_bits_keeps_its_gradient(tmp_path):
+    import struct as packing
+
+    width, height = 256, 32
+    row = [1000 + x * 230 for x in range(width)]
+    raw = b"".join(packing.pack("<" + "H" * width, *row) for _ in range(height))
+    grey = Image.frombytes("I;16", (width, height), raw)
+    plain = _encoded(grey, "PNG")
+    profiled = _encoded(grey, "PNG", icc_profile=_icc_red_and_green_swapped())
+    for name, data in (("grey16", plain), ("grey16-profiled", profiled)):
+        result = _job(tmp_path, name, data)
+        assert result["picture_refused"] is None
+        for drawn_name in ("normal.jpg", "fine.jpg", "preview.png"):
+            drawn = _opened(tmp_path / name, drawn_name)
+            w, h = drawn.size
+            left, middle, right = (drawn.convert("L").getpixel((x, h // 2))
+                                   for x in (1, w // 2, w - 2))
+            assert left < 30 and 100 < middle < 160 and right > 225, (
+                name, drawn_name, left, middle, right)

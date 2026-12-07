@@ -16,10 +16,14 @@ EXIF, no colour profile, no comment and nothing else of the file, in two sent fo
 coloured lines and small text; transparency is laid on white. A small `preview.png`
 (`preview_side`) is written beside them. A picture smaller than a form's side keeps its size.
 
-Each form is written at `quality` when it fits in `max_bytes`, and otherwise at the next lower
-of `LOWER_QUALITIES` that does (the fine form at half-size colour after the last of them); the
-result names the quality and the colour sampling used. A picture that fits at none of them is
-refused as `too_busy`.
+Each form is written at `quality` when it fits in its byte cap (`max_bytes` for the normal
+form, `fine_max_bytes` for the fine form), and otherwise at the next lower of `LOWER_QUALITIES`
+that does (the fine form at half-size colour after the last of them); the result names the
+quality and the colour sampling used. A picture that fits at none of them is refused as
+`too_busy`.
+
+A grey picture of more than 8 bits (16-bit PNG and the like) is scaled to 8 bits by the range
+its pixels use, so that it is not clipped to white.
 
 A refusal is one of `REFUSALS` and carries no text from the file; the core words it.
 """
@@ -67,6 +71,21 @@ def _is_heif(head: bytes) -> bool:
 def _has_alpha(image) -> bool:
     return image.mode in ("RGBA", "LA", "PA") or (
         image.mode == "P" and "transparency" in image.info)
+
+
+def _eight_bit(image):
+    """A grey picture of more than 8 bits (Pillow's I;16, I and F modes) scaled to 8 bits by
+    the range its pixels use; any other picture as it is."""
+    if not (image.mode in ("I", "F") or image.mode.startswith("I;16")):
+        return image
+    values = image.convert("F")
+    low, high = values.getextrema()
+    if high > low:
+        scale = 255.0 / (high - low)
+        values = values.point(lambda v: v * scale - low * scale)
+    else:
+        values = values.point(lambda v: v * 0)
+    return values.convert("L")
 
 
 def _to_srgb(image, icc):
@@ -140,7 +159,7 @@ def _decode(request, source: Path):
                 image.seek(0)
                 image.load()
                 icc = image.info.get("icc_profile")
-                upright = _to_srgb(ImageOps.exif_transpose(image), icc)
+                upright = _to_srgb(_eight_bit(ImageOps.exif_transpose(image)), icc)
                 return upright.copy(), FORMATS[image.format], animated
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise _Refused("too_many_pixels") from None
@@ -150,10 +169,10 @@ def _decode(request, source: Path):
         raise _Refused("not_a_picture") from None
 
 
-def _write_jpeg(image, path: Path, request, samplings) -> tuple[int, int]:
-    """Writes `image` as a JPEG at the first quality and colour sampling that fit in
-    `request.max_bytes`: the quality asked for, then each lower one, for each sampling in
-    turn. Returns the quality and sampling used; `_Refused("too_busy")` when none fits."""
+def _write_jpeg(image, path: Path, request, cap: int, samplings) -> tuple[int, int]:
+    """Writes `image` as a JPEG at the first quality and colour sampling that fit in `cap`
+    bytes: the quality asked for, then each lower one, for each sampling in turn. Returns the
+    quality and sampling used; `_Refused("too_busy")` when none fits."""
     qualities = [request.quality] + [q for q in LOWER_QUALITIES if q < request.quality]
     for subsampling in samplings:
         for quality in qualities:
@@ -165,7 +184,7 @@ def _write_jpeg(image, path: Path, request, samplings) -> tuple[int, int]:
             except OSError:
                 path.unlink(missing_ok=True)
                 continue
-            if path.stat().st_size <= request.max_bytes:
+            if path.stat().st_size <= cap:
                 return quality, subsampling
             path.unlink()
     raise _Refused("too_busy")
@@ -186,9 +205,11 @@ def run_picture(request, job_dir: Path, timings: dict, result: dict) -> dict:
     fine = _fit(upright, request.fine_side)
     preview = _fit(normal, request.preview_side)
     try:
-        quality, _ = _write_jpeg(normal, job_dir / NORMAL_NAME, request, (HALF_CHROMA,))
+        quality, _ = _write_jpeg(normal, job_dir / NORMAL_NAME, request, request.max_bytes,
+                                 (HALF_CHROMA,))
         fine_quality, fine_subsampling = _write_jpeg(
-            fine, job_dir / FINE_NAME, request, (FULL_CHROMA, HALF_CHROMA))
+            fine, job_dir / FINE_NAME, request, request.fine_max_bytes,
+            (FULL_CHROMA, HALF_CHROMA))
     except _Refused as refused:
         (job_dir / NORMAL_NAME).unlink(missing_ok=True)
         result["picture_refused"] = refused.reason

@@ -28,9 +28,15 @@ pub const MAX_PIXELS: u64 = 40_000_000;
 pub const QUALITY: u8 = 88;
 /// How long the engine may take to draw one picture again.
 const WALL_SECONDS: u64 = 60;
-/// The largest sent form: the engine steps a form down in quality to fit, and no larger file
-/// is taken back.
-const MAX_FORM_BYTES: u64 = 12 * 1024 * 1024;
+/// The largest normal form and the largest fine form: the engine steps a form down in quality
+/// to fit, and no larger file is taken back. Both fit, as base64, under the smallest
+/// per-picture limit a provider documents: Anthropic's 10 MB of base64 per image
+/// (<https://platform.claude.com/docs/en/build-with-claude/vision>, read 2026-12-07); OpenAI
+/// (<https://developers.openai.com/api/docs/guides/images-vision>) and Gemini
+/// (<https://aistudio.google.com/docs/image-understanding>) state limits per request only,
+/// which the history's byte budget keeps a request under.
+pub const MAX_NORMAL_BYTES: u64 = 1536 * 1024;
+pub const MAX_FINE_BYTES: u64 = 3 * 1024 * 1024;
 /// The largest preview taken back: a 1,024-pixel PNG, uncompressed, and more.
 const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024 + 64 * 1024;
 /// The name the picked bytes have in the job folder.
@@ -137,7 +143,8 @@ pub async fn redraw(
         preview_side: sides.preview_side,
         quality: QUALITY,
         max_pixels: MAX_PIXELS,
-        max_bytes: MAX_FORM_BYTES,
+        max_bytes: MAX_NORMAL_BYTES,
+        fine_max_bytes: MAX_FINE_BYTES,
         limits: EngineLimits {
             wall_seconds: WALL_SECONDS,
             ..EngineLimits::default()
@@ -162,13 +169,13 @@ pub async fn redraw(
             .map_err(|_| RedrawError::Untrusted("a drawn file could not be read whole"))
     };
     let normal = checked(
-        read(&out.normal, MAX_FORM_BYTES)?,
+        read(&out.normal, MAX_NORMAL_BYTES)?,
         Kind::Jpeg,
         (out.width, out.height),
         sides.side,
     )?;
     let fine = checked(
-        read(&out.fine, MAX_FORM_BYTES)?,
+        read(&out.fine, MAX_FINE_BYTES)?,
         Kind::Jpeg,
         (out.fine_width, out.fine_height),
         sides.fine_side,
@@ -250,11 +257,12 @@ const MORE_THAN_PIXELS: &str = "a drawn file holds more than its pixels";
 const NOT_WHOLE: &str = "a drawn file is not whole";
 
 /// The width and height a JPEG states in its frame header (ITU-T T.81 B.2.2), read without
-/// decoding, when the file holds its pixels alone: before its scan only a JFIF header (APP0),
-/// quantization and Huffman tables (DQT, DHT), a restart interval (DRI) and one baseline or
-/// progressive frame header (SOF0, SOF2), every segment inside the file, and the file ending
-/// with the end marker. Any other segment, such as metadata (APP1 to APP15) or a comment
-/// (COM), fails the file.
+/// decoding, when the file holds its pixels alone, as the engine writes it: first a plain JFIF
+/// header (APP0 of length 16, no thumbnail), then only quantization and Huffman tables (DQT,
+/// DHT), a restart interval (DRI) and one baseline frame header (SOF0), then one scan. In the
+/// scan's data a byte FF is followed only by 00 or a restart marker, until the end marker,
+/// which is the last two bytes. Any other segment anywhere, such as metadata (APP1 to APP15),
+/// a comment (COM), a progressive frame or a second scan, fails the file.
 fn jpeg_frame(data: &[u8]) -> Result<(u32, u32), &'static str> {
     if data.len() < 4 || data[..3] != [0xFF, 0xD8, 0xFF] {
         return Err(NOT_THE_KIND);
@@ -264,7 +272,7 @@ fn jpeg_frame(data: &[u8]) -> Result<(u32, u32), &'static str> {
     }
     let mut frame = None;
     let mut at = 2;
-    loop {
+    let scan = loop {
         if at + 4 > data.len() || data[at] != 0xFF {
             return Err(NOT_WHOLE);
         }
@@ -274,8 +282,14 @@ fn jpeg_frame(data: &[u8]) -> Result<(u32, u32), &'static str> {
             return Err(NOT_WHOLE);
         }
         match marker {
-            0xE0 | 0xDB | 0xC4 | 0xDD => {}
-            0xC0 | 0xC2 => {
+            0xE0 if at == 2 => {
+                if length != 16 || &data[at + 4..at + 9] != b"JFIF\0" {
+                    return Err(MORE_THAN_PIXELS);
+                }
+            }
+            _ if at == 2 => return Err(NOT_WHOLE),
+            0xDB | 0xC4 | 0xDD => {}
+            0xC0 => {
                 if frame.is_some() || length < 7 {
                     return Err(NOT_WHOLE);
                 }
@@ -283,10 +297,29 @@ fn jpeg_frame(data: &[u8]) -> Result<(u32, u32), &'static str> {
                 let width = u16::from_be_bytes([data[at + 7], data[at + 8]]);
                 frame = Some((u32::from(width), u32::from(height)));
             }
-            0xDA => return frame.ok_or(NOT_WHOLE),
+            0xDA => break at + 2 + length,
             _ => return Err(MORE_THAN_PIXELS),
         }
         at += 2 + length;
+    };
+    let frame = frame.ok_or(NOT_WHOLE)?;
+    let end = data.len() - 2;
+    let mut at = scan;
+    while at < end {
+        if data[at] == 0xFF {
+            match data.get(at + 1) {
+                Some(0x00 | 0xD0..=0xD7) => at += 2,
+                _ => return Err(MORE_THAN_PIXELS),
+            }
+        } else {
+            at += 1;
+        }
+    }
+    // The end marker's own FF was not taken as part of a pair.
+    if at == end {
+        Ok(frame)
+    } else {
+        Err(MORE_THAN_PIXELS)
     }
 }
 

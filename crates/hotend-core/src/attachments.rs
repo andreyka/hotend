@@ -55,8 +55,8 @@ const INDEX: &str = "index.json";
 const MAX_INDEX_BYTES: u64 = 1024 * 1024;
 /// The largest preview read back for the window.
 const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024 + 64 * 1024;
-/// The largest sent form read back.
-pub const MAX_FORM_BYTES: u64 = 12 * 1024 * 1024;
+/// The largest sent form read back: a fine form at its cap.
+pub const MAX_FORM_BYTES: u64 = redraw::MAX_FINE_BYTES;
 
 /// One read-modify-write of an index at a time.
 static INDEX_LOCK: Mutex<()> = Mutex::new(());

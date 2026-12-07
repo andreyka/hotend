@@ -54,6 +54,14 @@ fn png_head(width: u32, height: u32) -> Vec<u8> {
     png_with(width, height, &[])
 }
 
+/// An invented JPEG of 96 x 72 whose scan holds `data` before the end marker.
+fn jpeg_scan(data: &[u8]) -> Vec<u8> {
+    let mut out = jpeg_head(96, 72);
+    let end = out.len() - 2;
+    out.splice(end..end, data.iter().copied());
+    out
+}
+
 /// A JPEG head with `segment` (marker and body) laid in after its JFIF header.
 fn jpeg_with(segment: u8, body: &[u8]) -> Vec<u8> {
     let head = jpeg_head(96, 72);
@@ -84,11 +92,33 @@ fn the_size_a_header_states_is_read_without_decoding() {
 
 #[test]
 fn a_drawn_file_holds_its_pixels_alone() {
-    // Tables, a restart interval and a progressive frame header are pixels.
+    // Tables, a restart interval and scan data with stuffed bytes and restart markers are
+    // pixels.
     assert_eq!(jpeg_frame(&jpeg_with(0xDD, &[0, 4])), Ok((96, 72)));
+    let data = [0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56, 0xFF, 0xD7];
+    assert_eq!(jpeg_frame(&jpeg_scan(&data)), Ok((96, 72)));
+    // A progressive frame, a JFIF extension (a thumbnail), an APP0 that is not plain JFIF,
+    // a second scan and a segment after the scan data are not.
     let mut progressive = jpeg_head(96, 72);
     progressive[21] = 0xC2;
-    assert_eq!(jpeg_frame(&progressive), Ok((96, 72)));
+    assert_eq!(jpeg_frame(&progressive), Err(MORE_THAN_PIXELS));
+    assert_eq!(
+        jpeg_frame(&jpeg_with(0xE0, b"JFXX\0\x10invented")),
+        Err(MORE_THAN_PIXELS)
+    );
+    let mut thumbnail = jpeg_head(96, 72);
+    thumbnail[5] = 0x13;
+    thumbnail.splice(20..20, [1, 1, 0]);
+    assert_eq!(jpeg_frame(&thumbnail), Err(MORE_THAN_PIXELS));
+    let mut second_scan = vec![0x12, 0x34, 0xFF, 0xDA, 0x00, 0x08];
+    second_scan.extend([0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0x56]);
+    assert_eq!(jpeg_frame(&jpeg_scan(&second_scan)), Err(MORE_THAN_PIXELS));
+    let mut app1_after = vec![0x12, 0x34, 0xFF, 0xE1, 0x00, 0x0A];
+    app1_after.extend(b"Exif\0\0inv");
+    assert_eq!(jpeg_frame(&jpeg_scan(&app1_after)), Err(MORE_THAN_PIXELS));
+    let mut fill = vec![0x12, 0xFF, 0xFF, 0x00];
+    fill.push(0x34);
+    assert_eq!(jpeg_frame(&jpeg_scan(&fill)), Err(MORE_THAN_PIXELS));
     // Metadata (APP1, as EXIF is), a colour profile (APP2), a comment, another kind of frame
     // and bytes after the end marker are not.
     for (segment, body) in [

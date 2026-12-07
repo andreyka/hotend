@@ -377,8 +377,10 @@ pub struct PictureRequest {
     pub quality: u8,
     /// The most pixels a picture's header may claim; more is refused before decoding.
     pub max_pixels: u64,
-    /// The largest file a sent form may be; a form steps down in quality to fit.
+    /// The largest file the normal form and the fine form may be; a form steps down in quality
+    /// to fit.
     pub max_bytes: u64,
+    pub fine_max_bytes: u64,
     pub limits: EngineLimits,
 }
 

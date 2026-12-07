@@ -225,8 +225,10 @@ class PictureRequest(_Request):
     preview_side: int = Field(ge=16, le=1024)
     quality: int = Field(default=88, ge=50, le=95)
     max_pixels: int = Field(default=40_000_000, ge=1, le=100_000_000)
-    # The largest file a sent form may be; a form steps down in quality to fit.
-    max_bytes: int = Field(default=12 * 1024 * 1024, ge=64 * 1024, le=64 * 1024 * 1024)
+    # The largest file the normal form and the fine form may be; a form steps down in quality
+    # to fit.
+    max_bytes: int = Field(default=1536 * 1024, ge=64 * 1024, le=16 * 1024 * 1024)
+    fine_max_bytes: int = Field(default=3 * 1024 * 1024, ge=64 * 1024, le=16 * 1024 * 1024)
     limits: Limits = Limits()
 
     @model_validator(mode="after")
