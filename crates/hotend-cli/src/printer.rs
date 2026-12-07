@@ -769,6 +769,7 @@ mod tests {
             received_at_ms: None,
             spools: Vec::new(),
             left_out: Vec::new(),
+            printer_id: String::new(),
         }
     }
 

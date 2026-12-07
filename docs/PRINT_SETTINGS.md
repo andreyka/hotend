@@ -469,6 +469,33 @@ outside holder of the main nozzle and set that holder to the material on the pri
 slicer layer still checks the job it is given (`material_not_allowed` of
 `hotend-slicer`), which a plan made this way passes.
 
+### FEED-2: the spool the printer reports
+
+Source: `src/rules.rs`, `src/inputs.rs` (`PrinterReading`, `PrinterSpool`); test
+`the_printer_report_places_the_spool` and the corpus plates `read/*`, all on invented reports.
+
+The core may hand the rules what the linked printer reported loaded (`PlanInputs::reading`):
+each position on Hotend's names (`1` to `16`, `external_main`, `external_auxiliary`) with the
+family of its material, when the material is that family's own, and its colour, and the time
+of the report on the computer's clock. It does so only for a report read shortly before and
+when the person's own choice of position is not newer (docs/PROTOCOL.md, "The spool the
+printer reports"). The rules read it alone and stay a function of their inputs. A position
+counts when it feeds the main nozzle (the printer facts), holds the plate's family, and, for a
+card that allows only the outside holder of the main nozzle (TPU), is that holder.
+
+- One such position: the plan takes it and its colour (the stored colour when none is
+  reported). The spool's decision has the source `printer` and the sentence
+  `setup.spool.printer.ams` or `setup.spool.printer.external`, the colour's
+  `setup.colour.printer`, each with the time.
+- Several: the stored position, and the warning `spool_several_reported` names them and says
+  to choose the one for this print in Settings, Printer, Spool position. Nothing blocks:
+  `spool_not_chosen` is not reached this way.
+- None: the stored position, and the warning `spool_none_reported`.
+
+FEED-1 still holds after it: a TPU spool the reading or the settings put elsewhere is planned
+on the main nozzle's outside holder. Without a reading the plan is byte for byte the plan of
+the stored position.
+
 ### Print cards
 
 `data/print-cards.toml` has one card per material family (PLA, PETG, TPU, ABS, ASA; a pytest
@@ -661,6 +688,8 @@ the bed.
 | `supports_room_short` | note | in place of `supports_room`: the plate holds a supported piece too large for the supports' room, laid out alone with its brim's room only; supports near the edge may be incomplete; turn the part so that its overhang faces inward, or split it |
 | `level_3` | note | level 3 |
 | `spool_placed_by_card` | note | FEED-1: the card allows only the outside holder of the main nozzle (TPU) and the stored position is another (an AMS slot or the auxiliary holder): the plan puts the spool on the main holder and says so |
+| `spool_several_reported` | warning | FEED-2: the printer reported the plate's family in more than one position on the main nozzle; the plan keeps the stored position and the sentence names the positions and where to choose |
+| `spool_none_reported` | warning | FEED-2: the printer reported no spool of the plate's family on the main nozzle; the plan keeps the stored position |
 | `dedicated_hotend` | note | a flexible material |
 | `flexible_hardness_unstated` | note | a flexible material whose hardness is not stated (Generic TPU): the note says which hardness the profile is meant for and that softer TPU is not supported yet (judgment); no rule that reads a hardness grade is applied |
 | `proven_baseline` | note | a proven baseline applies to the plate; the sentence names the day of the print |

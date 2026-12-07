@@ -1683,7 +1683,7 @@ impl Gateway {
                 .as_u64()
                 .and_then(|plate| u32::try_from(plate).ok())
                 .unwrap_or(1);
-            let current = self.modeler.current_plate_plan(&preparation, plate)?;
+            let current = self.modeler.sliced_plate_plan(&preparation, plate)?;
             if current.blocked().is_some() || current.computed.sha256 != sliced_with {
                 return Ok(None);
             }
@@ -1997,7 +1997,7 @@ impl Gateway {
         else {
             return Ok(None);
         };
-        let current = self.modeler.current_plate_plan(&preparation, plate)?;
+        let current = self.modeler.sliced_plate_plan(&preparation, plate)?;
         if current.blocked().is_some() {
             return Ok(None);
         }
@@ -2034,7 +2034,7 @@ impl Gateway {
         else {
             return Ok(None);
         };
-        let current = self.modeler.current_plate_plan(&preparation, plate)?;
+        let current = self.modeler.sliced_plate_plan(&preparation, plate)?;
         if current.blocked().is_some() || current.computed.sha256 != plan_sha256 {
             return Ok(None);
         }

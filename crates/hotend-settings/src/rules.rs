@@ -30,7 +30,7 @@ use crate::checklist::{self, ListBuilder};
 use crate::envelope::{self, Bounds, Denied, Limits, proven_kept};
 use crate::explain::{Catalogue, DataError, LINES, P, Places, PlanError};
 use crate::facts::{OverhangRegion, PieceFacts, RegionKind};
-use crate::inputs::{Baseline, PlanInputs, Spool};
+use crate::inputs::{Baseline, PlanInputs, PrinterSpool, Spool};
 use crate::level;
 use crate::model::{
     Answer, Answered, Basis, BrimKind, Checklist, Condition, Decision, Derived, Envelope, Family,
@@ -866,6 +866,45 @@ impl RuleBook {
             ];
             return self.blocked(Some(inputs), "material_not_printable", &filled, None);
         }
+        // FEED-2: with what the linked printer reported loaded, the one position on the main
+        // nozzle that holds the plate's family is the spool's, with its colour. Several such
+        // positions, or none, keep the stored one and say so; nothing here blocks. A card
+        // that allows only the outside holder of the main nozzle looks there alone.
+        let read = inputs.reading.as_ref().map(|reading| {
+            let matching: Vec<PrinterSpool> = reading
+                .spools()
+                .iter()
+                .copied()
+                .filter(|reported| {
+                    reported.family == Some(family)
+                        && inputs
+                            .printer
+                            .feed(reported.slot)
+                            .is_some_and(|feed| feed.main)
+                        && (card.feed != Feed::ExternalMain
+                            || reported.slot == SpoolSlot::ExternalMain)
+                })
+                .collect();
+            (reading.at(), matching)
+        });
+        let (taken_at, colour_read) = match &read {
+            Some((at, matching)) if matching.len() == 1 => {
+                (Some(*at), matching[0].colour.is_some())
+            }
+            _ => (None, false),
+        };
+        let from_printer;
+        let spool = match &read {
+            Some((_, matching)) if matching.len() == 1 => {
+                from_printer = Spool {
+                    slot: matching[0].slot,
+                    colour: matching[0].colour.unwrap_or(spool.colour),
+                    ..spool.clone()
+                };
+                &from_printer
+            }
+            _ => spool,
+        };
         // FEED-1: a material whose card allows only the outside holder of the main nozzle is
         // planned on that holder, wherever the stored position puts the spool (an AMS slot or
         // the auxiliary holder). The decision, a note and the list say so.
@@ -1031,12 +1070,19 @@ impl RuleBook {
             "setup.plate",
             &[("plate", plate_word)],
         )?;
+        let printer = Why {
+            source: Source::Printer,
+            rule: RuleId::Set1,
+            basis: Basis::Measured,
+        };
         let spool_why = if placed_by_card {
             Why {
                 source: Source::Rule,
                 rule: RuleId::Card,
                 basis: Basis::Sourced,
             }
+        } else if taken_at.is_some() {
+            printer
         } else {
             Why {
                 source: spool_source,
@@ -1044,8 +1090,19 @@ impl RuleBook {
                 basis: Basis::Measured,
             }
         };
-        match spool.slot {
-            SpoolSlot::Ams(number) => draft.plain(
+        match (spool.slot, taken_at.filter(|_| !placed_by_card)) {
+            (SpoolSlot::Ams(number), Some(at)) => draft.plain(
+                Field::Spool,
+                Value::Slot(spool.slot),
+                spool_why,
+                "setup.spool.printer.ams",
+                &[
+                    ("family", family_word),
+                    ("slot", P::Whole(i64::from(number))),
+                    ("time", P::Clock(at)),
+                ],
+            )?,
+            (SpoolSlot::Ams(number), None) => draft.plain(
                 Field::Spool,
                 Value::Slot(spool.slot),
                 spool_why,
@@ -1055,7 +1112,14 @@ impl RuleBook {
                     ("slot", P::Whole(i64::from(number))),
                 ],
             )?,
-            _ => draft.plain(
+            (_, Some(at)) => draft.plain(
+                Field::Spool,
+                Value::Slot(spool.slot),
+                spool_why,
+                "setup.spool.printer.external",
+                &[("family", family_word), ("time", P::Clock(at))],
+            )?,
+            (_, None) => draft.plain(
                 Field::Spool,
                 Value::Slot(spool.slot),
                 spool_why,
@@ -1074,13 +1138,22 @@ impl RuleBook {
             "setup.nozzle",
             &[],
         )?;
-        draft.plain(
-            Field::Colour,
-            Value::Colour(spool.colour),
-            person,
-            "setup.colour",
-            &[],
-        )?;
+        match taken_at.filter(|_| colour_read) {
+            Some(at) => draft.plain(
+                Field::Colour,
+                Value::Colour(spool.colour),
+                printer,
+                "setup.colour.printer",
+                &[("time", P::Clock(at))],
+            )?,
+            None => draft.plain(
+                Field::Colour,
+                Value::Colour(spool.colour),
+                person,
+                "setup.colour",
+                &[],
+            )?,
+        };
 
         // ---- Intent. It is read here and used only below the sticking group. ----
         let (intent, intent_why, intent_sentence, intent_bounds) = if inputs.gauge {
@@ -2186,6 +2259,30 @@ impl RuleBook {
         }
         if placed_by_card {
             notes.push(cat.notice("spool_placed_by_card", &[("family", family_word)])?);
+        }
+        match &read {
+            Some((at, matching)) if matching.len() > 1 => {
+                let positions = matching
+                    .iter()
+                    .map(|reported| cat.position_words(reported.slot))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", ");
+                warnings.push(cat.notice(
+                    "spool_several_reported",
+                    &[
+                        ("family", family_word),
+                        ("time", P::Clock(*at)),
+                        ("positions", P::Word(&positions)),
+                    ],
+                )?);
+            }
+            Some((at, matching)) if matching.is_empty() => {
+                warnings.push(cat.notice(
+                    "spool_none_reported",
+                    &[("family", family_word), ("time", P::Clock(*at))],
+                )?);
+            }
+            _ => {}
         }
         notes.push(cat.notice("chamber_fan", &[])?);
         if supports_on {

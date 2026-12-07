@@ -45,7 +45,7 @@ pub mod schema;
 pub mod signature;
 
 pub use explain::{DataError, PlanError};
-pub use inputs::PlanInputs;
+pub use inputs::{PlanInputs, PrinterReading, PrinterSpool};
 pub use model::{Field, PrintPlan, PrintSettings, Value};
 pub use propose::{Changes, Proposal, ProposalOutcome};
 pub use rules::RuleBook;

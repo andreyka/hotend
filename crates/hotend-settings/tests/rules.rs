@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use common::{
     agent, block, book, calm, corpus, everything, foot, gauge, generated, inputs, person, plan,
-    signature, sleeve, token, value, whole, with_regions,
+    reading, signature, sleeve, token, value, whole, with_regions,
 };
 use hotend_settings::RuleBook;
 use hotend_settings::bounds::{self, Kind};
@@ -2516,4 +2516,136 @@ fn a_material_fed_only_from_the_main_holder_is_planned_there() {
         );
         assert_eq!(stored_line(&placed), stored_line(&stored), "{name}");
     }
+}
+
+/// FEED-2, on invented reports: the one position on the main nozzle that holds the plate's
+/// family is the spool's, colour included, said with the time of the report. Several, or
+/// none, keep the stored position and say so; nothing blocks. A spool on the auxiliary
+/// nozzle's holder, an empty position and another family do not count, and TPU looks only
+/// at the main nozzle's outside holder.
+#[test]
+fn the_printer_report_places_the_spool() {
+    let corpus = corpus();
+    let find = |name: &str| {
+        corpus
+            .iter()
+            .find(|(known, _)| known == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .1
+            .clone()
+    };
+    let stored = plan(&inputs(Family::Pla, PlateType::TexturedPei, vec![calm()]));
+
+    let taken = plan(&find("read/pla-in-ams-3"));
+    assert!(taken.blocked.is_none(), "{:?}", taken.blocked);
+    assert_eq!(
+        taken.value(Field::Spool),
+        Some(Value::Slot(SpoolSlot::Ams(3)))
+    );
+    let decision = taken.decision(Field::Spool).unwrap();
+    assert_eq!(
+        (decision.source, decision.rule),
+        (Source::Printer, RuleId::Set1)
+    );
+    assert_eq!(
+        decision.sentence,
+        "The printer reported the PLA spool in AMS slot 3 at 14:05, so the print uses that spool."
+    );
+    let colour = taken.decision(Field::Colour).unwrap();
+    assert_eq!(colour.source, Source::Printer);
+    assert_eq!(
+        colour.value,
+        Value::Colour(hotend_settings::model::Colour::parse("#c01020").unwrap())
+    );
+    assert_eq!(
+        colour.sentence,
+        "The colour the printer reported for the spool at 14:05, so that the slicer shows the \
+         right filament."
+    );
+    assert_eq!(taken.warnings, stored.warnings);
+
+    // TPU reported on the main nozzle's outside holder, without a colour: the stored colour.
+    let holder = plan(&find("read/tpu-on-main-holder"));
+    assert!(holder.blocked.is_none(), "{:?}", holder.blocked);
+    assert_eq!(
+        holder.value(Field::Spool),
+        Some(Value::Slot(SpoolSlot::ExternalMain))
+    );
+    assert_eq!(
+        holder.decision(Field::Spool).unwrap().sentence,
+        "The printer reported the TPU spool on the outside holder of the main nozzle at 14:05, \
+         so the print uses that spool."
+    );
+    assert_eq!(
+        holder.decision(Field::Colour).unwrap().source,
+        Source::Person
+    );
+
+    let several = plan(&find("read/pla-several"));
+    assert!(several.blocked.is_none(), "{:?}", several.blocked);
+    assert_eq!(
+        several.value(Field::Spool),
+        Some(Value::Slot(SpoolSlot::Ams(1)))
+    );
+    assert_eq!(
+        several.decision(Field::Spool).unwrap(),
+        stored.decision(Field::Spool).unwrap(),
+        "the stored position, decided as without a reading"
+    );
+    let warning = several
+        .warnings
+        .iter()
+        .find(|notice| notice.code == "spool_several_reported")
+        .expect("the several-positions warning");
+    assert_eq!(
+        warning.sentence,
+        "At 14:05 the printer reported PLA in more than one position on the main nozzle: AMS \
+         slot 2, AMS slot 4, the main nozzle's outside holder. The print uses the position set \
+         in Settings; choose the one for this print in Settings, Printer, Spool position."
+    );
+    assert_eq!(several.settings, stored.settings);
+
+    let none = plan(&find("read/pla-none"));
+    assert!(none.blocked.is_none(), "{:?}", none.blocked);
+    assert_eq!(
+        none.value(Field::Spool),
+        Some(Value::Slot(SpoolSlot::Ams(1)))
+    );
+    assert!(
+        none.warnings
+            .iter()
+            .any(|notice| notice.code == "spool_none_reported"
+                && notice
+                    .sentence
+                    .starts_with("At 14:05 the printer reported no PLA spool")),
+        "{:?}",
+        none.warnings
+    );
+    assert_eq!(none.settings, stored.settings);
+
+    // TPU is fed only from the main nozzle's outside holder: TPU reported in the AMS alone is
+    // no position for it, and the card still puts the spool on the holder.
+    let mut in_ams = sleeve();
+    in_ams.reading = Some(reading(&[(
+        SpoolSlot::Ams(1),
+        Some(Family::Tpu),
+        Some("#000000"),
+    )]));
+    let in_ams = plan(&in_ams);
+    assert!(in_ams.blocked.is_none(), "{:?}", in_ams.blocked);
+    assert_eq!(
+        in_ams.value(Field::Spool),
+        Some(Value::Slot(SpoolSlot::ExternalMain))
+    );
+    assert!(
+        in_ams
+            .warnings
+            .iter()
+            .any(|notice| notice.code == "spool_none_reported")
+    );
+
+    // Without a reading nothing changes: byte for byte the plan of the stored position.
+    let mut unread = inputs(Family::Pla, PlateType::TexturedPei, vec![calm()]);
+    unread.reading = None;
+    assert_eq!(plan(&unread), stored);
 }

@@ -12,8 +12,8 @@ use serde::Serialize;
 use crate::bounds::{self, Kind};
 use crate::facts::PlateFacts;
 use crate::model::{
-    BrimKind, Colour, Day, Family, Field, Intent, MaterialId, PlateType, ProcessPreset, Source,
-    SpoolSlot, Value,
+    BrimKind, Clock, Colour, Day, Family, Field, Intent, MaterialId, PlateType, ProcessPreset,
+    Source, SpoolSlot, Value,
 };
 use crate::propose::Changes;
 use crate::signature::FitSignature;
@@ -91,6 +91,51 @@ impl Setup {
 
     /// The declared spools.
     pub fn spools(&self) -> &[Spool] {
+        &self.spools
+    }
+}
+
+/// A spool position as the printer reported it, as the core derived it: the family only when
+/// the reported material is that family's own, the colour when reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PrinterSpool {
+    /// The position.
+    pub slot: SpoolSlot,
+    /// The family of the material reported there; `None` for an empty position or a
+    /// material that is no family Hotend plans (a filled or special variant).
+    pub family: Option<Family>,
+    /// The colour reported there.
+    pub colour: Option<Colour>,
+}
+
+/// What a linked printer reported loaded, read at most a short while before the plan
+/// ([`PlanInputs::reading`]): its positions on Hotend's names, and when it was read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrinterReading {
+    at: Clock,
+    spools: Vec<PrinterSpool>,
+}
+
+impl PrinterReading {
+    /// The reading. One entry per position, at most [`Setup::MAX_SPOOLS`].
+    pub fn new(at: Clock, spools: Vec<PrinterSpool>) -> Result<Self, InputError> {
+        if spools.len() > Setup::MAX_SPOOLS {
+            return Err(InputError::TooManySpools);
+        }
+        let slots: BTreeSet<SpoolSlot> = spools.iter().map(|spool| spool.slot).collect();
+        if slots.len() != spools.len() {
+            return Err(InputError::DuplicateSlot);
+        }
+        Ok(Self { at, spools })
+    }
+
+    /// When the report was read, on the computer's clock.
+    pub fn at(&self) -> Clock {
+        self.at
+    }
+
+    /// The reported positions.
+    pub fn spools(&self) -> &[PrinterSpool] {
         &self.spools
     }
 }
@@ -553,6 +598,11 @@ pub struct PlanInputs {
     /// one. It is the floor of the sticking group and of the wall loops; it is ignored when
     /// its plate or material is not the plate's own. `None`: the rules decide alone.
     pub baseline: Option<Baseline>,
+    /// What the linked printer reported loaded, when the core read it shortly before and the
+    /// person's own choice of position is not newer (FEED-2). `None`: the stored position
+    /// alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading: Option<PrinterReading>,
 }
 
 impl PlanInputs {

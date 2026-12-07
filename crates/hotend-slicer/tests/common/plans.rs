@@ -61,6 +61,7 @@ pub fn inputs_on(
         )
         .unwrap(),
         spool_choice: None,
+        reading: None,
         printer: PrinterFacts::new(0.4, 0.28, 70, feeds).unwrap(),
         history: History::default(),
         calibration: None,
@@ -161,6 +162,7 @@ pub fn petg_settings_on(plate: PlateType) -> PrintSettings {
         )
         .unwrap(),
         spool_choice: None,
+        reading: None,
         printer: PrinterFacts::new(0.4, 0.28, 70, feeds).unwrap(),
         history: History::default(),
         calibration: None,

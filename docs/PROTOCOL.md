@@ -60,7 +60,14 @@ computed from: the plate facts as the engine stated them (`facts`) and the numbe
 they must name (`pieces`), `material_id`, `plate_type`, the spool (`spool_slot`,
 `spool_colour`, `spool_colour_set`, `spool_silk`), `nozzle_diameter_mm` and `nozzle_size_set`,
 `printer_id`, `max_layer_height_mm`, `bed_limit_c` and `feeds` (`{slot, nozzle_id, main}` per
-slot the printer data know). `plan` is the plan as `hotend-settings` writes it (values,
+slot the printer data know), and, when the plan read one, `reading`: what the linked printer
+reported loaded, `{read_at_ms, at, spools: [{slot, family, colour}]}`, `at` the time of the
+report on the computer's clock (`HH:MM`); positions, families and colours only, no material
+words, serial, tray serial or tag. The core reads a report into a plan only when the printer
+followed over the local network is the settings' printer, its session is connected and has
+not ended, and the report was taken in at most 120 seconds before (`READING_MAX_AGE_MS`);
+otherwise the basis has no `reading` and the plan is the plan of the stored position
+(docs/PRINT_SETTINGS.md, FEED-2). `plan` is the plan as `hotend-settings` writes it (values,
 decisions with their sentences, checklist, data revisions). The record is never read back as
 settings: the core computes the plan again from the current settings and the stored facts,
 and writes a new record whenever the hash or the basis differs (a changed setting, other rule
@@ -3719,7 +3726,10 @@ left out of the JSON when there is none.
 `slice_changed` is a sliced file that is missing or not the proposed one, or a version laid
 out again after it was sliced; `plan_changed` is a job whose plate's print plan (the
 settings, the spool, the nozzle or the proven baseline) changed after it was sliced (section
-8.2). Both mean: slice again; the window says which. `chat_busy` is a call refused because a
+8.2). That check, and every other check that a slice is still the plate's plan, computes the
+plan with the printer's reading its stored plan record holds (the one the slice was made
+with, or none): what the printer reports after the slice, or only the time of its report,
+never makes a slice another plan. Both mean: slice again; the window says which. `chat_busy` is a call refused because a
 run goes in another chat of the project (next step: wait for it or stop it); `not_on_line`
 carries `version` as well, a step back to a version off the chat's line (next step: "Start a
 new chat from that version."). `message` says what happened and `next_step` what the user

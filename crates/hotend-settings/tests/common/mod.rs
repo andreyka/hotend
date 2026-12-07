@@ -7,11 +7,12 @@ use hotend_settings::facts::{
     FitAtBed, FitSide, InnerLoop, OverhangRegion, PieceFacts, PlateFacts,
 };
 use hotend_settings::inputs::{
-    Asked, Asker, Capabilities, History, PlanInputs, PrinterFacts, Setup, SlotFeed, Spool,
+    Asked, Asker, Capabilities, History, PlanInputs, PrinterFacts, PrinterReading, PrinterSpool,
+    Setup, SlotFeed, Spool,
 };
 use hotend_settings::model::{
-    Colour, Family, Field, Intent, MaterialId, PlateType, PrintPlan, ProcessPreset, SpoolSlot,
-    Value,
+    Clock, Colour, Family, Field, Intent, MaterialId, PlateType, PrintPlan, ProcessPreset,
+    SpoolSlot, Value,
 };
 use hotend_settings::signature::{FitSignature, SignatureParts};
 use hotend_settings::{Changes, RuleBook};
@@ -195,6 +196,7 @@ pub fn inputs(family: Family, plate: PlateType, pieces: Vec<PieceFacts>) -> Plan
         material: material(family),
         setup: Setup::new(Some(plate), vec![spool]).unwrap(),
         spool_choice: None,
+        reading: None,
         printer: printer(family),
         history: History::default(),
         calibration: None,
@@ -205,6 +207,22 @@ pub fn inputs(family: Family, plate: PlateType, pieces: Vec<PieceFacts>) -> Plan
         capabilities: measured(),
         baseline: None,
     }
+}
+
+/// An invented printer report read at 14:05: each position with its family and colour.
+pub fn reading(spools: &[(SpoolSlot, Option<Family>, Option<&str>)]) -> PrinterReading {
+    PrinterReading::new(
+        Clock::new(14, 5).unwrap(),
+        spools
+            .iter()
+            .map(|(slot, family, colour)| PrinterSpool {
+                slot: *slot,
+                family: *family,
+                colour: colour.map(|colour| Colour::parse(colour).unwrap()),
+            })
+            .collect(),
+    )
+    .unwrap()
 }
 
 /// A set of accepted changes, all asked for by `by`.
@@ -625,6 +643,46 @@ pub fn corpus() -> Vec<(String, PlanInputs)> {
             ..inputs.setup.spools()[0].clone()
         };
         inputs.setup = Setup::new(Some(PlateType::TexturedPei), vec![spool]).unwrap();
+        inputs
+    });
+    // FEED-2: what the printer reported loaded (invented reports).
+    push("read/pla-in-ams-3", {
+        let mut inputs = rigid(calm());
+        inputs.reading = Some(reading(&[
+            (SpoolSlot::Ams(1), Some(Family::Petg), Some("#ffffff")),
+            (SpoolSlot::Ams(2), None, None),
+            (SpoolSlot::Ams(3), Some(Family::Pla), Some("#c01020")),
+            (
+                SpoolSlot::ExternalAuxiliary,
+                Some(Family::Pla),
+                Some("#000000"),
+            ),
+        ]));
+        inputs
+    });
+    push("read/tpu-on-main-holder", {
+        let mut inputs = sleeve();
+        inputs.reading = Some(reading(&[
+            (SpoolSlot::Ams(1), Some(Family::Pla), Some("#ffffff")),
+            (SpoolSlot::ExternalMain, Some(Family::Tpu), None),
+        ]));
+        inputs
+    });
+    push("read/pla-several", {
+        let mut inputs = rigid(calm());
+        inputs.reading = Some(reading(&[
+            (SpoolSlot::Ams(2), Some(Family::Pla), Some("#ffffff")),
+            (SpoolSlot::Ams(4), Some(Family::Pla), Some("#000000")),
+            (SpoolSlot::ExternalMain, Some(Family::Pla), Some("#808080")),
+        ]));
+        inputs
+    });
+    push("read/pla-none", {
+        let mut inputs = rigid(calm());
+        inputs.reading = Some(reading(&[
+            (SpoolSlot::Ams(1), Some(Family::Petg), Some("#ffffff")),
+            (SpoolSlot::Ams(2), None, None),
+        ]));
         inputs
     });
     // A rigid material may sit on the outside holder of the main nozzle too.

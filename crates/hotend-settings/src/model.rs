@@ -302,6 +302,8 @@ token_enum! {
         /// A print on this printer, plate and material that the person reported as good:
         /// the proven baseline (`inputs::Baseline`).
         Proven => "proven",
+        /// What the printer reported loaded (`inputs::PrinterReading`).
+        Printer => "printer",
     }
 }
 
@@ -442,6 +444,44 @@ impl fmt::Display for Colour {
 }
 
 impl Serialize for Colour {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// A time of day on the computer's clock, `HH:MM` (24 hours): when a printer's report was
+/// read. A closed type: it fills the place `{time}` of a sentence as digits and a colon only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Clock {
+    hour: u8,
+    minute: u8,
+}
+
+impl Clock {
+    /// The time, when the hour is 0 to 23 and the minute 0 to 59.
+    pub fn new(hour: u8, minute: u8) -> Option<Self> {
+        (hour < 24 && minute < 60).then_some(Self { hour, minute })
+    }
+
+    /// Reads `HH:MM`, two digits each. Anything else is `None`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (hour, minute) = text.split_once(':')?;
+        let two = |part: &str| {
+            (part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| part.parse::<u8>().ok())
+                .flatten()
+        };
+        Self::new(two(hour)?, two(minute)?)
+    }
+}
+
+impl fmt::Display for Clock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:02}:{:02}", self.hour, self.minute)
+    }
+}
+
+impl Serialize for Clock {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }

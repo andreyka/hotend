@@ -20,9 +20,12 @@ use std::path::{Path, PathBuf};
 
 use hotend_settings::facts::PlateFacts;
 use hotend_settings::inputs::{
-    Capabilities, History, PlanInputs, PrinterFacts, Setup, SlotFeed, Spool,
+    Capabilities, History, PlanInputs, PrinterFacts, PrinterReading, PrinterSpool, Setup, SlotFeed,
+    Spool,
 };
-use hotend_settings::model::{Colour, Field, MaterialId, PlateType, SpoolSlot, Value as Setting};
+use hotend_settings::model::{
+    Clock, Colour, Family, Field, MaterialId, PlateType, SpoolSlot, Value as Setting,
+};
 use hotend_settings::{Changes, PrintPlan, RuleBook};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -63,6 +66,86 @@ pub struct FeedRecord {
     pub slot: String,
     pub nozzle_id: u8,
     pub main: bool,
+}
+
+/// How old a printer's report may be for a plan to read it: two minutes. A judgment: the
+/// printer reports every few seconds while a session runs, so an older report means the
+/// session stalled.
+pub const READING_MAX_AGE_MS: i64 = 120_000;
+
+/// One spool position the printer reported, as stored with a plan: positions, families and
+/// colours only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadSpoolRecord {
+    /// `1` to `16`, `external_main` or `external_auxiliary`.
+    pub slot: String,
+    /// A family token, when the reported material is that family's own.
+    pub family: Option<String>,
+    /// `#rrggbb`, when reported.
+    pub colour: Option<String>,
+}
+
+/// What the linked printer reported loaded, as a plan read it (FEED-2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadingRecord {
+    /// When the report was taken in, milliseconds since the epoch.
+    pub read_at_ms: i64,
+    /// The same on the computer's clock, `HH:MM`, as the plan's sentences say it.
+    pub at: String,
+    pub spools: Vec<ReadSpoolRecord>,
+}
+
+impl ReadingRecord {
+    /// The reading of `status` for a plan on `printer_id` made at `now_ms`: only from a
+    /// session that is connected, follows that printer and reported at most
+    /// [`READING_MAX_AGE_MS`] before; `None` otherwise. The time is said in `zone`.
+    pub(crate) fn of(
+        status: &crate::printing::LanPrinterStatus,
+        printer_id: &str,
+        now_ms: i64,
+        zone: &jiff::tz::TimeZone,
+    ) -> Option<Self> {
+        let read_at_ms = status.received_at_ms?;
+        let fresh = (0..=READING_MAX_AGE_MS).contains(&(now_ms - read_at_ms));
+        if !status.connected || status.ended.is_some() || status.printer_id != printer_id || !fresh
+        {
+            return None;
+        }
+        let at = jiff::Timestamp::from_millisecond(read_at_ms).ok()?;
+        let at = zone.to_datetime(at).strftime("%H:%M").to_string();
+        Some(Self {
+            read_at_ms,
+            at,
+            spools: status
+                .spools
+                .iter()
+                .map(|spool| ReadSpoolRecord {
+                    slot: spool.slot.clone(),
+                    family: spool.family.clone(),
+                    colour: spool.colour.clone(),
+                })
+                .collect(),
+        })
+    }
+
+    /// The rules' input. A position, family or colour the rules do not take is left out.
+    fn to_input(&self) -> Option<PrinterReading> {
+        let at = Clock::parse(&self.at)?;
+        let spools = self
+            .spools
+            .iter()
+            .filter_map(|spool| {
+                Some(PrinterSpool {
+                    slot: SpoolSlot::parse(&spool.slot)?,
+                    family: spool.family.as_deref().and_then(Family::from_token),
+                    colour: spool.colour.as_deref().and_then(Colour::parse),
+                })
+            })
+            .collect();
+        PrinterReading::new(at, spools).ok()
+    }
 }
 
 /// Everything a plan is computed from, as stored with it. The fit calibration, an intent and
@@ -120,6 +203,10 @@ pub struct PlanBasis {
     /// (`supports_room_short`); left out of the record when false, as before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub supports_room_short: bool,
+    /// What the linked printer reported loaded, when the plan read it (FEED-2); left out of
+    /// the record without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<ReadingRecord>,
 }
 
 impl PlanBasis {
@@ -153,6 +240,7 @@ impl PlanBasis {
             baseline: None,
             history: None,
             supports_room_short: false,
+            reading: None,
         }
     }
 
@@ -161,6 +249,7 @@ impl PlanBasis {
     pub fn with_proven(self, proven: Proven) -> Self {
         let mut basis = self.with_baseline(proven.baseline);
         basis.history = proven.history;
+        basis.reading = proven.reading;
         basis
     }
 
@@ -241,6 +330,7 @@ impl PlanBasis {
             material,
             setup,
             spool_choice: None,
+            reading: self.reading.as_ref().and_then(ReadingRecord::to_input),
             printer,
             history: match &self.history {
                 Some(record) => History::new(record.min_level, None)
@@ -553,12 +643,14 @@ impl HistoryRecord {
     }
 }
 
-/// What a plan takes from earlier prints on its printer, plate and material: the proven
-/// baseline and the floor of the print history.
+/// What a plan takes besides the settings: from earlier prints on its printer, plate and
+/// material the proven baseline and the floor of the print history, and what the linked
+/// printer reported loaded.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Proven {
     pub baseline: Option<ProvenBaseline>,
     pub history: Option<HistoryRecord>,
+    pub reading: Option<ReadingRecord>,
 }
 
 /// A plan with its hash.
@@ -841,7 +933,19 @@ impl Modeler {
             )?),
             None => None,
         };
-        Ok(Proven { baseline, history })
+        Ok(Proven {
+            baseline,
+            history,
+            reading: self.reading_for(settings),
+        })
+    }
+
+    /// What the linked printer reported loaded, for a plan under `settings` made now
+    /// ([`ReadingRecord::of`]).
+    pub(crate) fn reading_for(&self, settings: &Settings) -> Option<ReadingRecord> {
+        let status = self.printer_status()?;
+        let zone = jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC);
+        ReadingRecord::of(&status, &settings.printer_id, crate::util::now_ms(), &zone)
     }
 
     /// The plan of one plate of a preparation under the current settings and proven
@@ -853,6 +957,23 @@ impl Modeler {
     ) -> Result<PlatePlan, ModelingError> {
         let settings = self.settings()?;
         let proven = self.proven_for(&settings)?;
+        PlatePlan::of(preparation, plate, &settings, proven)
+    }
+
+    /// The plan of one plate as a slice of it is checked against: [`Self::current_plate_plan`]
+    /// with the printer's reading that the plate's stored plan record holds (the one the
+    /// slice was made with, or none), so that what the printer reports after the slice, or
+    /// only the time of its report, does not make the slice another plan. The settings, the
+    /// spool position, the baseline and the rule data still do.
+    pub fn sliced_plate_plan(
+        &self,
+        preparation: &Preparation,
+        plate: u32,
+    ) -> Result<PlatePlan, ModelingError> {
+        let settings = self.settings()?;
+        let mut proven = self.proven_for(&settings)?;
+        proven.reading = read_record(&record_path(&preparation.dir, plate))
+            .and_then(|record| record.basis.reading);
         PlatePlan::of(preparation, plate, &settings, proven)
     }
 
@@ -1220,6 +1341,7 @@ fn origin(
         },
         Source::Calibration => format!("the fit calibration ({})", decision.rule.as_str()),
         Source::Profile => "the installed profile".to_owned(),
+        Source::Printer => "what the printer reported".to_owned(),
         Source::Rule => format!("rule {}", decision.rule.as_str()),
     }
 }
@@ -1309,6 +1431,137 @@ mod tests {
         facts["pieces"].as_array().unwrap().len()
     }
 
+    /// An invented status of the linked X2D, taken in at `at_ms`: PLA in AMS slot 3, PETG in
+    /// slot 1, an empty slot 2 and nothing on the outside holders.
+    fn reported(at_ms: i64) -> crate::printing::LanPrinterStatus {
+        let spool = |slot: &str, family: Option<&str>, colour: Option<&str>| {
+            crate::printing::ReportedSpool {
+                slot: slot.into(),
+                material: family.map(str::to_owned),
+                family: family.map(str::to_owned),
+                colour: colour.map(str::to_owned),
+            }
+        };
+        crate::printing::LanPrinterStatus {
+            state: crate::printing::PrinterState {
+                phase: "idle".into(),
+                headline: String::new(),
+                progress_percent: None,
+                remaining_minutes: None,
+                layer: None,
+                total_layers: None,
+                job_name: None,
+                bed_c: None,
+                problems: Vec::new(),
+                ams: Vec::new(),
+            },
+            nozzles: Vec::new(),
+            bed: crate::printing::TemperatureReading::default(),
+            chamber: crate::printing::TemperatureReading::default(),
+            reports: 2,
+            job_id: None,
+            matched_name: None,
+            matched_by: None,
+            connected: true,
+            ended: None,
+            outside_holders: Vec::new(),
+            received_at_ms: Some(at_ms),
+            spools: vec![
+                spool("1", Some("PETG"), Some("#ffffff")),
+                spool("2", None, None),
+                spool("3", Some("PLA"), Some("#c01020")),
+                spool("external_main", None, None),
+            ],
+            left_out: vec!["AMS HT 1".into()],
+            printer_id: crate::profiles::DEFAULT_PRINTER_ID.into(),
+        }
+    }
+
+    /// FEED-2 in the core: a report of the linked printer read at most two minutes before the
+    /// plan goes into the basis, and the plan takes the one PLA position and its colour, said
+    /// with the time; the record keeps positions, families and colours only and gives the
+    /// same plan when read back. A stale report, one from the future, one of another
+    /// printer, of a session that is not connected or that ended is not read.
+    #[test]
+    fn a_fresh_report_of_the_linked_printer_places_the_spool() {
+        let facts = ring_facts();
+        let mut settings = settings();
+        settings.plate_type = Some("textured-pei".into());
+        let utc = jiff::tz::TimeZone::UTC;
+        // 2027-01-15 14:05:00 UTC.
+        let at = 1_799_935_500_000;
+        let now = at + READING_MAX_AGE_MS;
+        let record = ReadingRecord::of(&reported(at), &settings.printer_id, now, &utc).unwrap();
+        assert_eq!(record.at, "14:05");
+        assert_eq!(record.read_at_ms, at);
+        assert_eq!(record.spools.len(), 4);
+        let basis = PlanBasis::new(&settings, facts.clone(), pieces(&facts)).with_proven(Proven {
+            reading: Some(record.clone()),
+            ..Proven::default()
+        });
+        let computed = basis.plan().unwrap();
+        let plan = &computed.plan;
+        assert!(plan.blocked.is_none(), "{:?}", plan.blocked);
+        assert_eq!(
+            plan.value(Field::Spool),
+            Some(Setting::Slot(SpoolSlot::Ams(3)))
+        );
+        let decision = plan.decision(Field::Spool).unwrap();
+        assert_eq!(
+            decision.sentence,
+            "The printer reported the PLA spool in AMS slot 3 at 14:05, so the print uses that spool."
+        );
+        assert_eq!(origin(decision, None, None), "what the printer reported");
+        assert_eq!(
+            plan.value(Field::Colour),
+            Some(Setting::Colour(Colour::parse("#c01020").unwrap()))
+        );
+        // Stored with the plan and read back: the same plan.
+        let text = serde_json::to_string(&basis).unwrap();
+        assert!(text.contains("\"reading\""), "{text}");
+        // Positions, families and colours only: no material words, serial or tag.
+        let kept = serde_json::to_value(&basis).unwrap()["reading"].to_string();
+        for kept_out in ["material", "serial", "tag", "AMS HT"] {
+            assert!(!kept.contains(kept_out), "{kept_out} in {kept}");
+        }
+        let back: PlanBasis = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.plan().unwrap().sha256, computed.sha256);
+        // Without a reading the plan keeps the stored position.
+        let unread = PlanBasis::new(&settings, facts.clone(), pieces(&facts))
+            .plan()
+            .unwrap();
+        assert_eq!(
+            unread.plan.value(Field::Spool),
+            Some(Setting::Slot(SpoolSlot::Ams(1)))
+        );
+        assert!(
+            !serde_json::to_string(&PlanBasis::new(&settings, facts.clone(), 1))
+                .unwrap()
+                .contains("reading")
+        );
+
+        let of = |status: crate::printing::LanPrinterStatus, now: i64| {
+            ReadingRecord::of(&status, &settings.printer_id, now, &utc)
+        };
+        assert!(
+            of(reported(at), now + 1).is_none(),
+            "older than two minutes"
+        );
+        assert!(of(reported(at), at - 1).is_none(), "taken in after now");
+        let mut other = reported(at);
+        other.printer_id = "bambu-p1s".into();
+        assert!(of(other, now).is_none(), "another printer");
+        let mut gone = reported(at);
+        gone.connected = false;
+        assert!(of(gone, now).is_none(), "not connected");
+        let mut ended = reported(at);
+        ended.ended = Some("stopped".into());
+        assert!(of(ended, now).is_none(), "ended");
+        let mut unknown = reported(at);
+        unknown.received_at_ms = None;
+        assert!(of(unknown, now).is_none(), "no time");
+    }
+
     /// The floor of the print history reaches the rules: two reports at level 1 give a plan at
     /// level 2 (`LVL-HIST`), a report at level 2 gives level 3 (`LVL-3`), and the origin names
     /// the floor in fixed words. Without history the ring is at level 1.
@@ -1324,6 +1577,7 @@ mod tests {
                 PlanBasis::new(&settings, facts.clone(), pieces(&facts)).with_proven(Proven {
                     baseline: None,
                     history: history.clone(),
+                    reading: None,
                 });
             let computed = basis.plan().unwrap();
             let decision = computed.plan.decision(Field::Level).unwrap().clone();
@@ -1344,6 +1598,7 @@ mod tests {
             .with_proven(Proven {
                 baseline: None,
                 history: HistoryRecord::of(2),
+                reading: None,
             })
             .plan()
             .unwrap()

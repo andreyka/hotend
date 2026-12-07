@@ -558,6 +558,9 @@ impl Core {
             Arc::clone(&secrets),
             crate::printer_lan::config_dir(config.config_dir.as_deref()),
         ));
+        // The plans read what the linked printer reported loaded (FEED-2).
+        let reported = Arc::downgrade(&lan);
+        modeler.set_printer_status_source(Arc::new(move || reported.upgrade()?.latest()));
         let core = Self {
             inner: Arc::new(Inner {
                 _data_lock: data_lock,

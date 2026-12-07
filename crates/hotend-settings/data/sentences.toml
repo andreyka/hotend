@@ -9,7 +9,7 @@
 # a sentence that is missing here, unknown here, or has other places fails the load.
 
 schema = 1
-revision = "2026-12-07.1"
+revision = "2026-12-07.2"
 
 [word.plate]
 cool = "Cool Plate"
@@ -38,6 +38,12 @@ fit_critical = "fit-critical"
 agent = "The assistant"
 person = "You"
 
+# Spool positions. An AMS slot is followed by its number.
+[word.position]
+ams = "AMS slot"
+external_main = "the main nozzle's outside holder"
+external_auxiliary = "the auxiliary nozzle's outside holder"
+
 [word.colour]
 black = "black"
 white = "white"
@@ -61,6 +67,9 @@ brown = "brown"
 "setup.spool.card" = "{family} is fed only from the outside holder of the main nozzle, so the print uses the {family} spool there, wherever the settings put it."
 "setup.nozzle" = "That spool feeds the main nozzle, the only one Hotend prints with for now."
 "setup.colour" = "The colour of the spool, so that the slicer shows the right filament."
+"setup.spool.printer.ams" = "The printer reported the {family} spool in AMS slot {slot} at {time}, so the print uses that spool."
+"setup.spool.printer.external" = "The printer reported the {family} spool on the outside holder of the main nozzle at {time}, so the print uses that spool."
+"setup.colour.printer" = "The colour the printer reported for the spool at {time}, so that the slicer shows the right filament."
 "intent.default" = "Nobody asked for anything special, so the balanced settings are used."
 "intent.chosen" = "The {intent} settings were asked for."
 "intent.gauge" = "A fit gauge is always printed with the fit-critical settings, so that later parts can be printed the same way."
@@ -186,6 +195,8 @@ supports_room = "Supports need room: each piece is kept {reach} mm from the edge
 supports_room_short = "This piece is too large for the room its supports need, so it is laid out alone on its own plate with only its brim's room. The slicer cuts supports off at the edge of the printable area without saying so, so supports near the edge may be incomplete. What can be done: turn the part so that its overhang faces inward, or split it."
 level_3 = "The settings are at their safest. Wash the plate, check which plate is on the bed, use glue where the plate allows it, and run the printer's calibration."
 spool_placed_by_card = "{family} is fed only from the outside holder of the main nozzle, so Hotend plans this print with the spool there, not where the settings put it."
+spool_several_reported = "At {time} the printer reported {family} in more than one position on the main nozzle: {positions}. The print uses the position set in Settings; choose the one for this print in Settings, Printer, Spool position."
+spool_none_reported = "At {time} the printer reported no {family} spool on the main nozzle, so the print uses the position set in Settings. Load the spool there, or choose where it sits in Settings, Printer, Spool position."
 dedicated_hotend = "The vendor recommends a hot end kept for flexible filament."
 # The preset states no hardness; that it is meant for TPU of about 95A is a judgment.
 flexible_hardness_unstated = "This TPU profile is meant for TPU of about 95A; softer TPU (90A, 85A) is not supported yet."

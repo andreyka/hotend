@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-use crate::model::{ChecklistItem, Colour, Condition, Day, Intent, Notice, PlateType};
+use crate::model::{
+    ChecklistItem, Clock, Colour, Condition, Day, Intent, Notice, PlateType, SpoolSlot,
+};
 
 /// The layout version this code reads.
 const SCHEMA: u32 = 1;
@@ -68,6 +70,8 @@ pub(crate) enum P<'a> {
     Word(&'a str),
     /// A calendar day, written `YYYY-MM-DD`: digits and dashes only.
     Date(Day),
+    /// A time of day, written `HH:MM`: digits and a colon only.
+    Clock(Clock),
 }
 
 /// A place of a sentence with what fills it.
@@ -79,6 +83,9 @@ pub const DECISIONS: &[(&str, &[&str])] = &[
     ("setup.spool.ams", &["family", "slot"]),
     ("setup.spool.external", &["family"]),
     ("setup.spool.card", &["family"]),
+    ("setup.spool.printer.ams", &["family", "slot", "time"]),
+    ("setup.spool.printer.external", &["family", "time"]),
+    ("setup.colour.printer", &["time"]),
     ("setup.nozzle", &[]),
     ("setup.colour", &[]),
     ("intent.default", &[]),
@@ -211,6 +218,8 @@ pub const NOTICES: &[(&str, &[&str])] = &[
     ("chamber_fan", &[]),
     ("level_3", &[]),
     ("spool_placed_by_card", &["family"]),
+    ("spool_several_reported", &["family", "time", "positions"]),
+    ("spool_none_reported", &["family", "time"]),
     ("dedicated_hotend", &[]),
     ("flexible_hardness_unstated", &[]),
     ("proven_baseline", &["date"]),
@@ -373,6 +382,10 @@ pub enum VerdictPlace<'a> {
 
 /// The tokens of the word table for who asked for a change.
 pub const ASKER_WORDS: &[&str] = &["agent", "person"];
+
+/// The tokens of the word table for spool positions: an AMS slot (followed by its number)
+/// and the two outside holders.
+pub const POSITION_WORDS: &[&str] = &["ams", "external_main", "external_auxiliary"];
 
 /// The colour words of the catalogue.
 pub const COLOUR_WORDS: &[&str] = &[
@@ -553,11 +566,12 @@ impl Catalogue {
             ));
         }
 
-        let tables: [(&str, &[&str]); 4] = [
+        let tables: [(&str, &[&str]); 5] = [
             ("plate", PlateType::TOKENS),
             ("intent", Intent::TOKENS),
             ("colour", COLOUR_WORDS),
             ("asker", ASKER_WORDS),
+            ("position", POSITION_WORDS),
         ];
         for (table, tokens) in tables {
             let words = file.word.get(table).ok_or_else(|| {
@@ -718,6 +732,15 @@ impl Catalogue {
             .ok_or_else(|| PlanError::Sentence(format!("word.{table}")))
     }
 
+    /// The words for a spool position: "AMS slot 3", "the outside holder of the main nozzle".
+    pub(crate) fn position_words(&self, slot: SpoolSlot) -> Result<String, PlanError> {
+        Ok(match slot {
+            SpoolSlot::Ams(number) => format!("{} {number}", self.word("position", "ams")?),
+            SpoolSlot::ExternalMain => self.word("position", "external_main")?.to_owned(),
+            SpoolSlot::ExternalAuxiliary => self.word("position", "external_auxiliary")?.to_owned(),
+        })
+    }
+
     /// The word for a colour: the nearest of the catalogue's colour words.
     pub(crate) fn colour_word(&self, colour: Colour) -> Result<&str, PlanError> {
         self.word("colour", colour_token(colour))
@@ -816,6 +839,7 @@ fn render(id: &str, template: Option<&String>, filled: Places<'_>) -> Result<Str
             P::Number(decimal) => out.push_str(&number(*decimal)),
             P::Word(word) => out.push_str(word),
             P::Date(day) => out.push_str(&day.to_string()),
+            P::Clock(at) => out.push_str(&at.to_string()),
         }
         rest = &after[close + 1..];
     }

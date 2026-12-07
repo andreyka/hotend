@@ -324,6 +324,21 @@ pub struct Modeler {
     /// The installed slicer, for the verdict's dry run of a plan's settings.
     slicer: SlicerHandle,
     verdict: VerdictOptions,
+    /// Where the latest status of the linked printer is read, once the core installed it.
+    printer: PrinterHandle,
+}
+
+/// The latest status of the linked printer, as a [`Modeler`] reads it.
+type PrinterSource = Arc<dyn Fn() -> Option<crate::printing::LanPrinterStatus> + Send + Sync>;
+
+/// The source of a [`Modeler`]'s printer status, if any.
+#[derive(Default)]
+struct PrinterHandle(std::sync::RwLock<Option<PrinterSource>>);
+
+impl std::fmt::Debug for PrinterHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PrinterHandle")
+    }
 }
 
 /// The dry run's request for a plan's settings under the person's settings.
@@ -363,7 +378,24 @@ impl Modeler {
             locks: Mutex::new(HashMap::new()),
             slicer: SlicerHandle::default(),
             verdict: VerdictOptions::default(),
+            printer: PrinterHandle::default(),
         }
+    }
+
+    /// Installs where the latest status of the linked printer is read, for the plans.
+    pub fn set_printer_status_source(&self, source: PrinterSource) {
+        *self.printer.0.write().unwrap_or_else(|p| p.into_inner()) = Some(source);
+    }
+
+    /// The latest status of the linked printer, when a source is installed and has one.
+    pub(crate) fn printer_status(&self) -> Option<crate::printing::LanPrinterStatus> {
+        let source = self
+            .printer
+            .0
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()?;
+        source()
     }
 
     /// The same, with `verdict` for working out the print verdict of a build.

@@ -169,9 +169,13 @@ pub struct LanPrinterStatus {
     #[serde(default)]
     pub spools: Vec<ReportedSpool>,
     /// The units the printer reports that Hotend cannot name as a position, each named in
-    /// words ("AMS HT 1", "AMS 2, on the auxiliary nozzle").
+    /// words ("AMS HT 1", "AMS 2, not on the main nozzle").
     #[serde(default)]
     pub left_out: Vec<String>,
+    /// The printer profile the session follows (`bambu-x2d`), so that a plan reads the report
+    /// only for the printer it is made for; not sent.
+    #[serde(skip)]
+    pub printer_id: String,
 }
 
 /// The outside spool holders of a status, with what each reports loaded.
@@ -494,6 +498,7 @@ impl Follower {
             received_at_ms: Some(now_ms()),
             spools: spools.0,
             left_out: spools.1,
+            printer_id: self.shared.profile.id().to_owned(),
             matched_name: shown.as_ref().map(|(_, name, _)| name.clone()),
             matched_by: shown.as_ref().map(|(_, _, by)| *by),
             job_id: shown.map(|(job_id, _, _)| job_id),
