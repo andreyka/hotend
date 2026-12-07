@@ -250,6 +250,8 @@ async fn a_picture_goes_with_agreement_and_its_record_comes_first() {
         .start(&chat, steps, &chosen(&lid, Detail::Fine))
         .await
         .unwrap();
+    // A model that takes fine detail: nothing to tell the person.
+    assert!(run.notes.is_empty(), "{:?}", run.notes);
     // Recorded before the call returned: before the run could make any request.
     let recorded = f.entry(&chat, &lid);
     assert!(!recorded.waiting);

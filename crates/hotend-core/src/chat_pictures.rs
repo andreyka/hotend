@@ -56,6 +56,9 @@ pub struct Plan {
     pub markers: BTreeMap<String, String>,
     /// For the audit: each picture sent, and how many were carried or went as lines.
     pub audit: Value,
+    /// Sentences for the person about how the pictures went: a fine form sent in the normal
+    /// form, for a model not documented to take it.
+    pub notes: Vec<String>,
 }
 
 impl std::fmt::Debug for Plan {
@@ -190,8 +193,9 @@ fn refuse(message: String) -> CoreError {
 
 /// The plan for one message. Refused, with a sentence for the person and nothing sent, when a
 /// chosen picture cannot go: no agreement for this provider, a model that takes no pictures,
-/// the fine form for a model not documented to take it, a picture that no longer waits or is
-/// no longer as it was kept, or more bytes than one request may carry.
+/// a picture that no longer waits or is no longer as it was kept, or more bytes than one
+/// request may carry. The fine form chosen for a model not documented to take it goes in
+/// the normal form, with a note that says so ([`Plan::notes`]).
 pub fn plan(ask: &Ask<'_>) -> Result<Plan, CoreError> {
     let entries = attachments::entries(ask.data, ask.project_id, ask.chat_id)?;
     let fine_ok = matches!(ask.sight, Sight::Pictures { fine: true });
@@ -236,20 +240,20 @@ pub fn plan(ask: &Ask<'_>) -> Result<Plan, CoreError> {
                         .to_owned(),
                 ));
             };
-            if choice.detail == Detail::Fine && !fine_ok {
-                return Err(refuse(format!(
-                    "Fine detail goes only to models documented to take it, and this one is \
-                     not: choose normal detail for {}. Nothing was sent.",
-                    named(entry)
-                )));
-            }
-            let Some(bytes) = attachments::read_form(
-                ask.data,
-                ask.project_id,
-                ask.chat_id,
-                entry,
-                choice.detail,
-            )?
+            // The fine form goes only to a model documented to take it: for another one the
+            // normal form goes, and the person is told so. The message is not refused for it.
+            let detail = if choice.detail == Detail::Fine && !fine_ok {
+                plan.notes.push(format!(
+                    "{} went in normal detail: this model is not documented to take fine \
+                     detail.",
+                    capitalised(&named(entry))
+                ));
+                Detail::Normal
+            } else {
+                choice.detail
+            };
+            let Some(bytes) =
+                attachments::read_form(ask.data, ask.project_id, ask.chat_id, entry, detail)?
             else {
                 return Err(refuse(format!(
                     "{} is no longer as Hotend kept it: remove it and add it again. Nothing \
@@ -266,16 +270,16 @@ pub fn plan(ask: &Ask<'_>) -> Result<Plan, CoreError> {
                 ));
             }
             budget -= b64.len();
-            let form = entry.form_sha256(choice.detail).to_owned();
-            let text = marker(entry, choice.detail);
+            let form = entry.form_sha256(detail).to_owned();
+            let text = marker(entry, detail);
             plan.attachments.push(json!({
                 "sha256": form, "marker": text, "jpeg_b64": b64,
             }));
             plan.markers.insert(form.clone(), text);
             plan.grant.granted.insert(form.clone());
-            plan.sends.push((entry.sha256.clone(), choice.detail));
+            plan.sends.push((entry.sha256.clone(), detail));
             sent.push(json!({
-                "sha256": entry.sha256, "detail": detail_word(choice.detail),
+                "sha256": entry.sha256, "detail": detail_word(detail),
                 "form_sha256": form, "bytes": bytes.len(),
             }));
         }

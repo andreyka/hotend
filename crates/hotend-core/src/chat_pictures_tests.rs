@@ -172,8 +172,29 @@ fn a_chosen_picture_that_cannot_go_refuses_the_message() {
         refusal(plan(&ask(&data, &none, &normal, &blind, true))),
         "blind model"
     );
+    // Fine detail for a model not documented to take it: the normal form goes, said so.
+    let went = plan(&ask(&data, &none, &fine, &SEES, true)).unwrap();
+    assert_eq!(went.sends, vec![(a.sha256.clone(), Detail::Normal)]);
+    assert_eq!(
+        went.attachments[0]["sha256"],
+        a.form_sha256(Detail::Normal),
+        "the normal form went"
+    );
+    assert_eq!(went.notes.len(), 1, "{:?}", went.notes);
     assert!(
-        refusal(plan(&ask(&data, &none, &fine, &SEES, true))).starts_with("Fine detail goes only")
+        went.notes[0]
+            .ends_with("went in normal detail: this model is not documented to take fine detail."),
+        "{}",
+        went.notes[0]
+    );
+    let fine_model = plan(&ask(&data, &none, &fine, &SEES_FINE, true)).unwrap();
+    assert_eq!(fine_model.sends, vec![(a.sha256.clone(), Detail::Fine)]);
+    assert!(fine_model.notes.is_empty());
+    assert!(
+        plan(&ask(&data, &none, &normal, &SEES, true))
+            .unwrap()
+            .notes
+            .is_empty()
     );
     let mut tight = ask(&data, &none, &normal, &SEES, true);
     tight.max_request_bytes = REQUEST_MARGIN + 10;

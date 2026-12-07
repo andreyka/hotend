@@ -289,6 +289,9 @@ pub struct MessageRun {
     pub run_id: String,
     /// The chat the run holds from start to end.
     pub chat_id: String,
+    /// Sentences for the person about how the message went (`chat_pictures::Plan::notes`):
+    /// a picture chosen in fine detail that went in normal detail. Empty for most messages.
+    pub notes: Vec<String>,
     events: broadcast::Receiver<RunEvent>,
     done: bool,
 }
@@ -3761,6 +3764,7 @@ impl Core {
             provider_name: crate::review::provider_name(provider.kind),
             max_request_bytes: inner.egress.max_request_bytes(),
         })?;
+        let notes = std::mem::take(&mut pictures.notes);
         // Held until the run is listed in `runs` (or the start failed): a second message to
         // this project meanwhile is answered `Busy` (`ChatBusy` in another chat).
         let reservation = inner.reserve_run(&project.id, &chat.id)?;
@@ -4223,6 +4227,7 @@ impl Core {
         Ok(MessageRun {
             run_id,
             chat_id: chat.id,
+            notes,
             events: receiver,
             done: false,
         })
