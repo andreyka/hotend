@@ -134,6 +134,15 @@ export const H = {
     plateNone: "Not chosen",
     plateNote:
       "The plate that is on the printer. A sliced file is checked for this plate before a print can be confirmed, so nothing is checked until you choose one. Slice again after changing it.",
+    // Where the spool sits (the core's `spool.slot`). Offered are only the places the print
+    // settings plan with: an AMS slot, or the outside holder of the main nozzle.
+    spool: "Spool position",
+    spoolAms: (slot: number) => `AMS slot ${slot}`,
+    spoolOutsideMain: "Outside holder of the main nozzle",
+    // A place set elsewhere (the command line) that the menu does not offer.
+    spoolOutsideAuxiliary: "Outside holder of the auxiliary nozzle",
+    spoolNote:
+      "Where the spool of this material sits. TPU is always planned on the outside holder of the main nozzle, wherever this says. Slice again after changing it.",
     ways: "Ways to send a print",
     can: "Can",
     cannot: "Cannot",

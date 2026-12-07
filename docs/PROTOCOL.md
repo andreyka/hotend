@@ -3811,7 +3811,11 @@ installed profiles as they are: the print plan is blocked (<code>)".
 **Settings for the plan.** `Settings` gains `nozzle_diameter_mm` (0.2, 0.4, 0.6 or 0.8; `null`
 until the person says, and 0.4 is then assumed) and `spool {slot ("1"; an AMS slot 1 to 16,
 `external_main` or `external_auxiliary`), colour (`#rrggbb` or `null`: grey `#898989` is then
-assumed and shown so), silk (false)}`. The spool's material is the settings' `material`. The
+assumed and shown so), silk (false)}`. The window's Settings, Printer, has a menu for the slot
+(the spool position): the AMS slots 1 to 16 and `external_main`; `external_auxiliary` is shown
+when set elsewhere but not offered, as no plan is made for it. A material whose card allows only
+`external_main` is planned there whatever the slot says (docs/PRINT_SETTINGS.md, FEED-1). The
+spool's material is the settings' `material`. The
 plan's other inputs: the plate is `plate_type`; the printer facts are the fitted nozzle size,
 the largest layer height (0.7 of the nozzle size: 0.28 mm measured for 0.4 mm, the share a
 judgment for the others), the bed limit (the lowest of the plate's, the machine's and the

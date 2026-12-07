@@ -441,6 +441,38 @@ export function PlateSelect() {
   );
 }
 
+/** The places the spool menu offers: the AMS slots 1 to 16, then the main nozzle's outside holder. */
+export const SPOOL_SLOTS: string[] = [...Array.from({ length: 16 }, (_, index) => String(index + 1)), "external_main"];
+
+/** The name of a spool position, as the menu shows it. */
+export function spoolLabel(slot: string): string {
+  if (slot === "external_main") return H.printer.spoolOutsideMain;
+  if (slot === "external_auxiliary") return H.printer.spoolOutsideAuxiliary;
+  return H.printer.spoolAms(Number(slot));
+}
+
+/** Where the spool sits. The auxiliary holder is not offered: no plan is made for it. */
+export function SpoolSelect() {
+  const spool = useHost((state) => state.settings?.spool ?? null);
+  const change = useHost((state) => state.change);
+  const slot = spool?.slot ?? "1";
+  return (
+    <Select
+      label={H.printer.spool}
+      value={slot}
+      className="w-[240px]"
+      options={[
+        // A position set elsewhere that this menu does not offer.
+        ...(SPOOL_SLOTS.includes(slot) ? [] : [{ value: slot, label: spoolLabel(slot) }]),
+        ...SPOOL_SLOTS.map((value) => ({ value, label: spoolLabel(value) })),
+      ]}
+      onChange={(id) => {
+        if (spool && id !== slot) void change({ spool: { ...spool, slot: id } });
+      }}
+    />
+  );
+}
+
 export function PrinterIntro({ linked = false }: { linked?: boolean }) {
   return (
     <>

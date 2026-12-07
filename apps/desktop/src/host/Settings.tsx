@@ -33,7 +33,7 @@ import { handoffFolderOf, windowsForm, withHandoffFolder } from "@/hotend/handof
 
 import { useCore, useHost, useHostStore, usePending } from "./core-context";
 import { PrinterLanSection, ResearchSection } from "./pending-sections";
-import { AiSection, EffortRow, firstModel, healthCounts, HealthRows, MaterialSelect, PlateSelect, Row } from "./sections";
+import { AiSection, EffortRow, firstModel, healthCounts, HealthRows, MaterialSelect, PlateSelect, Row, SpoolSelect } from "./sections";
 import { H } from "./strings";
 import { useTheme, type ThemeChoice } from "./theme";
 
@@ -340,6 +340,12 @@ export function Printer() {
       <Sub>{H.printer.plate}</Sub>
       <PlateSelect />
       <p className="t-caption max-w-[68ch] pt-1.5 text-app-text-2">{H.printer.plateNote}</p>
+
+      <Sub>{H.printer.spool}</Sub>
+      <SpoolSelect />
+      <p className="t-caption max-w-[68ch] pt-1.5 text-app-text-2" data-testid="spool-note">
+        {H.printer.spoolNote}
+      </p>
 
       <HandOffFolder />
       <PrinterLanSection />
