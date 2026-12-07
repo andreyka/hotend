@@ -677,6 +677,15 @@ pub fn corpus() -> Vec<(String, PlanInputs)> {
         ]));
         inputs
     });
+    push("read/tpu-in-ams-only", {
+        let mut inputs = sleeve();
+        inputs.reading = Some(reading(&[(
+            SpoolSlot::Ams(1),
+            Some(Family::Tpu),
+            Some("#000000"),
+        )]));
+        inputs
+    });
     push("read/pla-none", {
         let mut inputs = rigid(calm());
         inputs.reading = Some(reading(&[

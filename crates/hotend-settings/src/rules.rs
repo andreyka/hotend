@@ -2276,6 +2276,14 @@ impl RuleBook {
                     ],
                 )?);
             }
+            // A material fed only from the main nozzle's outside holder is planned there
+            // whatever the settings say: the warning speaks of that holder, not of the menu.
+            Some((at, matching)) if matching.is_empty() && card.feed == Feed::ExternalMain => {
+                warnings.push(cat.notice(
+                    "spool_none_on_holder",
+                    &[("family", family_word), ("time", P::Clock(*at))],
+                )?);
+            }
             Some((at, matching)) if matching.is_empty() => {
                 warnings.push(cat.notice(
                     "spool_none_reported",

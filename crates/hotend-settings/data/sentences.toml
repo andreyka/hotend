@@ -9,7 +9,7 @@
 # a sentence that is missing here, unknown here, or has other places fails the load.
 
 schema = 1
-revision = "2026-12-07.2"
+revision = "2026-12-07.3"
 
 [word.plate]
 cool = "Cool Plate"
@@ -197,6 +197,7 @@ level_3 = "The settings are at their safest. Wash the plate, check which plate i
 spool_placed_by_card = "{family} is fed only from the outside holder of the main nozzle, so Hotend plans this print with the spool there, not where the settings put it."
 spool_several_reported = "At {time} the printer reported {family} in more than one position on the main nozzle: {positions}. The print uses the position set in Settings; choose the one for this print in Settings, Printer, Spool position."
 spool_none_reported = "At {time} the printer reported no {family} spool on the main nozzle, so the print uses the position set in Settings. Load the spool there, or choose where it sits in Settings, Printer, Spool position."
+spool_none_on_holder = "At {time} the printer reported no {family} spool on the outside holder Hotend takes for the main nozzle, where this print is fed from. Load the spool there."
 dedicated_hotend = "The vendor recommends a hot end kept for flexible filament."
 # The preset states no hardness; that it is meant for TPU of about 95A is a judgment.
 flexible_hardness_unstated = "This TPU profile is meant for TPU of about 95A; softer TPU (90A, 85A) is not supported yet."

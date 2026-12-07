@@ -6,14 +6,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreContext, HostProvider } from "@/host/core-context";
 import { SPOOL_SLOTS, SpoolSelect } from "@/host/sections";
 import { H } from "@/host/strings";
-import type { Settings } from "@/lib/core";
+import type { LanPrinterStatus, Settings } from "@/lib/core";
 
 import { settled } from "./cable-box";
 import { fakeClient } from "./fake-client";
 
 afterEach(cleanup);
 
-async function show(slot: string) {
+async function show(slot: string, report: LanPrinterStatus | null = null) {
   const settings = { provider: null, spool: { slot, colour: "#ff8800", silk: true } } as unknown as Settings;
   const client = fakeClient({
     settings_get: vi.fn(() => Promise.resolve(settings)),
@@ -22,7 +22,7 @@ async function show(slot: string) {
   render(
     <CoreContext value={client}>
       <HostProvider>
-        <SpoolSelect />
+        <SpoolSelect report={report} />
       </HostProvider>
     </CoreContext>,
   );
@@ -78,5 +78,44 @@ describe("the spool position", () => {
     expect(names).toHaveLength(18);
     await choose("AMS slot 3");
     expect(vi.mocked(client.settings_set).mock.calls[0]?.[0].spool.slot).toBe("3");
+  });
+});
+
+// An invented report of a linked printer: PLA in slot 1, slot 2 empty, TPU on the main
+// nozzle's outside holder (its mapping not confirmed), an AMS HT left out.
+const REPORT = {
+  connected: true,
+  spools: [
+    { slot: "1", material: "PLA Basic", family: null, colour: "#ffffff", confirmed: true },
+    { slot: "2", material: null, family: null, colour: null, confirmed: true },
+    { slot: "external_main", material: "TPU", family: "TPU", colour: null, confirmed: false },
+    { slot: "external_auxiliary", material: null, family: null, colour: null, confirmed: false },
+  ],
+  left_out: ["AMS HT 1"],
+} as unknown as LanPrinterStatus;
+
+describe("the spool position with what the printer reports", () => {
+  it("shows the report beside each choice it names, the unconfirmed holder and the units left out", async () => {
+    await show("1", REPORT);
+    expect(screen.getByLabelText(H.printer.spool).textContent).toContain('AMS slot 1 · printer: "PLA Basic"');
+    expect(screen.getByTestId("spool-holder-unconfirmed").textContent).toBe(H.printer.spoolHolderUnconfirmed);
+    expect(screen.getByTestId("spool-left-out").textContent).toBe("Not offered, Hotend cannot plan with them: AMS HT 1.");
+    const names = (await open()).map((option) => option.textContent);
+    expect(names.slice(0, 3)).toEqual(['AMS slot 1 · printer: "PLA Basic"', "AMS slot 2 · printer: empty", "AMS slot 3"]);
+    expect(names.at(-1)).toBe('Outside holder of the main nozzle · printer: "TPU"');
+    expect(names).toHaveLength(17);
+  });
+
+  it("chooses a position by its value, the report aside", async () => {
+    const client = await show("1", REPORT);
+    await open();
+    await choose('Outside holder of the main nozzle · printer: "TPU"');
+    expect(vi.mocked(client.settings_set).mock.calls[0]?.[0].spool.slot).toBe("external_main");
+  });
+
+  it("shows no report and no notes without one", async () => {
+    await show("1");
+    expect(screen.queryByTestId("spool-holder-unconfirmed")).toBeNull();
+    expect(screen.queryByTestId("spool-left-out")).toBeNull();
   });
 });

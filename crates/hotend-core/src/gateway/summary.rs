@@ -182,7 +182,11 @@ impl Gateway {
 
     /// One slice record of plate `index`, read within bounds, while its plan is the plate's.
     fn read_plate(&self, record: &SliceRecord, preparation: &Preparation, index: u32) -> Read {
-        let Ok(plate_plan) = self.modeler.sliced_plate_plan(preparation, index) else {
+        let reading = crate::modeling::slice_reading(&record.job);
+        let Ok(plate_plan) = self
+            .modeler
+            .sliced_plate_plan(preparation, index, reading.as_ref())
+        else {
             return Read::MovedOn;
         };
         let planned = match &record.job["plan_sha256"] {

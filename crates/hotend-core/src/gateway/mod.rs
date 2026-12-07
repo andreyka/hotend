@@ -1454,6 +1454,10 @@ impl Gateway {
             // What the slice was made for, by the verdict's one function: its print
             // summary is shown only while the settings still give the same.
             "made_for": self.modeler.made_for(&settings).ok(),
+            // What the printer reported loaded when the plan was made (FEED-2), or `null`:
+            // the checks that this slice is still the plate's plan use this reading, so a
+            // newer report never makes it another plan.
+            "reading": plate_plan.basis.reading,
         });
         // Which test piece was sliced, when it is one: the record says so, and so the job
         // proposed from it and its review.
@@ -1683,7 +1687,10 @@ impl Gateway {
                 .as_u64()
                 .and_then(|plate| u32::try_from(plate).ok())
                 .unwrap_or(1);
-            let current = self.modeler.sliced_plate_plan(&preparation, plate)?;
+            let reading = crate::modeling::slice_reading(&record.job);
+            let current = self
+                .modeler
+                .sliced_plate_plan(&preparation, plate, reading.as_ref())?;
             if current.blocked().is_some() || current.computed.sha256 != sliced_with {
                 return Ok(None);
             }
@@ -1990,6 +1997,7 @@ impl Gateway {
         version: u32,
         plate: u32,
         test_piece: Option<&str>,
+        reading: Option<&crate::modeling::ReadingRecord>,
     ) -> Result<Option<(String, Vec<ReviewSentence>)>, ModelingError> {
         let Some(preparation) = self
             .modeler
@@ -1997,7 +2005,9 @@ impl Gateway {
         else {
             return Ok(None);
         };
-        let current = self.modeler.sliced_plate_plan(&preparation, plate)?;
+        let current = self
+            .modeler
+            .sliced_plate_plan(&preparation, plate, reading)?;
         if current.blocked().is_some() {
             return Ok(None);
         }
@@ -2027,6 +2037,7 @@ impl Gateway {
         plate: u32,
         test_piece: Option<&str>,
         plan_sha256: &str,
+        reading: Option<&crate::modeling::ReadingRecord>,
     ) -> Result<Option<std::collections::BTreeMap<String, Value>>, ModelingError> {
         let Some(preparation) = self
             .modeler
@@ -2034,7 +2045,9 @@ impl Gateway {
         else {
             return Ok(None);
         };
-        let current = self.modeler.sliced_plate_plan(&preparation, plate)?;
+        let current = self
+            .modeler
+            .sliced_plate_plan(&preparation, plate, reading)?;
         if current.blocked().is_some() || current.computed.sha256 != plan_sha256 {
             return Ok(None);
         }
@@ -2083,9 +2096,10 @@ impl Gateway {
         plate: u32,
         plan_sha256: &str,
     ) -> Result<bool, ModelingError> {
-        // With the proven baseline, as every other plan of the plate is computed.
+        // With the proven baseline, as every other plan of the plate is computed, and
+        // without a printer's reading.
         Ok(self
-            .plan_state(project_id, version, plate, None)?
+            .plan_state(project_id, version, plate, None, None)?
             .is_some_and(|(sha256, _)| sha256 == plan_sha256))
     }
 }

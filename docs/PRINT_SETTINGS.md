@@ -490,7 +490,15 @@ card that allows only the outside holder of the main nozzle (TPU), is that holde
 - Several: the stored position, and the warning `spool_several_reported` names them and says
   to choose the one for this print in Settings, Printer, Spool position. Nothing blocks:
   `spool_not_chosen` is not reached this way.
-- None: the stored position, and the warning `spool_none_reported`.
+- None: the stored position, and the warning `spool_none_reported`; for a card that allows
+  only the outside holder of the main nozzle, `spool_none_on_holder` instead, which speaks of
+  that holder (in the review line's words, "the outside holder Hotend takes for the main
+  nozzle") and never of the Spool position menu, which cannot help there.
+
+The person's choice wins over a report: when they chose the stored position while the printer
+reported there what it reports now (`spool.seen_when_chosen`, kept by the core), the core
+hands the rules no reading and the plan is the plan of the stored position. Once the report
+for that position changes, the reading counts again.
 
 FEED-1 still holds after it: a TPU spool the reading or the settings put elsewhere is planned
 on the main nozzle's outside holder. Without a reading the plan is byte for byte the plan of
@@ -690,6 +698,7 @@ the bed.
 | `spool_placed_by_card` | note | FEED-1: the card allows only the outside holder of the main nozzle (TPU) and the stored position is another (an AMS slot or the auxiliary holder): the plan puts the spool on the main holder and says so |
 | `spool_several_reported` | warning | FEED-2: the printer reported the plate's family in more than one position on the main nozzle; the plan keeps the stored position and the sentence names the positions and where to choose |
 | `spool_none_reported` | warning | FEED-2: the printer reported no spool of the plate's family on the main nozzle; the plan keeps the stored position |
+| `spool_none_on_holder` | warning | FEED-2, in place of `spool_none_reported` for a card that allows only the outside holder of the main nozzle (TPU): no such spool reported on the holder Hotend takes for the main nozzle, where the print is fed from; it says to load the spool there and does not send the person to the Spool position menu |
 | `dedicated_hotend` | note | a flexible material |
 | `flexible_hardness_unstated` | note | a flexible material whose hardness is not stated (Generic TPU): the note says which hardness the profile is meant for and that softer TPU is not supported yet (judgment); no rule that reads a hardness grade is applied |
 | `proven_baseline` | note | a proven baseline applies to the plate; the sentence names the day of the print |

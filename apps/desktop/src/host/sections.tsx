@@ -11,7 +11,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import type { DoctorReport, Effort, LinkId, ProviderKind, ProviderSettings } from "@/lib/core";
+import type { DoctorReport, Effort, LanPrinterStatus, LinkId, ProviderKind, ProviderSettings } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { ApiErrorCard, SimTag, StatusIcon, type StatusKind } from "@/hotend/bits";
 
@@ -451,26 +451,50 @@ export function spoolLabel(slot: string): string {
   return H.printer.spoolAms(Number(slot));
 }
 
-/** Where the spool sits. The auxiliary holder is not offered: no plan is made for it. */
-export function SpoolSelect() {
+/** A position's name with what the linked printer reports there (the core's cleaned words),
+ *  quoted; the name alone for a position the report does not name. */
+export function spoolOption(slot: string, report: LanPrinterStatus | null): string {
+  const reported = report?.spools.find((spool) => spool.slot === slot);
+  return reported ? H.printer.spoolReported(spoolLabel(slot), reported.material) : spoolLabel(slot);
+}
+
+/** Where the spool sits. The auxiliary holder is not offered: no plan is made for it. With
+ *  a linked printer's report each choice shows what the printer reports there; an outside
+ *  holder whose mapping the printer data do not confirm says so, and the units Hotend cannot
+ *  plan with are named. */
+export function SpoolSelect({ report = null }: { report?: LanPrinterStatus | null }) {
   const spool = useHost((state) => state.settings?.spool ?? null);
   const change = useHost((state) => state.change);
   const slot = spool?.slot ?? "1";
+  const unconfirmed = report?.spools.some((reported) => reported.slot.startsWith("external") && !reported.confirmed) ?? false;
+  const leftOut = report?.left_out ?? [];
   return (
-    <Select
-      label={H.printer.spool}
-      value={slot}
-      className="w-[240px]"
-      options={[
-        // A position set elsewhere that this menu does not offer.
-        ...(SPOOL_SLOTS.includes(slot) ? [] : [{ value: slot, label: spoolLabel(slot) }]),
-        ...SPOOL_SLOTS.map((value) => ({ value, label: spoolLabel(value) })),
-      ]}
-      onChange={(id) => {
-        // The colour and silk as stored now, not as this window read them.
-        if (spool && id !== slot) void change((stored) => ({ spool: { ...stored.spool, slot: id } }));
-      }}
-    />
+    <>
+      <Select
+        label={H.printer.spool}
+        value={slot}
+        className="w-[320px]"
+        options={[
+          // A position set elsewhere that this menu does not offer.
+          ...(SPOOL_SLOTS.includes(slot) ? [] : [{ value: slot, label: spoolOption(slot, report) }]),
+          ...SPOOL_SLOTS.map((value) => ({ value, label: spoolOption(value, report) })),
+        ]}
+        onChange={(id) => {
+          // The colour and silk as stored now, not as this window read them.
+          if (spool && id !== slot) void change((stored) => ({ spool: { ...stored.spool, slot: id } }));
+        }}
+      />
+      {unconfirmed ? (
+        <p className="t-caption max-w-[68ch] pt-1.5 text-app-text-2" data-testid="spool-holder-unconfirmed">
+          {H.printer.spoolHolderUnconfirmed}
+        </p>
+      ) : null}
+      {leftOut.length > 0 ? (
+        <p className="t-caption max-w-[68ch] pt-1.5 text-app-text-2" data-testid="spool-left-out">
+          {H.printer.spoolLeftOut(leftOut)}
+        </p>
+      ) : null}
+    </>
   );
 }
 

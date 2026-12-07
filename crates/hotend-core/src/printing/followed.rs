@@ -132,6 +132,10 @@ pub struct ReportedSpool {
     pub family: Option<String>,
     /// `#rrggbb`, when reported.
     pub colour: Option<String>,
+    /// Whether the printer data confirm which nozzle this position feeds; `false` for an
+    /// outside holder whose mapping is not yet confirmed on a real printer.
+    #[serde(default)]
+    pub confirmed: bool,
 }
 
 /// A real printer's status as read over the local network: what the person sees in
@@ -214,7 +218,7 @@ pub(crate) fn reported_spools(
         .nozzles()
         .iter()
         .find(|nozzle| nozzle.role == "main");
-    let spool = |slot: String, tray: &hotend_printer::Tray| {
+    let spool = |slot: String, tray: &hotend_printer::Tray, confirmed: bool| {
         let material = tray
             .material
             .as_deref()
@@ -226,6 +230,7 @@ pub(crate) fn reported_spools(
                 .as_deref()
                 .and_then(reported_family)
                 .map(str::to_owned),
+            confirmed,
             colour: material.as_ref().and(tray.colour.as_ref()).map(|colour| {
                 format!(
                     "#{}",
@@ -262,7 +267,7 @@ pub(crate) fn reported_spools(
         }
         for tray in &unit.trays {
             if tray.id < rules.trays_per_unit {
-                spools.push(spool((first + u16::from(tray.id)).to_string(), tray));
+                spools.push(spool((first + u16::from(tray.id)).to_string(), tray, true));
             }
         }
     }
@@ -277,9 +282,10 @@ pub(crate) fn reported_spools(
         };
         let reported = status.external.iter().find(|tray| tray.id == holder.id);
         spools.push(match reported {
-            Some(tray) => spool(slot.to_owned(), tray),
+            Some(tray) => spool(slot.to_owned(), tray, holder.verified),
             None => ReportedSpool {
                 slot: slot.to_owned(),
+                confirmed: holder.verified,
                 ..ReportedSpool::default()
             },
         });
@@ -971,6 +977,8 @@ mod reported_spool_tests {
                     material: material.map(str::to_owned),
                     family: family.map(str::to_owned),
                     colour: colour.map(str::to_owned),
+                    // The X2D outside holders are not confirmed yet; the AMS slots are.
+                    confirmed: !slot.starts_with("external"),
                 }
             };
         assert_eq!(

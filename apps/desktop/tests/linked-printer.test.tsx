@@ -91,6 +91,9 @@ const status = (phase: string, problems: { message: string; meaning: string | nu
     matched_name: null,
     matched_by: null,
     connected: true,
+    received_at_ms: null,
+    spools: [],
+    left_out: [],
   }) as unknown as LanPrinterStatus;
 
 // A sliced plate under review, so that Send to is shown.

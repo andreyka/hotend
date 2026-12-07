@@ -342,7 +342,7 @@ export function Printer() {
       <p className="t-caption max-w-[68ch] pt-1.5 text-app-text-2">{H.printer.plateNote}</p>
 
       <Sub>{H.printer.spool}</Sub>
-      <SpoolSelect />
+      <SpoolSelect report={lan?.linked && lan.latest?.connected ? lan.latest : null} />
       <p className="t-caption max-w-[68ch] pt-1.5 text-app-text-2" data-testid="spool-note">
         {H.printer.spoolNote}
       </p>

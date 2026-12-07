@@ -2051,6 +2051,7 @@ impl Core {
                         plate,
                         piece.as_deref(),
                         plan,
+                        crate::modeling::slice_reading(&record.job).as_ref(),
                     )?,
                     None => None,
                 }
@@ -2334,11 +2335,13 @@ impl Core {
             .and_then(|plate| u32::try_from(plate).ok())
             .unwrap_or(1);
         let test_piece = crate::modeling::test_pieces::sliced_piece(&record.job);
-        match self
-            .inner
-            .gateway
-            .plan_state(&job.project_id, job.version, plate, test_piece)?
-        {
+        match self.inner.gateway.plan_state(
+            &job.project_id,
+            job.version,
+            plate,
+            test_piece,
+            crate::modeling::slice_reading(&record.job).as_ref(),
+        )? {
             Some((sha256, shown)) if sha256 == plan_sha256 => Ok(shown),
             _ => Err(PrintError::PlanChanged.into()),
         }
@@ -2543,6 +2546,14 @@ impl Core {
         let current = self.inner.modeler.settings()?;
         settings.research.acknowledged_at_ms = current.research.acknowledged_at_ms;
         settings.research.acknowledged_source = current.research.acknowledged_source;
+        // What the printer reported at the spool's position when the person chose it is the
+        // core's to keep (FEED-2): set when the position changes, kept while it stays.
+        settings.spool.seen_when_chosen = crate::modeling::seen_when_chosen(
+            &current,
+            &settings,
+            self.inner.lan.latest().as_ref(),
+            crate::util::now_ms(),
+        );
         if settings.printer_id != current.printer_id
             && crate::profiles::printer_profile(&settings.printer_id).is_none()
         {

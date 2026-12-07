@@ -141,8 +141,12 @@ export const H = {
     spoolOutsideMain: "Outside holder of the main nozzle",
     // A place set elsewhere (the command line) that the menu does not offer.
     spoolOutsideAuxiliary: "Outside holder of the auxiliary nozzle",
+    // What the linked printer reports at a position, beside its name: the core's cleaned words.
+    spoolReported: (name: string, material: string | null) => (material ? `${name} · printer: "${material}"` : `${name} · printer: empty`),
+    spoolHolderUnconfirmed: "Which outside holder feeds which nozzle is not yet confirmed on a real printer for this model.",
+    spoolLeftOut: (units: readonly string[]) => `Not offered, Hotend cannot plan with them: ${units.join("; ")}.`,
     spoolNote:
-      "Where the spool of this material sits. TPU is always planned on the outside holder of the main nozzle, wherever this says. Slice again after changing it.",
+      "Where the spool of this material sits. With the printer linked, a plan takes the position from the printer's report when exactly one spool of the material is loaded on the main nozzle; a choice made here wins while the printer reports the same at that position. TPU is always planned on the outside holder of the main nozzle, wherever this says. Slice again after changing it.",
     ways: "Ways to send a print",
     can: "Can",
     cannot: "Cannot",

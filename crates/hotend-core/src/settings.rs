@@ -287,6 +287,22 @@ pub struct SpoolSettings {
     pub colour: Option<String>,
     /// Whether it is a silk filament, which sticks less well.
     pub silk: bool,
+    /// What the linked printer reported at `slot` when the person last chose it; `None`
+    /// when no fresh report of the settings' printer was there. The core keeps it: a save
+    /// that leaves the position as it is keeps the stored value, whatever is sent. While the
+    /// printer still reports the same there, the person's choice wins over the report
+    /// (FEED-2, docs/PRINT_SETTINGS.md).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_when_chosen: Option<SeenSpool>,
+}
+
+/// What a printer reported at one spool position: the material in its words (cleaned) and
+/// the colour; both `None` for a position it reports empty or does not report.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SeenSpool {
+    pub material: Option<String>,
+    pub colour: Option<String>,
 }
 
 impl Default for SpoolSettings {
@@ -295,6 +311,7 @@ impl Default for SpoolSettings {
             slot: "1".to_owned(),
             colour: None,
             silk: false,
+            seen_when_chosen: None,
         }
     }
 }

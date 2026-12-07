@@ -2637,12 +2637,53 @@ fn the_printer_report_places_the_spool() {
         in_ams.value(Field::Spool),
         Some(Value::Slot(SpoolSlot::ExternalMain))
     );
-    assert!(
-        in_ams
-            .warnings
+    let holder_warning = |plan: &PrintPlan| {
+        assert!(
+            !plan
+                .warnings
+                .iter()
+                .any(|notice| notice.code == "spool_none_reported"),
+            "{:?}",
+            plan.warnings
+        );
+        plan.warnings
             .iter()
-            .any(|notice| notice.code == "spool_none_reported")
+            .find(|notice| notice.code == "spool_none_on_holder")
+            .map(|notice| notice.sentence.clone())
+            .expect("the holder warning")
+    };
+    let said = holder_warning(&in_ams);
+    assert_eq!(
+        said,
+        "At 14:05 the printer reported no TPU spool on the outside holder Hotend takes for the \
+         main nozzle, where this print is fed from. Load the spool there."
     );
+    assert!(!said.contains("Spool position"));
+    // TPU reported nowhere, with the stored position in the AMS: the card's note and the
+    // holder warning agree.
+    let mut nowhere = sleeve();
+    let spool = Spool {
+        slot: SpoolSlot::Ams(2),
+        ..nowhere.setup.spools()[0].clone()
+    };
+    nowhere.setup = Setup::new(Some(PlateType::TexturedPei), vec![spool]).unwrap();
+    nowhere.reading = Some(reading(&[
+        (SpoolSlot::Ams(1), Some(Family::Pla), Some("#ffffff")),
+        (SpoolSlot::ExternalMain, None, None),
+    ]));
+    let nowhere = plan(&nowhere);
+    assert!(nowhere.blocked.is_none(), "{:?}", nowhere.blocked);
+    assert_eq!(
+        nowhere.value(Field::Spool),
+        Some(Value::Slot(SpoolSlot::ExternalMain))
+    );
+    assert!(
+        nowhere
+            .notes
+            .iter()
+            .any(|note| note.code == "spool_placed_by_card")
+    );
+    assert_eq!(holder_warning(&nowhere), said);
 
     // Without a reading nothing changes: byte for byte the plan of the stored position.
     let mut unread = inputs(Family::Pla, PlateType::TexturedPei, vec![calm()]);

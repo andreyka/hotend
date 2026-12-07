@@ -107,12 +107,10 @@ impl ReadingRecord {
         now_ms: i64,
         zone: &jiff::tz::TimeZone,
     ) -> Option<Self> {
-        let read_at_ms = status.received_at_ms?;
-        let fresh = (0..=READING_MAX_AGE_MS).contains(&(now_ms - read_at_ms));
-        if !status.connected || status.ended.is_some() || status.printer_id != printer_id || !fresh
-        {
+        if !usable(status, printer_id, now_ms) {
             return None;
         }
+        let read_at_ms = status.received_at_ms?;
         let at = jiff::Timestamp::from_millisecond(read_at_ms).ok()?;
         let at = zone.to_datetime(at).strftime("%H:%M").to_string();
         Some(Self {
@@ -128,6 +126,22 @@ impl ReadingRecord {
                 })
                 .collect(),
         })
+    }
+
+    /// The reading for a plan under `settings`: [`Self::of`], unless the person chose the
+    /// stored position while the printer reported there what it reports now
+    /// (`spool.seen_when_chosen`): their choice is then newer than the last change of the
+    /// report for that position and wins, and the plan reads nothing.
+    pub(crate) fn for_settings(
+        settings: &Settings,
+        status: &crate::printing::LanPrinterStatus,
+        now_ms: i64,
+        zone: &jiff::tz::TimeZone,
+    ) -> Option<Self> {
+        let record = Self::of(status, &settings.printer_id, now_ms, zone)?;
+        let chosen_stands = settings.spool.seen_when_chosen.as_ref()
+            == Some(&seen_at(status, &settings.spool.slot));
+        (!chosen_stands).then_some(record)
     }
 
     /// The rules' input. A position, family or colour the rules do not take is left out.
@@ -146,6 +160,63 @@ impl ReadingRecord {
             .collect();
         PrinterReading::new(at, spools).ok()
     }
+}
+
+/// The printer's reading a slice was made with: its record's `reading`, `None` for none or
+/// for one this build cannot read.
+pub fn slice_reading(job: &Value) -> Option<ReadingRecord> {
+    job.get("reading")
+        .filter(|reading| !reading.is_null())
+        .and_then(|reading| serde_json::from_value(reading.clone()).ok())
+}
+
+/// Whether a plan may read `status` for `printer_id` at `now_ms`: a connected session that has
+/// not ended, of that printer, whose report was taken in at most [`READING_MAX_AGE_MS`]
+/// before.
+pub(crate) fn usable(
+    status: &crate::printing::LanPrinterStatus,
+    printer_id: &str,
+    now_ms: i64,
+) -> bool {
+    status.connected
+        && status.ended.is_none()
+        && status.printer_id == printer_id
+        && status
+            .received_at_ms
+            .is_some_and(|at| (0..=READING_MAX_AGE_MS).contains(&(now_ms - at)))
+}
+
+/// What `status` reports at the spool position `slot`; empty for a position it does not name.
+pub(crate) fn seen_at(
+    status: &crate::printing::LanPrinterStatus,
+    slot: &str,
+) -> crate::settings::SeenSpool {
+    status
+        .spools
+        .iter()
+        .find(|spool| spool.slot == slot)
+        .map(|spool| crate::settings::SeenSpool {
+            material: spool.material.clone(),
+            colour: spool.colour.clone(),
+        })
+        .unwrap_or_default()
+}
+
+/// What the settings keep of the printer's report when they are saved: what it reported at
+/// the new position when the person changed it (from a report a plan could read, else
+/// nothing), and the stored value when the position stays.
+pub(crate) fn seen_when_chosen(
+    current: &Settings,
+    next: &Settings,
+    status: Option<&crate::printing::LanPrinterStatus>,
+    now_ms: i64,
+) -> Option<crate::settings::SeenSpool> {
+    if next.spool.slot == current.spool.slot {
+        return current.spool.seen_when_chosen.clone();
+    }
+    status
+        .filter(|status| usable(status, &next.printer_id, now_ms))
+        .map(|status| seen_at(status, &next.spool.slot))
 }
 
 /// Everything a plan is computed from, as stored with it. The fit calibration, an intent and
@@ -941,11 +1012,11 @@ impl Modeler {
     }
 
     /// What the linked printer reported loaded, for a plan under `settings` made now
-    /// ([`ReadingRecord::of`]).
+    /// ([`ReadingRecord::for_settings`]).
     pub(crate) fn reading_for(&self, settings: &Settings) -> Option<ReadingRecord> {
         let status = self.printer_status()?;
         let zone = jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC);
-        ReadingRecord::of(&status, &settings.printer_id, crate::util::now_ms(), &zone)
+        ReadingRecord::for_settings(settings, &status, crate::util::now_ms(), &zone)
     }
 
     /// The plan of one plate of a preparation under the current settings and proven
@@ -961,19 +1032,21 @@ impl Modeler {
     }
 
     /// The plan of one plate as a slice of it is checked against: [`Self::current_plate_plan`]
-    /// with the printer's reading that the plate's stored plan record holds (the one the
-    /// slice was made with, or none), so that what the printer reports after the slice, or
-    /// only the time of its report, does not make the slice another plan. The settings, the
-    /// spool position, the baseline and the rule data still do.
+    /// with the printer's reading the slice was made with (`sliced`, the slice record's
+    /// `reading`; none for `null`), so that what the printer reports after the slice, or only
+    /// the time of its report, does not make the slice another plan. The settings, the
+    /// spool position, the baseline and the rule data still do. The reading is the slice's
+    /// own: the plate's plan record may be written again in between (another slice, the
+    /// editable project, a new layout).
     pub fn sliced_plate_plan(
         &self,
         preparation: &Preparation,
         plate: u32,
+        sliced: Option<&ReadingRecord>,
     ) -> Result<PlatePlan, ModelingError> {
         let settings = self.settings()?;
         let mut proven = self.proven_for(&settings)?;
-        proven.reading = read_record(&record_path(&preparation.dir, plate))
-            .and_then(|record| record.basis.reading);
+        proven.reading = sliced.cloned();
         PlatePlan::of(preparation, plate, &settings, proven)
     }
 
@@ -1440,6 +1513,7 @@ mod tests {
                 material: family.map(str::to_owned),
                 family: family.map(str::to_owned),
                 colour: colour.map(str::to_owned),
+                confirmed: !slot.starts_with("external"),
             }
         };
         crate::printing::LanPrinterStatus {
@@ -1560,6 +1634,68 @@ mod tests {
         let mut unknown = reported(at);
         unknown.received_at_ms = None;
         assert!(of(unknown, now).is_none(), "no time");
+    }
+
+    /// FEED-2, the person's choice: a position chosen while the printer reported there what it
+    /// reports now wins, and the plan reads nothing; once the report for that position
+    /// changes, the report counts again. The settings keep what was reported at a new position
+    /// when it is chosen, and keep the stored value while the position stays.
+    #[test]
+    fn a_choice_newer_than_the_report_of_its_position_wins() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let at = 1_799_935_500_000;
+        let status = reported(at);
+        let mut current = settings();
+        current.plate_type = Some("textured-pei".into());
+        current.spool.slot = "2".into();
+        // The person chooses slot 3, then slot 1 (PETG reported there), while the printer is
+        // followed.
+        let mut next = current.clone();
+        next.spool.slot = "3".into();
+        let seen = seen_when_chosen(&current, &next, Some(&status), at + 1_000);
+        assert_eq!(
+            seen,
+            Some(crate::settings::SeenSpool {
+                material: Some("PLA".into()),
+                colour: Some("#c01020".into()),
+            })
+        );
+        next.spool.slot = "1".into();
+        next.spool.seen_when_chosen = seen_when_chosen(&current, &next, Some(&status), at + 1_000);
+        assert_eq!(
+            next.spool
+                .seen_when_chosen
+                .as_ref()
+                .and_then(|seen| seen.material.as_deref()),
+            Some("PETG")
+        );
+        // A save that keeps the position keeps what is stored, whatever is sent.
+        let mut resent = next.clone();
+        resent.spool.seen_when_chosen = None;
+        assert_eq!(
+            seen_when_chosen(&next, &resent, Some(&status), at + 9_000),
+            next.spool.seen_when_chosen
+        );
+        // Chosen without a report a plan could read: nothing is kept.
+        let mut other = current.clone();
+        other.spool.slot = "4".into();
+        assert_eq!(seen_when_chosen(&current, &other, None, at), None);
+        assert_eq!(
+            seen_when_chosen(&current, &other, Some(&status), at + READING_MAX_AGE_MS + 1),
+            None
+        );
+
+        // The choice stands while slot 1 reports the same: the plan reads nothing.
+        assert_eq!(
+            ReadingRecord::for_settings(&next, &status, at + 5_000, &utc),
+            None
+        );
+        // Without a choice made against the report, the report counts.
+        assert!(ReadingRecord::for_settings(&current, &status, at + 5_000, &utc).is_some());
+        // The printer now reports something else in slot 1: the report counts again.
+        let mut changed = reported(at + 60_000);
+        changed.spools[0].material = Some("PLA Silk".into());
+        assert!(ReadingRecord::for_settings(&next, &changed, at + 61_000, &utc).is_some());
     }
 
     /// The floor of the print history reaches the rules: two reports at level 1 give a plan at

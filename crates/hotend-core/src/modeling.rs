@@ -42,11 +42,13 @@ pub use baseline::{
     BASELINES_FILE, BaselineFields, BaselineRemoval, BaselineStore, InvalidBaseline, MAX_BASELINES,
     MAX_SOURCE_CHARS, ProvenBaseline,
 };
+pub(crate) use plan::seen_when_chosen;
 pub use plan::{
     PRINT_MARGIN_MM, PlanAsItStands, PlanBaseline, PlanBasis, PlanChecklistItem, PlanDecision,
     PlanNotice, PlanRecord, PlatePlan, PrintPlanView, required_clearance, settings_source,
     verify_record,
 };
+pub use plan::{READING_MAX_AGE_MS, ReadSpoolRecord, ReadingRecord, slice_reading};
 pub use plates::{
     Calibration, CalibrationUpdate, GaugeExport, GaugeFile, MAX_COPIES, PlatePlanSummary,
     PlateThumbnails, Preparation, PrepareOptions,

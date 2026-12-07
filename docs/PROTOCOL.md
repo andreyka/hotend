@@ -3726,10 +3726,13 @@ left out of the JSON when there is none.
 `slice_changed` is a sliced file that is missing or not the proposed one, or a version laid
 out again after it was sliced; `plan_changed` is a job whose plate's print plan (the
 settings, the spool, the nozzle or the proven baseline) changed after it was sliced (section
-8.2). That check, and every other check that a slice is still the plate's plan, computes the
-plan with the printer's reading its stored plan record holds (the one the slice was made
-with, or none): what the printer reports after the slice, or only the time of its report,
-never makes a slice another plan. Both mean: slice again; the window says which. `chat_busy` is a call refused because a
+8.2). That check, and every other check that a slice is still the plate's plan (the
+proposal, the newest slice, the summary, the sticking settings of a result), computes the plan
+with the printer's reading the slice was made with: the slice record's `reading` (the plan
+basis' `reading`, or `null`), kept with the slice itself because the plate's plan record may
+be written again in between. What the printer reports after the slice, or only the time of
+its report, never makes a slice another plan; the settings, the spool position, the baseline
+and the rule data still do. Both mean: slice again; the window says which. `chat_busy` is a call refused because a
 run goes in another chat of the project (next step: wait for it or stop it); `not_on_line`
 carries `version` as well, a step back to a version off the chat's line (next step: "Start a
 new chat from that version."). `message` says what happened and `next_step` what the user
@@ -5431,7 +5434,7 @@ current_c, target_c}], bed, chamber: {current_c, target_c}, reports, job_id, mat
 matched_by, connected, ended, received_at_ms, spools, left_out}`: `state` is the simulated
 printer's `PrinterState` (phase, headline, progress, minutes left, layer and total, job name,
 problems: HMS codes and the print error with their meaning where `explain` knows it).
-`received_at_ms` is when the report was taken in. `spools: [{slot, material, family, colour}]`
+`received_at_ms` is when the report was taken in. `spools: [{slot, material, family, colour, confirmed}]`
 is what the printer reports in each spool position Hotend can plan with, by the settings' name
 for it (`spool.slot`): a regular AMS unit bound to the main nozzle gives the slots `unit id x
 trays per unit + tray + 1` up to 16, and the outside holders are `external_main` and
@@ -5441,8 +5444,18 @@ characters (`null` for an empty position); `family` is a settings family token o
 material's normal form (upper case without spaces, dashes or underscores) is that family's
 own, whole, so `PLA-CF`, `TPU-AMS` or `PLA-S` give no family; `colour` is `#rrggbb`. An AMS HT,
 a unit on another nozzle or on none, and a unit past slot 16 are not positions: `left_out`
-names each in words ("AMS HT 1", "AMS 2, not on the main nozzle"). Only positions, materials,
-families and colours are kept: no serial, tray serial or tag. Every report is sent as
+names each in words ("AMS HT 1", "AMS 2, not on the main nozzle"). `confirmed` says whether the
+printer data confirm which nozzle the position feeds (`false` for an outside holder whose
+mapping is not yet confirmed on a real printer). Only positions, materials, families and
+colours are kept: no serial, tray serial or tag. Settings, Printer, Spool position shows the
+report beside each choice (`AMS slot 1 · printer: "PLA Basic"`, `· printer: empty`), the
+sentence that the holders' mapping is not confirmed while the data say so, and the units left
+out. The settings' `spool.seen_when_chosen` (`{material, colour}`) is kept by the core, never
+by the window: when a save changes `spool.slot` it is what the report a plan could read
+(connected, the settings' printer, at most 120 s old) shows at the new position, else `null`;
+a save that keeps the position keeps the stored value. While the printer reports the same at
+the stored position, the person's choice wins and a plan reads no report (docs/PRINT_SETTINGS.md,
+FEED-2). Every report is sent as
 `CoreEvent::Printer {status}` (channel `printer`). A report is tied to a Hotend job only when
 the printer's job name (`subtask_name` when the report gives one, else the stem of
 `gcode_file`, never both; folders and the `.gcode.3mf` / `.3mf` / `.gcode` ending dropped)

@@ -1593,6 +1593,8 @@ export type ReportedSpool = {
 	material: string | null,
 	family: string | null,
 	colour: string | null,
+	/**  Whether the printer data confirm which nozzle this position feeds. */
+	confirmed: boolean,
 };
 
 /**  The caps `research_caps_set` changes (`hotend_core::ResearchCaps`); a missing one stays. */
@@ -1780,6 +1782,12 @@ export type Section = {
 };
 
 export type SectionPlane = "XY" | "XZ" | "YZ";
+
+/**  What a printer reported at one spool position: the material in its words (cleaned) and the colour. */
+export type SeenSpool = {
+	material: string | null,
+	colour: string | null,
+};
 
 export type SettingRefusal = {
 	code: string,
@@ -2047,6 +2055,11 @@ export type SpoolSettings = {
 	/**  `#rrggbb`; `null` until the person says, and grey (#898989) is then assumed. */
 	colour: string | null,
 	silk: boolean,
+	/**
+	 *  What the linked printer reported at `slot` when the person chose it (`hotend_core::SeenSpool`).
+	 *  The core keeps it and ignores what the window sends.
+	 */
+	seen_when_chosen?: SeenSpool | null,
 };
 
 export type StopReason = "done" | "budget" | "cancelled" | "error";

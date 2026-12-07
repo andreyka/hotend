@@ -220,6 +220,7 @@ pub const NOTICES: &[(&str, &[&str])] = &[
     ("spool_placed_by_card", &["family"]),
     ("spool_several_reported", &["family", "time", "positions"]),
     ("spool_none_reported", &["family", "time"]),
+    ("spool_none_on_holder", &["family", "time"]),
     ("dedicated_hotend", &[]),
     ("flexible_hardness_unstated", &[]),
     ("proven_baseline", &["date"]),

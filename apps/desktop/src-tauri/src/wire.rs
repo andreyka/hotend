@@ -2050,6 +2050,8 @@ pub struct ReportedSpool {
     pub material: Option<String>,
     pub family: Option<String>,
     pub colour: Option<String>,
+    /// Whether the printer data confirm which nozzle this position feeds.
+    pub confirmed: bool,
 }
 
 /// How a printer's report was tied to a handed-off job (`hotend_core::MatchedBy`): by the
@@ -2302,6 +2304,17 @@ pub struct SpoolSettings {
     /// `#rrggbb`; `null` until the person says, and grey (#898989) is then assumed.
     pub colour: Option<String>,
     pub silk: bool,
+    /// What the linked printer reported at `slot` when the person chose it (`hotend_core::SeenSpool`).
+    /// The core keeps it and ignores what the window sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_when_chosen: Option<SeenSpool>,
+}
+
+/// What a printer reported at one spool position: the material in its words (cleaned) and the colour.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct SeenSpool {
+    pub material: Option<String>,
+    pub colour: Option<String>,
 }
 
 fn default_effort() -> Effort {
