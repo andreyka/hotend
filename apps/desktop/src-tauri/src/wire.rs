@@ -2453,6 +2453,9 @@ pub struct CameraDecoder {
     pub file: String,
     pub notice: String,
     pub helper_found: bool,
+    /// What one look of the AI check costs with the model chosen now; none without a chosen
+    /// model that takes pictures.
+    pub look_cost: Option<String>,
 }
 
 /// A picture from the camera, drawn again (`hotend_core::camera::CameraPicture`): the
@@ -2491,6 +2494,32 @@ pub struct CameraStill {
     pub total_layers: Option<u32>,
     pub taken_at_ms: i64,
     pub preview_png_base64: String,
+    /// The AI check's look at the still, when it had one.
+    pub look: Option<CameraLook>,
+}
+
+/// What a look of the camera's AI check read (`hotend_core::camera_check::Reading`): the
+/// sentence is the model's words, cleaned to one line; the window shows it in quotes.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct CameraReading {
+    /// `fine`, `worth_a_look` or `problem`.
+    pub reading: String,
+    /// `nothing_wrong`, `not_sticking`, `spaghetti`, `warping`, `stringing`, `blob`,
+    /// `layer_shift`, `nothing_printed` or `other`.
+    pub kind: String,
+    pub sentence: String,
+}
+
+/// A look of the camera's AI check (`hotend_core::camera_stills::Look`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct CameraLook {
+    /// `ok`, `refused`, `cut`, `unreadable` or `provider_error`.
+    pub outcome: String,
+    pub reading: Option<CameraReading>,
+    pub model: String,
+    /// How many earlier stills the end's overview held; 0 for any other look.
+    pub overview_stills: u32,
+    pub at_ms: i64,
 }
 
 /// The camera's stills of a print, oldest first, and whether the camera rests for it
@@ -2914,6 +2943,11 @@ pub enum PrintEvent {
     },
     Problem {
         problem: PrinterProblem,
+    },
+    /// The camera's AI check thinks a still of the print is worth a look or a problem.
+    CameraLook {
+        sha256: String,
+        look: CameraLook,
     },
 }
 

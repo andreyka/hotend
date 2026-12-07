@@ -146,6 +146,9 @@ pub struct StillEntry {
     pub layer: Option<u32>,
     pub total_layers: Option<u32>,
     pub taken_at_ms: i64,
+    /// The AI check's look at this still, when it had one ([`crate::camera_check`]).
+    #[serde(default)]
+    pub check: Option<crate::camera_check::CheckRecord>,
 }
 
 /// The camera's record of one print, its `index.json`.
@@ -153,6 +156,9 @@ pub struct StillEntry {
 struct Record {
     #[serde(default)]
     stills: Vec<StillEntry>,
+    /// How many looks of the AI check the print had.
+    #[serde(default)]
+    looks: u32,
     #[serde(default)]
     failed_in_a_row: u32,
     #[serde(default)]
@@ -171,6 +177,34 @@ pub struct CameraStill {
     pub taken_at_ms: i64,
     /// The preview, a PNG, in base64.
     pub preview_png_base64: String,
+    /// The AI check's look at this still, when it had one.
+    pub look: Option<Look>,
+}
+
+/// A look of the AI check, as the window shows it: the model's reading is its words, shown
+/// in quotes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Look {
+    /// `ok`, `refused`, `cut`, `unreadable` or `provider_error`.
+    pub outcome: String,
+    pub reading: Option<crate::camera_check::Reading>,
+    pub model: String,
+    /// How many earlier stills the end's overview held; 0 for any other look.
+    pub overview_stills: u32,
+    pub at_ms: i64,
+}
+
+impl Look {
+    /// The look as the window shows it, of the record kept with the still.
+    pub fn of(check: crate::camera_check::CheckRecord) -> Self {
+        Self {
+            outcome: check.outcome,
+            reading: check.reading,
+            model: check.model,
+            overview_stills: check.overview_stills,
+            at_ms: check.at_ms,
+        }
+    }
 }
 
 /// The camera's stills of one print, oldest first, and whether the camera rests for it.
@@ -337,9 +371,38 @@ pub(crate) fn keep(
         layer: request.layer,
         total_layers: request.total_layers,
         taken_at_ms: now_ms(),
+        check: None,
     });
     write_record(&dir, &record)?;
     Ok(true)
+}
+
+/// Keeps a look of the AI check with its still and counts it for the print. A still the
+/// print no longer keeps (its pictures were deleted meanwhile) keeps nothing, and the look is
+/// not counted.
+pub(crate) fn record_look(
+    data: &DataDir,
+    job_id: &str,
+    sha256: &str,
+    look: crate::camera_check::CheckRecord,
+) -> Result<bool, StillError> {
+    let dir = folder(data, job_id)?;
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut record = read_record(&dir)?;
+    let Some(entry) = record.stills.iter_mut().find(|e| e.sha256 == sha256) else {
+        return Ok(false);
+    };
+    entry.check = Some(look);
+    record.looks = record.looks.saturating_add(1);
+    write_record(&dir, &record)?;
+    Ok(true)
+}
+
+/// How many looks of the AI check a print had.
+pub(crate) fn looks(data: &DataDir, job_id: &str) -> Result<u32, StillError> {
+    let dir = folder(data, job_id)?;
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(read_record(&dir)?.looks)
 }
 
 /// Counts a failed check-in of a print; returns whether the camera rests for it from now on
@@ -387,6 +450,7 @@ pub fn list(data: &DataDir, job_id: &str) -> Result<PrintCameraPictures, StillEr
             total_layers: entry.total_layers,
             taken_at_ms: entry.taken_at_ms,
             preview_png_base64: base64::engine::general_purpose::STANDARD.encode(preview),
+            look: entry.check.map(Look::of),
         });
     }
     Ok(PrintCameraPictures {

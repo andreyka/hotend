@@ -1440,6 +1440,8 @@ fn the_camera_mirrors_describe_what_the_core_sends() {
             file: hotend_core::camera::OPENH264_FILE.to_owned(),
             notice: hotend_core::camera::CISCO_NOTICE.to_owned(),
             helper_found: true,
+            look_cost: (status == DecoderStatus::Ready)
+                .then(|| "One look costs at most about 2 cents.".to_owned()),
         };
         same_through::<w::CameraDecoder>(
             "camera_decoder_status",
@@ -1475,14 +1477,36 @@ fn the_camera_mirrors_describe_what_the_core_sends() {
             total_layers: None,
             taken_at_ms: 1_700_000_000_000,
             preview_png_base64: "iVBORw0KGgo=".to_owned(),
+            look: (moment == Moment::End).then(|| hotend_core::camera_stills::Look {
+                outcome: "ok".to_owned(),
+                reading: Some(hotend_core::camera_check::Reading {
+                    reading: "worth_a_look".to_owned(),
+                    kind: "stringing".to_owned(),
+                    sentence: "Fine strings run between the parts.".to_owned(),
+                }),
+                model: "claude-fable-5-2".to_owned(),
+                overview_stills: 9,
+                at_ms: 1_700_000_000_001,
+            }),
         })
         .collect(),
         rested: true,
     };
+    let look = stills.stills[3].look.clone().unwrap();
     same_through::<w::PrintCameraPictures>(
         "print_camera_pictures",
         &serde_json::to_value(stills).unwrap(),
     );
+    let event = ShellEvent::from_core(CoreEvent::Print {
+        job_id: "job-1".to_owned(),
+        project_id: "project-1".to_owned(),
+        simulated: false,
+        event: hotend_core::printing::PrintEvent::CameraLook {
+            sha256: "ab".repeat(32),
+            look,
+        },
+    });
+    same_through::<w::ShellEvent>("a camera look", &serde_json::to_value(event).unwrap());
 }
 
 /// A chat's attachment commands: an empty list, a cancelled pick, a report's picture that

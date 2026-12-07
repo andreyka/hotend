@@ -667,6 +667,13 @@ pub enum PrintEvent {
     },
     /// The printer reports a problem it did not report before.
     Problem { problem: PrinterProblem },
+    /// The camera's AI check looked at a still of the print and thinks it is worth a look or
+    /// a problem; the look as the still keeps it ([`crate::camera_stills::Look`]). A reading
+    /// never pauses, stops or changes a print.
+    CameraLook {
+        sha256: String,
+        look: crate::camera_stills::Look,
+    },
 }
 
 /// Everything the core reports while it works, on one channel ([`crate::Core::events`]).

@@ -41,6 +41,27 @@ pub const MAX_FINE_BYTES: u64 = 3 * 1024 * 1024;
 const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024 + 64 * 1024;
 /// The name the picked bytes have in the job folder.
 const JOB_INPUT: &str = "input.bin";
+/// The names tiles have in the job folder, in their order.
+const TILE_NAMES: [&str; MAX_TILES] = [
+    "tile-00.bin",
+    "tile-01.bin",
+    "tile-02.bin",
+    "tile-03.bin",
+    "tile-04.bin",
+    "tile-05.bin",
+    "tile-06.bin",
+    "tile-07.bin",
+    "tile-08.bin",
+    "tile-09.bin",
+    "tile-10.bin",
+    "tile-11.bin",
+    "tile-12.bin",
+    "tile-13.bin",
+    "tile-14.bin",
+    "tile-15.bin",
+];
+/// The most pictures laid out in one ([`redraw_tiles`]).
+pub const MAX_TILES: usize = 16;
 
 /// The longer sides asked for: of the normal form, the fine form and the preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +157,54 @@ pub async fn redraw(
     if bytes.len() as u64 > MAX_PICKED_BYTES {
         return Err(RedrawError::Refused(TOO_LARGE));
     }
+    draw(
+        jobs,
+        scope,
+        vec![(JOB_INPUT, JobFile::Bytes(bytes))],
+        None,
+        sides,
+    )
+    .await
+}
+
+/// Lays out 2 to [`MAX_TILES`] pictures in one, left to right and top to bottom in their
+/// order, in rows of `columns` parted by a thin white gap, and draws that again as one picture
+/// is: the engine reads each tile as it reads a picked file, so nothing of a tile's file but
+/// its pixels stays. Nothing else is drawn into the picture.
+pub async fn redraw_tiles(
+    jobs: &JobRunner,
+    scope: &JobScope,
+    tiles: Vec<Vec<u8>>,
+    columns: u32,
+    sides: Sides,
+) -> Result<Redrawn, RedrawError> {
+    if !(2..=MAX_TILES).contains(&tiles.len()) || columns == 0 || columns as usize > tiles.len() {
+        return Err(RedrawError::Untrusted(
+            "the tiles asked for are not 2 to 16",
+        ));
+    }
+    if tiles.iter().map(|tile| tile.len() as u64).sum::<u64>() > MAX_PICKED_BYTES {
+        return Err(RedrawError::Refused(TOO_LARGE));
+    }
+    let names: Vec<String> = TILE_NAMES[..tiles.len()]
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    let files = TILE_NAMES
+        .iter()
+        .zip(tiles)
+        .map(|(name, bytes)| (*name, JobFile::Bytes(bytes)))
+        .collect();
+    draw(jobs, scope, files, Some((names, columns)), sides).await
+}
+
+async fn draw(
+    jobs: &JobRunner,
+    scope: &JobScope,
+    files: Vec<(&str, JobFile)>,
+    tiles: Option<(Vec<String>, u32)>,
+    sides: Sides,
+) -> Result<Redrawn, RedrawError> {
     if !(sides.preview_side <= sides.side && sides.side <= sides.fine_side) {
         return Err(RedrawError::Untrusted(
             "the sides asked for are not in order",
@@ -150,14 +219,14 @@ pub async fn redraw(
         max_pixels: MAX_PIXELS,
         max_bytes: MAX_NORMAL_BYTES,
         fine_max_bytes: MAX_FINE_BYTES,
+        columns: tiles.as_ref().map(|(_, columns)| *columns),
+        tiles: tiles.map(|(names, _)| names),
         limits: EngineLimits {
             wall_seconds: WALL_SECONDS,
             ..EngineLimits::default()
         },
     });
-    let job = jobs
-        .run(scope, &request, vec![(JOB_INPUT, JobFile::Bytes(bytes))])
-        .await?;
+    let job = jobs.run(scope, &request, files).await?;
     if let Some(reason) = &job.result.picture_refused {
         return Err(RedrawError::Refused(refusal_message(reason)));
     }

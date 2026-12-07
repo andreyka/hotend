@@ -247,6 +247,9 @@ export const H = {
       `On: during a print, up to ${count} of the pictures go to ${provider} (${model}) for a look. Its reading is a note for you; Hotend never acts on it.`,
     aiNoModel: "On, but no AI model is chosen: nothing is sent until you choose one in Settings, AI model.",
     aiOff: "Off: the pictures stay on this computer and go to no one.",
+    aiNoPictures: "The chosen AI model's provider takes no pictures in Hotend: nothing is sent.",
+    aiSees:
+      "A look sends one picture, drawn again at most 1024 pixels on its long side (smaller when it would be over 2 MB); the look at the end adds one more of up to nine earlier pictures, three by three.",
     checks: "Looks per print",
     decoder: "Video decoder",
     notFetched:
@@ -279,6 +282,30 @@ export const H = {
       last_layer: "at the last layer",
       end: "at the end",
     } as Record<string, string>,
+    readings: "AI check",
+    reading: {
+      fine: "Looks fine",
+      worth_a_look: "Worth a look",
+      problem: "Looks like a problem",
+    } as Record<string, string>,
+    readingKind: {
+      nothing_wrong: "nothing wrong",
+      not_sticking: "not sticking",
+      spaghetti: "loose strands",
+      warping: "warping",
+      stringing: "stringing",
+      blob: "a blob",
+      layer_shift: "shifted layers",
+      nothing_printed: "nothing printed",
+      other: "something else",
+    } as Record<string, string>,
+    lookFailed: {
+      refused: "The model declined to look at this picture.",
+      cut: "The model's answer was cut off.",
+      unreadable: "The model's answer was not in the form Hotend asks for.",
+      provider_error: "The model could not be reached.",
+    } as Record<string, string>,
+    lookBy: (model: string) => `${model}'s words, a note for you; Hotend never acts on it.`,
     still: (time: string, moment: string, layer: number | null, total: number | null) =>
       `${time}, ${moment}${layer === null ? "" : total === null ? `, layer ${layer}` : `, layer ${layer} of ${total}`}`,
   },

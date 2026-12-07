@@ -13,6 +13,7 @@ import {
   toApiError,
   type ApiError,
   type CameraDecoder,
+  type CameraLook,
   type CameraPicture,
   type CameraSettings,
   type PrintCameraPictures,
@@ -123,6 +124,18 @@ export function CameraCardView({
                 ? H.camera.aiOn(providerName, provider.model, camera.ai_checks_per_print)
                 : H.camera.aiNoModel}
           </p>
+          {camera.ai_check && provider && shown ? (
+            shown.look_cost ? (
+              <div className="space-y-1" data-testid="camera-ai-cost">
+                <p className="t-ui max-w-[68ch] text-app-text-2">{shown.look_cost}</p>
+                <p className="t-caption max-w-[68ch] text-app-text-2">{H.camera.aiSees}</p>
+              </div>
+            ) : (
+              <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="camera-ai-no-pictures">
+                {H.camera.aiNoPictures}
+              </p>
+            )
+          ) : null}
           {camera.ai_check ? (
             <div className="flex items-center gap-3">
               <span className="t-ui text-app-text-2">{H.camera.checks}</span>
@@ -214,6 +227,9 @@ export function CameraCard() {
   const change = useHost((state) => state.change);
   const linked = useHotend((state) => state.printerLan?.linked ?? false);
   const [decoder, setDecoder] = useState<CameraDecoder | null>(null);
+  // Read again when the model changes: what a look costs comes with the decoder's state.
+  const kind = settings?.provider?.kind;
+  const model = settings?.provider?.model;
   useEffect(() => {
     let gone = false;
     client.camera_decoder_status().then(
@@ -225,7 +241,7 @@ export function CameraCard() {
     return () => {
       gone = true;
     };
-  }, [client]);
+  }, [client, kind, model]);
   const actions: CameraCardActions = {
     change: (next) => change({ camera: next }),
     remove: () => client.camera_decoder_remove(),
@@ -281,6 +297,28 @@ export function CameraOffer({ inSettings = false }: { inSettings?: boolean }) {
   );
 }
 
+/** A look of the AI check: its reading and the model's sentence in quotes, or why it gave
+ *  none. */
+function LookLine({ look, at }: { look: CameraLook; at?: number }) {
+  const reading = look.reading;
+  return (
+    <p className="t-ui" data-testid="camera-look" data-reading={reading?.reading ?? look.outcome}>
+      {at !== undefined ? <span className="num text-app-text-2">{time(at)} </span> : null}
+      {reading ? (
+        <>
+          <span className="t-ui-strong">
+            {H.camera.reading[reading.reading] ?? reading.reading}
+            {reading.kind !== "nothing_wrong" ? `: ${H.camera.readingKind[reading.kind] ?? reading.kind}` : ""}
+          </span>{" "}
+          <q>{reading.sentence}</q>
+        </>
+      ) : (
+        <span className="text-app-text-2">{H.camera.lookFailed[look.outcome] ?? look.outcome}</span>
+      )}
+    </p>
+  );
+}
+
 /** A print's camera pictures, playing one after another; one control removes them all. */
 export function CameraStripView({ pictures, onDelete }: { pictures: PrintCameraPictures; onDelete(): Promise<void> }) {
   const [index, setIndex] = useState(0);
@@ -294,6 +332,8 @@ export function CameraStripView({ pictures, onDelete }: { pictures: PrintCameraP
   }, [playing, count]);
   // Not playing, the newest picture shows itself.
   const still = pictures.stills[playing ? Math.min(index, count - 1) : count - 1];
+  const looked = pictures.stills.filter((each) => each.look !== null);
+  const lastModel = looked.at(-1)?.look?.model;
   return (
     <div className="space-y-2" data-testid="camera-strip">
       <p className="t-ui-strong">{H.camera.pictures}</p>
@@ -333,6 +373,13 @@ export function CameraStripView({ pictures, onDelete }: { pictures: PrintCameraP
             </Button>
           </div>
           <p className="t-caption text-app-text-2">{H.camera.deleteNote}</p>
+          {looked.length > 0 ? (
+            <div className="space-y-1 border-t border-app-line pt-2" data-testid="camera-looks">
+              <p className="t-ui-strong">{H.camera.readings}</p>
+              {looked.map((each) => (each.look ? <LookLine key={each.sha256} look={each.look} at={each.taken_at_ms} /> : null))}
+              {lastModel ? <p className="t-caption text-app-text-2">{H.camera.lookBy(lastModel)}</p> : null}
+            </div>
+          ) : null}
         </>
       ) : (
         <p className="t-ui text-app-text-2" data-testid="camera-strip-none">
@@ -352,6 +399,8 @@ export function CameraStrip({ job }: { job: PrintJob }) {
   const [pictures, setPictures] = useState<PrintCameraPictures | null>(null);
   const progress = job.detail.progress_percent;
   const phase = job.detail.phase;
+  // A look worth telling makes the pictures read again.
+  const looks = useHotend((state) => state.cameraLooks[job.id] ?? 0);
   useEffect(() => {
     let gone = false;
     client.print_camera_pictures(job.id).then(
@@ -363,7 +412,7 @@ export function CameraStrip({ job }: { job: PrintJob }) {
     return () => {
       gone = true;
     };
-  }, [client, job.id, progress, phase]);
+  }, [client, job.id, progress, phase, looks]);
   if (pictures === null || (!enabled && pictures.stills.length === 0)) return null;
   return (
     <CameraStripView

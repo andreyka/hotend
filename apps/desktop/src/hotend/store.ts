@@ -92,6 +92,9 @@ export type HotendState = {
   printerLan: PrinterLanView | null;
   /** Print jobs that are starting or printing, in any project, by job id. */
   live: Record<string, PrintJob>;
+  /** How many looks of the camera's AI check worth telling each job had, by job id: the
+   *  print's pictures are read again when it changes. */
+  cameraLooks: Record<string, number>;
 
   /** The project that is open in the studio. */
   project: ProjectDetail | null;
@@ -884,6 +887,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       printers: null,
       printerLan: null,
       live: {},
+      cameraLooks: {},
       runs: {},
       calibration: undefined,
       jobPlates: {},
@@ -1420,6 +1424,11 @@ export function createHotendStore(client: CoreClient): HotendStore {
           return;
         }
         if (event.channel === "print") {
+          const look = event.event;
+          if (look.type === "camera_look") {
+            set((state) => ({ cameraLooks: { ...state.cameraLooks, [event.job_id]: (state.cameraLooks[event.job_id] ?? 0) + 1 } }));
+            return;
+          }
           readPrintersSoon();
           const patch = (job: PrintJob): PrintJob => {
             const change = event.event;
@@ -1433,7 +1442,10 @@ export function createHotendStore(client: CoreClient): HotendStore {
                 detail: { ...job.detail, progress_percent: change.percent, remaining_minutes: change.remaining_minutes },
               };
             }
-            return { ...job, detail: { ...job.detail, problems: [...job.detail.problems, change.problem] } };
+            if (change.type === "problem") {
+              return { ...job, detail: { ...job.detail, problems: [...job.detail.problems, change.problem] } };
+            }
+            return job;
           };
           const known = get().live[event.job_id] ?? get().jobs.find((job) => job.id === event.job_id);
           if (!known && event.event.type !== "status") {

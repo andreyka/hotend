@@ -22,6 +22,7 @@ const decoder = (status: CameraDecoder["status"], helper_found = true): CameraDe
   file: "libopenh264-2.7.0-linux64.8.so",
   notice: NOTICE,
   helper_found,
+  look_cost: "One look costs at most about 2 cents, at Anthropic's list prices.",
 });
 
 function actions(overrides: Partial<CameraCardActions> = {}): CameraCardActions {
@@ -49,6 +50,13 @@ describe("the camera card", () => {
     expect(act.change).toHaveBeenCalledWith({ ...OFF, enabled: true });
     rerender(<CameraCardView camera={{ ...OFF, enabled: true }} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />);
     expect(screen.getByTestId("camera-ai-state").textContent).toBe(H.camera.aiOn("Anthropic", "claude-opus-5-5", 5));
+    // What a look costs and what it sees, from the core; a provider without pictures sends none.
+    expect(screen.getByTestId("camera-ai-cost").textContent).toBe(decoder("not_fetched").look_cost + H.camera.aiSees);
+    rerender(
+      <CameraCardView camera={{ ...OFF, enabled: true }} decoder={{ ...decoder("not_fetched"), look_cost: null }} provider={PROVIDER} linked actions={act} />,
+    );
+    expect(screen.getByTestId("camera-ai-no-pictures").textContent).toBe(H.camera.aiNoPictures);
+    expect(screen.queryByTestId("camera-ai-cost")).toBeNull();
     // Switched on: the printer must offer its live view, and the pictures may show the room.
     expect(screen.getByTestId("camera-notes").textContent).toBe(H.camera.liveView + H.camera.room);
     rerender(<CameraCardView camera={{ ...OFF, enabled: true }} decoder={decoder("not_fetched")} provider={null} linked actions={act} />);
@@ -136,6 +144,7 @@ describe("a print's camera pictures", () => {
       total_layers: 50,
       taken_at_ms: n * 60_000,
       preview_png_base64: `cHJldmlldw${n}`,
+      look: null,
     })),
   });
 
@@ -154,6 +163,35 @@ describe("a print's camera pictures", () => {
     fireEvent.click(screen.getByTestId("camera-strip-delete"));
     expect(remove).toHaveBeenCalledTimes(1);
     expect(screen.getByText(H.camera.deleteAll)).toBeTruthy();
+  });
+
+  it("lists the AI check's readings in the model's words, quoted, and says why a look gave none", () => {
+    const looks = [
+      {
+        outcome: "ok",
+        reading: { reading: "worth_a_look", kind: "warping", sentence: "A corner may be lifting." },
+        model: "claude-opus-5-5",
+        overview_stills: 0,
+        at_ms: 1,
+      },
+      null,
+      { outcome: "refused", reading: null, model: "claude-opus-5-5", overview_stills: 0, at_ms: 2 },
+    ];
+    const base = pictures(3);
+    const shown = { ...base, stills: base.stills.map((still, n) => ({ ...still, look: looks[n] ?? null })) };
+    render(<CameraStripView pictures={shown} onDelete={() => Promise.resolve()} />);
+    const lines = screen.getAllByTestId("camera-look");
+    expect(lines.map((line) => line.dataset.reading)).toEqual(["worth_a_look", "refused"]);
+    const [seen, refused] = lines;
+    expect(seen?.textContent).toContain(`${H.camera.reading.worth_a_look}: ${H.camera.readingKind.warping}`);
+    expect(seen?.querySelector("q")?.textContent).toBe("A corner may be lifting.");
+    expect(refused?.textContent).toContain(H.camera.lookFailed.refused);
+    expect(screen.getByTestId("camera-looks").textContent).toContain(H.camera.lookBy("claude-opus-5-5"));
+  });
+
+  it("shows no readings when no still had a look", () => {
+    render(<CameraStripView pictures={pictures(2)} onDelete={() => Promise.resolve()} />);
+    expect(screen.queryByTestId("camera-looks")).toBeNull();
   });
 
   it("says when there are none and when the camera rested", () => {

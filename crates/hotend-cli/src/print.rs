@@ -458,6 +458,8 @@ pub async fn follow(
                 render::clean(&problem.raw_code),
                 render::clean(&problem.message)
             ),
+            // The camera looks only at prints on a real printer.
+            PrintEvent::CameraLook { .. } => {}
         }
     }
 }

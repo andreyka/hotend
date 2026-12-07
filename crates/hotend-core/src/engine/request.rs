@@ -381,6 +381,12 @@ pub struct PictureRequest {
     /// to fit.
     pub max_bytes: u64,
     pub fine_max_bytes: u64,
+    /// Several pictures laid out in one, in rows of `columns`, in this order (2 to 16 files
+    /// relative to the job folder); `input_path` is then not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tiles: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u32>,
     pub limits: EngineLimits,
 }
 

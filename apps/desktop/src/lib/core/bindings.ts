@@ -469,6 +469,22 @@ export type CameraDecoder = {
 	file: string,
 	notice: string,
 	helper_found: boolean,
+	/**
+	 *  What one look of the AI check costs with the model chosen now; none without a chosen
+	 *  model that takes pictures.
+	 */
+	look_cost: string | null,
+};
+
+/**  A look of the camera's AI check (`hotend_core::camera_stills::Look`). */
+export type CameraLook = {
+	/**  `ok`, `refused`, `cut`, `unreadable` or `provider_error`. */
+	outcome: string,
+	reading: CameraReading | null,
+	model: string,
+	/**  How many earlier stills the end's overview held; 0 for any other look. */
+	overview_stills: number,
+	at_ms: number,
 };
 
 /**
@@ -480,6 +496,21 @@ export type CameraPicture = {
 	height: number,
 	preview_png_base64: string,
 	taken_at_ms: number,
+};
+
+/**
+ *  What a look of the camera's AI check read (`hotend_core::camera_check::Reading`): the
+ *  sentence is the model's words, cleaned to one line; the window shows it in quotes.
+ */
+export type CameraReading = {
+	/**  `fine`, `worth_a_look` or `problem`. */
+	reading: string,
+	/**
+	 *  `nothing_wrong`, `not_sticking`, `spaghetti`, `warping`, `stringing`, `blob`,
+	 *  `layer_shift`, `nothing_printed` or `other`.
+	 */
+	kind: string,
+	sentence: string,
 };
 
 /**  The settings' `camera` (`hotend_core::settings::CameraSettings`). */
@@ -507,6 +538,8 @@ export type CameraStill = {
 	total_layers: number | null,
 	taken_at_ms: number,
 	preview_png_base64: string,
+	/**  The AI check's look at the still, when it had one. */
+	look: CameraLook | null,
 };
 
 /**  One number for each cap a person changes (`hotend_core::CapNumbers`). */
@@ -1247,7 +1280,9 @@ export type PrintConfirmation = {
 	job: PrintJob,
 };
 
-export type PrintEvent = { type: "status"; job: PrintJob } | { type: "phase"; phase: string; headline: string } | { type: "progress"; percent: number; remaining_minutes: number | null } | { type: "problem"; problem: PrinterProblem };
+export type PrintEvent = { type: "status"; job: PrintJob } | { type: "phase"; phase: string; headline: string } | { type: "progress"; percent: number; remaining_minutes: number | null } | { type: "problem"; problem: PrinterProblem } | 
+/**  The camera's AI check thinks a still of the print is worth a look or a problem. */
+{ type: "camera_look"; sha256: string; look: CameraLook };
 
 export type PrintFilament = {
 	slot: number,

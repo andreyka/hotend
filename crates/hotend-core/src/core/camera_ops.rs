@@ -6,12 +6,33 @@ use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
 use super::{Core, CoreError, Inner};
-use crate::camera_stills::{self, PrintCameraPictures, StillRequest, StillSender};
-use crate::redraw::Redrawn;
+use crate::agent::{ReviewAnswer, ReviewInput, RunRequest};
+use crate::camera_check::{self, CheckRecord};
+use crate::camera_stills::{self, PrintCameraPictures, StillEntry, StillRequest, StillSender};
+use crate::egress::Effort;
+use crate::redraw::{Redrawn, Sides};
 use crate::store::NewAudit;
 
 /// How long the still client may take to connect to the camera.
 const CONNECT_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+/// The longest one look of the AI check may take before it is stopped.
+const LOOK_WALL: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// The provider and model a look goes to.
+struct LookModel {
+    kind: crate::egress::ProviderKind,
+    model: String,
+}
+
+/// Runs a blocking reading of the camera's record off the async threads.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, camera_stills::StillError> + Send + 'static,
+) -> Option<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .ok()
+        .and_then(Result::ok)
+}
 
 /// What a still needs before the camera is asked: the helper and the printer's details.
 struct Ready {
@@ -44,9 +65,26 @@ impl Core {
     /// ([`crate::camera`]).
     pub async fn camera_decoder_status(&self) -> Result<crate::camera::CameraDecoder, CoreError> {
         let data = self.inner.data.clone();
-        tokio::task::spawn_blocking(move || crate::camera::CameraDecoder::of(&data))
+        let status = tokio::task::spawn_blocking(move || crate::camera::CameraDecoder::of(&data))
             .await
-            .map_err(|error| CoreError::Setup(error.to_string()))
+            .map_err(|error| CoreError::Setup(error.to_string()))?;
+        Ok(self.with_look_cost(status))
+    }
+
+    /// The decoder's state with what one look of the AI check costs with the model chosen now.
+    fn with_look_cost(
+        &self,
+        mut status: crate::camera::CameraDecoder,
+    ) -> crate::camera::CameraDecoder {
+        status.look_cost = self
+            .inner
+            .modeler
+            .settings()
+            .ok()
+            .and_then(|settings| settings.provider)
+            .filter(|provider| crate::review::offered(provider.kind))
+            .map(|provider| camera_check::cost_sentence(provider.kind, &provider.model));
+        status
     }
 
     /// `camera_decoder_remove`: removes the fetched decoder; audited. Fetch it again to use the
@@ -62,7 +100,7 @@ impl Core {
             CoreError::InvalidInput("The video decoder could not be removed.".to_owned())
         })?;
         self.camera_audit("decoder_remove", None, "ok", serde_json::json!({}));
-        Ok(status)
+        Ok(self.with_look_cost(status))
     }
 
     /// `camera_take_picture`: one still from the linked printer's camera, now: taken by the
@@ -197,14 +235,14 @@ impl Core {
                     })
                     .await
                 };
-                let (outcome, why) = match kept {
+                let (outcome, why) = match &kept {
                     Ok(Ok(_)) => ("ok", None),
                     Ok(Err(error)) => ("not_kept", Some(error.to_string())),
                     Err(error) => ("not_kept", Some(error.to_string())),
                 };
                 self.camera_audit(
                     "still",
-                    Some(sha256),
+                    Some(sha256.clone()),
                     outcome,
                     serde_json::json!({
                         "job": request.job_id,
@@ -213,6 +251,9 @@ impl Core {
                         "why": why,
                     }),
                 );
+                if matches!(kept, Ok(Ok(true))) {
+                    Box::pin(self.camera_look(&request, &sha256)).await;
+                }
             }
             Err(error) => {
                 let job_id = request.job_id.clone();
@@ -236,6 +277,325 @@ impl Core {
                 );
             }
         }
+    }
+
+    /// The AI check of a still just kept ([`crate::camera_check`]): nothing unless the camera
+    /// and its AI check are on, a provider that takes pictures and a model are chosen, and the
+    /// still is due a look by the print's number of looks. Else one request to the person's
+    /// model, tried once more when the provider failed; the look is kept with the still,
+    /// counted and audited, and a reading worth a look or a problem is told to the window.
+    /// Never touches the print.
+    async fn camera_look(&self, request: &StillRequest, sha256: &str) {
+        let Ok(settings) = self.inner.modeler.settings() else {
+            return;
+        };
+        let camera = &settings.camera;
+        let Some(provider) = settings.provider.clone() else {
+            return;
+        };
+        if !camera.enabled || !camera.ai_check || !crate::review::offered(provider.kind) {
+            return;
+        }
+        let data = self.inner.data.clone();
+        let job_id = request.job_id.clone();
+        let Some(done) = blocking({
+            let (data, job_id) = (data.clone(), job_id.clone());
+            move || camera_stills::looks(&data, &job_id)
+        })
+        .await
+        else {
+            return;
+        };
+        let budget = camera.ai_checks_per_print;
+        if !camera_check::due(
+            request.moment,
+            request.layer,
+            request.total_layers,
+            done,
+            budget,
+        ) {
+            return;
+        }
+        let Ok(job) = self.inner.prints.job(&job_id) else {
+            return;
+        };
+        let Some(entries) = blocking({
+            let (data, job_id) = (data.clone(), job_id.clone());
+            move || camera_stills::entries(&data, &job_id)
+        })
+        .await
+        else {
+            return;
+        };
+        let Some(at) = entries.iter().position(|entry| entry.sha256 == sha256) else {
+            return;
+        };
+        let overview: Vec<StillEntry> = if request.moment == camera_stills::Moment::End {
+            let earlier = &entries[..at];
+            camera_check::overview_picks(earlier)
+                .into_iter()
+                .map(|n| earlier[n].clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let pictures = Box::pin(self.look_pictures(&job_id, sha256, &overview)).await;
+        let Some((now, sent_side, overview_png)) = pictures else {
+            self.camera_audit(
+                "look",
+                Some(sha256.to_owned()),
+                "not_sent",
+                serde_json::json!({"job": job_id, "why": "the picture could not be drawn again"}),
+            );
+            return;
+        };
+        let sent_bytes = now.len() as u64;
+        let mut images = vec![("now".to_owned(), now)];
+        let overview_stills = match overview_png {
+            Some(png) => {
+                images.push(("overview".to_owned(), png));
+                overview.len()
+            }
+            None => 0,
+        };
+        let text = camera_check::input_text(
+            request.moment,
+            request.layer,
+            request.total_layers,
+            overview_stills,
+        );
+        let model = LookModel {
+            kind: provider.kind,
+            model: provider.model.clone(),
+        };
+        let mut tried = 0;
+        let (outcome, reading, usage) = loop {
+            tried += 1;
+            let answer = Box::pin(self.look_once(&job, &model, &text, images.clone())).await;
+            let (outcome, reading, usage) = match answer {
+                Ok(answer) => {
+                    let (outcome, reading) = camera_check::outcome_of(&answer);
+                    (outcome, reading, answer.usage)
+                }
+                Err(_) => ("provider_error", None, serde_json::json!({})),
+            };
+            if outcome != "provider_error" || tried == 2 {
+                break (outcome, reading, usage);
+            }
+        };
+        let record = CheckRecord {
+            outcome: outcome.to_owned(),
+            reading,
+            provider: provider.kind.as_str().to_owned(),
+            model: provider.model.clone(),
+            sent_side,
+            sent_bytes,
+            overview_stills: overview_stills as u32,
+            usage,
+            at_ms: crate::util::now_ms(),
+        };
+        let kept = blocking({
+            let (data, job_id, sha256, record) = (
+                data.clone(),
+                job_id.clone(),
+                sha256.to_owned(),
+                record.clone(),
+            );
+            move || camera_stills::record_look(&data, &job_id, &sha256, record)
+        })
+        .await
+        .unwrap_or(false);
+        self.camera_audit(
+            "look",
+            Some(sha256.to_owned()),
+            outcome,
+            serde_json::json!({
+                "job": job_id,
+                "tried": tried,
+                "kept": kept,
+                "provider": record.provider,
+                "model": record.model,
+                "sent_side": sent_side,
+                "sent_bytes": sent_bytes,
+                "overview_stills": overview_stills,
+                "reading": record.reading.as_ref().map(|r| (r.reading.clone(), r.kind.clone())),
+            }),
+        );
+        let worth_telling = record.reading.as_ref().is_some_and(|r| r.reading != "fine");
+        if kept && worth_telling {
+            let _ = self.inner.events.send(crate::printing::CoreEvent::Print {
+                job_id: job.id.clone(),
+                project_id: job.project_id.clone(),
+                simulated: false,
+                event: crate::printing::PrintEvent::CameraLook {
+                    sha256: sha256.to_owned(),
+                    look: camera_stills::Look::of(record),
+                },
+            });
+        }
+    }
+
+    /// The pictures of a look: the still drawn again as a PNG of
+    /// [`camera_check::CHECK_SIDE`] pixels, smaller until it fits under
+    /// [`camera_check::MAX_SENT_BYTES`], with the long side it has; and for the end's look the
+    /// overview of the earlier stills, three by three, drawn the same way.
+    async fn look_pictures(
+        &self,
+        job_id: &str,
+        sha256: &str,
+        overview: &[StillEntry],
+    ) -> Option<(Vec<u8>, u32, Option<Vec<u8>>)> {
+        let data = self.inner.data.clone();
+        let normal = |sha: String| {
+            let (data, job_id) = (data.clone(), job_id.to_owned());
+            blocking(move || camera_stills::normal_form(&data, &job_id, &sha))
+        };
+        let now = normal(sha256.to_owned()).await.flatten()?;
+        let (now, side) = self.fitted(vec![now.bytes]).await?;
+        let mut tiles = Vec::new();
+        for entry in overview {
+            if let Some(Some(drawn)) = normal(entry.sha256.clone()).await {
+                tiles.push(drawn.bytes);
+            }
+        }
+        let overview = if tiles.len() >= 2 && tiles.len() == overview.len() {
+            self.fitted(tiles).await.map(|(png, _)| png)
+        } else {
+            None
+        };
+        Some((now, side, overview))
+    }
+
+    /// One picture, or tiles laid out in one, drawn again at the check's sides in turn until
+    /// its PNG fits; the PNG and its long side.
+    async fn fitted(&self, pictures: Vec<Vec<u8>>) -> Option<(Vec<u8>, u32)> {
+        let jobs = self.inner.modeler.jobs();
+        let scope = crate::jobs::JobScope::default();
+        for side in camera_check::CHECK_SIDES {
+            let sides = Sides {
+                side,
+                fine_side: side,
+                preview_side: side,
+            };
+            let drawn = if pictures.len() == 1 {
+                crate::redraw::redraw(jobs, &scope, pictures[0].clone(), sides).await
+            } else {
+                crate::redraw::redraw_tiles(
+                    jobs,
+                    &scope,
+                    pictures.clone(),
+                    camera_check::OVERVIEW_COLUMNS,
+                    sides,
+                )
+                .await
+            };
+            let drawn = drawn.ok()?;
+            if drawn.preview.bytes.len() <= camera_check::MAX_SENT_BYTES {
+                let long = drawn.preview.width.max(drawn.preview.height);
+                return Some((drawn.preview.bytes, long));
+            }
+        }
+        None
+    }
+
+    /// One request of a look, on the review path: the fixed instructions, the text and the
+    /// pictures, nothing else; stopped after [`LOOK_WALL`].
+    async fn look_once(
+        &self,
+        job: &crate::printing::PrintJob,
+        model: &LookModel,
+        text: &str,
+        images: Vec<(String, Vec<u8>)>,
+    ) -> Result<ReviewAnswer, CoreError> {
+        let inner = &self.inner;
+        let chat_id = inner.store.version_chat(&job.project_id, job.version)?;
+        let run_id = crate::util::new_id();
+        let grant = inner
+            .egress
+            .begin_run_with_effort(
+                &run_id,
+                Some(&job.project_id),
+                model.kind,
+                &model.model,
+                None,
+                Some(Effort::Low),
+            )
+            .await?;
+        let request = RunRequest {
+            run_id: run_id.clone(),
+            project_id: job.project_id.clone(),
+            chat_id,
+            provider: model.kind,
+            model: model.model.clone(),
+            base_url: grant.base_url.to_owned(),
+            egress_token: grant.token,
+            history: Vec::new(),
+            user_text: String::new(),
+            max_turns: 1,
+            research: serde_json::Value::Null,
+            research_tools: false,
+            web: None,
+            max_output_tokens: camera_check::CHECK_MAX_TOKENS.min(grant.max_output_tokens),
+            brief: None,
+            review: Some(ReviewInput {
+                instructions: camera_check::CAMERA_CHECK_PROMPT.to_owned(),
+                text: text.to_owned(),
+                images,
+            }),
+            pictures: crate::agent::RunPictures::default(),
+        };
+        let run = match inner.supervisor.start_review(request) {
+            Ok(run) => run,
+            Err(error) => {
+                inner.egress.end_run(&run_id);
+                return Err(error.into());
+            }
+        };
+        let cancel = run.cancel_handle();
+        let wait = run.wait();
+        tokio::pin!(wait);
+        let answered = tokio::select! {
+            answered = &mut wait => Some(answered),
+            () = tokio::time::sleep(LOOK_WALL) => {
+                cancel.cancel();
+                let _ = wait.await;
+                None
+            }
+        };
+        inner.egress.end_run(&run_id);
+        match answered {
+            Some(Ok(answer)) if !answer.cancelled => Ok(answer),
+            Some(Ok(_)) | None => Err(CoreError::Setup("the look was stopped".to_owned())),
+            Some(Err(error)) => Err(error.into()),
+        }
+    }
+
+    /// Keeps `png` as a still of a print, drawn again as the camera's are; its hash.
+    #[cfg(test)]
+    #[allow(clippy::expect_used)]
+    pub(crate) async fn camera_keep_for_tests(
+        &self,
+        request: &StillRequest,
+        png: Vec<u8>,
+    ) -> String {
+        let drawn = crate::redraw::redraw(
+            self.inner.modeler.jobs(),
+            &crate::jobs::JobScope::default(),
+            png,
+            crate::attachments::SIDES,
+        )
+        .await
+        .expect("drawn again");
+        let sha256 = drawn.normal.sha256.clone();
+        let kept = camera_stills::keep(&self.inner.data, request, &drawn).expect("kept");
+        assert!(kept, "a new still is kept");
+        sha256
+    }
+
+    /// The AI check of a still kept, as the camera's queue runs it after the still.
+    #[cfg(test)]
+    pub(crate) async fn camera_look_for_tests(&self, request: &StillRequest, sha256: &str) {
+        Box::pin(self.camera_look(request, sha256)).await;
     }
 
     /// The decoder, the helper and the printer, checked before the camera is asked.

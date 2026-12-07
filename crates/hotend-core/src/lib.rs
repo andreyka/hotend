@@ -33,6 +33,9 @@ pub mod brief;
 #[cfg(test)]
 mod brief_flow_tests;
 pub mod camera;
+pub mod camera_check;
+#[cfg(test)]
+mod camera_look_tests;
 pub mod camera_stills;
 #[cfg(feature = "camera-test")]
 pub mod camera_test;

@@ -354,3 +354,35 @@ fn the_stills_of_the_jobs_named_are_removed_and_a_bad_name_removes_nothing() {
         "another job keeps its own"
     );
 }
+
+#[test]
+fn a_look_is_kept_with_its_still_counted_for_the_print_and_shown() {
+    let (_dir, data) = data();
+    let first = redrawn(1);
+    keep(&data, &request(J1, Moment::FirstLayer, 2), &first).unwrap();
+    assert_eq!(looks(&data, J1).unwrap(), 0);
+    let look = crate::camera_check::CheckRecord {
+        outcome: "ok".to_owned(),
+        reading: Some(crate::camera_check::Reading {
+            reading: "worth_a_look".to_owned(),
+            kind: "warping".to_owned(),
+            sentence: "A corner may be lifting.".to_owned(),
+        }),
+        provider: "anthropic".to_owned(),
+        model: "m".to_owned(),
+        sent_side: 1024,
+        sent_bytes: 900_000,
+        overview_stills: 0,
+        usage: serde_json::json!({}),
+        at_ms: 5,
+    };
+    assert!(record_look(&data, J1, &first.normal.sha256, look.clone()).unwrap());
+    assert_eq!(looks(&data, J1).unwrap(), 1);
+    let shown = list(&data, J1).unwrap();
+    let seen = shown.stills[0].look.clone().unwrap();
+    assert_eq!(seen.outcome, "ok");
+    assert_eq!(seen.reading.unwrap().kind, "warping");
+    // A still the print no longer keeps keeps no look, and it is not counted.
+    assert!(!record_look(&data, J1, &redrawn(2).normal.sha256, look).unwrap());
+    assert_eq!(looks(&data, J1).unwrap(), 1);
+}

@@ -26,6 +26,12 @@ A grey picture of more than 8 bits (16-bit PNG and the like) is scaled to 8 bits
 its pixels use, so that it is not clipped to white.
 
 A refusal is one of `REFUSALS` and carries no text from the file; the core words it.
+
+With `tiles` (2 to 16 files) and `columns`, each file is read as above and the pictures are
+laid out in one, left to right and top to bottom in the order given, in rows of `columns`,
+each reduced to the same width and parted by a thin white gap of `TILE_GAP` pixels; nothing
+else is drawn. The laid-out picture is then written in the forms as one picture is. A tile
+that is refused refuses the whole.
 """
 
 from __future__ import annotations
@@ -38,6 +44,8 @@ from pathlib import Path
 NORMAL_NAME = "normal.jpg"
 FINE_NAME = "fine.jpg"
 PREVIEW_NAME = "preview.png"
+# The white gap between laid-out tiles, in pixels.
+TILE_GAP = 4
 # The formats a picture is read as, by Pillow's name, and how the result names them. A JPEG
 # that holds several pictures (MPO) is opened by the JPEG reader and named MPO after.
 FORMATS = {"JPEG": "jpeg", "MPO": "jpeg", "PNG": "png", "WEBP": "webp", "GIF": "gif"}
@@ -190,14 +198,39 @@ def _write_jpeg(image, path: Path, request, cap: int, samplings) -> tuple[int, i
     raise _Refused("too_busy")
 
 
+def _laid_out(pictures: list, columns: int, side: int):
+    """The pictures in rows of `columns`, each `side`-wide share of the width, on white."""
+    from PIL import Image
+
+    width = max(1, (side - TILE_GAP * (columns - 1)) // columns)
+    tiles = [_fit(picture, max(picture.size) * width // max(1, picture.size[0]))
+             for picture in pictures]
+    height = max(tile.size[1] for tile in tiles)
+    rows = -(-len(tiles) // columns)
+    canvas = Image.new("RGB", (columns * width + TILE_GAP * (columns - 1),
+                               rows * height + TILE_GAP * (rows - 1)), (255, 255, 255))
+    for index, tile in enumerate(tiles):
+        row, column = divmod(index, columns)
+        canvas.paste(tile, (column * (width + TILE_GAP), row * (height + TILE_GAP)))
+    return canvas
+
+
 def run_picture(request, job_dir: Path, timings: dict, result: dict) -> dict:
     from .context import resolve_inside
 
     started = time.perf_counter()
-    source = resolve_inside(job_dir, request.input_path, "input_path")
+    if request.tiles is None:
+        sources = [resolve_inside(job_dir, request.input_path, "input_path")]
+    else:
+        sources = [resolve_inside(job_dir, tile, "tiles") for tile in request.tiles]
     result.update({"picture": None, "picture_refused": None})
     try:
-        upright, source_format, animated = _decode(request, source)
+        decoded = [_decode(request, source) for source in sources]
+        if request.tiles is None:
+            upright, source_format, animated = decoded[0]
+        else:
+            upright = _laid_out([one[0] for one in decoded], request.columns, request.side)
+            source_format, animated = decoded[0][1], False
     except _Refused as refused:
         result["picture_refused"] = refused.reason
         return result

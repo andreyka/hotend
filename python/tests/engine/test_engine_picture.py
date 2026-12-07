@@ -354,3 +354,49 @@ def test_a_grey_picture_of_16_bits_keeps_its_gradient(tmp_path):
                                    for x in (1, w // 2, w - 2))
             assert left < 30 and 100 < middle < 160 and right > 225, (
                 name, drawn_name, left, middle, right)
+
+
+def test_tiles_are_laid_out_in_rows_in_their_order_with_a_thin_white_gap(tmp_path):
+    colours = [(200, 30, 30), (30, 200, 30), (30, 30, 200), (220, 220, 30), (30, 220, 220)]
+    job_dir = prepare_job(tmp_path / "tiles", {
+        "op": "picture", "input_path": "unused.bin", "side": 304, "fine_side": 304,
+        "preview_side": 304, "quality": 95, "tiles": [f"tile-{n}.bin" for n in range(5)],
+        "columns": 3})
+    for n, colour in enumerate(colours):
+        (job_dir / f"tile-{n}.bin").write_bytes(_encoded(Image.new("RGB", (160, 90), colour), "PNG"))
+    job = run_worker(job_dir)
+    assert job.returncode == 0, job.stderr
+    out = job.result["picture"]
+    # Three columns of 98 pixels and two gaps of 4; two rows of 55 (98 * 90 / 160) and a gap.
+    assert (out["width"], out["height"]) == (302, 114)
+    preview = Image.open(job_dir / "preview.png").convert("RGB")
+    assert preview.size == (302, 114)
+
+    def near(pixel, colour):
+        return all(abs(a - b) < 30 for a, b in zip(pixel, colour, strict=True))
+
+    centres = [(49, 27), (151, 27), (253, 27), (49, 86), (151, 86)]
+    for centre, colour in zip(centres, colours, strict=True):
+        assert near(preview.getpixel(centre), colour), (centre, preview.getpixel(centre))
+    # The gap and the empty last cell are white.
+    assert near(preview.getpixel((99, 27)), (255, 255, 255))
+    assert near(preview.getpixel((253, 86)), (255, 255, 255))
+
+
+def test_a_refused_tile_refuses_the_whole_and_tiles_need_columns(tmp_path):
+    job_dir = prepare_job(tmp_path / "bad", {
+        "op": "picture", "input_path": "unused.bin", "side": 96, "fine_side": 96,
+        "preview_side": 32, "tiles": ["a.bin", "b.bin"], "columns": 2})
+    (job_dir / "a.bin").write_bytes(_encoded(Image.new("RGB", (40, 30), (9, 9, 9)), "PNG"))
+    (job_dir / "b.bin").write_bytes(b"not a picture")
+    job = run_worker(job_dir)
+    assert job.returncode == 0, job.stderr
+    assert job.result["picture"] is None
+    assert job.result["picture_refused"] == "format"
+    for bad in ({"tiles": ["a.bin", "b.bin"]}, {"columns": 2},
+                {"tiles": ["a.bin", "b.bin"], "columns": 3}, {"tiles": ["a.bin"], "columns": 1}):
+        job_dir = prepare_job(tmp_path / f"bad-{len(str(bad))}", {
+            "op": "picture", "input_path": "a.bin", "side": 96, "fine_side": 96,
+            "preview_side": 32, **bad})
+        job = run_worker(job_dir)
+        assert job.result["error"]["type"] == "bad_request", bad

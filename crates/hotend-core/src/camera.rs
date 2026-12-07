@@ -83,6 +83,10 @@ pub struct CameraDecoder {
     pub notice: String,
     /// Whether the decode helper sits beside the application.
     pub helper_found: bool,
+    /// What one look of the AI check costs with the model chosen now
+    /// ([`crate::camera_check::cost_sentence`]); none without a chosen model that takes
+    /// pictures.
+    pub look_cost: Option<String>,
 }
 
 impl CameraDecoder {
@@ -92,6 +96,7 @@ impl CameraDecoder {
             file: OPENH264_FILE.to_owned(),
             notice: CISCO_NOTICE.to_owned(),
             helper_found: helper_path().is_ok(),
+            look_cost: None,
         }
     }
 }

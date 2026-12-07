@@ -229,12 +229,21 @@ class PictureRequest(_Request):
     # to fit.
     max_bytes: int = Field(default=1536 * 1024, ge=64 * 1024, le=16 * 1024 * 1024)
     fine_max_bytes: int = Field(default=3 * 1024 * 1024, ge=64 * 1024, le=16 * 1024 * 1024)
+    # Several pictures laid out in one, in rows of `columns`, in the order given (the
+    # overview of a print's camera pictures); `input_path` is then not read.
+    tiles: list[Annotated[str, Field(min_length=1, max_length=200)]] | None = Field(
+        default=None, min_length=2, max_length=16)
+    columns: int | None = Field(default=None, ge=1, le=4)
     limits: Limits = Limits()
 
     @model_validator(mode="after")
     def _ordered_sides(self) -> PictureRequest:
         if not self.preview_side <= self.side <= self.fine_side:
             raise ValueError("the sides are preview_side <= side <= fine_side")
+        if (self.tiles is None) != (self.columns is None):
+            raise ValueError("tiles and columns come together")
+        if self.tiles is not None and self.columns is not None and self.columns > len(self.tiles):
+            raise ValueError("more columns than tiles")
         return self
 
 

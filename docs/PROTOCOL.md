@@ -48,7 +48,8 @@ Every file path a child reports is relative to its job folder; the core rejects 
   camera/<job id>/                  the camera's stills of a followed print: <sha256>.jpg
                                     (the normal form), <sha256>.preview.png and index.json
                                     (the stills, failed check-ins in a row, whether the
-                                    camera rests); `hotend_core::camera_stills`
+                                    camera rests, each still's AI check look and how many
+                                    looks the print had); `hotend_core::camera_stills`
   codecs/openh264/                  the camera's video decoder, Cisco's
                                     libopenh264-2.7.0-linux64.8.so, only after the person fetched
                                     it; used only while its SHA-256 is the one pinned in
@@ -3485,6 +3486,36 @@ Every check-in is audited (kind `camera`, name `still`: the job, the moment, the
 for a failure, why). Hotend never pauses, stops or changes a print because of the camera.
 The printer's own timelapse file is not fetched.
 
+**The AI check** (`hotend_core::camera_check`). After a still is kept, it goes to the
+person's own model for a look when the camera and its AI check are on
+(`settings.camera.ai_check`, on by default; the switch in Settings is the only standing
+agreement), a provider and model are chosen and the provider takes pictures (those
+`review::offered` names). Nothing else asks: no look without a kept still, and a print gets at
+most `ai_checks_per_print` looks (3, 5 or 10). The last of them is kept for the print's end;
+the others go to the first layer and then to the layers `k / (n - 1)` of the print (`due`);
+without layer counts only the first layer and the end get one. A look is one request on the
+review path (`review.run`): the fixed instructions (`camera_check_prompt.txt`), a short text
+naming the moment and the layer, and the still drawn again as a PNG of 1024 pixels on its long
+side; a PNG over 2 MB is drawn again at 896, 768, 640 and 512 pixels until it fits, and the
+record says the side and the bytes sent. The check sees that picture, not the camera's own.
+The end's look adds a second picture: up to nine earlier stills of the print, evenly spread in
+time with the first and the last of them always among them, laid out three by three, left to
+right and top to bottom, parted by thin white gaps and drawn again the same way (the engine's
+picture op with `tiles` and `columns`); the text says so. Effort `low`, at most 1,000 tokens,
+no tool, stopped after 180 seconds. The answer must be one JSON object `{reading, kind,
+sentence}` and nothing else (`reading` is `fine`, `worth_a_look` or `problem`; `kind` one of
+`nothing_wrong`, `not_sticking`, `spaghetti`, `warping`, `stringing`, `blob`, `layer_shift`,
+`nothing_printed`, `other`); an unknown field, reading or kind makes it `unreadable`. The
+sentence is cleaned to one plain line of at most 160 characters and shown in quotes as the
+model's words. A refused or cut answer gives no reading. A look whose provider failed is tried
+once more. Each look is kept with its still (`outcome`, `reading`, `provider`, `model`,
+`sent_side`, `sent_bytes`, `overview_stills`, `usage`, `at_ms`), counted for the print and
+audited in one line (kind `camera`, name `look`); a still that could not be drawn again sends
+nothing and is audited as `not_sent`. A reading that is not `fine` is told to the window as the
+print event `camera_look`. A reading never pauses, stops or changes a print. The window shows
+what one look costs (`camera_decoder_status`, `look_cost`): at most so much at Anthropic's list
+prices for an Anthropic model whose price Hotend knows, else the tokens it sends and receives.
+
 Camera pictures can show part of the room around the printer, so they never outlive what
 they belong to: `print_camera_pictures_delete` removes a print's, and whatever deletes print
 jobs (a project's delete, when Hotend has one) must call `camera_stills::remove_for_jobs`
@@ -3568,11 +3599,11 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `print_history` | `printer_id`, `plate_type`, `material_id` | `PrintHistory {printer_id, plate_type, material_id, min_level, proven_level, reports, newest_day, reset_at_ms, reset_day}`: the sticking history of that printer, plate and material (docs/PRINT_SETTINGS.md, "Print history"); a plan takes only `min_level` from it, so a report that leaves the floor where it was changes no plan, and `proven_level` is shown, never given to the rules; `invalid_input` (naming the field) for an id that is not 1 to 64 lower-case letters, digits, dashes or underscores |
 | `print_history_reset` | the same three ids | `PrintHistory` after a restart: reports made before it no longer raise the sticking level; they are kept, and the restart is audited (`print`/`history_reset`). Not a tool of the assistant |
 | `print_outcome_record` | `job_id`, `PrintOutcomeInput {outcome, defects, rows, words}` | `PrintJob` with the report added (section 8.2, "Reports of a print"); `invalid_input`, naming the field first, for a report the job does not take. Not a tool of the assistant |
-| `camera_decoder_status` | | `CameraDecoder {status, file, notice, helper_found}`: `status` is `not_fetched`, `ready` (the file under `<data>/codecs/openh264/` hashes to the SHA-256 Hotend pins), `differs` (a file whose hash differs; never loaded) or `not_available` (no decoder is pinned for this system; Linux x86-64 only so far), hashed at each call; `file` is the file Hotend fetches; `notice` is Cisco's sentence to show wherever the decoder is controlled; `helper_found` whether the decode helper is installed. Not granted to the window yet |
-| `camera_decoder_remove` | | `CameraDecoder`: removes the fetched decoder file and nothing else; audited (kind `camera`). Not granted to the window yet |
-| `camera_take_picture` | | `CameraPicture {width, height, preview_png_base64, taken_at_ms}`: one still from the printer's camera now, taken over the printer's own network, decoded by the helper in the sandbox and drawn again as a picked picture is; stored nowhere and sent nowhere; audited (kind `camera`, the preview's hash). Refused (`not_configured`, said as it is) while the camera is off in the settings, the decoder is not ready, the helper is missing, no printer is linked or its status is not being read. Not granted to the window yet |
-| `print_camera_pictures` | `job_id` | `PrintCameraPictures {job_id, stills: [{sha256, width, height, moment, layer, total_layers, taken_at_ms, preview_png_base64}], rested}`: the camera's stills of a print, oldest first; `moment` is `first_layer`, `interval`, `last_layer` or `end`; a still whose preview is gone or not what the index says is left out. Refused for a job that does not exist. Not granted to the window yet |
-| `print_camera_pictures_delete` | `job_id` | `PrintCameraPictures` (empty): removes every still of the print and the camera's record of it; audited (kind `camera`). Not granted to the window yet |
+| `camera_decoder_status` | | `CameraDecoder {status, file, notice, helper_found, look_cost}`: `status` is `not_fetched`, `ready` (the file under `<data>/codecs/openh264/` hashes to the SHA-256 Hotend pins), `differs` (a file whose hash differs; never loaded) or `not_available` (no decoder is pinned for this system; Linux x86-64 only so far), hashed at each call; `file` is the file Hotend fetches; `notice` is Cisco's sentence to show wherever the decoder is controlled; `helper_found` whether the decode helper is installed; `look_cost` what one look of the AI check costs with the model chosen now (`null` without a chosen model that takes pictures) |
+| `camera_decoder_remove` | | `CameraDecoder`: removes the fetched decoder file and nothing else; audited (kind `camera`) |
+| `camera_take_picture` | | `CameraPicture {width, height, preview_png_base64, taken_at_ms}`: one still from the printer's camera now, taken over the printer's own network, decoded by the helper in the sandbox and drawn again as a picked picture is; stored nowhere and sent nowhere; audited (kind `camera`, the preview's hash). Refused (`not_configured`, said as it is) while the camera is off in the settings, the decoder is not ready, the helper is missing, no printer is linked or its status is not being read |
+| `print_camera_pictures` | `job_id` | `PrintCameraPictures {job_id, stills: [{sha256, width, height, moment, layer, total_layers, taken_at_ms, preview_png_base64, look}], rested}`: the camera's stills of a print, oldest first; `moment` is `first_layer`, `interval`, `last_layer` or `end`; `look` is the AI check's look at the still (`{outcome, reading: {reading, kind, sentence} \| null, model, overview_stills, at_ms}`) or `null`; a still whose preview is gone or not what the index says is left out. Refused for a job that does not exist |
+| `print_camera_pictures_delete` | `job_id` | `PrintCameraPictures` (empty): removes every still of the print and the camera's record of it, its looks with it; audited (kind `camera`) |
 | `handoff_status` | | `HandOffStatus {host, chosen, folder, windows_folder, problem, opener, opens}`: the Bambu Connect hand-off as it is set up now |
 | `print_project_make` | `project_id`, `version: Option`, `plate: Option` | `EditableProject` (section 8.2) |
 | `print_projects` | `project_id` | `Vec<EditableProject>`, newest first |
@@ -3806,7 +3837,8 @@ streams; the job runner's notices inside a run are among them), and `{"channel":
 "project_id", "simulated", "event": PrintEvent}` with `PrintEvent` one of `{"type": "status",
 "job": PrintJob}`, `{"type": "phase", "phase", "headline"}`, `{"type": "progress", "percent",
 "remaining_minutes"}`, `{"type": "problem", "problem": {message, raw_code, meaning, blocking,
-help_url}}`. A receiver that falls behind loses old events; `print_status` always has the
+help_url}}`, `{"type": "camera_look", "sha256", "look"}` (a look of the camera's AI check that
+is not `fine`; `look` as in `print_camera_pictures`). A receiver that falls behind loses old events; `print_status` always has the
 current state.
 
 `Core::downgrade()` gives a `WeakCore` (`upgrade() -> Option<Core>`). `Core::tool_specs()` is

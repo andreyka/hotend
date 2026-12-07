@@ -1633,6 +1633,8 @@ mod tests {
         let crashes = tmp.path().join("crashes");
         let mut crash = report(&new_id());
         let request = EngineRequest::Picture(crate::engine::PictureRequest {
+            tiles: None,
+            columns: None,
             input_path: "input.bin".into(),
             side: 1568,
             fine_side: 2576,
