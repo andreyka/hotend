@@ -609,10 +609,29 @@ pub fn corpus() -> Vec<(String, PlanInputs)> {
         inputs
     });
     push("blocked/tpu-85a", inputs_with_material(sleeve(), "tpu-85a"));
-    push("blocked/tpu-in-ams", {
+    push("placed/tpu-in-ams", {
         let mut inputs = sleeve();
         let spool = Spool {
             slot: SpoolSlot::Ams(2),
+            ..inputs.setup.spools()[0].clone()
+        };
+        inputs.setup = Setup::new(Some(PlateType::TexturedPei), vec![spool]).unwrap();
+        inputs
+    });
+    push("placed/tpu-on-auxiliary-holder", {
+        let mut inputs = sleeve();
+        let spool = Spool {
+            slot: SpoolSlot::ExternalAuxiliary,
+            ..inputs.setup.spools()[0].clone()
+        };
+        inputs.setup = Setup::new(Some(PlateType::TexturedPei), vec![spool]).unwrap();
+        inputs
+    });
+    // A rigid material may sit on the outside holder of the main nozzle too.
+    push("pla-on-outside-holder", {
+        let mut inputs = rigid(calm());
+        let spool = Spool {
+            slot: SpoolSlot::ExternalMain,
             ..inputs.setup.spools()[0].clone()
         };
         inputs.setup = Setup::new(Some(PlateType::TexturedPei), vec![spool]).unwrap();

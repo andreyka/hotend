@@ -1023,9 +1023,9 @@
         "condition": null
       },
       {
-        "id": "spool.external",
+        "id": "spool.external_only",
         "class": 2,
-        "text": "This print uses your grey TPU from the outside holder of the main nozzle. In the send window choose the outside spool, not an AMS slot.",
+        "text": "Put your grey TPU on the outside holder of the main nozzle and set that holder to TPU on the printer. In the send window choose the outside spool, not an AMS slot.",
         "condition": null
       },
       {
@@ -1083,6 +1083,6 @@
     "print_rules": "2026-11-18.1",
     "print_cards": "2026-11-18.3",
     "intents": "2026-11-18.1",
-    "sentences": "2026-11-18.6"
+    "sentences": "2026-12-07.1"
   }
 }

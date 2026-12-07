@@ -263,7 +263,6 @@ holds the question.
 | `spool_not_chosen` | several spools hold the material and none is chosen | `question.spool_choice` |
 | `plate_material_conflict` | the card refuses the material on this plate (PLT-1) | |
 | `material_not_printable` | a flexible filament of 85A or softer with a nozzle of 0.4 mm or less (MAT-2) | |
-| `material_not_allowed` | a flexible filament that is not on the outside holder of the main nozzle (MAT-2) | |
 | `nozzle_choice_unproven` | the spool feeds the auxiliary nozzle, or its slot is unknown to the printer data (NOZ-1) | |
 | `nozzle_size_unproven` | the baseline first layer (0.2 mm high, 0.5 mm wide) is not one the fitted nozzle prints | |
 | `bed_limit_below_window` | the printer's or the filament's highest bed temperature lies below the low end of the card's window for this plate: no bed temperature is both inside the window and allowed | |
@@ -457,6 +456,19 @@ warning `bed_limited`; `derived.bed_window_c` is then `[low end of the card's wi
 A limit below the low end blocks the plan (`bed_limit_below_window`). `verify` checks both bed
 temperatures against the card's own window, not against a window the plan states.
 
+### Feed (FEED-1)
+
+A card whose feed is the outside holder of the main nozzle (`feed = "external_main"`: TPU) is
+planned on that holder, wherever the stored spool position puts the spool, an AMS slot or the
+auxiliary holder. No plan is refused for the stored position: the person need not tell Hotend
+first. The spool decision then names the card (`CARD`, source `rule`, basis `sourced`) with
+the sentence `setup.spool.card`, the plan carries the note `spool_placed_by_card`, and
+`plan.settings` hold the position really planned (`filament.spool` is `external_main`). For
+every such card, moved or not, the list line is `spool.external_only`: put the spool on the
+outside holder of the main nozzle and set that holder to the material on the printer. The
+slicer layer still checks the job it is given (`material_not_allowed` of
+`hotend-slicer`), which a plan made this way passes.
+
 ### Print cards
 
 `data/print-cards.toml` has one card per material family (PLA, PETG, TPU, ABS, ASA; a pytest
@@ -464,7 +476,7 @@ checks this against `hotend_fit.materials`). A card gives, per plate, the status
 `warning`, `refused`), the bed pair at level 0 and from level 1, the window a bed temperature
 may be moved in, and whether glue is needed; and per level the first layer speeds and the aux
 fan cap. It also gives the warp class, the fan delay, the brim gap, the vent mark, the feed
-(any slot, or the outside holder of the main nozzle), flow and outer wall caps, grades by
+(any slot, or the outside holder of the main nozzle: FEED-1 below), flow and outer wall caps, grades by
 Shore hardness, the steepest overhang the family prints without support (`max_overhang_deg`;
 the ceiling of the support threshold is 90 minus it), and the ids of its list lines. Cards for
 ABS and ASA are marked unproven: the plan carries the warning `settings_not_proven`.
@@ -569,7 +581,7 @@ person's label of a proven print is shown beside the plan by the core, never ins
 | Class | Lines |
 | --- | --- |
 | 1 | the plate to put on, glue (`glue.required`, `glue.none`, at level 3 `glue.allowed`), an unproven material |
-| 2 | the spool and its slot; for a flexible material `tpu.dry` (dry the spool, put it higher than the inlet) and, for the grades the card names (90A and softer, or unknown), `tpu.load` (load by hand; the printer cannot unload it) |
+| 2 | the spool and its slot (`spool.ams`, `spool.external`; for a material whose card allows only the outside holder of the main nozzle `spool.external_only`, which also says to set that holder to the material on the printer); for a flexible material `tpu.dry` (dry the spool, put it higher than the inlet) and, for the grades the card names (90A and softer, or unknown), `tpu.load` (load by hand; the printer cannot unload it) |
 | 3 | which file to open; the line for the editable project |
 | 4 | printer options (no sync, bed levelling, calibration) |
 | 5 | during the print: venting, watching the brim, few pieces |
@@ -648,6 +660,7 @@ the bed.
 | `supports_room` | note | supports are on: each piece keeps `[supports] reach_mm` (14 mm) to the edge of the reach and to every keep-out zone and twice it to every other piece, on top of its brim's room |
 | `supports_room_short` | note | in place of `supports_room`: the plate holds a supported piece too large for the supports' room, laid out alone with its brim's room only; supports near the edge may be incomplete; turn the part so that its overhang faces inward, or split it |
 | `level_3` | note | level 3 |
+| `spool_placed_by_card` | note | FEED-1: the card allows only the outside holder of the main nozzle (TPU) and the stored position is another (an AMS slot or the auxiliary holder): the plan puts the spool on the main holder and says so |
 | `dedicated_hotend` | note | a flexible material |
 | `flexible_hardness_unstated` | note | a flexible material whose hardness is not stated (Generic TPU): the note says which hardness the profile is meant for and that softer TPU is not supported yet (judgment); no rule that reads a hardness grade is applied |
 | `proven_baseline` | note | a proven baseline applies to the plate; the sentence names the day of the print |

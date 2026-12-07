@@ -9,7 +9,7 @@
 # a sentence that is missing here, unknown here, or has other places fails the load.
 
 schema = 1
-revision = "2026-11-18.6"
+revision = "2026-12-07.1"
 
 [word.plate]
 cool = "Cool Plate"
@@ -58,6 +58,7 @@ brown = "brown"
 "setup.plate" = "You told Hotend that the {plate} is on the bed."
 "setup.spool.ams" = "The print uses the {family} spool in slot {slot}."
 "setup.spool.external" = "The print uses the {family} spool on the outside holder of the main nozzle."
+"setup.spool.card" = "{family} is fed only from the outside holder of the main nozzle, so the print uses the {family} spool there, wherever the settings put it."
 "setup.nozzle" = "That spool feeds the main nozzle, the only one Hotend prints with for now."
 "setup.colour" = "The colour of the spool, so that the slicer shows the right filament."
 "intent.default" = "Nobody asked for anything special, so the balanced settings are used."
@@ -163,7 +164,6 @@ spool_not_chosen = "More than one loaded spool is {family}. Choose the spool for
 plate_material_conflict = "{family} must not be printed on the {plate}. Put the Textured PEI plate on and tell Hotend."
 plate_unmeasured_for_material = "Generic TPU is measured on the Textured PEI Plate only; choose that plate for this print."
 material_not_printable = "Flexible filament as soft as {shore}A cannot be printed with a {nozzle} mm nozzle. Use a 90A or 95A filament."
-material_not_allowed = "{family} can only be fed from the outside holder of the main nozzle, not from the AMS. Put the spool there and tell Hotend."
 nozzle_choice_unproven = "This spool feeds the auxiliary nozzle, and Hotend has not proven prints on that nozzle yet. Load the filament so that it feeds the main nozzle."
 nozzle_size_unproven = "Hotend's print settings are proven for the 0.4 mm nozzle only, and this printer is set up with a {nozzle} mm nozzle. Fit the 0.4 mm nozzle and choose it in the printer settings."
 bed_limit_below_window = "{family} needs a bed of at least {low} C on the {plate}, and the printer or this filament allows {limit} C at most. Use a plate this filament can be printed on, or correct the bed limit in the printer data."
@@ -185,6 +185,7 @@ chamber_fan = "During the first layer the printer runs its chamber fan at half s
 supports_room = "Supports need room: each piece is kept {reach} mm from the edge of the printable area and from the parts of the bed the printer keeps free, and {between} mm from other pieces, so fewer pieces fit on a plate."
 supports_room_short = "This piece is too large for the room its supports need, so it is laid out alone on its own plate with only its brim's room. The slicer cuts supports off at the edge of the printable area without saying so, so supports near the edge may be incomplete. What can be done: turn the part so that its overhang faces inward, or split it."
 level_3 = "The settings are at their safest. Wash the plate, check which plate is on the bed, use glue where the plate allows it, and run the printer's calibration."
+spool_placed_by_card = "{family} is fed only from the outside holder of the main nozzle, so Hotend plans this print with the spool there, not where the settings put it."
 dedicated_hotend = "The vendor recommends a hot end kept for flexible filament."
 # The preset states no hardness; that it is meant for TPU of about 95A is a judgment.
 flexible_hardness_unstated = "This TPU profile is meant for TPU of about 95A; softer TPU (90A, 85A) is not supported yet."
@@ -368,6 +369,11 @@ text = "This print uses your {colour} {family} from slot {slot}. In the send win
 id = "spool.external"
 class = 2
 text = "This print uses your {colour} {family} from the outside holder of the main nozzle. In the send window choose the outside spool, not an AMS slot."
+
+[[line]]
+id = "spool.external_only"
+class = 2
+text = "Put your {colour} {family} on the outside holder of the main nozzle and set that holder to {family} on the printer. In the send window choose the outside spool, not an AMS slot."
 
 [[line]]
 id = "tpu.dry"

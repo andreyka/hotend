@@ -866,14 +866,21 @@ impl RuleBook {
             ];
             return self.blocked(Some(inputs), "material_not_printable", &filled, None);
         }
-        if card.feed == Feed::ExternalMain && spool.slot != SpoolSlot::ExternalMain {
-            return self.blocked(
-                Some(inputs),
-                "material_not_allowed",
-                &[("family", family_word)],
-                None,
-            );
-        }
+        // FEED-1: a material whose card allows only the outside holder of the main nozzle is
+        // planned on that holder, wherever the stored position puts the spool (an AMS slot or
+        // the auxiliary holder). The decision, a note and the list say so.
+        let placed_by_card =
+            card.feed == Feed::ExternalMain && spool.slot != SpoolSlot::ExternalMain;
+        let on_holder;
+        let spool = if placed_by_card {
+            on_holder = Spool {
+                slot: SpoolSlot::ExternalMain,
+                ..spool.clone()
+            };
+            &on_holder
+        } else {
+            spool
+        };
         // NOZ-1: only the main nozzle, and only a slot the printer data know.
         let feed = match inputs.printer.feed(spool.slot) {
             Some(feed) if feed.main => feed,
@@ -1024,10 +1031,18 @@ impl RuleBook {
             "setup.plate",
             &[("plate", plate_word)],
         )?;
-        let spool_why = Why {
-            source: spool_source,
-            rule: RuleId::Set1,
-            basis: Basis::Measured,
+        let spool_why = if placed_by_card {
+            Why {
+                source: Source::Rule,
+                rule: RuleId::Card,
+                basis: Basis::Sourced,
+            }
+        } else {
+            Why {
+                source: spool_source,
+                rule: RuleId::Set1,
+                basis: Basis::Measured,
+            }
         };
         match spool.slot {
             SpoolSlot::Ams(number) => draft.plain(
@@ -1044,7 +1059,11 @@ impl RuleBook {
                 Field::Spool,
                 Value::Slot(spool.slot),
                 spool_why,
-                "setup.spool.external",
+                if placed_by_card {
+                    "setup.spool.card"
+                } else {
+                    "setup.spool.external"
+                },
                 &[("family", family_word)],
             )?,
         };
@@ -2165,6 +2184,9 @@ impl RuleBook {
         if signature_differs {
             warnings.push(cat.notice("fit_signature_differs", &[])?);
         }
+        if placed_by_card {
+            notes.push(cat.notice("spool_placed_by_card", &[("family", family_word)])?);
+        }
         notes.push(cat.notice("chamber_fan", &[])?);
         if supports_on {
             let reach = data.supports.reach_mm;
@@ -2222,6 +2244,13 @@ impl RuleBook {
                     ("family", family_word),
                     ("slot", P::Whole(i64::from(number))),
                 ],
+                None,
+            )?,
+            // A material fed only from the outside holder of the main nozzle: where the spool
+            // goes, and that the printer must know the holder's material.
+            _ if card.feed == Feed::ExternalMain => list.add(
+                "spool.external_only",
+                &[("colour", colour_word), ("family", family_word)],
                 None,
             )?,
             _ => list.add(

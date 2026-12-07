@@ -180,7 +180,7 @@ fn the_phone_sleeve_of_tpu_90a() {
         [
             "plate.textured-pei",
             "glue.none",
-            "spool.external",
+            "spool.external_only",
             "tpu.dry",
             "tpu.load",
             "open_sliced",

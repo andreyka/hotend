@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use common::{
     agent, block, book, calm, corpus, everything, foot, gauge, generated, inputs, person, plan,
-    signature, token, value, whole, with_regions,
+    signature, sleeve, token, value, whole, with_regions,
 };
 use hotend_settings::RuleBook;
 use hotend_settings::bounds::{self, Kind};
@@ -17,7 +17,8 @@ use hotend_settings::explain::{DECISIONS, LINES, NOTICES};
 use hotend_settings::facts::{FitAtBed, FitSide, InnerLoop, OverhangRegion, PieceFacts};
 use hotend_settings::inputs::{History, PlanInputs, Setup, Spool};
 use hotend_settings::model::{
-    Envelope, Family, Field, Intent, PlateType, PrintPlan, ProcessPreset, Source, SpoolSlot, Value,
+    Envelope, Family, Field, Intent, PlateType, PrintPlan, ProcessPreset, RuleId, Source,
+    SpoolSlot, Value,
 };
 
 const RULES: &str = include_str!("../data/print-rules.toml");
@@ -1097,7 +1098,6 @@ fn what_cannot_be_printed_is_blocked_with_a_code_and_a_sentence() {
             Some("question.spool_choice"),
         ),
         ("blocked/tpu-85a", "material_not_printable", None),
-        ("blocked/tpu-in-ams", "material_not_allowed", None),
         ("blocked/auxiliary-nozzle", "nozzle_choice_unproven", None),
         ("blocked/other-nozzle", "nozzle_size_unproven", None),
         (
@@ -2444,4 +2444,76 @@ fn a_cards_refusal_needs_its_sentence_and_a_refused_plate() {
             .is_some_and(|error| error.contains("only a refused plate names a refusal")),
         "{error:?}"
     );
+}
+
+/// FEED-1: TPU's card allows only the outside holder of the main nozzle. A stored position in
+/// the AMS or on the auxiliary holder is planned on the main holder, never refused: the same
+/// settings as for the spool stored there, the spool decision owned by the card, a note, and
+/// the list line that says where the spool goes and that the printer must know its material.
+#[test]
+fn a_material_fed_only_from_the_main_holder_is_planned_there() {
+    let corpus = corpus();
+    let find = |name: &str| {
+        corpus
+            .iter()
+            .find(|(known, _)| known == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .1
+            .clone()
+    };
+    let stored = plan(&sleeve());
+    assert!(stored.blocked.is_none(), "{:?}", stored.blocked);
+    let stored_line = |plan: &PrintPlan| {
+        plan.checklist
+            .items
+            .iter()
+            .find(|item| item.id.starts_with("spool."))
+            .map(|item| (item.id, item.text.clone()))
+            .unwrap()
+    };
+    let (id, text) = stored_line(&stored);
+    assert_eq!(id, "spool.external_only");
+    assert!(
+        text.starts_with("Put your ")
+            && text.contains("on the outside holder of the main nozzle and set that holder to TPU on the printer."),
+        "{text}"
+    );
+    assert!(
+        !stored
+            .notes
+            .iter()
+            .any(|note| note.code == "spool_placed_by_card"),
+        "nothing was moved"
+    );
+    for name in ["placed/tpu-in-ams", "placed/tpu-on-auxiliary-holder"] {
+        let placed = plan(&find(name));
+        assert!(placed.blocked.is_none(), "{name}: {:?}", placed.blocked);
+        assert_eq!(
+            placed.value(Field::Spool),
+            Some(Value::Slot(SpoolSlot::ExternalMain)),
+            "{name}"
+        );
+        assert_eq!(placed.settings, stored.settings, "{name}");
+        let decision = placed.decision(Field::Spool).unwrap();
+        assert_eq!(decision.rule, RuleId::Card, "{name}");
+        assert_eq!(decision.source, Source::Rule, "{name}");
+        assert_eq!(
+            decision.sentence,
+            "TPU is fed only from the outside holder of the main nozzle, so the print uses the \
+             TPU spool there, wherever the settings put it.",
+            "{name}"
+        );
+        let note = placed
+            .notes
+            .iter()
+            .find(|note| note.code == "spool_placed_by_card")
+            .unwrap_or_else(|| panic!("{name}: no note"));
+        assert_eq!(
+            note.sentence,
+            "TPU is fed only from the outside holder of the main nozzle, so Hotend plans this \
+             print with the spool there, not where the settings put it.",
+            "{name}"
+        );
+        assert_eq!(stored_line(&placed), stored_line(&stored), "{name}");
+    }
 }
