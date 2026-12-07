@@ -118,6 +118,22 @@ pub struct OutsideHolder {
     pub material: Option<String>,
 }
 
+/// A spool position as the printer reports it, by Hotend's name for the position (the
+/// settings' `spool.slot`: an AMS slot `1` to `16`, `external_main`, `external_auxiliary`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReportedSpool {
+    pub slot: String,
+    /// The material the printer reports there, in its words, cleaned and clipped; `None` for
+    /// an empty position.
+    pub material: Option<String>,
+    /// The material family Hotend takes it for (`PLA`, `PETG`, `TPU`, `ABS`, `ASA`): only when
+    /// the material's normal form is the family's own, so that a filled or special variant
+    /// (`PLA-CF`, `TPU-AMS`, `PLA-S`) is no family. `None` when unsure.
+    pub family: Option<String>,
+    /// `#rrggbb`, when reported.
+    pub colour: Option<String>,
+}
+
 /// A real printer's status as read over the local network: what the person sees in
 /// `hotend printer status` and what the window receives as `CoreEvent::Printer`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,6 +160,18 @@ pub struct LanPrinterStatus {
     /// The outside spool holders as reported, for the print review; never sent.
     #[serde(skip)]
     pub outside_holders: Vec<OutsideHolder>,
+    /// When this report was taken in (milliseconds since the epoch); `None` from an older
+    /// build.
+    #[serde(default)]
+    pub received_at_ms: Option<i64>,
+    /// What the printer reports in each spool position Hotend can plan with, by Hotend's
+    /// name for it ([`reported_spools`]).
+    #[serde(default)]
+    pub spools: Vec<ReportedSpool>,
+    /// The units the printer reports that Hotend cannot name as a position, each named in
+    /// words ("AMS HT 1", "AMS 2, on the auxiliary nozzle").
+    #[serde(default)]
+    pub left_out: Vec<String>,
 }
 
 /// The outside spool holders of a status, with what each reports loaded.
@@ -156,6 +184,109 @@ pub(crate) fn outside_holders(status: &PrinterStatus) -> Vec<OutsideHolder> {
             material: tray.material.clone().filter(|_| tray.is_loaded()),
         })
         .collect()
+}
+
+/// The family Hotend takes a reported material for: the material family whose normal form
+/// (`hotend_printer::normal_family`) is the material's own, whole. `None` for anything else.
+pub(crate) fn reported_family(material: &str) -> Option<&'static str> {
+    let normal = hotend_printer::normal_family(material);
+    hotend_settings::model::Family::ALL
+        .iter()
+        .map(|family| family.as_str())
+        .find(|family| hotend_printer::normal_family(family) == normal)
+}
+
+/// What the printer reports in each spool position Hotend can plan with, and the units it
+/// leaves out. A regular AMS unit that feeds the main nozzle gives the slots `unit x trays +
+/// tray + 1` up to 16; an AMS HT, a unit on another nozzle or bound to none, and a unit past
+/// slot 16 are left out and named. The outside holders are named by the nozzle the printer
+/// data say they feed (`external_main`, `external_auxiliary`).
+pub(crate) fn reported_spools(
+    status: &PrinterStatus,
+    profile: &hotend_printer::PrinterProfile,
+) -> (Vec<ReportedSpool>, Vec<String>) {
+    let rules = &profile.family().ams;
+    let main = profile
+        .nozzles()
+        .iter()
+        .find(|nozzle| nozzle.role == "main");
+    let spool = |slot: String, tray: &hotend_printer::Tray| {
+        let material = tray
+            .material
+            .as_deref()
+            .filter(|_| tray.is_loaded())
+            .map(|material| crate::research::plain(material, 40));
+        ReportedSpool {
+            slot,
+            family: material
+                .as_deref()
+                .and_then(reported_family)
+                .map(str::to_owned),
+            colour: material.as_ref().and(tray.colour.as_ref()).map(|colour| {
+                format!(
+                    "#{}",
+                    colour
+                        .hex()
+                        .get(..6)
+                        .unwrap_or("000000")
+                        .to_ascii_lowercase()
+                )
+            }),
+            material,
+        }
+    };
+    let (mut spools, mut left_out) = (Vec::new(), Vec::new());
+    let mut ordinary = 0;
+    for unit in &status.ams {
+        if rules.is_ht(unit.id) {
+            left_out.push(format!(
+                "AMS HT {}",
+                u16::from(unit.id) - u16::from(rules.ht_unit_id_base) + 1
+            ));
+            continue;
+        }
+        ordinary += 1;
+        let feeds_main = main.is_some_and(|main| unit.nozzle == Some(main.device_extruder));
+        let first = u16::from(unit.id) * u16::from(rules.trays_per_unit) + 1;
+        if !feeds_main {
+            left_out.push(format!("AMS {ordinary}, not on the main nozzle"));
+            continue;
+        }
+        if first + u16::from(rules.trays_per_unit) - 1 > 16 {
+            left_out.push(format!("AMS {ordinary}"));
+            continue;
+        }
+        for tray in &unit.trays {
+            if tray.id < rules.trays_per_unit {
+                spools.push(spool((first + u16::from(tray.id)).to_string(), tray));
+            }
+        }
+    }
+    for nozzle in profile.nozzles() {
+        let Some(holder) = nozzle.external_tray else {
+            continue;
+        };
+        let slot = match nozzle.role.as_str() {
+            "main" => "external_main",
+            "auxiliary" => "external_auxiliary",
+            _ => continue,
+        };
+        let reported = status.external.iter().find(|tray| tray.id == holder.id);
+        spools.push(match reported {
+            Some(tray) => spool(slot.to_owned(), tray),
+            None => ReportedSpool {
+                slot: slot.to_owned(),
+                ..ReportedSpool::default()
+            },
+        });
+    }
+    spools.sort_by_key(|spool| {
+        (
+            spool.slot.parse::<u16>().unwrap_or(u16::MAX),
+            spool.slot.clone(),
+        )
+    });
+    (spools, left_out)
 }
 
 /// The name a job is known by on both sides: the file name without its folders and its
@@ -339,6 +470,7 @@ impl Follower {
             shown = Some((matched.job_id.clone(), matched.name.clone(), matched.by));
             self.matched = Some(matched);
         }
+        let spools = reported_spools(status, &self.shared.profile);
         let view = LanPrinterStatus {
             nozzles: status
                 .nozzles
@@ -359,6 +491,9 @@ impl Follower {
             },
             reports: status.reports,
             outside_holders: outside_holders(status),
+            received_at_ms: Some(now_ms()),
+            spools: spools.0,
+            left_out: spools.1,
             matched_name: shown.as_ref().map(|(_, name, _)| name.clone()),
             matched_by: shown.as_ref().map(|(_, _, by)| *by),
             job_id: shown.map(|(job_id, _, _)| job_id),
@@ -747,5 +882,118 @@ mod tests {
             job_key("Box-v3-0123abcd.gcode.3mf"),
             "compared case-sensitively"
         );
+    }
+}
+
+#[cfg(test)]
+mod reported_spool_tests {
+    #![allow(clippy::expect_used)]
+    use super::*;
+    use hotend_printer::status::Rgba;
+    use hotend_printer::{AmsUnit, Tray};
+
+    fn x2d() -> hotend_printer::PrinterProfile {
+        crate::profiles::printer_layer_profile(crate::profiles::DEFAULT_PRINTER_ID)
+            .expect("the default printer")
+    }
+
+    fn tray(id: u8, material: &str, colour: [u8; 4]) -> Tray {
+        Tray {
+            id,
+            material: (!material.is_empty()).then(|| material.to_owned()),
+            colour: Some(Rgba(colour)),
+            ..Tray::default()
+        }
+    }
+
+    /// Invented reports: the materials map to a family only when they are that family's
+    /// own name; the units Hotend cannot name as positions are left out and named.
+    #[test]
+    fn positions_families_and_what_is_left_out() {
+        let profile = x2d();
+        let main = profile
+            .nozzles()
+            .iter()
+            .find(|nozzle| nozzle.role == "main")
+            .expect("a main nozzle");
+        let auxiliary = profile
+            .nozzles()
+            .iter()
+            .find(|nozzle| nozzle.role == "auxiliary")
+            .expect("an auxiliary nozzle");
+        let ht = profile.family().ams.ht_unit_id_base;
+        let ams = vec![
+            AmsUnit {
+                id: 0,
+                nozzle: Some(main.device_extruder),
+                trays: vec![
+                    tray(0, "PLA", [0x11, 0x22, 0x33, 0xFF]),
+                    tray(1, "PLA-CF", [0x44, 0x44, 0x44, 0xFF]),
+                    tray(2, "", [0, 0, 0, 0]),
+                    tray(3, "petg", [0xAA, 0xBB, 0xCC, 0xFF]),
+                ],
+                ..AmsUnit::default()
+            },
+            AmsUnit {
+                id: 1,
+                nozzle: Some(auxiliary.device_extruder),
+                trays: vec![tray(0, "PLA", [0x10, 0x10, 0x10, 0xFF])],
+                ..AmsUnit::default()
+            },
+            AmsUnit {
+                id: ht,
+                high_temperature: true,
+                nozzle: Some(main.device_extruder),
+                trays: vec![tray(0, "TPU", [0x20, 0x20, 0x20, 0xFF])],
+                ..AmsUnit::default()
+            },
+        ];
+        let external = vec![tray(
+            main.external_tray.expect("a main holder").id,
+            "TPU-AMS",
+            [0xF0, 0xF0, 0xF0, 0xFF],
+        )];
+        let status = PrinterStatus {
+            ams,
+            external,
+            ..PrinterStatus::default()
+        };
+        let (spools, left_out) = reported_spools(&status, &profile);
+        let spool =
+            |slot: &str, material: Option<&str>, family: Option<&str>, colour: Option<&str>| {
+                ReportedSpool {
+                    slot: slot.to_owned(),
+                    material: material.map(str::to_owned),
+                    family: family.map(str::to_owned),
+                    colour: colour.map(str::to_owned),
+                }
+            };
+        assert_eq!(
+            spools,
+            [
+                spool("1", Some("PLA"), Some("PLA"), Some("#112233")),
+                spool("2", Some("PLA-CF"), None, Some("#444444")),
+                spool("3", None, None, None),
+                spool("4", Some("petg"), Some("PETG"), Some("#aabbcc")),
+                spool("external_auxiliary", None, None, None),
+                spool("external_main", Some("TPU-AMS"), None, Some("#f0f0f0")),
+            ]
+        );
+        assert_eq!(left_out, ["AMS 2, not on the main nozzle", "AMS HT 1"]);
+    }
+
+    #[test]
+    fn a_family_is_its_own_name_only() {
+        for (material, family) in [
+            ("TPU", Some("TPU")),
+            ("tpu", Some("TPU")),
+            ("P-L-A", Some("PLA")),
+            ("PLA-S", None),
+            ("Support for PLA", None),
+            ("PETG-CF", None),
+            ("PA", None),
+        ] {
+            assert_eq!(reported_family(material), family, "{material}");
+        }
     }
 }

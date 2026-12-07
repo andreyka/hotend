@@ -2033,6 +2033,23 @@ pub struct LanPrinterStatus {
     pub connected: bool,
     /// Why the session ended, once it did.
     pub ended: Option<String>,
+    /// When this report was taken in, in milliseconds since the epoch.
+    pub received_at_ms: Option<i64>,
+    /// What the printer reports in each spool position Hotend can plan with.
+    pub spools: Vec<ReportedSpool>,
+    /// The units the printer reports that Hotend cannot name as a position, in words.
+    pub left_out: Vec<String>,
+}
+
+/// A spool position as the printer reports it (`hotend_core::ReportedSpool`): Hotend's name
+/// for the position (`1` to `16`, `external_main`, `external_auxiliary`), the material in the
+/// printer's words (cleaned), the family Hotend takes it for when sure, and `#rrggbb`.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ReportedSpool {
+    pub slot: String,
+    pub material: Option<String>,
+    pub family: Option<String>,
+    pub colour: Option<String>,
 }
 
 /// How a printer's report was tied to a handed-off job (`hotend_core::MatchedBy`): by the

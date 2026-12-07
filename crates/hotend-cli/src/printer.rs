@@ -766,6 +766,9 @@ mod tests {
             connected: true,
             ended: None,
             outside_holders: Vec::new(),
+            received_at_ms: None,
+            spools: Vec::new(),
+            left_out: Vec::new(),
         }
     }
 

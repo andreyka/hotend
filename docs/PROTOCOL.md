@@ -5418,9 +5418,21 @@ any script in the window trust a certificate nobody looked at.
 
 **Status model and events.** `LanPrinterStatus {state: PrinterState, nozzles: [{id,
 current_c, target_c}], bed, chamber: {current_c, target_c}, reports, job_id, matched_name,
-matched_by, connected, ended}`: `state` is the simulated printer's `PrinterState` (phase, headline,
-progress, minutes left, layer and total, job name, problems: HMS codes and the print error
-with their meaning where `explain` knows it). Every report is sent as
+matched_by, connected, ended, received_at_ms, spools, left_out}`: `state` is the simulated
+printer's `PrinterState` (phase, headline, progress, minutes left, layer and total, job name,
+problems: HMS codes and the print error with their meaning where `explain` knows it).
+`received_at_ms` is when the report was taken in. `spools: [{slot, material, family, colour}]`
+is what the printer reports in each spool position Hotend can plan with, by the settings' name
+for it (`spool.slot`): a regular AMS unit bound to the main nozzle gives the slots `unit id x
+trays per unit + tray + 1` up to 16, and the outside holders are `external_main` and
+`external_auxiliary` by the holder the printer data take for each nozzle (for the X2D not yet
+confirmed on a real printer). `material` is the printer's words, cleaned and at most 40
+characters (`null` for an empty position); `family` is a settings family token only when the
+material's normal form (upper case without spaces, dashes or underscores) is that family's
+own, whole, so `PLA-CF`, `TPU-AMS` or `PLA-S` give no family; `colour` is `#rrggbb`. An AMS HT,
+a unit on another nozzle or on none, and a unit past slot 16 are not positions: `left_out`
+names each in words ("AMS HT 1", "AMS 2, not on the main nozzle"). Only positions, materials,
+families and colours are kept: no serial, tray serial or tag. Every report is sent as
 `CoreEvent::Printer {status}` (channel `printer`). A report is tied to a Hotend job only when
 the printer's job name (`subtask_name` when the report gives one, else the stem of
 `gcode_file`, never both; folders and the `.gcode.3mf` / `.3mf` / `.gcode` ending dropped)

@@ -66,6 +66,9 @@ const status = (change: Partial<LanPrinterStatus> = {}): LanPrinterStatus => ({
   matched_by: "file",
   connected: true,
   ended: null,
+  received_at_ms: null,
+  spools: [],
+  left_out: [],
   ...change,
 });
 

@@ -43,7 +43,7 @@ mod followed;
 mod project;
 
 pub(crate) use followed::Follower;
-pub use followed::{LanPrinterStatus, MatchedBy, NozzleReading, TemperatureReading};
+pub use followed::{LanPrinterStatus, MatchedBy, NozzleReading, ReportedSpool, TemperatureReading};
 pub use project::{
     EditableProject, PROJECT_TO_BAMBU_STUDIO, PROJECT_TO_FOLDER, ProjectDestination, ProjectReview,
 };

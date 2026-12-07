@@ -826,6 +826,12 @@ export type LanPrinterStatus = {
 	connected: boolean,
 	/**  Why the session ended, once it did. */
 	ended: string | null,
+	/**  When this report was taken in, in milliseconds since the epoch. */
+	received_at_ms: number | null,
+	/**  What the printer reports in each spool position Hotend can plan with. */
+	spools: ReportedSpool[],
+	/**  The units the printer reports that Hotend cannot name as a position, in words. */
+	left_out: string[],
 };
 
 /**  How the printer's certificate is checked. */
@@ -1575,6 +1581,18 @@ export type ReportRow = {
 	label: string,
 	value?: number | null,
 	unit?: string,
+};
+
+/**
+ *  A spool position as the printer reports it (`hotend_core::ReportedSpool`): Hotend's name
+ *  for the position (`1` to `16`, `external_main`, `external_auxiliary`), the material in the
+ *  printer's words (cleaned), the family Hotend takes it for when sure, and `#rrggbb`.
+ */
+export type ReportedSpool = {
+	slot: string,
+	material: string | null,
+	family: string | null,
+	colour: string | null,
 };
 
 /**  The caps `research_caps_set` changes (`hotend_core::ResearchCaps`); a missing one stays. */
