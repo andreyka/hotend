@@ -247,6 +247,9 @@ describe("the watch view of a print", () => {
     await flush();
     expect(take).toHaveBeenCalledTimes(1);
     expect((screen.getByTestId("camera-watch-picture") as HTMLImageElement).src).toContain("d2F0Y2g1");
+    expect((screen.getByTestId("camera-watch-picture") as HTMLImageElement).alt).toBe(
+      H.camera.watchAlt(new Date(5_000).toLocaleTimeString()),
+    );
     expect(screen.getByTestId("camera-watch-looks").querySelector("q")?.textContent).toBe("Loose strands by the part.");
     await act(async () => {
       vi.advanceTimersByTime(WATCH_EVERY_MS);
@@ -300,7 +303,14 @@ describe("the watch view of a print", () => {
     const asked = take.mock.calls.length;
     act(() => vi.advanceTimersByTime(WATCH_EVERY_MS * 3));
     expect(take).toHaveBeenCalledTimes(asked);
+    // Opened again, the old picture does not come back: the window kept none.
+    const never = vi.fn(() => new Promise<never>(() => undefined));
+    rerender(<CameraWatch ended={false} looks={[]} take={never} />);
     fireEvent.click(screen.getByTestId("camera-watch-toggle"));
+    await flush();
+    expect(screen.queryByTestId("camera-watch-picture")).toBeNull();
+    expect(screen.getByText(H.camera.watchWaiting)).toBeTruthy();
+    rerender(<CameraWatch ended={false} looks={[]} take={take} />);
     await flush();
     rerender(<CameraWatch ended looks={[]} take={take} />);
     expect(screen.queryByTestId("camera-watch")).toBeNull();

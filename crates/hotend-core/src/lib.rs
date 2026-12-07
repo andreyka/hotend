@@ -33,6 +33,7 @@ pub mod brief;
 #[cfg(test)]
 mod brief_flow_tests;
 pub mod camera;
+pub mod camera_audit;
 pub mod camera_check;
 #[cfg(test)]
 mod camera_look_tests;

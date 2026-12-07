@@ -456,6 +456,9 @@ export function CameraWatch({
       if (leave !== null) clearTimeout(leave);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("focus", onFocus);
+      // Watching ended (closed, away or the print's end): the window keeps no picture either.
+      setFrame(null);
+      setFailure(null);
     };
   }, [watching, take]);
   if (ended) return null;
@@ -468,10 +471,6 @@ export function CameraWatch({
         data-testid="camera-watch-toggle"
         onClick={() => {
           setAway(false);
-          if (open) {
-            setFrame(null);
-            setFailure(null);
-          }
           setOpen((on) => !on);
         }}
       >
@@ -487,7 +486,12 @@ export function CameraWatch({
           <p className="t-caption max-w-[68ch] text-app-text-2">{H.camera.watchNote(WATCH_EVERY_MS / 1000)}</p>
           {frame ? (
             <figure className="space-y-1">
-              <img src={png(frame.preview_png_base64)} alt="" className="w-full rounded-tag border border-app-line" data-testid="camera-watch-picture" />
+              <img
+                src={png(frame.preview_png_base64)}
+                alt={H.camera.watchAlt(time(frame.taken_at_ms))}
+                className="w-full rounded-tag border border-app-line"
+                data-testid="camera-watch-picture"
+              />
               <figcaption className="t-caption num text-app-text-2" data-testid="camera-watch-time">
                 {H.camera.watchTaken(time(frame.taken_at_ms))}
               </figcaption>

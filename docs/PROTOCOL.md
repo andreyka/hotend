@@ -3514,16 +3514,24 @@ once more. Each look is kept with its still (`outcome`, `reading`, `provider`, `
 `sent_side`, `sent_bytes`, `overview_stills`, `usage`, `at_ms`), counted for the print and
 audited in one line (kind `camera`, name `look`); a still that could not be drawn again sends
 nothing and is audited as `not_sent`. A reading that is not `fine` is told to the window as the
-print event `camera_look`. A reading never pauses, stops or changes a print. **The watch view.** Under a followed print that has not ended, with the camera on and the
+print event `camera_look`. A reading never pauses, stops or changes a print. The window shows
+what one look costs (`camera_decoder_status`, `look_cost`): at most so much at Anthropic's list
+prices for an Anthropic model whose price Hotend knows, else the tokens it sends and receives.
+
+**The watch view.** Under a followed print that has not ended, with the camera on and the
 decoder ready, the window offers to watch the print: closed by default; while open it calls
 `camera_take_picture` every 5 seconds, one call at a time, and shows the newest picture with
 its time beside the AI check's readings so far (`print_camera_pictures`). A failed picture
 keeps the last one with its time and shows the core's one line; it is never counted toward
 resting. The view stops when it is closed, when the window has been in the background for 60
 seconds and when the print ends. Its pictures are shown only: kept nowhere, never sent to the
-model, and they make no AI request. There is no video at 30 frames a second. The window shows
-what one look costs (`camera_decoder_status`, `look_cost`): at most so much at Anthropic's list
-prices for an Anthropic model whose price Hotend knows, else the tokens it sends and receives.
+model, and they make no AI request; when watching ends for any reason the window drops the
+last picture too. There is no video at 30 frames a second. Pictures now that come in a row
+(closer than 30 seconds) are audited as one line at once for the first, then at most one line a minute per
+outcome (`ok`, `failed`) that says how many there were since that outcome's last line
+(`pictures_in_a_row`); what is pending is written when its minute is up, without waiting for
+another picture, and no line is changed afterwards. A picture alone, such as one taken from
+the Settings card, gets its own line at once. Scheduled stills and looks keep one line each.
 
 Camera pictures can show part of the room around the printer, so they never outlive what
 they belong to: `print_camera_pictures_delete` removes a print's, and whatever deletes print

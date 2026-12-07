@@ -136,19 +136,33 @@ impl Core {
                 crate::camera::CAMERA_BUSY.to_owned(),
             ));
         };
-        let ready = self.camera_ready()?;
-        let shot = Box::pin(self.camera_shot(ready)).await?;
-        self.camera_audit(
-            "take_picture",
-            Some(shot.drawn.preview.sha256.clone()),
-            "ok",
-            serde_json::json!({
-                "still_bytes": shot.still_bytes,
-                "slices": shot.slices,
-                "width": shot.drawn.normal.width,
-                "height": shot.drawn.normal.height,
-            }),
-        );
+        let shot = match self.camera_ready() {
+            Ok(ready) => Box::pin(self.camera_shot(ready)).await,
+            Err(error) => Err(error),
+        };
+        let shot = match shot {
+            Ok(shot) => {
+                self.picture_audit(
+                    "ok",
+                    Some(shot.drawn.preview.sha256.clone()),
+                    serde_json::json!({
+                        "still_bytes": shot.still_bytes,
+                        "slices": shot.slices,
+                        "width": shot.drawn.normal.width,
+                        "height": shot.drawn.normal.height,
+                    }),
+                );
+                shot
+            }
+            Err(error) => {
+                self.picture_audit(
+                    "failed",
+                    None,
+                    serde_json::json!({"why": error.to_string()}),
+                );
+                return Err(error);
+            }
+        };
         Ok(crate::camera::CameraPicture {
             width: shot.drawn.normal.width,
             height: shot.drawn.normal.height,
@@ -718,6 +732,55 @@ impl Core {
             still_bytes: still.annex_b.len(),
             slices: still.slices,
         })
+    }
+
+    /// The audit of one picture now ([`crate::camera_audit`]): its own line at once, or
+    /// counted, with a line of how many written when its minute is up.
+    fn picture_audit(
+        &self,
+        outcome: &'static str,
+        sha256: Option<String>,
+        detail: serde_json::Value,
+    ) {
+        let now = std::time::Instant::now();
+        let decision = self
+            .inner
+            .picture_audit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .picture(outcome, now);
+        match decision {
+            crate::camera_audit::Decision::Now => {
+                self.camera_audit("take_picture", sha256, outcome, detail);
+            }
+            crate::camera_audit::Decision::Later {
+                schedule: false, ..
+            } => {}
+            crate::camera_audit::Decision::Later { at, schedule: true } => {
+                let inner = Arc::downgrade(&self.inner);
+                tokio::spawn(async move {
+                    tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
+                    let Some(inner) = inner.upgrade() else {
+                        return;
+                    };
+                    let core = Core { inner };
+                    let count = core
+                        .inner
+                        .picture_audit
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .due(outcome, std::time::Instant::now().max(at));
+                    if let Some(count) = count {
+                        core.camera_audit(
+                            "take_picture",
+                            None,
+                            outcome,
+                            serde_json::json!({"pictures_in_a_row": count}),
+                        );
+                    }
+                });
+            }
+        }
     }
 
     fn camera_audit(
