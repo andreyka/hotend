@@ -196,6 +196,19 @@ export type HotendState = {
   openProject(projectId: string): Promise<void>;
   /** Shows another chat of the open project: reads it, and writes nothing in the core. */
   showChat(chatId: string): Promise<void>;
+  /** Starts a chat from a version of the open project (`chat_create`) and shows it; the
+   *  core makes it the active chat. Rejects with the core's refusal (New chat shows it). */
+  createChat(fromVersion: number, name: string | null): Promise<void>;
+  /** [`createChat`] without a name, from the versions rail or a snapshot: a refusal is the
+   *  window's error. */
+  newChatFrom(fromVersion: number): Promise<void>;
+  /** Renames a chat of the open project (`chat_rename`). Rejects with the core's refusal
+   *  (the rename form shows it). */
+  renameChat(chatId: string, name: string): Promise<void>;
+  /** Archives a chat of the open project, or with `archived` false brings it back
+   *  (`chat_archive`). An archived chat that is shown stays shown, read only. A refusal is
+   *  the window's error. */
+  archiveChat(chatId: string, archived: boolean): Promise<void>;
   closeProject(): void;
   /** `measured` names the size a measurement in the message is for (Sizes, "To measure"). */
   sendMessage(text: string, measured?: NotApplied): Promise<void>;
@@ -947,6 +960,44 @@ export function createHotendStore(client: CoreClient): HotendStore {
         // What was said or refused in the chat shown before stays with it.
         set({ look: null, redo: [], sendError: null, refused: null, rebuildError: null, notApplied: null });
         await refresh(projectId);
+      },
+
+      async createChat(fromVersion, name) {
+        const projectId = openId();
+        if (projectId === undefined) return;
+        const chat = await client.chat_create(projectId, fromVersion, name);
+        if (!isOpen(projectId)) return;
+        showing.set(projectId, chat.id);
+        rememberChat(projectId, chat.id);
+        markRead(projectId, chat.id);
+        set({ look: null, redo: [], sendError: null, refused: null, rebuildError: null, notApplied: null });
+        await refresh(projectId);
+      },
+
+      async newChatFrom(fromVersion) {
+        try {
+          await get().createChat(fromVersion, null);
+        } catch (thrown) {
+          fail(thrown);
+        }
+      },
+
+      async renameChat(chatId, name) {
+        const projectId = openId();
+        if (projectId === undefined) return;
+        await client.chat_rename(projectId, chatId, name);
+        await refresh(projectId);
+      },
+
+      async archiveChat(chatId, archived) {
+        const projectId = openId();
+        if (projectId === undefined) return;
+        try {
+          await client.chat_archive(projectId, chatId, archived);
+          await refresh(projectId);
+        } catch (thrown) {
+          fail(thrown);
+        }
       },
 
       closeProject() {

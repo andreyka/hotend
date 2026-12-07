@@ -7,7 +7,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CoreContext, HostProvider, PendingContext } from "@/host/core-context";
-import type { CoreClient } from "@/lib/core";
+import type { Chat, CoreClient } from "@/lib/core";
 import type { Snapshot } from "@/lib/core/pending";
 import { ChatList, NewChatPicker, type NewChatOffer } from "@/hotend/ChatList";
 import { ArchivedLine, Conversation } from "@/hotend/Conversation";
@@ -299,5 +299,137 @@ describe("a snapshot of a version off the line", () => {
     expect(within(rowOf("Short")).getByTestId("snapshot-off-line").textContent).toBe(S.chats.offLine);
     expect((within(rowOf("First")).getByTestId("snapshot-restore") as HTMLButtonElement).disabled).toBe(true);
     expect(within(rowOf("First")).getByTestId("snapshot-locked").textContent).toBe(S.chats.busy);
+  });
+});
+
+describe("the window's chat actions, through the calls on the stand-in", () => {
+  /** The conversation and the rail with the actions wired as the studio wires them. */
+  function Wired() {
+    const createChat = useHotend((state) => state.createChat);
+    const renameChat = useHotend((state) => state.renameChat);
+    const archiveChat = useHotend((state) => state.archiveChat);
+    const newChatFrom = useHotend((state) => state.newChatFrom);
+    return (
+      <>
+        <Conversation
+          projectId={PROJECT}
+          chatActions={{ onCreate: createChat, onRename: renameChat, onArchive: archiveChat }}
+          onBringBack={(chatId) => void archiveChat(chatId, false)}
+        />
+        <VersionRail stage="design" projectId={PROJECT} onNewChatFrom={(version) => void newChatFrom(version)} />
+      </>
+    );
+  }
+
+  /** A stand-in whose chats change with chat_create, chat_rename and chat_archive. */
+  function changingChats() {
+    const chats: Chat[] = [SIDE, MAIN, OLD];
+    const at = (chatId: string) => chats.findIndex((chat) => chat.id === chatId);
+    const chat_create = vi.fn((_project: string, from: number, name: string | null) => {
+      const made: Chat = {
+        ...SIDE,
+        id: `c${chats.length}`,
+        name: name ?? `From version ${from}`,
+        auto_name: name === null,
+        start_version: from,
+        current_version: from,
+        archived: false,
+      };
+      chats.push(made);
+      return Promise.resolve(made);
+    });
+    const chat_rename = vi.fn((_project: string, chatId: string, name: string) => {
+      chats[at(chatId)] = { ...chats[at(chatId)], name, auto_name: false };
+      return Promise.resolve(chats[at(chatId)]);
+    });
+    const chat_archive = vi.fn((_project: string, chatId: string, archived: boolean) => {
+      chats[at(chatId)] = { ...chats[at(chatId)], archived };
+      return Promise.resolve(chats[at(chatId)]);
+    });
+    return { chats, chat_create, chat_rename, chat_archive, client: chatsClient({ chat_create, chat_rename, chat_archive }, chats) };
+  }
+
+  const rowOf = (chatId: string) => document.querySelector(`[data-testid=chat-row][data-chat="${chatId}"]`)?.parentElement as HTMLElement;
+  const menu = async (chatId: string, item: string) => {
+    await act(async () => {
+      fireEvent.click(within(rowOf(chatId)).getByTestId("chat-menu"));
+      await settled();
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+      await settled();
+    });
+  };
+
+  it("starts a chat from a version, renames it, archives it and brings it back", async () => {
+    const stand = changingChats();
+    const store = await open(stand.client, () => <Wired />, "side");
+
+    // From the rail: a version off the shown chat's line starts a chat, which is shown.
+    fireEvent.click(screen.getByTestId("rail-all"));
+    fireEvent.mouseEnter(screen.getByTestId("dot-2"));
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId("version-card")).getByTestId("new-chat-from"));
+      await settled();
+      await settled();
+    });
+    expect(stand.chat_create).toHaveBeenLastCalledWith(PROJECT, 2, null);
+    expect(store.getState().project?.chat.id).toBe("c3");
+    expect(JSON.parse(window.localStorage.getItem("hotend.chats") ?? "{}")[PROJECT]).toBe("c3");
+
+    // From the list: New chat with a name.
+    fireEvent.click(screen.getByTestId("new-chat"));
+    fireEvent.change(screen.getByLabelText(S.chats.nameLabel), { target: { value: "Lid" } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("new-chat-start"));
+      await settled();
+      await settled();
+    });
+    expect(stand.chat_create).toHaveBeenCalledTimes(2);
+    expect(stand.chat_create.mock.lastCall?.[2]).toBe("Lid");
+    expect(store.getState().project?.chat.id).toBe("c4");
+    expect(within(rowOf("c4")).getByText("Lid")).toBeTruthy();
+
+    // Rename.
+    await menu("c4", S.chats.rename);
+    fireEvent.change(screen.getByLabelText(S.chats.renameLabel), { target: { value: "Lid, thinner" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: S.chats.save }));
+      await settled();
+      await settled();
+    });
+    expect(stand.chat_rename).toHaveBeenCalledWith(PROJECT, "c4", "Lid, thinner");
+    expect(within(rowOf("c4")).getByText("Lid, thinner")).toBeTruthy();
+
+    // Archive the shown chat: it stays shown, read only, with Bring back.
+    await menu("c4", S.chats.archive);
+    expect(stand.chat_archive).toHaveBeenLastCalledWith(PROJECT, "c4", true);
+    expect(store.getState().project?.chat.archived).toBe(true);
+    expect(box()).toBeNull();
+    expect(screen.getByTestId("archived-line")).toBeTruthy();
+
+    // Bring back from the archived line.
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("bring-back"));
+      await settled();
+      await settled();
+    });
+    expect(stand.chat_archive).toHaveBeenLastCalledWith(PROJECT, "c4", false);
+    expect(store.getState().project?.chat.archived).toBe(false);
+    expect(box()).not.toBeNull();
+    expect(store.getState().error).toBeNull();
+  });
+
+  it("shows the core's refusal of a new chat from the rail as the window's error", async () => {
+    const chat_create = vi.fn().mockRejectedValue({ kind: "chat_busy", message: "A message is in progress.", next_step: "" });
+    const store = await open(chatsClient({ chat_create }), () => <Wired />, "side");
+    fireEvent.click(screen.getByTestId("rail-all"));
+    fireEvent.mouseEnter(screen.getByTestId("dot-2"));
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId("version-card")).getByTestId("new-chat-from"));
+      await settled();
+    });
+    expect(store.getState().error?.message).toBe("A message is in progress.");
+    expect(store.getState().project?.chat.id).toBe("side");
   });
 });

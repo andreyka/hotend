@@ -415,7 +415,7 @@ export function SnapshotsPanel({
 }
 
 /** The rail's button: how many snapshots there are, and the list in a popover. */
-export function SnapshotsButton({ projectId }: { projectId: string }) {
+export function SnapshotsButton({ projectId, onNewChatFrom }: { projectId: string; onNewChatFrom?: (version: number) => void }) {
   const current = useHotend((state) => currentOf(state.project));
   const chatId = useHotend((state) => state.project?.chat.id ?? projectId);
   const line = useHotend((state) => state.project?.line);
@@ -438,6 +438,7 @@ export function SnapshotsButton({ projectId }: { projectId: string }) {
           line={line}
           locked={locked}
           onRestored={reloadProject}
+          onNewChatFrom={onNewChatFrom}
           onCount={setCount}
         />
       </PopoverContent>

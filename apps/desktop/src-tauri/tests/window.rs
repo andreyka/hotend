@@ -28,12 +28,8 @@ fn json(relative: &str) -> Value {
 }
 
 /// Commands of the table the window is not granted: the interface has no screen that
-/// calls them. Granting one again goes with the screen that uses it. The chat commands wait
-/// for the person's agreement to the three new permissions.
+/// calls them. Granting one again goes with the screen that uses it.
 const NOT_GRANTED: &[&str] = &[
-    "chat_create",
-    "chat_rename",
-    "chat_archive",
     "versions_list",
     "questions_list",
     "measure_run",

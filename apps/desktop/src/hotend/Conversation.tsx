@@ -555,7 +555,24 @@ export function ArchivedLine({ onBringBack }: { onBringBack?: () => void }) {
   );
 }
 
-export function Conversation({ projectId, onBringBack }: { projectId: string; onBringBack?: (chatId: string) => void }) {
+/** The chat actions the window gives the conversation; without them its list has no button
+ *  for them. */
+export type ChatActions = {
+  onCreate(fromVersion: number, name: string | null): Promise<void>;
+  onRename(chatId: string, name: string): Promise<void>;
+  /** `archived` false brings the chat back. */
+  onArchive(chatId: string, archived: boolean): Promise<void>;
+};
+
+export function Conversation({
+  projectId,
+  onBringBack,
+  chatActions,
+}: {
+  projectId: string;
+  onBringBack?: (chatId: string) => void;
+  chatActions?: ChatActions;
+}) {
   const navigate = useNavigate();
   const detail = useHotend((state) => state.project);
   const results = useHotend((state) => state.results);
@@ -623,6 +640,18 @@ export function Conversation({ projectId, onBringBack }: { projectId: string; on
           workingId={projectRun?.status === "running" ? projectRun.chatId : null}
           unread={unread ?? []}
           onShow={(chatId) => void showChat(chatId)}
+          newChat={
+            chatActions
+              ? {
+                  versions: detail.versions.map((version) => version.number),
+                  preselect: stage,
+                  busy: projectRun?.status === "running" ? S.chats.busy : null,
+                  onCreate: chatActions.onCreate,
+                }
+              : undefined
+          }
+          onRename={chatActions?.onRename}
+          onArchive={chatActions?.onArchive}
         />
       ) : null}
       <div

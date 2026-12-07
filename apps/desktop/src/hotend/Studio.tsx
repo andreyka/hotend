@@ -2,7 +2,7 @@
 // the stage in view on the right. Left and centre never change their job; only the
 // inspector changes with the stage.
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { buttonVariants } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { ApiErrorCard } from "./bits";
 import { currentOf } from "./chats";
 import { useHotend, useHotendStore, useVerdictInput } from "./context";
-import { Conversation } from "./Conversation";
+import { Conversation, type ChatActions } from "./Conversation";
 import { EXAMPLE_CODE } from "./example";
 import { PreparePanel } from "./inspector/PreparePanel";
 import { PrintPanel } from "./inspector/PrintPanel";
@@ -105,6 +105,17 @@ export function Studio() {
   const detail = useHotend((state) => state.project);
   const results = useHotend((state) => state.results);
   const printRows = useHotend((state) => state.printRows);
+  // New chat, Rename, Archive and Bring back (chat_create, chat_rename, chat_archive).
+  const createChat = useHotend((state) => state.createChat);
+  const renameChat = useHotend((state) => state.renameChat);
+  const archiveChat = useHotend((state) => state.archiveChat);
+  const newChatFrom = useHotend((state) => state.newChatFrom);
+  const chatActions = useMemo<ChatActions>(
+    () => ({ onCreate: createChat, onRename: renameChat, onArchive: archiveChat }),
+    [createChat, renameChat, archiveChat],
+  );
+  const bringBack = useCallback((chatId: string) => void archiveChat(chatId, false), [archiveChat]);
+  const startChatFrom = useCallback((version: number) => void newChatFrom(version), [newChatFrom]);
   const jobs = useHotend((state) => state.jobs);
   const provenOf = useHotend((state) => state.proven);
   const look = useHotend((state) => state.look);
@@ -393,7 +404,7 @@ export function Studio() {
               style={{ width: layout.conversation }}
               data-testid="conversation-column"
             >
-              <Conversation projectId={projectId} />
+              <Conversation projectId={projectId} onBringBack={bringBack} chatActions={chatActions} />
             </aside>
           </motion.div>
         )}
@@ -410,7 +421,7 @@ export function Studio() {
           />
         ) : null}
         <Stage stage={stage} verdict={verdict} onAction={act} viewport={viewport} />
-        {current !== null ? <VersionRail stage={stage} projectId={projectId} /> : null}
+        {current !== null ? <VersionRail stage={stage} projectId={projectId} onNewChatFrom={startChatFrom} /> : null}
       </section>
       {showInspector ? <Handle column="inspector" /> : null}
       <AnimatePresence initial={false}>

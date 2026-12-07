@@ -378,7 +378,7 @@ export function VersionRail({
           {all ? S.chats.lineOnly : S.chats.allVersions}
         </Button>
       ) : null}
-      <SnapshotsButton projectId={projectId} />
+      <SnapshotsButton projectId={projectId} onNewChatFrom={onNewChatFrom} />
 
       {card && shown ? (
         <div className="absolute bottom-full z-30 max-w-[calc(100%-16px)] pb-2" style={{ left: card.left, width: CARD_WIDTH }}>
