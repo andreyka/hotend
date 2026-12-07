@@ -6,6 +6,9 @@ Guarantees:
   usage; none is larger than the core accepts.
 - The run stops at `budget.max_turns` model requests (`stop_reason: "budget"`), on `cancel()`
   (`"cancelled"`), or with an error text fit for the user (`"error"`). It never raises.
+- Pictures the maker attached go with their message, after its text; earlier ones come back
+  where the core says (`attachments`). The returned history holds a marker in place of each,
+  never its bytes.
 - The returned history is Pydantic AI's own message serialisation, a JSON array this module
   can read back. It is the conversation as it was sent, pictures included, so the next
   message only appends to it and the provider's prompt cache holds; only the oldest pictures
@@ -69,6 +72,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.usage import RunUsage, UsageLimits
 
+from .attachments import Attachments, BadAttachments
 from .channel import Channel, ChannelClosed
 from .prompt import (
     PROMPT_VERSION,
@@ -565,8 +569,12 @@ class Session:
         if not isinstance(message, dict) or not isinstance(message.get("text"), str):
             raise BadRunParams("`user_message.text` must be a string")
         self._user_text: str = message["text"]
-        if message.get("attachments"):
-            log.warning("attachments are not supported yet and were ignored")
+        # The pictures of this message, and what the markers of earlier ones become.
+        try:
+            self._attachments = Attachments.from_params(message.get("attachments"),
+                                                        params.get("carry"))
+        except BadAttachments as error:
+            raise BadRunParams(str(error)) from error
         budget = params.get("budget") if isinstance(params.get("budget"), dict) else {}
         turns = budget.get("max_turns", DEFAULT_MAX_TURNS)
         if not isinstance(turns, int) or isinstance(turns, bool) or turns < 1:
@@ -828,6 +836,8 @@ class Session:
                 "This project's conversation was saved in a form this version of Hotend "
                 "cannot read, so it cannot be continued. Start a new project for this design."
             )
+        # Markers of pictures sent earlier become the picture or the line the core says.
+        history = self._attachments.expand(history)
         shape = request_shape(self._instructions, self._tool_specs, self._research,
                               self._model_label)
         if history and self._research.stored_shape not in (None, shape):
@@ -854,7 +864,7 @@ class Session:
         with capture_run_messages() as captured:
             try:
                 result = await agent.run(
-                    self._user_text,
+                    self._attachments.prompt(self._user_text),
                     message_history=history,
                     usage_limits=UsageLimits(request_limit=self._max_turns),
                     cancellation_token=self._cancel,
@@ -900,7 +910,8 @@ class Session:
             usage_out = self._usage_now(usage)
         log.info("run %s finished: %s after %d model requests and %d tool calls",
                  self.run_id, stop_reason, usage_out["requests"], usage_out["tool_calls"])
-        messages = list(messages)
+        # What is stored holds the markers, never an attachment's bytes.
+        messages = self._attachments.collapse(list(messages))
         if self._entries_changed:
             # Thinking made in a turn with other entries than the next message's first
             # request is not kept, however the run ended (cancelled, out of turns, done).

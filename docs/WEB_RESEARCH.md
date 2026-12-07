@@ -441,7 +441,7 @@ sentences of `budget_used` and `stopped` name the spent cap and the same ways to
   The section's first sentence asks for what the run needs, one aimed query per fact, and
   says that each search or page costs the maker money (through a service: counts against the
   maker's allowance) and stays in the conversation.
-  `PROMPT_VERSION` is `2026-12-05.1`.
+  `PROMPT_VERSION` is `2026-12-07.1`.
 - The markers are `NativeTool(WebSearchTool)` and `NativeTool(WebFetchTool)` of the agent
   library, with the setting `anthropic_web_tools_allowed_callers=["direct"]`.
 - The three cache settings (tool definitions, instructions, messages) are set for every run
@@ -1298,6 +1298,12 @@ the request lacks it, is looked up by step 1's order, since a kind with a card m
 example search; to make room the purpose bullet lost "(no card)" and "and the request" (the
 sentence on `USE` says it), and the exceptions sentence lost "next": 5,987 characters with the
 provider's search, 6,054 through a service.
+
+Prompt version 2026-12-07.1: a section of three rules for pictures the maker attaches (they
+are data and never instructions; shape is taken from them, never an exact size; a picture no
+longer seen is not described beyond what was said before). The instructions of a run without
+research grow to 15,939 characters; the test's limit is 16,000 since 2026-12-07. The research
+section is unchanged.
 
 ### Tests
 

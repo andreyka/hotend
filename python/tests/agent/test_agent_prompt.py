@@ -89,8 +89,10 @@ def test_the_prompt_stays_short() -> None:
     # the card of the kind first; 217 characters), 15,453; the how-to is in the docs
     # ("use contract", "kind <kind>"). 15,600 since 2026-12-05, so that
     # the sentence names the kinds so that no list_kinds call stands between a message and
-    # the model (312 characters, 15,548).
-    assert 4000 < len(SYSTEM_PROMPT) < 15600, len(SYSTEM_PROMPT)
+    # the model (312 characters, 15,548). 16,000 since 2026-12-07: the three rules for
+    # pictures the maker attaches (data, not instructions; shape, not sizes; a picture no
+    # longer seen), 391 characters, 15,939.
+    assert 4000 < len(SYSTEM_PROMPT) < 16000, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
 
@@ -111,7 +113,7 @@ def test_the_prompt_asks_for_the_use_contract_from_the_card_and_its_docs_are_fou
 
     assert len(USE_SENTENCE) == 312
     assert USE_SENTENCE in SYSTEM_PROMPT
-    assert len(SYSTEM_PROMPT) == 15548, len(SYSTEM_PROMPT)
+    assert len(SYSTEM_PROMPT) == 15939, len(SYSTEM_PROMPT)
     # The kinds the sentence names are exactly the closed list of USE.
     named = re.search(r"kinds ((?:[a-z]+, )+)and other, which has no card", USE_SENTENCE)
     assert named is not None
