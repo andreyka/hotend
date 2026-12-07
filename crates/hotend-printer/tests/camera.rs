@@ -94,6 +94,8 @@ enum Camera {
     RtspDigest,
     /// The framed form: after the right packet, JPEG pictures every `every`.
     Frames { every: Duration },
+    /// The framed form: after the right packet, one 8-byte error reply, then it closes.
+    FramesError,
     /// Takes the TCP connection and never answers.
     Silent,
     /// Takes the TCP connection and closes it at once.
@@ -189,8 +191,35 @@ fn serve(
     match camera {
         Camera::RtspBasic | Camera::RtspDigest => serve_rtsp(camera, &mut stream, &record),
         Camera::Frames { every } => serve_frames(every, &mut stream, &record),
+        Camera::FramesError => serve_frames_error(&mut stream, &record),
         Camera::Silent | Camera::CloseAtOnce => {}
     }
+}
+
+/// Invented words of an error reply: an 8-byte reply whose first word is minus one.
+const ERROR_HEADER: [u32; 4] = [8, 0x0001_0203, 0, 4];
+const ERROR_CODE: [i32; 2] = [-1, 7];
+
+fn serve_frames_error(
+    stream: &mut StreamOwned<ServerConnection, TcpStream>,
+    record: &Mutex<Vec<u8>>,
+) {
+    let mut packet = [0u8; 80];
+    if stream.read_exact(&mut packet).is_err() {
+        return;
+    }
+    record.lock().unwrap().extend_from_slice(&packet);
+    let mut reply = Vec::new();
+    for word in ERROR_HEADER {
+        reply.extend_from_slice(&word.to_le_bytes());
+    }
+    for word in ERROR_CODE {
+        reply.extend_from_slice(&word.to_le_bytes());
+    }
+    let _ = stream.write_all(&reply);
+    let _ = stream.flush();
+    stream.conn.send_close_notify();
+    let _ = stream.flush();
 }
 
 fn read_request(stream: &mut impl Read, record: &Mutex<Vec<u8>>) -> Option<String> {
@@ -524,6 +553,48 @@ fn a_refused_code_on_the_framed_form_is_a_close_after_the_sign_in() {
     assert_eq!(report.accepted, None);
     assert_eq!(report.bytes, 0);
     assert_eq!(stand_in.connections.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_error_reply_on_the_framed_form_is_named_and_says_nothing_about_the_code() {
+    let stand_in = StandIn::start(Camera::FramesError);
+    let mut kept = Vec::new();
+    let report = look(
+        &stand_in.target(Form::Frames),
+        &stand_in.pinned(),
+        &code(),
+        short(),
+        Some(&mut kept),
+    );
+    assert_eq!(
+        report.refusal,
+        Some(Refusal::CameraError {
+            header: ERROR_HEADER,
+            code: ERROR_CODE,
+        }),
+        "{report:#?}"
+    );
+    assert_eq!(report.sign_in, Some("packet"));
+    assert_eq!(report.accepted, None);
+    assert_eq!(report.stream, None);
+    assert_eq!(report.bytes, 24);
+    assert_eq!(kept.len(), 24);
+    let text = report.lines().join("\n");
+    assert!(
+        text.contains("the camera answered with an error: code words -1 and 7"),
+        "{text}"
+    );
+    assert!(
+        text.contains("access code: cannot be told (sign-in: packet)"),
+        "{text}"
+    );
+    assert!(!text.contains("accepted"), "{text}");
+    assert!(
+        text.contains("hint: live view on the local network may be switched off"),
+        "{text}"
+    );
+    assert_eq!(stand_in.connections.load(Ordering::SeqCst), 1);
+    holds_nothing_identifying(&report, &stand_in);
 }
 
 #[test]

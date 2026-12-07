@@ -41,6 +41,11 @@
 //! and access code; then pictures, each after a 16-byte header whose first little-endian
 //! word is the picture's size; JPEG); OpenBambuAPI `tls.md` for the certificate. RTSP:
 //! RFC 2326; Digest sign-in: RFC 2617; SDP: RFC 4566; JPEG markers: ITU-T T.81.
+//!
+//! The framed form's first reply is read before anything is said about the access code. A
+//! first reply of 8 bytes whose first word is minus one is the camera answering with an error
+//! (observed; the source does not describe it, so its words are printed as numbers and not
+//! read further): [`Refusal::CameraError`].
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -189,6 +194,13 @@ pub enum Refusal {
     ClosedAfterSignIn,
     /// Connected, but no data arrived in the reading time.
     NoData,
+    /// The framed form's first reply was an error: 8 bytes whose first word is minus one.
+    CameraError {
+        /// The reply's 16-byte header, as four little-endian 32-bit words.
+        header: [u32; 4],
+        /// The reply's two words, little-endian and signed.
+        code: [i32; 2],
+    },
     /// The camera answered a request with another status than 200.
     Answered {
         /// The request.
@@ -218,6 +230,11 @@ impl Refusal {
                                         cannot tell which)"
                 .to_owned(),
             Self::NoData => "connected, but no data arrived in the reading time".to_owned(),
+            Self::CameraError { header, code } => format!(
+                "the camera answered with an error: code words {} and {} (header words {}, {}, \
+                 {}, {})",
+                code[0], code[1], header[0], header[1], header[2], header[3]
+            ),
             Self::Answered { request, code } => {
                 format!("the camera answered {request} with RTSP status {code}")
             }
@@ -325,6 +342,12 @@ impl PortReport {
         }
         if let Some(refusal) = &self.refusal {
             lines.push(format!("  stopped: {}", refusal.line()));
+            if matches!(refusal, Refusal::CameraError { .. }) {
+                lines.push(
+                    "  hint: live view on the local network may be switched off on the printer"
+                        .to_owned(),
+                );
+            }
         }
         lines
     }
@@ -1167,6 +1190,8 @@ fn sign_in_packet(code: &AccessCode) -> Zeroizing<Vec<u8>> {
 struct Pictures {
     head: Vec<u8>,
     left: usize,
+    /// The first reply's header, as four little-endian 32-bit words.
+    first_head: Option<[u32; 4]>,
     first: Vec<u8>,
     pictures: u32,
     bad: bool,
@@ -1180,12 +1205,18 @@ impl Pictures {
                 self.head.extend_from_slice(&data[..take]);
                 data = &data[take..];
                 if self.head.len() == 16 {
-                    let size = u32::from_le_bytes([
-                        self.head[0],
-                        self.head[1],
-                        self.head[2],
-                        self.head[3],
-                    ]) as usize;
+                    let words: [u32; 4] = std::array::from_fn(|i| {
+                        u32::from_le_bytes([
+                            self.head[4 * i],
+                            self.head[4 * i + 1],
+                            self.head[4 * i + 2],
+                            self.head[4 * i + 3],
+                        ])
+                    });
+                    if self.first_head.is_none() {
+                        self.first_head = Some(words);
+                    }
+                    let size = words[0] as usize;
                     self.head.clear();
                     if size == 0 || size > MAX_FRAME_BYTES {
                         self.bad = true;
@@ -1204,6 +1235,28 @@ impl Pictures {
                 data = &data[take..];
             }
         }
+    }
+}
+
+impl Pictures {
+    /// The first reply, when it is the camera's error: 8 bytes whose first word is minus one.
+    fn error_reply(&self) -> Option<Refusal> {
+        let header = self.first_head?;
+        if header[0] != 8 || self.first.len() < 8 {
+            return None;
+        }
+        let word = |at: usize| {
+            i32::from_le_bytes([
+                self.first[at],
+                self.first[at + 1],
+                self.first[at + 2],
+                self.first[at + 3],
+            ])
+        };
+        (word(0) == -1).then(|| Refusal::CameraError {
+            header,
+            code: [word(0), word(4)],
+        })
     }
 }
 
@@ -1277,6 +1330,10 @@ fn frames(
         } else {
             Refusal::NoData
         });
+    }
+    // The first reply decides what can be said: an error says nothing about the access code.
+    if let Some(error) = pictures.error_reply() {
+        return Err(error);
     }
     report.accepted = Some(true);
     report.stream = Some("pictures, each after a 16-byte header");
@@ -1420,6 +1477,86 @@ mod tests {
         let mut huge = Pictures::default();
         huge.feed(&[0xFF, 0xFF, 0xFF, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert!(huge.bad);
+    }
+
+    #[test]
+    fn a_first_reply_of_minus_one_is_the_cameras_error_and_a_picture_is_not() {
+        // Invented words: an 8-byte reply whose first word is minus one, fed in small pieces.
+        let mut reply = Vec::new();
+        for word in [8u32, 0x0001_0203, 0, 4] {
+            reply.extend_from_slice(&word.to_le_bytes());
+        }
+        reply.extend_from_slice(&(-1i32).to_le_bytes());
+        reply.extend_from_slice(&7i32.to_le_bytes());
+        let mut pictures = Pictures::default();
+        for piece in reply.chunks(5) {
+            pictures.feed(piece);
+        }
+        assert_eq!(
+            pictures.error_reply(),
+            Some(Refusal::CameraError {
+                header: [8, 0x0001_0203, 0, 4],
+                code: [-1, 7],
+            })
+        );
+
+        // The same size with another first word, a longer reply, and a cut reply are not.
+        for (size, first, take) in [(8u32, 0i32, 24usize), (12, -1, 28), (8, -1, 20)] {
+            let mut other = size.to_le_bytes().to_vec();
+            other.extend_from_slice(&[0; 12]);
+            other.extend_from_slice(&first.to_le_bytes());
+            other.resize(16 + size as usize, 0);
+            let mut pictures = Pictures::default();
+            pictures.feed(&other[..take]);
+            assert_eq!(pictures.error_reply(), None, "{size} {first} {take}");
+        }
+    }
+
+    #[test]
+    fn the_cameras_error_is_printed_as_numbers_and_claims_nothing_about_the_code() {
+        let mut report = PortReport::new(6000, Form::Frames);
+        report.connected = true;
+        report.tls = Some("1.3");
+        report.sign_in = Some("packet");
+        report.bytes = 24;
+        report.refusal = Some(Refusal::CameraError {
+            header: [8, 0x0001_0203, 0, 4],
+            code: [-1, 7],
+        });
+        let text = report.lines().join("\n");
+        assert!(
+            text.contains(
+                "stopped: the camera answered with an error: code words -1 and 7 (header words 8, \
+                 66051, 0, 4)"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "hint: live view on the local network may be switched off on the printer"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("access code: cannot be told (sign-in: packet)"),
+            "{text}"
+        );
+        assert!(!text.contains("accepted"), "{text}");
+        assert!(!text.contains("stream:"), "{text}");
+        // Every line, exactly: nothing more is said than these.
+        assert_eq!(
+            report.lines(),
+            [
+                "port 6000 (framed pictures over TLS)",
+                "  connection: opened",
+                "  TLS 1.3, with the linked printer's certificate",
+                "  access code: cannot be told (sign-in: packet)",
+                "  received: 24 bytes in 0.0 s",
+                "  stopped: the camera answered with an error: code words -1 and 7 (header words \
+                 8, 66051, 0, 4)",
+                "  hint: live view on the local network may be switched off on the printer",
+            ]
+        );
     }
 
     #[test]
