@@ -180,6 +180,7 @@ pub(crate) fn usable(
 ) -> bool {
     status.connected
         && status.ended.is_none()
+        && status.spools_whole
         && status.printer_id == printer_id
         && status
             .received_at_ms
@@ -219,9 +220,12 @@ pub(crate) fn seen_when_chosen(
         .map(|status| seen_at(status, &next.spool.slot))
 }
 
-/// The reading a slice made with `sliced` is checked with (FEED-2): with a report a plan could
-/// read now, what a plan made now reads (none while the person's choice wins), at the time of
-/// the slice's reading when it had one; with no such report, the slice's own reading.
+/// The reading a slice made with `sliced` is checked with (FEED-2). The slice record decides:
+/// a slice made without a reading (its `reading` `null` or absent: made while no report could
+/// be read, or by a build before readings) is checked without one, whatever the printer
+/// reports now. A slice made with one is checked with what a plan made now reads (none while
+/// the person's choice wins), at the time of the slice's reading; with no report a plan could
+/// read now, with the slice's own reading.
 pub(crate) fn checked_reading(
     settings: &Settings,
     status: Option<&crate::printing::LanPrinterStatus>,
@@ -229,14 +233,13 @@ pub(crate) fn checked_reading(
     now_ms: i64,
     zone: &jiff::tz::TimeZone,
 ) -> Option<ReadingRecord> {
+    let sliced = sliced?;
     let Some(status) = status.filter(|status| usable(status, &settings.printer_id, now_ms)) else {
-        return sliced.cloned();
+        return Some(sliced.clone());
     };
     let mut now = ReadingRecord::for_settings(settings, status, now_ms, zone)?;
-    if let Some(sliced) = sliced {
-        now.read_at_ms = sliced.read_at_ms;
-        now.at = sliced.at.clone();
-    }
+    now.read_at_ms = sliced.read_at_ms;
+    now.at = sliced.at.clone();
     Some(now)
 }
 
@@ -1587,6 +1590,7 @@ mod tests {
             ],
             left_out: vec!["AMS HT 1".into()],
             printer_id: crate::profiles::DEFAULT_PRINTER_ID.into(),
+            spools_whole: true,
         }
     }
 
@@ -1673,6 +1677,9 @@ mod tests {
         let mut unknown = reported(at);
         unknown.received_at_ms = None;
         assert!(of(unknown, now).is_none(), "no time");
+        let mut partial = reported(at);
+        partial.spools_whole = false;
+        assert!(of(partial, now).is_none(), "not every position carried yet");
     }
 
     /// FEED-2, a slice's check: a newer report with the same spools gives the slice's reading,
@@ -1712,6 +1719,21 @@ mod tests {
             Some(&sliced)
         );
         assert_eq!(checked_reading(&settings, None, None, later, &utc), None);
+        // A slice made without a reading is checked without one, whatever is reported now.
+        assert_eq!(
+            checked_reading(&settings, Some(&reported(later - 1_000)), None, later, &utc),
+            None
+        );
+        // `null` and an absent key are both a slice without a reading.
+        assert_eq!(slice_reading(&serde_json::json!({"reading": null})), None);
+        assert_eq!(
+            slice_reading(&serde_json::json!({"plan_sha256": "x"})),
+            None
+        );
+        assert_eq!(
+            slice_reading(&serde_json::json!({"reading": serde_json::to_value(&sliced).unwrap()})),
+            Some(sliced.clone())
+        );
         let mut chosen = settings.clone();
         chosen.spool.slot = "3".into();
         chosen.spool.seen_when_chosen = Some(seen_at(&moved, "3"));

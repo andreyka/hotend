@@ -316,6 +316,12 @@ pub struct PrinterStatus {
     pub storage_present: Option<bool>,
     /// How many status reports were merged.
     pub reports: u64,
+    /// Whether a report has carried the AMS section's list of units (`ams.ams`) at least once.
+    /// Printers of some generations send only what changed, and the listener never asks for a
+    /// full report: until a report carries the list, the AMS is not yet reported, which is not
+    /// empty. Not shown.
+    #[serde(skip)]
+    pub ams_carried: bool,
 }
 
 impl Default for PrinterStatus {
@@ -341,6 +347,7 @@ impl Default for PrinterStatus {
             chamber_light: None,
             storage_present: None,
             reports: 0,
+            ams_carried: false,
         }
     }
 }
@@ -471,6 +478,7 @@ impl PrinterStatus {
     fn apply_ams(&mut self, report: &PrintReport, profile: &PrinterProfile) {
         let rules = &profile.family().ams;
         if let Some(units) = report.ams.as_ref().and_then(|ams| ams.ams.as_ref()) {
+            self.ams_carried = true;
             for unit_report in units {
                 let Some(id) = small::<u8>(unit_report.id) else {
                     continue;
@@ -585,6 +593,30 @@ mod tests {
     fn apply(status: &mut PrinterStatus, json: &str) {
         let message = parse(json.as_bytes()).unwrap();
         status.apply(&message.print.unwrap(), &x2d());
+    }
+
+    /// The AMS counts as reported once a report carries its list of units, an empty list
+    /// included; a report without it, or with only other AMS fields, leaves it not reported.
+    #[test]
+    fn the_ams_is_reported_once_a_report_carries_its_units() {
+        let mut status = PrinterStatus::default();
+        apply(
+            &mut status,
+            r#"{"print": {"command": "push_status", "mc_percent": 3,
+                "vir_slot": [{"id": "254", "tray_type": "TPU"}]}}"#,
+        );
+        assert!(!status.ams_carried);
+        apply(
+            &mut status,
+            r#"{"print": {"command": "push_status", "ams": {"tray_now": "255"}}}"#,
+        );
+        assert!(!status.ams_carried);
+        apply(
+            &mut status,
+            r#"{"print": {"command": "push_status", "ams": {"ams": []}}}"#,
+        );
+        assert!(status.ams_carried);
+        assert!(status.ams.is_empty());
     }
 
     #[test]

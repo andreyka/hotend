@@ -770,6 +770,7 @@ mod tests {
             spools: Vec::new(),
             left_out: Vec::new(),
             printer_id: String::new(),
+            spools_whole: false,
         }
     }
 

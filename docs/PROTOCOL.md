@@ -65,7 +65,11 @@ reported loaded, `{read_at_ms, at, spools: [{slot, family, colour}]}`, `at` the 
 report on the computer's clock (`HH:MM`); positions, families and colours only, no material
 words, serial, tray serial or tag. The core reads a report into a plan only when the printer
 followed over the local network is the settings' printer, its session is connected and has
-not ended, and the report was taken in at most 120 seconds before (`READING_MAX_AGE_MS`);
+not ended, the report was taken in at most 120 seconds before (`READING_MAX_AGE_MS`), and the
+session's reports have carried every position that can feed the main nozzle: the AMS list of
+units (`ams.ams`, an empty list included), the nozzle and trays of each regular unit on the
+main nozzle, and the main nozzle's outside holder (`vir_slot` or `vt_tray`). A printer that
+never sends one of these is never read: the stored position, and no warning;
 otherwise the basis has no `reading` and the plan is the plan of the stored position
 (docs/PRINT_SETTINGS.md, FEED-2). `plan` is the plan as `hotend-settings` writes it (values,
 decisions with their sentences, checklist, data revisions). The record is never read back as
@@ -3728,11 +3732,13 @@ out again after it was sliced; `plan_changed` is a job whose plate's print plan 
 settings, the spool, the nozzle or the proven baseline) changed after it was sliced (section
 8.2). That check, and every other check that a slice is still the plate's plan (the
 proposal, the newest slice, the summary, the sticking settings of a result), computes the plan
-with the spools the printer reports now (from a report a plan could read, and none while the
-person's choice wins over it), said with the time of the reading the slice was made with: the
-slice record's `reading` (the plan basis' `reading`, or `null`), kept with the slice itself
-because the plate's plan record may be written again in between. With no report a plan could
-read now, the slice's own reading stands. Only the time of a newer report never makes a slice
+with the slice record's `reading` (the plan basis' `reading`), kept with the slice itself
+because the plate's plan record may be written again in between. The record decides: a slice
+whose `reading` is `null` or absent (made while no report could be read, or by a build before
+readings) is checked without a reading, whatever the printer reports now. A slice made with a
+reading is checked with the spools the printer reports now (from a report a plan could read,
+and none while the person's choice wins over it), said with the time of the slice's reading;
+with no report a plan could read now, the slice's own reading stands. Only the time of a newer report never makes a slice
 another plan; a spool that moved, a stored position the person chose while the printer reports
 there what it reports now, the settings, the baseline and the rule data do. Both mean: slice again; the window says which. `chat_busy` is a call refused because a
 run goes in another chat of the project (next step: wait for it or stop it); `not_on_line`
@@ -5445,8 +5451,12 @@ confirmed on a real printer). `material` is the printer's words, cleaned and at 
 characters (`null` for an empty position); `family` is a settings family token only when the
 material's normal form (upper case without spaces, dashes or underscores) is that family's
 own, whole, so `PLA-CF`, `TPU-AMS` or `PLA-S` give no family; `colour` is `#rrggbb`. An AMS HT,
-a unit on another nozzle or on none, and a unit past slot 16 are not positions: `left_out`
-names each in words ("AMS HT 1", "AMS 2, not on the main nozzle"). `confirmed` says whether the
+a unit on another nozzle, and a unit past slot 16 are not positions: `left_out` names each in
+words ("AMS HT 1", "AMS 2, not on the main nozzle"). Only what this session's reports carried
+is a position: the listener never asks for a full report and some printers send only what
+changed, so a tray, a holder, or a unit's nozzle not yet reported is left out (the Spool
+position menu shows the bare name there), never called empty; `null` means a reported empty
+position. `confirmed` says whether the
 printer data confirm which nozzle the position feeds (`false` for an outside holder whose
 mapping is not yet confirmed on a real printer). Only positions, materials, families and
 colours are kept: no serial, tray serial or tag. Settings, Printer, Spool position shows the

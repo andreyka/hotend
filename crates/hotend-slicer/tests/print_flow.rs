@@ -1653,6 +1653,7 @@ fn tpu_report(tpu: &str, received_at_ms: i64) -> hotend_core::LanPrinterStatus {
         spools,
         left_out: Vec::new(),
         printer_id: "bambu-x2d".into(),
+        spools_whole: true,
     }
 }
 
@@ -1799,6 +1800,73 @@ async fn a_tpu_slice_read_from_the_printer_is_confirmed_after_a_newer_report_and
         .unwrap();
     assert_eq!(started.status, "starting");
     core.print_cancel(&job.id).await.unwrap();
+}
+
+/// FEED-2: a slice made without a reading (its record's `reading` is `null`: made while no
+/// report could be read; an absent key, from a build before readings, reads the same, see
+/// `slice_reading`) is checked without one when the linked printer then reports exactly one
+/// matching spool, at the stored position and at another one. Its print summary is still
+/// shown, a job of it is reviewed and confirmed, and the result keeps the sticking settings.
+#[tokio::test]
+async fn a_slice_made_without_a_reading_stays_the_plan_when_the_printer_reports_later() {
+    let test = "a_slice_made_without_a_reading_stays_the_plan_when_the_printer_reports_later";
+    let Some((_tmp, core)) = tpu_core(test, Programs::StandIn, |_| {}).await else {
+        return;
+    };
+    let report: Arc<std::sync::Mutex<Option<&'static str>>> = Arc::new(std::sync::Mutex::new(None));
+    let read = Arc::clone(&report);
+    core.set_printer_status_source(Arc::new(move || {
+        let tpu = (*read.lock().unwrap())?;
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        Some(tpu_report(tpu, now - 1_000))
+    }));
+    let case = phone_case(&core).await;
+    let project = case.project.as_str();
+    assert!(
+        case.slice.record.job["reading"].is_null(),
+        "{}",
+        case.slice.record.job
+    );
+    for tpu in ["external_main", "3"] {
+        *report.lock().unwrap() = Some(tpu);
+        // A plan made now reads the report: another plan than the slice's.
+        let now = core.print_plan_get(project, None, None).await.unwrap();
+        assert_ne!(
+            now.sha256.as_str(),
+            case.slice.record.job["plan_sha256"].as_str().unwrap(),
+            "{tpu}"
+        );
+        let detail = core.version_get(project, 1).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(detail.print_rows.unwrap().kind).unwrap(),
+            "summary",
+            "{tpu}"
+        );
+        let out = tempfile::tempdir().unwrap();
+        let job = core.print_propose(project, None, tpu, None).await.unwrap();
+        let review = core
+            .print_review(
+                &job.id,
+                DeliveryChoice::ExportToFolder {
+                    folder: out.path().to_path_buf(),
+                },
+            )
+            .await
+            .unwrap();
+        let exported = core
+            .print_confirm(authority(), &job.id, &dialog(&review))
+            .await
+            .unwrap();
+        assert_eq!(exported.status, "exported", "{tpu}");
+        let decision = core.print_decision(&job.id).await.unwrap().expect("kept");
+        assert!(decision.sticking.is_some(), "{tpu}: {decision:?}");
+    }
 }
 
 /// A plate whose rules switch supports on (the phone dock: two free overhangs) reaches the

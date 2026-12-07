@@ -501,10 +501,14 @@ hands the rules no reading and the plan is the plan of the stored position. Once
 for that position changes, the reading counts again.
 
 A slice is checked against the plate's plan (the confirm, the proposal, the newest slice)
-with the spools the printer reports at the check, said with the time of the reading the slice
-was made with, which the slice record keeps: a newer report of the same spools is the same
-plan, a spool that moved or a choice that now wins is `plan_changed`. Test
+with the reading its record keeps. A slice made without one is checked without one, whatever
+the printer reports later. A slice made with one is checked with the spools the printer
+reports at the check, said with the time of the slice's reading: a newer report of the same
+spools is the same plan, a spool that moved or a choice that now wins is `plan_changed`. A
+report is read only once it has carried every position that can feed the main nozzle; a
+position not yet reported is never taken for empty. Tests
 `a_tpu_slice_read_from_the_printer_is_confirmed_after_a_newer_report_and_a_real_change_is_not`
+and `a_slice_made_without_a_reading_stays_the_plan_when_the_printer_reports_later`
 (`hotend-slicer`, stand-in slicer and printer).
 
 FEED-1 still holds after it: a TPU spool the reading or the settings put elsewhere is planned

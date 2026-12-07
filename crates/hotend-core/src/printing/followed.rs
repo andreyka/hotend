@@ -180,6 +180,10 @@ pub struct LanPrinterStatus {
     /// only for the printer it is made for; not sent.
     #[serde(skip)]
     pub printer_id: String,
+    /// Whether this session's reports carried every position that can feed the main nozzle
+    /// ([`reported_spools`]); a plan reads the report only then. Not sent.
+    #[serde(skip)]
+    pub spools_whole: bool,
 }
 
 /// The outside spool holders of a status, with what each reports loaded.
@@ -204,15 +208,20 @@ pub(crate) fn reported_family(material: &str) -> Option<&'static str> {
         .find(|family| hotend_printer::normal_family(family) == normal)
 }
 
-/// What the printer reports in each spool position Hotend can plan with, and the units it
-/// leaves out. A regular AMS unit that feeds the main nozzle gives the slots `unit x trays +
-/// tray + 1` up to 16; an AMS HT, a unit on another nozzle or bound to none, and a unit past
-/// slot 16 are left out and named. The outside holders are named by the nozzle the printer
-/// data say they feed (`external_main`, `external_auxiliary`).
+/// What the printer reports in each spool position Hotend can plan with, the units it leaves
+/// out, and whether the reports carried every position that can feed the main nozzle. A
+/// regular AMS unit that feeds the main nozzle gives the slots `unit x trays + tray + 1` up to
+/// 16; an AMS HT, a unit on another nozzle, and a unit past slot 16 are left out and named.
+/// The outside holders are named by the nozzle the printer data say they feed
+/// (`external_main`, `external_auxiliary`). Only what this session's reports carried is
+/// given: a tray, a holder or a unit's nozzle not yet reported is left out, never called
+/// empty, and the report is whole only once the AMS list (`PrinterStatus::ams_carried`), the
+/// nozzle and trays of every regular unit on the main nozzle, and the main nozzle's holder
+/// have been carried.
 pub(crate) fn reported_spools(
     status: &PrinterStatus,
     profile: &hotend_printer::PrinterProfile,
-) -> (Vec<ReportedSpool>, Vec<String>) {
+) -> (Vec<ReportedSpool>, Vec<String>, bool) {
     let rules = &profile.family().ams;
     let main = profile
         .nozzles()
@@ -245,6 +254,7 @@ pub(crate) fn reported_spools(
         }
     };
     let (mut spools, mut left_out) = (Vec::new(), Vec::new());
+    let mut whole = status.ams_carried;
     let mut ordinary = 0;
     for unit in &status.ams {
         if rules.is_ht(unit.id) {
@@ -255,7 +265,12 @@ pub(crate) fn reported_spools(
             continue;
         }
         ordinary += 1;
-        let feeds_main = main.is_some_and(|main| unit.nozzle == Some(main.device_extruder));
+        // A unit whose nozzle is not yet reported may feed the main nozzle: not named.
+        let Some(nozzle) = unit.nozzle else {
+            whole = false;
+            continue;
+        };
+        let feeds_main = main.is_some_and(|main| nozzle == main.device_extruder);
         let first = u16::from(unit.id) * u16::from(rules.trays_per_unit) + 1;
         if !feeds_main {
             left_out.push(format!("AMS {ordinary}, not on the main nozzle"));
@@ -264,6 +279,10 @@ pub(crate) fn reported_spools(
         if first + u16::from(rules.trays_per_unit) - 1 > 16 {
             left_out.push(format!("AMS {ordinary}"));
             continue;
+        }
+        // A unit always reports its trays, empty ones included: none yet is not yet reported.
+        if unit.trays.is_empty() {
+            whole = false;
         }
         for tray in &unit.trays {
             if tray.id < rules.trays_per_unit {
@@ -280,15 +299,12 @@ pub(crate) fn reported_spools(
             "auxiliary" => "external_auxiliary",
             _ => continue,
         };
-        let reported = status.external.iter().find(|tray| tray.id == holder.id);
-        spools.push(match reported {
-            Some(tray) => spool(slot.to_owned(), tray, holder.verified),
-            None => ReportedSpool {
-                slot: slot.to_owned(),
-                confirmed: holder.verified,
-                ..ReportedSpool::default()
-            },
-        });
+        // A holder not yet reported is left out, not called empty.
+        let Some(tray) = status.external.iter().find(|tray| tray.id == holder.id) else {
+            whole &= slot != "external_main";
+            continue;
+        };
+        spools.push(spool(slot.to_owned(), tray, holder.verified));
     }
     spools.sort_by_key(|spool| {
         (
@@ -296,7 +312,7 @@ pub(crate) fn reported_spools(
             spool.slot.clone(),
         )
     });
-    (spools, left_out)
+    (spools, left_out, whole)
 }
 
 /// The name a job is known by on both sides: the file name without its folders and its
@@ -504,6 +520,7 @@ impl Follower {
             received_at_ms: Some(now_ms()),
             spools: spools.0,
             left_out: spools.1,
+            spools_whole: spools.2,
             printer_id: self.shared.profile.id().to_owned(),
             matched_name: shown.as_ref().map(|(_, name, _)| name.clone()),
             matched_by: shown.as_ref().map(|(_, _, by)| *by),
@@ -967,9 +984,11 @@ mod reported_spool_tests {
         let status = PrinterStatus {
             ams,
             external,
+            ams_carried: true,
             ..PrinterStatus::default()
         };
-        let (spools, left_out) = reported_spools(&status, &profile);
+        let (spools, left_out, whole) = reported_spools(&status, &profile);
+        assert!(whole);
         let spool =
             |slot: &str, material: Option<&str>, family: Option<&str>, colour: Option<&str>| {
                 ReportedSpool {
@@ -988,11 +1007,107 @@ mod reported_spool_tests {
                 spool("2", Some("PLA-CF"), None, Some("#444444")),
                 spool("3", None, None, None),
                 spool("4", Some("petg"), Some("PETG"), Some("#aabbcc")),
-                spool("external_auxiliary", None, None, None),
                 spool("external_main", Some("TPU-AMS"), None, Some("#f0f0f0")),
             ]
         );
         assert_eq!(left_out, ["AMS 2, not on the main nozzle", "AMS HT 1"]);
+    }
+
+    /// Invented partial reports: only what was carried is a position, and the report is whole
+    /// only when the AMS list, the trays of the units on the main nozzle and the main holder
+    /// were all carried. An empty holder that was reported is empty; one not yet reported is
+    /// left out.
+    #[test]
+    fn not_yet_reported_is_left_out_and_never_empty() {
+        let profile = x2d();
+        let main = profile
+            .nozzles()
+            .iter()
+            .find(|nozzle| nozzle.role == "main")
+            .expect("a main nozzle");
+        let holder = main.external_tray.expect("a main holder").id;
+        let unit = |trays: Vec<Tray>| AmsUnit {
+            id: 0,
+            nozzle: Some(main.device_extruder),
+            trays,
+            ..AmsUnit::default()
+        };
+        let four = || {
+            vec![
+                tray(0, "PLA", [0x11, 0x22, 0x33, 0xFF]),
+                tray(1, "", [0, 0, 0, 0]),
+                tray(2, "", [0, 0, 0, 0]),
+                tray(3, "", [0, 0, 0, 0]),
+            ]
+        };
+        let slots = |status: &PrinterStatus| {
+            let (spools, _, whole) = reported_spools(status, &profile);
+            let named: Vec<String> = spools.into_iter().map(|spool| spool.slot).collect();
+            (named, whole)
+        };
+
+        // Nothing carried yet.
+        assert_eq!(
+            slots(&PrinterStatus::default()),
+            (Vec::<String>::new(), false)
+        );
+        // Only the holders: an empty main holder that was reported is named, the AMS is not.
+        let holders = PrinterStatus {
+            external: vec![tray(holder, "", [0, 0, 0, 0])],
+            ..PrinterStatus::default()
+        };
+        assert_eq!(slots(&holders), (vec!["external_main".to_owned()], false));
+        // Only the AMS.
+        let ams = PrinterStatus {
+            ams: vec![unit(four())],
+            ams_carried: true,
+            ..PrinterStatus::default()
+        };
+        assert_eq!(
+            slots(&ams),
+            (vec!["1".into(), "2".into(), "3".into(), "4".into()], false)
+        );
+        // Both.
+        let both = PrinterStatus {
+            ams: vec![unit(four())],
+            ams_carried: true,
+            external: vec![tray(holder, "TPU", [0x80, 0x80, 0x80, 0xFF])],
+            ..PrinterStatus::default()
+        };
+        assert_eq!(
+            slots(&both),
+            (
+                vec![
+                    "1".into(),
+                    "2".into(),
+                    "3".into(),
+                    "4".into(),
+                    "external_main".into()
+                ],
+                true
+            )
+        );
+        // A printer whose list holds no unit, with its holder: whole.
+        let no_unit = PrinterStatus {
+            ams_carried: true,
+            external: vec![tray(holder, "TPU", [0x80, 0x80, 0x80, 0xFF])],
+            ..PrinterStatus::default()
+        };
+        assert_eq!(slots(&no_unit), (vec!["external_main".to_owned()], true));
+        // A unit on the main nozzle whose trays are not yet reported, or a unit whose nozzle is
+        // not yet reported: not named, and not whole.
+        let mut trays_missing = both.clone();
+        trays_missing.ams = vec![unit(Vec::new())];
+        assert_eq!(
+            slots(&trays_missing),
+            (vec!["external_main".to_owned()], false)
+        );
+        let mut nozzle_missing = both.clone();
+        nozzle_missing.ams[0].nozzle = None;
+        let (spools, left_out, whole) = reported_spools(&nozzle_missing, &profile);
+        assert_eq!(spools.len(), 1);
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert!(!whole);
     }
 
     #[test]
