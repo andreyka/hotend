@@ -1039,6 +1039,17 @@ export const S = {
         asked: (n: number) => (n === 1 ? "You already asked for a fix of this report once. Asking again sends it again." : `You already asked for a fix of this report ${n} times. Asking again sends it again.`),
       },
     },
+    // The person's own pictures of a print, kept with their report (`print_picture_*`).
+    pictures: {
+      title: "Your pictures of the print",
+      add: "Add a picture",
+      adding: "Adding…",
+      remove: "Remove",
+      removeOne: (n: number) => `Remove picture ${n}`,
+      alt: (n: number) => `Your picture ${n} of the print`,
+      full: "A report keeps three pictures. Remove one to add another.",
+      stays: "Pictures stay on this computer with the report. One is sent only if you use it in a chat.",
+    },
     // The report of an earlier print a version was made to answer (`PrintReview.answers`).
     answers: (version: number, day: string, outcome: string, defects: string) =>
       `This version answers your report of v${version} (${day}): ${outcome.toLowerCase()}${defects ? `: ${defects}` : ""}.`,

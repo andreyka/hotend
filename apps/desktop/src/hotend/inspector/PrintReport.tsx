@@ -1,9 +1,9 @@
 // How a print came out (PROTOCOL 8.2, "Reports of a print"; DESIGN_SPEC 4.7): the question
 // under a print whose file left Hotend, the person's answer, what follows a fit reported too
 // tight or too loose, the fix proposal after a report of a bad print, the offer to keep the
-// sticking settings of a print reported fine, and the earlier prints that have no report yet. Every action comes in as a function: these
+// sticking settings of a print reported fine, the person's own pictures of the print, and the earlier prints that have no report yet. Every action comes in as a function: these
 // parts call no command of their own, and nothing here starts, stops or blocks a print.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { NumberField } from "@/components/ui/number-field";
 import { RadioGroup, RadioRow } from "@/components/ui/radio-group";
 import { Segmented } from "@/components/ui/segmented";
-import type { EngineResult, FixRequest, PrintJob } from "@/lib/core";
+import type { EngineResult, FixRequest, PersonPicture, PrintJob } from "@/lib/core";
 
 import { SectionLabel, StatusIcon } from "../bits";
 import { plainLine, sized } from "../format";
@@ -23,6 +23,8 @@ import { MeasureRow } from "./Sizes";
 export const MAX_WORDS = 200;
 /** How many earlier prints without a report get a row under the newest job. */
 export const OLDER_ROWS = 3;
+/** The most pictures a report keeps (`hotend_core::pictures::MAX_PER_REPORT`). */
+export const MAX_PICTURES = 3;
 
 const OUTCOMES = ["fine", "defects", "failed", "not_printed"] as const;
 const ANSWERS = ["fits", "too_tight", "too_loose", "not_tried"] as const;
@@ -45,6 +47,17 @@ export type ReportActions = {
   sliceTestPiece(name: string): Promise<unknown>;
   /** Sends a report's fix proposal as it is; rejects with the core's refusal. */
   askFix(fix: FixRequest): Promise<unknown>;
+  /** The person's pictures of a report; without them the report shows none. */
+  pictures?: PictureActions;
+};
+
+/** The core's three picture commands. Adding opens the system's own picker: the page never
+ *  names a file. */
+export type PictureActions = {
+  list(reportId: string): Promise<PersonPicture[]>;
+  /** `null` when the person cancelled the picker. */
+  add(reportId: string): Promise<PersonPicture[] | null>;
+  remove(reportId: string, sha256: string): Promise<PersonPicture[]>;
 };
 
 /** The core's refusal as one line: its own message, which names the field. */
@@ -223,8 +236,120 @@ export function ReportForm({ job, onRecord, onCancel }: { job: PrintJob; onRecor
   );
 }
 
+/**
+ * The person's own pictures of a print, kept with their report: the previews the core drew
+ * again, each with its cleaned file name, and, where `editable`, a way to add one (at most
+ * three, from the system's picker) and to remove each. They stay on this computer: nothing
+ * here sends a picture anywhere; one goes to the assistant only when the person uses it in
+ * a chat. Read-only, it shows nothing for a report without pictures.
+ */
+export function ReportPictures({
+  reportId,
+  list,
+  add,
+  remove,
+  editable,
+}: PictureActions & { reportId: string; editable: boolean }) {
+  const [shown, setShown] = useState<{ reportId: string; pictures: PersonPicture[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    list(reportId).then(
+      (pictures) => {
+        if (live) setShown({ reportId, pictures });
+      },
+      (error: unknown) => {
+        if (live) setRefused(refusalText(error));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [reportId, list]);
+  const pictures = shown?.reportId === reportId ? shown.pictures : [];
+  if (!editable && pictures.length === 0) return null;
+  const act = (call: () => Promise<PersonPicture[] | null>) => {
+    setBusy(true);
+    setRefused(null);
+    call()
+      .then(
+        (next) => {
+          if (next !== null) setShown({ reportId, pictures: next });
+        },
+        (error: unknown) => {
+          setRefused(refusalText(error));
+        },
+      )
+      .finally(() => {
+        setBusy(false);
+      });
+  };
+  return (
+    <section className="space-y-2" data-testid="report-pictures">
+      <p className="t-ui-strong">{S.print.pictures.title}</p>
+      {pictures.length > 0 ? (
+        <ul className="grid grid-cols-3 gap-2">
+          {pictures.map((picture, index) => (
+            <li key={picture.sha256} className="space-y-1" data-testid={`picture-${index + 1}`}>
+              <img
+                src={`data:image/png;base64,${picture.preview_png_base64}`}
+                alt={S.print.pictures.alt(index + 1)}
+                className="aspect-square w-full rounded border border-app-line object-cover"
+              />
+              {picture.name ? <p className="t-caption truncate text-app-text-2">{plainLine(picture.name, 80)}</p> : null}
+              {editable ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2"
+                  disabled={busy}
+                  aria-label={S.print.pictures.removeOne(index + 1)}
+                  onClick={() => {
+                    act(() => remove(reportId, picture.sha256));
+                  }}
+                  data-testid={`picture-remove-${index + 1}`}
+                >
+                  {S.print.pictures.remove}
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {editable ? (
+        <>
+          {pictures.length < MAX_PICTURES ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                act(() => add(reportId));
+              }}
+              data-testid="picture-add"
+            >
+              {busy ? S.print.pictures.adding : S.print.pictures.add}
+            </Button>
+          ) : (
+            <p className="t-caption text-app-text-2" data-testid="pictures-full">
+              {S.print.pictures.full}
+            </p>
+          )}
+          <p className="t-caption text-app-text-2">{S.print.pictures.stays}</p>
+        </>
+      ) : null}
+      {refused === null ? null : (
+        <p className="t-caption text-app-fail" role="alert" data-testid="pictures-refused">
+          {refused}
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** The newest report of a job, as the person made it, and a way to correct it while reports remain. */
-export function ReportSummary({ job, onCorrect }: { job: PrintJob; onCorrect?: () => void }) {
+export function ReportSummary({ job, onCorrect, pictures }: { job: PrintJob; onCorrect?: () => void; pictures?: PictureActions }) {
   const report = job.outcome;
   if (!report) return null;
   const labels = new Map((job.report_rows ?? []).map((row) => [row.ref, row.label]));
@@ -261,6 +386,7 @@ export function ReportSummary({ job, onCorrect }: { job: PrintJob; onCorrect?: (
           {S.print.report.correct}
         </Button>
       ) : null}
+      {pictures ? <ReportPictures reportId={report.id} {...pictures} editable /> : null}
     </section>
   );
 }
@@ -626,6 +752,7 @@ export function PrintReport({
           onCorrect={() => {
             setCorrecting(true);
           }}
+          pictures={actions.pictures}
         />
       )}
       {reported && !correcting ? <FitFollowups job={job} result={result} onSliceTestPiece={actions.sliceTestPiece} /> : null}

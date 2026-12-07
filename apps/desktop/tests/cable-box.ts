@@ -42,6 +42,7 @@ export function cableBoxClient(answers: Partial<CoreClient> = {}): FakeClient {
     preparation_get: vi.fn(() => Promise.resolve(null)),
     slice_get: vi.fn(() => Promise.resolve(null)),
     print_jobs: vi.fn(() => Promise.resolve([])),
+    print_picture_list: vi.fn(() => Promise.resolve([])),
     printers_list: vi.fn(() => Promise.resolve([])),
     settings_get: vi.fn(() =>
       Promise.resolve({

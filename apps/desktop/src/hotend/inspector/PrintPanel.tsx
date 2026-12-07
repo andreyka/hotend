@@ -37,7 +37,7 @@ import { ACTIVE_JOB, currentSlice, slicedPlate, type DeliveryKind } from "../sto
 import { S } from "../strings";
 import { shownJob, standInSlice } from "../verdict";
 import { FollowedStatus } from "./PrinterStatus";
-import { PrintReport } from "./PrintReport";
+import { type PictureActions, PrintReport, ReportPictures } from "./PrintReport";
 import { ProjectHandOver } from "./ProjectHandOver";
 
 const DELIVERY_KINDS: readonly string[] = ["simulated_printer", "bambu_connect", "export_to_folder", "bambu_studio_project"] satisfies DeliveryKind[];
@@ -825,6 +825,7 @@ function DesignReviewSection({ review }: { review: PrintReview }) {
 
 function ReviewPanel() {
   const review = useHotend((state) => state.review);
+  const pictureActions = usePictureActions();
   const reviewing = useHotend((state) => state.reviewing);
   const reviewError = useHotend((state) => state.reviewError);
   const reviewNote = useHotend((state) => state.reviewNote);
@@ -875,6 +876,7 @@ function ReviewPanel() {
             )}
           </p>
         ) : null}
+        {review.answers ? <ReportPictures reportId={review.answers.report_id} {...pictureActions} editable={false} /> : null}
         {review.test_piece ? (
           <div className="space-y-1 pb-1" data-testid="review-test-piece">
             <p className="t-ui text-app-text">{S.print.testPiece(review.test_piece.piece.label, review.test_piece.piece.part)}</p>
@@ -1063,6 +1065,7 @@ function Report({ job }: { job: PrintJob }) {
   const keepBaseline = useHotend((state) => state.keepBaseline);
   const sliceTestPiece = useHotend((state) => state.sliceTestPiece);
   const askFix = useHotend((state) => state.askFix);
+  const pictures = usePictureActions();
   // The job as the list has it: the list carries the report form's rows of the newest job.
   const listed = jobs.find((one) => one.id === job.id) ?? job;
   return (
@@ -1070,9 +1073,17 @@ function Report({ job }: { job: PrintJob }) {
       job={listed}
       jobs={jobs.some((one) => one.id === job.id) ? jobs : [job, ...jobs]}
       result={result}
-      actions={{ record: recordOutcome, keep: keepBaseline, sliceTestPiece, askFix }}
+      actions={{ record: recordOutcome, keep: keepBaseline, sliceTestPiece, askFix, pictures }}
     />
   );
+}
+
+/** The store's three picture commands, each the same function from render to render. */
+function usePictureActions(): PictureActions {
+  const list = useHotend((state) => state.pictures);
+  const add = useHotend((state) => state.addPicture);
+  const remove = useHotend((state) => state.removePicture);
+  return { list, add, remove };
 }
 
 function Outcome({ job }: { job: PrintJob }) {

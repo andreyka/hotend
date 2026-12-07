@@ -11,6 +11,7 @@ import {
   type DeliveryChoice,
   type EngineResult,
   type FixRequest,
+  type PersonPicture,
   type Preparation,
   type PrepareOptions,
   type PreviewsMode,
@@ -255,6 +256,13 @@ export type HotendState = {
   /** Keeps the sticking settings of a print reported fine as proven, then reads the jobs
    *  again. A refusal is thrown, with the core's words. */
   keepBaseline(jobId: string): Promise<void>;
+  /** The person's pictures of a report, oldest first. */
+  pictures(reportId: string): Promise<PersonPicture[]>;
+  /** Opens the system's picker and adds the picture chosen to the report; `null` when the
+   *  person cancelled. A refusal is thrown, with the core's words. */
+  addPicture(reportId: string): Promise<PersonPicture[] | null>;
+  /** Removes one of a report's pictures; the ones left. */
+  removePicture(reportId: string, sha256: string): Promise<PersonPicture[]>;
 
   receive(event: ShellEvent): void;
   dismissError(): void;
@@ -1310,6 +1318,10 @@ export function createHotendStore(client: CoreClient): HotendStore {
         await readJobs(projectId).catch(fail);
         await forgetViews(projectId);
       },
+
+      pictures: (reportId) => client.print_picture_list(reportId),
+      addPicture: (reportId) => client.print_picture_add(reportId),
+      removePicture: (reportId, sha256) => client.print_picture_remove(reportId, sha256),
 
       async keepBaseline(jobId) {
         await client.baseline_keep(jobId);
