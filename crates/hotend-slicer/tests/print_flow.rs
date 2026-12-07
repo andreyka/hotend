@@ -1610,6 +1610,197 @@ async fn the_phone_case_in_tpu_is_planned_for_the_outside_holder_and_its_review_
     assert!(core.simulated_printer_wire_log().is_empty());
 }
 
+/// A report of the linked X2D for the TPU tests, with the time of its arrival left to the
+/// caller: grey TPU at `tpu`, every other position named empty.
+fn tpu_report(tpu: &str, received_at_ms: i64) -> hotend_core::LanPrinterStatus {
+    let spools = ["1", "2", "3", "4", "external_main", "external_auxiliary"]
+        .into_iter()
+        .map(|slot| {
+            let loaded = slot == tpu;
+            hotend_core::printing::ReportedSpool {
+                slot: slot.to_owned(),
+                material: loaded.then(|| "Generic TPU".to_owned()),
+                family: loaded.then(|| "TPU".to_owned()),
+                colour: loaded.then(|| "#808080".to_owned()),
+                confirmed: !slot.starts_with("external"),
+            }
+        })
+        .collect();
+    hotend_core::LanPrinterStatus {
+        state: hotend_core::PrinterState {
+            phase: "idle".into(),
+            headline: String::new(),
+            progress_percent: None,
+            remaining_minutes: None,
+            layer: None,
+            total_layers: None,
+            job_name: None,
+            bed_c: None,
+            problems: Vec::new(),
+            ams: Vec::new(),
+        },
+        nozzles: Vec::new(),
+        bed: hotend_core::TemperatureReading::default(),
+        chamber: hotend_core::TemperatureReading::default(),
+        reports: 2,
+        job_id: None,
+        matched_name: None,
+        matched_by: None,
+        connected: true,
+        ended: None,
+        outside_holders: Vec::new(),
+        received_at_ms: Some(received_at_ms),
+        spools,
+        left_out: Vec::new(),
+        printer_id: "bambu-x2d".into(),
+    }
+}
+
+/// FEED-2 through the core with the stand-in slicer, in a practice run: the phone case in TPU
+/// is sliced with a report of the linked printer read 100 s before. The plate's plan shown
+/// again with a newer report of the same spools, in a later minute, is another plan (the time
+/// is in its words), and still a job of the slice is reviewed and confirmed: the slice is
+/// checked with its own reading's time, not the plate's plan record, which showing the plan
+/// wrote again. A real change is still `plan_changed`: the TPU spool moved from the holder to
+/// an AMS slot (and a new slice is another plan), or a stored position chosen while the
+/// printer reports there what it reports now, which wins over the report.
+#[tokio::test]
+async fn a_tpu_slice_read_from_the_printer_is_confirmed_after_a_newer_report_and_a_real_change_is_not()
+ {
+    let test = "a_tpu_slice_read_from_the_printer_is_confirmed_after_a_newer_report_and_a_real_change_is_not";
+    let Some((_tmp, core)) = tpu_core(test, Programs::StandIn, |_| {}).await else {
+        return;
+    };
+    // The stand-in printer: where the TPU sits and how old the report is when it is read.
+    let report: Arc<std::sync::Mutex<Option<(&'static str, i64)>>> =
+        Arc::new(std::sync::Mutex::new(Some(("external_main", 100_000))));
+    let now_ms = || {
+        i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap()
+    };
+    let read = Arc::clone(&report);
+    core.set_printer_status_source(Arc::new(move || {
+        let (tpu, age) = (*read.lock().unwrap())?;
+        Some(tpu_report(tpu, now_ms() - age))
+    }));
+    let set = |value: Option<(&'static str, i64)>| *report.lock().unwrap() = value;
+
+    let case = phone_case(&core).await;
+    let project = case.project.as_str();
+    let sliced_with = case.slice.record.job["plan_sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reading = &case.slice.record.job["reading"];
+    assert!(reading["at"].is_string(), "{}", case.slice.record.job);
+    assert!(reading.to_string().contains("external_main"), "{reading}");
+    let plan_json = serde_json::to_string(&case.plan).unwrap();
+    assert!(
+        plan_json.contains("what the printer reported"),
+        "{plan_json}"
+    );
+
+    // The TPU spool moves to AMS slot 3 while a job's review is on the screen: refused.
+    let job = core
+        .print_propose(project, None, "moved", None)
+        .await
+        .unwrap();
+    let review = core
+        .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
+        .await
+        .unwrap();
+    set(Some(("3", 1_000)));
+    let refused = core
+        .print_confirm(authority(), &job.id, &dialog(&review))
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(&refused), "plan_changed", "{refused}");
+    let moved = core.print_plan_get(project, None, None).await.unwrap();
+    assert_ne!(moved.sha256, sliced_with);
+    assert!(
+        serde_json::to_string(&moved)
+            .unwrap()
+            .contains("no TPU spool on the outside holder"),
+        "{moved:?}"
+    );
+
+    // A stored position chosen while the printer reports there what it reports now wins:
+    // the plan reads no report, and a job of the slice is refused.
+    set(Some(("external_main", 100_000)));
+    let job = core
+        .print_propose(project, None, "chosen", None)
+        .await
+        .unwrap();
+    let review = core
+        .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
+        .await
+        .unwrap();
+    let mut settings = core.settings_get().await.unwrap();
+    settings.spool.slot = "3".to_owned();
+    core.settings_set(settings.clone()).await.unwrap();
+    assert!(
+        core.settings_get()
+            .await
+            .unwrap()
+            .spool
+            .seen_when_chosen
+            .is_some()
+    );
+    let refused = core
+        .print_confirm(authority(), &job.id, &dialog(&review))
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(&refused), "plan_changed", "{refused}");
+    // Back to the holder with no report to read: the report counts again.
+    set(None);
+    settings.spool.slot = "external_main".to_owned();
+    core.settings_set(settings).await.unwrap();
+    assert!(
+        core.settings_get()
+            .await
+            .unwrap()
+            .spool
+            .seen_when_chosen
+            .is_none()
+    );
+    set(Some(("external_main", 100_000)));
+
+    // The same spools in a newer report, in a later minute: the plate's plan shown again is
+    // another plan, and a job of the slice is still reviewed and confirmed.
+    let job = core
+        .print_propose(project, None, "newer report", None)
+        .await
+        .unwrap();
+    set(Some(("external_main", 1_000)));
+    let shown = core.print_plan_get(project, None, None).await.unwrap();
+    assert_ne!(
+        shown.sha256, sliced_with,
+        "the time of the report is in the plan"
+    );
+    let review = core
+        .print_review(&job.id, DeliveryChoice::SimulatedPrinter)
+        .await
+        .unwrap();
+    assert!(
+        review
+            .review_text
+            .contains("Filament 1: TPU on the main nozzle (id 1), 0.4 mm nozzle."),
+        "{}",
+        review.review_text
+    );
+    let started = core
+        .print_confirm(authority(), &job.id, &dialog(&review))
+        .await
+        .unwrap();
+    assert_eq!(started.status, "starting");
+    core.print_cancel(&job.id).await.unwrap();
+}
+
 /// A plate whose rules switch supports on (the phone dock: two free overhangs) reaches the
 /// program with supports on in its settings, now that supports on was measured (30 November
 /// 2026); until then it was refused before the program ran. Through the core with installed

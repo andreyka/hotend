@@ -100,7 +100,7 @@ pub async fn phone_case(core: &Core) -> PhoneCase {
     let list = serde_json::to_string(&plan.checklist).unwrap();
     for text in [
         "Textured PEI plate",
-        "grey TPU from the outside holder of the main nozzle",
+        "Put your grey TPU on the outside holder of the main nozzle and set that holder to TPU",
         "choose the outside spool, not an AMS slot",
     ] {
         assert!(list.contains(text), "`{text}` is missing in: {list}");

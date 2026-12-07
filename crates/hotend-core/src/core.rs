@@ -629,6 +629,15 @@ impl Core {
             .collect()
     }
 
+    /// Replaces where the plans and the settings read the linked printer's latest status (the
+    /// printer link's, from the start). Tests install a stand-in printer's report here.
+    pub fn set_printer_status_source(
+        &self,
+        source: Arc<dyn Fn() -> Option<crate::printing::LanPrinterStatus> + Send + Sync>,
+    ) {
+        self.inner.modeler.set_printer_status_source(source);
+    }
+
     /// Installs the slicer used by `slice_run` and by the agent's `slice` tool. With it the
     /// slicer's table of profiles is known, so a material family stored against that table
     /// (as builds before the rule could store it, `petg-basic` as PLA) is repaired here:
@@ -2551,7 +2560,7 @@ impl Core {
         settings.spool.seen_when_chosen = crate::modeling::seen_when_chosen(
             &current,
             &settings,
-            self.inner.lan.latest().as_ref(),
+            self.inner.modeler.printer_status().as_ref(),
             crate::util::now_ms(),
         );
         if settings.printer_id != current.printer_id

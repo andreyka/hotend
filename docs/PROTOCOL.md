@@ -3728,11 +3728,13 @@ out again after it was sliced; `plan_changed` is a job whose plate's print plan 
 settings, the spool, the nozzle or the proven baseline) changed after it was sliced (section
 8.2). That check, and every other check that a slice is still the plate's plan (the
 proposal, the newest slice, the summary, the sticking settings of a result), computes the plan
-with the printer's reading the slice was made with: the slice record's `reading` (the plan
-basis' `reading`, or `null`), kept with the slice itself because the plate's plan record may
-be written again in between. What the printer reports after the slice, or only the time of
-its report, never makes a slice another plan; the settings, the spool position, the baseline
-and the rule data still do. Both mean: slice again; the window says which. `chat_busy` is a call refused because a
+with the spools the printer reports now (from a report a plan could read, and none while the
+person's choice wins over it), said with the time of the reading the slice was made with: the
+slice record's `reading` (the plan basis' `reading`, or `null`), kept with the slice itself
+because the plate's plan record may be written again in between. With no report a plan could
+read now, the slice's own reading stands. Only the time of a newer report never makes a slice
+another plan; a spool that moved, a stored position the person chose while the printer reports
+there what it reports now, the settings, the baseline and the rule data do. Both mean: slice again; the window says which. `chat_busy` is a call refused because a
 run goes in another chat of the project (next step: wait for it or stop it); `not_on_line`
 carries `version` as well, a step back to a version off the chat's line (next step: "Start a
 new chat from that version."). `message` says what happened and `next_step` what the user

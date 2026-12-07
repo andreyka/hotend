@@ -219,6 +219,27 @@ pub(crate) fn seen_when_chosen(
         .map(|status| seen_at(status, &next.spool.slot))
 }
 
+/// The reading a slice made with `sliced` is checked with (FEED-2): with a report a plan could
+/// read now, what a plan made now reads (none while the person's choice wins), at the time of
+/// the slice's reading when it had one; with no such report, the slice's own reading.
+pub(crate) fn checked_reading(
+    settings: &Settings,
+    status: Option<&crate::printing::LanPrinterStatus>,
+    sliced: Option<&ReadingRecord>,
+    now_ms: i64,
+    zone: &jiff::tz::TimeZone,
+) -> Option<ReadingRecord> {
+    let Some(status) = status.filter(|status| usable(status, &settings.printer_id, now_ms)) else {
+        return sliced.cloned();
+    };
+    let mut now = ReadingRecord::for_settings(settings, status, now_ms, zone)?;
+    if let Some(sliced) = sliced {
+        now.read_at_ms = sliced.read_at_ms;
+        now.at = sliced.at.clone();
+    }
+    Some(now)
+}
+
 /// Everything a plan is computed from, as stored with it. The fit calibration, an intent and
 /// accepted changes are not inputs yet: none exist in this version (the plan says so in its
 /// assumptions). The proven baseline is one, and so is the floor the print history gives.
@@ -1032,12 +1053,13 @@ impl Modeler {
     }
 
     /// The plan of one plate as a slice of it is checked against: [`Self::current_plate_plan`]
-    /// with the printer's reading the slice was made with (`sliced`, the slice record's
-    /// `reading`; none for `null`), so that what the printer reports after the slice, or only
-    /// the time of its report, does not make the slice another plan. The settings, the
-    /// spool position, the baseline and the rule data still do. The reading is the slice's
-    /// own: the plate's plan record may be written again in between (another slice, the
-    /// editable project, a new layout).
+    /// with the spools the printer reports now, said with the time of the reading the slice
+    /// was made with (`sliced`, the slice record's `reading`; none for `null`). Only the time
+    /// of a newer report does not make the slice another plan; a spool that moved, a choice
+    /// that now wins over the report, the settings, the baseline and the rule data do. With
+    /// no report a plan could read now, the slice's own reading stands. The reading is the
+    /// slice's own: the plate's plan record may be written again in between (another slice,
+    /// the editable project, a new layout).
     pub fn sliced_plate_plan(
         &self,
         preparation: &Preparation,
@@ -1046,8 +1068,25 @@ impl Modeler {
     ) -> Result<PlatePlan, ModelingError> {
         let settings = self.settings()?;
         let mut proven = self.proven_for(&settings)?;
-        proven.reading = sliced.cloned();
+        proven.reading = self.checked_reading(&settings, sliced);
         PlatePlan::of(preparation, plate, &settings, proven)
+    }
+
+    /// The reading a slice is checked with: [`checked_reading`] with the printer's latest
+    /// status.
+    fn checked_reading(
+        &self,
+        settings: &Settings,
+        sliced: Option<&ReadingRecord>,
+    ) -> Option<ReadingRecord> {
+        let zone = jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC);
+        checked_reading(
+            settings,
+            self.printer_status().as_ref(),
+            sliced,
+            crate::util::now_ms(),
+            &zone,
+        )
     }
 
     /// [`Self::plate_plan`], recorded in the timeline as a `plan` step of `run_id`.
@@ -1634,6 +1673,52 @@ mod tests {
         let mut unknown = reported(at);
         unknown.received_at_ms = None;
         assert!(of(unknown, now).is_none(), "no time");
+    }
+
+    /// FEED-2, a slice's check: a newer report with the same spools gives the slice's reading,
+    /// its time included; a spool that moved gives the new spools at the slice's time; with no
+    /// report a plan could read, the slice's reading stands; while the choice wins, none.
+    #[test]
+    fn a_slice_is_checked_with_the_spools_reported_now_at_its_own_time() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let settings = Settings::default();
+        let now = 1_800_000_000_000_i64;
+        let sliced =
+            ReadingRecord::of(&reported(now - 100_000), &settings.printer_id, now, &utc).unwrap();
+        let later = now + 50_000;
+        let same = checked_reading(
+            &settings,
+            Some(&reported(later - 1_000)),
+            Some(&sliced),
+            later,
+            &utc,
+        );
+        assert_eq!(same.as_ref(), Some(&sliced));
+        let mut moved = reported(later - 1_000);
+        moved.spools[2].slot = "4".into();
+        let checked = checked_reading(&settings, Some(&moved), Some(&sliced), later, &utc).unwrap();
+        assert_eq!(
+            (checked.read_at_ms, checked.at.as_str()),
+            (sliced.read_at_ms, sliced.at.as_str())
+        );
+        assert_ne!(checked, sliced);
+        assert_eq!(
+            checked_reading(&settings, None, Some(&sliced), later, &utc).as_ref(),
+            Some(&sliced)
+        );
+        let stale = reported(now - 100_000);
+        assert_eq!(
+            checked_reading(&settings, Some(&stale), Some(&sliced), later, &utc).as_ref(),
+            Some(&sliced)
+        );
+        assert_eq!(checked_reading(&settings, None, None, later, &utc), None);
+        let mut chosen = settings.clone();
+        chosen.spool.slot = "3".into();
+        chosen.spool.seen_when_chosen = Some(seen_at(&moved, "3"));
+        assert_eq!(
+            checked_reading(&chosen, Some(&moved), Some(&sliced), later, &utc),
+            None
+        );
     }
 
     /// FEED-2, the person's choice: a position chosen while the printer reported there what it
