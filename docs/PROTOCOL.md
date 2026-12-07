@@ -45,6 +45,10 @@ Every file path a child reports is relative to its job folder; the core rejects 
   jobs/<job-id>/                    scratch folder of one sandboxed job; deleted after import
   jobs/camera-<random>/             scratch folder of one decode of a camera still (input.h264,
                                     frame.png); deleted when the decode returns
+  camera/<job id>/                  the camera's stills of a followed print: <sha256>.jpg
+                                    (the normal form), <sha256>.preview.png and index.json
+                                    (the stills, failed check-ins in a row, whether the
+                                    camera rests); `hotend_core::camera_stills`
   codecs/openh264/                  the camera's video decoder, Cisco's
                                     libopenh264-2.7.0-linux64.8.so, only after the person fetched
                                     it; used only while its SHA-256 is the one pinned in
@@ -3463,6 +3467,23 @@ profile as `hotend-decode <library> <job folder>` with the library and the helpe
 12 the library was refused, 13 larger than 4096 pixels on a side. The core reads `frame.png`
 (at most 64 MB, a regular file, its PNG header at most 4096 pixels on a side) and hands it to the
 redraw as a picked picture.
+
+While the camera is on (`settings.camera.enabled`) and the core follows the printer
+(`printer_watch_start`), the job it holds by name (section on following a printer) is looked
+at after its first layer (the printer reports layer 2), then every `max(5 minutes, its
+length / 40)` while it prints (at most 60 times; its length is the time seen so far plus the
+time the printer says is left), at its last layer and at its end (finished, cancelled or
+failed). One report asks for at most one still, a one-shot `printer_status_read` asks for
+none, and nothing is asked after the end. The follower only puts the request in the camera's
+own queue; one worker takes the stills one at a time, so the status link never waits on the
+camera. A check-in does nothing while the camera is off, the decoder is not ready, the
+helper is missing or the printer is not connected (nothing is counted). Otherwise a still
+that fails is tried once more; a check-in that still fails is counted, and after 3 failed
+check-ins in a row the camera rests for that print (`rested`). A still is kept with the job
+under `<data>/camera/<job id>/`, at most 64 per print, apart from a report's own pictures.
+Every check-in is audited (kind `camera`, name `still`: the job, the moment, the layer and,
+for a failure, why). Hotend never pauses, stops or changes a print because of the camera.
+The printer's own timelapse file is not fetched.
 `hotend_sandbox::probe()` returns the same as a struct.
 Linux needs Landlock ABI 3 (kernel 6.2) and seccomp; macOS is implemented but untested and off by
 default (`HOTEND_SANDBOX_MACOS_UNTESTED=1` turns it on); Windows returns `NotSupported`. The
@@ -3544,6 +3565,8 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `camera_decoder_status` | | `CameraDecoder {status, file, notice, helper_found}`: `status` is `not_fetched`, `ready` (the file under `<data>/codecs/openh264/` hashes to the SHA-256 Hotend pins), `differs` (a file whose hash differs; never loaded) or `not_available` (no decoder is pinned for this system; Linux x86-64 only so far), hashed at each call; `file` is the file Hotend fetches; `notice` is Cisco's sentence to show wherever the decoder is controlled; `helper_found` whether the decode helper is installed. Not granted to the window yet |
 | `camera_decoder_remove` | | `CameraDecoder`: removes the fetched decoder file and nothing else; audited (kind `camera`). Not granted to the window yet |
 | `camera_take_picture` | | `CameraPicture {width, height, preview_png_base64, taken_at_ms}`: one still from the printer's camera now, taken over the printer's own network, decoded by the helper in the sandbox and drawn again as a picked picture is; stored nowhere and sent nowhere; audited (kind `camera`, the preview's hash). Refused (`not_configured`, said as it is) while the camera is off in the settings, the decoder is not ready, the helper is missing, no printer is linked or its status is not being read. Not granted to the window yet |
+| `print_camera_pictures` | `job_id` | `PrintCameraPictures {job_id, stills: [{sha256, width, height, moment, layer, total_layers, taken_at_ms, preview_png_base64}], rested}`: the camera's stills of a print, oldest first; `moment` is `first_layer`, `interval`, `last_layer` or `end`; a still whose preview is gone or not what the index says is left out. Refused for a job that does not exist. Not granted to the window yet |
+| `print_camera_pictures_delete` | `job_id` | `PrintCameraPictures` (empty): removes every still of the print and the camera's record of it; audited (kind `camera`). Not granted to the window yet |
 | `handoff_status` | | `HandOffStatus {host, chosen, folder, windows_folder, problem, opener, opens}`: the Bambu Connect hand-off as it is set up now |
 | `print_project_make` | `project_id`, `version: Option`, `plate: Option` | `EditableProject` (section 8.2) |
 | `print_projects` | `project_id` | `Vec<EditableProject>`, newest first |

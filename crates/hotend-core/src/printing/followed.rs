@@ -47,6 +47,9 @@
 //!   matched, the printer's words for a failure (one clipped, cleaned line: data, never an
 //!   instruction) and `failed` as the suggested report outcome for a failure only. A
 //!   `Status` event says the job changed.
+//! - A follower given the camera's queue asks it for a still of the held job at the
+//!   moments [`crate::camera_stills::StillPlan`] names (never before the hold, never after
+//!   the job's end); the camera's queue decides whether one is taken.
 //! - Nothing here talks to a printer; it reads [`PrinterStatus`] values only.
 
 use std::sync::Arc;
@@ -59,6 +62,7 @@ use super::{
     CoreEvent, PrintEvent, PrintJobDetail, PrinterEnd, PrinterEnded, PrinterProblem, PrinterState,
     Shared, SuggestedOutcome, phase_name, state_of,
 };
+use crate::camera_stills::{Seen, StillPlan, StillRequest, StillSender};
 use crate::util::{now_ms, truncate};
 
 /// The most characters of the printer's words kept with an end.
@@ -367,6 +371,8 @@ struct Matched {
     file_layers: Option<u32>,
     tracker: JobTracker,
     ended: bool,
+    /// When the camera looks at this job.
+    stills: StillPlan,
 }
 
 /// What the reports of a name lead to.
@@ -391,6 +397,8 @@ fn layers_agree(printer: Option<u32>, file: Option<u32>) -> bool {
 pub(crate) struct Follower {
     shared: Arc<Shared>,
     matched: Option<Matched>,
+    /// The camera's queue, for a follower of a session that goes on.
+    stills: Option<StillSender>,
 }
 
 impl Follower {
@@ -398,7 +406,14 @@ impl Follower {
         Self {
             shared,
             matched: None,
+            stills: None,
         }
+    }
+
+    /// The same follower, asking `stills` for a still of the held job now and then.
+    pub(crate) fn with_stills(mut self, stills: StillSender) -> Self {
+        self.stills = Some(stills);
+        self
     }
 
     /// Sends a change of the supervised connection (`CoreEvent::PrinterLink`).
@@ -623,6 +638,7 @@ impl Follower {
                 file_layers: job.layers,
                 tracker: JobTracker::new(),
                 ended: false,
+                stills: StillPlan::default(),
             }),
             // Only jobs with an end: shown with the newest of the file, or the one of a name.
             ([], [_, ..]) if by == MatchedBy::File => ended
@@ -709,6 +725,26 @@ impl Follower {
                     }
                     outcome = Some(ended);
                 }
+            }
+        }
+        // The camera looks at the held job until its end; a dropped queue is no matter.
+        if !matched.ended
+            && let Some(stills) = &self.stills
+        {
+            let seen = Seen {
+                printing: matches!(status.phase(), Phase::Printing),
+                layer: status.layer,
+                total_layers: status.total_layers,
+                remaining_minutes: status.remaining_minutes,
+                ended: outcome.is_some(),
+            };
+            if let Some(moment) = matched.stills.due(seen, now_ms()) {
+                let _ = stills.send(StillRequest {
+                    job_id: matched.job_id.clone(),
+                    moment,
+                    layer: status.layer,
+                    total_layers: status.total_layers,
+                });
             }
         }
         // Once the printer said how the job ended, that stays the job's last word.

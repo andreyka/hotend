@@ -733,6 +733,22 @@ impl Shell {
         Ok(Box::pin(self.core()?.camera_take_picture()).await?)
     }
 
+    /// The camera's stills of a print.
+    pub async fn print_camera_pictures(
+        &self,
+        job_id: String,
+    ) -> Outcome<hotend_core::camera_stills::PrintCameraPictures> {
+        Ok(self.core()?.print_camera_pictures(&job_id).await?)
+    }
+
+    /// Removes every still of a print.
+    pub async fn print_camera_pictures_delete(
+        &self,
+        job_id: String,
+    ) -> Outcome<hotend_core::camera_stills::PrintCameraPictures> {
+        Ok(self.core()?.print_camera_pictures_delete(&job_id).await?)
+    }
+
     /// The hand-off as it is set up now: the folder, its Windows form, what opens a file,
     /// and why no hand-off can be made, if none can.
     pub async fn handoff_status(&self) -> Outcome<HandOffStatus> {

@@ -2212,6 +2212,68 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_followed_job_asks_the_camera_after_its_first_layer_at_its_last_and_at_its_end() {
+        use crate::camera_stills::Moment;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        core.printer_lan_key_set(CODE.into()).await.unwrap();
+        core.printer_lan_set("192.168.1.50", SERIAL).await.unwrap();
+        let job_id = handed_off_job(&core, "/mnt/d/Models/Hotend/Box-v3-0123abcd.gcode.3mf", 1);
+        let mut events = core.events();
+
+        let mut stills = core.printer_watch_stills_for_tests(Box::new(Scripted::new(&[
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING", "stg_cur": 0,
+                "subtask_name": "Someone-elses-print", "layer_num": 5, "total_layer_num": 9}}"#,
+            r#"{"print": {"command": "push_status", "gcode_state": "RUNNING", "stg_cur": 0,
+                "subtask_name": "Box-v3-0123abcd", "mc_percent": 1, "mc_remaining_time": 30,
+                "layer_num": 1, "total_layer_num": 50}}"#,
+            r#"{"print": {"command": "push_status", "layer_num": 2, "mc_percent": 4}}"#,
+            r#"{"print": {"command": "push_status", "layer_num": 3, "mc_percent": 6}}"#,
+            r#"{"print": {"command": "push_status", "layer_num": 50, "mc_percent": 99,
+                "mc_remaining_time": 1}}"#,
+            r#"{"print": {"command": "push_status", "gcode_state": "FINISH", "mc_percent": 100,
+                "mc_remaining_time": 0}}"#,
+            r#"{"print": {"command": "push_status", "bed_temper": 40}}"#,
+        ])));
+        until_ended(&mut events).await;
+
+        let mut asked = Vec::new();
+        while let Ok(request) = stills.try_recv() {
+            asked.push(request);
+        }
+        assert_eq!(
+            asked.iter().map(|r| r.moment).collect::<Vec<_>>(),
+            [Moment::FirstLayer, Moment::LastLayer, Moment::End],
+            "another print and the reports after the end ask for nothing"
+        );
+        assert!(asked.iter().all(|r| r.job_id == job_id));
+        assert_eq!(
+            asked
+                .iter()
+                .map(|r| (r.layer, r.total_layers))
+                .collect::<Vec<_>>(),
+            [
+                (Some(2), Some(50)),
+                (Some(50), Some(50)),
+                (Some(50), Some(50))
+            ]
+        );
+
+        // Nothing was taken here (the requests went to the test's queue): the print keeps no
+        // stills, and removing none is fine. A job that does not exist is refused.
+        let shown = core.print_camera_pictures(&job_id).await.unwrap();
+        assert!(shown.stills.is_empty() && !shown.rested);
+        let left = core.print_camera_pictures_delete(&job_id).await.unwrap();
+        assert!(left.stills.is_empty());
+        assert!(
+            core.print_camera_pictures("00000000-0000-4000-8000-00000000dead")
+                .await
+                .is_err()
+        );
+        assert!(core.print_camera_pictures_delete("../x").await.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_job_is_followed_by_its_label_when_the_layer_counts_do_not_disagree() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;

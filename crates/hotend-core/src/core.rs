@@ -69,6 +69,17 @@ impl From<crate::pictures::PictureError> for CoreError {
     }
 }
 
+/// A refusal of a print's camera pictures as the facade's `invalid_input`; a file error as a
+/// setup error.
+impl From<crate::camera_stills::StillError> for CoreError {
+    fn from(error: crate::camera_stills::StillError) -> Self {
+        match error {
+            crate::camera_stills::StillError::Invalid(message) => Self::InvalidInput(message),
+            other => Self::Setup(other.to_string()),
+        }
+    }
+}
+
 /// Where a chat's attachment comes from: a file the person picked in the window's own file
 /// dialog, or a picture the person kept with a report of a print of the same project.
 #[derive(Debug, Clone, Copy)]
@@ -348,6 +359,9 @@ struct Inner {
     prints: PrintService,
     /// Reading a real printer's status over the local network (read-only).
     lan: Arc<crate::printer_lan::LanService>,
+    /// The camera's queue of stills of followed prints, its worker started with the first
+    /// followed session ([`camera_ops`]).
+    camera_queue: std::sync::OnceLock<crate::camera_stills::StillSender>,
     /// Everything the core reports while it works: agent runs and print jobs.
     events: broadcast::Sender<CoreEvent>,
     /// What the job runner tells people (a restarted engine worker).
@@ -621,6 +635,7 @@ impl Core {
                 _data_lock: data_lock,
                 prints,
                 lan,
+                camera_queue: std::sync::OnceLock::new(),
                 events,
                 job_notices,
                 data,
@@ -2567,134 +2582,6 @@ impl Core {
         Ok(crate::pictures::list(&self.inner.data, &report.id)?)
     }
 
-    /// `camera_decoder_status`: where the camera's video decoder stands, its file hashed now
-    /// ([`crate::camera`]).
-    pub async fn camera_decoder_status(&self) -> Result<crate::camera::CameraDecoder, CoreError> {
-        let data = self.inner.data.clone();
-        tokio::task::spawn_blocking(move || crate::camera::CameraDecoder::of(&data))
-            .await
-            .map_err(|error| CoreError::Setup(error.to_string()))
-    }
-
-    /// `camera_decoder_remove`: removes the fetched decoder; audited. Fetch it again to use the
-    /// camera.
-    pub async fn camera_decoder_remove(&self) -> Result<crate::camera::CameraDecoder, CoreError> {
-        let data = self.inner.data.clone();
-        let status = tokio::task::spawn_blocking(move || {
-            crate::camera::remove_decoder(&data).map(|()| crate::camera::CameraDecoder::of(&data))
-        })
-        .await
-        .map_err(|error| CoreError::Setup(error.to_string()))?
-        .map_err(|_| {
-            CoreError::InvalidInput("The video decoder could not be removed.".to_owned())
-        })?;
-        let _ = self.inner.store.audit(NewAudit {
-            project_id: None,
-            run_id: None,
-            kind: "camera",
-            name: "decoder_remove".to_owned(),
-            args_sha256: None,
-            outcome: "ok".to_owned(),
-            detail: serde_json::json!({}),
-        });
-        Ok(status)
-    }
-
-    /// `camera_take_picture`: one still from the linked printer's camera, now: taken by the
-    /// receive-only still client (`hotend_printer::lan::still`), decoded by the helper in the
-    /// sandbox and drawn again by the engine like a picked picture ([`crate::camera`]). Needs
-    /// the camera switched on in Settings, the decoder fetched and unchanged, and the printer
-    /// linked with its status being read. The redrawn preview is returned and stored nowhere;
-    /// nothing is sent anywhere. Audited by sizes.
-    pub async fn camera_take_picture(&self) -> Result<crate::camera::CameraPicture, CoreError> {
-        let settings = self.inner.modeler.settings()?;
-        if !settings.camera.enabled {
-            return Err(CoreError::NotConfigured(
-                "Switch the camera on in Settings, Printer, first.".to_owned(),
-            ));
-        }
-        let refused =
-            |error: crate::camera::DecodeError| CoreError::NotConfigured(error.sentence());
-        crate::camera::checked_decoder(&self.inner.data).map_err(refused)?;
-        let helper = crate::camera::helper_path().map_err(refused)?;
-        let inputs = self
-            .inner
-            .lan
-            .still_inputs()
-            .map_err(|sentence| CoreError::NotConfigured(sentence.to_owned()))?;
-        let reading = self.inner.lan.latest();
-        if !reading.is_some_and(|status| status.connected && status.ended.is_none()) {
-            return Err(CoreError::NotConfigured(
-                "The printer is not connected: Hotend takes a picture only while it reads the \
-                 printer's status."
-                    .to_owned(),
-            ));
-        }
-        let crate::printer_lan::StillInputs {
-            ip,
-            serial,
-            trust,
-            code,
-        } = inputs;
-        let target = hotend_printer::lan::camera::CameraTarget::new(
-            ip,
-            hotend_printer::lan::camera::RTSP_PORT,
-            serial,
-            hotend_printer::lan::camera::Form::Rtsp,
-        )
-        .map_err(|_| {
-            CoreError::NotConfigured(
-                "The saved printer address is not on your own network.".to_owned(),
-            )
-        })?;
-        let still = tokio::task::spawn_blocking(move || {
-            hotend_printer::lan::still::take_still(
-                &target,
-                &trust,
-                &code,
-                hotend_printer::lan::still::still_limits(std::time::Duration::from_secs(3)),
-            )
-        })
-        .await
-        .map_err(|error| CoreError::Setup(error.to_string()))?
-        .map_err(|refusal| {
-            CoreError::InvalidInput(format!("The camera gave no picture: {}.", refusal.line()))
-        })?;
-        let png = crate::camera::decode_still(&self.inner.data, &helper, &still.annex_b)
-            .await
-            .map_err(|error| CoreError::InvalidInput(error.sentence()))?;
-        let drawn = crate::redraw::redraw(
-            self.inner.modeler.jobs(),
-            &crate::jobs::JobScope::default(),
-            png,
-            crate::attachments::SIDES,
-        )
-        .await?;
-        let _ = self.inner.store.audit(NewAudit {
-            project_id: None,
-            run_id: None,
-            kind: "camera",
-            name: "take_picture".to_owned(),
-            args_sha256: Some(drawn.preview.sha256.clone()),
-            outcome: "ok".to_owned(),
-            detail: serde_json::json!({
-                "still_bytes": still.annex_b.len(),
-                "slices": still.slices,
-                "width": drawn.normal.width,
-                "height": drawn.normal.height,
-            }),
-        });
-        Ok(crate::camera::CameraPicture {
-            width: drawn.normal.width,
-            height: drawn.normal.height,
-            preview_png_base64: {
-                use base64::Engine as _;
-                base64::engine::general_purpose::STANDARD.encode(&drawn.preview.bytes)
-            },
-            taken_at_ms: crate::util::now_ms(),
-        })
-    }
-
     /// `print_decision`: the decision a print job keeps from its confirmation: the guesses the
     /// person was shown, the version's fits and the sticking settings of its plan
     /// ([`crate::outcomes::Decision`]). `None` for a job that was never confirmed, or that has
@@ -3267,11 +3154,16 @@ impl Core {
 
     /// `printer_watch_start`: follows the printer until `printer_watch_stop`; every report
     /// is sent as `CoreEvent::Printer` (and, for a matched handed-off job, as its
-    /// `CoreEvent::Print` events).
+    /// `CoreEvent::Print` events). While the camera is on, a followed print is looked at
+    /// now and then ([`crate::camera_stills`]).
     pub async fn printer_watch_start(&self) -> Result<(), CoreError> {
         let lan = Arc::clone(&self.inner.lan);
         let profile = self.inner.prints.profile();
-        let follower = self.inner.prints.follower();
+        let follower = self
+            .inner
+            .prints
+            .follower()
+            .with_stills(self.still_sender());
         crate::printer_lan::blocking(move || lan.start(&profile, follower)).await
     }
 
@@ -3317,6 +3209,22 @@ impl Core {
         self.inner
             .lan
             .start_with(source, self.inner.prints.follower())
+    }
+
+    /// Follows a scripted status source as if it were the printer, the follower's still
+    /// requests going to the returned queue instead of the camera. Test builds only.
+    #[cfg(test)]
+    pub(crate) fn printer_watch_stills_for_tests(
+        &self,
+        source: Box<dyn crate::printer_lan::StatusSource>,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<crate::camera_stills::StillRequest> {
+        self.inner.lan.stop();
+        let (sender, queue) = tokio::sync::mpsc::unbounded_channel();
+        self.inner
+            .lan
+            .start_with(source, self.inner.prints.follower().with_stills(sender))
+            .unwrap_or_else(|error| panic!("the scripted session starts: {error}"));
+        queue
     }
 
     // ---- web research ---------------------------------------------------------------
@@ -4596,6 +4504,7 @@ fn history_key<'a>(
     Ok((printer_id, plate_type, material_id))
 }
 
+mod camera_ops;
 mod review_ops;
 
 #[cfg(test)]

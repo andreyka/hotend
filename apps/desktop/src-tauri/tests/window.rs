@@ -40,6 +40,8 @@ const NOT_GRANTED: &[&str] = &[
     "camera_decoder_status",
     "camera_decoder_remove",
     "camera_take_picture",
+    "print_camera_pictures",
+    "print_camera_pictures_delete",
 ];
 
 /// The interface's own source files (src/), without the generated bindings.

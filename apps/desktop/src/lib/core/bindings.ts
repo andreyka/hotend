@@ -154,6 +154,13 @@ export const commands = {
 	camera_decoder_remove: (options?: InvokeOptions) => __TAURI_INVOKE<CameraDecoder>("camera_decoder_remove", undefined, options),
 	/**  One picture from the printer's camera now, drawn again; stored nowhere, sent nowhere. */
 	camera_take_picture: (options?: InvokeOptions) => __TAURI_INVOKE<CameraPicture>("camera_take_picture", undefined, options),
+	/**
+	 *  The camera's stills of a print, oldest first, with their previews, and whether the
+	 *  camera rests for it.
+	 */
+	print_camera_pictures: (jobId: string, options?: InvokeOptions) => __TAURI_INVOKE<PrintCameraPictures>("print_camera_pictures", { jobId }, options),
+	/**  Removes every still of a print; what is left (nothing). */
+	print_camera_pictures_delete: (jobId: string, options?: InvokeOptions) => __TAURI_INVOKE<PrintCameraPictures>("print_camera_pictures_delete", { jobId }, options),
 	/**  The hand-off as it is set up now: the folder, its Windows form, what opens a file. */
 	handoff_status: (options?: InvokeOptions) => __TAURI_INVOKE<HandOffStatus>("handoff_status", undefined, options),
 	/**
@@ -485,6 +492,21 @@ export type CameraSettings = {
 	ai_checks_per_print: number,
 	/**  Whether the person dismissed the offer to set the camera up. */
 	offer_dismissed: boolean,
+};
+
+/**
+ *  A still of a print (`hotend_core::camera_stills::CameraStill`): the preview is a PNG in
+ *  base64.
+ */
+export type CameraStill = {
+	sha256: string,
+	width: number,
+	height: number,
+	moment: StillMoment,
+	layer: number | null,
+	total_layers: number | null,
+	taken_at_ms: number,
+	preview_png_base64: string,
 };
 
 /**  One number for each cap a person changes (`hotend_core::CapNumbers`). */
@@ -1203,6 +1225,16 @@ export type PrepareOptions = {
 
 /**  The settings' `previews`. */
 export type PreviewsMode = "slicer" | "hotend_made";
+
+/**
+ *  The camera's stills of a print, oldest first, and whether the camera rests for it
+ *  (`hotend_core::camera_stills::PrintCameraPictures`).
+ */
+export type PrintCameraPictures = {
+	job_id: string,
+	stills: CameraStill[],
+	rested: boolean,
+};
 
 /**
  *  What `print_confirm` answers: whether the person confirmed in the native dialog, and
@@ -2254,6 +2286,17 @@ export type SpoolSettings = {
 	 */
 	seen_when_chosen?: SeenSpool | null,
 };
+
+/**  Why the camera took a still of a print (`hotend_core::camera_stills::Moment`). */
+export type StillMoment = 
+/**  The first layer is done. */
+"first_layer" | 
+/**  The interval passed. */
+"interval" | 
+/**  The printer reported the last layer. */
+"last_layer" | 
+/**  The printer reported the print's end. */
+"end";
 
 export type StopReason = "done" | "budget" | "cancelled" | "error";
 

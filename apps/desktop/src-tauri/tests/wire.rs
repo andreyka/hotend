@@ -581,6 +581,12 @@ async fn typescript_types_walk() {
             .await;
         assert_eq!(reported["outcome"]["outcome"], "fine");
         Box::pin(picture_commands(&c, &reported["outcome"]["id"])).await;
+        let stills = c
+            .ok::<w::PrintCameraPictures>("print_camera_pictures", json!({"jobId": job_id}))
+            .await;
+        assert_eq!(stills["stills"], json!([]));
+        c.ok::<w::PrintCameraPictures>("print_camera_pictures_delete", json!({"jobId": job_id}))
+            .await;
         let refused = c.refused("baseline_keep", json!({"jobId": job_id})).await;
         assert!(
             refused.message().starts_with("job: "),
@@ -1449,6 +1455,33 @@ fn the_camera_mirrors_describe_what_the_core_sends() {
     same_through::<w::CameraPicture>(
         "camera_take_picture",
         &serde_json::to_value(picture).unwrap(),
+    );
+    use hotend_core::camera_stills::{CameraStill, Moment, PrintCameraPictures};
+    let stills = PrintCameraPictures {
+        job_id: "job-1".to_owned(),
+        stills: [
+            Moment::FirstLayer,
+            Moment::Interval,
+            Moment::LastLayer,
+            Moment::End,
+        ]
+        .into_iter()
+        .map(|moment| CameraStill {
+            sha256: "ab".repeat(32),
+            width: 1568,
+            height: 882,
+            moment,
+            layer: Some(2),
+            total_layers: None,
+            taken_at_ms: 1_700_000_000_000,
+            preview_png_base64: "iVBORw0KGgo=".to_owned(),
+        })
+        .collect(),
+        rested: true,
+    };
+    same_through::<w::PrintCameraPictures>(
+        "print_camera_pictures",
+        &serde_json::to_value(stills).unwrap(),
     );
 }
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-print-camera-pictures-delete"
+description = "Enables the print_camera_pictures_delete command without any pre-configured scope."
+commands.allow = ["print_camera_pictures_delete"]
+
+[[permission]]
+identifier = "deny-print-camera-pictures-delete"
+description = "Denies the print_camera_pictures_delete command without any pre-configured scope."
+commands.deny = ["print_camera_pictures_delete"]

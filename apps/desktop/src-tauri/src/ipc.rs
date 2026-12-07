@@ -260,6 +260,11 @@ shell_commands! {
     fn camera_decoder_remove() -> Wire<hotend_core::camera::CameraDecoder, w::CameraDecoder>;
     /// One picture from the printer's camera now, drawn again; stored nowhere, sent nowhere.
     fn camera_take_picture() -> Wire<hotend_core::camera::CameraPicture, w::CameraPicture>;
+    /// The camera's stills of a print, oldest first, with their previews, and whether the
+    /// camera rests for it.
+    fn print_camera_pictures(job_id: String) -> Wire<hotend_core::camera_stills::PrintCameraPictures, w::PrintCameraPictures>;
+    /// Removes every still of a print; what is left (nothing).
+    fn print_camera_pictures_delete(job_id: String) -> Wire<hotend_core::camera_stills::PrintCameraPictures, w::PrintCameraPictures>;
     /// The hand-off as it is set up now: the folder, its Windows form, what opens a file.
     fn handoff_status() -> Wire<HandOffStatus, w::HandOffStatus>;
     /// Makes the editable Bambu Studio project of one plate of a version (plate 1 by

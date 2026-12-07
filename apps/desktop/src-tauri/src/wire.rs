@@ -2465,6 +2465,43 @@ pub struct CameraPicture {
     pub taken_at_ms: i64,
 }
 
+/// Why the camera took a still of a print (`hotend_core::camera_stills::Moment`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum StillMoment {
+    /// The first layer is done.
+    FirstLayer,
+    /// The interval passed.
+    Interval,
+    /// The printer reported the last layer.
+    LastLayer,
+    /// The printer reported the print's end.
+    End,
+}
+
+/// A still of a print (`hotend_core::camera_stills::CameraStill`): the preview is a PNG in
+/// base64.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct CameraStill {
+    pub sha256: String,
+    pub width: u32,
+    pub height: u32,
+    pub moment: StillMoment,
+    pub layer: Option<u32>,
+    pub total_layers: Option<u32>,
+    pub taken_at_ms: i64,
+    pub preview_png_base64: String,
+}
+
+/// The camera's stills of a print, oldest first, and whether the camera rests for it
+/// (`hotend_core::camera_stills::PrintCameraPictures`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct PrintCameraPictures {
+    pub job_id: String,
+    pub stills: Vec<CameraStill>,
+    pub rested: bool,
+}
+
 /// The settings' `previews`.
 #[derive(Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
