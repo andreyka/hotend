@@ -14,6 +14,17 @@ workspace = true
 name = "hotend_core"
 path = "src/lib.rs"
 
+[features]
+default = []
+# `camera-test`: the receive-only camera test (`camera_test`), for the `camera_test`
+# example only; the application and the command line never enable it. It adds the printer
+# layer's `camera-test` (`hotend_printer::lan::camera`) and a read-only store opening.
+camera-test = ["hotend-printer/camera-test"]
+
+[[example]]
+name = "camera_test"
+required-features = ["camera-test"]
+
 [dependencies]
 base64 = "0.23.1"
 directories = "6.0.0"

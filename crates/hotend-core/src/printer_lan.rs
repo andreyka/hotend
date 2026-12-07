@@ -520,6 +520,54 @@ fn no_access_code() -> CoreError {
     ))
 }
 
+/// What the camera test needs from the link ([`crate::camera_test`]). No `Debug`: it holds
+/// the address, the serial and the pin.
+#[cfg(feature = "camera-test")]
+pub(crate) struct CameraInputs {
+    pub(crate) ip: Ipv4Addr,
+    pub(crate) serial: Serial,
+    pub(crate) trust: Trust,
+    /// `ca_file` or `pinned`.
+    pub(crate) trust_mode: &'static str,
+    /// `environment` or `secret_store`.
+    pub(crate) code_source: &'static str,
+    pub(crate) code: AccessCode,
+}
+
+#[cfg(feature = "camera-test")]
+impl LanService {
+    /// The linked printer's address, serial, certificate check and access code, settled the
+    /// way a status session settles them ([`LanService::listen_classified`]), without
+    /// connecting and without an audit row. Each refusal is a fixed sentence: it never names
+    /// the address, the serial or a fingerprint.
+    pub(crate) fn camera_inputs(&self) -> Result<CameraInputs, &'static str> {
+        let address = self
+            .address()
+            .ok()
+            .flatten()
+            .ok_or("the printer is not linked: no address and serial are saved in Hotend")?;
+        let (ip, serial) = address
+            .parsed()
+            .map_err(|_| "the saved printer address or serial cannot be used")?;
+        let (trust, trust_mode) = self.trust(&address).map_err(|_| {
+            "the printer's certificate cannot be checked: it has not been confirmed for the \
+             saved address, or the certificate authorities file cannot be used"
+        })?;
+        let code = self.access_code().map_err(|_| {
+            "there is no usable access code: neither BAMBU_LAN_ACCESS_CODE nor Hotend's \
+             secret store holds one (run this where Hotend itself starts)"
+        })?;
+        Ok(CameraInputs {
+            ip,
+            serial,
+            trust,
+            trust_mode,
+            code_source: self.access_code_source(),
+            code,
+        })
+    }
+}
+
 impl LanService {
     pub(crate) fn new(
         store: Arc<Store>,

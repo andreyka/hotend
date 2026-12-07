@@ -303,6 +303,23 @@ impl ServerCertVerifier for PinnedVerifier {
 pub(crate) fn client_config(
     expect: Expect,
 ) -> Result<(Arc<ClientConfig>, Arc<Mutex<Seen>>), rustls::Error> {
+    client_config_for(expect, &[&rustls::version::TLS12])
+}
+
+/// [`client_config`] offering TLS 1.3 and 1.2, for the camera test
+/// ([`super::camera`]): which version the camera ports speak is one of the things it
+/// finds out. The certificate checks are the same.
+#[cfg(feature = "camera-test")]
+pub(crate) fn camera_client_config(
+    expect: Expect,
+) -> Result<(Arc<ClientConfig>, Arc<Mutex<Seen>>), rustls::Error> {
+    client_config_for(expect, &[&rustls::version::TLS13, &rustls::version::TLS12])
+}
+
+fn client_config_for(
+    expect: Expect,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> Result<(Arc<ClientConfig>, Arc<Mutex<Seen>>), rustls::Error> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let seen = Arc::new(Mutex::new(Seen::default()));
     let verifier = PinnedVerifier {
@@ -311,7 +328,7 @@ pub(crate) fn client_config(
         seen: Arc::clone(&seen),
     };
     let config = ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS12])?
+        .with_protocol_versions(versions)?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();

@@ -32,6 +32,8 @@ pub mod attachments;
 pub mod brief;
 #[cfg(test)]
 mod brief_flow_tests;
+#[cfg(feature = "camera-test")]
+pub mod camera_test;
 pub mod chat_pictures;
 #[cfg(test)]
 mod chat_pictures_flow_tests;

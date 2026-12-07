@@ -682,6 +682,37 @@ impl Store {
         })
     }
 
+    /// Opens the database at `path` for reading only, for the camera test (feature
+    /// `camera-test`; [`crate::camera_test`]): nothing is created, upgraded or written, and
+    /// a write through it fails. Refused unless the file is at exactly this build's schema,
+    /// so a folder another build uses is never read with the wrong layout.
+    #[cfg(feature = "camera-test")]
+    pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
+        use rusqlite::OpenFlags;
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        connection.pragma_update(None, "query_only", "ON")?;
+        let supported = MIGRATIONS.len() as i64;
+        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if found > supported {
+            return Err(StoreError::TooNew { found, supported });
+        }
+        if found < supported {
+            return Err(StoreError::Invalid(format!(
+                "the project database has schema version {found}; this build reads only \
+                 version {supported} without changing it"
+            )));
+        }
+        Ok(Self {
+            connection: Mutex::new(connection),
+            run_clocks: Mutex::new(timeline::RunClocks::new()),
+            timeline_failures: std::sync::atomic::AtomicU64::new(0),
+        })
+    }
+
     fn lock(&self) -> MutexGuard<'_, Connection> {
         // A panic while holding the lock leaves SQLite itself consistent, so keep going.
         self.connection

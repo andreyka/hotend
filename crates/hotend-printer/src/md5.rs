@@ -1,7 +1,9 @@
-//! MD5 (RFC 1321), for one purpose: a sliced archive carries the MD5 of its G-code in
-//! `Metadata/plate_<n>.gcode.md5`, and the check compares the two. MD5 is not a defence
+//! MD5 (RFC 1321), for two purposes: a sliced archive carries the MD5 of its G-code in
+//! `Metadata/plate_<n>.gcode.md5`, and the check compares the two (MD5 is not a defence
 //! against a forger, who writes both; a mismatch is a cheap sign that the G-code was
-//! changed after the slicer wrote it. Nothing else may use this module.
+//! changed after the slicer wrote it); and the camera test's RTSP Digest sign-in
+//! (RFC 2617), which is defined over MD5 (`lan::camera`, feature `camera-test` only).
+//! Nothing else may use this module.
 
 /// Per-round shift amounts.
 const SHIFTS: [u32; 64] = [

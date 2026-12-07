@@ -27,6 +27,11 @@ lan-status = ["dep:rumqttc", "dep:rustls", "dep:x509-parser", "dep:bytes", "dep:
 # `lan`: adds the transport that sends commands and files (`lan::LanPrinter`, FTPS upload),
 # which connects to loopback only. Used by this crate's own tests; nothing else enables it.
 lan = ["lan-status", "dep:suppaftp"]
+# `camera-test`: a receive-only look at the camera ports of the linked printer
+# (`lan::camera`), for one development test a person runs by hand. Nothing in the
+# application enables it; `hotend-core` passes it on only from its own `camera-test`
+# feature, which only the `camera_test` example needs.
+camera-test = ["lan-status"]
 
 [dependencies]
 percent-encoding = "2.3.2"

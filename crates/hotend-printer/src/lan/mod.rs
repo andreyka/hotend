@@ -45,6 +45,8 @@
 //! Protocol facts: OpenBambuAPI `mqtt.md`, `ftp.md`, `tls.md`; ha-bambulab
 //! `pybambu/bambu_client.py` (MIT). All unverified on an X2D.
 
+#[cfg(feature = "camera-test")]
+pub mod camera;
 #[cfg(feature = "lan")]
 mod command;
 pub mod discover;
