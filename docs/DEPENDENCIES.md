@@ -128,6 +128,12 @@ A transitive dependency has a line when its licence needs a note. Hotend is Apac
 | @types/node, @types/react, @types/react-dom (npm, dev) | 22.20.5, 19.3.0, 19.3.0 | MIT | Type declarations |
 | pnpm (tool) | 10.28.0 | MIT | Installs `apps/desktop` from the committed `pnpm-lock.yaml` |
 
+## Fetched at run time, not shipped
+
+| Name | Version | Licence | Why |
+| --- | --- | --- | --- |
+| OpenH264, Cisco's binary build (Cisco Systems, Inc.) | 2.7.0, `libopenh264-2.7.0-linux64.8.so` | Source: BSD 2-clause. The binary Cisco builds and hosts comes with Cisco's own binary licence, which covers the patent licence: https://www.openh264.org/BINARY_LICENSE.txt | Decodes one picture of the printer camera's video, inside the sandboxed helper `hotend-decode` (`crates/hotend-core/src/camera.rs`). Not in this repository and not shipped with Hotend: each person fetches Cisco's own file to their data folder (`codecs/openh264/`), and Hotend loads it only when its SHA-256 is Cisco's published value. The camera card shows Cisco's notice and links to Cisco's licence page |
+
 ## Native libraries inside the Python wheels
 
 An installer would ship the Python environment, and some wheels carry shared libraries of other

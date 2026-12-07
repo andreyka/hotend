@@ -112,6 +112,19 @@ WSL2. There is no installer yet.
   as checked and stop no print. Off until you agree in a dialog that says what is sent and
   what one review costs on your key; at most 20 reviews start in 24 hours on one computer;
   turned off again in Settings. Not offered with Ollama.
+- The printer's camera (Bambu Lab, over your own network; off until you switch it on in
+  Settings, Printer). During a print Hotend followed it takes a still after the first layer,
+  now and then while it prints, at the last layer and at the end, decodes it in the sandbox
+  with Cisco's OpenH264 decoder and draws it again, so nothing of the camera's file but its
+  pixels is kept. The print panel plays a print's stills and can watch the print, a new
+  picture every five seconds while the view is open (shown only, kept nowhere). An AI check,
+  on by default once the camera is on and switched off in the same place, sends a few of the
+  stills (3, 5 or 10 a print; the card says what one look costs) to your own model, which says
+  whether the print looks fine; its words are a note for you, and Hotend never pauses, stops
+  or changes a print because of them. Camera pictures can show part of the room around the
+  printer. They stay on this computer, in Hotend's data folder under `camera`, one folder per
+  print: delete a print's pictures below it in the print panel, or remove that folder (or the
+  whole `camera` folder) by hand.
 - Test pieces: a region of a part can be printed alone first, to try an opening that rests
   on a guess. With the real Bambu Studio, a test piece of a synthetic shape has been sliced
   after its whole part, checked like any file and reviewed; none has been printed yet.
@@ -132,6 +145,11 @@ WSL2. There is no installer yet.
   parsed a full report. Tying a report to a Hotend job by the name the printer reports rests
   on one observation of that name; the window says how a job was matched, and a match by name
   is never called the checked file.
+- The camera: the AI check and the watch view are tested with a stand-in model and stand-in
+  stills only. The button that fetches the video decoder is not built yet; until it is, the
+  decoder file has to be placed under `codecs/openh264/` of the data folder by hand, and
+  Hotend uses it only when its SHA-256 is the one Cisco publishes. Decoders are pinned for
+  Linux x86-64 only. The printer's own timelapse file is not fetched.
 - TPU: Generic TPU from the outside holder of the main nozzle, on the Textured PEI Plate only
   (the other plates are refused until a TPU slice there is measured). Its outer wall is held to
   30 mm/s, leaning walls included. Three printer lines of its own (two in the start routine, the
