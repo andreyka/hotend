@@ -324,7 +324,15 @@ describe("the window's chat actions, through the calls on the stand-in", () => {
   /** A stand-in whose chats change with chat_create, chat_rename and chat_archive. */
   function changingChats() {
     const chats: Chat[] = [SIDE, MAIN, OLD];
-    const at = (chatId: string) => chats.findIndex((chat) => chat.id === chatId);
+    /** Changes a chat the stand-in holds; a chat it does not hold fails the test. */
+    const update = (chatId: string, change: Partial<Chat>): Promise<Chat> => {
+      const index = chats.findIndex((chat) => chat.id === chatId);
+      const old = chats[index];
+      if (old === undefined) throw new Error(`the stand-in holds no chat ${chatId}`);
+      const next: Chat = { ...old, ...change };
+      chats[index] = next;
+      return Promise.resolve(next);
+    };
     const chat_create = vi.fn((_project: string, from: number, name: string | null) => {
       const made: Chat = {
         ...SIDE,
@@ -338,14 +346,10 @@ describe("the window's chat actions, through the calls on the stand-in", () => {
       chats.push(made);
       return Promise.resolve(made);
     });
-    const chat_rename = vi.fn((_project: string, chatId: string, name: string) => {
-      chats[at(chatId)] = { ...chats[at(chatId)], name, auto_name: false };
-      return Promise.resolve(chats[at(chatId)]);
-    });
-    const chat_archive = vi.fn((_project: string, chatId: string, archived: boolean) => {
-      chats[at(chatId)] = { ...chats[at(chatId)], archived };
-      return Promise.resolve(chats[at(chatId)]);
-    });
+    const chat_rename = vi.fn((_project: string, chatId: string, name: string) =>
+      update(chatId, { name, auto_name: false }),
+    );
+    const chat_archive = vi.fn((_project: string, chatId: string, archived: boolean) => update(chatId, { archived }));
     return { chats, chat_create, chat_rename, chat_archive, client: chatsClient({ chat_create, chat_rename, chat_archive }, chats) };
   }
 
