@@ -28,6 +28,7 @@ import { ApiErrorCard, ErrorCard, PathText, SimTag, StatusIcon } from "@/hotend/
 import { useHotend } from "@/hotend/context";
 import { liveState } from "@/hotend/printerLan";
 import { calibrationState, quantityWords, sharedEnding } from "@/hotend/calibration";
+import { CameraCard, CameraOffer } from "@/hotend/camera";
 import { plain } from "@/hotend/format";
 import { handoffFolderOf, windowsForm, withHandoffFolder } from "@/hotend/handoff";
 
@@ -258,6 +259,29 @@ function projectOf(from: unknown): string | null {
 }
 
 /**
+ * The printer's camera in Settings, Printer. The offer in the print panel opens this page
+ * with `focus: "camera"`: the card is then brought into view.
+ */
+function Camera() {
+  const location = useLocation();
+  const state = location.state as { focus?: unknown } | null;
+  const focus = state?.focus === "camera";
+  const [section, setSection] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (focus && section) section.scrollIntoView?.({ block: "start" });
+  }, [focus, section]);
+  return (
+    <div id="camera" ref={setSection} data-testid="camera-setting" data-focus={focus || undefined}>
+      <Sub>{H.camera.title}</Sub>
+      <div className="space-y-3">
+        <CameraOffer inSettings />
+        <CameraCard />
+      </div>
+    </div>
+  );
+}
+
+/**
  * The folder the checked file (and an editable Bambu Studio project) is saved in for a
  * hand-off. It is picked in the system's folder dialog; the window shows it as Windows
  * reads it, and the core's reason when a hand-off cannot be made with it
@@ -397,6 +421,7 @@ export function Printer() {
 
       <HandOffFolder />
       <PrinterLanSection />
+      <Camera />
 
       <Sub>{H.printer.ways}</Sub>
       <ul className="space-y-3">

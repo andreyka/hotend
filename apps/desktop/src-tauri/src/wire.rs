@@ -2961,4 +2961,6 @@ pub enum LinkId {
     GoogleKeys,
     OpenrouterKeys,
     OllamaDownload,
+    /// Cisco's licence of its OpenH264 decoder binary, which the camera uses.
+    Openh264Licence,
 }

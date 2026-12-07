@@ -1,0 +1,368 @@
+// The printer's camera (PROTOCOL, "camera"): the card in Settings, Printer; the one offer to
+// set it up; and the pictures of a followed print in the print panel, which play one after
+// another like a timelapse. Off until the person switches it on; the AI check of the
+// pictures on by default once it is on. Every view here takes its data and actions as
+// props, and the wired components below pass the core's commands.
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
+
+import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
+import {
+  toApiError,
+  type ApiError,
+  type CameraDecoder,
+  type CameraPicture,
+  type CameraSettings,
+  type PrintCameraPictures,
+  type PrintJob,
+  type ProviderSettings,
+  type Settings,
+} from "@/lib/core";
+import { useCore, useHost } from "@/host/core-context";
+import { H } from "@/host/strings";
+
+import { ApiErrorCard, StatusIcon } from "./bits";
+import { useHotend } from "./context";
+
+const CARD = "rounded-card border border-app-line bg-app-raised p-4";
+const COUNTS = ["3", "5", "10"] as const;
+
+/** The settings' camera, or its defaults for settings saved before it existed. */
+export function cameraOf(settings: Settings | null): CameraSettings {
+  return settings?.camera ?? { enabled: false, ai_check: true, ai_checks_per_print: 5, offer_dismissed: false };
+}
+
+function time(ms: number): string {
+  return new Date(ms).toLocaleTimeString();
+}
+
+function png(base64: string): string {
+  return `data:image/png;base64,${base64}`;
+}
+
+export type CameraCardActions = {
+  /** Saves a change of the camera's settings; false when it was not saved. */
+  change(next: CameraSettings): Promise<boolean>;
+  remove(): Promise<CameraDecoder>;
+  take(): Promise<CameraPicture>;
+  licence(): void;
+};
+
+/** The camera card: the switch, the AI check, the decoder, a picture now. */
+export function CameraCardView({
+  camera,
+  decoder,
+  provider,
+  linked,
+  actions,
+}: {
+  camera: CameraSettings;
+  decoder: CameraDecoder | null;
+  provider: ProviderSettings | null;
+  linked: boolean;
+  actions: CameraCardActions;
+}) {
+  // What a removal left, for as long as the decoder given is the one it was removed from.
+  const [removed, setRemoved] = useState<{ from: CameraDecoder | null; to: CameraDecoder } | null>(null);
+  const shown = removed !== null && removed.from === decoder ? removed.to : decoder;
+  const [picture, setPicture] = useState<CameraPicture | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ready = shown?.status === "ready" && shown.helper_found;
+  const run = async (step: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await step();
+    } catch (thrown) {
+      setError(toApiError(thrown));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const providerName = provider ? (H.providers[provider.kind] ?? provider.kind) : null;
+  return (
+    <div className={`${CARD} space-y-3`} data-testid="camera-card">
+      <p className="t-ui max-w-[68ch] text-app-text-2">{H.camera.why}</p>
+      <label className="t-ui-strong flex items-center gap-3">
+        <Switch
+          checked={camera.enabled}
+          disabled={busy}
+          data-testid="camera-switch"
+          onCheckedChange={(enabled: boolean) => void run(async () => void (await actions.change({ ...camera, enabled })))}
+        />
+        {H.camera.use}
+      </label>
+      <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="camera-state">
+        {camera.enabled ? H.camera.on : H.camera.off}
+      </p>
+      {camera.enabled ? (
+        // Shown the moment the camera is switched on: where its pictures would go.
+        <div className="space-y-2 border-t border-app-line pt-3" data-testid="camera-ai">
+          <label className="t-ui-strong flex items-center gap-3">
+            <Switch
+              checked={camera.ai_check}
+              disabled={busy}
+              data-testid="camera-ai-switch"
+              onCheckedChange={(ai_check: boolean) => void run(async () => void (await actions.change({ ...camera, ai_check })))}
+            />
+            {H.camera.aiCheck}
+          </label>
+          <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="camera-ai-state">
+            {!camera.ai_check
+              ? H.camera.aiOff
+              : provider && providerName
+                ? H.camera.aiOn(providerName, provider.model, camera.ai_checks_per_print)
+                : H.camera.aiNoModel}
+          </p>
+          {camera.ai_check ? (
+            <div className="flex items-center gap-3">
+              <span className="t-ui text-app-text-2">{H.camera.checks}</span>
+              <Segmented
+                label={H.camera.checks}
+                size="sm"
+                value={String(camera.ai_checks_per_print) as (typeof COUNTS)[number]}
+                segments={COUNTS.map((count) => ({ value: count, label: count }))}
+                onChange={(count) => void run(async () => void (await actions.change({ ...camera, ai_checks_per_print: Number(count) })))}
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="space-y-2 border-t border-app-line pt-3" data-testid="camera-decoder">
+        <p className="t-ui-strong">{H.camera.decoder}</p>
+        {shown ? (
+          <>
+            <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="camera-decoder-state" data-status={shown.status}>
+              {shown.status === "ready"
+                ? H.camera.ready
+                : shown.status === "differs"
+                  ? H.camera.differs
+                  : shown.status === "not_available"
+                    ? H.camera.notAvailable
+                    : H.camera.notFetched}
+            </p>
+            {!shown.helper_found ? <p className="t-ui text-app-text-2">{H.camera.noHelper}</p> : null}
+            {/* Cisco's own sentence, wherever the decoder is controlled. */}
+            <p className="t-ui" data-testid="camera-notice">
+              {shown.notice}
+            </p>
+            <details className="t-ui" data-testid="camera-licence">
+              <summary className="cursor-default text-app-text-2">{H.camera.licence}</summary>
+              <div className="space-y-2 pt-2">
+                <p className="max-w-[68ch] text-app-text-2">{H.camera.patent}</p>
+                <Button variant="outline" size="sm" onClick={() => actions.licence()} data-testid="camera-licence-page">
+                  {H.camera.licencePage}
+                </Button>
+              </div>
+            </details>
+            {shown.status === "ready" || shown.status === "differs" ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                data-testid="camera-decoder-remove"
+                onClick={() => void run(async () => setRemoved({ from: decoder, to: await actions.remove() }))}
+              >
+                {H.camera.remove}
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+      {camera.enabled ? (
+        <div className="space-y-2 border-t border-app-line pt-3">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || !ready || !linked}
+            data-testid="camera-take"
+            onClick={() => void run(async () => setPicture(await actions.take()))}
+          >
+            {H.camera.take}
+          </Button>
+          {!ready ? (
+            <p className="t-caption text-app-text-2">{H.camera.needsDecoder}</p>
+          ) : !linked ? (
+            <p className="t-caption text-app-text-2">{H.camera.needsPrinter}</p>
+          ) : null}
+          {picture ? (
+            <figure className="space-y-1" data-testid="camera-picture">
+              <img src={png(picture.preview_png_base64)} alt="" className="max-h-64 rounded-tag border border-app-line" />
+              <figcaption className="t-caption text-app-text-2">{H.camera.taken(time(picture.taken_at_ms))}</figcaption>
+            </figure>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? <ApiErrorCard error={error} /> : null}
+    </div>
+  );
+}
+
+/** The camera card in Settings, Printer, with the core's commands. */
+export function CameraCard() {
+  const client = useCore();
+  const settings = useHost((state) => state.settings);
+  const change = useHost((state) => state.change);
+  const linked = useHotend((state) => state.printerLan?.linked ?? false);
+  const [decoder, setDecoder] = useState<CameraDecoder | null>(null);
+  useEffect(() => {
+    let gone = false;
+    client.camera_decoder_status().then(
+      (status) => {
+        if (!gone) setDecoder(status);
+      },
+      () => undefined,
+    );
+    return () => {
+      gone = true;
+    };
+  }, [client]);
+  const actions: CameraCardActions = {
+    change: (next) => change({ camera: next }),
+    remove: () => client.camera_decoder_remove(),
+    take: () => client.camera_take_picture(),
+    licence: () => void client.open_link("openh264_licence").catch(() => undefined),
+  };
+  return (
+    <CameraCardView camera={cameraOf(settings)} decoder={decoder} provider={settings?.provider ?? null} linked={linked} actions={actions} />
+  );
+}
+
+/** The one offer to set the camera up: until it is set up or the offer is dismissed. */
+export function CameraOfferView({ onSetUp, onDismiss }: { onSetUp(): void; onDismiss(): void }) {
+  return (
+    <div className={`${CARD} space-y-2`} data-testid="camera-offer">
+      <p className="t-ui flex gap-2">
+        <StatusIcon kind="note" className="mt-px" />
+        <span className="min-w-0 flex-1">{H.camera.offer}</span>
+      </p>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={onSetUp} data-testid="camera-offer-set-up">
+          {H.camera.setUp}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={onDismiss} data-testid="camera-offer-dismiss">
+          {H.camera.notNow}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Whether the offer is due: a printer is linked, the camera is off, the offer not dismissed. */
+export function offerDue(camera: CameraSettings, linked: boolean): boolean {
+  return linked && !camera.enabled && !camera.offer_dismissed;
+}
+
+/** The offer, wired: Set up opens the camera card; Not now dismisses it for good. */
+export function CameraOffer({ inSettings = false }: { inSettings?: boolean }) {
+  const navigate = useNavigate();
+  const settings = useHost((state) => state.settings);
+  const change = useHost((state) => state.change);
+  const linked = useHotend((state) => state.printerLan?.linked ?? false);
+  const camera = cameraOf(settings);
+  if (settings === null || !offerDue(camera, linked)) return null;
+  return (
+    <CameraOfferView
+      onSetUp={() => {
+        if (inSettings) document.getElementById("camera")?.scrollIntoView?.({ block: "start" });
+        else void navigate("/settings/printer", { state: { focus: "camera" } });
+      }}
+      onDismiss={() => void change({ camera: { ...camera, offer_dismissed: true } })}
+    />
+  );
+}
+
+/** A print's camera pictures, playing one after another; one control removes them all. */
+export function CameraStripView({ pictures, onDelete }: { pictures: PrintCameraPictures; onDelete(): Promise<void> }) {
+  const [index, setIndex] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const count = pictures.stills.length;
+  useEffect(() => {
+    if (!playing || count < 2) return;
+    const timer = setInterval(() => setIndex((at) => (at + 1) % count), 400);
+    return () => clearInterval(timer);
+  }, [playing, count]);
+  // Not playing, the newest picture shows itself.
+  const still = pictures.stills[playing ? Math.min(index, count - 1) : count - 1];
+  return (
+    <div className="space-y-2" data-testid="camera-strip">
+      <p className="t-ui-strong">{H.camera.pictures}</p>
+      {pictures.rested ? (
+        <p className="t-ui text-app-text-2" data-testid="camera-rested">
+          {H.camera.rested}
+        </p>
+      ) : null}
+      {still ? (
+        <>
+          <figure className="space-y-1">
+            <img src={png(still.preview_png_base64)} alt="" className="w-full rounded-tag border border-app-line" data-testid="camera-strip-picture" />
+            <figcaption className="t-caption num text-app-text-2" data-testid="camera-strip-caption">
+              {H.camera.still(time(still.taken_at_ms), H.camera.moment[still.moment] ?? still.moment, still.layer, still.total_layers)}
+            </figcaption>
+          </figure>
+          <div className="flex flex-wrap items-center gap-2">
+            {count > 1 ? (
+              <Button variant="outline" size="sm" onClick={() => {
+                  setIndex(count - 1);
+                  setPlaying((on) => !on);
+                }} data-testid="camera-strip-play">
+                {playing ? H.camera.pause : H.camera.play}
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="camera-strip-delete"
+              onClick={() => {
+                setPlaying(false);
+                setError(null);
+                onDelete().catch((thrown: unknown) => setError(toApiError(thrown)));
+              }}
+            >
+              {H.camera.deleteAll}
+            </Button>
+          </div>
+          <p className="t-caption text-app-text-2">{H.camera.deleteNote}</p>
+        </>
+      ) : (
+        <p className="t-ui text-app-text-2" data-testid="camera-strip-none">
+          {H.camera.none}
+        </p>
+      )}
+      {error ? <ApiErrorCard error={error} /> : null}
+    </div>
+  );
+}
+
+/** A followed print's camera pictures, read again as the print reports. Nothing while the
+ *  camera is off and the print keeps none. */
+export function CameraStrip({ job }: { job: PrintJob }) {
+  const client = useCore();
+  const enabled = useHost((state) => cameraOf(state.settings).enabled);
+  const [pictures, setPictures] = useState<PrintCameraPictures | null>(null);
+  const progress = job.detail.progress_percent;
+  const phase = job.detail.phase;
+  useEffect(() => {
+    let gone = false;
+    client.print_camera_pictures(job.id).then(
+      (found) => {
+        if (!gone) setPictures(found);
+      },
+      () => undefined,
+    );
+    return () => {
+      gone = true;
+    };
+  }, [client, job.id, progress, phase]);
+  if (pictures === null || (!enabled && pictures.stills.length === 0)) return null;
+  return (
+    <CameraStripView
+      pictures={pictures}
+      onDelete={async () => setPictures(await client.print_camera_pictures_delete(job.id))}
+    />
+  );
+}

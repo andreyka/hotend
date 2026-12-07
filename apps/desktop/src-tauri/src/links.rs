@@ -10,18 +10,19 @@ use url::Url;
 
 use crate::wire::LinkId;
 
-/// The hosts a link may point to: the key pages of the model providers and Ollama's
-/// download page.
-pub const ALLOWED_HOSTS: [&str; 5] = [
+/// The hosts a link may point to: the key pages of the model providers, Ollama's
+/// download page and the licence of Cisco's video decoder.
+pub const ALLOWED_HOSTS: [&str; 6] = [
     "console.anthropic.com",
     "platform.openai.com",
     "aistudio.google.com",
     "openrouter.ai",
     "ollama.com",
+    "www.openh264.org",
 ];
 
 /// Every link the window can ask for.
-pub const LINKS: [(LinkId, &str); 5] = [
+pub const LINKS: [(LinkId, &str); 6] = [
     (
         LinkId::AnthropicKeys,
         "https://console.anthropic.com/settings/keys",
@@ -33,6 +34,10 @@ pub const LINKS: [(LinkId, &str); 5] = [
         "https://openrouter.ai/settings/keys",
     ),
     (LinkId::OllamaDownload, "https://ollama.com/download"),
+    (
+        LinkId::Openh264Licence,
+        "https://www.openh264.org/BINARY_LICENSE.txt",
+    ),
 ];
 
 fn refused(reason: &str) -> ApiError {
@@ -96,6 +101,8 @@ mod tests {
             "https://user:pw@openrouter.ai/keys",
             "https://user@openrouter.ai/keys",
             "https://openrouter.ai:8443/keys",
+            "http://www.openh264.org/BINARY_LICENSE.txt",
+            "https://openh264.org.evil.example/BINARY_LICENSE.txt",
             "https://127.0.0.1/",
             "file:///etc/passwd",
             "javascript:alert(1)",

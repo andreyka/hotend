@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 
 import { AmsList, Swatch } from "../Ams";
 import { ErrorCard, PathText, SectionLabel, SimTag, StatusIcon, type StatusKind } from "../bits";
+import { CameraOffer, CameraStrip } from "../camera";
 import { currentOf } from "../chats";
 import { useHotend, useVerdictInput } from "../context";
 import { duration, plainLine, sentence, weightExact } from "../format";
@@ -858,6 +859,7 @@ function ReviewPanel() {
   const locked = needsFolder ? S.print.folder.needFolder : null;
   return (
     <div className="relative space-y-4" data-testid="review">
+      <CameraOffer />
       {review.job.note ? (
         <div data-testid="ai-note">
           <p className="t-caption text-app-text-2">{S.print.aiNote}</p>
@@ -1180,6 +1182,8 @@ function Outcome({ job }: { job: PrintJob }) {
           ) : null}
           {pathLine}
           <FollowedStatus job={job} />
+          <CameraStrip job={job} />
+          <CameraOffer />
           {again(S.verdict.reviewAgain)}
         </>
       ) : job.status === "rejected" ? (
