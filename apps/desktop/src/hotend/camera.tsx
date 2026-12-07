@@ -3,7 +3,7 @@
 // another like a timelapse. Off until the person switches it on; the AI check of the
 // pictures on by default once it is on. Every view here takes its data and actions as
 // props, and the wired components below pass the core's commands.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { Button } from "@/components/ui/button";
@@ -391,6 +391,127 @@ export function CameraStripView({ pictures, onDelete }: { pictures: PrintCameraP
   );
 }
 
+/** How often the watch view asks for a new picture, and how long Hotend may be in the
+ *  background before it stops. */
+export const WATCH_EVERY_MS = 5_000;
+export const WATCH_AWAY_MS = 60_000;
+
+/** The watch view of a followed print: closed by default; while open, a new picture every
+ *  [`WATCH_EVERY_MS`], one at a time, and the AI check's readings so far. A failed picture
+ *  keeps the last one with its time and says why in one line. It stops when closed, when the
+ *  window is away for [`WATCH_AWAY_MS`] and when the print ends. Its pictures are shown only:
+ *  kept nowhere and sent nowhere. */
+export function CameraWatch({
+  ended,
+  looks,
+  take,
+}: {
+  ended: boolean;
+  looks: PrintCameraPictures["stills"];
+  take(): Promise<CameraPicture>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [away, setAway] = useState(false);
+  const [frame, setFrame] = useState<CameraPicture | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const watching = open && !ended;
+  useEffect(() => {
+    if (!watching) return;
+    let gone = false;
+    let asking = false;
+    const ask = () => {
+      if (asking || gone) return;
+      asking = true;
+      take().then(
+        (picture) => {
+          if (gone) return;
+          setFrame(picture);
+          setFailure(null);
+        },
+        (thrown: unknown) => {
+          if (!gone) setFailure(toApiError(thrown).message);
+        },
+      ).finally(() => {
+        asking = false;
+      });
+    };
+    ask();
+    const timer = setInterval(ask, WATCH_EVERY_MS);
+    let leave: ReturnType<typeof setTimeout> | null = null;
+    const onBlur = () => {
+      leave ??= setTimeout(() => {
+        setOpen(false);
+        setAway(true);
+      }, WATCH_AWAY_MS);
+    };
+    const onFocus = () => {
+      if (leave !== null) clearTimeout(leave);
+      leave = null;
+    };
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+      if (leave !== null) clearTimeout(leave);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [watching, take]);
+  if (ended) return null;
+  const looked = looks.filter((each) => each.look !== null);
+  return (
+    <div className="space-y-2" data-testid="camera-watch">
+      <Button
+        variant="outline"
+        size="sm"
+        data-testid="camera-watch-toggle"
+        onClick={() => {
+          setAway(false);
+          if (open) {
+            setFrame(null);
+            setFailure(null);
+          }
+          setOpen((on) => !on);
+        }}
+      >
+        {open ? H.camera.stopWatching : H.camera.watch}
+      </Button>
+      {away && !open ? (
+        <p className="t-caption text-app-text-2" data-testid="camera-watch-away">
+          {H.camera.watchStopped}
+        </p>
+      ) : null}
+      {watching ? (
+        <div className="space-y-2" data-testid="camera-watch-view">
+          <p className="t-caption max-w-[68ch] text-app-text-2">{H.camera.watchNote(WATCH_EVERY_MS / 1000)}</p>
+          {frame ? (
+            <figure className="space-y-1">
+              <img src={png(frame.preview_png_base64)} alt="" className="w-full rounded-tag border border-app-line" data-testid="camera-watch-picture" />
+              <figcaption className="t-caption num text-app-text-2" data-testid="camera-watch-time">
+                {H.camera.watchTaken(time(frame.taken_at_ms))}
+              </figcaption>
+            </figure>
+          ) : failure === null ? (
+            <p className="t-caption text-app-text-2">{H.camera.watchWaiting}</p>
+          ) : null}
+          {failure !== null ? (
+            <p className="t-ui text-app-text-2" data-testid="camera-watch-failure">
+              {failure}
+            </p>
+          ) : null}
+          {looked.length > 0 ? (
+            <div className="space-y-1" data-testid="camera-watch-looks">
+              <p className="t-ui-strong">{H.camera.readings}</p>
+              {looked.map((each) => (each.look ? <LookLine key={each.sha256} look={each.look} at={each.taken_at_ms} /> : null))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** A followed print's camera pictures, read again as the print reports. Nothing while the
  *  camera is off and the print keeps none. */
 export function CameraStrip({ job }: { job: PrintJob }) {
@@ -413,11 +534,28 @@ export function CameraStrip({ job }: { job: PrintJob }) {
       gone = true;
     };
   }, [client, job.id, progress, phase, looks]);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    client.camera_decoder_status().then(
+      (status) => {
+        if (!gone) setReady(status.status === "ready" && status.helper_found);
+      },
+      () => undefined,
+    );
+    return () => {
+      gone = true;
+    };
+  }, [client]);
+  const take = useCallback(() => client.camera_take_picture(), [client]);
   if (pictures === null || (!enabled && pictures.stills.length === 0)) return null;
   return (
-    <CameraStripView
-      pictures={pictures}
-      onDelete={async () => setPictures(await client.print_camera_pictures_delete(job.id))}
-    />
+    <div className="space-y-3">
+      {enabled && ready ? <CameraWatch ended={job.detail.printer_end !== null} looks={pictures.stills} take={take} /> : null}
+      <CameraStripView
+        pictures={pictures}
+        onDelete={async () => setPictures(await client.print_camera_pictures_delete(job.id))}
+      />
+    </div>
   );
 }

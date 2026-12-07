@@ -362,6 +362,15 @@ struct Inner {
     /// The camera's queue of stills of followed prints, its worker started with the first
     /// followed session ([`camera_ops`]).
     camera_queue: std::sync::OnceLock<crate::camera_stills::StillSender>,
+    /// One turn at the camera at a time: a print's scheduled still waits for its turn, a
+    /// picture now takes one only when it is free ([`camera_ops`]).
+    camera_turn: tokio::sync::Mutex<()>,
+    /// The AI check's queue of kept stills, its worker started with the first still kept:
+    /// one look at a time, in order, so that no still and no picture now waits for a look
+    /// ([`camera_ops`]).
+    look_queue: std::sync::OnceLock<
+        tokio::sync::mpsc::UnboundedSender<(crate::camera_stills::StillRequest, String)>,
+    >,
     /// Everything the core reports while it works: agent runs and print jobs.
     events: broadcast::Sender<CoreEvent>,
     /// What the job runner tells people (a restarted engine worker).
@@ -636,6 +645,8 @@ impl Core {
                 prints,
                 lan,
                 camera_queue: std::sync::OnceLock::new(),
+                camera_turn: tokio::sync::Mutex::new(()),
+                look_queue: std::sync::OnceLock::new(),
                 events,
                 job_notices,
                 data,

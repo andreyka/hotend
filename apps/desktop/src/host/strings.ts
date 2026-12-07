@@ -282,6 +282,13 @@ export const H = {
       last_layer: "at the last layer",
       end: "at the end",
     } as Record<string, string>,
+    watch: "Watch the print",
+    stopWatching: "Stop watching",
+    watchNote: (seconds: number) =>
+      `A new picture every ${seconds} seconds while this is open; it stops when you close it, leave Hotend for a while or the print ends. Shown only: kept nowhere and sent nowhere.`,
+    watchTaken: (time: string) => `Picture of ${time}.`,
+    watchWaiting: "Taking the first picture…",
+    watchStopped: "Stopped: Hotend was in the background for a while.",
     readings: "AI check",
     reading: {
       fine: "Looks fine",

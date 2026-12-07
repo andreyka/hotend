@@ -3501,8 +3501,10 @@ record says the side and the bytes sent. The check sees that picture, not the ca
 The end's look adds a second picture: up to nine earlier stills of the print, evenly spread in
 time with the first and the last of them always among them, laid out three by three, left to
 right and top to bottom, parted by thin white gaps and drawn again the same way (the engine's
-picture op with `tiles` and `columns`); the text says so. Effort `low`, at most 1,000 tokens,
-no tool, stopped after 180 seconds. The answer must be one JSON object `{reading, kind,
+picture op with `tiles` and `columns`); the text says so. Looks have a queue of their own:
+the still worker hands a kept still over and goes on, and one worker makes one look at a time,
+in the order the stills were kept, so no still and no picture now waits for a look. Effort
+`low`, at most 1,000 tokens, no tool, stopped after 180 seconds. The answer must be one JSON object `{reading, kind,
 sentence}` and nothing else (`reading` is `fine`, `worth_a_look` or `problem`; `kind` one of
 `nothing_wrong`, `not_sticking`, `spaghetti`, `warping`, `stringing`, `blob`, `layer_shift`,
 `nothing_printed`, `other`); an unknown field, reading or kind makes it `unreadable`. The
@@ -3512,7 +3514,14 @@ once more. Each look is kept with its still (`outcome`, `reading`, `provider`, `
 `sent_side`, `sent_bytes`, `overview_stills`, `usage`, `at_ms`), counted for the print and
 audited in one line (kind `camera`, name `look`); a still that could not be drawn again sends
 nothing and is audited as `not_sent`. A reading that is not `fine` is told to the window as the
-print event `camera_look`. A reading never pauses, stops or changes a print. The window shows
+print event `camera_look`. A reading never pauses, stops or changes a print. **The watch view.** Under a followed print that has not ended, with the camera on and the
+decoder ready, the window offers to watch the print: closed by default; while open it calls
+`camera_take_picture` every 5 seconds, one call at a time, and shows the newest picture with
+its time beside the AI check's readings so far (`print_camera_pictures`). A failed picture
+keeps the last one with its time and shows the core's one line; it is never counted toward
+resting. The view stops when it is closed, when the window has been in the background for 60
+seconds and when the print ends. Its pictures are shown only: kept nowhere, never sent to the
+model, and they make no AI request. There is no video at 30 frames a second. The window shows
 what one look costs (`camera_decoder_status`, `look_cost`): at most so much at Anthropic's list
 prices for an Anthropic model whose price Hotend knows, else the tokens it sends and receives.
 
@@ -3601,7 +3610,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `print_outcome_record` | `job_id`, `PrintOutcomeInput {outcome, defects, rows, words}` | `PrintJob` with the report added (section 8.2, "Reports of a print"); `invalid_input`, naming the field first, for a report the job does not take. Not a tool of the assistant |
 | `camera_decoder_status` | | `CameraDecoder {status, file, notice, helper_found, look_cost}`: `status` is `not_fetched`, `ready` (the file under `<data>/codecs/openh264/` hashes to the SHA-256 Hotend pins), `differs` (a file whose hash differs; never loaded) or `not_available` (no decoder is pinned for this system; Linux x86-64 only so far), hashed at each call; `file` is the file Hotend fetches; `notice` is Cisco's sentence to show wherever the decoder is controlled; `helper_found` whether the decode helper is installed; `look_cost` what one look of the AI check costs with the model chosen now (`null` without a chosen model that takes pictures) |
 | `camera_decoder_remove` | | `CameraDecoder`: removes the fetched decoder file and nothing else; audited (kind `camera`) |
-| `camera_take_picture` | | `CameraPicture {width, height, preview_png_base64, taken_at_ms}`: one still from the printer's camera now, taken over the printer's own network, decoded by the helper in the sandbox and drawn again as a picked picture is; stored nowhere and sent nowhere; audited (kind `camera`, the preview's hash). Refused (`not_configured`, said as it is) while the camera is off in the settings, the decoder is not ready, the helper is missing, no printer is linked or its status is not being read |
+| `camera_take_picture` | | `CameraPicture {width, height, preview_png_base64, taken_at_ms}`: one still from the printer's camera now, taken over the printer's own network, decoded by the helper in the sandbox and drawn again as a picked picture is; stored nowhere and sent nowhere; audited (kind `camera`, the preview's hash). Refused (`not_configured`, said as it is) while the camera is off in the settings, the decoder is not ready, the helper is missing, no printer is linked or its status is not being read. A print's scheduled still goes first: the camera has one turn at a time, a check-in waits for it and this takes it only when it is free, else it is refused (`not_configured`) with `camera::CAMERA_BUSY`; nothing is counted |
 | `print_camera_pictures` | `job_id` | `PrintCameraPictures {job_id, stills: [{sha256, width, height, moment, layer, total_layers, taken_at_ms, preview_png_base64, look}], rested}`: the camera's stills of a print, oldest first; `moment` is `first_layer`, `interval`, `last_layer` or `end`; `look` is the AI check's look at the still (`{outcome, reading: {reading, kind, sentence} \| null, model, overview_stills, at_ms}`) or `null`; a still whose preview is gone or not what the index says is left out. Refused for a job that does not exist |
 | `print_camera_pictures_delete` | `job_id` | `PrintCameraPictures` (empty): removes every still of the print and the camera's record of it, its looks with it; audited (kind `camera`) |
 | `handoff_status` | | `HandOffStatus {host, chosen, folder, windows_folder, problem, opener, opens}`: the Bambu Connect hand-off as it is set up now |

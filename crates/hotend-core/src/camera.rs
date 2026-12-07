@@ -23,6 +23,9 @@ use hotend_sandbox::{Policy, Profile};
 use crate::paths::DataDir;
 use crate::util::sha256_hex;
 
+/// What a picture now says while the camera takes a print's scheduled still.
+pub const CAMERA_BUSY: &str = "The camera is taking a picture of the print for Hotend's record; the next one comes in a \
+     moment.";
 /// The decoder's file name, as Cisco publishes it for Linux x86-64 (release 2.7.0).
 pub const OPENH264_FILE: &str = "libopenh264-2.7.0-linux64.8.so";
 /// The SHA-256 of that file, unpacked: Cisco's published value for it.

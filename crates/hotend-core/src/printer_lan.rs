@@ -2212,6 +2212,22 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_picture_now_waits_for_no_scheduled_still_and_is_refused_while_one_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let mut settings = core.settings_get().await.unwrap();
+        settings.camera.enabled = true;
+        core.settings_set(settings).await.unwrap();
+        let turn = core.camera_turn_for_tests();
+        let busy = core.camera_take_picture().await.unwrap_err();
+        assert_eq!(busy.to_string(), crate::camera::CAMERA_BUSY);
+        drop(turn);
+        // Free again: refused for what is missing (no decoder here), not for the turn.
+        let missing = core.camera_take_picture().await.unwrap_err();
+        assert_ne!(missing.to_string(), crate::camera::CAMERA_BUSY);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_followed_job_asks_the_camera_after_its_first_layer_at_its_last_and_at_its_end() {
         use crate::camera_stills::Moment;
         let dir = tempfile::tempdir().unwrap();

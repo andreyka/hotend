@@ -286,3 +286,139 @@ async fn looks_go_to_the_chosen_model_when_due_and_are_kept_with_their_stills() 
     );
     assert_eq!(shown.stills[4].look.as_ref().unwrap().overview_stills, 4);
 }
+
+/// Waits up to `seconds` for `done`.
+async fn within(seconds: u64, done: impl Fn() -> bool) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while std::time::Instant::now() < until {
+        if done() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    done()
+}
+
+/// The start of a streamed answer that never ends.
+fn begun() -> Vec<Vec<u8>> {
+    let start = json!({"type": "message_start", "message": {
+        "id": "msg_2", "type": "message", "role": "assistant", "model": "claude-fable-5-2",
+        "content": [], "stop_reason": null, "stop_sequence": null,
+        "usage": {"input_tokens": 1900, "output_tokens": 1}}});
+    vec![format!("event: message_start\ndata: {start}\n\n").into_bytes()]
+}
+
+#[tokio::test]
+async fn a_still_is_kept_while_a_slow_look_is_out_and_the_looks_go_one_at_a_time_in_order() {
+    let Some(runtime) = sandboxed_python(
+        "a_still_is_kept_while_a_slow_look_is_out_and_the_looks_go_one_at_a_time_in_order",
+    )
+    .await
+    else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecretStore::default());
+    secrets
+        .set(
+            &provider_key_name(ProviderKind::Anthropic),
+            Secret::new(KEY),
+        )
+        .unwrap();
+    let upstream = spawn_upstream().await;
+    let config = CoreConfig {
+        data_dir: Some(tmp.path().to_path_buf()),
+        agent: Some(AgentCommand::python_module(&runtime)),
+        runtime: Some(runtime),
+        agent_limits: AgentLimits::default(),
+        ..CoreConfig::default()
+    };
+    let core = Core::open_with_upstream_for_tests(config, secrets, &upstream.origin)
+        .await
+        .unwrap();
+    core.set_review_wall_for_tests(std::time::Duration::from_secs(6));
+    let mut settings = Settings {
+        provider: Some(ProviderSettings {
+            kind: ProviderKind::Anthropic,
+            model: "claude-fable-5-2".into(),
+        }),
+        ..Settings::default()
+    };
+    settings.camera.enabled = true;
+    core.settings_set(settings).await.unwrap();
+    let job = handed_off_job(&core);
+
+    // The first look's answer is late: it never ends, and the look is stopped at its limit,
+    // then tried once more. The second still's look waits its turn.
+    let first = request(&job, Moment::FirstLayer, 2);
+    let first_sha = core
+        .camera_keep_for_tests(&first, crate::redraw::tests::png(170, 90))
+        .await;
+    let hung_up = upstream.queue_stall(begun());
+    let retried =
+        json!({"reading": "fine", "kind": "nothing_wrong", "sentence": "First layer even."});
+    upstream.queue(answer(&retried.to_string(), "end_turn"));
+    let second_reading =
+        json!({"reading": "problem", "kind": "not_sticking", "sentence": "The part moved."});
+    upstream.queue(answer(&second_reading.to_string(), "end_turn"));
+    let handed = std::time::Instant::now();
+    core.camera_after_kept_for_tests(&first, &first_sha);
+    assert!(
+        handed.elapsed() < std::time::Duration::from_secs(1),
+        "handing over waits for nothing"
+    );
+    assert!(
+        within(30, || upstream.seen().len() == 1).await,
+        "the first look is out"
+    );
+
+    // While it is out a second still is kept and handed over at once; its look is not sent yet.
+    let second = request(&job, Moment::Interval, 50);
+    let kept = std::time::Instant::now();
+    let second_sha = core
+        .camera_keep_for_tests(&second, crate::redraw::tests::png(171, 90))
+        .await;
+    core.camera_after_kept_for_tests(&second, &second_sha);
+    assert!(
+        !hung_up.load(std::sync::atomic::Ordering::SeqCst),
+        "the first look was still out while the second still was kept"
+    );
+    assert!(kept.elapsed() < std::time::Duration::from_secs(6));
+    assert_eq!(upstream.seen().len(), 1, "one look at a time");
+
+    // Then the first look ends (stopped, tried again) and the second one goes, in order.
+    assert!(
+        within(60, || upstream.seen().len() == 3).await,
+        "{}",
+        upstream.seen().len()
+    );
+    let done = || async {
+        let shown = core.print_camera_pictures(&job).await.unwrap();
+        shown.stills.iter().filter(|s| s.look.is_some()).count() == 2
+    };
+    let mut both = false;
+    for _ in 0..100 {
+        if done().await {
+            both = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(both, "both looks are kept");
+    let shown = core.print_camera_pictures(&job).await.unwrap();
+    let kinds: Vec<String> = shown
+        .stills
+        .iter()
+        .map(|s| {
+            s.look
+                .as_ref()
+                .unwrap()
+                .reading
+                .as_ref()
+                .unwrap()
+                .kind
+                .clone()
+        })
+        .collect();
+    assert_eq!(kinds, ["nothing_wrong", "not_sticking"]);
+}

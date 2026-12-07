@@ -7,7 +7,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CameraDecoder, CameraSettings, PrintCameraPictures } from "@/lib/core";
-import { CameraCardView, CameraOfferView, CameraStripView, cameraOf, offerDue, type CameraCardActions } from "@/hotend/camera";
+import {
+  CameraCardView,
+  CameraOfferView,
+  CameraStripView,
+  CameraWatch,
+  WATCH_AWAY_MS,
+  WATCH_EVERY_MS,
+  cameraOf,
+  offerDue,
+  type CameraCardActions,
+} from "@/hotend/camera";
 import { H } from "@/host/strings";
 
 afterEach(() => {
@@ -198,5 +208,104 @@ describe("a print's camera pictures", () => {
     render(<CameraStripView pictures={pictures(0, true)} onDelete={() => Promise.resolve()} />);
     expect(screen.getByTestId("camera-strip-none").textContent).toBe(H.camera.none);
     expect(screen.getByTestId("camera-rested").textContent).toBe(H.camera.rested);
+  });
+});
+
+describe("the watch view of a print", () => {
+  const frame = (n: number) => ({ width: 1568, height: 882, preview_png_base64: `d2F0Y2g${n}`, taken_at_ms: n * 5_000 });
+  const look = {
+    sha256: "a".repeat(64),
+    width: 1568,
+    height: 882,
+    moment: "first_layer" as const,
+    layer: 2,
+    total_layers: 50,
+    taken_at_ms: 1,
+    preview_png_base64: "c3RpbGw=",
+    look: {
+      outcome: "ok",
+      reading: { reading: "problem", kind: "spaghetti", sentence: "Loose strands by the part." },
+      model: "claude-opus-5-5",
+      overview_stills: 0,
+      at_ms: 2,
+    },
+  };
+  const flush = async () => {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  };
+
+  it("is closed by default, refreshes while open with the readings beside it, and stops on close", async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const take = vi.fn(() => Promise.resolve(frame(++n)));
+    render(<CameraWatch ended={false} looks={[look]} take={take} />);
+    expect(screen.queryByTestId("camera-watch-view")).toBeNull();
+    expect(take).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("camera-watch-toggle"));
+    await flush();
+    expect(take).toHaveBeenCalledTimes(1);
+    expect((screen.getByTestId("camera-watch-picture") as HTMLImageElement).src).toContain("d2F0Y2g1");
+    expect(screen.getByTestId("camera-watch-looks").querySelector("q")?.textContent).toBe("Loose strands by the part.");
+    await act(async () => {
+      vi.advanceTimersByTime(WATCH_EVERY_MS);
+      await Promise.resolve();
+    });
+    expect(take).toHaveBeenCalledTimes(2);
+    expect((screen.getByTestId("camera-watch-picture") as HTMLImageElement).src).toContain("d2F0Y2g2");
+    fireEvent.click(screen.getByTestId("camera-watch-toggle"));
+    expect(screen.queryByTestId("camera-watch-view")).toBeNull();
+    act(() => vi.advanceTimersByTime(WATCH_EVERY_MS * 3));
+    expect(take).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the last picture with its time and one line when a refresh fails", async () => {
+    vi.useFakeTimers();
+    const take = vi
+      .fn()
+      .mockResolvedValueOnce(frame(1))
+      .mockRejectedValueOnce({ kind: "not_configured", message: "The camera gave no picture: it did not answer.", next_step: "Try again." });
+    render(<CameraWatch ended={false} looks={[]} take={take} />);
+    fireEvent.click(screen.getByTestId("camera-watch-toggle"));
+    await flush();
+    await act(async () => {
+      vi.advanceTimersByTime(WATCH_EVERY_MS);
+      await Promise.resolve();
+    });
+    expect((screen.getByTestId("camera-watch-picture") as HTMLImageElement).src).toContain("d2F0Y2g1");
+    expect(screen.getByTestId("camera-watch-time").textContent).toBe(H.camera.watchTaken(new Date(5_000).toLocaleTimeString()));
+    expect(screen.getByTestId("camera-watch-failure").textContent).toBe("The camera gave no picture: it did not answer.");
+  });
+
+  it("asks for one picture at a time", async () => {
+    vi.useFakeTimers();
+    const take = vi.fn(() => new Promise<never>(() => undefined));
+    render(<CameraWatch ended={false} looks={[]} take={take} />);
+    fireEvent.click(screen.getByTestId("camera-watch-toggle"));
+    act(() => vi.advanceTimersByTime(WATCH_EVERY_MS * 4));
+    expect(take).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops at the print's end and after Hotend was away for a while", async () => {
+    vi.useFakeTimers();
+    const take = vi.fn(() => Promise.resolve(frame(1)));
+    const { rerender } = render(<CameraWatch ended={false} looks={[]} take={take} />);
+    fireEvent.click(screen.getByTestId("camera-watch-toggle"));
+    await flush();
+    act(() => window.dispatchEvent(new Event("blur")));
+    act(() => vi.advanceTimersByTime(WATCH_AWAY_MS));
+    expect(screen.queryByTestId("camera-watch-view")).toBeNull();
+    expect(screen.getByTestId("camera-watch-away").textContent).toBe(H.camera.watchStopped);
+    const asked = take.mock.calls.length;
+    act(() => vi.advanceTimersByTime(WATCH_EVERY_MS * 3));
+    expect(take).toHaveBeenCalledTimes(asked);
+    fireEvent.click(screen.getByTestId("camera-watch-toggle"));
+    await flush();
+    rerender(<CameraWatch ended looks={[]} take={take} />);
+    expect(screen.queryByTestId("camera-watch")).toBeNull();
+    const atEnd = take.mock.calls.length;
+    act(() => vi.advanceTimersByTime(WATCH_EVERY_MS * 3));
+    expect(take).toHaveBeenCalledTimes(atEnd);
   });
 });

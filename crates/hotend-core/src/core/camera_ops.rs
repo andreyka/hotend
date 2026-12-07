@@ -47,6 +47,20 @@ struct Shot {
     slices: usize,
 }
 
+/// The AI check's worker: one look at a time, in the order the stills were kept, for as
+/// long as the core is open.
+async fn look_worker(
+    inner: Weak<Inner>,
+    mut queue: tokio::sync::mpsc::UnboundedReceiver<(StillRequest, String)>,
+) {
+    while let Some((request, sha256)) = queue.recv().await {
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        Box::pin(Core { inner }.camera_look(&request, &sha256)).await;
+    }
+}
+
 /// The queue's worker: one check-in at a time, for as long as the core is open.
 async fn still_worker(
     inner: Weak<Inner>,
@@ -108,7 +122,8 @@ impl Core {
     /// sandbox and drawn again by the engine like a picked picture ([`crate::camera`]). Needs
     /// the camera switched on in Settings, the decoder fetched and unchanged, and the printer
     /// linked with its status being read. The redrawn preview is returned and stored nowhere;
-    /// nothing is sent anywhere. Audited by sizes.
+    /// nothing is sent anywhere. Audited by sizes. A print's scheduled still goes first: while
+    /// one is being taken this is refused with [`crate::camera::CAMERA_BUSY`], and nothing is counted.
     pub async fn camera_take_picture(&self) -> Result<crate::camera::CameraPicture, CoreError> {
         let settings = self.inner.modeler.settings()?;
         if !settings.camera.enabled {
@@ -116,6 +131,11 @@ impl Core {
                 "Switch the camera on in Settings, Printer, first.".to_owned(),
             ));
         }
+        let Ok(_turn) = self.inner.camera_turn.try_lock() else {
+            return Err(CoreError::NotConfigured(
+                crate::camera::CAMERA_BUSY.to_owned(),
+            ));
+        };
         let ready = self.camera_ready()?;
         let shot = Box::pin(self.camera_shot(ready)).await?;
         self.camera_audit(
@@ -207,6 +227,9 @@ impl Core {
         if camera_stills::resting(&data, &request.job_id).unwrap_or(true) {
             return;
         }
+        // Waits for a picture now to end (a few seconds at most); held only while the camera
+        // is asked, not while the still is kept or looked at.
+        let turn = self.inner.camera_turn.lock().await;
         let mut outcome = None;
         for _ in 0..2 {
             // Not set up or not connected: nothing was tried, so nothing is counted.
@@ -221,6 +244,7 @@ impl Core {
                 Err(error) => outcome = Some(Err(error)),
             }
         }
+        drop(turn);
         let Some(outcome) = outcome else {
             return;
         };
@@ -252,7 +276,7 @@ impl Core {
                     }),
                 );
                 if matches!(kept, Ok(Ok(true))) {
-                    Box::pin(self.camera_look(&request, &sha256)).await;
+                    self.camera_after_kept(request.clone(), sha256);
                 }
             }
             Err(error) => {
@@ -277,6 +301,16 @@ impl Core {
                 );
             }
         }
+    }
+
+    /// Hands a still just kept to the AI check's own queue; returns at once.
+    fn camera_after_kept(&self, request: StillRequest, sha256: String) {
+        let sender = self.inner.look_queue.get_or_init(|| {
+            let (sender, queue) = tokio::sync::mpsc::unbounded_channel();
+            tokio::spawn(look_worker(Arc::downgrade(&self.inner), queue));
+            sender
+        });
+        let _ = sender.send((request, sha256));
     }
 
     /// The AI check of a still just kept ([`crate::camera_check`]): nothing unless the camera
@@ -499,7 +533,8 @@ impl Core {
     }
 
     /// One request of a look, on the review path: the fixed instructions, the text and the
-    /// pictures, nothing else; stopped after [`LOOK_WALL`].
+    /// pictures, nothing else; stopped after [`LOOK_WALL`] (or the review path's shorter
+    /// limit).
     async fn look_once(
         &self,
         job: &crate::printing::PrintJob,
@@ -556,7 +591,7 @@ impl Core {
         tokio::pin!(wait);
         let answered = tokio::select! {
             answered = &mut wait => Some(answered),
-            () = tokio::time::sleep(LOOK_WALL) => {
+            () = tokio::time::sleep(LOOK_WALL.min(inner.review_wall())) => {
                 cancel.cancel();
                 let _ = wait.await;
                 None
@@ -590,6 +625,22 @@ impl Core {
         let kept = camera_stills::keep(&self.inner.data, request, &drawn).expect("kept");
         assert!(kept, "a new still is kept");
         sha256
+    }
+
+    /// Holds the camera's turn as a print's scheduled still does.
+    #[cfg(test)]
+    #[allow(clippy::expect_used)]
+    pub(crate) fn camera_turn_for_tests(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner
+            .camera_turn
+            .try_lock()
+            .expect("the camera is free")
+    }
+
+    /// Hands a still kept to the AI check's queue, as a check-in does after keeping it.
+    #[cfg(test)]
+    pub(crate) fn camera_after_kept_for_tests(&self, request: &StillRequest, sha256: &str) {
+        self.camera_after_kept(request.clone(), sha256.to_owned());
     }
 
     /// The AI check of a still kept, as the camera's queue runs it after the still.
