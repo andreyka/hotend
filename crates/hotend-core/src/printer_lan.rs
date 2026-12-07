@@ -532,6 +532,8 @@ pub(crate) struct CameraInputs {
     /// `environment` or `secret_store`.
     pub(crate) code_source: &'static str,
     pub(crate) code: AccessCode,
+    /// The same code once more, for the status link's sign-in.
+    pub(crate) status_code: AccessCode,
 }
 
 #[cfg(feature = "camera-test")]
@@ -553,10 +555,12 @@ impl LanService {
             "the printer's certificate cannot be checked: it has not been confirmed for the \
              saved address, or the certificate authorities file cannot be used"
         })?;
-        let code = self.access_code().map_err(|_| {
+        let no_code = |_| {
             "there is no usable access code: neither BAMBU_LAN_ACCESS_CODE nor Hotend's \
              secret store holds one (run this where Hotend itself starts)"
-        })?;
+        };
+        let code = self.access_code().map_err(no_code)?;
+        let status_code = self.access_code().map_err(no_code)?;
         Ok(CameraInputs {
             ip,
             serial,
@@ -564,6 +568,7 @@ impl LanService {
             trust_mode,
             code_source: self.access_code_source(),
             code,
+            status_code,
         })
     }
 }

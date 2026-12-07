@@ -13,9 +13,13 @@
 //!   saved address and serial, the pin the person confirmed or the authorities file, and
 //!   the access code from `BAMBU_LAN_ACCESS_CODE` or the secret store. Nothing is
 //!   discovered and no other address is tried.
+//! - First, the status link's word on the same access code: one connection to its port
+//!   through the status listener ([`StatusListener`]), the certificate checked the same way,
+//!   signed in and subscribed to the report topic as a status session is (nothing is
+//!   published), then closed. It says whether the code was accepted, in fixed words.
 //! - Each port is looked at by the printer layer's receive-only look
 //!   ([`hotend_printer::lan::camera`]): one connection, the certificate checked, at most
-//!   5 seconds of reading and a byte cap. Nothing goes to the status link.
+//!   5 seconds of reading and a byte cap.
 //! - The report and every error leave out the address, the serial, the access code and the
 //!   fingerprint.
 //! - At most one file of received bytes is kept, in the folder named, created new with
@@ -23,8 +27,12 @@
 //!   it (it may be a picture of the person's room).
 
 use std::io::Write;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use hotend_printer::lan::{LanError, ListenOptions, ListenTarget, StatusListener, Trust};
+use hotend_printer::{AccessCode, Serial};
 
 use hotend_printer::lan::camera::{
     CameraTarget, FRAMES_PORT, Form, Limits, PortReport, RTSP_PORT, look,
@@ -59,6 +67,8 @@ pub struct CameraTestReport {
     pub trust: &'static str,
     /// `environment` or `secret_store`.
     pub code_source: &'static str,
+    /// The status link's word on the access code ([`status_link`]).
+    pub status_link: &'static str,
     pub ports: Vec<PortReport>,
     /// The kept file's name and size.
     pub kept: Option<(String, u64)>,
@@ -83,6 +93,7 @@ impl CameraTestReport {
                     _ => "Hotend's secret store",
                 }
             ),
+            format!("status link: {}", self.status_link),
         ];
         for port in &self.ports {
             lines.extend(port.lines());
@@ -139,6 +150,45 @@ fn store_refusal(error: &StoreError) -> String {
     }
 }
 
+/// The status link's word on the stored access code: one connection to its port through
+/// the status listener, with the X2D's profile (the printer Hotend links), signed in and
+/// subscribed to the report topic (nothing is published), then closed. Fixed words: never
+/// an address, a serial or the code.
+fn status_link(ip: Ipv4Addr, serial: &Serial, trust: &Trust, code: AccessCode) -> &'static str {
+    let Some(profile) = crate::profiles::printer_layer_profile(crate::profiles::DEFAULT_PRINTER_ID)
+    else {
+        return "could not be told (no printer profile)";
+    };
+    let Ok(target) = ListenTarget::new(ip, serial.clone(), &profile) else {
+        return "could not be told (the saved address cannot be used)";
+    };
+    match StatusListener::connect(
+        target,
+        trust.clone(),
+        code,
+        profile,
+        ListenOptions::default(),
+    ) {
+        Ok(listener) => {
+            listener.close();
+            "access code accepted"
+        }
+        Err(error) => status_words(&error),
+    }
+}
+
+/// What a failed status sign-in says, in fixed words.
+fn status_words(error: &LanError) -> &'static str {
+    match error {
+        LanError::AccessCodeRefused => "access code not accepted",
+        LanError::Certificate(_) => "could not be told (another certificate than the linked one)",
+        LanError::Tls(_) => "could not be told (the secure connection failed)",
+        LanError::Unreachable(_) => "could not be told (no answer on the printer's status port)",
+        LanError::NoReport => "could not be told (the printer sent no status)",
+        _ => "could not be told",
+    }
+}
+
 /// Runs the test. An error is one plain sentence that names nothing of the printer and no
 /// path.
 pub fn run(options: CameraTestOptions) -> Result<CameraTestReport, String> {
@@ -159,14 +209,25 @@ pub fn run(options: CameraTestOptions) -> Result<CameraTestReport, String> {
         config_dir(options.config_dir.as_deref()),
     );
     let inputs = lan.camera_inputs().map_err(str::to_owned)?;
+    let crate::printer_lan::CameraInputs {
+        ip,
+        serial,
+        trust,
+        trust_mode,
+        code_source,
+        code,
+        status_code,
+    } = inputs;
+    let status_link = status_link(ip, &serial, &trust, status_code);
     let mut report = CameraTestReport {
-        trust: inputs.trust_mode,
-        code_source: inputs.code_source,
+        trust: trust_mode,
+        code_source,
+        status_link,
         ports: Vec::new(),
         kept: None,
     };
     for (port, form) in PORTS {
-        let target = CameraTarget::new(inputs.ip, port, inputs.serial.clone(), form)
+        let target = CameraTarget::new(ip, port, serial.clone(), form)
             .map_err(|_| "the saved printer address is not on your own network".to_owned())?;
         let mut file = match (&options.keep_dir, &report.kept) {
             (Some(dir), None) => Some(keep_file(dir, port)?),
@@ -174,8 +235,8 @@ pub fn run(options: CameraTestOptions) -> Result<CameraTestReport, String> {
         };
         let looked = look(
             &target,
-            &inputs.trust,
-            &inputs.code,
+            &trust,
+            &code,
             options.limits,
             file.as_mut().map(|(_, file)| file as &mut dyn Write),
         );
@@ -389,6 +450,7 @@ mod tests {
         let report = CameraTestReport {
             trust: "pinned",
             code_source: "secret_store",
+            status_link: "access code accepted",
             ports: Vec::new(),
             kept: Some(("camera-322-1.bin".into(), 10)),
         };
@@ -400,6 +462,38 @@ mod tests {
         assert!(
             text.contains("kept: 10 bytes in camera-322-1.bin"),
             "{text}"
+        );
+        assert!(text.contains("status link: access code accepted"), "{text}");
+    }
+
+    #[test]
+    fn the_status_link_says_its_word_in_fixed_words() {
+        assert_eq!(
+            status_words(&LanError::AccessCodeRefused),
+            "access code not accepted"
+        );
+        for error in [
+            LanError::Unreachable("192.168.77.41 timed out".into()),
+            LanError::Tls("20P0TEST00000004 alert".into()),
+        ] {
+            let words = status_words(&error);
+            assert!(words.starts_with("could not be told ("), "{words}");
+            assert!(
+                !words.contains(IP) && !words.contains("20P0TEST"),
+                "{words}"
+            );
+        }
+        // An address the status link may not use is told apart before anything connects.
+        let code = AccessCode::new("t3stc0de".to_owned()).unwrap();
+        let words = status_link(
+            "8.8.8.8".parse().unwrap(),
+            &Serial::new(SERIAL).unwrap(),
+            &Trust::Pinned("ab".repeat(32)),
+            code,
+        );
+        assert_eq!(
+            words,
+            "could not be told (the saved address cannot be used)"
         );
     }
 }

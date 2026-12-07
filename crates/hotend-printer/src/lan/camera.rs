@@ -17,9 +17,11 @@
 //!   [`Refusal::OtherCertificate`].
 //! - **Receive only.** One TCP connection per port, never re-opened. What is written on it:
 //!   - RTSP ([`Form::Rtsp`]): DESCRIBE; once more with the sign-in when the camera asks for
-//!     it; then SETUP of the described video track, carried on the same connection, and
-//!     PLAY: the requests RTSP needs before a stream sends anything. No other request (the
-//!     connection is closed, without TEARDOWN).
+//!     it, and at most [`MAX_SIGN_INS`] times in all: again with the camera's new nonce when
+//!     it says the last one was stale, or once with Basic when Digest was refused and the
+//!     camera offered Basic too; then SETUP of the described video track, carried on the
+//!     same connection, and PLAY: the requests RTSP needs before a stream sends anything. No
+//!     other request (the connection is closed, without TEARDOWN).
 //!   - framed pictures ([`Form::Frames`]): the one 80-byte sign-in packet.
 //!
 //!   Nothing goes to the status link, no setting is changed and no command is sent.
@@ -30,7 +32,10 @@
 //! - **Nothing identifying in the report.** A [`PortReport`] holds no address, serial,
 //!   access code or fingerprint. Of what the camera writes, it keeps numbers (status codes,
 //!   sizes) and the codec name, cleaned and cut; the sign-in scheme is one of two fixed
-//!   words.
+//!   words. Of the camera's challenges it keeps the scheme, Digest's algorithm name (cleaned
+//!   and cut), whether qop and stale were offered, and the realm's length and whether it is
+//!   plain printable text: never the realm (it may carry an identifier), the nonce or the
+//!   opaque value.
 //! - The access code is written once per sign-in, from buffers that are wiped right after.
 //!
 //! Protocol facts, all unverified on an X2D (the source does not mention it): OpenBambuAPI
@@ -79,6 +84,8 @@ pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const SETUP_FOR: Duration = Duration::from_secs(5);
 /// The longest connecting may take.
 const MAX_CONNECT_FOR: Duration = Duration::from_secs(5);
+/// The most sign-ins sent on the RTSP port in one look.
+pub const MAX_SIGN_INS: usize = 3;
 /// Caps on an RTSP answer before the stream.
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -253,8 +260,12 @@ pub struct PortReport {
     /// The TLS version spoken, once the certificate was accepted (`1.2` or `1.3`).
     pub tls: Option<&'static str>,
     /// How the camera asked for the sign-in: `Basic`, `Digest`, `packet` (the framed
-    /// form's sign-in packet) or `none asked`.
+    /// form's sign-in packet) or `none asked`. After more than one try, the last one's.
     pub sign_in: Option<&'static str>,
+    /// What the camera's first answer offered for the sign-in, in its order.
+    pub offered: Vec<Offer>,
+    /// Each sign-in sent, in order.
+    pub tries: Vec<SignInTry>,
     /// Whether the access code was accepted, when that can be told.
     pub accepted: Option<bool>,
     /// The kind of stream.
@@ -281,6 +292,8 @@ impl PortReport {
             connected: false,
             tls: None,
             sign_in: None,
+            offered: Vec::new(),
+            tries: Vec::new(),
             accepted: None,
             stream: None,
             codec: None,
@@ -306,6 +319,24 @@ impl PortReport {
         if let Some(version) = self.tls {
             lines.push(format!(
                 "  TLS {version}, with the linked printer's certificate"
+            ));
+        }
+        if !self.offered.is_empty() {
+            let offered: Vec<String> = self.offered.iter().map(Offer::line).collect();
+            lines.push(format!("  camera offered: {}", offered.join(", ")));
+        }
+        for (index, sent) in self.tries.iter().enumerate() {
+            let verdict = if sent.accepted {
+                "accepted"
+            } else if sent.stale {
+                "not accepted, the camera said stale"
+            } else {
+                "not accepted"
+            };
+            lines.push(format!(
+                "  sign-in try {}: {}, {verdict}",
+                index + 1,
+                sent.scheme
             ));
         }
         if let Some(scheme) = self.sign_in {
@@ -775,45 +806,194 @@ enum Challenge {
     },
 }
 
-/// The `key=value` pairs of a Digest challenge.
-fn digest_params(text: &str) -> Vec<(String, String)> {
-    let mut params = Vec::new();
-    let mut rest = text.trim();
-    while !rest.is_empty() {
-        let Some((key, after)) = rest.split_once('=') else {
-            break;
-        };
-        let key = key
-            .trim()
-            .trim_start_matches(',')
-            .trim()
-            .to_ascii_lowercase();
-        let after = after.trim_start();
-        let (value, next) = if let Some(quoted) = after.strip_prefix('"') {
-            match quoted.split_once('"') {
-                Some((value, next)) => (value, next),
-                None => (quoted, ""),
+/// A challenge's parameters: names in lower case, quoted values unquoted.
+type Params = Vec<(String, String)>;
+
+/// The items of a header value, separated by commas outside quoted strings.
+fn comma_items(value: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut item = String::new();
+    let (mut quoted, mut escaped) = (false, false);
+    for c in value.chars() {
+        if escaped {
+            item.push(c);
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' if quoted => {
+                item.push(c);
+                escaped = true;
             }
-        } else {
-            match after.split_once(',') {
-                Some((value, next)) => (value, next),
-                None => (after, ""),
+            '"' => {
+                item.push(c);
+                quoted = !quoted;
             }
-        };
-        params.push((key, value.trim().to_owned()));
-        rest = next.trim_start().trim_start_matches(',').trim_start();
+            ',' if !quoted => items.push(std::mem::take(&mut item)),
+            _ => item.push(c),
+        }
     }
-    params
+    items.push(item);
+    items
+        .into_iter()
+        .map(|item| item.trim().to_owned())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+/// One `name=value` parameter, spaces allowed around `=`; a quoted value is unquoted
+/// (RFC 7230 3.2.6).
+fn param(text: &str) -> Option<(String, String)> {
+    let (name, value) = text.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty() || name.contains(' ') {
+        return None;
+    }
+    let value = value.trim();
+    let value = match value.strip_prefix('"') {
+        Some(inner) => {
+            let mut out = String::new();
+            let mut chars = inner.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => out.extend(chars.next()),
+                    '"' => break,
+                    _ => out.push(c),
+                }
+            }
+            out
+        }
+        None => value.to_owned(),
+    };
+    Some((name.to_ascii_lowercase(), value))
+}
+
+/// The challenges of the `WWW-Authenticate` values, in order, each its scheme and its
+/// parameters. A challenge may have a header line of its own, or several may share one,
+/// separated by commas (RFC 7235 4.1): a scheme is a token not followed by `=`.
+fn challenges<'a>(values: impl Iterator<Item = &'a str>) -> Vec<(String, Params)> {
+    let mut found: Vec<(String, Params)> = Vec::new();
+    for value in values {
+        for item in comma_items(value) {
+            let (head, rest) = item
+                .split_once(' ')
+                .map_or((item.as_str(), ""), |(head, rest)| (head, rest.trim()));
+            if !head.contains('=') && !rest.starts_with('=') {
+                found.push((head.to_owned(), param(rest).into_iter().collect()));
+            } else if let (Some(last), Some(param)) = (found.last_mut(), param(&item)) {
+                last.1.push(param);
+            }
+        }
+    }
+    found
+}
+
+/// A challenge the camera offered, as the report keeps it: never the realm, the nonce or
+/// the opaque value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// `Basic`, `Digest` or `another scheme`.
+    pub scheme: &'static str,
+    /// Digest's algorithm name, cleaned and cut; `None` when it names none.
+    pub algorithm: Option<String>,
+    /// Whether Digest offered `qop=auth`.
+    pub qop: bool,
+    /// Whether Digest said `stale=true`.
+    pub stale: bool,
+    /// The realm's length in characters, and whether it is plain printable ASCII.
+    pub realm: Option<(usize, bool)>,
+}
+
+impl Offer {
+    fn line(&self) -> String {
+        let mut parts = Vec::new();
+        if self.scheme == "Digest" {
+            parts.push(self.algorithm.as_deref().map_or_else(
+                || "algorithm not named".to_owned(),
+                |a| format!("algorithm {a}"),
+            ));
+            parts.push(
+                if self.qop {
+                    "qop auth offered"
+                } else {
+                    "no qop auth"
+                }
+                .to_owned(),
+            );
+            if self.stale {
+                parts.push("stale".to_owned());
+            }
+        }
+        if let Some((length, plain)) = self.realm {
+            parts.push(format!(
+                "realm of {length} characters, {}",
+                if plain {
+                    "plain printable ASCII"
+                } else {
+                    "not plain printable ASCII"
+                }
+            ));
+        }
+        if parts.is_empty() {
+            self.scheme.to_owned()
+        } else {
+            format!("{} ({})", self.scheme, parts.join("; "))
+        }
+    }
+}
+
+/// What the report keeps of the challenges (at most eight).
+fn offers(offered: &[(String, Params)]) -> Vec<Offer> {
+    offered
+        .iter()
+        .take(8)
+        .map(|(scheme, params)| {
+            let get = |name: &str| {
+                params
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.as_str())
+            };
+            let scheme = if scheme.eq_ignore_ascii_case("digest") {
+                "Digest"
+            } else if scheme.eq_ignore_ascii_case("basic") {
+                "Basic"
+            } else {
+                "another scheme"
+            };
+            Offer {
+                scheme,
+                algorithm: get("algorithm").and_then(clean_token),
+                qop: get("qop").is_some_and(|q| q.split(',').any(|q| q.trim() == "auth")),
+                stale: get("stale").is_some_and(|s| s.trim().eq_ignore_ascii_case("true")),
+                realm: get("realm").map(|realm| {
+                    (
+                        realm.chars().count(),
+                        realm.bytes().all(|b| (0x20..0x7f).contains(&b)),
+                    )
+                }),
+            }
+        })
+        .collect()
+}
+
+/// One sign-in sent on the RTSP port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInTry {
+    /// `Basic` or `Digest`.
+    pub scheme: &'static str,
+    /// Whether the camera took it (answered anything but 401).
+    pub accepted: bool,
+    /// For a refused Digest: whether the camera said the nonce was stale.
+    pub stale: bool,
 }
 
 /// The challenge to answer: Digest with MD5 when offered (it does not send the code),
 /// else Basic (over the checked TLS connection).
-fn choose<'a>(values: impl Iterator<Item = &'a str>) -> Option<Challenge> {
+fn choose(offered: &[(String, Params)]) -> Option<Challenge> {
     let mut basic = false;
-    for value in values {
-        let (scheme, rest) = value.trim().split_once(' ').unwrap_or((value.trim(), ""));
+    for (scheme, params) in offered {
         if scheme.eq_ignore_ascii_case("digest") {
-            let params = digest_params(rest);
             let get = |name: &str| {
                 params
                     .iter()
@@ -825,13 +1005,10 @@ fn choose<'a>(values: impl Iterator<Item = &'a str>) -> Option<Challenge> {
                 continue;
             };
             let opaque = get("opaque");
+            let quotable = |v: &str| header_safe(v) && !v.contains('"') && !v.contains('\\');
             if !md5
-                || ![&realm, &nonce]
-                    .iter()
-                    .all(|v| header_safe(v) && !v.contains('"'))
-                || opaque
-                    .as_ref()
-                    .is_some_and(|v| !header_safe(v) || v.contains('"'))
+                || ![&realm, &nonce].iter().all(|v| quotable(v))
+                || opaque.as_ref().is_some_and(|v| !quotable(v))
             {
                 continue;
             }
@@ -1030,23 +1207,66 @@ fn rtsp(
     let mut answer = link.answer(CLOSED)?;
     let mut sign_in = None;
     if answer.code == 401 {
-        let challenge = choose(answer.headers_named("www-authenticate")).ok_or(
-            Refusal::Protocol("the camera asks for a sign-in this test does not know"),
-        )?;
+        let offered = challenges(answer.headers_named("www-authenticate"));
+        report.offered = offers(&offered);
+        let basic_offered = offered
+            .iter()
+            .any(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"));
+        let challenge = choose(&offered).ok_or(Refusal::Protocol(
+            "the camera asks for a sign-in this test does not know",
+        ))?;
         let mut chosen = SignIn {
             challenge,
             count: 0,
             cnonce: cnonce(),
         };
-        report.sign_in = Some(chosen.scheme());
-        sequence += 1;
-        let header = chosen.header("DESCRIBE", &url, code);
-        link.send(request("DESCRIBE", &url, sequence, &accept, Some(&header)).as_bytes())?;
-        drop(header);
-        answer = link.answer(CLOSED_AFTER_ASKING)?;
-        if answer.code == 401 {
-            report.accepted = Some(false);
-            return Err(Refusal::NotAuthorised);
+        loop {
+            report.sign_in = Some(chosen.scheme());
+            sequence += 1;
+            let header = chosen.header("DESCRIBE", &url, code);
+            link.send(request("DESCRIBE", &url, sequence, &accept, Some(&header)).as_bytes())?;
+            drop(header);
+            answer = link.answer(CLOSED_AFTER_ASKING)?;
+            let digest = matches!(chosen.challenge, Challenge::Digest { .. });
+            let again =
+                (answer.code == 401).then(|| challenges(answer.headers_named("www-authenticate")));
+            let stale = digest
+                && again.as_ref().is_some_and(|again| {
+                    offers(again)
+                        .iter()
+                        .any(|offer| offer.scheme == "Digest" && offer.stale)
+                });
+            report.tries.push(SignInTry {
+                scheme: chosen.scheme(),
+                accepted: again.is_none(),
+                stale,
+            });
+            let Some(again) = again else {
+                break;
+            };
+            // At most three tries: the new nonce after a stale one, or Basic once after a
+            // refused Digest when the camera offered Basic too.
+            let next = if report.tries.len() >= MAX_SIGN_INS {
+                None
+            } else if stale {
+                choose(&again).filter(|next| matches!(next, Challenge::Digest { .. }))
+            } else if digest
+                && basic_offered
+                && !report.tries.iter().any(|sent| sent.scheme == "Basic")
+            {
+                Some(Challenge::Basic)
+            } else {
+                None
+            };
+            let Some(challenge) = next else {
+                report.accepted = Some(false);
+                return Err(Refusal::NotAuthorised);
+            };
+            chosen = SignIn {
+                challenge,
+                count: 0,
+                cnonce: cnonce(),
+            };
         }
         sign_in = Some(chosen);
     } else {
@@ -1395,7 +1615,7 @@ mod tests {
             "Digest realm=\"cam\", nonce=\"abc123\", qop=\"auth,auth-int\", opaque=\"xyz\"",
         ];
         assert_eq!(
-            choose(both.into_iter()),
+            choose(&challenges(both.into_iter())),
             Some(Challenge::Digest {
                 realm: "cam".into(),
                 nonce: "abc123".into(),
@@ -1407,10 +1627,94 @@ mod tests {
             "Digest realm=\"cam\", nonce=\"n\", algorithm=SHA-256",
             "Basic realm=\"cam\"",
         ];
-        assert_eq!(choose(sha.into_iter()), Some(Challenge::Basic));
+        assert_eq!(choose(&challenges(sha.into_iter())), Some(Challenge::Basic));
         let broken = ["Digest realm=\"ca\r\nX: y\", nonce=\"n\""];
-        assert_eq!(choose(broken.into_iter()), None);
-        assert_eq!(choose(["Bearer x"].into_iter()), None);
+        assert_eq!(choose(&challenges(broken.into_iter())), None);
+        let escaped = ["Digest realm=\"c\\\\a\", nonce=\"n\""];
+        assert_eq!(choose(&challenges(escaped.into_iter())), None);
+        assert_eq!(choose(&challenges(["Bearer x"].into_iter())), None);
+    }
+
+    #[test]
+    fn several_challenges_in_one_line_and_commas_in_quotes_are_read_apart() {
+        let one = [
+            "Basic realm=\"a, b\", Digest realm=\"cam\", nonce=\"n1\", algorithm=\"MD5\", \
+             qop=\"auth,auth-int\"",
+        ];
+        let found = challenges(one.into_iter());
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(found[0].0, "Basic");
+        assert_eq!(found[0].1, vec![("realm".to_owned(), "a, b".to_owned())]);
+        assert_eq!(found[1].0, "Digest");
+        assert_eq!(
+            choose(&found),
+            Some(Challenge::Digest {
+                realm: "cam".into(),
+                nonce: "n1".into(),
+                opaque: None,
+                qop: true,
+            })
+        );
+        // A scheme without parameters, spaces around `=`, names in any case.
+        let spaced = ["Negotiate, DIGEST REALM = \"cam\", NONCE=n2, Algorithm=md5"];
+        let found = challenges(spaced.into_iter());
+        let schemes: Vec<&str> = found.iter().map(|(scheme, _)| scheme.as_str()).collect();
+        assert_eq!(schemes, ["Negotiate", "DIGEST"]);
+        assert_eq!(
+            choose(&found),
+            Some(Challenge::Digest {
+                realm: "cam".into(),
+                nonce: "n2".into(),
+                opaque: None,
+                qop: false,
+            })
+        );
+        let offered = offers(&found);
+        assert_eq!(offered[0].scheme, "another scheme");
+        assert_eq!(offered[1].algorithm.as_deref(), Some("md5"));
+    }
+
+    #[test]
+    fn what_the_camera_offered_is_told_without_its_realm_nonce_or_opaque() {
+        let found = challenges(
+            [
+                "Digest realm=\"IPC-20P0TEST\", nonce=\"s3cretnonce\", opaque=\"0paque\", \
+                 algorithm=MD5, qop=\"auth\", stale=TRUE",
+                "Basic realm=\"IPC-20P0TEST\"",
+            ]
+            .into_iter(),
+        );
+        let mut report = PortReport::new(322, Form::Rtsp);
+        report.offered = offers(&found);
+        report.tries = vec![
+            SignInTry {
+                scheme: "Digest",
+                accepted: false,
+                stale: true,
+            },
+            SignInTry {
+                scheme: "Basic",
+                accepted: true,
+                stale: false,
+            },
+        ];
+        let text = report.lines().join("\n");
+        assert!(
+            text.contains(
+                "camera offered: Digest (algorithm MD5; qop auth offered; stale; realm of 12 \
+                 characters, plain printable ASCII), Basic (realm of 12 characters, plain \
+                 printable ASCII)"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("sign-in try 1: Digest, not accepted, the camera said stale"),
+            "{text}"
+        );
+        assert!(text.contains("sign-in try 2: Basic, accepted"), "{text}");
+        for hidden in ["IPC-20P0TEST", "s3cretnonce", "0paque"] {
+            assert!(!text.contains(hidden), "{hidden} in {text}");
+        }
     }
 
     #[test]
