@@ -335,6 +335,11 @@ fn png_frame(data: &[u8]) -> Result<(u32, u32), &'static str> {
     }
 }
 
+/// The width and height a PNG states, when it holds its pixels alone ([`png_frame`]).
+pub(crate) fn png_size(data: &[u8]) -> Option<(u32, u32)> {
+    png_frame(data).ok()
+}
+
 #[cfg(test)]
 #[path = "redraw_tests.rs"]
 mod tests;

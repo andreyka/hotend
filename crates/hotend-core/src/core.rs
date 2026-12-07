@@ -48,6 +48,32 @@ use crate::store::{
 };
 use crate::util::{is_valid_id, new_id, now_ms, truncate};
 
+/// A refusal of an attachment as the facade's `invalid_input`; a file error as a setup error.
+impl From<crate::attachments::AttachmentError> for CoreError {
+    fn from(error: crate::attachments::AttachmentError) -> Self {
+        match error {
+            crate::attachments::AttachmentError::Invalid(message) => Self::InvalidInput(message),
+            other => Self::Setup(other.to_string()),
+        }
+    }
+}
+
+/// A picture the engine refused, or drew wrongly, as the facade's `invalid_input`, with a
+/// fixed sentence; a job that failed as a modeling error.
+impl From<crate::redraw::RedrawError> for CoreError {
+    fn from(error: crate::redraw::RedrawError) -> Self {
+        match error {
+            crate::redraw::RedrawError::Refused(sentence) => {
+                Self::InvalidInput(sentence.to_owned())
+            }
+            crate::redraw::RedrawError::Job(error) => Self::Modeling(ModelingError::Job(error)),
+            crate::redraw::RedrawError::Untrusted(_) => Self::InvalidInput(
+                "That picture could not be drawn again safely: choose another one.".to_owned(),
+            ),
+        }
+    }
+}
+
 /// A store refusal of a value (a snapshot name taken or not one plain line) as the facade's
 /// `invalid_input`; every other store error as it is.
 fn invalid_input(error: StoreError) -> CoreError {
@@ -957,6 +983,117 @@ impl Core {
             json!({"from_version": from_version, "named": name.is_some()}),
         );
         Ok(chat)
+    }
+
+    /// `chat_attachment_add`: draws the picture at `path`, which the person picked in the
+    /// window's own file dialog, again in the sandbox ([`crate::redraw`]) and keeps its two
+    /// sent forms and preview with the chat ([`crate::attachments`]); at most
+    /// [`crate::attachments::MAX_PENDING`] wait in a chat, the same picture kept once. The
+    /// file's name is kept only in a cleaned one-line form. Audited by hashes and sizes,
+    /// without the name. Refused for an archived chat. Nothing is sent anywhere. Returns the
+    /// chat's attachments.
+    pub async fn chat_attachment_add(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        path: &Path,
+    ) -> Result<Vec<crate::attachments::Attachment>, CoreError> {
+        let chat = self.chat_of(project_id, Some(chat_id))?;
+        if chat.archived {
+            return Err(StoreError::Invalid(crate::store::CHAT_ARCHIVED.to_owned()).into());
+        }
+        let data = self.inner.data.clone();
+        if crate::attachments::count(&data, project_id, &chat.id)?
+            >= crate::attachments::MAX_PENDING
+        {
+            return Err(CoreError::InvalidInput(
+                "A message takes at most four pictures: remove one before adding another."
+                    .to_owned(),
+            ));
+        }
+        let (bytes, name) = {
+            let path = path.to_path_buf();
+            tokio::task::spawn_blocking(move || {
+                crate::attachments::read_picked(&path)
+                    .map(|bytes| (bytes, crate::attachments::clean_name(&path)))
+            })
+            .await
+            .map_err(|error| CoreError::Setup(error.to_string()))??
+        };
+        let source_sha256 = crate::util::sha256_hex(&bytes);
+        let scope = crate::jobs::JobScope {
+            project_id: Some(project_id.to_owned()),
+            ..crate::jobs::JobScope::default()
+        };
+        let drawn = crate::redraw::redraw(
+            self.inner.modeler.jobs(),
+            &scope,
+            bytes,
+            crate::attachments::SIDES,
+        )
+        .await?;
+        let (project, chat_id_owned) = (project_id.to_owned(), chat.id.clone());
+        let (entry, added) = tokio::task::spawn_blocking(move || {
+            crate::attachments::keep(&data, &project, &chat_id_owned, drawn, source_sha256, name)
+        })
+        .await
+        .map_err(|error| CoreError::Setup(error.to_string()))??;
+        self.audit_chat(
+            &chat,
+            "attachment_add",
+            json!({
+                "sha256": entry.sha256,
+                "fine_sha256": entry.fine_sha256,
+                "source_sha256": entry.source_sha256,
+                "kind": entry.kind,
+                "bytes": entry.bytes,
+                "fine_bytes": entry.fine_bytes,
+                "width": entry.width,
+                "height": entry.height,
+                "added": added,
+            }),
+        );
+        Ok(crate::attachments::list(
+            &self.inner.data,
+            project_id,
+            &chat.id,
+        )?)
+    }
+
+    /// `chat_attachment_list`: a chat's attachments, oldest first, with their previews.
+    pub async fn chat_attachment_list(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Result<Vec<crate::attachments::Attachment>, CoreError> {
+        let chat = self.chat_of(project_id, Some(chat_id))?;
+        Ok(crate::attachments::list(
+            &self.inner.data,
+            project_id,
+            &chat.id,
+        )?)
+    }
+
+    /// `chat_attachment_remove`: removes one of a chat's attachments, its files and its line
+    /// of the index; audited by hash. Returns the attachments left.
+    pub async fn chat_attachment_remove(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        sha256: &str,
+    ) -> Result<Vec<crate::attachments::Attachment>, CoreError> {
+        let chat = self.chat_of(project_id, Some(chat_id))?;
+        let entry = crate::attachments::remove(&self.inner.data, project_id, &chat.id, sha256)?;
+        self.audit_chat(
+            &chat,
+            "attachment_remove",
+            json!({"sha256": entry.sha256, "kind": entry.kind, "bytes": entry.bytes}),
+        );
+        Ok(crate::attachments::list(
+            &self.inner.data,
+            project_id,
+            &chat.id,
+        )?)
     }
 
     /// `chat_rename`: renames a chat; Hotend no longer names it. Allowed while a run goes.

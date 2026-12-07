@@ -28,6 +28,7 @@
 
 pub mod agent;
 pub mod api;
+pub mod attachments;
 pub mod brief;
 #[cfg(test)]
 mod brief_flow_tests;

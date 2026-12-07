@@ -1,0 +1,452 @@
+//! Pictures a person attaches to a chat message, kept on this computer with the chat.
+//!
+//! A person picks a file in the window's own dialog; it is drawn again in the sandbox
+//! ([`crate::redraw`]) and only what the engine wrote is kept, under
+//! `<data>/attachments/<project id>/<chat id>/`:
+//! - `<sha256>.jpg`, the normal sent form, named by its SHA-256, which is also the
+//!   attachment's id;
+//! - `<fine sha256>.jpg`, the fine sent form;
+//! - `<sha256>.preview.png`, the preview the window shows;
+//! - `index.json`, which describes them (hashes, sizes, the kind, the hash of the picked file,
+//!   the cleaned name, when). It is written to a temporary file and renamed; the files it
+//!   names are written before it, so a crash leaves at most files no index names.
+//!
+//! The index only describes: whether an attachment was sent is told by the conversation
+//! that sent it, and every form is checked against its hash when it is read to be sent.
+//! The picked file's name is untrusted and kept only cleaned to one plain line
+//! ([`crate::research::plain`]); it is never audited.
+//!
+//! Every id is checked before a path is built from it, a hash argument is 64 lowercase hex
+//! characters and is looked up in the index, and no step follows a link: a folder on the way
+//! that is a link is refused, and removing a file that is a link removes the link only.
+//! These folders are not given to any sandboxed job; a picked file reaches the engine as a
+//! copy in its job folder.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+
+use crate::paths::DataDir;
+use crate::redraw::{self, Redrawn};
+use crate::util::{is_valid_id, now_ms, sha256_hex};
+
+/// The sides the sent forms are drawn at. The normal form fits the standard image size of
+/// Anthropic's models, 1,568 pixels on the long edge; the fine form fits the high-resolution
+/// size its documentation gives for Claude 4.7 and later models, 2,576 pixels; both from
+/// <https://platform.claude.com/docs/en/build-with-claude/vision> (read 2026-12-07). Which
+/// form a model is sent is decided where the message is sent.
+pub const SIDES: redraw::Sides = redraw::Sides {
+    side: 1568,
+    fine_side: 2576,
+    preview_side: PREVIEW_SIDE,
+};
+
+/// The most attachments a chat holds that are waiting to be sent.
+pub const MAX_PENDING: usize = 4;
+/// The most characters of the cleaned file name kept.
+pub const NAME_CHARS: usize = 80;
+/// The longest side of a preview, in pixels.
+pub const PREVIEW_SIDE: u32 = 384;
+const INDEX: &str = "index.json";
+/// The largest index read: four entries are a few kilobytes.
+const MAX_INDEX_BYTES: u64 = 1024 * 1024;
+/// The largest preview read back for the window.
+const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024 + 64 * 1024;
+/// The largest sent form read back.
+pub const MAX_FORM_BYTES: u64 = 12 * 1024 * 1024;
+
+/// One read-modify-write of an index at a time.
+static INDEX_LOCK: Mutex<()> = Mutex::new(());
+
+/// What an attachment is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentKind {
+    /// A picture the person picked.
+    Picture,
+}
+
+/// Which sent form goes with a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Detail {
+    /// The normal form.
+    #[default]
+    Normal,
+    /// The fine form, for a model whose provider documents the larger size.
+    Fine,
+}
+
+/// An attachment as the index describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentEntry {
+    /// SHA-256 of the normal form; also its file name and the attachment's id.
+    pub sha256: String,
+    /// SHA-256 of the fine form; also its file name.
+    pub fine_sha256: String,
+    pub kind: AttachmentKind,
+    /// SHA-256 of the picked file, which is not kept.
+    pub source_sha256: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub fine_width: u32,
+    pub fine_height: u32,
+    pub fine_bytes: u64,
+    pub preview_width: u32,
+    pub preview_height: u32,
+    /// The picked file's name, cleaned to one plain line; may be empty.
+    pub name: String,
+    /// The format the picked file was read as.
+    pub source_format: String,
+    /// Whether the picked file was animated; only its first picture was kept.
+    pub animated: bool,
+    /// The form a message takes unless the person chooses the other.
+    pub detail: Detail,
+    pub added_at_ms: i64,
+}
+
+impl AttachmentEntry {
+    /// The SHA-256 of one form.
+    pub fn form_sha256(&self, detail: Detail) -> &str {
+        match detail {
+            Detail::Normal => &self.sha256,
+            Detail::Fine => &self.fine_sha256,
+        }
+    }
+}
+
+/// An attachment as the window shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub sha256: String,
+    pub kind: AttachmentKind,
+    pub width: u32,
+    pub height: u32,
+    pub fine_width: u32,
+    pub fine_height: u32,
+    /// The picked file's name, cleaned to one plain line (data; may be empty).
+    pub name: String,
+    pub animated: bool,
+    pub detail: Detail,
+    pub added_at_ms: i64,
+    /// The preview, a PNG, in base64.
+    pub preview_png_base64: String,
+}
+
+/// Why an attachment was not kept, listed or removed.
+#[derive(Debug, thiserror::Error)]
+pub enum AttachmentError {
+    /// Said to the person as it is.
+    #[error("{0}")]
+    Invalid(String),
+    #[error("the attachments of this chat could not be kept: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+fn invalid(message: &str) -> AttachmentError {
+    AttachmentError::Invalid(message.to_owned())
+}
+
+/// Whether `text` is a SHA-256 as Hotend writes it: 64 lowercase hex characters.
+pub fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The folder of a chat's attachments, after checking both ids and that no folder on the way
+/// that exists is a link.
+fn folder(data: &DataDir, project_id: &str, chat_id: &str) -> Result<PathBuf, AttachmentError> {
+    if !is_valid_id(project_id) || !is_valid_id(chat_id) {
+        return Err(invalid(
+            "a project or chat id is a Hotend id; this one is not",
+        ));
+    }
+    let mut dir = data.root().join("attachments");
+    for next in [None, Some(project_id), Some(chat_id)] {
+        if let Some(part) = next {
+            dir.push(part);
+        }
+        match std::fs::symlink_metadata(&dir) {
+            Ok(meta) if !meta.is_dir() => {
+                return Err(invalid("the attachments folder is not as Hotend left it"));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(dir)
+}
+
+/// Reads a file under a cap, refusing a link.
+fn read_capped(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return Err(std::io::Error::other("not a plain file"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(cap + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > cap {
+        return Err(std::io::Error::other("too large"));
+    }
+    Ok(bytes)
+}
+
+/// Writes a file through a temporary file and a rename, so it is whole or absent.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("no file name"))?
+        .to_string_lossy()
+        .into_owned();
+    let partial = path.with_file_name(format!(".{name}.partial"));
+    {
+        let mut file = std::fs::File::create(&partial)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&partial, path)
+}
+
+fn read_index(dir: &Path) -> Result<Vec<AttachmentEntry>, AttachmentError> {
+    match read_capped(&dir.join(INDEX), MAX_INDEX_BYTES) {
+        Ok(bytes) => {
+            let entries: Vec<AttachmentEntry> = serde_json::from_slice(&bytes)
+                .map_err(|_| invalid("the list of this chat's attachments is damaged"))?;
+            Ok(entries
+                .into_iter()
+                .filter(|e| is_sha256(&e.sha256) && is_sha256(&e.fine_sha256))
+                .collect())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err(invalid("the list of this chat's attachments is damaged")),
+    }
+}
+
+fn write_index(dir: &Path, entries: &[AttachmentEntry]) -> Result<(), AttachmentError> {
+    let text = serde_json::to_vec_pretty(entries).map_err(std::io::Error::other)?;
+    write_whole(&dir.join(INDEX), &text)?;
+    Ok(())
+}
+
+fn form_file(sha256: &str) -> String {
+    format!("{sha256}.jpg")
+}
+
+fn preview_file(sha256: &str) -> String {
+    format!("{sha256}.preview.png")
+}
+
+/// The picked file, read whole, refused past [`redraw::MAX_PICKED_BYTES`].
+pub fn read_picked(path: &Path) -> Result<Vec<u8>, AttachmentError> {
+    let not_found = || invalid("That file could not be opened: choose another one.");
+    let too_large = || invalid("That file is too large: choose a picture of at most 64 MB.");
+    let metadata = std::fs::metadata(path).map_err(|_| not_found())?;
+    if !metadata.is_file() {
+        return Err(not_found());
+    }
+    if metadata.len() > redraw::MAX_PICKED_BYTES {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|_| not_found())?
+        .take(redraw::MAX_PICKED_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| not_found())?;
+    if bytes.len() as u64 > redraw::MAX_PICKED_BYTES {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+/// The cleaned one-line form of a picked file's name: its last part, plain, short.
+pub fn clean_name(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // `plain` marks a cut with one more character, an ellipsis.
+    crate::research::plain(&name, NAME_CHARS - 1)
+}
+
+/// How many attachments the chat holds.
+pub fn count(data: &DataDir, project_id: &str, chat_id: &str) -> Result<usize, AttachmentError> {
+    let dir = folder(data, project_id, chat_id)?;
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(read_index(&dir)?.len())
+}
+
+/// Keeps a picture drawn again with a chat. The same picture twice is kept once; past
+/// [`MAX_PENDING`] it is refused. Returns the entry kept (or already there) and whether it is
+/// new.
+pub fn keep(
+    data: &DataDir,
+    project_id: &str,
+    chat_id: &str,
+    drawn: Redrawn,
+    source_sha256: String,
+    name: String,
+) -> Result<(AttachmentEntry, bool), AttachmentError> {
+    let dir = folder(data, project_id, chat_id)?;
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut entries = read_index(&dir)?;
+    if let Some(entry) = entries.iter().find(|e| e.sha256 == drawn.normal.sha256) {
+        return Ok((entry.clone(), false));
+    }
+    if entries.len() >= MAX_PENDING {
+        return Err(invalid(
+            "A message takes at most four pictures: remove one before adding another.",
+        ));
+    }
+    std::fs::create_dir_all(&dir)?;
+    // The files first, the index last: a crash in between leaves files no index names.
+    write_whole(
+        &dir.join(form_file(&drawn.normal.sha256)),
+        &drawn.normal.bytes,
+    )?;
+    write_whole(&dir.join(form_file(&drawn.fine.sha256)), &drawn.fine.bytes)?;
+    write_whole(
+        &dir.join(preview_file(&drawn.normal.sha256)),
+        &drawn.preview.bytes,
+    )?;
+    let entry = AttachmentEntry {
+        sha256: drawn.normal.sha256.clone(),
+        fine_sha256: drawn.fine.sha256.clone(),
+        kind: AttachmentKind::Picture,
+        source_sha256,
+        width: drawn.normal.width,
+        height: drawn.normal.height,
+        bytes: drawn.normal.bytes.len() as u64,
+        fine_width: drawn.fine.width,
+        fine_height: drawn.fine.height,
+        fine_bytes: drawn.fine.bytes.len() as u64,
+        preview_width: drawn.preview.width,
+        preview_height: drawn.preview.height,
+        name,
+        source_format: drawn.source_format,
+        animated: drawn.animated,
+        detail: Detail::Normal,
+        added_at_ms: now_ms(),
+    };
+    entries.push(entry.clone());
+    write_index(&dir, &entries)?;
+    Ok((entry, true))
+}
+
+/// The attachments of a chat, oldest first, with their previews. One whose preview is gone,
+/// too large or not the PNG the index describes is left out, not shown broken.
+pub fn list(
+    data: &DataDir,
+    project_id: &str,
+    chat_id: &str,
+) -> Result<Vec<Attachment>, AttachmentError> {
+    let dir = folder(data, project_id, chat_id)?;
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shown = Vec::new();
+    for entry in read_index(&dir)? {
+        let Ok(preview) = read_capped(&dir.join(preview_file(&entry.sha256)), MAX_PREVIEW_BYTES)
+        else {
+            continue;
+        };
+        if redraw::png_size(&preview) != Some((entry.preview_width, entry.preview_height)) {
+            continue;
+        }
+        shown.push(Attachment {
+            sha256: entry.sha256,
+            kind: entry.kind,
+            width: entry.width,
+            height: entry.height,
+            fine_width: entry.fine_width,
+            fine_height: entry.fine_height,
+            name: entry.name,
+            animated: entry.animated,
+            detail: entry.detail,
+            added_at_ms: entry.added_at_ms,
+            preview_png_base64: base64::engine::general_purpose::STANDARD.encode(preview),
+        });
+    }
+    Ok(shown)
+}
+
+/// The index entry of one attachment of a chat; `None` when the chat holds none by that hash.
+pub fn entry(
+    data: &DataDir,
+    project_id: &str,
+    chat_id: &str,
+    sha256: &str,
+) -> Result<Option<AttachmentEntry>, AttachmentError> {
+    if !is_sha256(sha256) {
+        return Err(invalid(
+            "an attachment is named by a SHA-256; this is not one",
+        ));
+    }
+    let dir = folder(data, project_id, chat_id)?;
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(read_index(&dir)?.into_iter().find(|e| e.sha256 == sha256))
+}
+
+/// One sent form of an attachment, read and checked against its hash: `None` when the file
+/// is gone, a link, too large, or no longer the bytes the hash names.
+pub fn read_form(
+    data: &DataDir,
+    project_id: &str,
+    chat_id: &str,
+    entry: &AttachmentEntry,
+    detail: Detail,
+) -> Result<Option<Vec<u8>>, AttachmentError> {
+    let sha256 = entry.form_sha256(detail);
+    if !is_sha256(sha256) {
+        return Ok(None);
+    }
+    let dir = folder(data, project_id, chat_id)?;
+    match read_capped(&dir.join(form_file(sha256)), MAX_FORM_BYTES) {
+        Ok(bytes) if sha256_hex(&bytes) == sha256 => Ok(Some(bytes)),
+        Ok(_) => Ok(None),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Removes an attachment of a chat: its line of the index first, then its files (a file that
+/// is a link: the link only). Returns the entry removed.
+pub fn remove(
+    data: &DataDir,
+    project_id: &str,
+    chat_id: &str,
+    sha256: &str,
+) -> Result<AttachmentEntry, AttachmentError> {
+    if !is_sha256(sha256) {
+        return Err(invalid(
+            "an attachment is named by a SHA-256; this is not one",
+        ));
+    }
+    let dir = folder(data, project_id, chat_id)?;
+    let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut entries = read_index(&dir)?;
+    let Some(at) = entries.iter().position(|e| e.sha256 == sha256) else {
+        return Err(invalid("That attachment is not with this chat."));
+    };
+    let entry = entries.remove(at);
+    write_index(&dir, &entries)?;
+    for file in [
+        form_file(&entry.sha256),
+        form_file(&entry.fine_sha256),
+        preview_file(&entry.sha256),
+    ] {
+        match std::fs::remove_file(dir.join(file)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(entry)
+}
+
+#[cfg(test)]
+#[path = "attachments_tests.rs"]
+mod tests;
