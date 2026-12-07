@@ -36,12 +36,6 @@ const NOT_GRANTED: &[&str] = &[
     "checks_run",
     "views_render",
     "audit_log",
-    // Granted with the screen that calls them.
-    "chat_attachment_add",
-    "chat_attachment_list",
-    "chat_attachment_remove",
-    "attachment_consent_ask",
-    "attachment_consent_withdraw",
 ];
 
 /// The interface's own source files (src/), without the generated bindings.

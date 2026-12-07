@@ -58,6 +58,11 @@ export type PictureActions = {
   /** `null` when the person cancelled the picker. */
   add(reportId: string): Promise<PersonPicture[] | null>;
   remove(reportId: string, sha256: string): Promise<PersonPicture[]>;
+  /**
+   * Adds the picture to the shown chat's next message, after the person confirms in
+   * Hotend's own dialog; false when they did not. Without it no picture offers it.
+   */
+  toChat?(reportId: string, sha256: string): Promise<boolean>;
 };
 
 /** The core's refusal as one line: its own message, which names the field. */
@@ -248,11 +253,13 @@ export function ReportPictures({
   list,
   add,
   remove,
+  toChat,
   editable,
 }: PictureActions & { reportId: string; editable: boolean }) {
   const [shown, setShown] = useState<{ reportId: string; pictures: PersonPicture[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  const [inChat, setInChat] = useState(false);
   useEffect(() => {
     let live = true;
     list(reportId).then(
@@ -269,9 +276,28 @@ export function ReportPictures({
   }, [reportId, list]);
   const pictures = shown?.reportId === reportId ? shown.pictures : [];
   if (!editable && pictures.length === 0) return null;
+  const sendToChat = (sha256: string) => {
+    if (!toChat) return;
+    setBusy(true);
+    setRefused(null);
+    setInChat(false);
+    toChat(reportId, sha256)
+      .then(
+        (added) => {
+          setInChat(added);
+        },
+        (error: unknown) => {
+          setRefused(refusalText(error));
+        },
+      )
+      .finally(() => {
+        setBusy(false);
+      });
+  };
   const act = (call: () => Promise<PersonPicture[] | null>) => {
     setBusy(true);
     setRefused(null);
+    setInChat(false);
     call()
       .then(
         (next) => {
@@ -298,6 +324,21 @@ export function ReportPictures({
                 className="aspect-square w-full rounded border border-app-line object-cover"
               />
               {picture.name ? <p className="t-caption truncate text-app-text-2">{plainLine(picture.name, 80)}</p> : null}
+              {toChat ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2"
+                  disabled={busy}
+                  aria-label={S.print.pictures.useOneInChat(index + 1)}
+                  onClick={() => {
+                    sendToChat(picture.sha256);
+                  }}
+                  data-testid={`picture-chat-${index + 1}`}
+                >
+                  {S.print.pictures.useInChat}
+                </Button>
+              ) : null}
               {editable ? (
                 <Button
                   variant="ghost"
@@ -338,6 +379,11 @@ export function ReportPictures({
           )}
           <p className="t-caption text-app-text-2">{S.print.pictures.stays}</p>
         </>
+      ) : null}
+      {inChat ? (
+        <p className="t-caption text-app-text-2" role="status" data-testid="pictures-in-chat">
+          {S.print.pictures.inChat}
+        </p>
       ) : null}
       {refused === null ? null : (
         <p className="t-caption text-app-fail" role="alert" data-testid="pictures-refused">

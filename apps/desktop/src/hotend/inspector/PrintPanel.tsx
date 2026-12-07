@@ -1078,12 +1078,13 @@ function Report({ job }: { job: PrintJob }) {
   );
 }
 
-/** The store's three picture commands, each the same function from render to render. */
+/** The store's picture commands, each the same function from render to render. */
 function usePictureActions(): PictureActions {
   const list = useHotend((state) => state.pictures);
   const add = useHotend((state) => state.addPicture);
   const remove = useHotend((state) => state.removePicture);
-  return { list, add, remove };
+  const toChat = useHotend((state) => state.pictureToChat);
+  return { list, add, remove, toChat };
 }
 
 function Outcome({ job }: { job: PrintJob }) {

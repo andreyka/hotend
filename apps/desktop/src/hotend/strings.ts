@@ -290,6 +290,14 @@ export const S = {
     proposed: "Hotend prepared a print for you to review.",
     goPrint: "Go to Print",
     sending: "Sending…",
+    // The pictures waiting for the next message (the message box).
+    pictures: {
+      attach: "Add a picture",
+      alt: (n: number) => `Picture ${n} for your message`,
+      removeOne: (n: number) => `Take picture ${n} off the message`,
+      notAgreed: "The pictures were not sent: you did not agree. Your message is still here.",
+      asking: "Waiting for your answer in Hotend's dialog…",
+    },
     // Next to an answer that would have looked something up with web research off.
     research: {
       turnOn: "Turn on web research",
@@ -1049,6 +1057,9 @@ export const S = {
       alt: (n: number) => `Your picture ${n} of the print`,
       full: "A report keeps three pictures. Remove one to add another.",
       stays: "Pictures stay on this computer with the report. One is sent only if you use it in a chat.",
+      useInChat: "Use in chat",
+      useOneInChat: (n: number) => `Use picture ${n} in the chat`,
+      inChat: "Added to your next message in the chat.",
     },
     // The report of an earlier print a version was made to answer (`PrintReview.answers`).
     answers: (version: number, day: string, outcome: string, defects: string) =>

@@ -1,7 +1,7 @@
 // The conversation column (DESIGN_SPEC 4.3.1, 4.3.5, 6.4): the stored text, a marker per
 // version, the streaming run with its one work line, and the composer. No bubbles, no
 // typewriter effect, no raw tool output: the AI's work is shown as work on the part.
-import { ArrowUp, ChevronDown, ChevronRight, Square } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronRight, ImagePlus, Square, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useHost, usePending } from "@/host/core-context";
-import { canTalk } from "@/host/store";
+import { canTalk, pictureConsents } from "@/host/store";
 import { H } from "@/host/strings";
 import type { ApiError, EngineResult, ProjectDetail, ProvenGuess, TranscriptEntry, Version } from "@/lib/core";
 import type { ResearchNeeded } from "@/lib/core/agent-events";
@@ -19,6 +19,8 @@ import { ErrorCard, StatusIcon } from "./bits";
 import { ChatList } from "./ChatList";
 import { chatLock, currentOf } from "./chats";
 import { useHotend } from "./context";
+import { plainLine } from "./format";
+import { refusalText } from "./inspector/PrintReport";
 import { Markdown } from "./markdown";
 import { proofOf, statusLine } from "./proof";
 import {
@@ -429,6 +431,40 @@ function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: R
   const running = run?.status === "running";
   const disabled = disabledReason !== null;
 
+  // The pictures waiting for the next message of the shown chat, added from the system's
+  // picker (the page never names a file) or with Use in chat on a report's picture.
+  const projectId = useHotend((state) => state.project?.project.id);
+  const chatId = useHotend((state) => state.project?.chat.id);
+  const chatPictures = useHotend((state) => state.chatPictures);
+  const loadChatPictures = useHotend((state) => state.loadChatPictures);
+  const attachPicture = useHotend((state) => state.attachPicture);
+  const detachPicture = useHotend((state) => state.detachPicture);
+  const settings = useHost((state) => state.settings);
+  const refreshHost = useHost((state) => state.refresh);
+  const pending = usePending();
+  const [pictureBusy, setPictureBusy] = useState(false);
+  const [pictureNote, setPictureNote] = useState<string | null>(null);
+  const waiting =
+    chatPictures !== null && chatPictures.projectId === projectId && chatPictures.chatId === chatId
+      ? chatPictures.list.filter((one) => one.waiting)
+      : [];
+  useEffect(() => {
+    if (projectId === undefined || chatId === undefined) return;
+    // A chat whose pictures cannot be read shows none; adding one says why.
+    loadChatPictures().catch(() => undefined);
+  }, [projectId, chatId, loadChatPictures]);
+  const pictureAct = (call: () => Promise<void>) => {
+    setPictureBusy(true);
+    setPictureNote(null);
+    call()
+      .catch((error: unknown) => {
+        setPictureNote(refusalText(error));
+      })
+      .finally(() => {
+        setPictureBusy(false);
+      });
+  };
+
   // Grows from one line to eight (40 px when empty).
   useLayoutEffect(() => {
     const area = field.current;
@@ -468,7 +504,36 @@ function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: R
 
   const send = () => {
     const message = text.trim();
-    if (message === "" || running || disabled) return;
+    if (message === "" || running || disabled || pictureBusy) return;
+    // Pictures go to a provider only after the person agreed to it in Hotend's own dialog,
+    // asked before the first one; without agreement the message stays in the box.
+    const provider = settings?.provider?.kind;
+    if (waiting.length > 0 && provider !== undefined && !pictureConsents(settings).some((one) => one.provider === provider)) {
+      setPictureBusy(true);
+      setPictureNote(S.talk.pictures.asking);
+      void pending
+        .attachment_consent_ask(provider)
+        .then(
+          async (answer) => {
+            if (!answer.agreed) {
+              setPictureNote(S.talk.pictures.notAgreed);
+              return;
+            }
+            setPictureNote(null);
+            await refreshHost();
+            setText("");
+            void sendMessage(message);
+          },
+          (error: unknown) => {
+            setPictureNote(refusalText(error));
+          },
+        )
+        .finally(() => {
+          setPictureBusy(false);
+        });
+      return;
+    }
+    setPictureNote(null);
     setText("");
     void sendMessage(message);
   };
@@ -478,6 +543,33 @@ function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: R
       {disabledReason}
       {look !== null && current !== null && !disabled ? (
         <p className="t-caption mb-2 text-app-text-2">{S.talk.olderVersion(current)}</p>
+      ) : null}
+      {waiting.length > 0 ? (
+        <ul className="mb-2 flex flex-wrap gap-2" data-testid="message-pictures">
+          {waiting.map((picture, index) => (
+            <li key={picture.sha256} className="relative" data-testid={`message-picture-${index + 1}`}>
+              <img
+                src={`data:image/png;base64,${picture.preview_png_base64}`}
+                alt={S.talk.pictures.alt(index + 1)}
+                title={picture.name ? plainLine(picture.name, 80) : undefined}
+                className="size-14 rounded border border-app-line object-cover"
+              />
+              <Button
+                variant="secondary"
+                size="icon-xs"
+                className="absolute -top-1.5 -right-1.5 rounded-full"
+                disabled={pictureBusy || running}
+                aria-label={S.talk.pictures.removeOne(index + 1)}
+                data-testid={`message-picture-remove-${index + 1}`}
+                onClick={() => {
+                  pictureAct(() => detachPicture(picture.sha256));
+                }}
+              >
+                <X strokeWidth={2} />
+              </Button>
+            </li>
+          ))}
+        </ul>
       ) : null}
       <div className="relative">
         <textarea
@@ -500,9 +592,23 @@ function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: R
               send();
             }
           }}
-          className="t-body block [field-sizing:content] min-h-[2.5rem] w-full resize-none rounded-control border border-app-control bg-app-raised py-[8.5px] pr-11 pl-3 text-app-text placeholder:text-app-text-3 disabled:opacity-100 disabled:placeholder:text-app-text-2 read-only:placeholder:text-app-text-2"
+          className="t-body block [field-sizing:content] min-h-[2.5rem] w-full resize-none rounded-control border border-app-control bg-app-raised py-[8.5px] pr-[4.75rem] pl-3 text-app-text placeholder:text-app-text-3 disabled:opacity-100 disabled:placeholder:text-app-text-2 read-only:placeholder:text-app-text-2"
         />
-        <div className="absolute right-1.5 bottom-1.5">
+        <div className="absolute right-1.5 bottom-1.5 flex gap-1">
+          <Tooltip label={S.talk.pictures.attach} side="top">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={S.talk.pictures.attach}
+              data-testid="message-picture-add"
+              disabled={disabled || running || pictureBusy}
+              onClick={() => {
+                pictureAct(attachPicture);
+              }}
+            >
+              <ImagePlus strokeWidth={1.5} />
+            </Button>
+          </Tooltip>
           {running ? (
             <Tooltip label={run.stopping ? S.verdict.stopping : S.talk.stop} side="top">
               <Button
@@ -536,6 +642,11 @@ function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: R
           )}
         </div>
       </div>
+      {pictureNote === null ? null : (
+        <p className="t-caption mt-2 text-app-text-2" role="status" data-testid="message-pictures-note">
+          {pictureNote}
+        </p>
+      )}
     </div>
   );
 }

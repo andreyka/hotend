@@ -152,6 +152,22 @@ export function healthFailed(state: Pick<HostState, "doctor">): boolean {
   return state.doctor?.checks.some((check) => check.required && check.status === "fail") ?? false;
 }
 
+/**
+ * The providers the person agreed pictures go to (`Settings.pictures.consents`), each with
+ * when; the window only reads them: the shell's dialog records them.
+ */
+export function pictureConsents(settings: Settings | null | undefined): { provider: ProviderKind; at_ms: number }[] {
+  const pictures = settings?.pictures;
+  if (pictures === null || typeof pictures !== "object" || Array.isArray(pictures)) return [];
+  const consents = (pictures as { consents?: unknown }).consents;
+  if (!Array.isArray(consents)) return [];
+  return consents.flatMap((one: unknown) => {
+    if (one === null || typeof one !== "object") return [];
+    const { provider, at_ms } = one as { provider?: unknown; at_ms?: unknown };
+    return typeof provider === "string" && typeof at_ms === "number" ? [{ provider: provider as ProviderKind, at_ms }] : [];
+  });
+}
+
 /** True when the maker can talk to the AI: a provider is chosen and it has its key. */
 export function canTalk(state: Pick<HostState, "settings" | "keyStored">): boolean {
   const provider = state.settings?.provider;

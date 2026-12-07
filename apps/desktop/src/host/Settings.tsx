@@ -34,6 +34,7 @@ import { handoffFolderOf, windowsForm, withHandoffFolder } from "@/hotend/handof
 import { useCore, useHost, useHostStore, usePending } from "./core-context";
 import { PrinterLanSection, ResearchSection } from "./pending-sections";
 import { AiSection, EffortRow, firstModel, healthCounts, HealthRows, MaterialSelect, PlateSelect, Row, SpoolSelect } from "./sections";
+import { pictureConsents } from "./store";
 import { H } from "./strings";
 import { useTheme, type ThemeChoice } from "./theme";
 
@@ -131,6 +132,7 @@ function Ai() {
       {value.kind === "ollama" ? null : <p className="t-ui max-w-[68ch] pt-1 text-app-text-2">{H.ai.never}</p>}
       {error && value.kind === "ollama" ? <ApiErrorCard error={error} className="mt-4" /> : null}
       <DesignReviews />
+      <ChatPictures />
       <WebResearch />
     </div>
   );
@@ -172,6 +174,52 @@ function DesignReviews() {
           {H.reviews.turnOff}
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Pictures in chats in Settings, AI model: each provider the person agreed pictures go to,
+ * in the shell's own dialog that opens before the first one is sent; withdrawn here.
+ */
+export function ChatPictures() {
+  const settings = useHost((state) => state.settings);
+  const refresh = useHost((state) => state.refresh);
+  const pending = usePending();
+  const [busy, setBusy] = useState(false);
+  const consents = pictureConsents(settings);
+  return (
+    <div className={cn(CARD, "mt-6 space-y-2")} data-testid="chat-pictures">
+      <p className="t-ui-strong">{H.pictures.title}</p>
+      {consents.length === 0 ? (
+        <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="chat-pictures-state">
+          {H.pictures.none}
+        </p>
+      ) : (
+        consents.map(({ provider, at_ms }) => {
+          const name = H.providers[provider] ?? provider;
+          return (
+            <div key={provider} className="space-y-2" data-testid={`chat-pictures-${provider}`}>
+              <p className="t-ui max-w-[68ch] text-app-text-2">{H.pictures.agreed(name, new Date(at_ms).toLocaleDateString())}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || !pending.available}
+                data-testid={`chat-pictures-withdraw-${provider}`}
+                onClick={() => {
+                  setBusy(true);
+                  void pending
+                    .attachment_consent_withdraw(provider)
+                    .then(() => refresh())
+                    .finally(() => setBusy(false));
+                }}
+              >
+                {H.pictures.withdraw(name)}
+              </Button>
+            </div>
+          );
+        })
+      )}
     </div>
   );
 }

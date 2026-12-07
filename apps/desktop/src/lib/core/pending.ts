@@ -8,10 +8,12 @@
 // answers `NOT_AVAILABLE` (or a client-less test) gets the screens' plain disabled state.
 import type {
   ApiError,
+  AttachmentConsentAnswer,
   CertificateConfirmation,
   DesignReview,
   LanPrinterStatus,
   PrinterLanSetup,
+  ProviderKind,
   ResearchCaps,
   ResearchCapsAnswer,
   ResearchConsentAnswer,
@@ -113,6 +115,14 @@ export interface PendingCommands {
   /** Turns design reviews off. */
   review_consent_withdraw(): Promise<null>;
   /**
+   * Shows the shell's own native dialog naming the provider pictures attached to a message
+   * go to; the agreement is recorded only when the person agrees there, and only for the
+   * provider chosen in the settings.
+   */
+  attachment_consent_ask(provider: ProviderKind): Promise<AttachmentConsentAnswer>;
+  /** Withdraws the agreement that attached pictures go to `provider`. */
+  attachment_consent_withdraw(provider: ProviderKind): Promise<null>;
+  /**
    * A design review of a version, on the person's click; its doubts never block anything.
    * `runId` is a new UUID: `run_cancel` with it stops the review.
    */
@@ -197,6 +207,8 @@ export function pendingCommands(client: CoreClient | null): PendingCommands {
     research_consent_withdraw: carried((core) => core.research_consent_withdraw()),
     review_consent_ask: carried((core, projectId: string, version: number) => core.review_consent_ask(projectId, version)),
     review_consent_withdraw: carried((core) => core.review_consent_withdraw()),
+    attachment_consent_ask: carried((core, provider: ProviderKind) => core.attachment_consent_ask(provider)),
+    attachment_consent_withdraw: carried((core, provider: ProviderKind) => core.attachment_consent_withdraw(provider)),
     review_run: carried((core, projectId: string, version: number, runId: string) =>
       core.review_run(projectId, version, runId),
     ),

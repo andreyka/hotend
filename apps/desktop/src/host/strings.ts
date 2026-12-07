@@ -225,6 +225,13 @@ export const H = {
     off: "Off. The Print review asks you before the first one.",
     turnOff: "Turn off design reviews",
   },
+  // Pictures attached to messages (Settings, AI model).
+  pictures: {
+    title: "Pictures in chats",
+    none: "Hotend asks you in its own dialog before the first picture goes to an AI provider.",
+    agreed: (provider: string, day: string) => `Pictures you attach go to ${provider}: you agreed on ${day}.`,
+    withdraw: (provider: string) => `Withdraw for ${provider}`,
+  },
   // Where web research comes from (Settings, AI model).
   research: {
     title: "Web research",

@@ -7,6 +7,8 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import {
   toApiError,
   type ApiError,
+  type Attachment,
+  type ChosenPicture,
   type CoreClient,
   type DeliveryChoice,
   type EngineResult,
@@ -126,6 +128,11 @@ export type HotendState = {
   lastMessage: string | null;
   /** A message the core refused to start. */
   sendError: ApiError | null;
+  /**
+   * The pictures of the shown chat (`chat_attachment_list`), with the chat they are of: the
+   * waiting ones go with the next typed message. Null until read.
+   */
+  chatPictures: { projectId: string; chatId: string; list: Attachment[] } | null;
   rebuild: Rebuild | null;
   queued: Record<string, number>;
   refused: Refused | null;
@@ -263,6 +270,19 @@ export type HotendState = {
   addPicture(reportId: string): Promise<PersonPicture[] | null>;
   /** Removes one of a report's pictures; the ones left. */
   removePicture(reportId: string, sha256: string): Promise<PersonPicture[]>;
+  /** Reads the pictures of the shown chat. A refusal is thrown, with the core's words. */
+  loadChatPictures(): Promise<void>;
+  /** Opens the system's picker and adds the picture chosen to the shown chat's next
+   *  message; nothing when the person cancelled. A refusal is thrown, with the core's words. */
+  attachPicture(): Promise<void>;
+  /** Takes a picture off the shown chat's next message. A refusal is thrown. */
+  detachPicture(sha256: string): Promise<void>;
+  /**
+   * Adds a report's picture to the shown chat's next message, after the person confirms in
+   * Hotend's own dialog, which names the picture and its report. False when they did not.
+   * A refusal is thrown, with the core's words.
+   */
+  pictureToChat(reportId: string, sha256: string): Promise<boolean>;
 
   receive(event: ShellEvent): void;
   dismissError(): void;
@@ -282,6 +302,7 @@ const EMPTY_PROJECT = {
   sent: null,
   lastMessage: null,
   sendError: null,
+  chatPictures: null,
   rebuild: null,
   queued: {},
   refused: null,
@@ -420,8 +441,15 @@ export function createHotendStore(client: CoreClient): HotendStore {
       const cleared = { error: null, look: null, refused: null, rebuildError: null, notApplied: null };
       set(typed ? { sent: text, lastMessage: text, sendError: null, ...cleared } : { sent: text, ...cleared });
       const chatId = chatFor(projectId);
+      // The pictures waiting in the chat go with a typed message, each in its own form; a
+      // fix proposal leaves them for the next one.
+      const shown = get().chatPictures;
+      const waiting = typed && shown?.projectId === projectId && shown.chatId === chatId ? shown.list.filter((one) => one.waiting) : [];
+      const attachments: ChosenPicture[] | null = waiting.length > 0 ? waiting.map(({ sha256, detail }) => ({ sha256, detail })) : null;
       try {
-        const { run_id } = await client.message_send(projectId, chatId, text, answers, null);
+        const { run_id } = await client.message_send(projectId, chatId, text, answers, attachments);
+        // The pictures that went no longer wait.
+        if (attachments) void readChatPictures(projectId, chatId).catch(fail);
         // A fix that went: "try again" after a failed run sends its text once more.
         if (!typed) set({ lastMessage: text, sendError: null });
         noteLiveRun(projectId, run_id, chatId);
@@ -436,6 +464,15 @@ export function createHotendStore(client: CoreClient): HotendStore {
         set(typed ? { sent: null, sendError: error } : { sent: null });
         return error;
       }
+    };
+
+    // The pictures of a chat, kept while its project is open.
+    const readChatPictures = async (projectId: string, chatId: string) => {
+      const list = await client.chat_attachment_list(projectId, chatId);
+      keepChatPictures(projectId, chatId, list);
+    };
+    const keepChatPictures = (projectId: string, chatId: string, list: Attachment[]) => {
+      if (openId() === projectId) set({ chatPictures: { projectId, chatId, list } });
     };
 
     // The open project's run and its entry in `runs` are one thing.
@@ -1322,6 +1359,34 @@ export function createHotendStore(client: CoreClient): HotendStore {
       pictures: (reportId) => client.print_picture_list(reportId),
       addPicture: (reportId) => client.print_picture_add(reportId),
       removePicture: (reportId, sha256) => client.print_picture_remove(reportId, sha256),
+
+      async loadChatPictures() {
+        const projectId = openId();
+        if (projectId === undefined) return;
+        await readChatPictures(projectId, chatFor(projectId));
+      },
+      async attachPicture() {
+        const projectId = openId();
+        if (projectId === undefined) return;
+        const chatId = chatFor(projectId);
+        const list = await client.chat_attachment_add(projectId, chatId, null);
+        if (list !== null) keepChatPictures(projectId, chatId, list);
+      },
+      async detachPicture(sha256) {
+        const projectId = openId();
+        if (projectId === undefined) return;
+        const chatId = chatFor(projectId);
+        keepChatPictures(projectId, chatId, await client.chat_attachment_remove(projectId, chatId, sha256));
+      },
+      async pictureToChat(reportId, sha256) {
+        const projectId = openId();
+        if (projectId === undefined) return false;
+        const chatId = chatFor(projectId);
+        const list = await client.chat_attachment_add(projectId, chatId, { report_id: reportId, sha256 });
+        if (list === null) return false;
+        keepChatPictures(projectId, chatId, list);
+        return true;
+      },
 
       async keepBaseline(jobId) {
         await client.baseline_keep(jobId);
