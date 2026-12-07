@@ -467,7 +467,8 @@ export function SpoolSelect() {
         ...SPOOL_SLOTS.map((value) => ({ value, label: spoolLabel(value) })),
       ]}
       onChange={(id) => {
-        if (spool && id !== slot) void change({ spool: { ...spool, slot: id } });
+        // The colour and silk as stored now, not as this window read them.
+        if (spool && id !== slot) void change((stored) => ({ spool: { ...stored.spool, slot: id } }));
       }}
     />
   );

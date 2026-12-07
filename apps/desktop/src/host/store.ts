@@ -22,8 +22,13 @@ export type HostState = {
   error: ApiError | null;
 
   load(): Promise<void>;
-  /** Saves the settings with some fields changed. False when the core refused. */
-  change(patch: Partial<Settings>): Promise<boolean>;
+  /**
+   * Saves the settings with some fields changed. The stored settings are read fresh first and
+   * only the named fields change, so a value changed elsewhere since this window read them (the
+   * command line) is kept. A function is given the fresh settings, for a field of a field. False
+   * when the core refused.
+   */
+  change(patch: SettingsPatch): Promise<boolean>;
   /** Reads the settings again, after a command that changed them (a slicer choice). */
   refresh(): Promise<void>;
   saveKey(kind: ProviderKind, key: string): Promise<boolean>;
@@ -35,6 +40,9 @@ export type HostState = {
 };
 
 export type HostStore = StoreApi<HostState>;
+
+/** The fields a save changes, or a function of the stored settings that gives them. */
+export type SettingsPatch = Partial<Settings> | ((stored: Settings) => Partial<Settings>);
 
 export function createHostStore(client: CoreClient): HostStore {
   return createStore<HostState>()((set, get) => {
@@ -69,13 +77,15 @@ export function createHostStore(client: CoreClient): HostStore {
       },
 
       async change(patch) {
-        const current = get().settings;
-        if (!current) return false;
-        const next = { ...current, ...patch };
+        if (!get().settings) return false;
         try {
+          // Never the window's own copy, which may be older than what is stored.
+          const stored = await client.settings_get();
+          const changed = typeof patch === "function" ? patch(stored) : patch;
+          const next = { ...stored, ...changed };
           await client.settings_set(next);
           set({ settings: next, error: null });
-          if (patch.provider !== undefined) await readKey(next);
+          if (changed.provider !== undefined) await readKey(next);
           return true;
         } catch (thrown) {
           set({ error: toApiError(thrown) });
