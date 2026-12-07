@@ -339,6 +339,20 @@
       "volume": 1.5
     }
   ],
+  "picture": {
+    "animated": true,
+    "fine": "fine.jpg",
+    "fine_height": 1932,
+    "fine_width": 2576,
+    "height": 1176,
+    "normal": "normal.jpg",
+    "preview": "preview.png",
+    "preview_height": 288,
+    "preview_width": 384,
+    "source_format": "jpeg",
+    "width": 1568
+  },
+  "picture_refused": "not_a_picture",
   "plates": [
     {
       "facts": {

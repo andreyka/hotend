@@ -215,6 +215,25 @@ class DocsRequest(_Request):
     devices_path: str | None = None
 
 
+class PictureRequest(_Request):
+    """Draw a picture a person picked again from its pixels alone (`picture.py`)."""
+
+    op: Literal["picture"]
+    input_path: str = Field(min_length=1, max_length=200)
+    side: int = Field(ge=64, le=4096)
+    fine_side: int = Field(ge=64, le=4096)
+    preview_side: int = Field(ge=16, le=1024)
+    quality: int = Field(default=88, ge=50, le=95)
+    max_pixels: int = Field(default=40_000_000, ge=1, le=100_000_000)
+    limits: Limits = Limits()
+
+    @model_validator(mode="after")
+    def _ordered_sides(self) -> PictureRequest:
+        if not self.preview_side <= self.side <= self.fine_side:
+            raise ValueError("the sides are preview_side <= side <= fine_side")
+        return self
+
+
 Copies = Annotated[int, Field(ge=1, le=64)]
 
 
@@ -449,7 +468,8 @@ class SweepRequest(_Request):
 
 Request = Annotated[
     BuildRequest | MeasureRequest | ExportRequest | ViewsRequest | DocsRequest
-    | PrepareRequest | GaugeRequest | CalibrateRequest | ReferencesRequest | SweepRequest,
+    | PrepareRequest | GaugeRequest | CalibrateRequest | ReferencesRequest | SweepRequest
+    | PictureRequest,
     Field(discriminator="op"),
 ]
 

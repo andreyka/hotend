@@ -766,6 +766,42 @@ pub struct EngineResult {
     /// result is held across many awaits, and the brief would grow every one of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_brief: Option<Box<UseBrief>>,
+
+    // picture
+    /// A picture a person picked, drawn again; `None` when it was refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<PictureOut>,
+    /// Why the file was not taken, one of [`PICTURE_REFUSALS`]; no text from the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_refused: Option<String>,
+}
+
+/// Why a `picture` request did not take the file.
+pub const PICTURE_REFUSALS: [&str; 4] = ["not_a_picture", "format", "heif", "too_many_pixels"];
+/// The formats a picture is read from.
+pub const PICTURE_FORMATS: [&str; 4] = ["jpeg", "png", "webp", "gif"];
+
+/// The answer to a `picture` request: the two sent forms and the preview, at fixed names in
+/// the job folder, with the sizes the engine reports for them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureOut {
+    /// `normal.jpg`.
+    pub normal: String,
+    pub width: u32,
+    pub height: u32,
+    /// `fine.jpg`.
+    pub fine: String,
+    pub fine_width: u32,
+    pub fine_height: u32,
+    /// `preview.png`.
+    pub preview: String,
+    pub preview_width: u32,
+    pub preview_height: u32,
+    /// The format the file was read as, one of [`PICTURE_FORMATS`].
+    pub source_format: String,
+    /// Whether the file was animated; only its first picture was taken.
+    pub animated: bool,
 }
 
 /// The answer to a `sweep` request (PROTOCOL.md section 3.2).
@@ -989,7 +1025,46 @@ impl EngineResult {
         self.sanitize_use_brief()?;
         self.sanitize_device_fields()?;
         self.sanitize_plate_fields()?;
+        self.sanitize_picture()?;
         Ok(self)
+    }
+
+    /// The answer to a `picture` request: the fixed names, sides of 1 to 4,096 pixels, the
+    /// fine form not smaller than the normal one and the preview not larger, a known format,
+    /// and a refusal from the closed list. What the files hold is checked by
+    /// [`crate::redraw`] without decoding them.
+    fn sanitize_picture(&mut self) -> Result<(), InvalidResult> {
+        if let Some(refused) = &self.picture_refused
+            && !PICTURE_REFUSALS.contains(&refused.as_str())
+        {
+            return invalid("a picture refusal is not one of the protocol's");
+        }
+        let Some(picture) = &self.picture else {
+            return Ok(());
+        };
+        let side = |n: u32| (1..=4096).contains(&n);
+        if picture.normal != "normal.jpg"
+            || picture.fine != "fine.jpg"
+            || picture.preview != "preview.png"
+            || ![
+                picture.width,
+                picture.height,
+                picture.fine_width,
+                picture.fine_height,
+                picture.preview_width,
+                picture.preview_height,
+            ]
+            .into_iter()
+            .all(side)
+            || picture.fine_width < picture.width
+            || picture.fine_height < picture.height
+            || picture.preview_width > picture.width
+            || picture.preview_height > picture.height
+            || !PICTURE_FORMATS.contains(&picture.source_format.as_str())
+        {
+            return invalid("the picture is not reported as the protocol says");
+        }
+        Ok(())
     }
 
     /// The report of a `sweep`: every count, name and status within the protocol's

@@ -335,7 +335,8 @@ def worker_result_keys() -> set[str]:
     for node in ast.walk(_tree(ENGINE / "worker.py")):
         if isinstance(node, ast.FunctionDef) and node.name.removeprefix("run_") not in never:
             keys |= written(node, "result")
-    return keys | returned(_worker("_base_result"))
+    picture = _functions(ENGINE / "picture.py", "run_picture")[0]
+    return keys | returned(_worker("_base_result")) | written(picture, "result")
 
 
 def scanned() -> dict[str, set[str]]:
@@ -399,6 +400,7 @@ def scanned() -> dict[str, set[str]]:
         "use_brief": returned(brief),
         "use_need": dicts_with(brief, "need"),
         "use_material": dicts_with(brief, "way"),
+        "picture": subscripted(one(ENGINE / "picture.py", "run_picture"), "result", "picture"),
         "use_characteristic": dicts_with(use_rows, "feature_cut"),
         "use_proof": dicts_with(use_rows, "aspect"),
         "use_caveat": dicts_with(use_rows, "answer"),

@@ -15,7 +15,7 @@
     "core cuts it. JSON inside `any` and `object` is bounded by its field's max_json_bytes, or",
     "by the whole file alone (checks[].data, results, candidates, gauge args)."
   ],
-  "ops": ["build", "measure", "export", "views", "docs", "prepare", "gauge", "calibrate", "sweep"],
+  "ops": ["build", "measure", "export", "views", "docs", "prepare", "gauge", "calibrate", "sweep", "picture"],
   "ops_the_core_never_requests": ["references"],
   "objects": {
     "result": {
@@ -49,7 +49,22 @@
       "entry_provenance": "one_of:measured,standard,calibrated,guessed,style|null?",
       "sweep": "@sweep|null?",
       "test_pieces": "[@test_piece]?",
-      "use_brief": "@use_brief|null?"
+      "use_brief": "@use_brief|null?",
+      "picture": "@picture|null?",
+      "picture_refused": "one_of:not_a_picture,format,heif,too_many_pixels|null?"
+    },
+    "picture": {
+      "normal": "path",
+      "width": "count",
+      "height": "count",
+      "fine": "path",
+      "fine_width": "count",
+      "fine_height": "count",
+      "preview": "path",
+      "preview_width": "count",
+      "preview_height": "count",
+      "source_format": "one_of:jpeg,png,webp,gif",
+      "animated": "bool"
     },
     "error": {
       "type": "text",
@@ -404,6 +419,15 @@
     "piece_facts.fit_at_bed": "the size of all facts"
   },
   "examples": {
+    "picture.normal": "normal.jpg",
+    "picture.fine": "fine.jpg",
+    "picture.preview": "preview.png",
+    "picture.width": 1568,
+    "picture.height": 1176,
+    "picture.fine_width": 2576,
+    "picture.fine_height": 1932,
+    "picture.preview_width": 384,
+    "picture.preview_height": 288,
     "test_piece.piece": "lid_lid",
     "use_brief.sources": ["r1"],
     "result.protocol": 0,

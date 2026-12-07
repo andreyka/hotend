@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use hotend_core::engine::{
     Artifacts, BBox, CalibrationChange, CheckResult, ComponentUse, DocEntry, EngineError,
     EngineRequest, EngineResult, Gauge, GaugeClearance, GaugeDimension, Orientation, ParamSpec,
-    PartSummary, Plate, PlateItem, PlateLayout, Question, SweepFailure, SweepReport,
+    PartSummary, PictureOut, Plate, PlateItem, PlateLayout, Question, SweepFailure, SweepReport,
     SweepRequirement, SweepSample, TestPiece, Unplaced, UseBrief, UseCaveat, UseCharacteristic,
     UseMaterial, UseNeed, UseProof,
 };
@@ -217,6 +217,7 @@ fn readers() -> Vec<(&'static str, Reader)> {
         ("use_brief", reads::<UseBrief>),
         ("use_need", reads::<UseNeed>),
         ("use_material", reads::<UseMaterial>),
+        ("picture", reads::<PictureOut>),
         ("use_characteristic", reads::<UseCharacteristic>),
         ("use_proof", reads::<UseProof>),
         ("use_caveat", reads::<UseCaveat>),
@@ -527,6 +528,7 @@ fn op(request: &EngineRequest) -> &'static str {
         EngineRequest::Gauge(_) => "gauge",
         EngineRequest::Calibrate(_) => "calibrate",
         EngineRequest::Sweep(_) => "sweep",
+        EngineRequest::Picture(_) => "picture",
     }
 }
 
@@ -545,7 +547,8 @@ fn the_listed_ops_are_the_ones_the_core_requests() {
             "prepare",
             "gauge",
             "calibrate",
-            "sweep"
+            "sweep",
+            "picture"
         ]
     );
     let build = EngineRequest::Build(Default::default());

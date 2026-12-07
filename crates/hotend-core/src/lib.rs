@@ -51,6 +51,7 @@ pub mod profiles;
 pub mod purpose;
 #[cfg(test)]
 mod purpose_flow_tests;
+pub mod redraw;
 pub mod research;
 #[cfg(test)]
 mod research_flow_tests;

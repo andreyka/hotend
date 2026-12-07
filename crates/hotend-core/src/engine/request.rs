@@ -30,6 +30,7 @@ pub enum EngineRequest {
     Gauge(GaugeRequest),
     Calibrate(CalibrateRequest),
     Sweep(SweepRequest),
+    Picture(PictureRequest),
 }
 
 impl EngineRequest {
@@ -45,6 +46,7 @@ impl EngineRequest {
             Self::Gauge(_) => "gauge",
             Self::Calibrate(_) => "calibrate",
             Self::Sweep(_) => "sweep",
+            Self::Picture(_) => "picture",
         }
     }
 
@@ -60,6 +62,7 @@ impl EngineRequest {
             Self::Gauge(r) => r.limits.wall_seconds,
             Self::Calibrate(r) => r.limits.wall_seconds,
             Self::Sweep(r) => r.limits.wall_seconds,
+            Self::Picture(r) => r.limits.wall_seconds,
         }
     }
 
@@ -354,6 +357,26 @@ pub struct ViewsRequest {
     pub size: [u32; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<Section>,
+    pub limits: EngineLimits,
+}
+
+/// Draw a picture a person picked again from its pixels alone: two sent forms (JPEG) and a
+/// preview (PNG); see [`crate::redraw`]. The job folder holds the picked file as `input_path`;
+/// nothing in it is trusted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PictureRequest {
+    /// The picked file, relative to the job folder.
+    pub input_path: String,
+    /// The longest side of the normal form, in pixels.
+    pub side: u32,
+    /// The longest side of the fine form, in pixels; not less than `side`.
+    pub fine_side: u32,
+    /// The longest side of the preview, in pixels; not more than `side`.
+    pub preview_side: u32,
+    /// The JPEG quality of the two forms.
+    pub quality: u8,
+    /// The most pixels a picture's header may claim; more is refused before decoding.
+    pub max_pixels: u64,
     pub limits: EngineLimits,
 }
 

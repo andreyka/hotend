@@ -1667,9 +1667,17 @@ def run_sweep(request, job_dir: Path, timings: dict) -> dict:
     return result
 
 
+def run_picture(request, job_dir: Path, timings: dict) -> dict:
+    """A picture a person picked, drawn again from its pixels alone (`picture.py`)."""
+    from .picture import run_picture as picture
+
+    return picture(request, job_dir, timings, _base_result("picture"))
+
+
 _OPS = {"build": run_build, "measure": run_measure, "export": run_export, "views": run_views,
         "docs": run_docs, "prepare": run_prepare, "gauge": run_gauge,
-        "calibrate": run_calibrate, "references": run_references, "sweep": run_sweep}
+        "calibrate": run_calibrate, "references": run_references, "sweep": run_sweep,
+        "picture": run_picture}
 
 
 def run_job(job_dir: Path) -> int:
