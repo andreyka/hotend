@@ -33,7 +33,7 @@ use hotend_printer::lan::camera::{
 use crate::core::SecretBackend;
 use crate::paths::DataDir;
 use crate::printer_lan::{LanService, config_dir};
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 
 /// The candidate ports, in the order they are looked at. Both forms are guesses for an X2D.
 pub const PORTS: [(u16, Form); 2] = [(RTSP_PORT, Form::Rtsp), (FRAMES_PORT, Form::Frames)];
@@ -124,7 +124,23 @@ fn keep_file(dir: &Path, port: u16) -> Result<(PathBuf, std::fs::File), String> 
     Ok((path, file))
 }
 
-/// Runs the test. An error is one plain sentence that names nothing of the printer.
+/// Why the store cannot be read, as a fixed sentence: never the store's own error text,
+/// which may carry the database's path (and so the person's user name).
+fn store_refusal(error: &StoreError) -> String {
+    match error {
+        StoreError::TooNew { found, supported } => format!(
+            "the data folder's Hotend store has schema version {found}, newer than this test \
+             reads ({supported}): another build of Hotend uses it"
+        ),
+        StoreError::Invalid(_) => "the data folder's Hotend store has an older schema than \
+                                   this test reads: another build of Hotend uses it"
+            .to_owned(),
+        _ => "the data folder's Hotend store cannot be opened for reading".to_owned(),
+    }
+}
+
+/// Runs the test. An error is one plain sentence that names nothing of the printer and no
+/// path.
 pub fn run(options: CameraTestOptions) -> Result<CameraTestReport, String> {
     let root = DataDir::locate(options.data_dir.as_deref())
         .map_err(|_| "no Hotend data folder can be found; set HOTEND_DATA_DIR".to_owned())?;
@@ -136,7 +152,7 @@ pub fn run(options: CameraTestOptions) -> Result<CameraTestReport, String> {
                 .to_owned(),
         );
     }
-    let store = Store::open_read_only(&db).map_err(|e| e.to_string())?;
+    let store = Store::open_read_only(&db).map_err(|e| store_refusal(&e))?;
     let lan = LanService::new(
         Arc::new(store),
         options.secrets.store(),
@@ -285,6 +301,68 @@ mod tests {
             matches!(inputs.trust, hotend_printer::lan::Trust::Pinned(ref pin) if pin == &"ab".repeat(32))
         );
         drop(writer);
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_read_is_one_sentence_without_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(
+            data.join("hotend.db"),
+            b"this is not a database at all, not even close",
+        )
+        .unwrap();
+        let error = run(options(dir.path())).unwrap_err();
+        assert_eq!(
+            error,
+            "the data folder's Hotend store cannot be opened for reading"
+        );
+        // An older schema, then a newer one.
+        std::fs::remove_file(data.join("hotend.db")).unwrap();
+        {
+            let connection = rusqlite::Connection::open(data.join("hotend.db")).unwrap();
+            connection.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let error = run(options(dir.path())).unwrap_err();
+        assert!(error.contains("older schema"), "{error}");
+        {
+            let connection = rusqlite::Connection::open(data.join("hotend.db")).unwrap();
+            connection
+                .pragma_update(None, "user_version", 9999)
+                .unwrap();
+        }
+        let error = run(options(dir.path())).unwrap_err();
+        assert!(error.contains("schema version 9999"), "{error}");
+        // A data folder that is not a folder.
+        let error = run(CameraTestOptions {
+            data_dir: Some(data.join("hotend.db").join("below")),
+            ..options(dir.path())
+        })
+        .unwrap_err();
+        assert!(error.contains("holds no Hotend store"), "{error}");
+        let root = dir.path().to_string_lossy().into_owned();
+        for line in [
+            store_refusal(&StoreError::Invalid(format!("{root}/x"))),
+            store_refusal(&StoreError::Sqlite(rusqlite::Error::InvalidPath(
+                dir.path().join("hotend.db"),
+            ))),
+        ] {
+            assert!(!line.contains(&root), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_keep_folder_that_cannot_be_made_names_no_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("file");
+        std::fs::write(&blocker, b"x").unwrap();
+        let error = keep_file(&blocker.join("kept"), 322).unwrap_err();
+        assert!(
+            error.starts_with("the folder for received bytes cannot be made"),
+            "{error}"
+        );
+        assert!(!error.contains(&*dir.path().to_string_lossy()), "{error}");
     }
 
     #[test]
