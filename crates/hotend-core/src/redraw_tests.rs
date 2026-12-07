@@ -258,7 +258,7 @@ fn crc32(bytes: &[u8]) -> u32 {
 
 /// An invented RGB picture as a PNG, its data in stored (not compressed) deflate blocks, with
 /// a text chunk a person's file might carry.
-fn png(width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
     let mut raw = Vec::new();
     for y in 0..height {
         raw.push(0);

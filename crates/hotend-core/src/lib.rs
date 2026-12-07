@@ -49,6 +49,7 @@ pub mod jobs;
 pub mod modeling;
 pub mod outcomes;
 pub mod paths;
+pub mod pictures;
 pub mod printer_lan;
 pub mod printing;
 pub mod profiles;
@@ -56,6 +57,8 @@ pub mod purpose;
 #[cfg(test)]
 mod purpose_flow_tests;
 pub mod redraw;
+#[cfg(test)]
+mod report_pictures_flow_tests;
 pub mod research;
 #[cfg(test)]
 mod research_flow_tests;

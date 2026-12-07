@@ -58,6 +58,32 @@ impl From<crate::attachments::AttachmentError> for CoreError {
     }
 }
 
+/// A refusal of a report's picture as the facade's `invalid_input`; a file error as a setup
+/// error.
+impl From<crate::pictures::PictureError> for CoreError {
+    fn from(error: crate::pictures::PictureError) -> Self {
+        match error {
+            crate::pictures::PictureError::Invalid(message) => Self::InvalidInput(message),
+            other => Self::Setup(other.to_string()),
+        }
+    }
+}
+
+/// Where a chat's attachment comes from: a file the person picked in the window's own file
+/// dialog, or a picture the person kept with a report of a print of the same project.
+#[derive(Debug, Clone, Copy)]
+pub enum AttachmentSource<'a> {
+    Picked(&'a Path),
+    Report { report_id: &'a str, sha256: &'a str },
+}
+
+/// Said when a report's picture is used in a chat of another project.
+pub const REPORT_OF_ANOTHER_PROJECT: &str =
+    "That picture is of a print of another project: use it in a chat of that project.";
+/// Said when a report no longer keeps the picture, or its file is not as it was kept.
+pub const REPORT_PICTURE_GONE: &str =
+    "That picture is no longer with its report: add it to the chat from its file.";
+
 /// A picture the engine refused, or drew wrongly, as the facade's `invalid_input`, with a
 /// fixed sentence; a job that failed as a modeling error.
 impl From<crate::redraw::RedrawError> for CoreError {
@@ -998,6 +1024,21 @@ impl Core {
         chat_id: &str,
         path: &Path,
     ) -> Result<Vec<crate::attachments::Attachment>, CoreError> {
+        self.chat_attachment_add_from(project_id, chat_id, AttachmentSource::Picked(path))
+            .await
+    }
+
+    /// `chat_attachment_add` with its source: a picked file as above, or ("use in chat") a
+    /// picture kept with a report ([`crate::pictures`]). A report's picture is taken only for
+    /// a chat of the report's own project and only as the bytes its hash names in that
+    /// report's index; it is then drawn again in the sandbox like a picked file, and the chat
+    /// keeps the forms drawn, never the report's file. The audit names the report.
+    pub async fn chat_attachment_add_from(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        source: AttachmentSource<'_>,
+    ) -> Result<Vec<crate::attachments::Attachment>, CoreError> {
         let chat = self.chat_of(project_id, Some(chat_id))?;
         if chat.archived {
             return Err(StoreError::Invalid(crate::store::CHAT_ARCHIVED.to_owned()).into());
@@ -1011,14 +1052,34 @@ impl Core {
                     .to_owned(),
             ));
         }
-        let (bytes, name) = {
-            let path = path.to_path_buf();
-            tokio::task::spawn_blocking(move || {
-                crate::attachments::read_picked(&path)
-                    .map(|bytes| (bytes, crate::attachments::clean_name(&path)))
-            })
-            .await
-            .map_err(|error| CoreError::Setup(error.to_string()))??
+        let (bytes, name, from_report) = match source {
+            AttachmentSource::Picked(path) => {
+                let path = path.to_path_buf();
+                let (bytes, name) = tokio::task::spawn_blocking(move || {
+                    crate::attachments::read_picked(&path)
+                        .map(|bytes| (bytes, crate::attachments::clean_name(&path)))
+                })
+                .await
+                .map_err(|error| CoreError::Setup(error.to_string()))??;
+                (bytes, name, None)
+            }
+            AttachmentSource::Report { report_id, sha256 } => {
+                let report = self.picture_report(report_id)?;
+                if report.project_id != project_id {
+                    return Err(CoreError::InvalidInput(
+                        REPORT_OF_ANOTHER_PROJECT.to_owned(),
+                    ));
+                }
+                let (data, id, sha256) = (data.clone(), report.id.clone(), sha256.to_owned());
+                let kept =
+                    tokio::task::spawn_blocking(move || crate::pictures::read(&data, &id, &sha256))
+                        .await
+                        .map_err(|error| CoreError::Setup(error.to_string()))??;
+                let Some((entry, bytes)) = kept else {
+                    return Err(CoreError::InvalidInput(REPORT_PICTURE_GONE.to_owned()));
+                };
+                (bytes, entry.name, Some(report.id))
+            }
         };
         let source_sha256 = crate::util::sha256_hex(&bytes);
         let scope = crate::jobs::JobScope {
@@ -1051,6 +1112,7 @@ impl Core {
                 "width": entry.width,
                 "height": entry.height,
                 "added": added,
+                "from_report": from_report,
             }),
         );
         Ok(crate::attachments::list(
@@ -2355,6 +2417,124 @@ impl Core {
             plate_type,
             material_id,
         )?)
+    }
+
+    /// The report a picture is for, refused when it is not known.
+    fn picture_report(
+        &self,
+        report_id: &str,
+    ) -> Result<crate::store::PrintOutcomeRecord, CoreError> {
+        if !is_valid_id(report_id) {
+            return Err(CoreError::InvalidInput(
+                "a report id is a Hotend id; this one is not".to_owned(),
+            ));
+        }
+        self.inner
+            .store
+            .print_outcome(report_id)?
+            .ok_or_else(|| CoreError::InvalidInput("That report is not known.".to_owned()))
+    }
+
+    /// `print_picture_add`: adds a person's own picture of a print to their report of it
+    /// ([`crate::pictures`]): the file at `path`, which the person picked in the window's own
+    /// file dialog, drawn again in the sandbox like a chat's attachment ([`crate::redraw`]);
+    /// the report keeps the fine form and the preview, at most
+    /// [`crate::pictures::MAX_PER_REPORT`], the same picture once. The file's name is kept only
+    /// in a cleaned one-line form. Audited by hashes and sizes, without the name. Returns the
+    /// report's pictures. Nothing is sent anywhere, and the pictures do not reach the
+    /// assistant unless the person uses one in a chat. Not a tool of the assistant.
+    pub async fn print_picture_add(
+        &self,
+        report_id: &str,
+        path: &Path,
+    ) -> Result<Vec<crate::pictures::PersonPicture>, CoreError> {
+        let report = self.picture_report(report_id)?;
+        let data = self.inner.data.clone();
+        if crate::pictures::count(&data, &report.id)? >= crate::pictures::MAX_PER_REPORT {
+            return Err(CoreError::InvalidInput(
+                "A report keeps at most three pictures: remove one before adding another."
+                    .to_owned(),
+            ));
+        }
+        let (bytes, name) = {
+            let path = path.to_path_buf();
+            tokio::task::spawn_blocking(move || {
+                crate::attachments::read_picked(&path)
+                    .map(|bytes| (bytes, crate::attachments::clean_name(&path)))
+            })
+            .await
+            .map_err(|error| CoreError::Setup(error.to_string()))??
+        };
+        let source_sha256 = crate::util::sha256_hex(&bytes);
+        let scope = crate::jobs::JobScope {
+            project_id: Some(report.project_id.clone()),
+            ..crate::jobs::JobScope::default()
+        };
+        let drawn = crate::redraw::redraw(
+            self.inner.modeler.jobs(),
+            &scope,
+            bytes,
+            crate::attachments::SIDES,
+        )
+        .await?;
+        let id = report.id.clone();
+        let (entry, added) = tokio::task::spawn_blocking(move || {
+            crate::pictures::keep(&data, &id, drawn, source_sha256, name)
+        })
+        .await
+        .map_err(|error| CoreError::Setup(error.to_string()))??;
+        let _ = self.inner.store.audit(NewAudit {
+            project_id: Some(report.project_id.clone()),
+            run_id: None,
+            kind: "print",
+            name: "picture_add".to_owned(),
+            args_sha256: Some(entry.sha256.clone()),
+            outcome: if added { "ok" } else { "unchanged" }.to_owned(),
+            detail: serde_json::json!({
+                "report": report.id,
+                "job": report.job_id,
+                "source_sha256": entry.source_sha256,
+                "bytes": entry.bytes,
+                "width": entry.width,
+                "height": entry.height,
+            }),
+        });
+        Ok(crate::pictures::list(&self.inner.data, &report.id)?)
+    }
+
+    /// `print_pictures`: a report's pictures, oldest first, with their previews.
+    pub async fn print_pictures(
+        &self,
+        report_id: &str,
+    ) -> Result<Vec<crate::pictures::PersonPicture>, CoreError> {
+        let report = self.picture_report(report_id)?;
+        Ok(crate::pictures::list(&self.inner.data, &report.id)?)
+    }
+
+    /// `print_picture_remove`: removes one of a report's pictures, its files and its line of
+    /// the index; audited by hash. A chat that took the picture keeps its own forms. Returns
+    /// the pictures left.
+    pub async fn print_picture_remove(
+        &self,
+        report_id: &str,
+        sha256: &str,
+    ) -> Result<Vec<crate::pictures::PersonPicture>, CoreError> {
+        let report = self.picture_report(report_id)?;
+        let entry = crate::pictures::remove(&self.inner.data, &report.id, sha256)?;
+        let _ = self.inner.store.audit(NewAudit {
+            project_id: Some(report.project_id.clone()),
+            run_id: None,
+            kind: "print",
+            name: "picture_remove".to_owned(),
+            args_sha256: Some(entry.sha256.clone()),
+            outcome: "ok".to_owned(),
+            detail: serde_json::json!({
+                "report": report.id,
+                "job": report.job_id,
+                "bytes": entry.bytes,
+            }),
+        });
+        Ok(crate::pictures::list(&self.inner.data, &report.id)?)
     }
 
     /// `print_decision`: the decision a print job keeps from its confirmation: the guesses the

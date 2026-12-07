@@ -57,7 +57,7 @@ const INDEX: &str = "index.json";
 /// The largest index read: four entries are a few kilobytes.
 const MAX_INDEX_BYTES: u64 = 1024 * 1024;
 /// The largest preview read back for the window.
-const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024 + 64 * 1024;
+pub(crate) const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024 + 64 * 1024;
 /// The largest sent form read back: a fine form at its cap.
 pub const MAX_FORM_BYTES: u64 = redraw::MAX_FINE_BYTES;
 
@@ -210,7 +210,7 @@ fn folder(data: &DataDir, project_id: &str, chat_id: &str) -> Result<PathBuf, At
 }
 
 /// Reads a file under a cap, refusing a link.
-fn read_capped(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_capped(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
     let meta = std::fs::symlink_metadata(path)?;
     if !meta.is_file() {
         return Err(std::io::Error::other("not a plain file"));
@@ -226,7 +226,7 @@ fn read_capped(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
 }
 
 /// Writes a file through a temporary file and a rename, so it is whole or absent.
-fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| std::io::Error::other("no file name"))?
@@ -559,10 +559,11 @@ pub fn mark_sent(
     write_index(&dir, &entries)
 }
 
-/// The SHA-256 of every file that could go out of every chat of a project: each kept form by
-/// its name and each preview by its bytes. Read from the files themselves, not the index, so
-/// a damaged index or a file no index names still counts. A folder or file that is a link is
-/// not followed.
+/// The SHA-256 of every kept picture a run of a project must not send unless the core put it
+/// in: each kept form of every chat of the project by its name and each preview by its bytes,
+/// and every picture and preview kept with any report ([`crate::pictures::all_known`]). Read
+/// from the files themselves, not the index, so a damaged index or a file no index names
+/// still counts. A folder or file that is a link is not followed.
 pub fn project_known(
     data: &DataDir,
     project_id: &str,
@@ -570,6 +571,21 @@ pub fn project_known(
     if !is_valid_id(project_id) {
         return Err(invalid("a project id is a Hotend id; this one is not"));
     }
+    let mut known = chats_known(data, project_id)?;
+    known.extend(
+        crate::pictures::all_known(data).map_err(|error| match error {
+            crate::pictures::PictureError::Invalid(message) => AttachmentError::Invalid(message),
+            crate::pictures::PictureError::Io(error) => AttachmentError::Io(error),
+        })?,
+    );
+    Ok(known)
+}
+
+/// The kept forms and previews of every chat of a project, as [`project_known`] reads them.
+fn chats_known(
+    data: &DataDir,
+    project_id: &str,
+) -> Result<std::collections::BTreeSet<String>, AttachmentError> {
     let mut known = std::collections::BTreeSet::new();
     let root = data.root().join("attachments").join(project_id);
     for dir in [data.root().join("attachments"), root.clone()] {

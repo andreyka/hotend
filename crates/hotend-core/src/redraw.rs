@@ -380,4 +380,4 @@ pub(crate) fn png_size(data: &[u8]) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 #[path = "redraw_tests.rs"]
-mod tests;
+pub(crate) mod tests;
