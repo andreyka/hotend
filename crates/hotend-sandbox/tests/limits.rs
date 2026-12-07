@@ -1203,7 +1203,12 @@ fn root_is_refused_where_no_cgroup_can_cap_the_job() {
     assert_eq!(probed.process_cap.default.enforcement, "refused");
     assert_eq!(probed.process_cap.without_namespaces.mechanism, "none");
 
-    for profile in [Profile::Engine, Profile::Agent, Profile::Slicer] {
+    for profile in [
+        Profile::Engine,
+        Profile::Agent,
+        Profile::Slicer,
+        Profile::Decoder,
+    ] {
         for namespaces in namespace_modes() {
             let job = tempfile::tempdir().unwrap();
             let marker = job.path().join("program.ran");
@@ -1221,6 +1226,54 @@ fn root_is_refused_where_no_cgroup_can_cap_the_job() {
             );
             assert!(!marker.exists(), "{profile}: the program was started");
         }
+    }
+}
+
+/// The decoder profile runs one program process, and a program that starts two more
+/// processes fails, with and without the namespace layer.
+#[test]
+fn the_decoder_profile_runs_one_process_and_ends_a_job_with_more() {
+    let _cpus = cpus_shared();
+    if !sandbox_available("the_decoder_profile_runs_one_process_and_ends_a_job_with_more") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        let mut policy = Policy::new(Profile::Decoder, job.path());
+        policy.namespaces = namespaces;
+        let mut alone = hotend_sandbox::command(&policy, "/bin/sleep", ["1"]).unwrap();
+        alone.stdin(Stdio::null());
+        let alone = run(alone);
+        assert_eq!(
+            alone.code,
+            Some(0),
+            "namespaces {namespaces}: {}",
+            alone.stderr
+        );
+        let mut more = hotend_sandbox::command(
+            &policy,
+            "/bin/sh",
+            ["-c", "/bin/sleep 1 & /bin/sleep 1 & wait"],
+        )
+        .unwrap();
+        more.stdin(Stdio::null());
+        let more = run(more);
+        // The kernel refuses the fork, or the launcher ends the tree at the limit: either way
+        // the job fails and says why.
+        assert_ne!(
+            more.code,
+            Some(0),
+            "namespaces {namespaces}: {}",
+            more.stderr
+        );
+        assert!(
+            more.stderr.contains("Cannot fork")
+                || (more.code == Some(EXIT_LIMIT)
+                    && more.stderr.contains("process limit of 3 reached")),
+            "namespaces {namespaces}: {:?} {}",
+            more.code,
+            more.stderr
+        );
     }
 }
 

@@ -43,6 +43,10 @@ pub enum Profile {
     Agent,
     /// A vendor slicer command line.
     Slicer,
+    /// The camera's decode helper (`hotend-decode`): one process that reads one key
+    /// picture from its job folder and writes one picture back. Small limits; its process
+    /// limit leaves room for the program alone (see [`Profile::default_limits`]).
+    Decoder,
 }
 
 impl Profile {
@@ -51,6 +55,7 @@ impl Profile {
             Self::Engine => "engine",
             Self::Agent => "agent",
             Self::Slicer => "slicer",
+            Self::Decoder => "decoder",
         }
     }
 
@@ -64,6 +69,13 @@ impl Profile {
     }
 
     /// Default limits of this profile.
+    ///
+    /// The decoder's process limit is 3 because the launcher ends a tree once it holds
+    /// that many tasks, and with the namespace layer (the default where the kernel allows
+    /// it) the namespace's reaper is one of them: the helper's own process is then the only
+    /// other one, and a second process or thread of the helper is refused by the kernel or
+    /// ends the job. Without the namespace layer the helper may hold one task more before
+    /// that.
     pub fn default_limits(self) -> Limits {
         match self {
             Self::Engine => Limits {
@@ -96,6 +108,16 @@ impl Profile {
                 max_open_files: 1024,
                 cpus: 0,
             },
+            Self::Decoder => Limits {
+                wall_seconds: 15,
+                cpu_seconds: 10,
+                memory_mb: 512,
+                max_processes: 3,
+                max_file_mb: 64,
+                max_disk_mb: 128,
+                max_open_files: 64,
+                cpus: 1,
+            },
         }
     }
 }
@@ -114,8 +136,9 @@ impl FromStr for Profile {
             "engine" => Ok(Self::Engine),
             "agent" => Ok(Self::Agent),
             "slicer" => Ok(Self::Slicer),
+            "decoder" => Ok(Self::Decoder),
             other => Err(SandboxError::InvalidPolicy(format!(
-                "unknown profile `{other}`; expected engine, agent or slicer"
+                "unknown profile `{other}`; expected engine, agent, slicer or decoder"
             ))),
         }
     }

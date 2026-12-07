@@ -3250,7 +3250,7 @@ time, layer count or filament use is returned to the core as the failure `incomp
 ## 7. Sandbox launcher
 
 ```
-hotend-sandbox run --profile <engine|agent|slicer> --job <dir>
+hotend-sandbox run --profile <engine|agent|slicer|decoder> --job <dir>
     [--ro <path>]... [--env <NAME>]...
     [--wall-seconds N] [--cpu-seconds N] [--memory-mb N]
     [--max-processes N] [--max-file-mb N] [--max-disk-mb N] [--max-open-files N]
@@ -3287,6 +3287,12 @@ names above and any name containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSW
 | `engine` | 120 | 480 | 4096 | 512 | 1024 | 2048 | 1024 | 4 |
 | `agent` | 3600 | 3600 | 2048 | 128 | 64 | 256 | 256 | 0 |
 | `slicer` | 900 | 3600 | 8192 | 512 | 4096 | 8192 | 1024 | 0 |
+| `decoder` | 15 | 10 | 512 | 3 | 64 | 128 | 64 | 1 |
+
+The `decoder` profile runs the camera's decode helper, one process. Its process limit of 3
+holds the namespace's reaper and the helper; a second process or thread of the helper is refused
+by the kernel or ends the job (without the namespace layer the helper may hold one task more
+before that).
 
 `--memory-mb` limits both the address space of each process and the resident memory of the whole
 tree. `--max-processes` counts tasks, so threads count; a tree that reaches it is killed (exit

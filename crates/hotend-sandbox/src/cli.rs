@@ -9,7 +9,7 @@ use crate::policy::{Policy, Profile};
 use crate::warm::{MAX_IDLE_SECONDS, WarmOptions};
 
 pub const USAGE: &str = "\
-usage: hotend-sandbox run --profile <engine|agent|slicer> --job <dir>
+usage: hotend-sandbox run --profile <engine|agent|slicer|decoder> --job <dir>
            [--ro <path>]... [--env <NAME>]...
            [--wall-seconds N] [--cpu-seconds N] [--memory-mb N]
            [--max-processes N] [--max-file-mb N] [--max-disk-mb N]
