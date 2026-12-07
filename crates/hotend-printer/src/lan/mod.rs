@@ -3,7 +3,8 @@
 //!
 //! Two features, both off by default:
 //! - `lan-status`: the read-only status listener ([`listen`]), the certificate checks
-//!   ([`tls`]) and the receive-only discovery listener ([`discover`]). This is all the
+//!   ([`tls`]), the receive-only discovery listener ([`discover`]) and the receive-only
+//!   camera still client ([`still`], on top of [`camera`]'s RTSP steps). This is all the
 //!   application (`hotend-core`) enables; a build with only it
 //!   contains no `LanPrinter`, no command publishing and no FTPS client.
 //! - `lan` (implies `lan-status`): adds the commanding transport (`LanPrinter`, `pair`,
@@ -45,7 +46,6 @@
 //! Protocol facts: OpenBambuAPI `mqtt.md`, `ftp.md`, `tls.md`; ha-bambulab
 //! `pybambu/bambu_client.py` (MIT). All unverified on an X2D.
 
-#[cfg(feature = "camera-test")]
 pub mod camera;
 #[cfg(feature = "lan")]
 mod command;
@@ -53,6 +53,7 @@ pub mod discover;
 #[cfg(feature = "lan")]
 mod ftps;
 pub mod listen;
+pub mod still;
 pub mod tls;
 
 #[cfg(feature = "lan")]

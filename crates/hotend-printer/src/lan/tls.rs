@@ -306,10 +306,9 @@ pub(crate) fn client_config(
     client_config_for(expect, &[&rustls::version::TLS12])
 }
 
-/// [`client_config`] offering TLS 1.3 and 1.2, for the camera test
-/// ([`super::camera`]): which version the camera ports speak is one of the things it
-/// finds out. The certificate checks are the same.
-#[cfg(feature = "camera-test")]
+/// [`client_config`] offering TLS 1.3 and 1.2, for the camera ([`super::camera`],
+/// [`super::still`]): which version the camera ports speak is one of the things the camera
+/// test finds out. The certificate checks are the same.
 pub(crate) fn camera_client_config(
     expect: Expect,
 ) -> Result<(Arc<ClientConfig>, Arc<Mutex<Seen>>), rustls::Error> {

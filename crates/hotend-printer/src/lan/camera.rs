@@ -1,6 +1,10 @@
 //! A receive-only look at the camera of the linked printer, for one development test that a
-//! person runs by hand (feature `camera-test`, off by default; the application never
-//! enables it).
+//! person runs by hand ([`look`]; only `hotend-core`'s `camera-test` feature calls it, and
+//! the application never enables that).
+//!
+//! Its connection, certificate checks, sign-in and RTSP steps before the stream are also
+//! those of the still client ([`super::still`]), which the application uses to take one
+//! picture: it writes exactly what [`look`] writes on the RTSP port.
 //!
 //! What it finds out, per candidate port: whether a connection opens, which TLS version is
 //! spoken, whether the access code is accepted, what kind of stream comes back (its stated
@@ -176,7 +180,7 @@ impl Default for Limits {
 }
 
 impl Limits {
-    fn held(self) -> Self {
+    pub(super) fn held(self) -> Self {
         Self {
             connect_for: self
                 .connect_for
@@ -232,6 +236,10 @@ pub enum Refusal {
         what: &'static str,
         bytes: usize,
     },
+    /// The stream gave no whole key picture in the reading time (the still client).
+    NoKeyPicture,
+    /// More than the still client's byte cap arrived before a whole key picture.
+    StillTooLarge,
     /// The camera did something this test does not follow while the answer to `request` was
     /// waited for (a fixed sentence).
     InAnswer {
@@ -275,6 +283,12 @@ impl Refusal {
                 "the answer to {request} is not RTSP: {what} came instead ({bytes} bytes had \
                  arrived)"
             ),
+            Self::NoKeyPicture => {
+                "no whole key picture arrived from the camera in the reading time".to_owned()
+            }
+            Self::StillTooLarge => {
+                "more data than allowed arrived before a whole key picture".to_owned()
+            }
             Self::InAnswer { request, sentence } => {
                 format!("{sentence}, while waiting for the answer to {request}")
             }
@@ -377,7 +391,7 @@ pub struct PortReport {
 }
 
 impl PortReport {
-    fn new(port: u16, form: Form) -> Self {
+    pub(super) fn new(port: u16, form: Form) -> Self {
         Self {
             port,
             form,
@@ -562,8 +576,8 @@ fn run(
 }
 
 /// Counts the stream's bytes up to the cap and hands them to `keep`.
-struct Counter<'a> {
-    bytes: u64,
+pub(super) struct Counter<'a> {
+    pub(super) bytes: u64,
     cap: u64,
     capped: bool,
     keep: Option<&'a mut dyn Write>,
@@ -571,9 +585,20 @@ struct Counter<'a> {
     frames: Frames,
 }
 
-impl Counter<'_> {
+impl<'a> Counter<'a> {
+    /// A counter of at most `cap` bytes, handing them to `keep` when given.
+    pub(super) fn new(cap: u64, keep: Option<&'a mut dyn Write>) -> Self {
+        Self {
+            bytes: 0,
+            cap,
+            capped: false,
+            keep,
+            frames: Frames::default(),
+        }
+    }
+
     /// Takes what fits under the cap; returns that part.
-    fn take<'d>(&mut self, data: &'d [u8]) -> &'d [u8] {
+    pub(super) fn take<'d>(&mut self, data: &'d [u8]) -> &'d [u8] {
         let room = self.cap.saturating_sub(self.bytes);
         let taken = &data[..data.len().min(usize::try_from(room).unwrap_or(usize::MAX))];
         if let Some(keep) = self.keep.as_mut()
@@ -589,15 +614,15 @@ impl Counter<'_> {
         taken
     }
 
-    fn full(&self) -> bool {
+    pub(super) fn full(&self) -> bool {
         self.bytes >= self.cap
     }
 }
 
 /// The TLS connection to one port, and what was read past the last answer.
-struct Link {
+pub(super) struct Link {
     stream: StreamOwned<ClientConnection, TcpStream>,
-    pending: Vec<u8>,
+    pub(super) pending: Vec<u8>,
     /// When the steps before the stream must be done.
     setup_until: Instant,
 }
@@ -651,7 +676,7 @@ fn closed(kind: ErrorKind) -> bool {
     )
 }
 
-fn open(
+pub(super) fn open(
     target: &CameraTarget,
     trust: &Trust,
     limits: Limits,
@@ -727,7 +752,7 @@ impl Link {
     }
 
     /// Reads what is there, waiting until `until` at most. A closed connection reads 0.
-    fn read_some(&mut self, until: Instant, buf: &mut [u8]) -> std::io::Result<usize> {
+    pub(super) fn read_some(&mut self, until: Instant, buf: &mut [u8]) -> std::io::Result<usize> {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(ErrorKind::TimedOut.into());
@@ -862,7 +887,7 @@ impl Link {
     }
 
     /// Ends the secure connection (a TLS close alert) and the socket.
-    fn close(mut self) {
+    pub(super) fn close(mut self) {
         let _ = self
             .stream
             .sock
@@ -1402,9 +1427,10 @@ fn request(
     sequence: u32,
     extra: &[(&str, &str)],
     authorization: Option<&str>,
+    agent: &str,
 ) -> Zeroizing<String> {
     let mut text = Zeroizing::new(format!(
-        "{method} {url} RTSP/1.0\r\nCSeq: {sequence}\r\nUser-Agent: {USER_AGENT}\r\n"
+        "{method} {url} RTSP/1.0\r\nCSeq: {sequence}\r\nUser-Agent: {agent}\r\n"
     ));
     for (name, value) in extra {
         text.push_str(&format!("{name}: {value}\r\n"));
@@ -1422,20 +1448,28 @@ const CLOSED_AFTER_ASKING: Refusal = Refusal::Protocol(
     "the camera closed the connection after asking for the sign-in (this test opens one \
      connection per port)",
 );
-const CLOSED: Refusal = Refusal::Protocol("the camera closed the connection");
+pub(super) const CLOSED: Refusal = Refusal::Protocol("the camera closed the connection");
 
-fn rtsp(
+/// What the RTSP steps before the stream found.
+pub(super) struct Started {
+    /// The body of the DESCRIBE answer (SDP).
+    pub(super) description: Vec<u8>,
+}
+
+/// DESCRIBE (signed in as asked), SETUP of the described video track interleaved on the
+/// connection, PLAY: everything before the stream, with `agent` as the User-Agent.
+pub(super) fn rtsp_start(
     link: &mut Link,
     target: &CameraTarget,
     code: &AccessCode,
-    limits: Limits,
     counter: &mut Counter<'_>,
     report: &mut PortReport,
-) -> Result<(), Refusal> {
+    agent: &str,
+) -> Result<Started, Refusal> {
     let url = format!("rtsps://{}:{}{}", target.ip, target.port, RTSP_PATH);
     let accept = [("Accept", "application/sdp")];
     let mut sequence = 1;
-    link.send(request("DESCRIBE", &url, sequence, &accept, None).as_bytes())?;
+    link.send(request("DESCRIBE", &url, sequence, &accept, None, agent).as_bytes())?;
     let mut answer = link.answer(CLOSED, "DESCRIBE", None)?;
     let mut sign_in = None;
     if answer.code == 401 {
@@ -1456,7 +1490,9 @@ fn rtsp(
             report.sign_in = Some(chosen.scheme());
             sequence += 1;
             let header = chosen.header("DESCRIBE", &url, code);
-            link.send(request("DESCRIBE", &url, sequence, &accept, Some(&header)).as_bytes())?;
+            link.send(
+                request("DESCRIBE", &url, sequence, &accept, Some(&header), agent).as_bytes(),
+            )?;
             drop(header);
             answer = link.answer(CLOSED_AFTER_ASKING, "DESCRIBE", None)?;
             let digest = matches!(chosen.challenge, Challenge::Digest { .. });
@@ -1528,6 +1564,7 @@ fn rtsp(
         report.accepted = Some(true);
     }
     let described = describe(&answer.body);
+    let description = answer.body.clone();
     report.stream = Some("RTSP, described in SDP");
     report.codec = described.codec.clone();
     report.size = described.size;
@@ -1557,6 +1594,7 @@ fn rtsp(
             sequence,
             &[("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1")],
             header.as_deref().map(String::as_str),
+            agent,
         )
         .as_bytes(),
     )?;
@@ -1587,6 +1625,7 @@ fn rtsp(
             sequence,
             &[("Session", &session), ("Range", "npt=0.000-")],
             header.as_deref().map(String::as_str),
+            agent,
         )
         .as_bytes(),
     )?;
@@ -1598,6 +1637,19 @@ fn rtsp(
             code: answer.code,
         });
     }
+
+    Ok(Started { description })
+}
+
+fn rtsp(
+    link: &mut Link,
+    target: &CameraTarget,
+    code: &AccessCode,
+    limits: Limits,
+    counter: &mut Counter<'_>,
+    report: &mut PortReport,
+) -> Result<(), Refusal> {
+    rtsp_start(link, target, code, counter, report, USER_AGENT)?;
 
     // The stream: everything from here on is counted, nothing is written.
     let started = Instant::now();

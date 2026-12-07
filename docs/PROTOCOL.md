@@ -4734,8 +4734,18 @@ real transport is behind two cargo features, both off by default. `lan` adds the
 (`LanPrinter`, uploads and commands, with `suppaftp`), which connects to loopback addresses only.
 `lan-status` is the read-only side: the status listener (`lan::StatusListener`, see "Printer
 status (read-only)" below), which connects to the one private-range address the user configured
-and has no way to publish, and the discovery listener (`lan::discover`, see "Finding a printer"),
-which only receives. `hotend-core` turns on `lan-status`, never `lan`.
+and has no way to publish, the discovery listener (`lan::discover`, see "Finding a printer"),
+which only receives, and the camera still client (`lan::still`), which takes one picture from the
+printer's RTSP camera port (322) and writes only the requests RTSP needs before a stream:
+DESCRIBE (signed in with the access code, Digest or Basic, at most three times), SETUP of the video
+track interleaved on the same connection, and PLAY; then it closes the connection. It checks the
+certificate as the status link does, reads at most 3 s and 4 MB of the stream, and keeps the
+parameter sets (SPS, PPS, from the stream or the description's `sprop-parameter-sets`) and every
+slice of one key (IDR) picture, from its first macroblock to the RTP marker or the next picture
+(RFC 6184: single units, STAP-A, FU-A). A gap in the RTP sequence drops the picture it cut. It
+never decodes and keeps nothing after that picture. Its connection, sign-in and requests are
+those of the receive-only camera test (`lan::camera::look`, run only through `hotend-core`'s
+`camera-test` feature). `hotend-core` turns on `lan-status`, never `lan`.
 
 **Printer facts.** `crates/hotend-printer/profiles/bambu.toml` (`schema = 5`, `revision`) holds,
 per printer: identity (model code, serial prefixes), what a sliced file for the printer says and
