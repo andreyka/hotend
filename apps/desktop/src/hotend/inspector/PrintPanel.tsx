@@ -213,7 +213,8 @@ function ReviewFacts({ review, standIn }: { review: PrintReview; standIn: boolea
         <div className="space-y-1 pt-4">
           {warnings.map((warning) => (
             <p key={`${warning.code}:${warning.line}`} className="t-ui flex gap-2 text-app-text-2">
-              <StatusIcon kind="note" className="mt-px" />
+              {/* The holder holds what the print needs: a confirmation, not a note to act on. */}
+              <StatusIcon kind={warning.code === "outside_holder_matches" ? "ok" : "note"} className="mt-px" />
               <span className="min-w-0 flex-1">{S.print.finding(warning.line, warning.message)}</span>
             </p>
           ))}

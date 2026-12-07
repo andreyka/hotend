@@ -4116,7 +4116,11 @@ into the core and has no entry (section 8).
    outside holder the printer data take for the main nozzle, the material in the printer's
    words, cleaned and quoted, or that it reports nothing there; while the printer data mark
    that holder not verified, the line adds that which holder feeds which nozzle is not yet
-   confirmed on a real printer; never a block, on any delivery), and `supports_at_edge` (the slice's warning of that code: support
+   confirmed on a real printer; never a block, on any delivery; when the material reported
+   there is the family the print needs, by the printer layer's normal form of a family
+   (upper case without spaces, dashes or underscores, compared whole: `PLA-CF` is not `PLA`,
+   `TPU-AMS` is not `TPU`), the line is `outside_holder_matches` instead and reads as a
+   confirmation, "…, as this print needs.", shown by the window with the ok mark), and `supports_at_edge` (the slice's warning of that code: support
    material reaches the edge of the reach, the slicer may have cut supports off there),
    shown right after `supports_on`, and first of all `supports_on` when the plate's
    current plan switches

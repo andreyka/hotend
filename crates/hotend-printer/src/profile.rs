@@ -1358,8 +1358,10 @@ pub struct Profiles {
     printers: Vec<PrinterProfile>,
 }
 
-/// Normal form of a material family: upper case without spaces, dashes or underscores.
-fn normal_family(name: &str) -> String {
+/// Normal form of a material family: upper case without spaces, dashes or underscores (the
+/// slicer layer's normal form too). Two names are one family only when their normal forms are
+/// equal: `PLA-CF` is not `PLA`, `TPU-AMS` is not `TPU`.
+pub fn normal_family(name: &str) -> String {
     name.chars()
         .filter(|c| !matches!(c, ' ' | '-' | '_'))
         .flat_map(char::to_uppercase)

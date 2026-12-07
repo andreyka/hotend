@@ -246,3 +246,21 @@ describe("the Settings printer card", () => {
     expect(screen.getByText(H.printer.real)).toBeTruthy();
   });
 });
+
+describe("the review line for the outside holder", () => {
+  it("marks the outside holder holds what the print needs as ok, and another report as a note", async () => {
+    const warnings = [
+      { severity: "warning", code: "outside_holder_matches", line: 0, message: "The printer reports TPU on the holder, as this print needs.", excerpt: "" },
+      { severity: "warning", code: "outside_holder", line: 0, message: "The printer reports PLA on the holder. This print needs TPU there.", excerpt: "" },
+    ];
+    await open({ print_jobs: vi.fn(() => Promise.resolve([])) }, <PrintPanel />, {
+      ...sliced,
+      review: { ...sliced.review, warnings } as unknown as PrintReview,
+      printers: [printer],
+      printerLan: lan(),
+    });
+    const icon = (text: string) => screen.getByText(text).closest("p")?.querySelector("[data-status]")?.getAttribute("data-status");
+    expect(icon("The printer reports TPU on the holder, as this print needs.")).toBe("ok");
+    expect(icon("The printer reports PLA on the holder. This print needs TPU there.")).toBe("note");
+  });
+});

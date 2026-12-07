@@ -153,6 +153,9 @@ pub const NOZZLE_SIZE_ASSUMED: &str = "nozzle_size_assumed";
 /// The review line for a job planned on the outside holder of the main nozzle: what the
 /// printer reports there. Never a block.
 pub const OUTSIDE_HOLDER: &str = "outside_holder";
+/// The review line for such a job when the printer reports the family the print needs on
+/// that holder: a confirmation, not something to act on.
+pub const OUTSIDE_HOLDER_MATCHES: &str = "outside_holder_matches";
 
 /// One thing the G-code linter found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -965,7 +968,17 @@ fn outside_holder_line(
         .iter()
         .find(|holder| holder.id == main.id)
         .and_then(|holder| holder.material.as_deref());
+    // The family the print needs, by the one normal form; a filled or special variant is
+    // another family.
+    let matches = reported.is_some_and(|material| {
+        !family.is_empty()
+            && hotend_printer::normal_family(material) == hotend_printer::normal_family(&family)
+    });
     let mut message = match reported {
+        Some(material) if matches => format!(
+            "{who} reports \"{}\" (the printer's words) on the outside holder Hotend takes for the main nozzle, as this print needs.",
+            crate::research::plain(material, 40).replace('"', "'")
+        ),
         Some(material) => format!(
             "{who} reports \"{}\" (the printer's words) on the outside holder Hotend takes for the main nozzle. This print needs {family} there.",
             crate::research::plain(material, 40).replace('"', "'")
@@ -981,7 +994,12 @@ fn outside_holder_line(
     }
     Some(LintFinding {
         severity: LintSeverity::Warning,
-        code: OUTSIDE_HOLDER.to_owned(),
+        code: if matches {
+            OUTSIDE_HOLDER_MATCHES
+        } else {
+            OUTSIDE_HOLDER
+        }
+        .to_owned(),
         line: 0,
         message,
         excerpt: String::new(),
@@ -2629,6 +2647,7 @@ mod outside_holder_tests {
             },
         ];
         let line = outside_holder_line(&holders, main, false, &job()).expect("a line");
+        // "TPU '95A'" is not the family TPU: the print's need is said.
         assert_eq!(line.code, OUTSIDE_HOLDER);
         assert_eq!(line.severity, LintSeverity::Warning);
         assert!(
@@ -2645,6 +2664,37 @@ mod outside_holder_tests {
             "{}",
             line.message
         );
+    }
+
+    /// The family the print needs on that holder is a confirmation; a filled or special
+    /// variant of it is not.
+    #[test]
+    fn the_family_the_print_needs_is_a_confirmation() {
+        let main = main_outside_holder(&x2d());
+        let on_main = |material: &str| {
+            [OutsideHolder {
+                id: 254,
+                material: Some(material.into()),
+            }]
+        };
+        let line = outside_holder_line(&on_main("tpu"), main, false, &job()).expect("a line");
+        assert_eq!(line.code, OUTSIDE_HOLDER_MATCHES);
+        assert!(
+            line.message.starts_with(
+                "The printer reports \"tpu\" (the printer's words) on the outside holder Hotend \
+                 takes for the main nozzle, as this print needs. Which outside holder"
+            ),
+            "{}",
+            line.message
+        );
+        for other in ["TPU-AMS", "PLA", "TPU-CF", "Support"] {
+            let line = outside_holder_line(&on_main(other), main, false, &job()).expect("a line");
+            assert_eq!(line.code, OUTSIDE_HOLDER, "{other}");
+            assert!(
+                line.message.contains("This print needs TPU there."),
+                "{other}"
+            );
+        }
     }
 
     /// Nothing reported there: the line says so and what to do; confirmed data add nothing.

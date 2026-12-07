@@ -74,7 +74,7 @@ pub use crate::lint::{
 };
 pub use crate::opener::{LinkOpener, OpenError, StandInOpener, platform_opener};
 pub use crate::printer::{Printer, PrinterError, StartError, UploadedJob, start_print};
-pub use crate::profile::{ConfigKind, PrinterProfile, Profiles, Section};
+pub use crate::profile::{ConfigKind, PrinterProfile, Profiles, Section, normal_family};
 pub use crate::protocol::command::{Command, FilamentSource, SpeedProfile, StartOptions};
 pub use crate::protocol::hms::HmsCode;
 pub use crate::secret::AccessCode;
