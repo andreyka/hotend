@@ -29,13 +29,14 @@ use serde_json::Value;
 use tauri::ipc::Channel;
 
 use crate::confirm::{
-    CertificateConfirmation, PrintConfirmation, ProjectConfirmation, ResearchCapsAnswer,
-    ResearchConsentAnswer, ReviewConsentAnswer,
+    AttachmentConsentAnswer, CertificateConfirmation, PrintConfirmation, ProjectConfirmation,
+    ResearchCapsAnswer, ResearchConsentAnswer, ReviewConsentAnswer,
 };
 use crate::events::ShellEvent;
 use crate::shell::{LanSetup, MessageStarted, Shell};
 use crate::wire::{self as w, IntoPlain, LinkId, Wire};
 use hotend_core::review::DesignReview;
+use hotend_core::{Attachment, Chosen, ReportPicture};
 
 /// A failed command as the window receives it.
 pub type Failure = Wire<ApiError, w::ApiError>;
@@ -149,6 +150,14 @@ shell_commands! {
     fn chat_rename(project_id: String, chat_id: String, name: String) -> Wire<Chat, w::Chat>;
     /// Archives a chat (`archived`), which makes it read only and hidden, or brings it back.
     fn chat_archive(project_id: String, chat_id: String, archived: bool) -> Wire<Chat, w::Chat>;
+    /// Adds a picture to a chat's next message: without `source` the one picked in the
+    /// system's own picker, with `source` a picture kept with a report, after Hotend's own
+    /// dialog, outside the page. `null` when cancelled. Nothing is sent until a message is.
+    fn chat_attachment_add(project_id: String, chat_id: String, source: Wire<Option<ReportPicture>, Option<w::ReportPicture>>) -> Wire<Option<Vec<Attachment>>, Option<Vec<w::Attachment>>>;
+    /// A chat's attachments, oldest first, with their previews.
+    fn chat_attachment_list(project_id: String, chat_id: String) -> Wire<Vec<Attachment>, Vec<w::Attachment>>;
+    /// Takes a picture off the chat's next message; one already sent stays with the chat.
+    fn chat_attachment_remove(project_id: String, chat_id: String, sha256: String) -> Wire<Vec<Attachment>, Vec<w::Attachment>>;
     /// The versions of a project, oldest first.
     fn versions_list(project_id: String) -> Wire<Vec<Version>, Vec<w::Version>>;
     /// A version with the engine's result: parameters, parts, checks.
@@ -343,7 +352,13 @@ shell_commands! {
     /// Sends a message to the agent in chat `chat_id`. The run's events arrive on the event
     /// stream, each with the chat's id. With `answers` (a report's id) the message must be
     /// that report's fix proposal, byte for byte, and the run is linked to the report.
-    fn message_send(project_id: String, chat_id: String, text: String, answers: Option<String>) -> Wire<MessageStarted, w::MessageStarted>;
+    /// `attachments` are the pictures of the chat chosen for it, each with its form.
+    /// Shows Hotend's own dialog, outside the page, naming the provider attached pictures go
+    /// to; the agreement is recorded only if the person agrees there, for the chosen provider.
+    fn attachment_consent_ask(provider: Wire<ProviderKind, w::ProviderKind>) -> Wire<AttachmentConsentAnswer, w::AttachmentConsentAnswer>;
+    /// Withdraws the agreement that attached pictures go to `provider`.
+    fn attachment_consent_withdraw(provider: Wire<ProviderKind, w::ProviderKind>) -> ();
+    fn message_send(project_id: String, chat_id: String, text: String, answers: Option<String>, attachments: Wire<Option<Vec<Chosen>>, Option<Vec<w::ChosenPicture>>>) -> Wire<MessageStarted, w::MessageStarted>;
     /// Asks a run to stop. False when no such run is in progress.
     fn run_cancel(run_id: String) -> bool;
 

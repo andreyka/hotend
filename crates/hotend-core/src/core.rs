@@ -2507,6 +2507,28 @@ impl Core {
         Ok(crate::pictures::list(&self.inner.data, &report.id)?)
     }
 
+    /// Which report a picture belongs to, in words for Hotend's own dialog: the version
+    /// printed and how the person said it came out.
+    pub async fn print_report_words(&self, report_id: &str) -> Result<String, CoreError> {
+        let report = self.picture_report(report_id)?;
+        let outcome = match report.outcome.as_str() {
+            "fine" => "it came out fine",
+            "defects" => "it had defects",
+            "failed" => "it failed",
+            "not_printed" => "it was not printed",
+            _ => "how it came out is not known",
+        };
+        let piece = if report.test_piece.is_some() {
+            "a test piece of version"
+        } else {
+            "version"
+        };
+        Ok(format!(
+            "your report of the print of {piece} {}: {outcome}",
+            report.version
+        ))
+    }
+
     /// `print_pictures`: a report's pictures, oldest first, with their previews.
     pub async fn print_pictures(
         &self,

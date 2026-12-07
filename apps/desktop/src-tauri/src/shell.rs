@@ -45,16 +45,21 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::confirm::{
-    CertificateConfirmation, ConfirmationPrompt, PrintConfirmation, ProjectConfirmation,
-    ResearchCapsAnswer, ResearchConsentAnswer, ReviewConsentAnswer, ReviewLock,
+    AttachmentConsentAnswer, CertificateConfirmation, ConfirmationPrompt, PrintConfirmation,
+    ProjectConfirmation, ResearchCapsAnswer, ResearchConsentAnswer, ReviewConsentAnswer,
+    ReviewLock,
 };
 use crate::grants::{self, PathGrants, Picked, Pickers};
 use crate::links::LinkOpener;
 use crate::wire::LinkId;
 use hotend_core::review::DesignReview;
+use hotend_core::{Attachment, Chosen, ReportPicture};
 
 /// The title of the picker a picture of a print is chosen in.
 pub const PICTURE_TITLE: &str = "Choose a picture of the print";
+
+/// The title of the picker a picture for a chat's message is chosen in.
+pub const CHAT_PICTURE_TITLE: &str = "Choose a picture for the message";
 
 /// What `message_send` answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -168,6 +173,67 @@ impl Shell {
     }
 
     /// Archives a chat (read only and hidden), or brings it back.
+    /// Adds a picture to a chat's next message. Without `source`: the one the person picks
+    /// in the system's own picker, with the shell's fixed title; the page never names a
+    /// file. With `source`, a picture kept with a report ("Use in chat"): only after the
+    /// person confirms in Hotend's own dialog, which names the picture and its report. The
+    /// chat is checked before either opens. `None` when the person cancelled.
+    pub async fn chat_attachment_add(
+        &self,
+        project_id: String,
+        chat_id: String,
+        source: Option<ReportPicture>,
+    ) -> Outcome<Option<Vec<Attachment>>> {
+        let core = self.core()?;
+        if let Some(source) = source {
+            return Box::pin(crate::confirm::confirm_use_in_chat(
+                core,
+                &self.desktop.prompt,
+                self.desktop.can_confirm,
+                &self.reviews,
+                &project_id,
+                &chat_id,
+                &source,
+            ))
+            .await;
+        }
+        core.chat_attachment_list(&project_id, &chat_id).await?;
+        let pickers = Arc::clone(&self.desktop.pickers);
+        let choice = tokio::task::spawn_blocking(move || pickers.pick_picture(CHAT_PICTURE_TITLE))
+            .await
+            .unwrap_or(None);
+        let Some(path) = choice else {
+            return Ok(None);
+        };
+        // Boxed: the engine job's future is large.
+        Ok(Some(
+            Box::pin(core.chat_attachment_add(&project_id, &chat_id, &path)).await?,
+        ))
+    }
+
+    pub async fn chat_attachment_list(
+        &self,
+        project_id: String,
+        chat_id: String,
+    ) -> Outcome<Vec<Attachment>> {
+        Ok(self
+            .core()?
+            .chat_attachment_list(&project_id, &chat_id)
+            .await?)
+    }
+
+    pub async fn chat_attachment_remove(
+        &self,
+        project_id: String,
+        chat_id: String,
+        sha256: String,
+    ) -> Outcome<Vec<Attachment>> {
+        Ok(self
+            .core()?
+            .chat_attachment_remove(&project_id, &chat_id, &sha256)
+            .await?)
+    }
+
     pub async fn chat_archive(
         &self,
         project_id: String,
@@ -924,19 +990,50 @@ impl Shell {
 
     // ---- the agent ----------------------------------------------------------------------
 
-    /// Sends a message to the agent. The run's events arrive on the event stream.
+    /// Shows the core's text of where attached pictures go, naming `provider`, in the native
+    /// dialog, and records the agreement only when the person agrees there, and only for the
+    /// chosen provider. See [`crate::confirm`].
+    pub async fn attachment_consent_ask(
+        &self,
+        provider: ProviderKind,
+    ) -> Outcome<AttachmentConsentAnswer> {
+        let core = self.core()?;
+        crate::confirm::confirm_attachments(
+            core,
+            &self.desktop.prompt,
+            self.desktop.can_confirm,
+            &self.reviews,
+            provider,
+        )
+        .await
+    }
+
+    /// Withdraws the agreement that attached pictures go to `provider`.
+    pub async fn attachment_consent_withdraw(&self, provider: ProviderKind) -> Outcome<()> {
+        self.core()?.attachment_consent(provider, false).await?;
+        Ok(())
+    }
+
+    /// Sends a message to the agent, with the pictures the person chose for it (each by its
+    /// id and form). The run's events arrive on the event stream.
     pub async fn message_send(
         &self,
         project_id: String,
         chat_id: String,
         text: String,
         answers: Option<String>,
+        attachments: Option<Vec<Chosen>>,
     ) -> Outcome<MessageStarted> {
         // Dropping the run's own stream does not stop the run.
-        let run = self
-            .core()?
-            .message_send_answering(&project_id, Some(&chat_id), &text, answers.as_deref())
-            .await?;
+        let attachments = attachments.unwrap_or_default();
+        let run = Box::pin(self.core()?.message_send_with(
+            &project_id,
+            Some(&chat_id),
+            &text,
+            answers.as_deref(),
+            &attachments,
+        ))
+        .await?;
         Ok(MessageStarted {
             run_id: run.run_id.clone(),
             chat_id: run.chat_id.clone(),

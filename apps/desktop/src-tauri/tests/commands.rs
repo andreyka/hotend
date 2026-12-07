@@ -2095,3 +2095,127 @@ async fn a_picture_is_picked_only_in_the_shells_picker_and_only_for_a_known_repo
     assert_eq!(kind(&error), "invalid_input");
     assert!(fx.pickers.1.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_chat_picture_comes_only_from_the_shells_picker_or_its_dialog() {
+    let fx = fixture().await;
+    let shell = &fx.shell;
+    let project = call(shell, "project_create", json!({"name": "lid"})).await;
+    let id = project["id"].as_str().unwrap().to_owned();
+    // The project's first chat has the project's id.
+    let chat = json!({"projectId": id, "chatId": id, "source": null});
+    // A chat the project does not have: refused before any picker opens.
+    let mut other = chat.clone();
+    other["chatId"] = json!("00000000-0000-4000-8000-0000000000c9");
+    assert_eq!(
+        kind(&refused(shell, "chat_attachment_add", other).await),
+        "not_found"
+    );
+    assert!(fx.pickers.1.lock().unwrap().is_empty());
+    // The picker of the shell, with its own title; cancelled, nothing changes.
+    assert_eq!(
+        call(shell, "chat_attachment_add", chat.clone()).await,
+        Value::Null
+    );
+    assert_eq!(
+        *fx.pickers.1.lock().unwrap(),
+        vec![hotend_desktop::shell::CHAT_PICTURE_TITLE.to_owned()]
+    );
+    // A report's picture that is not there: refused before Hotend's dialog opens.
+    let mut from_report = chat.clone();
+    from_report["source"] = json!({
+        "report_id": "00000000-0000-4000-8000-0000000000ee",
+        "sha256": "a".repeat(64),
+    });
+    assert_eq!(
+        kind(&refused(shell, "chat_attachment_add", from_report).await),
+        "invalid_input"
+    );
+    assert_eq!(fx.prompt.times_asked(), 0);
+    assert_eq!(
+        call(shell, "chat_attachment_list", chat_only(&id)).await,
+        json!([])
+    );
+}
+
+fn chat_only(id: &str) -> Value {
+    json!({"projectId": id, "chatId": id})
+}
+
+#[tokio::test]
+async fn pictures_go_to_a_provider_only_after_the_native_dialog_names_it() {
+    let fx = fixture().await;
+    let shell = &fx.shell;
+    // No provider chosen: refused before any dialog.
+    let error = refused(
+        shell,
+        "attachment_consent_ask",
+        json!({"provider": "anthropic"}),
+    )
+    .await;
+    assert_eq!(kind(&error), "not_configured");
+    let mut settings = call(shell, "settings_get", json!({})).await;
+    settings["provider"] = json!({"kind": "google", "model": "gemini-3-pro"});
+    call(shell, "settings_set", json!({"settings": settings})).await;
+    // Another provider than the chosen one: refused before any dialog.
+    let error = refused(
+        shell,
+        "attachment_consent_ask",
+        json!({"provider": "anthropic"}),
+    )
+    .await;
+    assert_eq!(kind(&error), "invalid_input");
+    assert_eq!(fx.prompt.times_asked(), 0);
+    // Cancelled: nothing is recorded.
+    fx.prompt.will_answer(Answer::Cancel);
+    let answer = call(
+        shell,
+        "attachment_consent_ask",
+        json!({"provider": "google"}),
+    )
+    .await;
+    assert_eq!(answer["agreed"], false);
+    let shown = fx.prompt.last();
+    assert_eq!(shown.title, "Send your pictures to Google?");
+    assert!(
+        shown
+            .body
+            .contains("go to Google, the AI provider you chose"),
+        "{}",
+        shown.body
+    );
+    assert_eq!(
+        call(shell, "settings_get", json!({})).await["pictures"]["consents"],
+        json!([])
+    );
+    // Agreed in the dialog: recorded for that provider; withdrawn again on request.
+    fx.prompt.will_answer(Answer::Confirm);
+    let answer = call(
+        shell,
+        "attachment_consent_ask",
+        json!({"provider": "google"}),
+    )
+    .await;
+    assert_eq!(answer["agreed"], true);
+    let consents = &call(shell, "settings_get", json!({})).await["pictures"]["consents"];
+    assert_eq!(consents[0]["provider"], "google");
+    // The page cannot write the agreement through the settings.
+    let mut written = call(shell, "settings_get", json!({})).await;
+    written["pictures"] = json!({"consents": []});
+    call(shell, "settings_set", json!({"settings": written})).await;
+    assert_eq!(
+        call(shell, "settings_get", json!({})).await["pictures"]["consents"][0]["provider"],
+        "google"
+    );
+    call(
+        shell,
+        "attachment_consent_withdraw",
+        json!({"provider": "google"}),
+    )
+    .await;
+    assert_eq!(
+        call(shell, "settings_get", json!({})).await["pictures"]["consents"],
+        json!([])
+    );
+    assert_eq!(fx.prompt.times_asked(), 2);
+}

@@ -421,7 +421,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       set(typed ? { sent: text, lastMessage: text, sendError: null, ...cleared } : { sent: text, ...cleared });
       const chatId = chatFor(projectId);
       try {
-        const { run_id } = await client.message_send(projectId, chatId, text, answers);
+        const { run_id } = await client.message_send(projectId, chatId, text, answers, null);
         // A fix that went: "try again" after a failed run sends its text once more.
         if (!typed) set({ lastMessage: text, sendError: null });
         noteLiveRun(projectId, run_id, chatId);

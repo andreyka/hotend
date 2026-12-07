@@ -420,3 +420,31 @@ fn a_name_cannot_close_its_marker_or_line() {
     assert_eq!(plain.matches(']').count(), 1, "{plain}");
     assert_eq!(plain.matches('"').count(), 2, "{plain}");
 }
+
+#[test]
+fn the_agreement_names_the_provider_and_holds_for_pdf_pages() {
+    use crate::egress::ProviderKind;
+    for kind in [
+        ProviderKind::Anthropic,
+        ProviderKind::Openai,
+        ProviderKind::Google,
+        ProviderKind::Openrouter,
+    ] {
+        let name = crate::review::provider_name(kind);
+        let (title, body) = consent_text(kind);
+        assert_eq!(title, format!("Send your pictures to {name}?"));
+        assert!(
+            body.contains(&format!("go to {name}, the AI provider you chose")),
+            "{body}"
+        );
+        assert!(body.contains(&format!("{name} handles them under its own terms")));
+        assert!(body.contains("pages of PDF files you attach with their text"));
+        assert!(body.contains("at most 12"));
+        assert!(body.contains("withdraw this in the settings"));
+        assert!(!body.contains("on this computer"));
+    }
+    let (title, body) = consent_text(ProviderKind::Ollama);
+    assert!(title.contains("Ollama runs on this computer"), "{title}");
+    assert!(body.contains("They stay on this computer"), "{body}");
+    assert!(!body.contains("own terms"));
+}

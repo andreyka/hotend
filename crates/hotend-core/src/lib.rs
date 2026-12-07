@@ -87,6 +87,8 @@ pub use hotend_printer::{HostKind, LinkOpener, OpenError, StandInOpener, platfor
 
 pub use crate::agent::{AgentCommand, AgentError, AgentLimits, RunEvent, StopReason};
 pub use crate::api::ApiError;
+pub use crate::attachments::Attachment;
+pub use crate::chat_pictures::Chosen;
 pub use crate::core::{
     Core, CoreConfig, CoreError, MessageRun, ProjectDetail, SecretBackend, WeakCore,
 };
@@ -109,7 +111,7 @@ pub use crate::modeling::{
     PlanNotice, PlatePlanSummary, Preparation, PrepareOptions, PrintPlanView, ProvenBaseline,
     RenderedView, VersionDetail,
 };
-pub use crate::pictures::PersonPicture;
+pub use crate::pictures::{PersonPicture, ReportPicture};
 /// Suggestions from one look for printers on the local network (`Core::printer_discover`).
 pub mod printer_discovery {
     pub use hotend_printer::Serial;

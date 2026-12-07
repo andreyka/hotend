@@ -69,7 +69,7 @@ describe("a refused fix proposal", () => {
       });
       await settled();
     });
-    expect(message_send).toHaveBeenCalledWith(PROJECT, PROJECT, FIX.message, "o1");
+    expect(message_send).toHaveBeenCalledWith(PROJECT, PROJECT, FIX.message, "o1", null);
     expect(refused).toEqual(REFUSAL);
     expect(box().value).toBe("");
     expect(screen.queryByTestId("send-again")).toBeNull();

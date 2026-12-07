@@ -53,7 +53,14 @@ impl Pickers for PicksFolder {
     }
 
     fn pick_picture(&self, title: &str) -> Option<PathBuf> {
-        assert_eq!(title, hotend_desktop::shell::PICTURE_TITLE);
+        assert!(
+            [
+                hotend_desktop::shell::PICTURE_TITLE,
+                hotend_desktop::shell::CHAT_PICTURE_TITLE
+            ]
+            .contains(&title),
+            "{title}"
+        );
         None
     }
 }
@@ -320,7 +327,7 @@ async fn typescript_types_walk() {
     let started = c
         .ok::<w::MessageStarted>(
             "message_send",
-            json!({"projectId": id, "chatId": id, "text": "A cable box, please."}),
+            json!({"projectId": id, "chatId": id, "text": "A cable box, please.", "attachments": null}),
         )
         .await;
     let run_id = started["run_id"].as_str().unwrap().to_owned();
@@ -641,6 +648,7 @@ async fn typescript_types_walk() {
     // On the heap: the whole run in one future is too large for the test thread's stack.
     Box::pin(research_commands(&c)).await;
     Box::pin(review_commands(&c, id)).await;
+    Box::pin(attachment_commands(&c, id)).await;
     c.ok::<Vec<w::AuditEntry>>("audit_log", json!({"projectId": null, "limit": 500}))
         .await;
     c.ok::<Vec<w::AuditEntry>>("audit_log", json!({"projectId": id, "limit": 5}))
@@ -734,25 +742,29 @@ async fn typescript_types_walk() {
 
     // ---- every command with a typed answer was checked ----
     let plain = [
-        "version_mesh",               // text
-        "measure_run",                // the engine's own JSON, passed through
-        "settings_set",               // nothing
-        "provider_key_set",           // nothing
-        "provider_key_delete",        // nothing
-        "provider_key_status",        // a boolean
-        "run_cancel",                 // a boolean
-        "folder_pick",                // a path or nothing
-        "file_pick",                  // a path or nothing
-        "open_link",                  // nothing
-        "events_subscribe",           // the stream itself, checked above
-        "printer_lan_clear",          // nothing
-        "printer_lan_key_set",        // nothing
-        "printer_lan_key_delete",     // nothing
-        "printer_certificate_forget", // nothing
-        "printer_watch_start",        // nothing (refused here: no address)
-        "printer_watch_stop",         // a boolean
-        "research_consent_withdraw",  // nothing
-        "review_consent_withdraw",    // nothing
+        "version_mesh",                // text
+        "measure_run",                 // the engine's own JSON, passed through
+        "settings_set",                // nothing
+        "provider_key_set",            // nothing
+        "provider_key_delete",         // nothing
+        "provider_key_status",         // a boolean
+        "run_cancel",                  // a boolean
+        "folder_pick",                 // a path or nothing
+        "file_pick",                   // a path or nothing
+        "open_link",                   // nothing
+        "events_subscribe",            // the stream itself, checked above
+        "printer_lan_clear",           // nothing
+        "printer_lan_key_set",         // nothing
+        "printer_lan_key_delete",      // nothing
+        "printer_certificate_forget",  // nothing
+        "printer_watch_start",         // nothing (refused here: no address)
+        "printer_watch_stop",          // a boolean
+        "research_consent_withdraw",   // nothing
+        "review_consent_withdraw",     // nothing
+        "attachment_consent_withdraw", // nothing
+        // Refused above (no such picture); its answer is a list of attachments, checked on
+        // the core's values below (`the_attachment_mirror_describes_what_the_core_sends`).
+        "chat_attachment_remove",
         // Refused here (the scripted agent makes no model request); its answer is checked
         // on the core's values below (`the_design_review_mirrors_describe_what_the_core_sends`).
         "review_run",
@@ -1239,7 +1251,7 @@ async fn a_call_without_its_chat_or_version_is_refused() {
         (
             "message_send",
             "chatId",
-            json!({"projectId": p, "text": "hi", "answers": null}),
+            json!({"projectId": p, "text": "hi", "answers": null, "attachments": null}),
         ),
         (
             "parameter_set",
@@ -1387,4 +1399,104 @@ fn the_picture_mirror_describes_what_the_core_sends() {
     same_through::<Vec<w::PersonPicture>>("print_picture_list", &list);
     same_through::<Option<Vec<w::PersonPicture>>>("print_picture_add", &list);
     same_through::<Vec<w::PersonPicture>>("print_picture_remove", &json!([]));
+}
+
+/// A chat's attachment commands: an empty list, a cancelled pick, a report's picture that
+/// is not there refused before any dialog, a refused removal, and the agreement through the
+/// native dialog's yes for the chosen provider, then withdrawn.
+async fn attachment_commands(c: &Checker<'_>, id: &str) {
+    let chat = json!({"projectId": id, "chatId": id});
+    let none = c
+        .ok::<Vec<w::Attachment>>("chat_attachment_list", chat.clone())
+        .await;
+    assert_eq!(none, json!([]));
+    let mut add = chat.clone();
+    add["source"] = Value::Null;
+    let cancelled = c
+        .ok::<Option<Vec<w::Attachment>>>("chat_attachment_add", add.clone())
+        .await;
+    assert!(cancelled.is_null());
+    add["source"] = json!({
+        "report_id": "00000000-0000-4000-8000-0000000000ee",
+        "sha256": "a".repeat(64),
+    });
+    let refused = c.refused("chat_attachment_add", add).await;
+    assert!(
+        refused.message().contains("not known"),
+        "{}",
+        refused.message()
+    );
+    let mut remove = chat;
+    remove["sha256"] = json!("a".repeat(64));
+    c.refused("chat_attachment_remove", remove).await;
+
+    let before = c_plain(c.shell, "settings_get", json!({})).await;
+    let mut settings = before.clone();
+    settings["provider"] = json!({"kind": "anthropic", "model": "scripted"});
+    c_plain(c.shell, "settings_set", json!({"settings": settings})).await;
+    let other = c
+        .refused("attachment_consent_ask", json!({"provider": "openai"}))
+        .await;
+    assert!(other.message().contains("nothing was agreed to"));
+    let answer = c
+        .ok::<w::AttachmentConsentAnswer>(
+            "attachment_consent_ask",
+            json!({"provider": "anthropic"}),
+        )
+        .await;
+    assert_eq!(answer["agreed"], true, "{answer}");
+    let agreed = c_plain(c.shell, "settings_get", json!({})).await;
+    assert_eq!(agreed["pictures"]["consents"][0]["provider"], "anthropic");
+    c_plain(
+        c.shell,
+        "attachment_consent_withdraw",
+        json!({"provider": "anthropic"}),
+    )
+    .await;
+    let withdrawn = c_plain(c.shell, "settings_get", json!({})).await;
+    assert_eq!(withdrawn["pictures"]["consents"], json!([]));
+    c_plain(c.shell, "settings_set", json!({"settings": before})).await;
+}
+
+/// A chat's attachment as the core sends it in the answers of `chat_attachment_add`,
+/// `chat_attachment_list` and `chat_attachment_remove`, waiting and sent, in each form.
+#[test]
+fn the_attachment_mirror_describes_what_the_core_sends() {
+    use hotend_core::attachments::{AttachmentKind, Detail};
+    let one = |detail, waiting, sent| hotend_core::Attachment {
+        sha256: "c".repeat(64),
+        kind: AttachmentKind::Picture,
+        width: 1568,
+        height: 1176,
+        fine_width: 2576,
+        fine_height: 1932,
+        name: "lid corner.jpg".to_owned(),
+        animated: false,
+        detail,
+        added_at_ms: 1_700_000_000_000,
+        waiting,
+        sent,
+        preview_png_base64: "iVBORw0KGgo=".to_owned(),
+    };
+    let list = serde_json::to_value(vec![
+        one(Detail::Normal, true, false),
+        one(Detail::Fine, false, true),
+    ])
+    .unwrap();
+    same_through::<Vec<w::Attachment>>("chat_attachment_list", &list);
+    same_through::<Option<Vec<w::Attachment>>>("chat_attachment_add", &list);
+    same_through::<Vec<w::Attachment>>("chat_attachment_remove", &json!([]));
+    // What the window sends: a chosen picture and a report's picture read whole.
+    let chosen = serde_json::to_value(hotend_core::Chosen {
+        sha256: "c".repeat(64),
+        detail: Detail::Fine,
+    })
+    .unwrap();
+    same_through::<w::ChosenPicture>("message_send attachments", &chosen);
+    let source = serde_json::to_value(hotend_core::ReportPicture {
+        report_id: "00000000-0000-4000-8000-0000000000ee".to_owned(),
+        sha256: "c".repeat(64),
+    })
+    .unwrap();
+    same_through::<w::ReportPicture>("chat_attachment_add source", &source);
 }

@@ -26,6 +26,16 @@ export const commands = {
 	chat_rename: (projectId: string, chatId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<Chat>("chat_rename", { projectId, chatId, name }, options),
 	/**  Archives a chat (`archived`), which makes it read only and hidden, or brings it back. */
 	chat_archive: (projectId: string, chatId: string, archived: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Chat>("chat_archive", { projectId, chatId, archived }, options),
+	/**
+	 *  Adds a picture to a chat's next message: without `source` the one picked in the
+	 *  system's own picker, with `source` a picture kept with a report, after Hotend's own
+	 *  dialog, outside the page. `null` when cancelled. Nothing is sent until a message is.
+	 */
+	chat_attachment_add: (projectId: string, chatId: string, source: ReportPicture | null, options?: InvokeOptions) => __TAURI_INVOKE<Attachment[] | null>("chat_attachment_add", { projectId, chatId, source }, options),
+	/**  A chat's attachments, oldest first, with their previews. */
+	chat_attachment_list: (projectId: string, chatId: string, options?: InvokeOptions) => __TAURI_INVOKE<Attachment[]>("chat_attachment_list", { projectId, chatId }, options),
+	/**  Takes a picture off the chat's next message; one already sent stays with the chat. */
+	chat_attachment_remove: (projectId: string, chatId: string, sha256: string, options?: InvokeOptions) => __TAURI_INVOKE<Attachment[]>("chat_attachment_remove", { projectId, chatId, sha256 }, options),
 	/**  The versions of a project, oldest first. */
 	versions_list: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<Version[]>("versions_list", { projectId }, options),
 	/**  A version with the engine's result: parameters, parts, checks. */
@@ -249,8 +259,14 @@ export const commands = {
 	 *  Sends a message to the agent in chat `chat_id`. The run's events arrive on the event
 	 *  stream, each with the chat's id. With `answers` (a report's id) the message must be
 	 *  that report's fix proposal, byte for byte, and the run is linked to the report.
+	 *  `attachments` are the pictures of the chat chosen for it, each with its form.
+	 *  Shows Hotend's own dialog, outside the page, naming the provider attached pictures go
+	 *  to; the agreement is recorded only if the person agrees there, for the chosen provider.
 	 */
-	message_send: (projectId: string, chatId: string, text: string, answers: string | null, options?: InvokeOptions) => __TAURI_INVOKE<MessageStarted>("message_send", { projectId, chatId, text, answers }, options),
+	attachment_consent_ask: (provider: ProviderKind, options?: InvokeOptions) => __TAURI_INVOKE<AttachmentConsentAnswer>("attachment_consent_ask", { provider }, options),
+	/**  Withdraws the agreement that attached pictures go to `provider`. */
+	attachment_consent_withdraw: (provider: ProviderKind, options?: InvokeOptions) => __TAURI_INVOKE<null>("attachment_consent_withdraw", { provider }, options),
+	message_send: (projectId: string, chatId: string, text: string, answers: string | null, attachments: ChosenPicture[] | null, options?: InvokeOptions) => __TAURI_INVOKE<MessageStarted>("message_send", { projectId, chatId, text, answers, attachments }, options),
 	/**  Asks a run to stop. False when no such run is in progress. */
 	run_cancel: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("run_cancel", { runId }, options),
 	/**  The system's folder picker. Null when the person cancelled. */
@@ -316,6 +332,38 @@ export type Artifacts = {
 	test_pieces?: string | null,
 	test_pieces_index?: string | null,
 };
+
+/**
+ *  A chat's attachment as the core sends it (`hotend_core::Attachment`). `name` is the
+ *  picked file's name cleaned to one plain line (data, may be empty); the preview is a PNG
+ *  in base64.
+ */
+export type Attachment = {
+	sha256: string,
+	kind: AttachmentKind,
+	width: number,
+	height: number,
+	fine_width: number,
+	fine_height: number,
+	name: string,
+	animated: boolean,
+	detail: Detail,
+	added_at_ms: number,
+	waiting: boolean,
+	sent: boolean,
+	preview_png_base64: string,
+};
+
+/**
+ *  What `attachment_consent_ask` answers: whether the person agreed in the native dialog
+ *  that attached pictures go to the provider it named.
+ */
+export type AttachmentConsentAnswer = {
+	agreed: boolean,
+};
+
+/**  What an attachment is (`hotend_core::attachments::AttachmentKind`). */
+export type AttachmentKind = "picture";
 
 export type AuditEntry = {
 	id: number,
@@ -460,6 +508,12 @@ export type CheckSeverity = "error" | "warning";
 
 export type CheckStatus = "pass" | "warn" | "fail" | "skipped";
 
+/**  A picture chosen for a message, and its form (`hotend_core::Chosen`). */
+export type ChosenPicture = {
+	sha256: string,
+	detail: Detail,
+};
+
 /**  A bought device the version was designed around. Shown as text; nothing is decided by it. */
 export type ComponentUse = {
 	id: string,
@@ -529,6 +583,9 @@ export type DesignReview = {
 	 */
 	message: string | null,
 };
+
+/**  Which form of a picture goes with a message (`hotend_core::attachments::Detail`). */
+export type Detail = "normal" | "fine";
 
 export type DocEntry = {
 	name: string,
@@ -1599,6 +1656,12 @@ export type RenderedView = {
 export type ReplacedBaseline = {
 	printed_on: string,
 	source: string,
+};
+
+/**  A picture kept with a report, named to use it in a chat (`hotend_core::ReportPicture`). */
+export type ReportPicture = {
+	report_id: string,
+	sha256: string,
 };
 
 /**  One row of the report form: a fit or a guess of the job's decision. */

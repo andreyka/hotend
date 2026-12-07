@@ -66,9 +66,10 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 
 use hotend_core::{
-    ApiError, CapChange, ConfirmationAuthority, Core, DeliveryChoice, EditableProject, PrintJob,
-    PrintReview, PrinterCertificate, PrinterLanSetup, ProjectDestination, ProjectReview,
-    ResearchCaps, ResearchStatus, SearchSource, SearchSourceOption, SliceSummary,
+    ApiError, Attachment, CapChange, ConfirmationAuthority, Core, DeliveryChoice, EditableProject,
+    PrintJob, PrintReview, PrinterCertificate, PrinterLanSetup, ProjectDestination, ProjectReview,
+    ProviderKind, ReportPicture, ResearchCaps, ResearchStatus, SearchSource, SearchSourceOption,
+    SliceSummary,
 };
 
 use crate::shell::LanSetup;
@@ -623,6 +624,162 @@ pub fn review_text(title: String, body: String) -> ConfirmationText {
         title,
         body,
         confirm_label: "Turn on reviews".to_owned(),
+        cancel_label: "Cancel".to_owned(),
+    }
+}
+
+// ---- pictures in a chat -------------------------------------------------------------------
+
+/// What `attachment_consent_ask` answers: whether the person agreed in the native dialog.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AttachmentConsentAnswer {
+    pub agreed: bool,
+}
+
+/// Records the agreement that what the person attaches goes to `provider`
+/// (`Core::attachment_consent`) only when they agree in the native dialog, after the core's
+/// text naming that provider was shown there (`hotend_core::chat_pictures::consent_text`).
+/// Refused before any dialog when `provider` is not the chosen one: the person would read
+/// about another receiver than the one the pictures go to. The core refuses it again if the
+/// chosen provider changed while the dialog was open.
+pub(crate) async fn confirm_attachments(
+    core: &Core,
+    prompt: &Arc<dyn ConfirmationPrompt>,
+    can_ask: bool,
+    lock: &ReviewLock,
+    provider: ProviderKind,
+) -> Result<AttachmentConsentAnswer, ApiError> {
+    if !can_ask {
+        return Err(ApiError::NotConfigured {
+            message: "this Hotend has no window to ask in, so it cannot record an agreement \
+                      to send pictures"
+                .to_owned(),
+            next_step: "Agree in the Hotend application.".to_owned(),
+        });
+    }
+    let _open = lock.try_hold()?;
+    let chosen = core.settings_get().await?.provider.map(|p| p.kind);
+    match chosen {
+        Some(kind) if kind == provider => {}
+        Some(kind) => {
+            return Err(ApiError::InvalidInput {
+                message: format!(
+                    "the chosen AI provider is {}, not {}: nothing was asked and nothing was \
+                     agreed to",
+                    hotend_core::review::provider_name(kind),
+                    hotend_core::review::provider_name(provider)
+                ),
+                next_step: "Agree for the provider chosen in the settings.".to_owned(),
+            });
+        }
+        None => {
+            return Err(ApiError::NotConfigured {
+                message: "choose an AI provider and a model in the settings first".to_owned(),
+                next_step: "Open the settings.".to_owned(),
+            });
+        }
+    }
+    let text = Arc::new(attachments_text(provider));
+    let (asker, asked) = (Arc::clone(prompt), Arc::clone(&text));
+    let answer = tokio::task::spawn_blocking(move || asker.ask(&asked))
+        .await
+        .unwrap_or(Answer::Cancel);
+    if answer == Answer::Confirm {
+        core.attachment_consent(provider, true).await?;
+    }
+    Ok(AttachmentConsentAnswer {
+        agreed: answer == Answer::Confirm,
+    })
+}
+
+/// The dialog for agreeing that attachments go to `provider`: the core's title and text.
+pub fn attachments_text(provider: ProviderKind) -> ConfirmationText {
+    let (title, body) = hotend_core::chat_pictures::consent_text(provider);
+    ConfirmationText {
+        title,
+        body,
+        confirm_label: "Agree".to_owned(),
+        cancel_label: "Cancel".to_owned(),
+    }
+}
+
+/// Adds a picture kept with a report to a chat's next message ("Use in chat") only when the
+/// person confirms in the native dialog, which names the picture and its report. Checked
+/// before the dialog: the chat, the report and that it lists the picture; the core checks
+/// again that the report is of the chat's project and that every form is as it was kept.
+/// `None` when the person cancelled.
+pub(crate) async fn confirm_use_in_chat(
+    core: &Core,
+    prompt: &Arc<dyn ConfirmationPrompt>,
+    can_ask: bool,
+    lock: &ReviewLock,
+    project_id: &str,
+    chat_id: &str,
+    source: &ReportPicture,
+) -> Result<Option<Vec<Attachment>>, ApiError> {
+    if !can_ask {
+        return Err(ApiError::NotConfigured {
+            message: "this Hotend has no window to ask in, so it cannot use a report's \
+                      picture in a chat"
+                .to_owned(),
+            next_step: "Use it in the Hotend application.".to_owned(),
+        });
+    }
+    let _open = lock.try_hold()?;
+    core.chat_attachment_list(project_id, chat_id).await?;
+    let pictures = core.print_pictures(&source.report_id).await?;
+    let Some(picture) = pictures.iter().find(|p| p.sha256 == source.sha256) else {
+        return Err(ApiError::InvalidInput {
+            message: hotend_core::core::REPORT_PICTURE_GONE.to_owned(),
+            next_step: "Add it to the chat from its file.".to_owned(),
+        });
+    };
+    let report = core.print_report_words(&source.report_id).await?;
+    let text = Arc::new(use_in_chat_text(&picture.name, &report));
+    let (asker, asked) = (Arc::clone(prompt), Arc::clone(&text));
+    let answer = tokio::task::spawn_blocking(move || asker.ask(&asked))
+        .await
+        .unwrap_or(Answer::Cancel);
+    if answer != Answer::Confirm {
+        return Ok(None);
+    }
+    let added = core
+        .chat_attachment_add_from(
+            project_id,
+            chat_id,
+            hotend_core::core::AttachmentSource::Report {
+                report_id: &source.report_id,
+                sha256: &source.sha256,
+            },
+        )
+        .await?;
+    Ok(Some(added))
+}
+
+/// The dialog for using a report's picture in a chat: the picture's cleaned name, which
+/// report it belongs to, and what follows.
+pub fn use_in_chat_text(name: &str, report: &str) -> ConfirmationText {
+    let picture = if name.is_empty() {
+        "Picture: one without a name".to_owned()
+    } else {
+        format!("Picture: \"{name}\"")
+    };
+    let body = [
+        picture,
+        format!("From: {report}."),
+        "It is added to this chat's next message as Hotend drew it when you added it to the \
+         report. It goes to the AI provider only with a message you send, and only if you \
+         agreed that pictures go to it."
+            .to_owned(),
+        "The chat keeps its own copy: removing the picture from the report later leaves it \
+         in the chat."
+            .to_owned(),
+    ]
+    .join("\n");
+    ConfirmationText {
+        title: "Use this picture in the chat?".to_owned(),
+        body,
+        confirm_label: "Use in chat".to_owned(),
         cancel_label: "Cancel".to_owned(),
     }
 }

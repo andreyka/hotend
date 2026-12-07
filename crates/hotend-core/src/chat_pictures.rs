@@ -33,7 +33,8 @@ pub const MAX_CARRIED: usize = 12;
 pub const REQUEST_MARGIN: usize = 1024 * 1024;
 
 /// A picture the person chose for this message, and its form.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Chosen {
     pub sha256: String,
     pub detail: Detail,
@@ -357,3 +358,52 @@ fn capitalised(text: &str) -> String {
 #[cfg(test)]
 #[path = "chat_pictures_tests.rs"]
 mod tests;
+
+/// The title and text of Hotend's own dialog in which the person agrees that what they
+/// attach goes to `provider` (`attachment_consent`). It names the provider in both, and it
+/// holds for every kind of attachment that goes this way: pictures, and pages of PDF files
+/// with their text. For Ollama it says that they stay on this computer.
+pub fn consent_text(provider: crate::egress::ProviderKind) -> (String, String) {
+    let name = crate::review::provider_name(provider);
+    let local = provider == crate::egress::ProviderKind::Ollama;
+    let title = if local {
+        "Show your pictures to the model Ollama runs on this computer?".to_owned()
+    } else {
+        format!("Send your pictures to {name}?")
+    };
+    let receiver = if local {
+        "the model that Ollama runs on this computer".to_owned()
+    } else {
+        format!("{name}, the AI provider you chose")
+    };
+    let mut lines = vec![
+        format!(
+            "Pictures you attach to a message, and pages of PDF files you attach with their \
+             text, go to {receiver} with that message, and only when you send it."
+        ),
+        "What goes is what Hotend drew again: each picture or page as a JPEG of its pixels \
+         alone, and a page's text as plain lines. The file's name goes as a cleaned line; \
+         nothing else of the file goes."
+            .to_owned(),
+        format!(
+            "Pictures and pages of earlier messages of the same chat go again with later \
+             messages, at most {MAX_CARRIED}, so that the model still sees them."
+        ),
+    ];
+    if local {
+        lines.push(
+            "They stay on this computer: Hotend sends them only to Ollama, on this computer."
+                .to_owned(),
+        );
+    } else {
+        lines.push(format!(
+            "{name} handles them under its own terms, as it does your messages."
+        ));
+    }
+    lines.push(
+        "You can withdraw this in the settings at any time. Then nothing you attach goes, and \
+         earlier attachments are named in plain lines only."
+            .to_owned(),
+    );
+    (title, lines.join("\n\n"))
+}

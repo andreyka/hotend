@@ -954,6 +954,64 @@ pub struct ReviewOffer {
     pub model: String,
 }
 
+/// What `attachment_consent_ask` answers: whether the person agreed in the native dialog
+/// that attached pictures go to the provider it named.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct AttachmentConsentAnswer {
+    pub agreed: bool,
+}
+
+/// What an attachment is (`hotend_core::attachments::AttachmentKind`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentKind {
+    Picture,
+}
+
+/// Which form of a picture goes with a message (`hotend_core::attachments::Detail`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Detail {
+    Normal,
+    Fine,
+}
+
+/// A chat's attachment as the core sends it (`hotend_core::Attachment`). `name` is the
+/// picked file's name cleaned to one plain line (data, may be empty); the preview is a PNG
+/// in base64.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct Attachment {
+    pub sha256: String,
+    pub kind: AttachmentKind,
+    pub width: u32,
+    pub height: u32,
+    pub fine_width: u32,
+    pub fine_height: u32,
+    pub name: String,
+    pub animated: bool,
+    pub detail: Detail,
+    pub added_at_ms: i64,
+    pub waiting: bool,
+    pub sent: bool,
+    pub preview_png_base64: String,
+}
+
+/// A picture kept with a report, named to use it in a chat (`hotend_core::ReportPicture`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct ReportPicture {
+    pub report_id: String,
+    pub sha256: String,
+}
+
+/// A picture chosen for a message, and its form (`hotend_core::Chosen`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct ChosenPicture {
+    pub sha256: String,
+    pub detail: Detail,
+}
+
 /// What `review_consent_ask` answers: whether the person turned design reviews on in the
 /// native dialog.
 #[derive(Debug, Serialize, Deserialize, Type)]

@@ -198,7 +198,7 @@ describe("a run in one chat of the project", () => {
       store.getState().receive(said(PROJECT, "Making it taller."));
       await settled();
     });
-    expect(message_send).toHaveBeenCalledWith(PROJECT, PROJECT, "Make it taller.", null);
+    expect(message_send).toHaveBeenCalledWith(PROJECT, PROJECT, "Make it taller.", null, null);
     expect(store.getState().run?.chatId).toBe(PROJECT);
     expect(screen.getByTestId("live-run").textContent).toContain("Making it taller.");
 

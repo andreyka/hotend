@@ -184,9 +184,9 @@ describe("the Hotend store", () => {
     const store = createHotendStore(cableBoxClient({ message_send }));
     await store.getState().openProject(PROJECT);
     await store.getState().sendMessage("Make it taller");
-    expect(message_send).toHaveBeenLastCalledWith(PROJECT, PROJECT, "Make it taller", null);
+    expect(message_send).toHaveBeenLastCalledWith(PROJECT, PROJECT, "Make it taller", null, null);
     await store.getState().askFix({ report_id: "o1", message: "Please propose ONE change", measure_first: false, asked: 0 });
-    expect(message_send).toHaveBeenLastCalledWith(PROJECT, PROJECT, "Please propose ONE change", "o1");
+    expect(message_send).toHaveBeenLastCalledWith(PROJECT, PROJECT, "Please propose ONE change", "o1", null);
     expect(store.getState().sent).toBe("Please propose ONE change");
   });
 

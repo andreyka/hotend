@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-attachment-consent-withdraw"
+description = "Enables the attachment_consent_withdraw command without any pre-configured scope."
+commands.allow = ["attachment_consent_withdraw"]
+
+[[permission]]
+identifier = "deny-attachment-consent-withdraw"
+description = "Denies the attachment_consent_withdraw command without any pre-configured scope."
+commands.deny = ["attachment_consent_withdraw"]

@@ -68,6 +68,14 @@ pub struct PictureEntry {
     pub added_at_ms: i64,
 }
 
+/// A picture kept with a report, as the window names it to use it in a chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportPicture {
+    pub report_id: String,
+    pub sha256: String,
+}
+
 /// A person's picture of a print, as the window shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonPicture {
