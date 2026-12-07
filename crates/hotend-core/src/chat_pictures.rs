@@ -68,12 +68,18 @@ impl std::fmt::Debug for Plan {
 }
 
 /// The text a picture's name takes in a marker or a line: `the picture "<name>"`, or `a
-/// picture` without a name. A `"` in the name becomes `'`.
+/// picture` without a name. The name is the picked file's, untrusted: it is cleaned as the
+/// quoted use line of a chat's opening note is, so that neither a quote nor a square
+/// bracket in it can close the marker or the line.
 fn named(entry: &AttachmentEntry) -> String {
-    if entry.name.is_empty() {
+    let name = crate::research::plain(
+        &crate::core::note_safe(&entry.name),
+        attachments::NAME_CHARS,
+    );
+    if name.is_empty() {
         "a picture".to_owned()
     } else {
-        format!("the picture \"{}\"", entry.name.replace('"', "'"))
+        format!("the picture \"{name}\"")
     }
 }
 

@@ -4052,7 +4052,7 @@ const OPENING_USE_CHARS: usize = 300;
 /// the quote mark that would end the quote.
 /// `text` with nothing that can end a quote or a note: double quotes become single ones and
 /// square brackets round ones, so quoted data can never close the note or open another.
-fn note_safe(text: &str) -> String {
+pub(crate) fn note_safe(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '"' => '\'',

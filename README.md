@@ -370,6 +370,17 @@ command could not run.
   exists, its size, dates and permissions and where a link points. Sliced files, exported
   files and other projects are not sent. With Ollama all of this goes to its server on this
   machine (127.0.0.1) instead.
+- Pictures you attach to a message go to the AI provider you chose only after you agree,
+  once for that provider, in the dialog that names it, and then only with a message you
+  send. What goes is the picture as Hotend drew it again, a JPEG of its pixels alone; the
+  file's name goes as a cleaned line. Pictures of earlier messages of the chat go again
+  with later ones (at most twelve). A model Hotend does not know to take pictures gets
+  none: the message is refused and nothing is sent. Hotend knows Claude models, OpenAI's
+  GPT-4o, GPT-4.1, GPT-5 and later and its o-series reasoning models (not o1-mini,
+  o1-preview or o3-mini), Gemini models, those makers' models through OpenRouter, and asks
+  Ollama on this computer about a local model. If a model that takes pictures is refused,
+  open an issue at https://github.com/andreyka/hotend/issues with the provider, the exact
+  model name and the provider's page that says it takes pictures.
 - Requests to the AI provider and to a search service go through the proxy named in
   `HTTPS_PROXY` or `ALL_PROXY` if you set one (an HTTP proxy; SOCKS proxies are not
   supported, and a request sent to one fails). `HTTP_PROXY` alone changes nothing, because

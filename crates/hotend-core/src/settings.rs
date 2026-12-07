@@ -728,6 +728,37 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    /// Picture agreements written by a later build, with keys this build does not know in
+    /// `pictures` and in one agreement, are read with those keys left out.
+    #[test]
+    fn picture_agreements_written_by_a_later_build_are_read() {
+        let mut stored = serde_json::to_value(Settings::default()).unwrap();
+        stored["pictures"] = serde_json::json!({
+            "consents": [
+                {"provider": "anthropic", "at_ms": 5, "scope": "later"},
+                {"provider": "google", "at_ms": 6}
+            ],
+            "asked_at_ms": 4
+        });
+        assert!(serde_json::from_value::<Settings>(stored.clone()).is_err());
+        let read = from_stored(stored).unwrap();
+        assert_eq!(
+            read.pictures.consents,
+            vec![
+                PictureConsent {
+                    provider: ProviderKind::Anthropic,
+                    at_ms: 5
+                },
+                PictureConsent {
+                    provider: ProviderKind::Google,
+                    at_ms: 6
+                }
+            ]
+        );
+        assert!(read.pictures.consented(ProviderKind::Anthropic));
+        assert!(!read.pictures.consented(ProviderKind::Openai));
+    }
+
     #[test]
     fn defaults_are_valid_and_bad_values_are_named() {
         let settings = Settings::default();
