@@ -51,7 +51,7 @@
       "test_pieces": "[@test_piece]?",
       "use_brief": "@use_brief|null?",
       "picture": "@picture|null?",
-      "picture_refused": "one_of:not_a_picture,format,heif,too_many_pixels|null?"
+      "picture_refused": "one_of:not_a_picture,format,heif,too_many_pixels,too_busy|null?"
     },
     "picture": {
       "normal": "path",
@@ -64,7 +64,10 @@
       "preview_width": "count",
       "preview_height": "count",
       "source_format": "one_of:jpeg,png,webp,gif",
-      "animated": "bool"
+      "animated": "bool",
+      "quality": "count",
+      "fine_quality": "count",
+      "fine_subsampling": "one_of:4:4:4,4:2:0"
     },
     "error": {
       "type": "text",

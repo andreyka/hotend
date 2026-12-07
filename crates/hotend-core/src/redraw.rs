@@ -9,9 +9,12 @@
 //! PNG preview of at most [`Sides::preview_side`]. A refusal is one of the engine's closed
 //! list and is worded here; nothing of the file is said.
 //!
-//! The core decodes none of what comes back. Each file is read under a byte cap, and its
-//! signature and the size its header states are checked against the size the engine
-//! reported and the side asked for; a file that fails is not used.
+//! The core decodes none of what comes back. Each file is read under a byte cap and walked by
+//! the lengths its own structure states: a sent form may hold only a JFIF header, tables, one
+//! frame header and its scan, ending with the end marker; the preview only the chunks IHDR,
+//! IDAT and IEND, with nothing after IEND. Anything else, such as a metadata segment, a
+//! comment or a text chunk, fails the file. The size its header states is checked against the
+//! size the engine reported and the side asked for; a file that fails is not used.
 
 use crate::engine::{EngineLimits, EngineRequest, PictureRequest};
 use crate::jobs::{JobError, JobFile, JobRunner, JobScope};
@@ -25,7 +28,8 @@ pub const MAX_PIXELS: u64 = 40_000_000;
 pub const QUALITY: u8 = 88;
 /// How long the engine may take to draw one picture again.
 const WALL_SECONDS: u64 = 60;
-/// The largest sent form taken back: a 4,096-pixel JPEG of a busy photo, and more.
+/// The largest sent form: the engine steps a form down in quality to fit, and no larger file
+/// is taken back.
 const MAX_FORM_BYTES: u64 = 12 * 1024 * 1024;
 /// The largest preview taken back: a 1,024-pixel PNG, uncompressed, and more.
 const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024 + 64 * 1024;
@@ -70,6 +74,12 @@ pub struct Redrawn {
     pub source_format: String,
     /// Whether the file was animated; only its first picture was taken.
     pub animated: bool,
+    /// The JPEG quality of the normal form and of the fine form.
+    pub quality: u8,
+    pub fine_quality: u8,
+    /// The colour sampling of the fine form: `4:4:4`, or `4:2:0` for a picture too busy for
+    /// it.
+    pub fine_subsampling: String,
 }
 
 /// Why a picked file was not drawn again.
@@ -96,6 +106,9 @@ pub fn refusal_message(reason: &str) -> &'static str {
              PNG and pick that file."
         }
         "too_many_pixels" => "That picture is too large: choose one of at most 40 megapixels.",
+        "too_busy" => {
+            "That picture holds too much fine detail to be sent: choose a simpler or smaller one."
+        }
         _ => "That picture could not be read whole: choose another one.",
     }
 }
@@ -124,6 +137,7 @@ pub async fn redraw(
         preview_side: sides.preview_side,
         quality: QUALITY,
         max_pixels: MAX_PIXELS,
+        max_bytes: MAX_FORM_BYTES,
         limits: EngineLimits {
             wall_seconds: WALL_SECONDS,
             ..EngineLimits::default()
@@ -138,6 +152,11 @@ pub async fn redraw(
     let Some(out) = job.result.picture.clone() else {
         return Err(RedrawError::Refused(refusal_message("not_a_picture")));
     };
+    if out.quality > QUALITY || out.fine_quality > QUALITY {
+        return Err(RedrawError::Untrusted(
+            "a form is reported at a higher quality than asked for",
+        ));
+    }
     let read = |path: &str, cap: u64| {
         job.read_artifact(path, cap)
             .map_err(|_| RedrawError::Untrusted("a drawn file could not be read whole"))
@@ -167,6 +186,9 @@ pub async fn redraw(
         preview,
         source_format: out.source_format,
         animated: out.animated,
+        quality: out.quality,
+        fine_quality: out.fine_quality,
+        fine_subsampling: out.fine_subsampling,
     })
 }
 
@@ -200,12 +222,10 @@ fn checked(
     side: u32,
 ) -> Result<Drawn, RedrawError> {
     let stated = match kind {
-        Kind::Jpeg => jpeg_size(&bytes),
-        Kind::Png => png_size(&bytes),
+        Kind::Jpeg => jpeg_frame(&bytes),
+        Kind::Png => png_frame(&bytes),
     }
-    .ok_or(RedrawError::Untrusted(
-        "a drawn file is not of the kind asked for",
-    ))?;
+    .map_err(RedrawError::Untrusted)?;
     if stated != reported {
         return Err(RedrawError::Untrusted(
             "a drawn file states another size than the engine reported",
@@ -225,58 +245,94 @@ fn checked(
     })
 }
 
+const NOT_THE_KIND: &str = "a drawn file is not of the kind asked for";
+const MORE_THAN_PIXELS: &str = "a drawn file holds more than its pixels";
+const NOT_WHOLE: &str = "a drawn file is not whole";
+
 /// The width and height a JPEG states in its frame header (ITU-T T.81 B.2.2), read without
-/// decoding: `None` when it is not a JPEG or has no frame header before its scan.
-fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
+/// decoding, when the file holds its pixels alone: before its scan only a JFIF header (APP0),
+/// quantization and Huffman tables (DQT, DHT), a restart interval (DRI) and one baseline or
+/// progressive frame header (SOF0, SOF2), every segment inside the file, and the file ending
+/// with the end marker. Any other segment, such as metadata (APP1 to APP15) or a comment
+/// (COM), fails the file.
+fn jpeg_frame(data: &[u8]) -> Result<(u32, u32), &'static str> {
     if data.len() < 4 || data[..3] != [0xFF, 0xD8, 0xFF] {
-        return None;
+        return Err(NOT_THE_KIND);
     }
+    if data[data.len() - 2..] != [0xFF, 0xD9] {
+        return Err(NOT_WHOLE);
+    }
+    let mut frame = None;
     let mut at = 2;
-    while at + 4 <= data.len() {
-        if data[at] != 0xFF {
-            return None;
+    loop {
+        if at + 4 > data.len() || data[at] != 0xFF {
+            return Err(NOT_WHOLE);
         }
         let marker = data[at + 1];
-        if marker == 0xFF {
-            at += 1;
-            continue;
-        }
-        if matches!(marker, 0xD0..=0xD7 | 0x01) {
-            at += 2;
-            continue;
-        }
         let length = usize::from(u16::from_be_bytes([data[at + 2], data[at + 3]]));
-        if length < 2 {
-            return None;
+        if length < 2 || at + 2 + length > data.len() {
+            return Err(NOT_WHOLE);
         }
-        if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-            if at + 9 > data.len() {
-                return None;
+        match marker {
+            0xE0 | 0xDB | 0xC4 | 0xDD => {}
+            0xC0 | 0xC2 => {
+                if frame.is_some() || length < 7 {
+                    return Err(NOT_WHOLE);
+                }
+                let height = u16::from_be_bytes([data[at + 5], data[at + 6]]);
+                let width = u16::from_be_bytes([data[at + 7], data[at + 8]]);
+                frame = Some((u32::from(width), u32::from(height)));
             }
-            let height = u16::from_be_bytes([data[at + 5], data[at + 6]]);
-            let width = u16::from_be_bytes([data[at + 7], data[at + 8]]);
-            return Some((u32::from(width), u32::from(height)));
-        }
-        if matches!(marker, 0xDA | 0xD9) {
-            return None;
+            0xDA => return frame.ok_or(NOT_WHOLE),
+            _ => return Err(MORE_THAN_PIXELS),
         }
         at += 2 + length;
     }
-    None
 }
 
-/// The width and height a PNG states in its first chunk, IHDR, read without decoding.
-fn png_size(data: &[u8]) -> Option<(u32, u32)> {
+/// The width and height a PNG states in its IHDR chunk, read without decoding, when the file
+/// holds its pixels alone: the chunks walked by their lengths are IHDR first, then IDAT, then
+/// an empty IEND, each inside the file, and nothing after IEND. Any other chunk, such as text
+/// (tEXt, iTXt, zTXt), metadata (eXIf) or a colour profile (iCCP), fails the file.
+fn png_frame(data: &[u8]) -> Result<(u32, u32), &'static str> {
     const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-    if data.len() < 24 || &data[..8] != SIGNATURE || data[8..12] != [0, 0, 0, 13] {
-        return None;
+    if data.len() < 8 || &data[..8] != SIGNATURE {
+        return Err(NOT_THE_KIND);
     }
-    if &data[12..16] != b"IHDR" {
-        return None;
+    let mut size = None;
+    let mut pixels = false;
+    let mut at = 8;
+    loop {
+        if at + 12 > data.len() {
+            return Err(NOT_WHOLE);
+        }
+        let length = u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+        let Some(end) = usize::try_from(length)
+            .ok()
+            .and_then(|length| (at + 12).checked_add(length))
+            .filter(|end| *end <= data.len())
+        else {
+            return Err(NOT_WHOLE);
+        };
+        match &data[at + 4..at + 8] {
+            b"IHDR" if at == 8 && length == 13 => {
+                let word = |from: usize| {
+                    u32::from_be_bytes([data[from], data[from + 1], data[from + 2], data[from + 3]])
+                };
+                size = Some((word(at + 8), word(at + 12)));
+            }
+            b"IDAT" if size.is_some() => pixels = true,
+            b"IEND" if pixels && length == 0 => {
+                return match size {
+                    Some(size) if end == data.len() => Ok(size),
+                    _ => Err(MORE_THAN_PIXELS),
+                };
+            }
+            b"IHDR" | b"IDAT" | b"IEND" => return Err(NOT_WHOLE),
+            _ => return Err(MORE_THAN_PIXELS),
+        }
+        at = end;
     }
-    let width = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
-    let height = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
-    Some((width, height))
 }
 
 #[cfg(test)]

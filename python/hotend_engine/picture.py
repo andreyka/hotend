@@ -7,17 +7,26 @@ cannot be decoded whole. A HEIC or AVIF file (an ISO base media file of an image
 refused by its own reason, so that the person can be told to export it as JPEG or PNG. Of an
 animated file only the first picture is taken, and the result says so.
 
-The first picture is turned by its EXIF orientation and written again from its pixels alone,
-with no EXIF, no colour profile, no comment and nothing else of the file, in two sent forms:
-`normal.jpg` with its longer side at most `side` and `fine.jpg` with its longer side at most
-`fine_side`, both JPEG at `quality`; transparency is laid on white. A small `preview.png`
+The first picture is turned by its EXIF orientation. A picture that carries a colour profile
+is converted from it to sRGB first; a profile that cannot be read or used leaves the pixels as
+they are, never a refusal. The picture is then written again from its pixels alone, with no
+EXIF, no colour profile, no comment and nothing else of the file, in two sent forms:
+`normal.jpg` with its longer side at most `side`, its colour sampled at half size (4:2:0), and
+`fine.jpg` with its longer side at most `fine_side`, its colour at full size (4:4:4) for thin
+coloured lines and small text; transparency is laid on white. A small `preview.png`
 (`preview_side`) is written beside them. A picture smaller than a form's side keeps its size.
+
+Each form is written at `quality` when it fits in `max_bytes`, and otherwise at the next lower
+of `LOWER_QUALITIES` that does (the fine form at half-size colour after the last of them); the
+result names the quality and the colour sampling used. A picture that fits at none of them is
+refused as `too_busy`.
 
 A refusal is one of `REFUSALS` and carries no text from the file; the core words it.
 """
 
 from __future__ import annotations
 
+import io
 import time
 import warnings
 from pathlib import Path
@@ -29,7 +38,12 @@ PREVIEW_NAME = "preview.png"
 # that holds several pictures (MPO) is opened by the JPEG reader and named MPO after.
 FORMATS = {"JPEG": "jpeg", "MPO": "jpeg", "PNG": "png", "WEBP": "webp", "GIF": "gif"}
 READERS = ["JPEG", "PNG", "WEBP", "GIF"]
-REFUSALS = ("not_a_picture", "format", "heif", "too_many_pixels")
+REFUSALS = ("not_a_picture", "format", "heif", "too_many_pixels", "too_busy")
+# The qualities a form steps down to when it does not fit in `max_bytes` at the one asked for.
+LOWER_QUALITIES = (80, 70, 60, 50)
+# Pillow's names of the colour samplings.
+FULL_CHROMA, HALF_CHROMA = 0, 2
+SUBSAMPLING_NAMES = {FULL_CHROMA: "4:4:4", HALF_CHROMA: "4:2:0"}
 # Brands of an ISO base media file that hold a HEIC, HEIF or AVIF picture.
 HEIF_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs",
                b"mif1", b"msf1", b"avif", b"avis"}
@@ -50,12 +64,44 @@ def _is_heif(head: bytes) -> bool:
     return any(brand in HEIF_BRANDS for brand in brands)
 
 
+def _has_alpha(image) -> bool:
+    return image.mode in ("RGBA", "LA", "PA") or (
+        image.mode == "P" and "transparency" in image.info)
+
+
+def _to_srgb(image, icc):
+    """The picture converted from its colour profile `icc` to sRGB, its transparency kept; the
+    picture as it is when there is no profile or the profile cannot be read or used."""
+    if not icc or not isinstance(icc, bytes):
+        return image
+    from PIL import ImageCms
+
+    try:
+        source = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+        alpha = image.convert("RGBA").getchannel("A") if _has_alpha(image) else None
+        if image.mode == "CMYK":
+            colour = image
+        elif image.mode in ("L", "LA", "I", "I;16", "F"):
+            colour = image.convert("L")
+        else:
+            colour = image.convert("RGB")
+        converted = ImageCms.profileToProfile(
+            colour, source, ImageCms.createProfile("sRGB"),
+            renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC, outputMode="RGB")
+    except (ImageCms.PyCMSError, OSError, ValueError, TypeError):
+        return image
+    if converted is None or converted.size != image.size:
+        return image
+    if alpha is not None:
+        converted.putalpha(alpha)
+    return converted
+
+
 def _fit(image, side: int):
     """A new RGB image from the pixels alone, reduced to fit `side`."""
     from PIL import Image
 
-    if image.mode in ("RGBA", "LA", "PA") or (
-            image.mode == "P" and "transparency" in image.info):
+    if _has_alpha(image):
         rgba = image.convert("RGBA")
         pixels = Image.new("RGB", rgba.size, (255, 255, 255))
         pixels.paste(rgba, mask=rgba.getchannel("A"))
@@ -93,7 +139,8 @@ def _decode(request, source: Path):
                 animated = image.format != "MPO" and bool(getattr(image, "is_animated", False))
                 image.seek(0)
                 image.load()
-                upright = ImageOps.exif_transpose(image)
+                icc = image.info.get("icc_profile")
+                upright = _to_srgb(ImageOps.exif_transpose(image), icc)
                 return upright.copy(), FORMATS[image.format], animated
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise _Refused("too_many_pixels") from None
@@ -101,6 +148,27 @@ def _decode(request, source: Path):
         raise _Refused("format") from None
     except (OSError, ValueError, SyntaxError, EOFError):
         raise _Refused("not_a_picture") from None
+
+
+def _write_jpeg(image, path: Path, request, samplings) -> tuple[int, int]:
+    """Writes `image` as a JPEG at the first quality and colour sampling that fit in
+    `request.max_bytes`: the quality asked for, then each lower one, for each sampling in
+    turn. Returns the quality and sampling used; `_Refused("too_busy")` when none fits."""
+    qualities = [request.quality] + [q for q in LOWER_QUALITIES if q < request.quality]
+    for subsampling in samplings:
+        for quality in qualities:
+            try:
+                # With optimize, Pillow's encoder holds the whole file in a buffer of one byte
+                # a pixel and fails past it: such a file is too busy at this quality.
+                image.save(path, format="JPEG", quality=quality, optimize=True,
+                           subsampling=subsampling)
+            except OSError:
+                path.unlink(missing_ok=True)
+                continue
+            if path.stat().st_size <= request.max_bytes:
+                return quality, subsampling
+            path.unlink()
+    raise _Refused("too_busy")
 
 
 def run_picture(request, job_dir: Path, timings: dict, result: dict) -> dict:
@@ -117,15 +185,22 @@ def run_picture(request, job_dir: Path, timings: dict, result: dict) -> dict:
     normal = _fit(upright, request.side)
     fine = _fit(upright, request.fine_side)
     preview = _fit(normal, request.preview_side)
-    for image, name in ((normal, NORMAL_NAME), (fine, FINE_NAME)):
-        image.save(job_dir / name, format="JPEG", quality=request.quality, optimize=True)
+    try:
+        quality, _ = _write_jpeg(normal, job_dir / NORMAL_NAME, request, (HALF_CHROMA,))
+        fine_quality, fine_subsampling = _write_jpeg(
+            fine, job_dir / FINE_NAME, request, (FULL_CHROMA, HALF_CHROMA))
+    except _Refused as refused:
+        (job_dir / NORMAL_NAME).unlink(missing_ok=True)
+        result["picture_refused"] = refused.reason
+        return result
     preview.save(job_dir / PREVIEW_NAME, format="PNG", compress_level=6)
     result["picture"] = {
         "normal": NORMAL_NAME, "width": normal.size[0], "height": normal.size[1],
         "fine": FINE_NAME, "fine_width": fine.size[0], "fine_height": fine.size[1],
         "preview": PREVIEW_NAME, "preview_width": preview.size[0],
         "preview_height": preview.size[1], "source_format": source_format,
-        "animated": animated,
+        "animated": animated, "quality": quality, "fine_quality": fine_quality,
+        "fine_subsampling": SUBSAMPLING_NAMES[fine_subsampling],
     }
     timings["picture_s"] = round(time.perf_counter() - started, 3)
     return result

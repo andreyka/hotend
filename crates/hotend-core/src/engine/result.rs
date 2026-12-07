@@ -777,7 +777,15 @@ pub struct EngineResult {
 }
 
 /// Why a `picture` request did not take the file.
-pub const PICTURE_REFUSALS: [&str; 4] = ["not_a_picture", "format", "heif", "too_many_pixels"];
+pub const PICTURE_REFUSALS: [&str; 5] = [
+    "not_a_picture",
+    "format",
+    "heif",
+    "too_many_pixels",
+    "too_busy",
+];
+/// The colour samplings a fine form is written with.
+pub const PICTURE_SUBSAMPLINGS: [&str; 2] = ["4:4:4", "4:2:0"];
 /// The formats a picture is read from.
 pub const PICTURE_FORMATS: [&str; 4] = ["jpeg", "png", "webp", "gif"];
 
@@ -802,6 +810,12 @@ pub struct PictureOut {
     pub source_format: String,
     /// Whether the file was animated; only its first picture was taken.
     pub animated: bool,
+    /// The JPEG quality the normal form was written at.
+    pub quality: u8,
+    /// The JPEG quality the fine form was written at.
+    pub fine_quality: u8,
+    /// The colour sampling of the fine form, one of [`PICTURE_SUBSAMPLINGS`].
+    pub fine_subsampling: String,
 }
 
 /// The answer to a `sweep` request (PROTOCOL.md section 3.2).
@@ -1031,8 +1045,8 @@ impl EngineResult {
 
     /// The answer to a `picture` request: the fixed names, sides of 1 to 4,096 pixels, the
     /// fine form not smaller than the normal one and the preview not larger, a known format,
-    /// and a refusal from the closed list. What the files hold is checked by
-    /// [`crate::redraw`] without decoding them.
+    /// qualities of the JPEG range, a known colour sampling and a refusal from the closed
+    /// list. What the files hold is checked by [`crate::redraw`] without decoding them.
     fn sanitize_picture(&mut self) -> Result<(), InvalidResult> {
         if let Some(refused) = &self.picture_refused
             && !PICTURE_REFUSALS.contains(&refused.as_str())
@@ -1061,6 +1075,9 @@ impl EngineResult {
             || picture.preview_width > picture.width
             || picture.preview_height > picture.height
             || !PICTURE_FORMATS.contains(&picture.source_format.as_str())
+            || !(1..=100).contains(&picture.quality)
+            || !(1..=100).contains(&picture.fine_quality)
+            || !PICTURE_SUBSAMPLINGS.contains(&picture.fine_subsampling.as_str())
         {
             return invalid("the picture is not reported as the protocol says");
         }

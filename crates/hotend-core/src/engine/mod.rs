@@ -33,7 +33,7 @@ pub use result::{
 };
 
 pub use request::PictureRequest;
-pub use result::{PICTURE_FORMATS, PICTURE_REFUSALS, PictureOut};
+pub use result::{PICTURE_FORMATS, PICTURE_REFUSALS, PICTURE_SUBSAMPLINGS, PictureOut};
 
 /// The protocol version this build speaks.
 pub const PROTOCOL_VERSION: u32 = 0;

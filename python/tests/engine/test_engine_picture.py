@@ -83,6 +83,7 @@ def test_a_photo_is_drawn_again_in_two_forms_and_a_preview_with_nothing_of_the_f
         "fine": "fine.jpg", "fine_width": 160, "fine_height": 120,
         "preview": "preview.png", "preview_width": 32, "preview_height": 24,
         "source_format": "jpeg", "animated": False,
+        "quality": 88, "fine_quality": 88, "fine_subsampling": "4:4:4",
     }
     job_dir = tmp_path / "photo"
     for name, size in (("normal.jpg", (96, 72)), ("fine.jpg", (160, 120))):
@@ -188,7 +189,7 @@ def test_an_input_outside_the_job_folder_is_an_error(tmp_path):
 
 @pytest.mark.parametrize("field,value", [
     ("side", 4097), ("fine_side", 10), ("preview_side", 2000), ("quality", 101),
-    ("max_pixels", 0),
+    ("max_pixels", 0), ("max_bytes", 1000),
 ])
 def test_requests_out_of_bounds_are_refused(tmp_path, field, value):
     job_dir = prepare_job(tmp_path / field, {"op": "picture", "input_path": "input.bin",
@@ -196,3 +197,135 @@ def test_requests_out_of_bounds_are_refused(tmp_path, field, value):
     (job_dir / "input.bin").write_bytes(_encoded(_photo(10, 10), "PNG"))
     job = run_worker(job_dir)
     assert job.result["error"]["type"] == "bad_request"
+
+
+def _s15(value: float) -> bytes:
+    return struct.pack(">i", round(value * 65536))
+
+
+def _icc_red_and_green_swapped() -> bytes:
+    """An invented RGB display profile that is clearly not sRGB: sRGB's red and green
+    primaries swapped, so that a red pixel of the file is green light."""
+    def xyz(x, y, z):
+        return b"XYZ \0\0\0\0" + _s15(x) + _s15(y) + _s15(z)
+
+    name = b"invented profile, not sRGB\0"
+    tags = [
+        (b"desc", b"desc\0\0\0\0" + struct.pack(">I", len(name)) + name + b"\0" * 78),
+        (b"cprt", b"text\0\0\0\0" + b"invented\0"),
+        (b"wtpt", xyz(0.9642, 1.0, 0.8249)),
+        (b"rXYZ", xyz(0.3851, 0.7169, 0.0971)),
+        (b"gXYZ", xyz(0.4361, 0.2225, 0.0139)),
+        (b"bXYZ", xyz(0.1431, 0.0606, 0.7141)),
+        (b"rTRC", b"curv\0\0\0\0" + struct.pack(">IH", 1, 0x0233)),
+        (b"gTRC", b"curv\0\0\0\0" + struct.pack(">IH", 1, 0x0233)),
+        (b"bTRC", b"curv\0\0\0\0" + struct.pack(">IH", 1, 0x0233)),
+    ]
+    at = 128 + 4 + 12 * len(tags)
+    table, body = struct.pack(">I", len(tags)), b""
+    for signature, data in tags:
+        data += b"\0" * (-len(data) % 4)
+        table += signature + struct.pack(">II", at + len(body), len(data))
+        body += data
+    size = at + len(body)
+    header = (struct.pack(">I", size) + b"\0" * 4 + struct.pack(">I", 0x02100000) + b"mntr"
+              + b"RGB " + b"XYZ " + b"\0" * 12 + b"acsp" + b"\0" * 24 + struct.pack(">I", 0)
+              + _s15(0.9642) + _s15(1.0) + _s15(0.8249) + b"\0" * 48)
+    assert len(header) == 128
+    return header + table + body
+
+
+def _sampling(data: bytes) -> list[int]:
+    """The sampling factors of a JPEG's components, from its frame header."""
+    at = 2
+    while True:
+        marker = data[at + 1]
+        (length,) = struct.unpack(">H", data[at + 2:at + 4])
+        if marker in (0xC0, 0xC2):
+            count = data[at + 9]
+            return [data[at + 11 + 3 * n] for n in range(count)]
+        at += 2 + length
+
+
+def test_a_colour_profile_is_converted_to_srgb_before_it_is_dropped(tmp_path):
+    picture = Image.new("RGB", (64, 48), (200, 30, 30))
+    plain = _job(tmp_path, "plain", _encoded(picture, "PNG"))
+    assert plain["picture"] is not None
+    red = _opened(tmp_path / "plain", "normal.jpg").getpixel((32, 24))
+    assert red[0] > 180 and red[1] < 60, red
+
+    profiled = _encoded(picture, "PNG", icc_profile=_icc_red_and_green_swapped())
+    _job(tmp_path, "profiled", profiled)
+    for name in ("normal.jpg", "fine.jpg", "preview.png"):
+        drawn = _opened(tmp_path / "profiled", name)
+        assert "icc_profile" not in drawn.info, name
+        pixel = drawn.getpixel((drawn.size[0] // 2, drawn.size[1] // 2))
+        # The file's red is green light in its profile: green in sRGB.
+        assert pixel[1] > 170 and pixel[0] < 70 and pixel[2] < 70, (name, pixel)
+
+    # Transparency is kept through the conversion and laid on white after.
+    clear = Image.new("RGBA", (64, 48), (0, 0, 0, 0))
+    clear.paste((200, 30, 30, 255), (0, 0, 32, 48))
+    _job(tmp_path, "profiled-clear",
+         _encoded(clear, "PNG", icc_profile=_icc_red_and_green_swapped()))
+    drawn = _opened(tmp_path / "profiled-clear", "normal.jpg")
+    assert min(drawn.getpixel((56, 24))) > 240
+    left = drawn.getpixel((8, 24))
+    assert left[1] > 170 and left[0] < 70, left
+
+
+@pytest.mark.parametrize("profile", [
+    b"invented: not a colour profile at all" * 8,
+    _icc_red_and_green_swapped()[:200],
+])
+def test_a_profile_that_cannot_be_used_leaves_the_pixels_as_they_are(tmp_path, profile):
+    data = _encoded(Image.new("RGB", (64, 48), (200, 30, 30)), "PNG", icc_profile=profile)
+    result = _job(tmp_path, "broken", data)
+    assert result["picture_refused"] is None
+    drawn = _opened(tmp_path / "broken", "normal.jpg")
+    assert "icc_profile" not in drawn.info
+    pixel = drawn.getpixel((32, 24))
+    assert pixel[0] > 180 and pixel[1] < 60, pixel
+
+
+def test_the_fine_form_keeps_its_colour_at_full_size_the_normal_form_at_half(tmp_path):
+    picture = _job(tmp_path, "chroma", _encoded(_photo(400, 300), "PNG"))["picture"]
+    assert (picture["quality"], picture["fine_quality"]) == (88, 88)
+    assert picture["fine_subsampling"] == "4:4:4"
+    # Luma sampled 2x2 against 1x1 colour is 4:2:0; all 1x1 is 4:4:4.
+    assert _sampling((tmp_path / "chroma" / "normal.jpg").read_bytes()) == [0x22, 0x11, 0x11]
+    assert _sampling((tmp_path / "chroma" / "fine.jpg").read_bytes()) == [0x11, 0x11, 0x11]
+
+
+def _noise(width: int, height: int) -> Image.Image:
+    """An invented picture of random pixels: as busy as a picture can be."""
+    import random
+
+    pixels = random.Random(7).randbytes(width * height * 3)
+    return Image.frombytes("RGB", (width, height), pixels)
+
+
+def test_a_busy_picture_steps_down_in_quality_to_fit_the_byte_cap(tmp_path):
+    cap = 64 * 1024
+    result = _job(tmp_path, "busy", _encoded(_noise(300, 300), "PNG"),
+                  side=300, fine_side=300, preview_side=32, max_bytes=cap)
+    picture = result["picture"]
+    assert (picture["fine_quality"], picture["fine_subsampling"]) != (88, "4:4:4")
+    for name in ("normal.jpg", "fine.jpg"):
+        assert (tmp_path / "busy" / name).stat().st_size <= cap, name
+
+
+def test_a_picture_too_busy_at_every_quality_is_refused(tmp_path):
+    data = _encoded(_noise(1000, 1000), "PNG")
+    assert _refused(tmp_path, "too-busy", data, side=1000, fine_side=1000,
+                    preview_side=32, max_bytes=64 * 1024) == "too_busy"
+
+
+def test_a_busy_picture_at_the_sent_sides_fits_the_core_s_byte_cap(tmp_path):
+    cap = 12 * 1024 * 1024
+    result = _job(tmp_path, "busy-full", _encoded(_noise(2576, 2576), "PNG", compress_level=1),
+                  side=1568, fine_side=2576, preview_side=384, max_bytes=cap)
+    picture = result["picture"]
+    assert (picture["fine_width"], picture["width"]) == (2576, 1568)
+    for name in ("normal.jpg", "fine.jpg"):
+        assert (tmp_path / "busy-full" / name).stat().st_size <= cap, name
