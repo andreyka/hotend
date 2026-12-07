@@ -1075,7 +1075,8 @@ impl Core {
     }
 
     /// `chat_attachment_remove`: removes one of a chat's attachments, its files and its line
-    /// of the index; audited by hash. Returns the attachments left.
+    /// of the index; audited by hash. Refused for an archived chat, which is read only.
+    /// Returns the attachments left.
     pub async fn chat_attachment_remove(
         &self,
         project_id: &str,
@@ -1083,6 +1084,9 @@ impl Core {
         sha256: &str,
     ) -> Result<Vec<crate::attachments::Attachment>, CoreError> {
         let chat = self.chat_of(project_id, Some(chat_id))?;
+        if chat.archived {
+            return Err(StoreError::Invalid(crate::store::CHAT_ARCHIVED.to_owned()).into());
+        }
         let entry = crate::attachments::remove(&self.inner.data, project_id, &chat.id, sha256)?;
         self.audit_chat(
             &chat,

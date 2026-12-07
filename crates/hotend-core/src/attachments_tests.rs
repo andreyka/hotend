@@ -317,3 +317,76 @@ fn the_picked_file_is_read_under_its_cap_and_its_name_cleaned() {
             <= NAME_CHARS
     );
 }
+
+#[test]
+fn keeping_a_picture_sweeps_what_the_index_does_not_name() {
+    let (tmp, data) = data();
+    let (kept, _) = keep_seed(&data, C1, 1);
+    let dir = data.root().join("attachments").join(P1).join(C1);
+    // Left by a crash: a picture removed from the index but not its files, and partial files.
+    let stray = format!("{}.jpg", "b".repeat(64));
+    std::fs::write(dir.join(&stray), b"invented").unwrap();
+    std::fs::write(dir.join(".index.json.partial"), b"invented").unwrap();
+    std::fs::write(
+        dir.join(format!(".{}.partial", form_file(&"c".repeat(64)))),
+        b"x",
+    )
+    .unwrap();
+    std::fs::create_dir(dir.join("a folder")).unwrap();
+    // A link: removed itself, its target outside the folder untouched.
+    let outside = tmp.path().join("outside.jpg");
+    std::fs::write(&outside, b"the person's own file").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, dir.join("link.jpg")).unwrap();
+
+    let (second, new) = keep_seed(&data, C1, 2);
+    assert!(new);
+    let mut left: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    let mut expected = vec![
+        "a folder".to_owned(),
+        "index.json".to_owned(),
+        form_file(&kept.sha256),
+        form_file(&kept.fine_sha256),
+        preview_file(&kept.sha256),
+        form_file(&second.sha256),
+        form_file(&second.fine_sha256),
+        preview_file(&second.sha256),
+    ];
+    expected.sort();
+    assert_eq!(left, expected);
+    assert_eq!(std::fs::read(&outside).unwrap(), b"the person's own file");
+    assert_eq!(list(&data, P1, C1).unwrap().len(), 2);
+}
+
+#[test]
+fn a_form_is_read_back_only_as_a_jpeg_of_its_pixels_at_its_size() {
+    let (_tmp, data) = data();
+    // A form that carries a comment segment, kept as if the engine had written it.
+    let mut commented = jpeg_head(96, 72, 9);
+    commented.splice(20..20, [0xFF, 0xFE, 0x00, 0x0A]);
+    commented.splice(24..24, b"invented".iter().copied());
+    let mut drawn = redrawn(9);
+    drawn.normal = self::drawn(commented, 96, 72);
+    let (entry, _) = keep(&data, P1, C1, drawn, "d".repeat(64), "x.png".to_owned()).unwrap();
+    assert_eq!(
+        read_form(&data, P1, C1, &entry, Detail::Normal).unwrap(),
+        None
+    );
+    // The fine form of the same picture is whole and read.
+    assert!(
+        read_form(&data, P1, C1, &entry, Detail::Fine)
+            .unwrap()
+            .is_some()
+    );
+    // An index that gives another size than the file states.
+    let mut other = entry.clone();
+    other.fine_width = 161;
+    assert_eq!(
+        read_form(&data, P1, C1, &other, Detail::Fine).unwrap(),
+        None
+    );
+}

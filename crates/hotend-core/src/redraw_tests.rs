@@ -394,3 +394,62 @@ async fn a_file_past_the_cap_and_sides_out_of_order_never_reach_the_engine() {
         Err(RedrawError::Untrusted(_))
     ));
 }
+
+/// Every file named `input.bin` anywhere under `root`, links not followed.
+fn picked_files_left(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut left = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for item in std::fs::read_dir(&folder).unwrap() {
+            let item = item.unwrap();
+            if item.file_type().unwrap().is_dir() {
+                folders.push(item.path());
+            } else if item.file_name() == JOB_INPUT {
+                left.push(item.path());
+            }
+        }
+    }
+    left
+}
+
+#[tokio::test]
+async fn no_picked_file_is_left_after_a_redraw_drawn_refused_or_failed() {
+    let Some((tmp, jobs)) = runner("redraw_leaves_nothing").await else {
+        return;
+    };
+    let scope = JobScope::default();
+    // Drawn.
+    redraw(&jobs, &scope, png(400, 300), SIDES).await.unwrap();
+    assert_eq!(
+        picked_files_left(tmp.path()),
+        Vec::<std::path::PathBuf>::new()
+    );
+    // Refused.
+    let refused = redraw(&jobs, &scope, b"invented: not a picture".to_vec(), SIDES).await;
+    assert!(
+        matches!(refused, Err(RedrawError::Refused(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        picked_files_left(tmp.path()),
+        Vec::<std::path::PathBuf>::new()
+    );
+    // Failed: the engine refuses a fine side past its bound.
+    let too_fine = Sides {
+        side: 96,
+        fine_side: 5000,
+        preview_side: 32,
+    };
+    let failed = redraw(&jobs, &scope, png(400, 300), too_fine).await;
+    assert!(
+        matches!(failed, Err(RedrawError::Job(JobError::BadRequest { .. }))),
+        "{failed:?}"
+    );
+    assert_eq!(
+        picked_files_left(tmp.path()),
+        Vec::<std::path::PathBuf>::new()
+    );
+    // Out of time: a picture job ends in time on any machine, so the same way out of the job
+    // runner, with a picked file in the job folder, is shown with a build that never ends
+    // (tests/engine.rs, timeouts_crashes_and_refused_requests_are_typed_errors).
+}

@@ -479,6 +479,21 @@ async fn each_chat_has_its_own_provider_and_an_archived_chat_is_read_only() {
             .await
             .map(|_| ())
             .unwrap_err(),
+        // An archived chat is read only for its attachments too.
+        f.core
+            .chat_attachment_add(
+                &f.project,
+                &side.id,
+                std::path::Path::new("/nonexistent/invented.png"),
+            )
+            .await
+            .map(|_| ())
+            .unwrap_err(),
+        f.core
+            .chat_attachment_remove(&f.project, &side.id, &"a".repeat(64))
+            .await
+            .map(|_| ())
+            .unwrap_err(),
     ] {
         assert_eq!(error.to_string(), CHAT_ARCHIVED);
         assert!(matches!(

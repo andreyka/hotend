@@ -205,8 +205,16 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .to_string_lossy()
         .into_owned();
     let partial = path.with_file_name(format!(".{name}.partial"));
+    match std::fs::remove_file(&partial) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
     {
-        let mut file = std::fs::File::create(&partial)?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)?;
         file.write_all(bytes)?;
         file.sync_all()?;
     }
@@ -231,6 +239,41 @@ fn read_index(dir: &Path) -> Result<Vec<AttachmentEntry>, AttachmentError> {
 fn write_index(dir: &Path, entries: &[AttachmentEntry]) -> Result<(), AttachmentError> {
     let text = serde_json::to_vec_pretty(entries).map_err(std::io::Error::other)?;
     write_whole(&dir.join(INDEX), &text)?;
+    Ok(())
+}
+
+/// Removes from a chat's folder every entry the index does not name: files left by a crash
+/// between the files and the index (of a picture being kept or removed) and partial files. A
+/// link is removed itself, never its target; a folder is left alone; nothing outside the
+/// chat's folder is touched.
+fn sweep(dir: &Path, entries: &[AttachmentEntry]) -> Result<(), AttachmentError> {
+    let mut named: std::collections::BTreeSet<String> = std::iter::once(INDEX.to_owned()).collect();
+    for entry in entries {
+        named.insert(form_file(&entry.sha256));
+        named.insert(form_file(&entry.fine_sha256));
+        named.insert(preview_file(&entry.sha256));
+    }
+    let listing = match std::fs::read_dir(dir) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for item in listing {
+        let item = item?;
+        let name = item.file_name().to_string_lossy().into_owned();
+        if named.contains(&name) {
+            continue;
+        }
+        // The entry's own type, not followed: a link reads as a link.
+        if item.file_type()?.is_dir() {
+            continue;
+        }
+        match std::fs::remove_file(dir.join(item.file_name())) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     Ok(())
 }
 
@@ -296,6 +339,7 @@ pub fn keep(
     let dir = folder(data, project_id, chat_id)?;
     let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = read_index(&dir)?;
+    sweep(&dir, &entries)?;
     if let Some(entry) = entries.iter().find(|e| e.sha256 == drawn.normal.sha256) {
         return Ok((entry.clone(), false));
     }
@@ -391,8 +435,10 @@ pub fn entry(
     Ok(read_index(&dir)?.into_iter().find(|e| e.sha256 == sha256))
 }
 
-/// One sent form of an attachment, read and checked against its hash: `None` when the file
-/// is gone, a link, too large, or no longer the bytes the hash names.
+/// One sent form of an attachment, read and checked against its hash and its shape: `None`
+/// when the file is gone, a link, too large, no longer the bytes the hash names, or not a
+/// JPEG of its pixels alone at the size the index gives ([`redraw::jpeg_frame`]). What goes
+/// out is then always a file of that shape, whatever is in the folder.
 pub fn read_form(
     data: &DataDir,
     project_id: &str,
@@ -404,11 +450,16 @@ pub fn read_form(
     if !is_sha256(sha256) {
         return Ok(None);
     }
+    let size = match detail {
+        Detail::Normal => (entry.width, entry.height),
+        Detail::Fine => (entry.fine_width, entry.fine_height),
+    };
     let dir = folder(data, project_id, chat_id)?;
     match read_capped(&dir.join(form_file(sha256)), MAX_FORM_BYTES) {
-        Ok(bytes) if sha256_hex(&bytes) == sha256 => Ok(Some(bytes)),
-        Ok(_) => Ok(None),
-        Err(_) => Ok(None),
+        Ok(bytes) if sha256_hex(&bytes) == sha256 && redraw::jpeg_frame(&bytes) == Ok(size) => {
+            Ok(Some(bytes))
+        }
+        Ok(_) | Err(_) => Ok(None),
     }
 }
 

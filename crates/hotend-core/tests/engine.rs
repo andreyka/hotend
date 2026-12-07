@@ -80,6 +80,22 @@ fn build_request(params: &[(&str, f64)]) -> BuildRequest {
     }
 }
 
+/// The names of every file and folder under `root`, links not followed.
+fn walkdir_names(root: &std::path::Path) -> impl Iterator<Item = String> {
+    let mut names = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for item in std::fs::read_dir(&folder).unwrap() {
+            let item = item.unwrap();
+            if item.file_type().unwrap().is_dir() {
+                folders.push(item.path());
+            }
+            names.push(item.file_name().to_string_lossy().into_owned());
+        }
+    }
+    names.into_iter()
+}
+
 fn code(text: &str) -> Vec<(&'static str, JobFile)> {
     vec![("model.py", JobFile::Bytes(text.as_bytes().to_vec()))]
 }
@@ -354,9 +370,15 @@ async fn timeouts_crashes_and_refused_requests_are_typed_errors() {
     let mut request = build_request(&[]);
     request.limits.wall_seconds = 4;
     let started = std::time::Instant::now();
+    // With a file as a picked picture is given to its job: gone with the job folder.
+    let mut files = code(RUNAWAY);
+    files.push((
+        "input.bin",
+        JobFile::Bytes(b"invented picked picture".to_vec()),
+    ));
     let error = bench
         .runner
-        .run(&scope, &EngineRequest::Build(request), code(RUNAWAY))
+        .run(&scope, &EngineRequest::Build(request), files)
         .await
         .unwrap_err();
     assert!(
@@ -364,6 +386,15 @@ async fn timeouts_crashes_and_refused_requests_are_typed_errors() {
         "{error:?}"
     );
     assert!(started.elapsed().as_secs() < 20);
+    assert_eq!(
+        bench.jobs_left(),
+        0,
+        "a job out of time leaves no folder behind"
+    );
+    assert!(
+        walkdir_names(bench.data.root()).all(|name| name != "input.bin"),
+        "no picked file is left under the data folder"
+    );
 
     let error = bench
         .runner

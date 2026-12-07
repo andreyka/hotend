@@ -122,6 +122,11 @@ pub fn refusal_message(reason: &str) -> &'static str {
 const TOO_LARGE: &str = "That file is too large: choose a picture of at most 64 MB.";
 
 /// Hands the picked bytes to the engine to be drawn again and checks what comes back.
+///
+/// The job folder, which holds the picked bytes as `input.bin`, is the job runner's: it is
+/// removed when the job is done, whether the picture was drawn, refused, the job failed or
+/// it ran out of time. A job that crashed has its folder removed too, and of a `picture` job
+/// the crash record keeps no input (`crate::jobs`). Nothing of the picked file stays.
 pub async fn redraw(
     jobs: &JobRunner,
     scope: &JobScope,
@@ -263,7 +268,7 @@ const NOT_WHOLE: &str = "a drawn file is not whole";
 /// scan's data a byte FF is followed only by 00 or a restart marker, until the end marker,
 /// which is the last two bytes. Any other segment anywhere, such as metadata (APP1 to APP15),
 /// a comment (COM), a progressive frame or a second scan, fails the file.
-fn jpeg_frame(data: &[u8]) -> Result<(u32, u32), &'static str> {
+pub(crate) fn jpeg_frame(data: &[u8]) -> Result<(u32, u32), &'static str> {
     if data.len() < 4 || data[..3] != [0xFF, 0xD8, 0xFF] {
         return Err(NOT_THE_KIND);
     }

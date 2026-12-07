@@ -1191,8 +1191,15 @@ fn keep_crash(
             create(RESTART_FILE, note.to_string().as_bytes())?;
         }
         let mut total = 0u64;
+        // A picture a person picked is never kept, not even for a crash: of a `picture` job
+        // only the request (which names no file of the person) is.
+        let picked = matches!(request, EngineRequest::Picture(_));
         for &(name, ref file) in files {
             let plain = Path::new(name).file_name().is_some_and(|f| f == name);
+            if picked {
+                left_out.push(name.to_owned());
+                continue;
+            }
             if !plain
                 || matches!(
                     name,
@@ -1616,6 +1623,32 @@ mod tests {
             total <= MAX_KEPT_CRASHES as u64 * (MAX_KEPT_CRASH_BYTES + 64 * 1024),
             "{total}"
         );
+    }
+
+    /// A picture a person picked is an input of a `picture` job, but a crash folder never
+    /// holds it.
+    #[test]
+    fn a_crash_folder_never_keeps_a_picked_picture() {
+        let tmp = tempfile::tempdir().unwrap();
+        let crashes = tmp.path().join("crashes");
+        let mut crash = report(&new_id());
+        let request = EngineRequest::Picture(crate::engine::PictureRequest {
+            input_path: "input.bin".into(),
+            side: 1568,
+            fine_side: 2576,
+            preview_side: 384,
+            quality: 88,
+            max_pixels: 40_000_000,
+            max_bytes: 1024 * 1024,
+            fine_max_bytes: 2 * 1024 * 1024,
+            limits: crate::engine::EngineLimits::default(),
+        });
+        let files = vec![("input.bin", JobFile::Bytes(b"invented picture".to_vec()))];
+        keep_crash(&crashes, &mut crash, &request, &files, None);
+        let kept = crash.kept.clone().expect("kept");
+        assert!(kept.join("request.json").is_file());
+        assert!(!kept.join("input.bin").exists());
+        assert_eq!(crash.left_out, ["input.bin"]);
     }
 
     /// The person's device files are an input of the job like any other, but a crash
