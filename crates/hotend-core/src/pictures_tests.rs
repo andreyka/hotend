@@ -84,14 +84,16 @@ fn folder_of(data: &DataDir, report: &str) -> PathBuf {
 }
 
 #[test]
-fn a_report_keeps_the_fine_form_and_preview_once_and_at_most_three() {
+fn a_report_keeps_both_forms_and_the_preview_once_and_at_most_three() {
     let (_tmp, data) = data();
     assert_eq!(count(&data, R1).unwrap(), 0);
     assert!(list(&data, R1).unwrap().is_empty());
     let (a, added) = keep_seed(&data, R1, 1);
     assert!(added);
-    assert_eq!(a.sha256, sha256_hex(&jpeg_head(160, 120, 1)));
-    assert_eq!((a.width, a.height), (160, 120));
+    assert_eq!(a.sha256, sha256_hex(&jpeg_head(96, 72, 1)));
+    assert_eq!(a.fine_sha256, sha256_hex(&jpeg_head(160, 120, 1)));
+    assert_eq!((a.width, a.height), (96, 72));
+    assert_eq!((a.fine_width, a.fine_height), (160, 120));
     let (again, added) = keep_seed(&data, R1, 1);
     assert!(!added);
     assert_eq!(again, a);
@@ -117,32 +119,33 @@ fn a_report_keeps_the_fine_form_and_preview_once_and_at_most_three() {
             .unwrap(),
         png_head(32, 24, 1)
     );
-    // Only the drawn files and the index are kept; the normal form is not.
+    // The three drawn files of each picture and the index.
     let mut names: Vec<String> = std::fs::read_dir(folder_of(&data, R1))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names.len(), 7, "{names:?}");
-    assert!(!names.contains(&format!("{}.jpg", sha256_hex(&jpeg_head(96, 72, 1)))));
+    assert_eq!(names.len(), 10, "{names:?}");
+    assert!(names.contains(&format!("{}.jpg", a.fine_sha256)));
 }
 
 #[test]
-fn a_picture_is_read_back_only_as_the_bytes_its_hash_names() {
+fn the_forms_are_read_back_only_as_the_bytes_their_hashes_name() {
     let (_tmp, data) = data();
     let (a, _) = keep_seed(&data, R1, 1);
-    let (entry, bytes) = read(&data, R1, &a.sha256).unwrap().unwrap();
+    let (entry, drawn) = forms(&data, R1, &a.sha256).unwrap().unwrap();
     assert_eq!(entry, a);
-    assert_eq!(sha256_hex(&bytes), a.sha256);
+    // Byte for byte what was drawn at add.
+    assert_eq!(drawn, redrawn(1));
     // Not with another report, nor by a hash it does not keep.
-    assert!(read(&data, R2, &a.sha256).unwrap().is_none());
-    assert!(read(&data, R1, &"b".repeat(64)).unwrap().is_none());
-    assert!(read(&data, R1, "../index").is_err());
-    assert!(read(&data, "../x", &a.sha256).is_err());
-    // A file that is no longer the bytes its name gives is not read.
-    let file = folder_of(&data, R1).join(format!("{}.jpg", a.sha256));
+    assert!(forms(&data, R2, &a.sha256).unwrap().is_none());
+    assert!(forms(&data, R1, &"b".repeat(64)).unwrap().is_none());
+    assert!(forms(&data, R1, "../index").is_err());
+    assert!(forms(&data, "../x", &a.sha256).is_err());
+    // A form that is no longer the bytes its name gives is not read.
+    let file = folder_of(&data, R1).join(format!("{}.jpg", a.fine_sha256));
     std::fs::write(&file, jpeg_head(160, 120, 9)).unwrap();
-    assert!(read(&data, R1, &a.sha256).unwrap().is_none());
+    assert!(forms(&data, R1, &a.sha256).unwrap().is_none());
     // Nor one at another size than the index gives.
     let (b, _) = keep_seed(&data, R1, 2);
     let mut index = read_index(&folder_of(&data, R1)).unwrap();
@@ -150,9 +153,13 @@ fn a_picture_is_read_back_only_as_the_bytes_its_hash_names() {
         .iter_mut()
         .find(|e| e.sha256 == b.sha256)
         .unwrap()
-        .width = 161;
+        .width = 97;
     write_index(&folder_of(&data, R1), &index).unwrap();
-    assert!(read(&data, R1, &b.sha256).unwrap().is_none());
+    assert!(forms(&data, R1, &b.sha256).unwrap().is_none());
+    // Nor a picture whose preview is gone.
+    let (c, _) = keep_seed(&data, R1, 3);
+    std::fs::remove_file(folder_of(&data, R1).join(format!("{}.preview.png", c.sha256))).unwrap();
+    assert!(forms(&data, R1, &c.sha256).unwrap().is_none());
 }
 
 #[cfg(unix)]
@@ -163,10 +170,10 @@ fn no_link_is_followed() {
     let outside = tempfile::tempdir().unwrap();
     let file = folder_of(&data, R1).join(format!("{}.jpg", a.sha256));
     let target = outside.path().join("elsewhere.jpg");
-    std::fs::write(&target, jpeg_head(160, 120, 1)).unwrap();
+    std::fs::write(&target, jpeg_head(96, 72, 1)).unwrap();
     std::fs::remove_file(&file).unwrap();
     std::os::unix::fs::symlink(&target, &file).unwrap();
-    assert!(read(&data, R1, &a.sha256).unwrap().is_none());
+    assert!(forms(&data, R1, &a.sha256).unwrap().is_none());
     // A report folder that is a link is refused.
     std::os::unix::fs::symlink(outside.path(), folder_of(&data, R2)).unwrap();
     assert!(list(&data, R2).is_err());
@@ -197,6 +204,7 @@ fn files_left_by_a_crash_are_swept_and_removing_leaves_the_rest() {
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].sha256, b.sha256);
     assert!(!dir.join(format!("{}.jpg", a.sha256)).exists());
+    assert!(!dir.join(format!("{}.jpg", a.fine_sha256)).exists());
     assert!(!dir.join(format!("{}.preview.png", a.sha256)).exists());
     assert_eq!(
         remove(&data, R1, &a.sha256).unwrap_err().to_string(),
@@ -216,8 +224,10 @@ fn every_kept_report_file_joins_the_known_set() {
     std::fs::write(folder_of(&data, R2).join(&stray), b"stray").unwrap();
     let expected: std::collections::BTreeSet<String> = [
         a.sha256.clone(),
+        a.fine_sha256.clone(),
         sha256_hex(&png_head(32, 24, 1)),
         b.sha256.clone(),
+        b.fine_sha256.clone(),
         sha256_hex(&png_head(32, 24, 2)),
         "d".repeat(64),
     ]

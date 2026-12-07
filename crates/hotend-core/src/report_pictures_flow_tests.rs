@@ -1,8 +1,8 @@
 //! A person's pictures of a print through the whole core, drawn by the sandboxed engine: a
 //! report keeps at most three, drawn again, never the picked file; "use in chat" takes one
-//! only into a chat of the report's own project, only as the bytes its report's index names,
-//! and the chat keeps forms drawn again from it, never the report's file. No test reaches a
-//! provider; every picture is invented.
+//! only into a chat of the report's own project, only as the forms its report's index names,
+//! checked, copied byte for byte into the chat's own files with no second drawing. No test
+//! reaches a provider; every picture is invented.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -12,6 +12,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::agent::AgentLimits;
+use crate::attachments::Detail;
 use crate::core::{
     AttachmentSource, Core, CoreConfig, CoreError, REPORT_OF_ANOTHER_PROJECT, REPORT_PICTURE_GONE,
 };
@@ -227,13 +228,23 @@ async fn a_report_picture_is_used_only_in_a_chat_of_its_own_project() {
     let entry = crate::attachments::entry(&f.data, &project, &chat, &attachments[0].sha256)
         .unwrap()
         .unwrap();
-    // Drawn again from the report's file: the chat keeps its own forms.
-    assert_eq!(entry.source_sha256, sha256);
-    assert_eq!(entry.name, "lid.png");
-    assert_ne!(entry.sha256, sha256);
-    assert_ne!(entry.fine_sha256, sha256);
+    // The report's forms as they are, byte for byte, in the chat's own files.
+    let report_folder = f.data.root().join("pictures").join(&report);
     let chat_folder = f.data.root().join("attachments").join(&project).join(&chat);
-    assert!(!chat_folder.join(format!("{sha256}.jpg")).exists());
+    assert_eq!(entry.sha256, sha256);
+    assert_eq!(entry.name, "lid.png");
+    assert_eq!(entry.source_sha256, sha256_hex(&png(400, 300)));
+    for file in [
+        format!("{}.jpg", entry.sha256),
+        format!("{}.jpg", entry.fine_sha256),
+        format!("{}.preview.png", entry.sha256),
+    ] {
+        assert_eq!(
+            std::fs::read(chat_folder.join(&file)).unwrap(),
+            std::fs::read(report_folder.join(&file)).unwrap(),
+            "{file}"
+        );
+    }
 
     // Not in a chat of another project.
     let (other, _) = f.reported("box").await;
@@ -273,18 +284,13 @@ async fn a_report_picture_is_used_only_in_a_chat_of_its_own_project() {
         .unwrap_err();
     assert_eq!(invalid(refused), REPORT_PICTURE_GONE);
 
-    // Nor one whose file is no longer the bytes its hash names.
-    let file = f
-        .data
-        .root()
-        .join("pictures")
-        .join(&report)
-        .join(format!("{sha256}.jpg"));
+    // Nor one whose fine form is no longer the bytes its hash names.
+    let file = report_folder.join(format!("{}.jpg", entry.fine_sha256));
     let mut bytes = std::fs::read(&file).unwrap();
     let last = bytes.len() - 3;
     bytes[last] ^= 0x01;
     std::fs::write(&file, &bytes).unwrap();
-    assert_ne!(sha256_hex(&bytes), sha256);
+    assert_ne!(sha256_hex(&bytes), entry.fine_sha256);
     let refused = f
         .core
         .chat_attachment_add_from(
@@ -302,6 +308,17 @@ async fn a_report_picture_is_used_only_in_a_chat_of_its_own_project() {
     // The report's files are in the project's known set, which the egress refuses unless
     // the core put a form into the run.
     let known = crate::attachments::project_known(&f.data, &project).unwrap();
-    assert!(known.contains(&sha256));
     assert!(known.contains(&entry.sha256) && known.contains(&entry.fine_sha256));
+
+    // The chat keeps its own files: neither the altered report form nor removing the
+    // report's picture changes them.
+    f.core.print_picture_remove(&report, &sha256).await.unwrap();
+    assert!(!report_folder.join(format!("{sha256}.jpg")).exists());
+    for detail in [Detail::Normal, Detail::Fine] {
+        assert!(
+            crate::attachments::read_form(&f.data, &project, &chat, &entry, detail)
+                .unwrap()
+                .is_some()
+        );
+    }
 }

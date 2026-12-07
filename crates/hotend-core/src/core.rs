@@ -1030,9 +1030,11 @@ impl Core {
 
     /// `chat_attachment_add` with its source: a picked file as above, or ("use in chat") a
     /// picture kept with a report ([`crate::pictures`]). A report's picture is taken only for
-    /// a chat of the report's own project and only as the bytes its hash names in that
-    /// report's index; it is then drawn again in the sandbox like a picked file, and the chat
-    /// keeps the forms drawn, never the report's file. The audit names the report.
+    /// a chat of the report's own project, and only as the forms drawn when it was added to
+    /// the report, each checked against its hash in that report's index and as a JPEG of its
+    /// pixels alone at the size the index gives; it is not drawn a second time. The chat
+    /// keeps copies of them as its own files, so removing the report's picture later changes
+    /// nothing in the chat. The audit names the report.
     pub async fn chat_attachment_add_from(
         &self,
         project_id: &str,
@@ -1052,7 +1054,7 @@ impl Core {
                     .to_owned(),
             ));
         }
-        let (bytes, name, from_report) = match source {
+        let (drawn, source_sha256, name, from_report) = match source {
             AttachmentSource::Picked(path) => {
                 let path = path.to_path_buf();
                 let (bytes, name) = tokio::task::spawn_blocking(move || {
@@ -1061,7 +1063,19 @@ impl Core {
                 })
                 .await
                 .map_err(|error| CoreError::Setup(error.to_string()))??;
-                (bytes, name, None)
+                let source_sha256 = crate::util::sha256_hex(&bytes);
+                let scope = crate::jobs::JobScope {
+                    project_id: Some(project_id.to_owned()),
+                    ..crate::jobs::JobScope::default()
+                };
+                let drawn = crate::redraw::redraw(
+                    self.inner.modeler.jobs(),
+                    &scope,
+                    bytes,
+                    crate::attachments::SIDES,
+                )
+                .await?;
+                (drawn, source_sha256, name, None)
             }
             AttachmentSource::Report { report_id, sha256 } => {
                 let report = self.picture_report(report_id)?;
@@ -1070,29 +1084,20 @@ impl Core {
                         REPORT_OF_ANOTHER_PROJECT.to_owned(),
                     ));
                 }
+                // The forms drawn when the picture was added to the report, each checked
+                // against its hash and its shape; no second drawing.
                 let (data, id, sha256) = (data.clone(), report.id.clone(), sha256.to_owned());
-                let kept =
-                    tokio::task::spawn_blocking(move || crate::pictures::read(&data, &id, &sha256))
-                        .await
-                        .map_err(|error| CoreError::Setup(error.to_string()))??;
-                let Some((entry, bytes)) = kept else {
+                let kept = tokio::task::spawn_blocking(move || {
+                    crate::pictures::forms(&data, &id, &sha256)
+                })
+                .await
+                .map_err(|error| CoreError::Setup(error.to_string()))??;
+                let Some((entry, drawn)) = kept else {
                     return Err(CoreError::InvalidInput(REPORT_PICTURE_GONE.to_owned()));
                 };
-                (bytes, entry.name, Some(report.id))
+                (drawn, entry.source_sha256, entry.name, Some(report.id))
             }
         };
-        let source_sha256 = crate::util::sha256_hex(&bytes);
-        let scope = crate::jobs::JobScope {
-            project_id: Some(project_id.to_owned()),
-            ..crate::jobs::JobScope::default()
-        };
-        let drawn = crate::redraw::redraw(
-            self.inner.modeler.jobs(),
-            &scope,
-            bytes,
-            crate::attachments::SIDES,
-        )
-        .await?;
         let (project, chat_id_owned) = (project_id.to_owned(), chat.id.clone());
         let (entry, added) = tokio::task::spawn_blocking(move || {
             crate::attachments::keep(&data, &project, &chat_id_owned, drawn, source_sha256, name)
@@ -2438,7 +2443,7 @@ impl Core {
     /// `print_picture_add`: adds a person's own picture of a print to their report of it
     /// ([`crate::pictures`]): the file at `path`, which the person picked in the window's own
     /// file dialog, drawn again in the sandbox like a chat's attachment ([`crate::redraw`]);
-    /// the report keeps the fine form and the preview, at most
+    /// the report keeps both forms and the preview, at most
     /// [`crate::pictures::MAX_PER_REPORT`], the same picture once. The file's name is kept only
     /// in a cleaned one-line form. Audited by hashes and sizes, without the name. Returns the
     /// report's pictures. Nothing is sent anywhere, and the pictures do not reach the

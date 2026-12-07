@@ -3,20 +3,22 @@
 //! A person picks them in the window's own file dialog, at most [`MAX_PER_REPORT`] per
 //! report. Nothing of the picked file is kept as it is: it is drawn again in the sandbox
 //! ([`crate::redraw`], the same drawing as a chat attachment's) and only what the engine
-//! wrote is kept, under `<data>/pictures/<report id>/`:
-//! - `<sha256>.jpg`, the picture at the fine size (2,576 pixels on the long edge at most),
-//!   named by its SHA-256, which is also the picture's id;
+//! wrote is kept, under `<data>/pictures/<report id>/`, the same three files a chat's
+//! attachment has:
+//! - `<sha256>.jpg`, the normal form (1,568 pixels on the long edge at most), named by its
+//!   SHA-256, which is also the picture's id;
+//! - `<fine sha256>.jpg`, the fine form (2,576 pixels at most);
 //! - `<sha256>.preview.png`, the preview the window shows;
 //! - `index.json`, which describes them, written to a temporary file and renamed after the
 //!   files it names.
 //!
 //! The picked file's name is untrusted and kept only cleaned to one plain line. Nothing here
 //! sends a picture anywhere and the pictures do not reach the assistant: a person may use one
-//! in a chat, and then the core draws it again as that chat's own attachment
-//! ([`crate::attachments`]), never handing the assistant this file. Every id is checked
-//! before a path is built from it, no step follows a link, and a picture is read back only as
-//! the bytes its hash names, a JPEG of its pixels alone at the size the index gives. These
-//! folders are given to no sandboxed job.
+//! in a chat, and then the core copies its forms, checked, into that chat's own attachments
+//! ([`crate::attachments`]), so the chat keeps its own files. Every id is checked before a
+//! path is built from it, no step follows a link, and a form is read back only as the bytes
+//! its hash names, a JPEG of its pixels alone at the size the index gives. These folders are
+//! given to no sandboxed job.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -34,7 +36,7 @@ pub const MAX_PER_REPORT: usize = 3;
 const INDEX: &str = "index.json";
 const MAX_INDEX_BYTES: u64 = 1024 * 1024;
 const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024 + 64 * 1024;
-/// The largest kept picture read back: the fine form at its cap.
+/// The largest kept form read back: the fine form at its cap.
 pub const MAX_PICTURE_BYTES: u64 = redraw::MAX_FINE_BYTES;
 
 static INDEX_LOCK: Mutex<()> = Mutex::new(());
@@ -42,11 +44,19 @@ static INDEX_LOCK: Mutex<()> = Mutex::new(());
 /// A picture as the index keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PictureEntry {
-    /// SHA-256 of the kept JPEG; also its file name and the picture's id.
+    /// SHA-256 of the normal form; also its file name and the picture's id.
     pub sha256: String,
     pub bytes: u64,
     pub width: u32,
     pub height: u32,
+    /// SHA-256 of the fine form, also its file name.
+    pub fine_sha256: String,
+    pub fine_bytes: u64,
+    pub fine_width: u32,
+    pub fine_height: u32,
+    pub quality: u8,
+    pub fine_quality: u8,
+    pub fine_subsampling: String,
     pub preview_width: u32,
     pub preview_height: u32,
     /// SHA-256 of the picked file, which is not kept.
@@ -123,7 +133,7 @@ fn read_index(dir: &Path) -> Result<Vec<PictureEntry>, PictureError> {
                 .map_err(|_| invalid("the list of this report's pictures is damaged"))?;
             Ok(entries
                 .into_iter()
-                .filter(|e| is_sha256(&e.sha256))
+                .filter(|e| is_sha256(&e.sha256) && is_sha256(&e.fine_sha256))
                 .collect())
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -143,6 +153,7 @@ fn sweep(dir: &Path, entries: &[PictureEntry]) -> Result<(), PictureError> {
     let mut named: std::collections::BTreeSet<String> = std::iter::once(INDEX.to_owned()).collect();
     for entry in entries {
         named.insert(picture_file(&entry.sha256));
+        named.insert(picture_file(&entry.fine_sha256));
         named.insert(preview_file(&entry.sha256));
     }
     let listing = match std::fs::read_dir(dir) {
@@ -172,7 +183,7 @@ pub fn count(data: &DataDir, report_id: &str) -> Result<usize, PictureError> {
     Ok(read_index(&dir)?.len())
 }
 
-/// Keeps a picture drawn again with a report: its fine form and its preview. The same
+/// Keeps a picture drawn again with a report: its two forms and its preview. The same
 /// picture twice is kept once; a fourth is refused. Returns the entry kept (or already there)
 /// and whether it is new.
 pub fn keep(
@@ -186,7 +197,7 @@ pub fn keep(
     let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = read_index(&dir)?;
     sweep(&dir, &entries)?;
-    if let Some(entry) = entries.iter().find(|e| e.sha256 == drawn.fine.sha256) {
+    if let Some(entry) = entries.iter().find(|e| e.sha256 == drawn.normal.sha256) {
         return Ok((entry.clone(), false));
     }
     if entries.len() >= MAX_PER_REPORT {
@@ -197,18 +208,29 @@ pub fn keep(
     std::fs::create_dir_all(&dir)?;
     // The files first, the index last: a crash in between leaves files no index names.
     write_whole(
+        &dir.join(picture_file(&drawn.normal.sha256)),
+        &drawn.normal.bytes,
+    )?;
+    write_whole(
         &dir.join(picture_file(&drawn.fine.sha256)),
         &drawn.fine.bytes,
     )?;
     write_whole(
-        &dir.join(preview_file(&drawn.fine.sha256)),
+        &dir.join(preview_file(&drawn.normal.sha256)),
         &drawn.preview.bytes,
     )?;
     let entry = PictureEntry {
-        sha256: drawn.fine.sha256.clone(),
-        bytes: drawn.fine.bytes.len() as u64,
-        width: drawn.fine.width,
-        height: drawn.fine.height,
+        sha256: drawn.normal.sha256.clone(),
+        bytes: drawn.normal.bytes.len() as u64,
+        width: drawn.normal.width,
+        height: drawn.normal.height,
+        fine_sha256: drawn.fine.sha256.clone(),
+        fine_bytes: drawn.fine.bytes.len() as u64,
+        fine_width: drawn.fine.width,
+        fine_height: drawn.fine.height,
+        quality: drawn.quality,
+        fine_quality: drawn.fine_quality,
+        fine_subsampling: drawn.fine_subsampling,
         preview_width: drawn.preview.width,
         preview_height: drawn.preview.height,
         source_sha256,
@@ -248,14 +270,29 @@ pub fn list(data: &DataDir, report_id: &str) -> Result<Vec<PersonPicture>, Pictu
     Ok(shown)
 }
 
-/// One kept picture of a report and its bytes, read and checked: `None` when the report keeps
-/// none by that hash, or its file is gone, a link, too large, no longer the bytes the hash
-/// names, or not a JPEG of its pixels alone at the size the index gives.
-pub fn read(
+/// One form of a picture, read and checked: `None` when its file is gone, a link, too large,
+/// no longer the bytes its hash names, or not a JPEG of its pixels alone at `size`.
+fn read_form(dir: &Path, sha256: &str, size: (u32, u32)) -> Option<redraw::Drawn> {
+    let bytes = read_capped(&dir.join(picture_file(sha256)), MAX_PICTURE_BYTES).ok()?;
+    (sha256_hex(&bytes) == sha256 && redraw::jpeg_frame(&bytes) == Ok(size)).then(|| {
+        redraw::Drawn {
+            sha256: sha256.to_owned(),
+            bytes,
+            width: size.0,
+            height: size.1,
+        }
+    })
+}
+
+/// A kept picture of a report as it was drawn at add, its two forms and its preview read
+/// and checked, for a chat to keep as its own attachment: `None` when the report keeps none
+/// by that hash, or a form fails [`read_form`], or the preview is gone, too large or not the
+/// PNG the index describes.
+pub fn forms(
     data: &DataDir,
     report_id: &str,
     sha256: &str,
-) -> Result<Option<(PictureEntry, Vec<u8>)>, PictureError> {
+) -> Result<Option<(PictureEntry, Redrawn)>, PictureError> {
     if !is_sha256(sha256) {
         return Err(invalid("a picture is named by a SHA-256; this is not one"));
     }
@@ -264,15 +301,39 @@ pub fn read(
     let Some(entry) = read_index(&dir)?.into_iter().find(|e| e.sha256 == sha256) else {
         return Ok(None);
     };
-    match read_capped(&dir.join(picture_file(sha256)), MAX_PICTURE_BYTES) {
-        Ok(bytes)
-            if sha256_hex(&bytes) == sha256
-                && redraw::jpeg_frame(&bytes) == Ok((entry.width, entry.height)) =>
-        {
-            Ok(Some((entry, bytes)))
-        }
-        Ok(_) | Err(_) => Ok(None),
+    let Some(normal) = read_form(&dir, &entry.sha256, (entry.width, entry.height)) else {
+        return Ok(None);
+    };
+    let Some(fine) = read_form(
+        &dir,
+        &entry.fine_sha256,
+        (entry.fine_width, entry.fine_height),
+    ) else {
+        return Ok(None);
+    };
+    let Ok(preview) = read_capped(&dir.join(preview_file(&entry.sha256)), MAX_PREVIEW_BYTES) else {
+        return Ok(None);
+    };
+    let preview_size = (entry.preview_width, entry.preview_height);
+    if redraw::png_size(&preview) != Some(preview_size) {
+        return Ok(None);
     }
+    let drawn = Redrawn {
+        normal,
+        fine,
+        preview: redraw::Drawn {
+            sha256: sha256_hex(&preview),
+            bytes: preview,
+            width: preview_size.0,
+            height: preview_size.1,
+        },
+        source_format: entry.source_format.clone(),
+        animated: entry.animated,
+        quality: entry.quality,
+        fine_quality: entry.fine_quality,
+        fine_subsampling: entry.fine_subsampling.clone(),
+    };
+    Ok(Some((entry, drawn)))
 }
 
 /// Removes a picture of a report: its line of the index first, then its files (a link: the
@@ -289,7 +350,11 @@ pub fn remove(data: &DataDir, report_id: &str, sha256: &str) -> Result<PictureEn
     };
     let entry = entries.remove(at);
     write_index(&dir, &entries)?;
-    for file in [picture_file(sha256), preview_file(sha256)] {
+    for file in [
+        picture_file(sha256),
+        picture_file(&entry.fine_sha256),
+        preview_file(sha256),
+    ] {
         match std::fs::remove_file(dir.join(file)) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
