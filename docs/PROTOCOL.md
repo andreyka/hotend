@@ -43,6 +43,12 @@ Every file path a child reports is relative to its job folder; the core rejects 
       slice/<profile-hash>/         slicer inputs and outputs
       slicer-project/<plate>-<plan>/  editable Bambu Studio project and its test slice (8.2)
   jobs/<job-id>/                    scratch folder of one sandboxed job; deleted after import
+  jobs/camera-<random>/             scratch folder of one decode of a camera still (input.h264,
+                                    frame.png); deleted when the decode returns
+  codecs/openh264/                  the camera's video decoder, Cisco's
+                                    libopenh264-2.7.0-linux64.8.so, only after the person fetched
+                                    it; used only while its SHA-256 is the one pinned in
+                                    `hotend_core::camera`
   handoff/                          sliced files placed for Bambu Connect (section 9)
   hotend.lock                       empty; every open core holds a shared lock on it
   calibration/<printer-id>.json     calibration table (section 4.2)
@@ -3448,6 +3454,15 @@ words such as `the lease folder is open to other users`, and the same reason is 
 `limitations`). The probe creates and claims nothing; whether a policy reaches the lease folder
 is decided at each launch. `hotend doctor` shows it as the row `sandbox.cpu_leases`: `ok` when
 on, `info` with the reason when off (not a fault: the jobs then start on the same CPUs).
+`hotend doctor` also shows the row `camera.helper` (`info`, never required): whether the camera's
+decode helper `hotend-decode` sits next to `hotend`. A release build looks for it nowhere else; a
+debug build also takes its path from `HOTEND_DECODE_BIN`. The helper runs under the `decoder`
+profile as `hotend-decode <library> <job folder>` with the library and the helper as its only
+`--ro` paths. It reads `input.h264` and writes `frame.png`. Its exit codes are a closed list:
+0 decoded, 2 called wrongly, 10 no whole picture in the input, 11 the decoder refused the input,
+12 the library was refused, 13 larger than 4096 pixels on a side. The core reads `frame.png`
+(at most 64 MB, a regular file, its PNG header at most 4096 pixels on a side) and hands it to the
+redraw as a picked picture.
 `hotend_sandbox::probe()` returns the same as a struct.
 Linux needs Landlock ABI 3 (kernel 6.2) and seccomp; macOS is implemented but untested and off by
 default (`HOTEND_SANDBOX_MACOS_UNTESTED=1` turns it on); Windows returns `NotSupported`. The

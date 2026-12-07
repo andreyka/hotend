@@ -150,6 +150,7 @@ pub async fn report(options: DoctorOptions) -> DoctorReport {
     }
     let slicers = slicers(&mut checks, options.slicers).await;
     printer(&mut checks);
+    checks.push(camera_check(crate::camera::helper_path().is_ok()));
     secrets(&mut checks).await;
     let ok = !checks
         .iter()
@@ -798,6 +799,31 @@ fn printer(checks: &mut Vec<DoctorCheck>) {
     ));
 }
 
+/// Whether the camera's decode helper sits beside `hotend`. The video decoder itself is
+/// fetched only on the person's press in Settings, so it is not looked for here.
+fn camera_check(helper_found: bool) -> DoctorCheck {
+    if helper_found {
+        DoctorCheck::new(
+            "camera.helper",
+            "camera decode helper",
+            DoctorStatus::Info,
+            "`hotend-decode` sits next to `hotend`; the camera's video decoder is fetched              only when you press for it in Settings",
+        )
+    } else {
+        DoctorCheck::new(
+            "camera.helper",
+            "camera decode helper",
+            DoctorStatus::Info,
+            "`hotend-decode` is not next to `hotend`: the camera cannot take pictures",
+        )
+        .fix(if cfg!(debug_assertions) {
+            "build it with `cargo build --workspace` (a debug build also takes its path from              HOTEND_DECODE_BIN)"
+        } else {
+            "install `hotend-decode` next to `hotend`; a release build looks for it nowhere              else"
+        })
+    }
+}
+
 // ---- secret stores ---------------------------------------------------------------------
 
 /// Whether a provider's key is set in one secret store.
@@ -1039,6 +1065,24 @@ mod tests {
         assert!(installed.contains("install Hotend again"), "{installed}");
         assert!(!installed.contains("setup-wsl") && !installed.contains("uv sync"));
         assert!(python_fix(true).contains("scripts/setup-wsl.sh"));
+    }
+
+    #[test]
+    fn the_camera_row_says_whether_the_decode_helper_is_there_and_never_fails() {
+        let found = camera_check(true);
+        let missing = camera_check(false);
+        for check in [&found, &missing] {
+            assert_eq!(
+                (check.id.as_str(), check.status, check.required),
+                ("camera.helper", DoctorStatus::Info, false)
+            );
+        }
+        assert!(found.detail.contains("sits next to"), "{}", found.detail);
+        assert!(
+            missing.detail.contains("cannot take pictures"),
+            "{}",
+            missing.detail
+        );
     }
 
     #[test]

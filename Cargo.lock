@@ -2041,6 +2041,7 @@ dependencies = [
  "jsonschema",
  "keyring",
  "libc",
+ "png",
  "reqwest",
  "rusqlite",
  "serde",

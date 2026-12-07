@@ -1,0 +1,471 @@
+//! The camera's video decoder and the decode of one still.
+//!
+//! The decoder is Cisco's OpenH264 library, which the person fetches on their own press
+//! (`camera_decoder_fetch`): nothing in Hotend's repository, installer or tests carries it.
+//! It sits at `<data>/codecs/openh264/` under the one file name pinned here, and before every
+//! use its SHA-256 is compared with the one pinned here; a file that differs is not used.
+//!
+//! A still (the parameter sets and one key picture from `hotend_printer::lan::still`) is
+//! decoded by the helper `hotend-decode`, a small program of its own beside the sandbox
+//! launcher, run in the sandbox's `decoder` profile: no network, no other process, it reads
+//! its job folder and the library file only, and writes its job folder only. It writes one
+//! PNG. The core reads that file under a byte cap and checks its header, then hands it to
+//! the redraw (`crate::redraw`) as if a person had picked it: the engine draws it again in
+//! its own sandbox and the core checks that result as it checks any picked picture. So a
+//! camera still leaves through the same redraw and checks as a person's picture.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use hotend_sandbox::{Policy, Profile};
+
+use crate::paths::DataDir;
+use crate::util::sha256_hex;
+
+/// The decoder's file name, as Cisco publishes it for Linux x86-64 (release 2.7.0).
+pub const OPENH264_FILE: &str = "libopenh264-2.7.0-linux64.8.so";
+/// The SHA-256 of that file, unpacked: Cisco's published value for it.
+pub const OPENH264_SHA256: &str =
+    "1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3";
+/// The helper's name, beside the sandbox launcher.
+pub const HELPER: &str = "hotend-decode";
+/// In a debug build, a path that replaces the helper (the tests' stand-in). A release build
+/// ignores it.
+pub const HELPER_ENV: &str = "HOTEND_DECODE_BIN";
+/// The largest still handed to the helper.
+pub const MAX_STILL_BYTES: usize = 4 * 1024 * 1024;
+/// The largest picture the helper may write back, and the largest side it may have.
+pub const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_SIDE: u32 = 4096;
+/// How long the core waits for the helper, beyond which the launcher has ended it already.
+const WAIT: Duration = Duration::from_secs(20);
+
+/// The helper's exit codes, a closed list. `hotend-decode` defines the same numbers.
+pub mod exit {
+    /// A picture was decoded and written as `frame.png`.
+    pub const DECODED: i32 = 0;
+    /// The input held no whole picture.
+    pub const NO_PICTURE: i32 = 10;
+    /// The decoder refused the input.
+    pub const DECODER_REFUSED: i32 = 11;
+    /// The library could not be loaded, or is not one the helper accepts.
+    pub const LIBRARY_REFUSED: i32 = 12;
+    /// The picture is larger than [`super::MAX_SIDE`] on a side.
+    pub const TOO_LARGE: i32 = 13;
+    /// The helper was called wrongly, or could not read or write its job folder.
+    pub const USAGE: i32 = 2;
+}
+
+/// Where the decoder stands on this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecoderStatus {
+    /// Not fetched yet.
+    NotFetched,
+    /// Fetched, and its SHA-256 is the pinned one.
+    Ready,
+    /// A file is there whose SHA-256 is not the pinned one: it is not used.
+    Differs,
+    /// No decoder is pinned for this system yet (only Linux x86-64 is).
+    NotAvailable,
+}
+
+/// Whether a decoder is pinned for the system Hotend runs on.
+pub const fn available_here() -> bool {
+    cfg!(all(target_os = "linux", target_arch = "x86_64"))
+}
+
+/// `<data>/codecs/openh264/`.
+pub fn decoder_dir(data: &DataDir) -> PathBuf {
+    data.root().join("codecs").join("openh264")
+}
+
+/// `<data>/codecs/openh264/libopenh264-2.7.0-linux64.8.so`.
+pub fn decoder_path(data: &DataDir) -> PathBuf {
+    decoder_dir(data).join(OPENH264_FILE)
+}
+
+/// Where the decoder stands: the file is hashed now.
+pub fn decoder_status(data: &DataDir) -> DecoderStatus {
+    if !available_here() {
+        return DecoderStatus::NotAvailable;
+    }
+    status_of(&decoder_path(data), OPENH264_SHA256)
+}
+
+/// The status of the file at `path` against the SHA-256 `expected`.
+fn status_of(path: &Path, expected: &str) -> DecoderStatus {
+    match std::fs::symlink_metadata(path) {
+        Err(_) => DecoderStatus::NotFetched,
+        Ok(meta) if !meta.is_file() => DecoderStatus::Differs,
+        Ok(_) => match file_sha256(path) {
+            Some(sha) if sha == expected => DecoderStatus::Ready,
+            _ => DecoderStatus::Differs,
+        },
+    }
+}
+
+fn file_sha256(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > 16 * 1024 * 1024 {
+        return None;
+    }
+    std::fs::read(path).ok().map(|bytes| sha256_hex(&bytes))
+}
+
+/// Why a still was not decoded. Each says a plain sentence; none names a path.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DecodeError {
+    #[error("the video decoder is not fetched")]
+    NotFetched,
+    #[error("the video decoder's file is not the one Hotend expects, so it is not used")]
+    Differs,
+    #[error("no video decoder is available for this system yet")]
+    NotAvailable,
+    #[error("the decode helper is missing from this installation")]
+    NoHelper,
+    #[error("the still is larger than Hotend decodes")]
+    StillTooLarge,
+    #[error("the camera's picture held no whole picture")]
+    NoPicture,
+    #[error("the decoder could not read the camera's picture")]
+    DecoderRefused,
+    #[error("the decoder library could not be loaded")]
+    LibraryRefused,
+    #[error("the camera's picture is larger than Hotend takes")]
+    TooLarge,
+    #[error("the decode helper could not be run safely: {0}")]
+    Sandbox(String),
+    #[error("the decode helper stopped at its limits")]
+    Limits,
+    #[error("the decode helper failed")]
+    Failed,
+    #[error("the decode helper's picture is not what was asked for: {0}")]
+    Untrusted(&'static str),
+}
+
+/// The helper: in a debug build [`HELPER_ENV`] when set, else beside the current executable.
+pub fn helper_path() -> Result<PathBuf, DecodeError> {
+    if cfg!(debug_assertions)
+        && let Some(path) = std::env::var_os(HELPER_ENV).filter(|p| !p.is_empty())
+    {
+        let path = PathBuf::from(path);
+        return if path.is_file() {
+            Ok(path)
+        } else {
+            Err(DecodeError::NoHelper)
+        };
+    }
+    let exe = std::env::current_exe().map_err(|_| DecodeError::NoHelper)?;
+    let name = format!("{HELPER}{}", std::env::consts::EXE_SUFFIX);
+    let beside = exe.parent().map(|dir| dir.join(&name));
+    match beside {
+        Some(path) if path.is_file() => Ok(path),
+        _ => Err(DecodeError::NoHelper),
+    }
+}
+
+/// The decoder file to use: there, and its SHA-256 the pinned one, checked now.
+pub fn checked_decoder(data: &DataDir) -> Result<PathBuf, DecodeError> {
+    match decoder_status(data) {
+        DecoderStatus::Ready => Ok(decoder_path(data)),
+        DecoderStatus::NotFetched => Err(DecodeError::NotFetched),
+        DecoderStatus::Differs => Err(DecodeError::Differs),
+        DecoderStatus::NotAvailable => Err(DecodeError::NotAvailable),
+    }
+}
+
+/// Decodes one still (Annex B bytes) into PNG bytes with the helper in the sandbox. The job
+/// folder is a new one under `<data>/jobs/` and is removed when this returns.
+pub async fn decode_still(
+    data: &DataDir,
+    helper: &Path,
+    still: &[u8],
+) -> Result<Vec<u8>, DecodeError> {
+    if still.len() > MAX_STILL_BYTES {
+        return Err(DecodeError::StillTooLarge);
+    }
+    let library = checked_decoder(data)?;
+    decode_with(&library, &data.jobs_dir(), helper, still).await
+}
+
+/// [`decode_still`] with a library already checked.
+async fn decode_with(
+    library: &Path,
+    jobs: &Path,
+    helper: &Path,
+    still: &[u8],
+) -> Result<Vec<u8>, DecodeError> {
+    if still.len() > MAX_STILL_BYTES {
+        return Err(DecodeError::StillTooLarge);
+    }
+    let job = tempfile::Builder::new()
+        .prefix("camera-")
+        .tempdir_in(jobs)
+        .map_err(|_| DecodeError::Failed)?;
+    let job_path = job.path().to_path_buf();
+    std::fs::write(job_path.join("input.h264"), still).map_err(|_| DecodeError::Failed)?;
+    let policy = Policy::new(Profile::Decoder, &job_path)
+        .read_only(library)
+        .read_only(helper);
+    let command =
+        hotend_sandbox::command(&policy, helper, [library.as_os_str(), job_path.as_os_str()])
+            .map_err(|e| DecodeError::Sandbox(sandbox_class(&e)))?;
+    let mut command = tokio::process::Command::from(command);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(WAIT, command.status())
+        .await
+        .map_err(|_| DecodeError::Limits)?
+        .map_err(|_| DecodeError::Failed)?;
+    match status.code() {
+        Some(exit::DECODED) => {}
+        Some(exit::NO_PICTURE) => return Err(DecodeError::NoPicture),
+        Some(exit::DECODER_REFUSED) => return Err(DecodeError::DecoderRefused),
+        Some(exit::LIBRARY_REFUSED) => return Err(DecodeError::LibraryRefused),
+        Some(exit::TOO_LARGE) => return Err(DecodeError::TooLarge),
+        Some(hotend_sandbox::error::EXIT_LIMIT | hotend_sandbox::error::EXIT_WALL_CLOCK) => {
+            return Err(DecodeError::Limits);
+        }
+        Some(hotend_sandbox::error::EXIT_SANDBOX_FAILED) => {
+            return Err(DecodeError::Sandbox(
+                "the sandbox could not be set up".into(),
+            ));
+        }
+        _ => return Err(DecodeError::Failed),
+    }
+    let frame = read_capped(&job_path.join("frame.png"), MAX_FRAME_BYTES).ok_or(
+        DecodeError::Untrusted("the picture could not be read whole"),
+    )?;
+    let (width, height) = crate::redraw::png_size(&frame)
+        .ok_or(DecodeError::Untrusted("the picture is not a PNG"))?;
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+        return Err(DecodeError::Untrusted("the picture's size is out of range"));
+    }
+    drop(job);
+    Ok(frame)
+}
+
+/// A regular file of at most `cap` bytes, never through a link.
+fn read_capped(path: &Path, cap: u64) -> Option<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > cap {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    (bytes.len() as u64 <= cap).then_some(bytes)
+}
+
+fn sandbox_class(error: &hotend_sandbox::SandboxError) -> String {
+    match error {
+        hotend_sandbox::SandboxError::LauncherNotFound { .. } => {
+            "the sandbox launcher is missing".to_owned()
+        }
+        _ => "the sandbox refused the job".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    /// A PNG of 2 x 1 pixels, as the png crate writes it: signature, IHDR, IDAT, IEND.
+    fn tiny_png() -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, 2, 1);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
+        }
+        out
+    }
+
+    /// `bytes` as printf octal escapes, for a script that writes them without starting any
+    /// other program.
+    fn octal(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("\\{b:03o}")).collect()
+    }
+
+    /// A stand-in helper: a shell script that uses built-ins only, so it stays one process.
+    /// It checks it was called with the library and a job folder holding `input.h264`, then
+    /// runs `body`.
+    fn stand_in(dir: &Path, body: &str) -> PathBuf {
+        let path = dir.join("hotend-decode");
+        let script = format!(
+            "#!/bin/sh\n[ $# -eq 2 ] || exit 2\n[ -f \"$1\" ] || exit 2\n\
+             [ -f \"$2/input.h264\" ] || exit 2\ncd \"$2\" || exit 2\n{body}\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    struct Setup {
+        _tmp: tempfile::TempDir,
+        library: PathBuf,
+        jobs: PathBuf,
+        tools: PathBuf,
+    }
+
+    fn setup() -> Setup {
+        crate::testutil::ensure_launcher();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let library = root.join("libmadeup.so");
+        std::fs::write(&library, b"not a library").unwrap();
+        let jobs = root.join("jobs");
+        let tools = root.join("tools");
+        std::fs::create_dir_all(&jobs).unwrap();
+        std::fs::create_dir_all(&tools).unwrap();
+        Setup {
+            _tmp: tmp,
+            library,
+            jobs,
+            tools,
+        }
+    }
+
+    /// Without a usable sandbox these tests prove nothing: they fail, unless
+    /// `HOTEND_TEST_ALLOW_SKIP=1`, when they are skipped with the reason.
+    fn sandbox_usable(test: &str) -> bool {
+        crate::testutil::ensure_launcher();
+        let problem = match hotend_sandbox::probe() {
+            Ok(report) if report.usable => return true,
+            Ok(report) => format!("the sandbox is not usable here: {:?}", report.reason),
+            Err(error) => error.to_string(),
+        };
+        if std::env::var_os("HOTEND_TEST_ALLOW_SKIP").is_some_and(|v| v == "1") {
+            println!("SKIPPED {test}: {problem}");
+            return false;
+        }
+        panic!("{test} needs a usable sandbox: {problem}");
+    }
+
+    async fn decode(setup: &Setup, body: &str) -> Result<Vec<u8>, DecodeError> {
+        let helper = stand_in(&setup.tools, body);
+        decode_with(&setup.library, &setup.jobs, &helper, b"\0\0\0\x01\x67").await
+    }
+
+    #[test]
+    fn the_status_is_read_from_the_file_and_its_hash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(OPENH264_FILE);
+        assert_eq!(status_of(&path, OPENH264_SHA256), DecoderStatus::NotFetched);
+        std::fs::write(&path, b"made up").unwrap();
+        assert_eq!(status_of(&path, OPENH264_SHA256), DecoderStatus::Differs);
+        assert_eq!(
+            status_of(&path, &sha256_hex(b"made up")),
+            DecoderStatus::Ready
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(status_of(&path, OPENH264_SHA256), DecoderStatus::Differs);
+    }
+
+    #[test]
+    fn a_decoder_file_that_differs_is_not_used_and_nothing_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = DataDir::resolve(Some(&tmp.path().join("d"))).unwrap();
+        std::fs::create_dir_all(decoder_dir(&data)).unwrap();
+        std::fs::write(decoder_path(&data), b"another file").unwrap();
+        let expected = if available_here() {
+            DecodeError::Differs
+        } else {
+            DecodeError::NotAvailable
+        };
+        assert_eq!(checked_decoder(&data), Err(expected));
+    }
+
+    #[tokio::test]
+    async fn the_helpers_picture_is_returned_and_its_job_folder_removed() {
+        if !sandbox_usable("the_helpers_picture_is_returned_and_its_job_folder_removed") {
+            return;
+        }
+        let setup = setup();
+        let png = tiny_png();
+        let body = format!("printf '{}' > frame.png\nexit 0", octal(&png));
+        assert_eq!(decode(&setup, &body).await, Ok(png));
+        assert_eq!(std::fs::read_dir(&setup.jobs).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn each_exit_code_of_the_helper_is_its_own_refusal() {
+        if !sandbox_usable("each_exit_code_of_the_helper_is_its_own_refusal") {
+            return;
+        }
+        let setup = setup();
+        for (code, error) in [
+            (exit::NO_PICTURE, DecodeError::NoPicture),
+            (exit::DECODER_REFUSED, DecodeError::DecoderRefused),
+            (exit::LIBRARY_REFUSED, DecodeError::LibraryRefused),
+            (exit::TOO_LARGE, DecodeError::TooLarge),
+            (exit::USAGE, DecodeError::Failed),
+            (77, DecodeError::Failed),
+        ] {
+            assert_eq!(decode(&setup, &format!("exit {code}")).await, Err(error));
+        }
+        assert_eq!(std::fs::read_dir(&setup.jobs).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_picture_that_is_not_a_png_or_is_too_large_is_not_taken() {
+        if !sandbox_usable("a_picture_that_is_not_a_png_or_is_too_large_is_not_taken") {
+            return;
+        }
+        let setup = setup();
+        assert!(matches!(
+            decode(&setup, "printf 'GIF89a' > frame.png\nexit 0").await,
+            Err(DecodeError::Untrusted(_))
+        ));
+        assert!(matches!(
+            decode(&setup, "exit 0").await,
+            Err(DecodeError::Untrusted(_))
+        ));
+        // A PNG header that claims 5000 x 1 pixels.
+        let mut png = tiny_png();
+        png[16..20].copy_from_slice(&5000u32.to_be_bytes());
+        let body = format!("printf '{}' > frame.png\nexit 0", octal(&png));
+        assert!(matches!(
+            decode(&setup, &body).await,
+            Err(DecodeError::Untrusted(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_helper_that_starts_another_program_is_stopped() {
+        if !sandbox_usable("a_helper_that_starts_another_program_is_stopped") {
+            return;
+        }
+        let setup = setup();
+        // `cat` and `sleep` are programs of their own: starting them is a second process.
+        let result = decode(
+            &setup,
+            "/bin/cat input.h264 > frame.png; /bin/sleep 2; exit 0",
+        )
+        .await;
+        assert!(
+            matches!(result, Err(DecodeError::Limits | DecodeError::Failed)),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_still_over_the_cap_is_refused_before_anything_runs() {
+        let setup = setup();
+        let helper = setup.tools.join("never-written");
+        let big = vec![0u8; MAX_STILL_BYTES + 1];
+        assert_eq!(
+            decode_with(&setup.library, &setup.jobs, &helper, &big).await,
+            Err(DecodeError::StillTooLarge)
+        );
+    }
+}
