@@ -99,6 +99,12 @@ export function CameraCardView({
         {camera.enabled ? H.camera.on : H.camera.off}
       </p>
       {camera.enabled ? (
+        <div className="space-y-1" data-testid="camera-notes">
+          <p className="t-ui max-w-[68ch] text-app-text-2">{H.camera.liveView}</p>
+          <p className="t-ui max-w-[68ch] text-app-text-2">{H.camera.room}</p>
+        </div>
+      ) : null}
+      {camera.enabled ? (
         // Shown the moment the camera is switched on: where its pictures would go.
         <div className="space-y-2 border-t border-app-line pt-3" data-testid="camera-ai">
           <label className="t-ui-strong flex items-center gap-3">

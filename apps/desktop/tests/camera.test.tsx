@@ -43,11 +43,14 @@ describe("the camera card", () => {
     const { rerender } = render(<CameraCardView camera={OFF} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />);
     expect(screen.getByTestId("camera-state").textContent).toBe(H.camera.off);
     expect(screen.queryByTestId("camera-ai")).toBeNull();
+    expect(screen.queryByTestId("camera-notes")).toBeNull();
     expect(screen.queryByTestId("camera-take")).toBeNull();
     fireEvent.click(screen.getByTestId("camera-switch"));
     expect(act.change).toHaveBeenCalledWith({ ...OFF, enabled: true });
     rerender(<CameraCardView camera={{ ...OFF, enabled: true }} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />);
     expect(screen.getByTestId("camera-ai-state").textContent).toBe(H.camera.aiOn("Anthropic", "claude-opus-5-5", 5));
+    // Switched on: the printer must offer its live view, and the pictures may show the room.
+    expect(screen.getByTestId("camera-notes").textContent).toBe(H.camera.liveView + H.camera.room);
     rerender(<CameraCardView camera={{ ...OFF, enabled: true }} decoder={decoder("not_fetched")} provider={null} linked actions={act} />);
     expect(screen.getByTestId("camera-ai-state").textContent).toBe(H.camera.aiNoModel);
     rerender(

@@ -457,6 +457,21 @@ pub fn remove_all(data: &DataDir, job_id: &str) -> Result<usize, StillError> {
     Ok(record.stills.len())
 }
 
+/// Removes the stills and records of every print job named, for a delete of what they
+/// belong to (a project's delete must call this with its jobs: camera pictures may show the
+/// room around the printer and must not outlive their print). A name that is not a Hotend
+/// id is refused before anything is removed. Returns how many stills the records named.
+pub fn remove_for_jobs(data: &DataDir, job_ids: &[String]) -> Result<usize, StillError> {
+    if job_ids.iter().any(|id| !is_valid_id(id)) {
+        return Err(invalid("a print job id is a Hotend id; this one is not"));
+    }
+    let mut removed = 0;
+    for job_id in job_ids {
+        removed += remove_all(data, job_id)?;
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 #[path = "camera_stills_tests.rs"]
 mod tests;

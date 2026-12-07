@@ -237,6 +237,9 @@ export const H = {
     title: "Camera",
     why: "Hotend can look at your prints through the printer's own camera, over your own network. It never pauses, stops or changes a print.",
     use: "Use the printer's camera",
+    liveView:
+      "The printer must offer its camera's live view to your local network: that is a setting on the printer itself. When it is off, a picture fails with a line saying the camera did not answer.",
+    room: "The pictures can show part of the room around the printer. They stay on this computer, in Hotend's data folder under camera, one folder per print; delete them below a print, or remove that folder.",
     off: "Off. Hotend takes no pictures.",
     on: "On. During a print Hotend followed, it takes a picture after the first layer, now and then while it prints, at the last layer and at the end, and keeps them with the print on this computer.",
     aiCheck: "AI check of the pictures",

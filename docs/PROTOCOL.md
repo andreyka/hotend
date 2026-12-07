@@ -3484,6 +3484,12 @@ under `<data>/camera/<job id>/`, at most 64 per print, apart from a report's own
 Every check-in is audited (kind `camera`, name `still`: the job, the moment, the layer and,
 for a failure, why). Hotend never pauses, stops or changes a print because of the camera.
 The printer's own timelapse file is not fetched.
+
+Camera pictures can show part of the room around the printer, so they never outlive what
+they belong to: `print_camera_pictures_delete` removes a print's, and whatever deletes print
+jobs (a project's delete, when Hotend has one) must call `camera_stills::remove_for_jobs`
+with those jobs. Hotend has no project delete and no data reset today; removing the data
+folder, or its `camera/` folder, by hand removes every camera picture.
 `hotend_sandbox::probe()` returns the same as a struct.
 Linux needs Landlock ABI 3 (kernel 6.2) and seccomp; macOS is implemented but untested and off by
 default (`HOTEND_SANDBOX_MACOS_UNTESTED=1` turns it on); Windows returns `NotSupported`. The

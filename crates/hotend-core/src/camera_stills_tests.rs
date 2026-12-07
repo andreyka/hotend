@@ -329,3 +329,28 @@ fn a_damaged_record_is_said_so_and_can_still_be_removed() {
     assert_eq!(remove_all(&data, J1).unwrap(), 0);
     assert!(!data.root().join("camera").join(J1).exists());
 }
+
+#[test]
+fn the_stills_of_the_jobs_named_are_removed_and_a_bad_name_removes_nothing() {
+    let (_dir, data) = data();
+    const J3: &str = "00000000-0000-4000-8000-0000000000b3";
+    keep(&data, &request(J1, Moment::FirstLayer, 2), &redrawn(1)).unwrap();
+    keep(&data, &request(J2, Moment::FirstLayer, 2), &redrawn(2)).unwrap();
+    keep(&data, &request(J2, Moment::End, 9), &redrawn(3)).unwrap();
+    keep(&data, &request(J3, Moment::End, 9), &redrawn(4)).unwrap();
+    let bad = [J1.to_owned(), "../camera".to_owned()];
+    assert!(matches!(
+        remove_for_jobs(&data, &bad),
+        Err(StillError::Invalid(_))
+    ));
+    assert_eq!(list(&data, J1).unwrap().stills.len(), 1, "nothing removed");
+    let named = [J1.to_owned(), J2.to_owned()];
+    assert_eq!(remove_for_jobs(&data, &named).unwrap(), 3);
+    assert!(!data.root().join("camera").join(J1).exists());
+    assert!(!data.root().join("camera").join(J2).exists());
+    assert_eq!(
+        list(&data, J3).unwrap().stills.len(),
+        1,
+        "another job keeps its own"
+    );
+}
