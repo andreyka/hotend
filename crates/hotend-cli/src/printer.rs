@@ -765,6 +765,7 @@ mod tests {
             matched_by: job_id.map(|_| MatchedBy::File),
             connected: true,
             ended: None,
+            outside_holders: Vec::new(),
         }
     }
 

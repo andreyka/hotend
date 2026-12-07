@@ -108,6 +108,16 @@ pub struct NozzleReading {
     pub target_c: Option<f64>,
 }
 
+/// An outside spool holder as the printer reports it. Kept for the print review only; it is
+/// not part of what the window receives.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OutsideHolder {
+    /// The holder's tray id in the printer's reports.
+    pub id: u8,
+    /// The material the printer reports there (the printer's words); `None` for nothing.
+    pub material: Option<String>,
+}
+
 /// A real printer's status as read over the local network: what the person sees in
 /// `hotend printer status` and what the window receives as `CoreEvent::Printer`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -131,6 +141,21 @@ pub struct LanPrinterStatus {
     pub connected: bool,
     /// Why it ended, once it did.
     pub ended: Option<String>,
+    /// The outside spool holders as reported, for the print review; never sent.
+    #[serde(skip)]
+    pub outside_holders: Vec<OutsideHolder>,
+}
+
+/// The outside spool holders of a status, with what each reports loaded.
+pub(crate) fn outside_holders(status: &PrinterStatus) -> Vec<OutsideHolder> {
+    status
+        .external
+        .iter()
+        .map(|tray| OutsideHolder {
+            id: tray.id,
+            material: tray.material.clone().filter(|_| tray.is_loaded()),
+        })
+        .collect()
 }
 
 /// The name a job is known by on both sides: the file name without its folders and its
@@ -333,6 +358,7 @@ impl Follower {
                 target_c: status.chamber.target,
             },
             reports: status.reports,
+            outside_holders: outside_holders(status),
             matched_name: shown.as_ref().map(|(_, name, _)| name.clone()),
             matched_by: shown.as_ref().map(|(_, _, by)| *by),
             job_id: shown.map(|(job_id, _, _)| job_id),

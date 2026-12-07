@@ -154,7 +154,24 @@ impl SimConfig {
                     trays: vec![tray(0, "PETG", "PETG HF", [0x30, 0xA0, 0x50, 0xFF], 70)],
                 },
             ],
-            external: Vec::new(),
+            // The outside holder of the main nozzle holds a TPU spool, so that a practice run
+            // of a print planned there has its spool.
+            external: profile
+                .nozzles()
+                .iter()
+                .find(|nozzle| nozzle.role == "main")
+                .and_then(|nozzle| nozzle.external_tray.as_ref())
+                .map(|holder| {
+                    tray(
+                        holder.id,
+                        "TPU",
+                        "Generic TPU",
+                        [0xF0, 0xF0, 0xF0, 0xFF],
+                        60,
+                    )
+                })
+                .into_iter()
+                .collect(),
             time_scale: 0.0,
             prepare: Duration::from_secs(60),
             heat: Duration::from_secs(120),
@@ -631,5 +648,31 @@ impl SimulatedPrinter {
         self.storage
             .get(remote_name)
             .map(|stored| stored.sha256.as_str())
+    }
+}
+
+#[cfg(test)]
+mod outside_holder_tests {
+    #![allow(clippy::expect_used)]
+    use super::*;
+
+    /// A practice run of a print planned on the outside holder of the main nozzle has its
+    /// spool: the simulated X2D holds TPU there, on the holder the printer data name.
+    #[test]
+    fn the_simulated_x2d_has_tpu_on_the_main_outside_holder() {
+        let profile = crate::profile::Profiles::builtin()
+            .expect("the built-in profiles")
+            .printer("bambu-x2d")
+            .expect("the X2D");
+        let config = SimConfig::x2d(&profile);
+        let main = profile
+            .nozzles()
+            .iter()
+            .find(|nozzle| nozzle.role == "main")
+            .and_then(|nozzle| nozzle.external_tray)
+            .expect("a main holder");
+        assert_eq!(config.external.len(), 1);
+        assert_eq!(config.external[0].id, main.id);
+        assert_eq!(config.external[0].material.as_deref(), Some("TPU"));
     }
 }

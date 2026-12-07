@@ -150,6 +150,9 @@ pub const PLATE_PREVIEWS_BY_HOTEND: &str = "Plate previews: drawn by Hotend";
 /// The code of the review's warning that the size of the fitted nozzle is assumed, not
 /// known: the person did not set it (the slice record's `job.nozzle_size_set`).
 pub const NOZZLE_SIZE_ASSUMED: &str = "nozzle_size_assumed";
+/// The review line for a job planned on the outside holder of the main nozzle: what the
+/// printer reports there. Never a block.
+pub const OUTSIDE_HOLDER: &str = "outside_holder";
 
 /// One thing the G-code linter found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -923,6 +926,68 @@ fn nozzle_size_assumed(declared: &DeclaredJob, record_job: &Value) -> Option<Lin
     })
 }
 
+/// The outside holder of the main nozzle as the printer data name it: its tray id, and
+/// whether that is confirmed on a real printer.
+fn main_outside_holder(
+    profile: &hotend_printer::PrinterProfile,
+) -> Option<hotend_printer::profile::ExternalTray> {
+    profile
+        .nozzles()
+        .iter()
+        .find(|nozzle| nozzle.role == "main")
+        .and_then(|nozzle| nozzle.external_tray)
+}
+
+/// The review line for a job planned on the outside holder of the main nozzle: what the
+/// printer (or the simulated one) reports on the holder the printer data take for it, the
+/// material in the printer's words, cleaned and quoted. While the data are not confirmed
+/// the line says so. `None` when the data name no such holder.
+fn outside_holder_line(
+    holders: &[followed::OutsideHolder],
+    main: Option<hotend_printer::profile::ExternalTray>,
+    simulated: bool,
+    record_job: &Value,
+) -> Option<LintFinding> {
+    let main = main?;
+    let who = if simulated {
+        "The simulated printer"
+    } else {
+        "The printer"
+    };
+    let family = crate::research::plain(
+        record_job
+            .pointer("/material/family")
+            .and_then(Value::as_str)
+            .unwrap_or("this material"),
+        20,
+    );
+    let reported = holders
+        .iter()
+        .find(|holder| holder.id == main.id)
+        .and_then(|holder| holder.material.as_deref());
+    let mut message = match reported {
+        Some(material) => format!(
+            "{who} reports \"{}\" (the printer's words) on the outside holder Hotend takes for the main nozzle. This print needs {family} there.",
+            crate::research::plain(material, 40).replace('"', "'")
+        ),
+        None => format!(
+            "{who} reports no filament on the outside holder Hotend takes for the main nozzle. Put the {family} spool there and set that holder to {family} on the printer."
+        ),
+    };
+    if !main.verified {
+        message.push_str(
+            " Which outside holder feeds which nozzle is not yet confirmed on a real printer: check that the spool is on the holder of the main nozzle.",
+        );
+    }
+    Some(LintFinding {
+        severity: LintSeverity::Warning,
+        code: OUTSIDE_HOLDER.to_owned(),
+        line: 0,
+        message,
+        excerpt: String::new(),
+    })
+}
+
 /// Whether the sliced file's plate previews were drawn by Hotend, as its slice records:
 /// the review shows it as a fact line, since that is the default and nothing to act on.
 fn hotend_made_previews(summary: &SliceSummary) -> bool {
@@ -1525,10 +1590,14 @@ impl PrintService {
 
     /// Runs the linter over the job's sliced file and returns what a person must see
     /// before confirming. A file the linter refuses marks the job `rejected`.
+    /// `linked`: the outside holders a printer followed over the local network reported last,
+    /// when one is followed; the review of a job planned on the outside holder of the main
+    /// nozzle then says what the printer reports there.
     pub(crate) async fn review(
         &self,
         id: &str,
         delivery: DeliveryChoice,
+        linked: Option<Vec<followed::OutsideHolder>>,
     ) -> Result<PrintReview, PrintError> {
         // A new review replaces the last one, also when it fails: what was shown before
         // is not what would be shown now.
@@ -1629,9 +1698,37 @@ impl PrintService {
             opener: opener.describe().to_owned(),
             opens: !opener.is_stand_in(),
         });
+        // A job the plan put on the outside holder of the main nozzle: that holder feeds it.
+        // Which holder that is rests on the printer data, so a mismatch is a line, never a
+        // block; `no_spool` stays for jobs from the AMS.
+        let outside = record.job.get("spool").and_then(Value::as_str) == Some("external_main");
+        let main_holder = main_outside_holder(&self.shared.profile);
+        let mut outside_line = None;
+        if outside
+            && !simulated
+            && let Some(holders) = &linked
+        {
+            outside_line = outside_holder_line(holders, main_holder, false, &record.job);
+        }
         if simulated {
             let status = self.shared.printer().status().map_err(delivery_error)?;
-            for filament in &checked.declared().filaments {
+            if outside && let Some(holder) = main_holder {
+                outside_line = outside_holder_line(
+                    &followed::outside_holders(&status),
+                    main_holder,
+                    true,
+                    &record.job,
+                );
+                for _ in &checked.declared().filaments {
+                    sources.push(FilamentSource::External(holder.id));
+                }
+            }
+            for filament in checked
+                .declared()
+                .filaments
+                .iter()
+                .filter(|_| !(outside && main_holder.is_some()))
+            {
                 let spool = find_spool(&status, filament).ok_or_else(|| PrintError::NoSpool {
                     slot: filament.slot,
                     material: filament.material.clone(),
@@ -1660,7 +1757,10 @@ impl PrintService {
                 built_for_other,
                 checked.lint().findings.iter().map(Into::into),
                 nozzle_size_assumed(checked.declared(), &record.job),
-            ),
+            )
+            .into_iter()
+            .chain(outside_line)
+            .collect(),
             plate_previews_by_hotend: hotend_made_previews(&summary),
             spools,
             delivery: delivery.clone(),
@@ -2488,5 +2588,79 @@ mod review_order_tests {
         assert_eq!(warnings.len(), 9);
         assert_eq!(warnings[0].message, edge);
         assert_eq!(warnings[0].severity, LintSeverity::Warning);
+    }
+}
+
+#[cfg(test)]
+mod outside_holder_tests {
+    #![allow(clippy::expect_used)]
+    use super::*;
+    use followed::OutsideHolder;
+
+    fn x2d() -> hotend_printer::PrinterProfile {
+        crate::profiles::printer_layer_profile(crate::profiles::DEFAULT_PRINTER_ID)
+            .expect("the default printer")
+    }
+
+    fn job() -> Value {
+        json!({"material": {"id": "tpu-generic", "family": "TPU"}, "spool": "external_main"})
+    }
+
+    /// The printer data name the outside holder of the main nozzle, not yet confirmed.
+    #[test]
+    fn the_main_holder_comes_from_the_printer_data() {
+        let main = main_outside_holder(&x2d()).expect("a main holder");
+        assert_eq!(main.id, 254);
+        assert!(!main.verified);
+    }
+
+    /// What the printer reports is quoted as its words, cleaned; the data's doubt is said.
+    #[test]
+    fn the_line_quotes_the_printer_and_says_the_mapping_is_not_confirmed() {
+        let main = main_outside_holder(&x2d());
+        let holders = [
+            OutsideHolder {
+                id: 255,
+                material: Some("PLA".into()),
+            },
+            OutsideHolder {
+                id: 254,
+                material: Some("TPU \"95A\"\u{1b}[31m".into()),
+            },
+        ];
+        let line = outside_holder_line(&holders, main, false, &job()).expect("a line");
+        assert_eq!(line.code, OUTSIDE_HOLDER);
+        assert_eq!(line.severity, LintSeverity::Warning);
+        assert!(
+            line.message.starts_with("The printer reports \"TPU '95A'"),
+            "{}",
+            line.message
+        );
+        assert!(!line.message.contains('\u{1b}'), "{}", line.message);
+        assert!(line.message.contains("(the printer's words)"));
+        assert!(line.message.contains("This print needs TPU there."));
+        assert!(
+            line.message
+                .ends_with("check that the spool is on the holder of the main nozzle."),
+            "{}",
+            line.message
+        );
+    }
+
+    /// Nothing reported there: the line says so and what to do; confirmed data add nothing.
+    #[test]
+    fn nothing_reported_is_a_line_too_and_confirmed_data_need_no_doubt() {
+        let confirmed =
+            main_outside_holder(&x2d()).map(|holder| hotend_printer::profile::ExternalTray {
+                verified: true,
+                ..holder
+            });
+        let line = outside_holder_line(&[], confirmed, true, &job()).expect("a line");
+        assert_eq!(
+            line.message,
+            "The simulated printer reports no filament on the outside holder Hotend takes for \
+             the main nozzle. Put the TPU spool there and set that holder to TPU on the printer."
+        );
+        assert!(outside_holder_line(&[], None, false, &job()).is_none());
     }
 }

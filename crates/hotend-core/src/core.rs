@@ -1884,7 +1884,9 @@ impl Core {
         job_id: &str,
         delivery: DeliveryChoice,
     ) -> Result<PrintReview, CoreError> {
-        let mut review = self.inner.prints.review(job_id, delivery).await?;
+        // The outside holders of a followed printer, as it reported them last.
+        let linked = self.inner.lan.latest().map(|status| status.outside_holders);
+        let mut review = self.inner.prints.review(job_id, delivery, linked).await?;
         // A job sliced with Hotend's print settings is reviewed only while they are still
         // the plate's plan (the review's own checks, such as the plate and the layout,
         // speak first); a refused review is not kept.

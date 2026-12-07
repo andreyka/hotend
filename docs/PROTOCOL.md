@@ -3931,7 +3931,8 @@ checks its stored record, before the slicer runs:
   asked anyway and fails with its own reason. A result for a blocked plan that does not carry
   the stand-in's `fake_slicer` warning is refused with the plan's code.
 - The slice record's job gains `plan_sha256` (`null` when the plan was blocked),
-  `plan_blocked` (the code, or `null`), `nozzle_diameter_mm` and `nozzle_size_set`; every
+  `plan_blocked` (the code, or `null`), `spool` (where the plan put the spool: `1` to `16`
+  or `external_main`; `null` without a plan), `nozzle_diameter_mm` and `nozzle_size_set`; every
   entry of `nozzles` carries the fitted size as `diameter_mm` (one size for every nozzle of
   the printer in this version), which is what a print job is declared and checked with.
 - A stored slice made with a plan counts as the slice of the layout only while the plate's
@@ -4109,7 +4110,13 @@ into the core and has no entry (section 8).
    (the version was built for another printer, material or calibration) and
    `nozzle_size_assumed` (the slice record's `job.nozzle_size_set` is not `true`: the
    person did not set the fitted nozzle's size, so the size the job is checked for is an
-   assumption; a record older than that field counts as not set), and `supports_at_edge` (the slice's warning of that code: support
+   assumption; a record older than that field counts as not set), `outside_holder` (the
+   slice record's `job.spool` is `external_main`, and a printer is followed over the local
+   network or the delivery is the simulated printer: what that printer reports on the
+   outside holder the printer data take for the main nozzle, the material in the printer's
+   words, cleaned and quoted, or that it reports nothing there; while the printer data mark
+   that holder not verified, the line adds that which holder feeds which nozzle is not yet
+   confirmed on a real printer; never a block, on any delivery), and `supports_at_edge` (the slice's warning of that code: support
    material reaches the edge of the reach, the slicer may have cut supports off there),
    shown right after `supports_on`, and first of all `supports_on` when the plate's
    current plan switches
@@ -4139,7 +4146,11 @@ into the core and has no entry (section 8).
    printer layer's `JobSummary::review_text()` as it is (section 9), which is the text a
    person confirms; the linter's warnings; and for the simulated printer the spool chosen
    for each filament (the first loaded tray of that family in an AMS that feeds the
-   filament's nozzle and is not drying; `no_spool` otherwise). Printing
+   filament's nozzle and is not drying; `no_spool` otherwise). A job the plan put on the
+   outside holder of the main nozzle (`job.spool` is `external_main`) is fed from that
+   holder in the simulated printer and is not matched against the AMS: no `no_spool` for it,
+   no entry in `spools`, and the `outside_holder` line says what the simulated printer holds
+   there (the simulated X2D holds TPU on it). Printing
    through Hotend exists for `bambu-x2d` only (`unsupported` for another printer). The
    checked job is kept in memory for the confirmation; a review of the same job drops the
    one kept before it, so after a refused review there is nothing to confirm. After the

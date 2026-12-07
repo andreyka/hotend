@@ -1437,6 +1437,14 @@ impl Gateway {
             // slice.
             "plan_sha256": plan_sha256,
             "plan_blocked": blocked.as_ref().map(|notice| notice.code.clone()),
+            // Where the plan put the spool (`1` to `16`, `external_main`); `null` without a
+            // plan. The review reads it: a job planned on an outside holder is not matched
+            // against the AMS.
+            "spool": plate_plan
+                .computed
+                .plan
+                .value(hotend_settings::model::Field::Spool)
+                .and_then(|slot| serde_json::to_value(slot).ok()),
             // The fitted nozzle size, and whether the person set it or it was assumed.
             "nozzle_diameter_mm": nozzle_diameter_mm,
             "nozzle_size_set": nozzle_size_set,
