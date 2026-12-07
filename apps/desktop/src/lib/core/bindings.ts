@@ -1918,6 +1918,17 @@ export type SliceJob = {
 	made_for?: VerdictMadeFor | null,
 	/**  The test piece that was sliced; absent for a slice of the whole version. */
 	test_piece?: TestPieceRef | null,
+	/**
+	 *  Where the slice's plan put the spool (`1` to `16`, `external_main`); `null` without a
+	 *  plan, and absent in slices made before. The review reads it.
+	 */
+	spool?: string | null,
+	/**
+	 *  What the linked printer reported loaded when the slice was made, as its plan read it;
+	 *  `null` for a slice made without a reading, and absent in slices made before readings.
+	 *  The checks that the slice is still the plate's plan go by it.
+	 */
+	reading?: SliceReading | null,
 };
 
 /**  The material a slice was made for. */
@@ -1944,6 +1955,28 @@ export type SliceOutcome = {
 	print_rows?: PrintRows | null,
 	/**  A test piece offered next to the review of a slice of the whole version. */
 	test_piece_offer?: TestPieceOffer | null,
+};
+
+/**  One spool position of a slice's reading. */
+export type SliceReadSpool = {
+	/**  `1` to `16`, `external_main` or `external_auxiliary`. */
+	slot: string,
+	/**  A family token, when the reported material is that family's own. */
+	family: string | null,
+	/**  `#rrggbb`, when reported. */
+	colour: string | null,
+};
+
+/**
+ *  The printer's reading a slice was made with (`hotend_core::ReadingRecord`): positions,
+ *  families and colours only.
+ */
+export type SliceReading = {
+	/**  When the report was taken in, milliseconds since the epoch. */
+	read_at_ms: number,
+	/**  The same on the computer's clock, `HH:MM`. */
+	at: string,
+	spools: SliceReadSpool[],
 };
 
 export type SliceRecord = {

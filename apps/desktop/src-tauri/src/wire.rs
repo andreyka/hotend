@@ -1268,6 +1268,37 @@ pub struct SliceJob {
     /// The test piece that was sliced; absent for a slice of the whole version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_piece: Option<TestPieceRef>,
+    /// Where the slice's plan put the spool (`1` to `16`, `external_main`); `null` without a
+    /// plan, and absent in slices made before. The review reads it.
+    #[serde(default)]
+    pub spool: Option<String>,
+    /// What the linked printer reported loaded when the slice was made, as its plan read it;
+    /// `null` for a slice made without a reading, and absent in slices made before readings.
+    /// The checks that the slice is still the plate's plan go by it.
+    #[serde(default)]
+    pub reading: Option<SliceReading>,
+}
+
+/// The printer's reading a slice was made with (`hotend_core::ReadingRecord`): positions,
+/// families and colours only.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct SliceReading {
+    /// When the report was taken in, milliseconds since the epoch.
+    pub read_at_ms: i64,
+    /// The same on the computer's clock, `HH:MM`.
+    pub at: String,
+    pub spools: Vec<SliceReadSpool>,
+}
+
+/// One spool position of a slice's reading.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct SliceReadSpool {
+    /// `1` to `16`, `external_main` or `external_auxiliary`.
+    pub slot: String,
+    /// A family token, when the reported material is that family's own.
+    pub family: Option<String>,
+    /// `#rrggbb`, when reported.
+    pub colour: Option<String>,
 }
 
 /// One nozzle of the printer a slice was made for.

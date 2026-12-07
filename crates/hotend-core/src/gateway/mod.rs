@@ -1455,8 +1455,9 @@ impl Gateway {
             // summary is shown only while the settings still give the same.
             "made_for": self.modeler.made_for(&settings).ok(),
             // What the printer reported loaded when the plan was made (FEED-2), or `null`:
-            // the checks that this slice is still the plate's plan use this reading, so a
-            // newer report never makes it another plan.
+            // the checks that this slice is still the plate's plan go by it (with `null`,
+            // without a reading whatever the printer reports later; with one, the spools
+            // reported at the check at this reading's time).
             "reading": plate_plan.basis.reading,
         });
         // Which test piece was sliced, when it is one: the record says so, and so the job
