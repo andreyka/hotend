@@ -143,3 +143,18 @@ def test_an_entry_outside_the_archive_is_refused(tmp_path, name):
     assert done.returncode == 1 and "entry" in done.stderr
     assert not (root / "opt/hotend").exists()
     assert not (tmp_path / "escape").exists()
+
+
+def test_leftovers_of_an_interrupted_run_are_removed_by_their_exact_names(tmp_path):
+    root = installed(tmp_path, 9)
+    opt = root / "opt"
+    (opt / ".hotend-new.Ab12Cd").mkdir()
+    (opt / ".hotend-new.Ab12Cd/big").write_text("x")
+    (opt / ".hotend-new.Ab12Cd.old").mkdir()
+    (opt / ".hotend-new.Ab12Cd.info").write_text("{}")
+    (opt / ".hotend-new.toolong7").mkdir()
+    (opt / "other").mkdir()
+    payload = tmp_path / "new.tar.gz"
+    done = run(root, "--update", str(payload), archive(payload, 10))
+    assert done.returncode == 0, done.stderr
+    assert sorted(p.name for p in opt.iterdir()) == [".hotend-new.toolong7", "hotend", "other"]

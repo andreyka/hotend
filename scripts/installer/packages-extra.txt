@@ -1,0 +1,5 @@
+squashfs-tools  # unsquashfs, with which Setup unpacks the slicer without running it
+curl  # downloads the slicer from Bambu Lab's release page
+ca-certificates  # the certificate authorities the slicer download and Hotend's connections check against
+fonts-dejavu-core  # a font for the window's own dialogs (the window's pages bring their own fonts)
+adwaita-icon-theme  # the icons of the file and folder dialogs

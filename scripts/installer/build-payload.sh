@@ -31,6 +31,12 @@
 #   lib/Hotend/                 the window's resource folder (Tauri looks in ../lib/Hotend)
 #   lib/Hotend/python/          the Python environment; bin/python is its interpreter
 #   libexec/first_start.py      run by Setup as root after unpacking (first_start.py says how)
+#   share/packages.txt          the Ubuntu packages Setup installs, from what the programs,
+#                               the Python environment and the slicer load
+#                               (runtime_packages.py)
+#
+# The slicer is not in the payload, but its libraries go on the package list: set
+# HOTEND_SLICER_TREE to Bambu Studio unpacked by fetch-slicer.sh, the version it pins.
 #   licences/                   LICENSE, NOTICE and every shipped component's files
 #   hotend-payload.json         {"version", "commit", "serial"}; serial orders two payloads
 #
@@ -169,6 +175,16 @@ find "$ENV/bin" -type f -exec grep -l -s -F "$STAGE" {} + | xargs -r rm -f
 find "$ENV" -name __pycache__ -type d -prune -exec rm -rf {} +
 "$ENV/bin/python" -I -B -c 'import hotend_engine, hotend_agent, hotend_fit, build123d'
 
+say "== runtime packages"
+if [ -z "${HOTEND_SLICER_TREE:-}" ] || [ ! -x "$HOTEND_SLICER_TREE/bin/bambu-studio" ]; then
+  say "build-payload: set HOTEND_SLICER_TREE to Bambu Studio unpacked by fetch-slicer.sh"
+  exit 1
+fi
+mkdir -p "$STAGE/share"
+python3 "$HERE/runtime_packages.py" --out "$STAGE/share/packages.txt" \
+  --slicer "$HOTEND_SLICER_TREE" "$STAGE/bin" "$ENV"
+chmod 0644 "$STAGE/share/packages.txt"
+
 say "== licences"
 python3 "$HERE/collect_licences.py" --repo "$REPO" --out "$STAGE/licences" --python-env "$ENV"
 
@@ -197,6 +213,7 @@ chmod 0644 "$STAGE/hotend-payload.json"
 
 say "== archive"
 find "$STAGE" -type d -exec chmod 0755 {} +
+python3 "$HERE/check_payload_tree.py" "$STAGE"
 rm -f "$OUT/$NAME.tar.gz" "$OUT/$NAME.tar.gz.sha256"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SERIAL" \
   --format=gnu -C "$STAGE" -cf - . | gzip -n -6 >"$OUT/$NAME.tar.gz"

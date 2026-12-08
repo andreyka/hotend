@@ -134,6 +134,7 @@ pub async fn report(options: DoctorOptions) -> DoctorReport {
     let runtime = python(&mut checks).await;
     if let (true, Some(runtime)) = (sandbox_ok, &runtime) {
         read_only_folders(&mut checks, runtime).await;
+        windows_access(&mut checks, runtime).await;
     }
     if options.skip_self_tests {
         for (id, label) in [("engine", "engine self-test"), ("agent", "agent self-test")] {
@@ -395,6 +396,169 @@ async fn read_only_folders(checks: &mut Vec<DoctorCheck>, runtime: &PythonRuntim
         )
     };
     checks.push(check.required());
+}
+
+/// The Windows programs a job is tried on, when they exist: what Hotend's own trusted side
+/// starts for the hand-off, and Windows' command interpreter.
+const WINDOWS_PROGRAMS: [&str; 2] = [
+    "/mnt/c/Windows/System32/rundll32.exe",
+    "/mnt/c/Windows/System32/cmd.exe",
+];
+
+/// Whether a job can see a Windows folder this distribution mounts or start a Windows
+/// program. Under WSL the trusted side may start the programs the hand-off needs; model
+/// code runs only in the sandbox and must reach neither.
+async fn windows_access(checks: &mut Vec<DoctorCheck>, runtime: &PythonRuntime) {
+    let label = "  Windows folders and programs";
+    let folders = windows_mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default());
+    let programs: Vec<std::path::PathBuf> = WINDOWS_PROGRAMS
+        .iter()
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_file())
+        .collect();
+    if folders.is_empty() && programs.is_empty() {
+        checks.push(DoctorCheck::new(
+            "sandbox.windows",
+            label,
+            DoctorStatus::Skipped,
+            "no Windows folder is mounted here",
+        ));
+        return;
+    }
+    let probe = runtime.clone();
+    let (shown_folders, shown_programs) = (folders.len(), programs.len());
+    let tried =
+        tokio::task::spawn_blocking(move || try_to_reach(&probe, &folders, &programs)).await;
+    let check = match tried {
+        Ok(Ok(reached)) if reached.is_empty() => DoctorCheck::new(
+            "sandbox.windows",
+            label,
+            DoctorStatus::Ok,
+            format!(
+                "a sandboxed process could not list any of the {shown_folders} Windows \
+                 folders mounted here nor start any of {shown_programs} Windows programs"
+            ),
+        ),
+        Ok(Ok(reached)) => DoctorCheck::new(
+            "sandbox.windows",
+            label,
+            DoctorStatus::Fail,
+            format!(
+                "a sandboxed process could reach {}",
+                reached
+                    .iter()
+                    .map(|path| clean(&path.display().to_string()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )
+        .fix("do not run models on this machine as it is; report this as a fault of Hotend"),
+        Ok(Err(problem)) => DoctorCheck::new("sandbox.windows", label, DoctorStatus::Fail, problem),
+        Err(error) => DoctorCheck::new(
+            "sandbox.windows",
+            label,
+            DoctorStatus::Fail,
+            error.to_string(),
+        ),
+    };
+    checks.push(check.required());
+}
+
+/// The mount points of Windows folders in a `/proc/self/mounts` text: WSL mounts them as
+/// `drvfs` or `9p` (the escapes of the table are read back).
+fn windows_mounts(table: &str) -> Vec<std::path::PathBuf> {
+    table
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split(' ');
+            let (_, point, kind) = (fields.next()?, fields.next()?, fields.next()?);
+            matches!(kind, "drvfs" | "9p").then(|| std::path::PathBuf::from(unescape(point)))
+        })
+        .filter(|point| point.starts_with("/mnt"))
+        .collect()
+}
+
+/// A field of the mount table with its octal escapes (`\040` for a space) read back.
+fn unescape(field: &str) -> String {
+    let bytes = field.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let octal = bytes
+            .get(i + 1..i + 4)
+            .filter(|digits| bytes[i] == b'\\' && digits.iter().all(|d| (b'0'..=b'7').contains(d)));
+        if let Some(digits) = octal {
+            out.push(
+                digits
+                    .iter()
+                    .fold(0u8, |n, d| n.wrapping_mul(8) + (d - b'0')),
+            );
+            i += 4;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+const REACH_PROBE: &str = "import os, sys\n\
+    for arg in sys.argv[1:]:\n    \
+        kind, path = arg[0], arg[2:]\n    \
+        try:\n        \
+            if kind == 'd':\n            \
+                os.listdir(path)\n        \
+            else:\n            \
+                pid = os.posix_spawn(path, [path], {})\n            \
+                os.waitpid(pid, 0)\n    \
+        except OSError:\n        \
+            print('refused')\n    \
+        else:\n        \
+            print('reached')\n";
+
+/// Runs the reach probe in the engine's sandbox: lists each folder and starts each
+/// program. Returns what it reached.
+fn try_to_reach(
+    runtime: &PythonRuntime,
+    folders: &[std::path::PathBuf],
+    programs: &[std::path::PathBuf],
+) -> Result<Vec<std::path::PathBuf>, String> {
+    let job = tempfile::tempdir().map_err(|error| format!("no temporary folder: {error}"))?;
+    let mut policy = hotend_sandbox::Policy::new(hotend_sandbox::Profile::Engine, job.path());
+    policy.read_only = runtime.read_only.clone();
+    policy.limits.wall_seconds = 60;
+    let targets: Vec<(char, &std::path::PathBuf)> = folders
+        .iter()
+        .map(|path| ('d', path))
+        .chain(programs.iter().map(|path| ('x', path)))
+        .collect();
+    let mut args: Vec<std::ffi::OsString> = vec!["-I".into(), "-c".into(), REACH_PROBE.into()];
+    for (kind, path) in &targets {
+        let mut arg = std::ffi::OsString::from(format!("{kind}:"));
+        arg.push(path.as_os_str());
+        args.push(arg);
+    }
+    let output = hotend_sandbox::command(&policy, &runtime.python, args)
+        .map_err(|error| error.to_string())?
+        .output()
+        .map_err(|error| format!("the sandbox launcher did not start: {error}"))?;
+    let answers: Vec<&str> = std::str::from_utf8(&output.stdout)
+        .unwrap_or("")
+        .lines()
+        .collect();
+    if !output.status.success() || answers.len() != targets.len() {
+        return Err(format!(
+            "the reach probe did not finish ({}): {}",
+            output.status,
+            clean(String::from_utf8_lossy(&output.stderr).trim())
+        ));
+    }
+    Ok(targets
+        .iter()
+        .zip(answers)
+        .filter(|(_, answer)| *answer != "refused")
+        .map(|((_, path), _)| (*path).clone())
+        .collect())
 }
 
 const WRITE_PROBE: &str = "import os, sys\n\
@@ -1057,6 +1221,53 @@ mod tests {
         for kind in file {
             assert!(crate::secrets::environment_has(&provider_key_name(kind)));
         }
+    }
+
+    #[test]
+    fn windows_folders_are_read_from_the_mount_table_with_its_escapes() {
+        let table = "/dev/sdc / ext4 rw 0 0\n\
+            C:\\134Windows /mnt/c/Windows 9p ro,nosuid,nodev 0 0\n\
+            C:\\134Users\\134Zoë\\040M\\134Hotend /mnt/c/Users/Zoë\\040M/Hotend 9p rw,noexec 0 0\n\
+            drvfs /mnt/d drvfs rw 0 0\n\
+            none /usr/lib/wsl/drivers 9p ro 0 0\n";
+        let found = windows_mounts(table);
+        assert_eq!(
+            found,
+            [
+                std::path::PathBuf::from("/mnt/c/Windows"),
+                std::path::PathBuf::from("/mnt/c/Users/Zoë M/Hotend"),
+                std::path::PathBuf::from("/mnt/d"),
+            ]
+        );
+    }
+
+    /// A folder outside the job and a program in it stand for a mounted Windows folder and
+    /// a Windows program: a job lists neither and starts nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_job_cannot_list_a_folder_outside_it_nor_start_a_program_there() {
+        let Some(runtime) =
+            crate::testutil::sandboxed_python("a_job_cannot_list_a_folder_outside_it").await
+        else {
+            return;
+        };
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("note.txt"), "private").unwrap();
+        let program = outside.path().join("program");
+        std::fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // A folder the job may read is listed: the probe can tell the two apart.
+        let readable = runtime.read_only[0].clone();
+        let folders = vec![outside.path().to_path_buf(), readable.clone()];
+        let reached =
+            tokio::task::spawn_blocking(move || try_to_reach(&runtime, &folders, &[program]))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(reached, [readable], "the job reached more than it may read");
     }
 
     #[test]

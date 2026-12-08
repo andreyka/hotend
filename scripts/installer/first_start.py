@@ -7,7 +7,9 @@ Setup runs it in two steps, with the distribution restarted between them so that
     first_start.py finish    --handoff <Windows folder> --windows <Windows folder> \
                              --payload-info <file>
 
-`configure` installs the runtime packages from Ubuntu's archive (share/packages.txt),
+`configure` upgrades the packages already in the distribution (a plain upgrade, never to
+a new Ubuntu release) and installs the runtime packages from Ubuntu's archive
+(share/packages.txt),
 creates the user `maker` (uid 1000, no password, no sudo), writes /etc/wsl.conf,
 /etc/wsl-distribution.conf and Hotend's block of /etc/fstab, creates the two mount points,
 and puts the `hotend` command on PATH. `finish` checks that the two folders are mounted as
@@ -48,10 +50,12 @@ RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
 DIGITS = set("0123456789\u00b9\u00b2\u00b3")
 
 WSL_CONF = """\
-# Written by Hotend's Setup. Hotend's distribution sees only what it needs of Windows:
-# no drive is mounted automatically; /etc/fstab mounts C:\\Windows read-only (to start
-# Bambu Connect's link and Explorer) and the one hand-off folder, without running
-# programs from it.
+# Written by Hotend's Setup. No Windows drive is mounted automatically; /etc/fstab mounts
+# C:\\Windows read-only (Hotend starts Bambu Connect's link and Explorer from it) and the
+# one hand-off folder. Programs in the hand-off folder do not start; that is a small extra,
+# not a wall: Hotend itself acts with the person's rights on Windows and can start
+# programs under C:\\Windows, as any Windows program can. Model code runs only in
+# Hotend's sandbox, which sees neither folder.
 [boot]
 systemd = false
 
@@ -284,6 +288,22 @@ def install_packages(system: System) -> None:
     packages = read_packages(system)
     env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
     system.run(["apt-get", "update"], "apt-get update", env=env)
+    # Nothing else updates this distribution: the packages already in it are upgraded
+    # whenever Setup runs (a plain upgrade, never to a new Ubuntu release), keeping the
+    # configuration files as they are.
+    system.run(
+        [
+            "apt-get",
+            "upgrade",
+            "--yes",
+            "-o",
+            "Dpkg::Options::=--force-confdef",
+            "-o",
+            "Dpkg::Options::=--force-confold",
+        ],
+        "upgrading the installed packages",
+        env=env,
+    )
     system.run(
         ["apt-get", "install", "--yes", "--no-install-recommends", "--", *packages],
         "installing the runtime packages",

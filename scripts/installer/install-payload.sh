@@ -15,6 +15,9 @@
 # The payload's version information goes to /etc/hotend/pending-payload.json for the first
 # start, which writes the version file and the marker last.
 #
+# What an interrupted earlier run left under /opt (its work folder, the old payload moved
+# aside, the version file beside them) is removed first, by those exact names only.
+#
 # HOTEND_INSTALL_ROOT, when set, is a folder that stands for / (the tests use it).
 
 set -euo pipefail
@@ -57,6 +60,16 @@ case "$MODE" in
     ;;
   *) fail "the first argument is --new or --update" ;;
 esac
+
+# Leftovers of an interrupted run of ours: /opt/.hotend-new.XXXXXX[.old|.info] only.
+shopt -s nullglob
+for leftover in "$ROOT"/opt/.hotend-new.??????{,.old,.info}; do
+  name="${leftover##*/}"
+  if [[ "$name" =~ ^\.hotend-new\.[A-Za-z0-9]{6}(\.old|\.info)?$ ]] && [ ! -L "$leftover" ]; then
+    rm -rf -- "$leftover"
+  fi
+done
+shopt -u nullglob
 
 # Every entry must be a plain path inside the archive.
 while IFS= read -r entry; do

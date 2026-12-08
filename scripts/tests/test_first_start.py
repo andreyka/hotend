@@ -188,7 +188,10 @@ def test_configure_writes_the_settings_the_user_and_the_command_and_repeats_safe
     dist = Distribution(tmp_path)
     first.configure(dist.system, HANDOFF, WINDOWS)
     assert dist.ran[0] == ["apt-get", "update"]
-    assert dist.ran[1][-3:] == ["--", "libgtk-3-0t64", "libwebkit2gtk-4.1-0"]
+    assert dist.ran[1][:3] == ["apt-get", "upgrade", "--yes"]
+    assert "Dpkg::Options::=--force-confold" in dist.ran[1]
+    assert "dist-upgrade" not in dist.ran[1] and "full-upgrade" not in dist.ran[1]
+    assert dist.ran[2][-3:] == ["--", "libgtk-3-0t64", "libwebkit2gtk-4.1-0"]
     assert [c[0] for c in dist.ran].count("useradd") == 1
     wsl = (tmp_path / "etc/wsl.conf").read_text()
     assert (
