@@ -169,7 +169,9 @@ How the core (`hotend-core`) keeps this:
   small-features check and the gauges are made for it, and the plan and the agent's brief say
   the same size. A preparation for other settings still runs, and says so in
   `Preparation.warnings` ("Version N was built and checked for the material ..." or "... for
-  a 0.4 mm nozzle (now 0.6 mm) ... build it again before you print it"); the
+  a 0.4 mm nozzle (now 0.6 mm) ... build it again before you print it"). A `built_for.json`
+  without `nozzle_mm` was written when every build told the engine 0.4 mm, so it counts as
+  built for 0.4 mm; a version with no `built_for.json` is not compared. The
   slice and the print review carry that warning with them. `prepare` refuses copies or
   orientations for a part the version does not have, and a nozzle the printer does not have
   (`invalid_input`). A layout in which nothing fits is stored like any other: `plates` is

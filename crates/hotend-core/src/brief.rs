@@ -124,7 +124,7 @@ pub(crate) fn assemble(lines: &[String]) -> String {
 }
 
 /// A number as the brief writes it: no trailing zeros.
-fn num(value: f64) -> String {
+pub(crate) fn num(value: f64) -> String {
     let text = format!("{value:.2}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" {

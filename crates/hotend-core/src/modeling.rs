@@ -153,7 +153,8 @@ pub struct BuiltFor {
     pub calibration_sha256: Option<String>,
     /// The fitted nozzle's diameter at the build, in mm
     /// ([`crate::profiles::fitted_nozzle_diameter`]); `None` in a version built before it
-    /// was recorded (then it is not compared).
+    /// was recorded. Every build before then told the engine 0.4 mm whatever the settings
+    /// said, so such a record counts as built for 0.4 mm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nozzle_mm: Option<f64>,
 }
@@ -217,10 +218,17 @@ impl BuiltFor {
                 "the material `{material_id}` as {family} (now {material_family})"
             ));
         }
-        if let (Some(built_mm), Some(now_mm)) = (built.nozzle_mm, nozzle_mm)
+        let built_mm = built
+            .nozzle_mm
+            .unwrap_or(crate::profiles::DEFAULT_NOZZLE_DIAMETER);
+        if let Some(now_mm) = nozzle_mm
             && (built_mm - now_mm).abs() > 1e-6
         {
-            differs.push(format!("a {built_mm} mm nozzle (now {now_mm} mm)"));
+            differs.push(format!(
+                "a {} mm nozzle (now {} mm)",
+                crate::brief::num(built_mm),
+                crate::brief::num(now_mm)
+            ));
         }
         if differs.is_empty() && built.calibration_sha256 != table {
             differs.push("an earlier calibration of this printer".to_owned());
@@ -1686,7 +1694,7 @@ mod built_for_tests {
                 "bambu-x2d",
                 "petg-basic",
                 family,
-                Some(0.6),
+                Some(0.4),
                 &calibration,
             )
         };
@@ -1694,8 +1702,58 @@ mod built_for_tests {
         // A record written before the family was recorded (none, or an empty one).
         assert_eq!(warning(None), None);
         assert_eq!(warning(Some("")), None);
-        // Nor the nozzle (a record without one is not compared).
+        // A record without a nozzle size was built for 0.4 mm (see the next test).
         assert_eq!(warning(Some("PLA")), None);
+    }
+
+    #[test]
+    fn a_record_without_a_nozzle_size_was_built_for_0_4_mm() {
+        let dir = tempfile::tempdir().unwrap();
+        let built = BuiltFor {
+            printer_id: "bambu-x2d".into(),
+            material_id: "pla-basic".into(),
+            material_family: Some("PLA".into()),
+            calibration_sha256: None,
+            nozzle_mm: None,
+        };
+        std::fs::write(
+            dir.path().join("built_for.json"),
+            serde_json::to_vec(&built).unwrap(),
+        )
+        .unwrap();
+        let calibration = dir.path().join("none.json");
+        let warning = |nozzle: Option<f64>| {
+            BuiltFor::print_warning(
+                dir.path(),
+                2,
+                "bambu-x2d",
+                "pla-basic",
+                Some("PLA"),
+                nozzle,
+                &calibration,
+            )
+        };
+        assert_eq!(
+            warning(Some(0.6)).unwrap(),
+            "Version 2 was built and checked for a 0.4 mm nozzle (now 0.6 mm). Its fits and \
+             checks do not hold for what the settings say now: build it again before you print it."
+        );
+        assert_eq!(warning(Some(0.4)), None);
+        assert_eq!(warning(None), None);
+        // A version with no record at all stays silent.
+        let bare = tempfile::tempdir().unwrap();
+        assert_eq!(
+            BuiltFor::print_warning(
+                bare.path(),
+                2,
+                "bambu-x2d",
+                "pla-basic",
+                Some("PLA"),
+                Some(0.6),
+                &calibration,
+            ),
+            None
+        );
     }
 
     #[test]
@@ -1732,5 +1790,11 @@ mod built_for_tests {
         );
         assert_eq!(warning(Some(0.4)), None);
         assert_eq!(warning(None), None);
+        // The sizes are written as the brief writes numbers.
+        assert!(
+            warning(Some(0.600_000_000_1))
+                .unwrap()
+                .contains("a 0.4 mm nozzle (now 0.6 mm)")
+        );
     }
 }
