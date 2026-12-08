@@ -561,7 +561,7 @@ def nozzle_context(diameter: float) -> dict:
 @pytest.mark.parametrize(("make_context", "web", "opening"), [
     (context, 0.8, 0.8),                                        # PLA on 0.4 mm: the edges
     (lambda: material_context("TPU", "tpu-95a"), 1.2, 0.8),     # TPU's thinnest wall
-    (lambda: nozzle_context(0.6), 0.8, 1.2),                    # 0.6 mm nozzle: 1.2 mm holes
+    (lambda: nozzle_context(0.6), 1.2, 1.2),                    # 0.6 mm nozzle: two lines
 ])
 def test_webs_and_openings_at_the_print_rules_pass_the_engine_checks(pattern, make_context,
                                                                     web, opening):
@@ -1030,7 +1030,8 @@ def test_a_value_a_refusal_names_is_accepted_when_given_back(label, make, values
 
 
 def test_the_web_is_never_thinner_than_the_nozzle():
-    """`print_rules`: the web is the material's thinnest wall, but at least one nozzle wide."""
+    """`print_rules`: the web is the material's thinnest wall, but at least two nozzles wide
+    (two extrusion lines, the wall the core holds the `min_wall` check to)."""
     from types import SimpleNamespace
 
     from hotend_fit.cards.rules import print_rules
@@ -1040,10 +1041,13 @@ def test_the_web_is_never_thinner_than_the_nozzle():
             calibration=SimpleNamespace(nozzle_diameter=nozzle),
             material=SimpleNamespace(wall_mm=(thinnest, 3.0))))
 
-    assert rules(0.8, 0.5) == {"web": 0.8, "opening": 1.6, "nozzle": 0.8}
-    assert rules(0.4, 0.5)["web"] == 0.5
-    # Through a card: a 0.8 mm nozzle with PLA, whose thinnest wall is 0.8 mm too.
-    assert cards.vent_grid(size=(40.0, 20.0), wall=2.0, opening=2.5, ctx=nozzle(0.8)).web == 0.8
+    assert rules(0.8, 0.5) == {"web": 1.6, "opening": 1.6, "nozzle": 0.8}
+    assert rules(0.4, 0.5)["web"] == 0.8
+    assert rules(0.4, 1.2)["web"] == 1.2  # TPU's thinnest wall is above two lines
+    # Through a card: a 0.8 mm nozzle with PLA draws webs of two lines, 1.6 mm.
+    assert cards.vent_grid(size=(40.0, 20.0), wall=2.0, opening=2.5, ctx=nozzle(0.8)).web == 1.6
+    # And `ctx.fit.thinnest_wall` gives a model the same number.
+    assert nozzle(0.8).thinnest_wall == 1.6 and nozzle(0.4).thinnest_wall == 0.8
 
 
 def _doctored(monkeypatch, card_class, **changes):

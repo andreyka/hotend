@@ -1,6 +1,9 @@
 """Print rules the cards size their features by. Every number is copied from data Hotend
 already holds; tests/fit/test_fit_cards_more.py holds each copy here against its file.
 
+- `thinnest_wall(resolver)`: the thinnest wall or web a card or recipe draws: the
+  material's thinnest wall or two nozzle widths, whichever is larger (the core holds the
+  engine's `min_wall` check to the same, crates/hotend-core/src/profiles.rs `wall_limit`).
 - `print_rules(resolver)`: the thinnest web and the narrowest opening for this printer and
   material (`hotend_fit.materials` and the request's nozzle, through the calibration).
 - `BRIDGE_MAX_MM`, `HOLE_CEILING_MAX_MM`: a flat bridge up to 20 mm and the round ceiling of
@@ -28,18 +31,24 @@ LAYER_MAX_MM = 0.24
 MAX_SIZE_MM = MAX_NOMINAL_MM
 
 
+def thinnest_wall(resolver: Any) -> float:
+    """The thinnest wall or web this printer and material allow (mm): the material's thinnest
+    wall that holds its shape (`hotend_fit.materials`, `wall_mm[0]`: 0.8 mm for PLA, PETG,
+    ABS and ASA, 1.2 mm for TPU), and never less than two nozzle widths, two extrusion lines
+    (0.8 mm with a 0.4 mm nozzle, 1.2 mm with a 0.6 mm one). The core holds the engine's
+    `min_wall` check to two nozzle widths too, never under its own limit, so a wall drawn
+    at this passes it. The material's figure stays a fact of the material."""
+    nozzle = float(resolver.calibration.nozzle_diameter)
+    return max(float(resolver.material.wall_mm[0]), 2.0 * nozzle)
+
+
 def print_rules(resolver: Any) -> dict[str, float]:
     """The thinnest web and the narrowest opening this printer and material allow (mm):
-    - web: the material's thinnest wall that holds its shape (`hotend_fit.materials`,
-      `wall_mm[0]`: 0.8 mm for PLA, PETG, ABS and ASA, 1.2 mm for TPU; the engine's
-      `min_wall` check fails thinner walls at its default of 0.8 mm), and never less than
-      one nozzle width (the `small_features` check: a face narrower than the nozzle does
-      not print);
+    - web: `thinnest_wall` (above);
     - opening: two nozzle widths (the `small_features` check: a hole thinner than that does
       not print open)."""
     nozzle = float(resolver.calibration.nozzle_diameter)
-    return {"web": max(float(resolver.material.wall_mm[0]), nozzle), "opening": 2.0 * nozzle,
-            "nozzle": nozzle}
+    return {"web": thinnest_wall(resolver), "opening": 2.0 * nozzle, "nozzle": nozzle}
 
 
 def round_up(value: float, above: bool = False) -> float:

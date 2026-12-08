@@ -41,7 +41,7 @@ class VentGrid(Card):
     wall there; flat over `size` plus one web, air in front and behind, or refused.
     `opening`: slot width or hexagon across flats, at least two nozzle widths. `pattern`:
     `slots` (along Y; split by a tie past 20 mm) or `hex` (flats along X). `web`: default
-    and minimum the material's thinnest wall, at least a nozzle (`print_rules`). With Y up the
+    and minimum the thinnest wall, at least two nozzle widths (`print_rules`). With Y up the
     roofs are hole ceilings of at most 8 mm and short bridges the print rules allow without
     support; the `overhangs` check still lists them.
     `count`, `open_area` (mm2), `open_ratio` report what it lets through.

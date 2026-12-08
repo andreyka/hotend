@@ -808,6 +808,7 @@ impl Modeler {
             outputs,
             checks: CheckOptions {
                 require_use,
+                min_wall: crate::profiles::wall_limit(&settings),
                 ..CheckOptions::product()
             },
             orient: Some(BuildOrient {
@@ -1165,6 +1166,7 @@ impl Modeler {
     ) -> Result<EngineResult, ModelingError> {
         let current = self.current_version(project_id, chat_id)?;
         let code = self.read_code(&current)?;
+        let min_wall = crate::profiles::wall_limit(&self.settings()?);
         let (context, mut files) = self.context()?;
         files.push(("model.py", JobFile::Bytes(code.into_bytes())));
         let request = EngineRequest::Build(BuildRequest {
@@ -1175,6 +1177,7 @@ impl Modeler {
             checks: CheckOptions {
                 only,
                 sample_ranges,
+                min_wall,
                 ..CheckOptions::product()
             },
             limits: EngineLimits::default(),
@@ -1202,6 +1205,7 @@ impl Modeler {
         }
         let current = self.current_version(project_id, chat_id)?;
         let code = self.read_code(&current)?;
+        let min_wall = crate::profiles::wall_limit(&self.settings()?);
         let (context, mut files) = self.context()?;
         files.push(("model.py", JobFile::Bytes(code.into_bytes())));
         let limits = EngineLimits {
@@ -1213,7 +1217,7 @@ impl Modeler {
             params: current.params,
             settings,
             context,
-            min_wall: CheckOptions::product().min_wall,
+            min_wall,
             budget_seconds: SWEEP_BUDGET_SECONDS,
             limits,
         });

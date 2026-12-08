@@ -6,7 +6,7 @@ import math
 from typing import Any
 
 from .base import Card, CardError, Gauge, as_location, as_shape, frame_to_json
-from .rules import finite
+from .rules import finite, thinnest_wall
 
 __all__ = ["SpringLip"]
 
@@ -18,6 +18,8 @@ COUPON_LENGTH_MM = 20.0
 # The corner bands cleared of lip reach this much further toward the sides (mm), so a ray
 # along a band's edge meets no lip.
 CORNER_CLEAR_MARGIN_MM = 0.5
+# The slot's width when none is given, unless the thinnest wall is wider (mm).
+DEFAULT_CUT_WIDTH_MM = 1.0
 
 
 class SpringLip(Card):
@@ -36,7 +38,7 @@ class SpringLip(Card):
     half_b = None
 
     def __init__(self, pocket: Any, wall: float, *, ctx: Any, cut_depth: float,
-                 cuts: int = DEFAULT_CUTS, cut_width: float = 1.0, name: str | None = None,
+                 cuts: int = DEFAULT_CUTS, cut_width: float | None = None, name: str | None = None,
                  _at: Any = None) -> None:
         from ..materials import material_label, snap_strain
         from ..reference import Pocket
@@ -58,13 +60,15 @@ class SpringLip(Card):
             raise CardError(
                 f"spring_lip: {material_label(material, strain=None)} has no spring strain "
                 "Hotend knows; split the frame (name it in removable) or print in TPU")
+        thinnest = thinnest_wall(self.resolver)
+        if cut_width is None:
+            cut_width = max(DEFAULT_CUT_WIDTH_MM, thinnest)
         finite("spring_lip", wall=wall, cut_depth=cut_depth, cut_width=cut_width)
         if not (wall > 0 and cut_depth > 0):
             raise CardError("spring_lip wall and cut_depth must be positive")
         if isinstance(cuts, bool) or not isinstance(cuts, int) or not MIN_CUTS <= cuts <= MAX_CUTS:
             raise CardError(f"spring_lip cuts must be a whole number from {MIN_CUTS} to "
                             f"{MAX_CUTS}, got {cuts!r}")
-        thinnest = facts.wall_mm[0]
         if not cut_width >= thinnest - 1e-9:
             raise CardError(f"a spring cut {cut_width:g} mm wide does not print open; use at "
                             f"least {thinnest:g} mm")

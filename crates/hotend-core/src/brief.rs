@@ -19,7 +19,6 @@ use hotend_settings::cards::{Card, Glue, PlateStatus};
 use hotend_settings::model::{Basis, Family, PlateType, WarpClass};
 use serde_json::Value;
 
-use crate::engine::CheckOptions;
 use crate::modeling::ProvenBaseline;
 use crate::profiles::ProfileSource;
 use crate::settings::Settings;
@@ -289,7 +288,7 @@ fn lines(
     }
     out.push(format!(
         "min wall = {} mm, where the build check warns (judgment: about two extrusion lines)",
-        num(CheckOptions::default().min_wall)
+        num(crate::profiles::wall_limit(settings))
     ));
     let walls = &data.walls;
     out.push(format!(
@@ -645,7 +644,7 @@ mod tests {
             line("min wall"),
             format!(
                 "min wall = {} mm, where the build check warns (judgment: about two extrusion lines)",
-                num(CheckOptions::default().min_wall)
+                num(crate::engine::CheckOptions::default().min_wall)
             )
         );
         let w = &data.walls;
@@ -691,6 +690,12 @@ mod tests {
         assert!(
             text.lines()
                 .any(|l| l == "nozzle = 0.6 mm (set in the settings)"),
+            "{text}"
+        );
+        // Two lines of a 0.6 mm nozzle are 1.2 mm: the wall the build check holds it to.
+        assert!(
+            text.lines().any(|l| l
+                == "min wall = 1.2 mm, where the build check warns (judgment: about two extrusion lines)"),
             "{text}"
         );
         assert_eq!(

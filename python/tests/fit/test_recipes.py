@@ -107,17 +107,21 @@ EXTRA = {"fillet_taken": ("fillet_refused", {"radius": 0.5}, "PLA"),
          "device_case-TPU": ("device_case", {}, "TPU")}
 
 
-def run_recipe(root: Path, name: str, recipe: str, params: dict, family: str) -> tuple[dict, float]:
+def run_recipe(root: Path, name: str, recipe: str, params: dict, family: str,
+               nozzle: float = 0.4) -> tuple[dict, float]:
     job = root / name
     job.mkdir()
     shutil.copy(RECIPES / f"{recipe}.py", job / "model.py")
     request_context = context()
     request_context["material"] = {"id": MATERIAL_IDS[family], "family": family}
+    for entry in request_context["printer"]["nozzles"]:
+        entry["diameter"] = nozzle
     request = {
         "protocol": 0, "op": "build", "model_path": "model.py", "params": params,
         "context": request_context,
         "outputs": {"step": False, "brep": True, "mesh": True, "views": []},
-        "checks": PRODUCT_CHECKS,
+        # The wall limit the core sets: 0.8 mm or two nozzle widths (profiles.rs wall_limit).
+        "checks": {**PRODUCT_CHECKS, "min_wall": max(0.8, 2 * nozzle)},
         "limits": {"wall_seconds": BUILD_LIMIT_S, "max_triangles": 2_000_000},
     }
     (job / "request.json").write_text(json.dumps(request), encoding="utf-8")
@@ -149,6 +153,35 @@ def built(tmp_path_factory) -> dict[str, tuple[dict, float]]:
     print(f"\n{len(jobs)} recipe builds in {time.perf_counter() - started:.1f} s "
           f"({'hotend-sandbox' if sandbox_launcher() else 'plain worker'}, 4 at a time)")
     return done
+
+
+# The recipes drawn with the cards and rules that size walls and webs by the thinnest wall
+# (`hotend_fit.cards.rules.thinnest_wall`): vent_grid, port_cutout, snap_hook, spring_lip,
+# and the two recipes that read `ctx.fit.thinnest_wall`.
+THINNEST_WALL_RECIPES = ("vented_wall", "port_opening", "snap_hook_closure", "device_case",
+                         "divider_tray", "teardrop_hole")
+
+
+@pytest.fixture(scope="module")
+def built_wide(tmp_path_factory) -> dict[str, tuple[dict, float]]:
+    root = tmp_path_factory.mktemp("recipes-0.6")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(zip(THINNEST_WALL_RECIPES, pool.map(
+            lambda name: run_recipe(root, name, name, {}, "PLA", nozzle=0.6),
+            THINNEST_WALL_RECIPES), strict=True))
+
+
+@pytest.mark.parametrize("name", THINNEST_WALL_RECIPES)
+def test_with_a_0_6_mm_nozzle_the_cards_draw_walls_the_wall_check_passes(built_wide, name):
+    """Under a 0.6 mm nozzle the core holds `min_wall` to 1.2 mm, two lines; the cards and
+    recipes that size walls and webs by the thinnest wall draw them at least that thick at
+    their defaults, so no wall check fails. (Other checks may: under 0.6 mm the guessed
+    clearances grow, and device_case's default lip no longer reaches the phone.)"""
+    result, _ = built_wide[name]
+    assert result["error"] is None
+    walls = [c for c in result["checks"] if c["id"] == "min_wall"]
+    assert walls and all(c["data"]["min_wall"] == 1.2 for c in walls if c["status"] != "skipped")
+    assert [(c["part"], c["message"][:200]) for c in walls if c["status"] == "fail"] == []
 
 
 def warns(result: dict) -> list[tuple[str, str, str]]:

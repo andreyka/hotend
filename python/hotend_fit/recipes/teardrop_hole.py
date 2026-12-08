@@ -1,7 +1,7 @@
 """Teardrop hole: a horizontal hole whose roof prints without support.
 
 The round hole gets a pointed roof at the material's steepest overhang and keeps its
-thinnest wall around (`ctx.fit.material`, guessed). For a screw or a pin use a card.
+thinnest wall around (`ctx.fit.thinnest_wall`). For a screw or a pin use a card.
 Tags: teardrop, horizontal hole, overhang, support
 """
 
@@ -19,7 +19,7 @@ PARAMS = {
 
 def build(p, ctx):
     a = math.radians(ctx.fit.material.max_overhang_deg)
-    wall, r = ctx.fit.material.wall_mm[0], p.hole / 2
+    wall, r = ctx.fit.thinnest_wall, p.hole / 2
     if p.width / 2 - r < wall or p.height / 2 - r / math.sin(a) < wall:
         raise ValueError(f"a {p.hole:g} mm teardrop leaves less than a {wall:g} mm wall")
     with BuildSketch(Plane.XZ) as drop:

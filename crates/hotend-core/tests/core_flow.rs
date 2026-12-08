@@ -2396,6 +2396,56 @@ fn gauge_numbers(gauges: &[hotend_core::engine::Gauge]) -> (Vec<f64>, Vec<f64>) 
     (gaps, drawn)
 }
 
+/// The wall the build check holds a model to follows the nozzle: two lines of it, never
+/// under 0.8 mm. A box with 1.0 mm walls passes under a 0.4 mm nozzle and fails under 0.6.
+#[tokio::test]
+async fn the_wall_check_holds_a_model_to_two_lines_of_the_nozzle() {
+    let test = "the_wall_check_holds_a_model_to_two_lines_of_the_nozzle";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    use hotend_core::engine::CheckStatus;
+    let project = core.project_create("thin box").await.unwrap();
+    let code = common::with_use(
+        "from build123d import *\nPARAMS = {}\ndef build(p, ctx):\n    \
+         return Box(30, 20, 10) - Pos(0, 0, 1) * Box(28, 18, 10)\n",
+    );
+    let walls = |result: &hotend_core::engine::EngineResult| -> Vec<(CheckStatus, f64)> {
+        result
+            .checks
+            .iter()
+            .filter(|check| check.id == "min_wall" && check.status != CheckStatus::Skipped)
+            .map(|check| (check.status, check.data["min_wall"].as_f64().unwrap()))
+            .collect()
+    };
+
+    let narrow = core
+        .model_build(&project.id, None, &code, Default::default(), "")
+        .await
+        .unwrap();
+    assert_eq!(
+        walls(&narrow.result),
+        [(CheckStatus::Pass, 0.8)],
+        "{:?}",
+        narrow.result.checks
+    );
+
+    let mut settings = core.settings_get().await.unwrap();
+    settings.nozzle_diameter_mm = Some(0.6);
+    core.settings_set(settings).await.unwrap();
+    let wide = core
+        .model_build(&project.id, None, &code, Default::default(), "")
+        .await
+        .unwrap();
+    assert_eq!(
+        walls(&wide.result),
+        [(CheckStatus::Fail, 1.2)],
+        "{:?}",
+        wide.result.checks
+    );
+}
+
 /// The nozzle the settings name reaches the engine: the small-features check and the gauges'
 /// clearances follow it, the version records it, and a version built for another size is
 /// warned of in one line when it is prepared, never blocked.

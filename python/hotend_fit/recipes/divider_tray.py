@@ -1,7 +1,7 @@
 """Tray with dividers: an open tray split into equal compartments by thin walls.
 
-Walls must be at least the material's thinnest wall (`ctx.fit.material`, 0.8 mm for PLA,
-guessed); a compartment narrower than its walls is refused.
+Walls must be at least the thinnest wall (`ctx.fit.thinnest_wall`: the material's, 0.8 mm
+for PLA, guessed, or two nozzle widths); a compartment narrower than its walls is refused.
 Tags: tray, dividers, compartments
 """
 
@@ -17,8 +17,8 @@ PARAMS = {
 
 
 def build(p, ctx):
-    if p.wall < ctx.fit.material.wall_mm[0]:
-        raise ValueError(f"walls under {ctx.fit.material.wall_mm[0]:g} mm do not hold their shape")
+    if p.wall < ctx.fit.thinnest_wall:
+        raise ValueError(f"walls under {ctx.fit.thinnest_wall:g} mm do not print as two lines")
     up = (Align.CENTER, Align.CENTER, Align.MIN)
     tray = Box(p.length, p.width, p.height, align=up)
     inside = p.length - 2 * p.wall

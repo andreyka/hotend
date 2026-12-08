@@ -314,6 +314,14 @@ class FitResolver:
 
         return material_facts(self.material_id, self.material_family)
 
+    @property
+    def thinnest_wall(self) -> float:
+        """The thinnest wall a model should draw, in mm: the material's thinnest wall or two
+        nozzle widths, whichever is larger (`hotend_fit.cards.rules.thinnest_wall`)."""
+        from .cards.rules import thinnest_wall
+
+        return thinnest_wall(self)
+
     def clearance(
         self,
         fit_class: str,

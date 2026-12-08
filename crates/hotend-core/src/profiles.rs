@@ -36,6 +36,39 @@ pub fn fitted_nozzle_diameter(settings: &crate::settings::Settings) -> f64 {
         .unwrap_or(DEFAULT_NOZZLE_DIAMETER)
 }
 
+/// The thinnest wall a build, a sweep and the agent's brief hold a model to, in mm: the
+/// engine's own limit ([`crate::engine::CheckOptions`], 0.8 mm) or two lines of the fitted
+/// nozzle ([`fitted_nozzle_diameter`]), whichever is larger: 0.8 mm with a 0.4 mm nozzle,
+/// 1.2 mm with a 0.6 mm one. The feature cards and recipes draw their walls and webs by the
+/// same rule (`hotend_fit.cards.rules.thinnest_wall`). A `wall_min` requirement of a
+/// model's contract keeps its own value.
+pub fn wall_limit(settings: &crate::settings::Settings) -> f64 {
+    crate::engine::CheckOptions::default()
+        .min_wall
+        .max(2.0 * fitted_nozzle_diameter(settings))
+}
+
+#[cfg(test)]
+mod wall_limit_tests {
+    use super::wall_limit;
+    use crate::settings::Settings;
+
+    #[test]
+    fn the_wall_limit_is_two_lines_of_the_nozzle_and_never_under_the_engines() {
+        let at = |nozzle: Option<f64>| {
+            wall_limit(&Settings {
+                nozzle_diameter_mm: nozzle,
+                ..Settings::default()
+            })
+        };
+        assert_eq!(at(None), 0.8);
+        assert_eq!(at(Some(0.4)), 0.8);
+        assert!((at(Some(0.6)) - 1.2).abs() < 1e-9);
+        assert!((at(Some(0.8)) - 1.6).abs() < 1e-9);
+        assert_eq!(at(Some(0.2)), 0.8);
+    }
+}
+
 /// Where a printer's facts are kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
