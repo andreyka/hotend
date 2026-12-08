@@ -152,7 +152,15 @@ def test_uninstall_offers_a_copy_deletion_without_one_asked_twice_or_cancel():
 def test_no_line_starts_with_a_hash_that_is_not_a_preprocessor_directive():
     # Inno Setup's preprocessor reads every line whose first character (after spaces) is
     # "#" as a directive, so a character constant such as #13#10 must not begin a line.
-    directives = ("#define", "#ifndef", "#ifdef", "#endif", "#else", "#error", "#include")
+    directives = (
+        "#define",
+        "#ifndef",
+        "#ifdef",
+        "#endif",
+        "#else",
+        "#error",
+        "#include",
+    )
     for number, line in enumerate(SETUP.splitlines(), start=1):
         stripped = line.lstrip()
         if stripped.startswith("#"):

@@ -496,6 +496,7 @@ instead of opening a public issue ([SECURITY.md](SECURITY.md)).
 | `docs/notes/` | The sandbox in detail with its known limits; an open defect |
 | `docs/ux/` | The interface's design specification and pictures of every screen |
 | `crates/hotend-core` | Store, sandboxed jobs, tool gateway, agent supervisor, egress, secrets, print jobs |
+| `crates/hotend-decode` | The camera's decode helper: one key picture to one PNG, in the sandbox |
 | `crates/hotend-sandbox` | Sandbox launcher and library |
 | `crates/hotend-slicer` | Slicer detection, sandboxed runs, result parsing |
 | `crates/hotend-printer` | G-code check, confirmation summary, deliveries, simulated printer, status listener, receive-only discovery listener |
