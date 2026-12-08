@@ -24,6 +24,7 @@
 #   bin/hotend-desktop, bin/hotend, bin/hotend-sandbox
 #   lib/Hotend/                 the window's resource folder (Tauri looks in ../lib/Hotend)
 #   lib/Hotend/python/          the Python environment; bin/python is its interpreter
+#   libexec/first_start.py      run by Setup as root after unpacking (first_start.py says how)
 #   licences/                   LICENSE, NOTICE and every shipped component's files
 #   hotend-payload.json         {"version", "commit", "serial"}; serial orders two payloads
 #
@@ -91,10 +92,11 @@ cargo build --release --locked --offline -p hotend-cli --bin hotend \
 
 say "== staging"
 rm -rf "$STAGE"
-mkdir -p "$STAGE/bin" "$STAGE/lib/Hotend"
+mkdir -p "$STAGE/bin" "$STAGE/lib/Hotend" "$STAGE/libexec"
 for program in hotend-desktop hotend hotend-sandbox; do
   install -m 0755 "$TARGET_DIR/release/$program" "$STAGE/bin/$program"
 done
+install -m 0644 "$HERE/first_start.py" "$STAGE/libexec/first_start.py"
 
 say "== the Python environment"
 ENV="$STAGE/lib/Hotend/python"
