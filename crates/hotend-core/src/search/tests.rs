@@ -15,22 +15,6 @@ use super::*;
 /// A made-up key. It has the shape of no real service's key.
 const KEY: &str = "test-search-key-0123456789abcdef";
 
-// ---- the keyless switch -----------------------------------------------------------------
-
-#[test]
-fn the_installed_build_uses_keenable_keyless_only_by_the_switch() {
-    assert_eq!(keenable_keyless(true), KEENABLE_KEYLESS_INSTALLED);
-    assert!(
-        keenable_keyless(false),
-        "debug builds keep the keyless trial path"
-    );
-    assert_eq!(
-        SearchService::Keenable.keyless(),
-        cfg!(debug_assertions) || KEENABLE_KEYLESS_INSTALLED
-    );
-    assert!(!SearchService::Tavily.keyless());
-}
-
 // ---- request shapes ---------------------------------------------------------------------
 
 #[test]

@@ -126,10 +126,9 @@ impl SearchService {
         }
     }
 
-    /// Whether the service can be used without a key (Keenable's keyless trial path): in
-    /// a debug build always, in the installed build only by [`KEENABLE_KEYLESS_INSTALLED`].
+    /// Whether the service can be used without a key (Keenable's keyless trial path).
     pub fn keyless(self) -> bool {
-        matches!(self, Self::Keenable) && keenable_keyless(!cfg!(debug_assertions))
+        matches!(self, Self::Keenable)
     }
 
     /// The source that names this service.
@@ -146,16 +145,6 @@ impl SearchService {
             Self::Tavily => "https://api.tavily.com",
         }
     }
-}
-
-/// Whether the installed (release) build may use Keenable without a key. Off: it asks
-/// for the person's own Keenable key and offers no keyless road, as Tavily does. This one
-/// line is the whole change if keyless use in the installed build is agreed in writing.
-/// Debug builds, the checkout and its tests, keep the keyless trial path.
-pub const KEENABLE_KEYLESS_INSTALLED: bool = false;
-
-fn keenable_keyless(installed_build: bool) -> bool {
-    !installed_build || KEENABLE_KEYLESS_INSTALLED
 }
 
 /// The secret name of a search service's key.

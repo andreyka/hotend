@@ -122,6 +122,6 @@ their sources there.
 
 ## Web research in the installed Hotend
 
-The installed Hotend asks for your own key for the search service Keenable, as it does for
-Tavily; it does not use Keenable's keyless trial path. A build from a checkout keeps that
-path (`docs/WEB_RESEARCH.md`).
+The installed Hotend does web research as a build from a checkout does. The search service
+Keenable can be used without a key; such requests are identified by your internet address
+and are logged by the service (`docs/WEB_RESEARCH.md`, section 16).

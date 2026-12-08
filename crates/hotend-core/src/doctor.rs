@@ -1052,9 +1052,8 @@ pub async fn key_states(backend: &SecretBackend) -> Vec<(ProviderKind, KeyState)
 }
 
 /// Asks one secret store which search service keys are set (Keenable, Tavily), the same
-/// way as [`key_states`]. Keenable's key is optional where its keyless trial path is
-/// allowed (see `search::KEENABLE_KEYLESS_INSTALLED`); a missing one is still reported as
-/// not set.
+/// way as [`key_states`]. Keenable's key is optional (it has a keyless trial path); a
+/// missing one is still reported as not set.
 pub async fn search_key_states(
     backend: &SecretBackend,
 ) -> Vec<(crate::search::SearchService, KeyState)> {

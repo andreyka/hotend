@@ -415,10 +415,9 @@ command could not run.
   all these requests are HTTPS. Requests to Ollama never use a proxy.
 - Web research is off until you agree to it. When it is on, search queries and the addresses
   of the pages to read go to the AI provider, which runs them, or to the search service you
-  chose (Keenable or Tavily). Queries can contain words from your messages. A build from
-  a checkout can use Keenable without a key; such requests are identified by your internet
-  address and are logged by the service (`docs/WEB_RESEARCH.md`, section 16). The installed
-  Hotend asks for your own Keenable key instead.
+  chose (Keenable or Tavily). Queries can contain words from your messages. Keenable can be
+  used without a key; such requests are identified by your internet address and are logged
+  by the service (`docs/WEB_RESEARCH.md`, section 16).
 - Setup for Windows downloads Ubuntu 24.04 through WSL, Ubuntu's packages from Ubuntu's
   archive and, if you choose it, Bambu Studio from Bambu Lab's release page
   (`docs/INSTALL.md`).

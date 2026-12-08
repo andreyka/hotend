@@ -988,10 +988,8 @@ errors, rate limits and the OpenAPI document):
   a second per internet address and endpoint, shared with everyone behind that address, and
   every keyless request is logged with the query or address, the computer's internet address,
   the user agent and the title. **Anyone who redistributes this program must check
-  Keenable's terms for the keyless path.** Keyless is the zero-setup start of a build from
-  a checkout; the adapter keeps working without it (the person adds a key). The installed
-  build does not use it: behind one switch (`search::KEENABLE_KEYLESS_INSTALLED`, off) a
-  release build asks for the person's own Keenable key, as for Tavily.
+  Keenable's terms for the keyless path.** Keyless is the zero-setup start; the adapter keeps
+  working without it (the person adds a key).
 - Sent: `query`, `max_results` (5) and `snippet_max_length` (400) for a search; `url` and
   `max_chars` for a fetch. Not sent: `objective` (logged), `session_id`, `prompt` (a model's
   extraction instead of the page's text), `live`, `mode`. Keenable refuses unknown
