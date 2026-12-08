@@ -46,7 +46,8 @@ becoming CAD or slicer experts.
 ## Status
 
 Early, and honest about it. Hotend runs from a checkout on Linux and on Windows through
-WSL2. There is no installer yet.
+WSL2. A Setup for Windows is written ([`docs/INSTALL.md`](docs/INSTALL.md)) but has not been
+published or yet run on a PC.
 
 **Works today**
 
@@ -113,11 +114,13 @@ WSL2. There is no installer yet.
   what one review costs on your key; at most 20 reviews start in 24 hours on one computer;
   turned off again in Settings. Not offered with Ollama.
 - The printer's camera (Bambu Lab, over your own network; off until you switch it on in
-  Settings, Printer). During a print Hotend followed it takes a still after the first layer,
+  Settings, Printer). During a print that Hotend follows, it takes a still after the first layer,
   now and then while it prints, at the last layer and at the end, decodes it in the sandbox
   with Cisco's OpenH264 decoder and draws it again, so nothing of the camera's file but its
   pixels is kept. The print panel plays a print's stills and can watch the print, a new
-  picture every five seconds while the view is open (shown only, kept nowhere). An AI check,
+  picture every five seconds while the view is open (shown only, kept nowhere). The
+  printer's live view for the local network must be switched on at the printer, and the
+  printer stays connected to Bambu's cloud as before. An AI check,
   on by default once the camera is on and switched off in the same place, sends a few of the
   stills (3, 5 or 10 a print; the card says what one look costs) to your own model, which says
   whether the print looks fine; its words are a note for you, and Hotend never pauses, stops
@@ -218,6 +221,13 @@ From this release on, stored data is read across builds: a build reads what it k
 newer build wrote and leaves the rest out; settings saved by an older build lose what it did
 not know, which comes back as its safe default in the newer build; a version made by a newer
 build may not rebuild in an older one.
+
+## Install on Windows
+
+Setup installs Hotend for one person inside its own WSL distribution, says first what it
+downloads and from whom, and puts Hotend in the Start menu. What it does, what it needs, how
+to update and uninstall, and where the licences are: [`docs/INSTALL.md`](docs/INSTALL.md).
+It has not been published or yet run on a PC.
 
 ## Quick start (Linux or WSL2, Ubuntu 24.04)
 
@@ -405,9 +415,13 @@ command could not run.
   all these requests are HTTPS. Requests to Ollama never use a proxy.
 - Web research is off until you agree to it. When it is on, search queries and the addresses
   of the pages to read go to the AI provider, which runs them, or to the search service you
-  chose (Keenable or Tavily). Queries can contain words from your messages. Keenable can be
-  used without a key; such requests are identified by your internet address and are logged
-  by the service (`docs/WEB_RESEARCH.md`, section 16).
+  chose (Keenable or Tavily). Queries can contain words from your messages. A build from
+  a checkout can use Keenable without a key; such requests are identified by your internet
+  address and are logged by the service (`docs/WEB_RESEARCH.md`, section 16). The installed
+  Hotend asks for your own Keenable key instead.
+- Setup for Windows downloads Ubuntu 24.04 through WSL, Ubuntu's packages from Ubuntu's
+  archive and, if you choose it, Bambu Studio from Bambu Lab's release page
+  (`docs/INSTALL.md`).
 - A design review, only when you click Review the design after agreeing to it, sends to the
   provider you chose, with your key: pictures and two sections of the version, your own
   messages in the project sent before the version was built (not the assistant's replies),
@@ -479,6 +493,7 @@ instead of opening a public issue ([SECURITY.md](SECURITY.md)).
 | `docs/WEB_RESEARCH.md` | Web research: what it does, what it sends and to whom, and what limits it |
 | `docs/PRINT_SETTINGS.md` | The print settings model and its rules |
 | `docs/DEPENDENCIES.md` | Every dependency, its licence and why it is here |
+| `docs/INSTALL.md` | Setup for Windows: what it does and downloads, updating, uninstalling, the licences folder and the sources of the copyleft libraries |
 | `docs/notes/` | The sandbox in detail with its known limits; an open defect |
 | `docs/ux/` | The interface's design specification and pictures of every screen |
 | `crates/hotend-core` | Store, sandboxed jobs, tool gateway, agent supervisor, egress, secrets, print jobs |
@@ -490,6 +505,7 @@ instead of opening a public issue ([SECURITY.md](SECURITY.md)).
 | `apps/desktop` | The desktop application: Tauri shell and React interface |
 | `python/hotend_engine`, `hotend_fit`, `hotend_agent` | CAD worker, Proven Fit, agent loop |
 | `scripts/` | Setup, the full test run, and the tests of both and of what the documents promise |
+| `scripts/installer/` | Setup for Windows (`hotend-setup.iss`), the payload builder, the licences collector, first start inside the distribution and the slicer download |
 
 ## Licence
 

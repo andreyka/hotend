@@ -3530,7 +3530,8 @@ last picture too. There is no video at 30 frames a second. Pictures now that com
 (closer than 30 seconds) are audited as one line at once for the first, then at most one line a minute per
 outcome (`ok`, `failed`) that says how many there were since that outcome's last line
 (`pictures_in_a_row`); what is pending is written when its minute is up, without waiting for
-another picture, and no line is changed afterwards. A picture alone, such as one taken from
+another picture, and no line is changed afterwards. A count still pending when Hotend closes
+is not written. A picture alone, such as one taken from
 the Settings card, gets its own line at once. Scheduled stills and looks keep one line each.
 
 Camera pictures can show part of the room around the printer, so they never outlive what

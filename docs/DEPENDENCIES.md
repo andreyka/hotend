@@ -132,12 +132,21 @@ A transitive dependency has a line when its licence needs a note. Hotend is Apac
 
 | Name | Version | Licence | Why |
 | --- | --- | --- | --- |
-| OpenH264, Cisco's binary build (Cisco Systems, Inc.) | 2.7.0, `libopenh264-2.7.0-linux64.8.so` | Source: BSD 2-clause. The binary Cisco builds and hosts comes with Cisco's own binary licence, which covers the patent licence: https://www.openh264.org/BINARY_LICENSE.txt | Decodes one picture of the printer camera's video, inside the sandboxed helper `hotend-decode` (`crates/hotend-core/src/camera.rs`). Not in this repository and not shipped with Hotend: each person fetches Cisco's own file to their data folder (`codecs/openh264/`), and Hotend loads it only when its SHA-256 is Cisco's published value. The camera card shows Cisco's notice and links to Cisco's licence page |
+| OpenH264, Cisco's binary build (Cisco Systems, Inc.) | 2.7.0, `libopenh264-2.7.0-linux64.8.so` | Source: BSD 2-clause. Cisco's binary build comes under Cisco's own binary licence: https://www.openh264.org/BINARY_LICENSE.txt | Decodes one picture of the printer camera's video, inside the sandboxed helper `hotend-decode` (`crates/hotend-core/src/camera.rs`). Not in this repository and not shipped with Hotend: each person fetches Cisco's own file to their data folder (`codecs/openh264/`), and Hotend loads it only when its SHA-256 is Cisco's published value. The camera card shows Cisco's notice and links to Cisco's licence page |
+
+## Building the Windows installer
+
+| Name | Version | Licence | Why |
+| --- | --- | --- | --- |
+| Inno Setup (build tool, not shipped) | 7.1.1 | Inno Setup's own licence: https://jrsoftware.org/files/is/license.txt | Builds Setup for Windows from `scripts/installer/hotend-setup.iss`. Only Setup's own small program is in the output |
+| squashfs-tools (Ubuntu package, installed by Setup) | Ubuntu 24.04's | GPL-2.0-or-later | `unsquashfs` unpacks Bambu Studio's AppImage without running it |
+
+The sources of the copyleft libraries the installer ships are listed in `docs/INSTALL.md`.
 
 ## Native libraries inside the Python wheels
 
-An installer would ship the Python environment, and some wheels carry shared libraries of other
-projects. None of them is linked into Hotend's own process: each is a separate shared
+The Windows installer ships the Python environment, and some wheels carry shared libraries of
+other projects. None of them is linked into Hotend's own process: each is a separate shared
 library file that only the sandboxed Python child loads, and the user can replace the file.
 The copyleft ones are listed one per row, with the option Hotend takes where the project
 offers a choice. The list comes from the wheels' own records

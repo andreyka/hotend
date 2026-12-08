@@ -1,9 +1,9 @@
 //! How pictures now are audited ([`crate::Core::camera_take_picture`]): one picture alone gets
 //! its own line at once; pictures that come in a row (the watch view asks for one every few
 //! seconds) get one line at once for the first, then at most one line a minute per outcome,
-//! saying how many there were since that outcome's last line. A count is never lost: what is
-//! pending is written when its minute is up, without waiting for another picture. Lines are
-//! only appended.
+//! saying how many there were since that outcome's last line. While Hotend runs, what is
+//! pending is written when its minute is up, without waiting for another picture; a count
+//! still pending when Hotend closes is not written. Lines are only appended.
 //!
 //! The rule is kept apart from the clock: every call takes the time, so that it is tested with
 //! a clock the test controls.

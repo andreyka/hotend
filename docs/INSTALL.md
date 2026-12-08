@@ -1,0 +1,127 @@
+# Installing Hotend on Windows
+
+Hotend's Setup for Windows installs Hotend for one person, without administrator rights. It
+is written and its parts are tested, but Setup itself has not yet run on a PC: until it has,
+read this page as what it is built to do. After that first run it will have been tried on
+one PC only. There is no published Setup file yet; it is built from this repository
+(`scripts/installer/hotend-setup.iss`, after `scripts/installer/build-payload.sh`).
+
+## What you need
+
+- Windows 10 version 2004 or later, or Windows 11, on a 64-bit Intel or AMD processor.
+- The Windows Subsystem for Linux (WSL), version 2.4.4 or later. Setup stops with a plain
+  line when it is missing (install it with `wsl --install --no-distribution` in a terminal,
+  then restart Windows) or too old (update it with `wsl --update`).
+- About 8 GB free on the drive of your user folder, for Hotend's Linux distribution.
+- An internet connection. There is no offline installation.
+
+## What Setup does
+
+1. It says what it downloads and from whom (below).
+2. It asks for the hand-off folder: where Hotend puts the files you send to Bambu Connect
+   or open in Explorer. The default is a `Hotend` folder in your user folder, not in
+   Documents, which cloud drives often synchronise and would then upload every print file.
+   The folder must be on a fixed drive of the computer, at most 240 characters long.
+3. It asks whether to download Bambu Studio now. Download now is the default and is needed
+   for slicing; with Not now, Hotend designs and checks models but cannot slice until you run
+   Setup again.
+4. On the first run, WSL installs Ubuntu 24.04 as a distribution named `Hotend`. Setup
+   records WSL's identifier of it at once, so a later run knows it as its own, also after a
+   run that failed half-way. A distribution named `Hotend` that Setup did not make is left
+   alone, and Setup stops.
+5. Inside the distribution, as its root user, Setup puts Hotend in `/opt/hotend`, updates
+   Ubuntu's packages and installs the ones Hotend needs, creates the user `maker` (no
+   password, no administrator rights), mounts only `C:\Windows` (read-only) and the
+   hand-off folder, restarts the distribution, and downloads and unpacks Bambu Studio if
+   you chose it.
+6. It puts Hotend in the Start menu. The entry starts Hotend's window through WSL's
+   launcher for graphical programs, so no console window opens.
+
+If a step fails, Setup stops with the reason and the last lines it saw. Run Setup again to
+try once more; it goes on from where the distribution is.
+
+## What it downloads, and from whom
+
+| What | From | Size |
+| --- | --- | --- |
+| Ubuntu 24.04 for WSL | Microsoft's list of WSL distributions (Canonical's image), through `wsl --install` | WSL's own download |
+| The Ubuntu packages Hotend needs, and updates of the packages already installed | Ubuntu's archive | depends on what is already up to date |
+| Bambu Studio 02.09.01.70 for Linux, if you choose it (GNU AGPL-3.0) | Bambu Lab's release page on GitHub (`github.com/bambulab/BambuStudio`) | about 244 MB |
+
+Hotend itself is inside Setup. The Bambu Studio download is checked against the SHA-256 Setup
+expects; if it differs, nothing is kept. Bambu Studio's network plug-in is never downloaded.
+Ubuntu's packages are updated only when Setup runs, not in between.
+
+## Setup is not signed
+
+Setup carries no code signature. When you open it, Windows may show "Windows protected your
+PC"; choose More info, then Run anyway. Your browser may also warn about the download. Run
+Setup only if you got it from a place you trust.
+
+## Updating
+
+Run a newer Setup. It updates Hotend in place and keeps the distribution, your projects and
+your settings. Before it changes anything it checks that Hotend is not running (close Hotend
+and its jobs when it asks) and stops the distribution. A Setup older than the installed
+Hotend changes nothing.
+
+## Uninstalling
+
+Use Windows' Settings, Apps, Installed apps, Hotend, Uninstall. Uninstall then asks whether to
+delete Hotend's distribution:
+
+- No (the default) keeps the distribution with all projects, settings and pictures in it;
+  only the Start menu entry and Setup's few files go. Installing Hotend again finds it.
+- Yes asks once more: save a copy first (exported to a `.tar` file in your user folder,
+  which `wsl --import` brings back), delete without a copy (asked again, because all
+  projects, settings and pictures are then gone for good), or cancel. A copy that cannot be
+  saved deletes nothing.
+
+Before a copy or a deletion, Uninstall checks that Hotend is not running.
+
+## Hotend and Windows
+
+Hotend runs inside its own Linux distribution and sees only two Windows folders:
+`C:\Windows`, read-only, from which it starts Bambu Connect's link and Explorer, and the
+hand-off folder. Programs placed in the hand-off folder do not start from Hotend's side; that
+is a small extra, not a wall. Hotend itself acts with your rights on Windows and can start
+programs under `C:\Windows`, as any Windows program can. The code a model writes runs only in
+Hotend's sandbox, which sees neither folder and cannot start a Windows program; Hotend's
+doctor checks that.
+
+## Licences
+
+The licence files of everything Hotend ships are inside the distribution in
+`/opt/hotend/licences` (from Windows: `\\wsl.localhost\Hotend\opt\hotend\licences`, while
+the distribution is installed). `INDEX.txt` there lists every component, its version, and the
+licence its package declares; Hotend's own `LICENSE` and `NOTICE` are at the top of the
+folder, and also in Setup's folder, `%LOCALAPPDATA%\Programs\Hotend`.
+
+FreeImage 3.17.0, inside the `cadquery-ocp-novtk` wheel, is used under the FreeImage Public
+License 1.0 (https://freeimage.sourceforge.io).
+
+### Where the source of each copyleft library can be got
+
+| Library | Version | Licence | Source |
+| --- | --- | --- | --- |
+| Open CASCADE Technology (inside the `cadquery-ocp-novtk` wheel) | 8.0.1 | LGPL-2.1 with Open CASCADE's exception | https://github.com/Open-Cascade-SAS/OCCT |
+| LibRaw (inside the `cadquery-ocp-novtk` wheel) | 0.19.5 | LGPL-2.1 (the project also offers CDDL-1.0) | https://github.com/LibRaw/LibRaw |
+| libgomp, GCC's OpenMP runtime (inside the `cadquery-ocp-novtk` and `scikit-learn` wheels) | 8.5.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org |
+| libgfortran, GCC's Fortran runtime (inside the `scipy` wheel, and linked into numpy's OpenBLAS) | 8.5.0; as built by numpy 2.5.5 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org |
+| libquadmath, GCC's quad-precision maths (inside the `scipy` wheel) | 8.5.0 | LGPL-2.1-or-later | https://gcc.gnu.org |
+| certifi (Python) | 2026.10.23 | MPL-2.0 | https://pypi.org/project/certifi/2026.10.23/ |
+| cssparser (Rust) | 0.37.0 | MPL-2.0 | https://crates.io/crates/cssparser/0.37.0 |
+| selectors (Rust) | 0.38.0 | MPL-2.0 | https://crates.io/crates/selectors/0.38.0 |
+| dtoa-short (Rust) | 0.3.5 | MPL-2.0 | https://crates.io/crates/dtoa-short/0.3.5 |
+| option-ext (Rust) | 0.2.0 | MPL-2.0 | https://crates.io/crates/option-ext/0.2.0 |
+
+Bambu Studio (GNU AGPL-3.0) is not part of Hotend or of Setup: Setup downloads Bambu Lab's
+own build when you choose it, and its source is at https://github.com/bambulab/BambuStudio
+(tag `v02.09.01.70`). The Ubuntu packages Setup installs come from Ubuntu's archive, with
+their sources there.
+
+## Web research in the installed Hotend
+
+The installed Hotend asks for your own key for the search service Keenable, as it does for
+Tavily; it does not use Keenable's keyless trial path. A build from a checkout keeps that
+path (`docs/WEB_RESEARCH.md`).
