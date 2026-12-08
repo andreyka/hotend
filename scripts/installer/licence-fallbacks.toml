@@ -102,3 +102,203 @@ why = "its base styles are part of the window's style sheet"
 [[window_build]]
 name = "vite"
 why = "it adds its small module-loading helper to the window's script"
+
+# ---------------------------------------------------------------- Python distributions
+
+[[python]]
+name = "cadquery-ocp-novtk"
+version = "8.0.1.1.0"
+sources = [{ common = "Apache-2.0" }, { common = "LGPL-2.1" }]
+note = "Its metadata declares Apache-2.0 for the bindings; the OpenCascade kernel (OCCT) it carries is under LGPL-2.1 with the Open CASCADE exception, which only adds permissions, so the LGPL-2.1 text is what must go with it (docs/DEPENDENCIES.md). The libraries of other projects it carries have their own entries below."
+
+[[python]]
+name = "cadquery-ocp-proxy"
+version = "8.0.1.1.0"
+sources = [{ common = "Apache-2.0" }]
+note = "Its metadata declares Apache-2.0; this is the standard text of that licence."
+
+[[python]]
+name = "logfire-api"
+version = "5.6.0"
+sources = [{ text = "MIT" }]
+note = "Its metadata declares MIT and names the Pydantic Team as its authors (repository pydantic/logfire). The file is the standard MIT text; the copyright belongs to Pydantic Services Inc."
+
+[[libs]]
+name = "numpy.libs"
+note = "numpy's own licence file (numpy-*.dist-info/licenses/LICENSE.txt) names the OpenBLAS library in numpy.libs and the GCC Fortran runtime linked into it, with their licence texts."
+
+# ---------------------------------------------------------------- the interpreter
+
+[[runtime]]
+name = "CPython"
+version = "3.13.6"
+sources = [{ debian = "libpython3.12-stdlib" }]
+note = "CPython's own licence comes with the interpreter (LICENSE.txt). The parts of other projects in CPython's source (libmpdec, expat, the hash and Unicode code and others) are listed with their licence texts in Ubuntu's copyright file of its Python package, added here; it describes CPython 3.12, whose third-party parts are the same."
+
+[[runtime]]
+name = "OpenSSL"
+version = "3.0.16"
+sources = [{ debian = "libssl3t64" }, { common = "Apache-2.0" }]
+note = "Built into the interpreter by python-build-standalone. OpenSSL 3 is under Apache-2.0; Ubuntu's copyright file of its OpenSSL 3 package names the copyright holders."
+
+[[runtime]]
+name = "SQLite"
+version = "3.49.1"
+sources = [{ debian = "libsqlite3-0" }]
+note = "Built into the interpreter. SQLite is in the public domain; Ubuntu's copyright file of its SQLite package says so."
+
+[[runtime]]
+name = "zlib"
+version = "1.3.1"
+sources = [{ debian = "zlib1g" }]
+note = "Built into the interpreter. Ubuntu's copyright file of its zlib package holds zlib's licence."
+
+[[runtime]]
+name = "expat"
+version = "2.6.3"
+sources = [{ debian = "libexpat1" }]
+note = "Built into the interpreter. Ubuntu's copyright file of its expat package holds expat's MIT licence."
+
+[[runtime]]
+name = "mpdecimal"
+version = "4.0.0"
+sources = [{ debian = "libpython3.12-stdlib" }]
+note = "Built into the interpreter (the decimal module). Its BSD licence is in Ubuntu's copyright file of its Python package, under Modules/_decimal/libmpdec."
+
+[[runtime]]
+name = "libedit"
+sources = [{ debian = "libedit2" }]
+note = "Built into the interpreter (the readline module, through libedit). Ubuntu's copyright file of its libedit package holds libedit's BSD licence."
+
+[[runtime]]
+name = "libffi"
+sources = [{ debian = "libffi8" }]
+note = "Built into the interpreter (ctypes). Ubuntu's copyright file of its libffi package holds libffi's MIT licence."
+
+[[runtime]]
+name = "bzip2"
+sources = [{ debian = "libbz2-1.0" }]
+note = "Built into the interpreter (the bz2 module). Ubuntu's copyright file of its bzip2 package holds bzip2's licence."
+
+[[runtime]]
+name = "xz"
+sources = [{ debian = "liblzma5" }]
+note = "Built into the interpreter (the lzma module). Ubuntu's copyright file of its liblzma package holds xz's licence."
+
+[[runtime]]
+name = "libuuid"
+sources = [{ debian = "libuuid1" }]
+note = "Built into the interpreter (the uuid module). Ubuntu's copyright file of its libuuid package (util-linux) holds its BSD licence."
+
+[[runtime]]
+name = "ncurses"
+version = "6.5.20240427"
+sources = [{ debian = "libncursesw6" }]
+note = "Built into the interpreter (the curses module). Ubuntu's copyright file of its ncurses package holds ncurses' licence."
+
+# ---------------------------------------------------------------- libraries inside wheels
+# Each from the wheel's own record. Ubuntu's copyright file of the same project's package
+# holds the project's licence text; the version Ubuntu packages differs from the one in
+# the wheel, the licence does not.
+
+[[bundled]]
+name = "OpenEXR-libs"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libopenexr-3-1-30" }]
+note = "OpenEXR 2.2.0 is under the BSD-3-Clause licence of Industrial Light & Magic, the licence Ubuntu's OpenEXR package states."
+
+[[bundled]]
+name = "ilmbase"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libimath-3-1-29t64" }]
+note = "IlmBase 2.2.0 is the earlier form of Imath, under the same BSD-3-Clause licence of Industrial Light & Magic that Ubuntu's Imath package states."
+
+[[bundled]]
+name = "bzip2-libs"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libbz2-1.0" }]
+note = "bzip2's licence, from Ubuntu's bzip2 package."
+
+[[bundled]]
+name = "fontconfig"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libfontconfig1" }]
+note = "Fontconfig's MIT licence, from Ubuntu's fontconfig package."
+
+[[bundled]]
+name = "freetype"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libfreetype6" }]
+note = "FreeType is offered under the FreeType License or GPL-2.0; Hotend takes the FreeType License. Both are in Ubuntu's FreeType package's copyright file."
+
+[[bundled]]
+name = "lcms2"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "liblcms2-2" }]
+note = "Little CMS's MIT licence, from Ubuntu's lcms2 package."
+
+[[bundled]]
+name = "libgomp"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libgomp1" }, { common = "GPL-3" }]
+note = "GCC's OpenMP runtime: GPL-3.0-or-later with the GCC Runtime Library Exception, as Ubuntu's libgomp package states; the GPL-3 text is added."
+
+[[bundled]]
+name = "libjpeg-turbo"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libjpeg-turbo8" }]
+note = "libjpeg-turbo's IJG and BSD-3-Clause licences, from Ubuntu's libjpeg-turbo package."
+
+[[bundled]]
+name = "libpng"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libpng16-16t64" }]
+note = "libpng's licence, from Ubuntu's libpng package."
+
+[[bundled]]
+name = "libuuid"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libuuid1" }]
+note = "libuuid's BSD-3-Clause licence, from Ubuntu's util-linux libuuid package."
+
+[[bundled]]
+name = "libwebp"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libwebp7" }]
+note = "libwebp's BSD-3-Clause licence, from Ubuntu's libwebp package."
+
+[[bundled]]
+name = "openjpeg2"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "libopenjp2-7" }]
+note = "OpenJPEG's BSD-2-Clause licence, from Ubuntu's OpenJPEG package."
+
+[[bundled]]
+name = "xz-libs"
+within = "cadquery-ocp-novtk"
+sources = [{ debian = "liblzma5" }]
+note = "liblzma's licence, from Ubuntu's xz package."
+
+[[bundled]]
+name = "libXau"
+within = "pillow"
+sources = [{ debian = "libxau6" }]
+note = "libXau's MIT licence, from Ubuntu's libXau package."
+
+[[bundled]]
+name = "libgomp"
+within = "scikit-learn"
+sources = [{ debian = "libgomp1" }, { common = "GPL-3" }]
+note = "GCC's OpenMP runtime: GPL-3.0-or-later with the GCC Runtime Library Exception, as Ubuntu's libgomp package states; the GPL-3 text is added. scikit-learn's own licence file names it too."
+
+[[bundled]]
+name = "libgfortran"
+within = "scipy"
+sources = [{ debian = "libgfortran5" }, { common = "GPL-3" }]
+note = "GCC's Fortran runtime: GPL-3.0-or-later with the GCC Runtime Library Exception, as Ubuntu's libgfortran package states; the GPL-3 text is added. scipy's own licence file names it too."
+
+[[bundled]]
+name = "libquadmath"
+within = "scipy"
+sources = [{ debian = "libquadmath0" }, { common = "LGPL-2.1" }]
+note = "GCC's quad-precision maths library: LGPL-2.1-or-later, as Ubuntu's libquadmath package states; the LGPL-2.1 text is added."

@@ -12,8 +12,9 @@ downloads nothing:
 - Window: every production package of apps/desktop, from `pnpm licenses list --prod`, and
   the build-time packages named in the list below whose code ends up in the window's files.
 - Python: every distribution in the shipped environment, from its `*.dist-info` folder; the
-  interpreter's own licence; and every library a wheel carries in its `<name>.libs/` folder,
-  from the wheel's own record (`sboms/auditwheel.cdx.json`).
+  interpreter's own licence and the libraries built into it, as the interpreter itself
+  reports them; and every library a wheel carries in its `<name>.libs/` folder, from the
+  wheel's own record (`sboms/auditwheel.cdx.json`).
 
 A component whose package holds no licence file needs an entry in
 scripts/installer/licence-fallbacks.toml that says where its text is taken from and why
@@ -21,7 +22,8 @@ that is the right text. A component with neither, and an entry that matches noth
 more, fail the run: the folder is complete or there is none.
 
 Out: `<out>/LICENSE` and `<out>/NOTICE` (Hotend's own), one folder per component under
-`rust/`, `window/`, `python/` and `bundled/`, and `INDEX.txt`, one line per component.
+`rust/`, `window/`, `python/`, `runtime/` and `bundled/`, and `INDEX.txt`, one line per
+component.
 """
 
 from __future__ import annotations
@@ -46,7 +48,7 @@ TARGET = "x86_64-unknown-linux-gnu"
 COMMON_LICENCES = Path("/usr/share/common-licenses")
 DEBIAN_DOCS = Path("/usr/share/doc")
 # The name of Hotend's own Python distribution (python/pyproject.toml).
-OWN_PYTHON = "hotend_python"
+OWN_PYTHON = "hotend-python"
 
 
 class Incomplete(Exception):
@@ -55,7 +57,7 @@ class Incomplete(Exception):
 
 @dataclass
 class Component:
-    ecosystem: str  # rust, window, python, bundled
+    ecosystem: str  # rust, window, python, runtime, bundled
     name: str
     version: str
     licence: str  # as the package declares it; "" when it declares nothing
@@ -226,6 +228,89 @@ def python_components(environment: Path) -> list[Component]:
     return out
 
 
+# Asks the shipped interpreter which libraries are built into it. Run with -I and an
+# empty environment; it prints one JSON list of [name, version] pairs.
+RUNTIME_QUERY = r"""
+import json, platform, sys
+found = [["CPython", platform.python_version()]]
+def add(name, version=""):
+    found.append([name, version])
+try:
+    import ssl
+    add("OpenSSL", ssl.OPENSSL_VERSION.split()[1])
+except ImportError:
+    pass
+try:
+    import sqlite3
+    add("SQLite", sqlite3.sqlite_version)
+except ImportError:
+    pass
+try:
+    import zlib
+    add("zlib", zlib.ZLIB_RUNTIME_VERSION)
+except ImportError:
+    pass
+try:
+    import pyexpat
+    add("expat", pyexpat.EXPAT_VERSION.removeprefix("expat_"))
+except ImportError:
+    pass
+try:
+    import _decimal
+    add("mpdecimal", _decimal.__libmpdec_version__)
+except ImportError:
+    pass
+try:
+    import readline
+    add("libedit" if "libedit" in (readline.__doc__ or "") or
+        readline._READLINE_LIBRARY_VERSION.startswith("EditLine") else "readline")
+except ImportError:
+    pass
+for module, name in (("_ctypes", "libffi"), ("_bz2", "bzip2"), ("_lzma", "xz"),
+                     ("_uuid", "libuuid")):
+    try:
+        __import__(module)
+        add(name)
+    except ImportError:
+        pass
+try:
+    import curses
+    add("ncurses", ".".join(map(str, curses.ncurses_version)))
+except ImportError:
+    pass
+try:
+    import tkinter
+    add("Tcl/Tk", str(tkinter.TclVersion))
+except ImportError:
+    pass
+print(json.dumps(found))
+"""
+
+
+def runtime_components(environment: Path) -> list[Component]:
+    """The interpreter and the libraries built into it. CPython's own licence file comes
+    with it; every library needs an entry of the fallback list."""
+    python = environment / "bin" / "python"
+    done = subprocess.run(
+        [str(python), "-I", "-c", RUNTIME_QUERY],
+        env={},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise Incomplete(
+            f"the shipped interpreter did not answer: {done.stderr[-400:]}"
+        )
+    out = []
+    stdlib = sorted((environment / "lib").glob("python3.*/LICENSE.txt"))
+    for name, version in json.loads(done.stdout):
+        files = list(stdlib) if name == "CPython" else []
+        folder = stdlib[0].parent if files else None
+        out.append(Component("runtime", name, version, "", folder, files))
+    return out
+
+
 def wheels_with_unrecorded_libraries(environment: Path) -> list[str]:
     """Top-level `<name>.libs` folders whose wheel has no auditwheel record."""
     packages = site_packages(environment)
@@ -257,7 +342,7 @@ class Fallback:
 def read_fallbacks(path: Path) -> list[Fallback]:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     out = []
-    for ecosystem in ("rust", "window", "python", "bundled", "libs"):
+    for ecosystem in ("rust", "window", "python", "runtime", "bundled", "libs"):
         for entry in data.get(ecosystem, []):
             unknown = set(entry) - {"name", "version", "sources", "note", "within"}
             if unknown or not entry.get("note") or "name" not in entry:
@@ -514,6 +599,7 @@ def main(argv: list[str] | None = None) -> int:
         unrecorded: list[str] = []
         if args.python_env:
             components += python_components(args.python_env)
+            components += runtime_components(args.python_env)
             unrecorded = wheels_with_unrecorded_libraries(args.python_env)
         index = write_folder(
             args.out,

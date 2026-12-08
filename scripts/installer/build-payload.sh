@@ -8,7 +8,12 @@
 #   1. builds the window's files (pnpm build) and the three programs for release:
 #      hotend-desktop (the window, with its files built in), hotend (the command line) and
 #      hotend-sandbox (the launcher every job starts through; it must sit beside them);
-#   2. puts them in the layout below, in a staging folder;
+#   2. puts them in the layout below, in a staging folder, with the Python environment:
+#      a copy of the Python that uv manages (python-build-standalone, which runs from
+#      any folder) with the locked packages of python/uv.lock installed into it from
+#      uv's cache, without the development tools, and Hotend's own package as a wheel.
+#      What Hotend never uses is left out: pip (nothing is installed later) and Tk/IDLE.
+#      Nothing in it may name the staging folder or the home folder of the build;
 #   3. collects the licence and notice files of everything shipped into licences/
 #      (collect_licences.py), and stops if one is missing;
 #   4. writes hotend-payload.json, which says which version this is, last;
@@ -18,6 +23,7 @@
 # The layout, as it lands in /opt/hotend:
 #   bin/hotend-desktop, bin/hotend, bin/hotend-sandbox
 #   lib/Hotend/                 the window's resource folder (Tauri looks in ../lib/Hotend)
+#   lib/Hotend/python/          the Python environment; bin/python is its interpreter
 #   licences/                   LICENSE, NOTICE and every shipped component's files
 #   hotend-payload.json         {"version", "commit", "serial"}; serial orders two payloads
 #
@@ -90,8 +96,57 @@ for program in hotend-desktop hotend hotend-sandbox; do
   install -m 0755 "$TARGET_DIR/release/$program" "$STAGE/bin/$program"
 done
 
+say "== the Python environment"
+ENV="$STAGE/lib/Hotend/python"
+REQUIRES="$(sed -n 's/^requires-python = "\(.*\)"$/\1/p' python/pyproject.toml)"
+[ -n "$REQUIRES" ] || { say "build-payload: python/pyproject.toml names no Python version"; exit 1; }
+FOUND="$(uv python find --offline --managed-python --no-project "$REQUIRES")"
+BASE="$(cd "$(dirname "$(readlink -f "$FOUND")")/.." && pwd -P)"
+say "    from $(basename "$BASE")"
+cp -a "$BASE" "$ENV"
+chmod -R u+w,go-w "$ENV"
+rm -rf "$ENV"/bin/pip* "$ENV"/bin/idle* "$ENV"/lib/python3.*/site-packages/pip \
+  "$ENV"/lib/python3.*/site-packages/pip-*.dist-info "$ENV"/lib/libtcl* "$ENV"/lib/libtk* \
+  "$ENV"/lib/tcl* "$ENV"/lib/tk* "$ENV"/lib/itcl* "$ENV"/lib/thread* \
+  "$ENV"/lib/python3.*/tkinter "$ENV"/lib/python3.*/idlelib "$ENV"/lib/python3.*/turtledemo \
+  "$ENV"/lib/python3.*/turtle.py "$ENV"/lib/python3.*/lib-dynload/_tkinter.*
+ln -sfn python3 "$ENV/bin/python"
+# Compiled files of the copy name the folders it was used from; the first start compiles
+# them again in place. The build settings uv wrote name uv's folder: they name the
+# installed place instead.
+find "$ENV" -name __pycache__ -type d -prune -exec rm -rf {} +
+python3 - "$ENV" "$BASE" /opt/hotend/lib/Hotend/python <<'PY'
+import sys
+from pathlib import Path
+env, old, new = Path(sys.argv[1]), sys.argv[2].encode(), sys.argv[3].encode()
+for path in env.rglob("*"):
+    if path.is_file() and not path.is_symlink():
+        data = path.read_bytes()
+        if old in data and b"\0" not in data[:8192]:
+            path.write_bytes(data.replace(old, new))
+PY
+(cd python && uv export --frozen --offline --no-dev --no-emit-project --no-header \
+  --format requirements-txt --output-file "$OUT/requirements.txt" >/dev/null)
+uv pip install --offline --no-config --python "$ENV/bin/python" --break-system-packages \
+  --require-hashes --no-deps -r "$OUT/requirements.txt"
+rm -rf "$OUT/wheel"
+(cd python && uv build --offline --no-config --wheel --out-dir "$OUT/wheel" >/dev/null)
+uv pip install --offline --no-config --python "$ENV/bin/python" --break-system-packages \
+  --no-deps "$OUT"/wheel/hotend_python-*.whl
+# The record of where the wheel was installed from names a folder of the build.
+rm -f "$ENV"/lib/python3.*/site-packages/hotend_python-*.dist-info/direct_url.json
+# Programs the wheels installed name the staging folder in their first line; Hotend
+# starts none of them (its workers run as `python -I -m ...`), so they are not shipped.
+find "$ENV/bin" -type f -exec grep -l -s -F "$STAGE" {} + | xargs -r rm -f
+find "$ENV" -name __pycache__ -type d -prune -exec rm -rf {} +
+"$ENV/bin/python" -I -B -c 'import hotend_engine, hotend_agent, hotend_fit, build123d'
+if grep -r -l -I -F -e "$STAGE" -e "$HOME" "$ENV" | head -5 | grep .; then
+  say "build-payload: the files above name a folder of this build; they cannot be shipped"
+  exit 1
+fi
+
 say "== licences"
-python3 "$HERE/collect_licences.py" --repo "$REPO" --out "$STAGE/licences"
+python3 "$HERE/collect_licences.py" --repo "$REPO" --out "$STAGE/licences" --python-env "$ENV"
 
 # Written last: a staging folder without it is not a payload.
 python3 - "$STAGE/hotend-payload.json" "$VERSION" "$COMMIT" "$SERIAL" <<'PY'

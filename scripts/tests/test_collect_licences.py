@@ -246,3 +246,20 @@ def test_a_library_inside_a_wheel_needs_a_licence_of_its_own(tmp_path):
     )
     assert (tmp_path / "out/bundled/pictures/libpng/from-texts-Libpng.txt").is_file()
     assert (tmp_path / "out/python/pictures-1.0/licenses/LICENSE.txt").is_file()
+
+
+def test_the_interpreter_names_the_libraries_built_into_it(tmp_path):
+    env = tmp_path / "env"
+    (env / "bin").mkdir(parents=True)
+    (env / "bin" / "python").symlink_to(sys.executable)
+    stdlib = env / "lib" / "python3.13"
+    stdlib.mkdir(parents=True)
+    (stdlib / "LICENSE.txt").write_text("PSF\n")
+    found = {c.name: c for c in collect.runtime_components(env)}
+    assert found["CPython"].files == [stdlib / "LICENSE.txt"]
+    assert {"OpenSSL", "zlib", "expat"} <= set(found)
+    assert all(
+        c.ecosystem == "runtime" and not c.files
+        for n, c in found.items()
+        if n != "CPython"
+    )
