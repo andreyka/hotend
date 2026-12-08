@@ -315,7 +315,7 @@ def test_finish_writes_the_version_file_and_the_marker_last(tmp_path):
     first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="fetch")
     assert order == ["/opt/hotend/hotend-payload.json", "/etc/hotend/install.json"]
     marker = json.loads((tmp_path / "etc/hotend/install.json").read_text())
-    assert marker == {**INFO, "complete": True}
+    assert marker == {**INFO, "complete": True, "handoff": HANDOFF.windows}
     settings = [c for c in dist.ran if "settings" in c]
     assert settings[-1][-2:] == ["--handoff-folder", "/mnt/c/Users/Zoë Müller/Hotend"]
     assert not list((tmp_path / "mnt/c/Users/Zoë Müller/Hotend").iterdir())

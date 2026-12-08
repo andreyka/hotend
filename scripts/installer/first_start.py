@@ -15,7 +15,7 @@ creates the user `maker` (uid 1000, no password, no sudo), writes /etc/wsl.conf,
 and puts the `hotend` command on PATH. `finish` checks that the two folders are mounted as
 written and that a program in the hand-off folder does not start, sets the hand-off folder
 in maker's settings, puts Bambu Studio in place (below), compiles the Python files once,
-and writes the version file and the marker last: a distribution without the marker's `complete: true` is not a finished
+and writes the version file and the marker (with the hand-off folder in it) last: a distribution without the marker's `complete: true` is not a finished
 installation. Both steps can run again; each step repeats safely.
 
 Both steps first check that the distribution is the Ubuntu release the payload was built
@@ -677,7 +677,9 @@ def finish(
     ):
         raise Refused("compiling the Python files failed")
     system.write(HOTEND / "hotend-payload.json", json.dumps(info, indent=2) + "\n")
-    system.write(MARKER, json.dumps({**info, "complete": True}, indent=2) + "\n")
+    # The hand-off folder is kept here too: Setup reads it when its registry key is gone.
+    marker_text = {**info, "complete": True, "handoff": handoff.windows}
+    system.write(MARKER, json.dumps(marker_text, indent=2) + "\n")
 
 
 # ---------------------------------------------------------------- command line

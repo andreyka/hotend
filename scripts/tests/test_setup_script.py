@@ -1,10 +1,16 @@
 """scripts/installer/hotend-setup.iss, read as text: Inno Setup is not on the build system.
 
 What is checked: the Start entry uses WSL's windowless launcher and the one launcher in the
-payload; the slicer version and size Setup names are the ones first_start.py pins; finish
-is told fetch or skip, and fetch only on the person's tick, which is off by default;
-Setup installs per person, with no offline road; every program inside the distribution
-runs without a shell between (--exec); uninstall offers the export before deleting.
+payload; the slicer version and size Setup names are the ones first_start.py pins, and the
+download is the default choice of a page about it alone; Setup installs per person with
+no offline road, refuses a WSL too old for a named install and a drive without room, and
+runs every program inside the distribution without a shell between; the distribution is
+known as Setup's by the identifier recorded when WSL installed it, so a run after a
+failed first run goes on, and only that distribution is ever deleted; the hand-off folder
+is found again from the key or the marker and defaults to the profile folder, not
+Documents; Hotend must not be running when the distribution is changed, exported or
+deleted; uninstall keeps Setup's key while the distribution stays, and offers a copy,
+deletion without one (asked twice, No first) or cancel.
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ from pathlib import Path
 
 INSTALLER = Path(__file__).resolve().parents[1] / "installer"
 SETUP = (INSTALLER / "hotend-setup.iss").read_text(encoding="utf-8")
+CODE = SETUP.split("[Code]", 1)[1]
 
 spec = importlib.util.spec_from_file_location(
     "first_start", INSTALLER / "first_start.py"
@@ -32,6 +39,11 @@ def define(name: str) -> str:
     return found.group(1)
 
 
+def function(name: str) -> str:
+    start = CODE.index(f"function {name}(")
+    return CODE[start : CODE.index("\nend;\n", start)]
+
+
 def test_the_start_entry_opens_the_window_through_the_one_launcher_without_a_console():
     entry = SETUP.split("[Icons]", 1)[1].split("[", 1)[0]
     assert 'Filename: "{commonpf64}\\WSL\\wslg.exe"' in entry
@@ -46,21 +58,92 @@ def test_setup_names_the_slicer_first_start_pins():
     assert "github.com/bambulab/BambuStudio" in define("SlicerSource")
 
 
-def test_the_slicer_is_fetched_only_on_the_persons_tick():
-    assert "SlicerPage.Values[0] := False;" in SETUP
-    assert "if SlicerPage.Values[0] and not SlicerInPlace then" in SETUP
-    assert "' --slicer ' + Slicer" in SETUP
+def test_downloading_the_slicer_is_the_default_choice_of_its_own_page():
+    assert "SlicerPage.Add('Download Bambu Studio now (needed for slicing)');" in CODE
+    assert "SlicerPage.SelectedValueIndex := 0;" in CODE
+    assert "if (SlicerPage.SelectedValueIndex = 0) and not SlicerInPlace then" in CODE
+    assert "' --slicer ' + Slicer" in CODE
+    page = CODE[CODE.index("SlicerPage := ") : CODE.index("WorkPage := Create")]
+    for named in (
+        "{#SlicerVersion}",
+        "{#SlicerMegabytes} MB",
+        "{#SlicerSource}",
+        "Licence",
+    ):
+        assert named in page
 
 
 def test_setup_runs_per_person_and_programs_inside_without_a_shell():
     assert "PrivilegesRequired=lowest" in SETUP
-    assert "'-d {#Distro} -u root --cd / --exec ' + Params" in SETUP
-    assert "--install Ubuntu-24.04 --name {#Distro}" in SETUP and "--no-launch" in SETUP
-    assert "--payload-info /etc/hotend/pending-payload.json" in SETUP
+    assert "'-d {#Distro} -u root --cd / --exec ' + Params" in CODE
+    assert "--install Ubuntu-24.04 --name {#Distro}" in CODE and "--no-launch" in CODE
+    assert "--payload-info /etc/hotend/pending-payload.json" in CODE
 
 
-def test_uninstall_offers_the_export_before_deleting_the_distribution():
-    uninstall = SETUP.split("function InitializeUninstall", 1)[1]
+def test_too_old_a_wsl_and_too_little_room_are_refused_with_a_plain_line():
+    assert re.fullmatch(r"\d+\.\d+\.\d+", define("MinWsl"))
+    start = function("InitializeSetup")
+    assert "WslVersionOk()" in start and "wsl --update" in start
+    assert "GetSpaceOnDisk64" in start and "{#NeedGigabytes}" in start
+    assert int(define("NeedGigabytes")) >= 6
+    assert "SetEnvironmentVariable('WSL_UTF8', '1');" in start
+    assert "WSL said:" in function("PrepareToInstall")
+
+
+def test_the_distribution_is_setups_by_the_identifier_recorded_at_install():
+    prepare = function("PrepareToInstall")
+    install = prepare.index("--install Ubuntu-24.04")
+    record = prepare.index("'DistributionId', HotendId()")
+    payload = prepare.index("'Putting Hotend in place'")
+    assert install < record < payload
+    ours = function("OurDistribution")
+    assert "'DistributionId', Recorded" in ours and "HotendId()" in ours
+    start = function("InitializeSetup")
+    assert "(HotendId() <> '') and not OurDistribution()" in start
+    assert "Registered := OurDistribution();" in start
+    # Registered without the marker goes on as a first install, without a new --install.
+    assert (
+        "if not Registered then" in prepare[: prepare.index("--install Ubuntu-24.04")]
+    )
+
+
+def test_the_handoff_folder_is_found_again_and_defaults_to_the_profile_folder():
+    assert "ExpandConstant('{%USERPROFILE}\\Hotend')" in CODE
+    assert "userdocs" not in CODE
+    start = function("InitializeSetup")
+    assert "'HandoffFolder', StoredHandoff" in start
+    assert "[''handoff'']" in start  # quotes doubled inside a Pascal string
+
+
+def test_finish_writes_the_handoff_folder_into_the_marker():
+    source = (INSTALLER / "first_start.py").read_text(encoding="utf-8")
+    assert '"handoff": handoff.windows' in source
+
+
+def test_hotend_must_not_be_running_when_the_distribution_is_changed_or_deleted():
+    stop = function("StopDistribution")
+    assert stop.index("HotendRunning()") < stop.index("--terminate {#Distro}")
+    prepare = function("PrepareToInstall")
+    assert prepare.index("StopDistribution()") < prepare.index("FileCopy(")
+    uninstall = function("InitializeUninstall")
+    assert uninstall.index("StopDistribution()") < uninstall.index("--export {#Distro}")
+
+
+def test_uninstall_keeps_setups_key_while_the_distribution_stays():
+    assert "[Registry]" not in SETUP
+    uninstall = function("InitializeUninstall")
+    assert "if not OurDistribution() then" in uninstall
+    assert uninstall.index("--unregister {#Distro}") < uninstall.index(
+        "RegDeleteKeyIncludingSubkeys"
+    )
+
+
+def test_uninstall_offers_a_copy_deletion_without_one_asked_twice_or_cancel():
+    uninstall = function("InitializeUninstall")
+    assert "['Save a copy, then delete', 'Delete without a copy']" in uninstall
+    assert "MB_YESNOCANCEL" in uninstall and "IDCANCEL" in uninstall
+    again = uninstall[uninstall.index("Delete without a copy? ") :]
+    assert "gone for good" in again and "MB_YESNO or MB_DEFBUTTON2" in again
     assert uninstall.index("--export {#Distro}") < uninstall.index(
         "--unregister {#Distro}"
     )

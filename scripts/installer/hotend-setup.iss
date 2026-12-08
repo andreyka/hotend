@@ -5,21 +5,36 @@
 ;            /DRepo=<checkout> /O<output folder> scripts\installer\hotend-setup.iss
 ;
 ; What it does, per person, without administrator rights:
-;   1. says what it downloads and from whom (Ubuntu 24.04 through WSL, Ubuntu's packages,
-;      and Bambu Studio only if the person ticks it); there is no offline install;
-;   2. asks for the hand-off folder (where Hotend puts files for Bambu Connect and
-;      Explorer) and whether to download Bambu Studio;
-;   3. on a first run has WSL install stock Ubuntu 24.04 as the distribution "Hotend"
-;      without starting its own first-start questions; on a later run updates it in place
-;      and refuses a distribution named Hotend that Setup did not make (no marker);
-;   4. copies install-payload.sh and the payload into the hand-off folder's .hotend-setup
-;      folder, and runs, as root inside the distribution: install-payload.sh, then
-;      first_start.py configure, restarts the distribution, then first_start.py finish;
-;   5. puts Hotend in the Start menu: WSL's windowless launcher for graphical programs
+;   1. refuses a WSL older than the first version that installs a distribution under a
+;      name of its own (MinWsl), and a drive without room for the distribution;
+;   2. says what it downloads and from whom (Ubuntu 24.04 through WSL, Ubuntu's packages,
+;      and Bambu Studio); there is no offline install;
+;   3. asks for the hand-off folder (where Hotend puts files for Bambu Connect and
+;      Explorer; by default a Hotend folder in the person's profile folder, which cloud
+;      drives do not synchronise) and whether to download Bambu Studio now (chosen by
+;      default: Hotend needs it to slice);
+;   4. on a first run has WSL install stock Ubuntu 24.04 as the distribution "Hotend"
+;      without starting its own first-start questions, and records WSL's identifier of
+;      it under Setup's registry key at once. A later run knows the distribution by that
+;      identifier: without Hotend's marker inside it goes on as a first install (an
+;      earlier run failed half-way), with the marker it updates in place. A distribution
+;      named Hotend with another identifier, or with none recorded, is not Setup's and
+;      is refused;
+;   5. before it changes a distribution that exists, checks that Hotend is not running in
+;      it (and asks the person to close Hotend if it is), then stops the distribution;
+;   6. copies install-payload.sh and the payload into the hand-off folder's .hotend-setup
+;      folder, and runs, as root inside the distribution and without a shell between:
+;      install-payload.sh, first_start.py configure, restarts the distribution, then
+;      first_start.py finish;
+;   7. puts Hotend in the Start menu: WSL's windowless launcher for graphical programs
 ;      (wslg.exe) starts /opt/hotend/libexec/run hotend-desktop, so no console window
 ;      opens.
-; Uninstall asks whether to delete the distribution with everything in it, and offers to
-; export it first; otherwise the distribution stays.
+; Uninstall asks whether to delete the distribution with everything in it, and if so
+; whether to save a copy first; it deletes only the distribution whose identifier Setup
+; recorded, and keeps Setup's registry key as long as the distribution is kept.
+;
+; To verify at the first compile: WSL_UTF8=1 makes wsl.exe print UTF-8, which
+; ExecAndLogOutput and ExecAndCaptureOutput then read as plain text.
 
 #ifndef Version
   #error Pass /DVersion=<x.y.z>
@@ -35,10 +50,16 @@
 #endif
 
 #define Distro "Hotend"
+#define SetupKey "Software\Hotend"
 #define SlicerVersion "02.09.01.70"
 #define SlicerMegabytes "244"
 #define SlicerSource "Bambu Lab's release page on GitHub (github.com/bambulab/BambuStudio)"
 #define BambuConnectLink "https://wiki.bambulab.com/en/software/third-party-integration"
+; The first WSL whose "wsl --install" takes --name and --location.
+#define MinWsl "2.4.4"
+; Measured: Ubuntu 24.04 with Hotend's packages, the payload unpacked twice during an
+; update, Bambu Studio unpacked and its download, about 5.5 GB; with a margin:
+#define NeedGigabytes "8"
 
 [Setup]
 AppId={{6F1E3C52-8B0D-4C1E-9D3A-5B7E2F4A9C10}
@@ -78,16 +99,13 @@ Name: "{userprograms}\Hotend"; Filename: "{commonpf64}\WSL\wslg.exe"; \
   Parameters: "-d {#Distro} --cd ~ -- /opt/hotend/libexec/run hotend-desktop"; \
   IconFilename: "{app}\hotend.ico"; Comment: "Design and print with Hotend"
 
-[Registry]
-Root: HKCU; Subkey: "Software\Hotend"; ValueType: string; ValueName: "HandoffFolder"; \
-  ValueData: "{code:HandoffFolder}"; Flags: uninsdeletekey
-
 [Code]
 const
   MarkerPath = '/etc/hotend/install.json';
   SlicerApp = '/opt/bambu-studio/AppRun';
   FirstStart = '/opt/hotend/libexec/first_start.py';
   Python = '/opt/hotend/lib/Hotend/python/bin/python';
+  LxssKey = 'Software\Microsoft\Windows\CurrentVersion\Lxss';
   DRIVE_FIXED = 3;
   MaxWindowsPath = 240;
 
@@ -96,13 +114,16 @@ var
   HandoffPage: TInputDirWizardPage;
   SlicerPage: TInputOptionWizardPage;
   WorkPage: TOutputProgressWizardPage;
-  Updating: Boolean;
+  Registered: Boolean;   { a distribution named Hotend that Setup made is there }
+  Updating: Boolean;     { ...and Hotend's marker is inside it }
   SlicerInPlace: Boolean;
   StoredHandoff: String;
   LastLines: TArrayOfString;
 
 function GetDriveType(Root: String): Cardinal;
   external 'GetDriveTypeW@kernel32.dll stdcall';
+function SetEnvironmentVariable(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
 function Wsl(): String;
 begin
@@ -133,23 +154,34 @@ begin
   StringChangeEx(Result, '\', '/', True);
 end;
 
-function DistroRegistered(): Boolean;
+{ WSL's identifier of the distribution named Hotend, or '' if there is none. }
+function HotendId(): String;
 var
   Keys: TArrayOfString;
   I: Integer;
   Name: String;
 begin
-  Result := False;
-  if RegGetSubkeyNames(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Lxss', Keys) then
+  Result := '';
+  if RegGetSubkeyNames(HKCU, LxssKey, Keys) then
     for I := 0 to GetArrayLength(Keys) - 1 do
-      if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Lxss\' + Keys[I],
-        'DistributionName', Name) and (CompareText(Name, '{#Distro}') = 0) then
-        Result := True;
+      if RegQueryStringValue(HKCU, LxssKey + '\' + Keys[I], 'DistributionName', Name) and
+        (CompareText(Name, '{#Distro}') = 0) then
+        Result := Keys[I];
 end;
 
-{ Runs a program inside the distribution as root, without a shell between (--exec), and
-  shows its output on the work page: a line "progress <done> <total>" moves the bar, other
-  lines become the detail; the last lines are kept for an error message. }
+{ The Hotend distribution, if it is the one Setup made: its identifier matches the one
+  Setup recorded when WSL installed it. }
+function OurDistribution(): Boolean;
+var
+  Recorded: String;
+begin
+  Result := (HotendId() <> '') and
+    RegQueryStringValue(HKCU, '{#SetupKey}', 'DistributionId', Recorded) and
+    (CompareText(Recorded, HotendId()) = 0);
+end;
+
+{ Shows output on the work page: a line "progress <done> <total>" moves the bar, a line
+  "step: ..." becomes the detail; the last lines are kept for an error message. }
 procedure OnOutput(const S: String; const Error, FirstLine: Boolean);
 var
   Parts: TStringList;
@@ -162,7 +194,7 @@ begin
     try
       Parts.Delimiter := ' ';
       Parts.DelimitedText := S;
-      if Parts.Count = 3 then
+      if (Parts.Count = 3) and (WorkPage <> nil) then
         WorkPage.SetProgress(StrToInt64Def(Parts[1], 0) div 1048576,
           StrToInt64Def(Parts[2], 1) div 1048576);
     finally
@@ -170,7 +202,7 @@ begin
     end;
     Exit;
   end;
-  if Copy(S, 1, 6) = 'step: ' then
+  if (Copy(S, 1, 6) = 'step: ') and (WorkPage <> nil) then
     WorkPage.SetText(WorkPage.Msg1Label.Caption, Copy(S, 7, MaxInt));
   N := GetArrayLength(LastLines);
   if N >= 8 then
@@ -195,15 +227,23 @@ begin
     Result := Result + #13#10 + LastLines[I];
 end;
 
+{ wsl.exe itself, its messages kept for an error message. }
+function WslLogged(Params: String; var Code: Integer): Boolean;
+begin
+  SetArrayLength(LastLines, 0);
+  Log('wsl.exe ' + Params);
+  Result := ExecAndLogOutput(Wsl(), Params, '', SW_HIDE, ewWaitUntilTerminated, Code,
+    @OnOutput) and (Code = 0);
+end;
+
+{ A program inside the distribution as root, without a shell between (--exec). }
 function InDistro(Params, What: String; var Failure: String): Boolean;
 var
   Code: Integer;
 begin
-  SetArrayLength(LastLines, 0);
   WorkPage.SetText(What, '');
-  Log('wsl.exe ' + Params);
-  Result := ExecAndLogOutput(Wsl(), '-d {#Distro} -u root --cd / --exec ' + Params, '',
-    SW_HIDE, ewWaitUntilTerminated, Code, @OnOutput) and (Code = 0);
+  Code := -1;
+  Result := WslLogged('-d {#Distro} -u root --cd / --exec ' + Params, Code);
   if not Result then
     Failure := What + ' did not work (exit ' + IntToStr(Code) + ').' + LastOutput();
 end;
@@ -212,6 +252,63 @@ function Plain(Params: String): Integer;
 begin
   if not Exec(Wsl(), Params, '', SW_HIDE, ewWaitUntilTerminated, Result) then
     Result := -1;
+end;
+
+function Captured(Params: String): String;
+var
+  Code: Integer;
+  Output: TExecOutput;
+begin
+  Result := '';
+  if ExecAndCaptureOutput(Wsl(), Params, '', SW_HIDE, ewWaitUntilTerminated, Code,
+    Output) and (Code = 0) and (GetArrayLength(Output.StdOut) > 0) then
+    Result := Trim(Output.StdOut[0]);
+end;
+
+function DistroRunning(): Boolean;
+var
+  Code: Integer;
+  Output: TExecOutput;
+  I: Integer;
+begin
+  Result := False;
+  if ExecAndCaptureOutput(Wsl(), '--list --running --quiet', '', SW_HIDE,
+    ewWaitUntilTerminated, Code, Output) then
+    for I := 0 to GetArrayLength(Output.StdOut) - 1 do
+      if CompareText(Trim(Output.StdOut[I]), '{#Distro}') = 0 then
+        Result := True;
+end;
+
+{ Hotend's window, command or sandbox running in the distribution. }
+function HotendRunning(): Boolean;
+begin
+  Result := DistroRunning() and (Plain('-d {#Distro} -u root --cd / --exec pgrep -x ' +
+    '"hotend|hotend-desktop|hotend-sandbox"') = 0);
+end;
+
+{ Before a distribution that exists is changed, exported or deleted: Hotend must not be
+  running in it; then the distribution is stopped. False if the person gave up. }
+function StopDistribution(): Boolean;
+begin
+  Result := True;
+  while HotendRunning() do
+    if MsgBox('Hotend is running. Close Hotend''s window and wait for its jobs to end, ' +
+      'then choose Retry.', mbInformation, MB_RETRYCANCEL) <> IDRETRY then
+    begin
+      Result := False;
+      Exit;
+    end;
+  Plain('--terminate {#Distro}');
+end;
+
+function WslVersionOk(): Boolean;
+var
+  Have: String;
+  HaveVersion, Need: Int64;
+begin
+  Result := GetVersionNumbersString(Wsl(), Have) and
+    StrToVersion(Have, HaveVersion) and StrToVersion('{#MinWsl}', Need) and
+    (ComparePackedVersion(HaveVersion, Need) >= 0);
 end;
 
 function HandoffProblem(Folder: String): String;
@@ -239,36 +336,59 @@ begin
 end;
 
 function InitializeSetup(): Boolean;
+var
+  Free, Total: Int64;
 begin
-  Result := True;
+  Result := False;
+  SetEnvironmentVariable('WSL_UTF8', '1');
   if not FileExists(Wsl()) or not FileExists(ExpandConstant('{commonpf64}\WSL\wslg.exe')) then
   begin
-    MsgBox('Hotend runs in the Windows Subsystem for Linux (WSL), which is not installed on ' +
-      'this computer, or is too old.' + #13#10#13#10 +
-      'Install it from Microsoft (in a terminal: wsl --install --no-distribution, then ' +
-      'restart Windows), and run this Setup again.', mbInformation, MB_OK);
-    Result := False;
+    MsgBox('Hotend runs in the Windows Subsystem for Linux (WSL), which is not installed ' +
+      'on this computer.' + #13#10#13#10 + 'Install it (in a terminal: wsl --install ' +
+      '--no-distribution, then restart Windows), and run this Setup again.',
+      mbInformation, MB_OK);
     Exit;
   end;
-  Updating := DistroRegistered();
-  if Updating then
+  if not WslVersionOk() then
   begin
-    if Plain('-d {#Distro} -u root --cd / --exec test -f ' + MarkerPath) <> 0 then
-    begin
-      MsgBox('A WSL distribution named "{#Distro}" is on this computer, and this Setup did ' +
-        'not make it. Setup leaves it alone and stops.', mbError, MB_OK);
-      Result := False;
-      Exit;
-    end;
-    if not RegQueryStringValue(HKCU, 'Software\Hotend', 'HandoffFolder', StoredHandoff) then
-    begin
-      MsgBox('Hotend is installed, but Setup cannot find which hand-off folder it uses. ' +
-        'Uninstall Hotend and install it again.', mbError, MB_OK);
-      Result := False;
-      Exit;
-    end;
-    SlicerInPlace := Plain('-d {#Distro} -u root --cd / --exec test -x ' + SlicerApp) = 0;
+    MsgBox('Hotend needs WSL {#MinWsl} or later, and the WSL on this computer is older.' +
+      #13#10#13#10 + 'Update it (in a terminal: wsl --update), and run this Setup again.',
+      mbInformation, MB_OK);
+    Exit;
   end;
+  if (HotendId() <> '') and not OurDistribution() then
+  begin
+    MsgBox('A WSL distribution named "{#Distro}" is on this computer, and this Setup did ' +
+      'not make it. Setup leaves it alone and stops.', mbError, MB_OK);
+    Exit;
+  end;
+  Registered := OurDistribution();
+  Updating := Registered and
+    (Plain('-d {#Distro} -u root --cd / --exec test -f ' + MarkerPath) = 0);
+  if Registered then
+  begin
+    if not RegQueryStringValue(HKCU, '{#SetupKey}', 'HandoffFolder', StoredHandoff) then
+      StoredHandoff := Captured('-d {#Distro} -u root --cd / --exec ' + Python +
+        ' -I -c "import json; print(json.load(open(''' + MarkerPath + '''))[''handoff''])"');
+    if Updating and (StoredHandoff = '') then
+    begin
+      MsgBox('Hotend is installed, but Setup cannot find which hand-off folder it uses.',
+        mbError, MB_OK);
+      Exit;
+    end;
+    SlicerInPlace := Updating and
+      (Plain('-d {#Distro} -u root --cd / --exec test -x ' + SlicerApp) = 0);
+  end;
+  if not Registered then
+    if not GetSpaceOnDisk64(ExtractFileDrive(ExpandConstant('{localappdata}')), Free, Total) or
+      (Free div 1073741824 < {#NeedGigabytes}) then
+    begin
+      MsgBox('Hotend needs about {#NeedGigabytes} GB free on drive ' +
+        ExtractFileDrive(ExpandConstant('{localappdata}')) + ' for its Linux distribution. ' +
+        'Make room there and run this Setup again.', mbInformation, MB_OK);
+      Exit;
+    end;
+  Result := True;
 end;
 
 procedure InitializeWizard();
@@ -279,31 +399,35 @@ begin
     'made by Canonical) as a distribution named "{#Distro}", and installs the packages ' +
     'Hotend needs from Ubuntu''s archive. Each time Setup runs, Ubuntu''s packages in it ' +
     'are updated; they are not updated in between.' + #13#10#13#10 +
-    'Bambu Studio {#SlicerVersion} for Linux (about {#SlicerMegabytes} MB) is downloaded ' +
-    'from {#SlicerSource} only if you tick it on a later page.' + #13#10#13#10 +
+    'Bambu Studio {#SlicerVersion} for Linux (about {#SlicerMegabytes} MB), which Hotend ' +
+    'slices with, comes from {#SlicerSource}; a later page asks about it.' + #13#10#13#10 +
     'Hotend itself is in this Setup. It runs with your rights on Windows; model code ' +
     'runs only in Hotend''s sandbox, which sees no Windows folder.');
 
   HandoffPage := CreateInputDirPage(DownloadsPage.ID, 'Hand-off folder',
     'Where should Hotend put the files you send to Bambu Connect?',
     'Hotend writes print files here and opens them in Bambu Connect or Explorer. ' +
-    'Programs placed in this folder do not start from Hotend''s side.' + #13#10#13#10 +
+    'Programs placed in this folder do not start from Hotend''s side. A folder that a ' +
+    'cloud drive synchronises would upload every print file.' + #13#10#13#10 +
     'To send prints, Hotend uses Bambu Connect: {#BambuConnectLink}',
     False, '');
   HandoffPage.Add('');
-  HandoffPage.Values[0] := ExpandConstant('{userdocs}\Hotend');
+  if StoredHandoff <> '' then
+    HandoffPage.Values[0] := StoredHandoff
+  else
+    HandoffPage.Values[0] := ExpandConstant('{%USERPROFILE}\Hotend');
 
-  SlicerPage := CreateInputOptionPage(HandoffPage.ID, 'Slicer',
-    'Download Bambu Studio for Hotend to slice with?',
+  SlicerPage := CreateInputOptionPage(HandoffPage.ID, 'Bambu Studio',
+    'Hotend slices with Bambu Studio, which Setup downloads.',
     'Bambu Studio {#SlicerVersion} for Linux, about {#SlicerMegabytes} MB, from ' +
     '{#SlicerSource}. Licence: GNU Affero General Public License 3.0. Setup checks the ' +
     'download against the SHA-256 it expects, keeps nothing if it differs, and never ' +
-    'downloads Bambu''s network plug-in.' + #13#10#13#10 +
-    'Without it Hotend designs and checks models but cannot slice; run Setup again ' +
-    'to download it later.',
-    False, False);
-  SlicerPage.Add('Download Bambu Studio {#SlicerVersion} (about {#SlicerMegabytes} MB)');
-  SlicerPage.Values[0] := False;
+    'downloads Bambu''s network plug-in.',
+    True, False);
+  SlicerPage.Add('Download Bambu Studio now (needed for slicing)');
+  SlicerPage.Add('Not now: Hotend designs and checks models but cannot slice until ' +
+    'Setup runs again');
+  SlicerPage.SelectedValueIndex := 0;
 
   WorkPage := CreateOutputProgressPage('Installing Hotend', '');
 end;
@@ -335,16 +459,23 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Handoff, Work, WorkLinux, Windows, Slicer, Mode, Failure: String;
+  Code: Integer;
 begin
   Result := '';
   Handoff := HandoffFolder('');
   Windows := GetWinDir();
   Work := Handoff + '\.hotend-setup';
   WorkLinux := LinuxPath(Work);
-  if SlicerPage.Values[0] and not SlicerInPlace then
+  if (SlicerPage.SelectedValueIndex = 0) and not SlicerInPlace then
     Slicer := 'fetch'
   else
     Slicer := 'skip';
+  if Registered and not StopDistribution() then
+  begin
+    Result := 'Hotend is still running, so Setup changed nothing. Run Setup again after ' +
+      'closing it.';
+    Exit;
+  end;
   WorkPage.Show;
   try
     WorkPage.SetProgress(0, 0);
@@ -364,18 +495,32 @@ begin
     end;
 
     { Kept from the start: a later run, even after a failure here, uses the same folder. }
-    RegWriteStringValue(HKCU, 'Software\Hotend', 'HandoffFolder', Handoff);
+    RegWriteStringValue(HKCU, '{#SetupKey}', 'HandoffFolder', Handoff);
     if Updating then
       Mode := '--update'
     else
     begin
       Mode := '--new';
-      WorkPage.SetText('Installing Ubuntu 24.04 through WSL', 'This downloads Ubuntu from Microsoft''s list.');
-      if Plain('--install Ubuntu-24.04 --name {#Distro} --location ' +
-        Arg(ExpandConstant('{app}\distribution')) + ' --no-launch') <> 0 then
+      if not Registered then
       begin
-        Result := 'WSL could not install Ubuntu 24.04. Check the internet connection and run Setup again.';
-        Exit;
+        WorkPage.SetText('Installing Ubuntu 24.04 through WSL',
+          'WSL downloads Ubuntu from Microsoft''s list.');
+        Code := -1;
+        if not WslLogged('--install Ubuntu-24.04 --name {#Distro} --location ' +
+          Arg(ExpandConstant('{app}\distribution')) + ' --no-launch', Code) then
+        begin
+          Result := 'WSL could not install Ubuntu 24.04 (exit ' + IntToStr(Code) +
+            '). WSL said:' + LastOutput();
+          Exit;
+        end;
+        { Recorded at once: from now on this distribution is known as Setup's own. }
+        if HotendId() = '' then
+        begin
+          Result := 'WSL reported success but lists no distribution named "{#Distro}".';
+          Exit;
+        end;
+        RegWriteStringValue(HKCU, '{#SetupKey}', 'DistributionId', HotendId());
+        Registered := True;
       end;
     end;
 
@@ -423,22 +568,42 @@ end;
 function InitializeUninstall(): Boolean;
 var
   Backup: String;
-  Code: Integer;
+  Code, Answer: Integer;
 begin
   Result := True;
-  if not DistroRegistered() then
+  SetEnvironmentVariable('WSL_UTF8', '1');
+  { Only the distribution Setup made; Setup's key stays while the distribution does. }
+  if not OurDistribution() then
     Exit;
   if MsgBox('Also delete Hotend''s Linux distribution "{#Distro}", with all projects, ' +
-    'settings and the slicer in it?' + #13#10#13#10 +
-    'Choose No to keep it; only the Start menu entry is removed.',
-    mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then
+    'settings and pictures in it?' + #13#10#13#10 +
+    'Choose No to keep it; only the Start menu entry is removed, and installing Hotend ' +
+    'again finds it.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then
     Exit;
-  Backup := ExpandConstant('{userdocs}\Hotend-distribution-') +
+  Backup := ExpandConstant('{%USERPROFILE}\Hotend-distribution-') +
     GetDateTimeString('yyyy-mm-dd', '-', ':') + '.tar';
-  if MsgBox('Save a copy of the distribution first?' + #13#10#13#10 +
-    'It is exported to ' + Backup + ' and can be brought back with wsl --import.',
-    mbConfirmation, MB_YESNO) = IDYES then
+  Answer := TaskDialogMsgBox('Save a copy of the distribution first?',
+    'A copy is saved to ' + Backup + ' and can be brought back with wsl --import.',
+    mbConfirmation, MB_YESNOCANCEL,
+    ['Save a copy, then delete', 'Delete without a copy'], 0);
+  if Answer = IDCANCEL then
   begin
+    Result := False;
+    Exit;
+  end;
+  if (Answer = IDNO) and (MsgBox('Delete without a copy? All projects, settings and ' +
+    'pictures in Hotend''s distribution are then gone for good.', mbConfirmation,
+    MB_YESNO or MB_DEFBUTTON2) <> IDYES) then
+  begin
+    Result := False;
+    Exit;
+  end;
+  if not StopDistribution() then
+  begin
+    Result := False;
+    Exit;
+  end;
+  if Answer = IDYES then
     if not Exec(Wsl(), '--export {#Distro} ' + Arg(Backup), '', SW_HIDE,
       ewWaitUntilTerminated, Code) or (Code <> 0) then
     begin
@@ -447,9 +612,10 @@ begin
       Result := False;
       Exit;
     end;
-  end;
-  if not Exec(Wsl(), '--unregister {#Distro}', '', SW_HIDE, ewWaitUntilTerminated, Code) or
-    (Code <> 0) then
-    MsgBox('WSL could not delete the distribution "{#Distro}"; it is still there.',
-      mbError, MB_OK);
+  if Exec(Wsl(), '--unregister {#Distro}', '', SW_HIDE, ewWaitUntilTerminated, Code) and
+    (Code = 0) then
+    RegDeleteKeyIncludingSubkeys(HKCU, '{#SetupKey}')
+  else
+    MsgBox('WSL could not delete the distribution "{#Distro}"; it is still there, and ' +
+      'installing Hotend again finds it.', mbError, MB_OK);
 end;
