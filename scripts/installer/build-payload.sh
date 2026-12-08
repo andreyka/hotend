@@ -16,8 +16,14 @@
 #      Nothing in it may name the staging folder or the home folder of the build;
 #   3. collects the licence and notice files of everything shipped into licences/
 #      (collect_licences.py), and stops if one is missing;
-#   4. writes hotend-payload.json, which says which version this is, last;
-#   5. packs the staging folder into hotend-payload-<version>-<commit>.tar.gz, owned by
+#   4. builds a model in the sandbox with the staged programs and Python, as an installed
+#      Hotend would, and checks that no file of the staging folder, programs included,
+#      names this computer: its home folder, the checkout, the staging folder or the user
+#      name (check_build_paths.py). The programs are built with those folders remapped to
+#      neutral names (/build, /hotend), in a target folder of their own
+#      (<target directory>/payload-build) so that everyday builds keep theirs;
+#   5. writes hotend-payload.json, which says which version this is, last;
+#   6. packs the staging folder into hotend-payload-<version>-<commit>.tar.gz, owned by
 #      root, with fixed dates and order, and writes its SHA-256 beside it.
 #
 # The layout, as it lands in /opt/hotend:
@@ -71,6 +77,24 @@ VERSION="$(cargo metadata --format-version 1 --no-deps --locked --offline \
   | python3 -c 'import json, sys; print({p["name"]: p["version"] for p in json.load(sys.stdin)["packages"]}["hotend-desktop"])')"
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$REPO/target}"
+BUILD_DIR="$TARGET_DIR/payload-build"
+for folder in "$HOME" "$REPO" "$TARGET_DIR"; do
+  case "$folder" in
+    *[[:space:]]*)
+      say "build-payload: '$folder' holds a space; the path remapping cannot name it"
+      exit 1
+      ;;
+  esac
+done
+# The folders of this computer appear in the programs (panic messages, C sources' file
+# names) only under neutral names. Later entries win, so the narrower folders come last.
+SEP=$'\x1f'
+REMAP=""
+for pair in "$HOME=/build" "${CARGO_HOME:-$HOME/.cargo}=/build/cargo" \
+  "${RUSTUP_HOME:-$HOME/.rustup}=/build/rustup" "$REPO=/hotend" "$BUILD_DIR=/build/target"; do
+  REMAP="$REMAP${REMAP:+$SEP}--remap-path-prefix=$pair"
+  CMAP="${CMAP:-}${CMAP:+ }-ffile-prefix-map=$pair"
+done
 OUT="${OUT:-$TARGET_DIR/payload}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd -P)"
@@ -85,16 +109,18 @@ say "== the window's files"
 say "== the programs (release)"
 # The window is built with its files inside it (tauri's custom-protocol); without that
 # feature a release window would load its interface from the development server.
-cargo build --release --locked --offline -p hotend-desktop --bin hotend-desktop \
-  --features tauri/custom-protocol
-cargo build --release --locked --offline -p hotend-cli --bin hotend \
-  -p hotend-sandbox --bin hotend-sandbox
+export CARGO_ENCODED_RUSTFLAGS="$REMAP" CFLAGS="$CMAP" CXXFLAGS="$CMAP"
+cargo build --release --locked --offline --target-dir "$BUILD_DIR" \
+  -p hotend-desktop --bin hotend-desktop --features tauri/custom-protocol
+cargo build --release --locked --offline --target-dir "$BUILD_DIR" \
+  -p hotend-cli --bin hotend -p hotend-sandbox --bin hotend-sandbox
+unset CARGO_ENCODED_RUSTFLAGS CFLAGS CXXFLAGS
 
 say "== staging"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/lib/Hotend" "$STAGE/libexec"
 for program in hotend-desktop hotend hotend-sandbox; do
-  install -m 0755 "$TARGET_DIR/release/$program" "$STAGE/bin/$program"
+  install -m 0755 "$BUILD_DIR/release/$program" "$STAGE/bin/$program"
 done
 install -m 0644 "$HERE/first_start.py" "$STAGE/libexec/first_start.py"
 
@@ -142,13 +168,22 @@ rm -f "$ENV"/lib/python3.*/site-packages/hotend_python-*.dist-info/direct_url.js
 find "$ENV/bin" -type f -exec grep -l -s -F "$STAGE" {} + | xargs -r rm -f
 find "$ENV" -name __pycache__ -type d -prune -exec rm -rf {} +
 "$ENV/bin/python" -I -B -c 'import hotend_engine, hotend_agent, hotend_fit, build123d'
-if grep -r -l -I -F -e "$STAGE" -e "$HOME" "$ENV" | head -5 | grep .; then
-  say "build-payload: the files above name a folder of this build; they cannot be shipped"
-  exit 1
-fi
 
 say "== licences"
 python3 "$HERE/collect_licences.py" --repo "$REPO" --out "$STAGE/licences" --python-env "$ENV"
+
+say "== a model built with the staged layout"
+SMOKE="$OUT/smoke"
+rm -rf "$SMOKE"
+mkdir -p "$SMOKE"
+HOTEND_PYTHON="$ENV/bin/python" PYTHONDONTWRITEBYTECODE=1 \
+  "$STAGE/bin/hotend" --data-dir "$SMOKE/data" build python/tests/models/box.py
+find "$ENV" -name __pycache__ -type d -prune -exec rm -rf {} +
+rm -rf "$SMOKE"
+
+say "== nothing names this computer"
+python3 "$HERE/check_build_paths.py" "$STAGE" --text "$HOME" --text "$REPO" \
+  --text "$TARGET_DIR" --text "$OUT" --word "$(id -un)"
 
 # Written last: a staging folder without it is not a payload.
 python3 - "$STAGE/hotend-payload.json" "$VERSION" "$COMMIT" "$SERIAL" <<'PY'
