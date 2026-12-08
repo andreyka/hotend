@@ -34,7 +34,6 @@ use super::baseline::{BaselineStore, ProvenBaseline};
 use super::{Modeler, ModelingError, Preparation, PrepareOptions};
 use crate::engine::Keepout;
 use crate::jobs::JobScope;
-use crate::profiles::DEFAULT_NOZZLE_DIAMETER;
 use crate::settings::Settings;
 
 /// The margin to the edge of the reach for a plate that is printed.
@@ -307,9 +306,7 @@ pub struct PlanBasis {
 impl PlanBasis {
     /// The basis of a plate's facts under the current settings.
     pub fn new(settings: &Settings, facts: Value, pieces: usize) -> Self {
-        let nozzle_diameter_mm = settings
-            .nozzle_diameter_mm
-            .unwrap_or(DEFAULT_NOZZLE_DIAMETER);
+        let nozzle_diameter_mm = crate::profiles::fitted_nozzle_diameter(settings);
         let (bed_limit_c, feeds) = printer_data(settings);
         let first_layer_bed_measured_max_c = first_layer_bed_measured_max_c(settings);
         let tall_clear_up_to_mm = tall_clear_up_to_mm(settings);

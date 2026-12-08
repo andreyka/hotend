@@ -2370,3 +2370,120 @@ async fn a_test_piece_is_offered_and_laid_out_sliced_and_proposed_apart_from_the
         .unwrap();
     assert!(full.test_piece_offer.is_none());
 }
+
+/// The small-features check's nozzle sizes in a build's result.
+fn small_feature_nozzles(result: &hotend_core::engine::EngineResult) -> Vec<f64> {
+    result
+        .checks
+        .iter()
+        .filter(|check| check.id == "small_features")
+        .filter_map(|check| check.data["nozzle_diameter"].as_f64())
+        .collect()
+}
+
+/// The clearances and the drawn sizes of exported gauges, in order.
+fn gauge_numbers(gauges: &[hotend_core::engine::Gauge]) -> (Vec<f64>, Vec<f64>) {
+    let gaps = gauges
+        .iter()
+        .flat_map(|gauge| &gauge.clearances)
+        .map(|clearance| clearance.gap)
+        .collect();
+    let drawn = gauges
+        .iter()
+        .flat_map(|gauge| &gauge.dimensions)
+        .map(|dimension| dimension.drawn)
+        .collect();
+    (gaps, drawn)
+}
+
+/// The nozzle the settings name reaches the engine: the small-features check and the gauges'
+/// clearances follow it, the version records it, and a version built for another size is
+/// warned of in one line when it is prepared, never blocked.
+#[tokio::test]
+async fn the_nozzle_in_the_settings_reaches_the_model_its_gauge_and_its_review() {
+    let test = "the_nozzle_in_the_settings_reaches_the_model_its_gauge_and_its_review";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let project = core.project_create("cable box").await.unwrap();
+    let code = common::model("cable_box.py");
+
+    let narrow = core
+        .model_build(&project.id, None, &code, Default::default(), "")
+        .await
+        .unwrap();
+    assert!(narrow.version.is_some(), "{:?}", narrow.result.error);
+    let sizes = small_feature_nozzles(&narrow.result);
+    assert!(
+        !sizes.is_empty() && sizes.iter().all(|&size| size == 0.4),
+        "{sizes:?}"
+    );
+    let out = tempfile::tempdir().unwrap();
+    let exported = core
+        .gauge_export(Some(&project.id), None, None, None, out.path())
+        .await
+        .unwrap();
+    let (narrow_gaps, narrow_drawn) = gauge_numbers(&exported.gauges);
+    assert!(!narrow_gaps.is_empty());
+
+    let mut settings = core.settings_get().await.unwrap();
+    settings.nozzle_diameter_mm = Some(0.6);
+    core.settings_set(settings).await.unwrap();
+    let wide = core
+        .model_build(&project.id, None, &code, Default::default(), "")
+        .await
+        .unwrap();
+    assert!(wide.version.is_some(), "{:?}", wide.result.error);
+    let sizes = small_feature_nozzles(&wide.result);
+    assert!(
+        !sizes.is_empty() && sizes.iter().all(|&size| size == 0.6),
+        "{sizes:?}"
+    );
+    let out = tempfile::tempdir().unwrap();
+    let exported = core
+        .gauge_export(Some(&project.id), None, None, None, out.path())
+        .await
+        .unwrap();
+    let (wide_gaps, wide_drawn) = gauge_numbers(&exported.gauges);
+    assert_eq!(wide_gaps.len(), narrow_gaps.len());
+    assert_ne!(
+        wide_gaps, narrow_gaps,
+        "the guessed clearances follow the nozzle"
+    );
+    assert_ne!(
+        wide_drawn, narrow_drawn,
+        "the gauges' drawn sizes follow the nozzle"
+    );
+
+    // Version 1 was built for 0.4 mm. Prepared now, under 0.6 mm, it says so in one line
+    // and is laid out all the same; version 2 says nothing of the nozzle.
+    let old = core
+        .prepare_run(&project.id, Some(1), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(old.status, EngineStatus::Ok);
+    let about_nozzle: Vec<&String> = old
+        .warnings
+        .iter()
+        .filter(|warning| warning.contains("nozzle"))
+        .collect();
+    assert_eq!(about_nozzle.len(), 1, "{:?}", old.warnings);
+    assert!(
+        about_nozzle[0].contains("built and checked for a 0.4 mm nozzle (now 0.6 mm)"),
+        "{}",
+        about_nozzle[0]
+    );
+    let current = core
+        .prepare_run(&project.id, None, Default::default())
+        .await
+        .unwrap();
+    assert!(
+        current
+            .warnings
+            .iter()
+            .all(|warning| !warning.contains("nozzle")),
+        "{:?}",
+        current.warnings
+    );
+}

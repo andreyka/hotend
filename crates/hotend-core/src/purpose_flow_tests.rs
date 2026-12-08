@@ -120,6 +120,7 @@ async fn a_family_change_leads_through_the_rebuild_to_the_other_branch() {
             &settings.printer_id,
             id,
             Some(family),
+            None,
             &calibration,
         )
     };

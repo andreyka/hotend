@@ -140,7 +140,7 @@ impl ModelingError {
 
 /// What a version was built for: the settings its fits were resolved from and its checks
 /// ran against. Stored with the version as `built_for.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BuiltFor {
     pub printer_id: String,
     pub material_id: String,
@@ -151,6 +151,11 @@ pub struct BuiltFor {
     /// SHA-256 of the printer's calibration table at the build; `None` when there was
     /// none (the engine's default fits).
     pub calibration_sha256: Option<String>,
+    /// The fitted nozzle's diameter at the build, in mm
+    /// ([`crate::profiles::fitted_nozzle_diameter`]); `None` in a version built before it
+    /// was recorded (then it is not compared).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nozzle_mm: Option<f64>,
 }
 
 impl BuiltFor {
@@ -167,19 +172,22 @@ impl BuiltFor {
             material_id: settings.material.id.clone(),
             material_family: Some(settings.material.family.clone()),
             calibration_sha256: table.map(|bytes| sha256_hex(&bytes)),
+            nozzle_mm: Some(crate::profiles::fitted_nozzle_diameter(settings)),
         }
     }
 
     /// The warning of a print of the version in `dir` sliced for `printer_id` and
-    /// `material_id` of `material_family`, with the printer's calibration table at
-    /// `calibration` as it is now, when the version was built for something else. `None`
-    /// when they agree or the version does not say. The same sentence as the preparation's.
+    /// `material_id` of `material_family` with a nozzle `nozzle_mm` wide, with the
+    /// printer's calibration table at `calibration` as it is now, when the version was built
+    /// for something else. `None` when they agree or the version does not say. The same
+    /// sentence as the preparation's; a warning, never a block.
     pub(crate) fn print_warning(
         dir: &Path,
         number: u32,
         printer_id: &str,
         material_id: &str,
         material_family: Option<&str>,
+        nozzle_mm: Option<f64>,
         calibration: &Path,
     ) -> Option<String> {
         let built = Self::read(dir)?;
@@ -208,6 +216,11 @@ impl BuiltFor {
             differs.push(format!(
                 "the material `{material_id}` as {family} (now {material_family})"
             ));
+        }
+        if let (Some(built_mm), Some(now_mm)) = (built.nozzle_mm, nozzle_mm)
+            && (built_mm - now_mm).abs() > 1e-6
+        {
+            differs.push(format!("a {built_mm} mm nozzle (now {now_mm} mm)"));
         }
         if differs.is_empty() && built.calibration_sha256 != table {
             differs.push("an earlier calibration of this printer".to_owned());
@@ -459,9 +472,10 @@ impl Modeler {
         let settings = self.settings()?;
         // Only a validated printer id (a slug) is used to build a path.
         let valid = settings.validate().is_ok();
+        let nozzle_mm = crate::profiles::fitted_nozzle_diameter(&settings);
         let mut context = EngineContext {
             printer: crate::profiles::printer_profile(&settings.printer_id)
-                .map(|profile| profile.engine_context()),
+                .map(|profile| profile.engine_context(nozzle_mm)),
             material: Some(settings.material),
             calibration_path: None,
             devices_path: None,
@@ -1657,6 +1671,7 @@ mod built_for_tests {
             material_id: "petg-basic".into(),
             material_family: Some("PLA".into()),
             calibration_sha256: None,
+            nozzle_mm: None,
         };
         std::fs::write(
             dir.path().join("built_for.json"),
@@ -1671,6 +1686,7 @@ mod built_for_tests {
                 "bambu-x2d",
                 "petg-basic",
                 family,
+                Some(0.6),
                 &calibration,
             )
         };
@@ -1678,6 +1694,43 @@ mod built_for_tests {
         // A record written before the family was recorded (none, or an empty one).
         assert_eq!(warning(None), None);
         assert_eq!(warning(Some("")), None);
+        // Nor the nozzle (a record without one is not compared).
         assert_eq!(warning(Some("PLA")), None);
+    }
+
+    #[test]
+    fn a_version_built_for_another_nozzle_says_so_in_one_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let built = BuiltFor {
+            printer_id: "bambu-x2d".into(),
+            material_id: "pla-basic".into(),
+            material_family: Some("PLA".into()),
+            calibration_sha256: None,
+            nozzle_mm: Some(0.4),
+        };
+        std::fs::write(
+            dir.path().join("built_for.json"),
+            serde_json::to_vec(&built).unwrap(),
+        )
+        .unwrap();
+        let calibration = dir.path().join("none.json");
+        let warning = |nozzle: Option<f64>| {
+            BuiltFor::print_warning(
+                dir.path(),
+                3,
+                "bambu-x2d",
+                "pla-basic",
+                Some("PLA"),
+                nozzle,
+                &calibration,
+            )
+        };
+        assert_eq!(
+            warning(Some(0.6)).unwrap(),
+            "Version 3 was built and checked for a 0.4 mm nozzle (now 0.6 mm). Its fits and \
+             checks do not hold for what the settings say now: build it again before you print it."
+        );
+        assert_eq!(warning(Some(0.4)), None);
+        assert_eq!(warning(None), None);
     }
 }

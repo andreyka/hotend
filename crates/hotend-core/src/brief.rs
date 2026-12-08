@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::engine::CheckOptions;
 use crate::modeling::ProvenBaseline;
-use crate::profiles::{DEFAULT_NOZZLE_DIAMETER, ProfileSource};
+use crate::profiles::ProfileSource;
 use crate::settings::Settings;
 
 /// The first line of the block.
@@ -278,12 +278,14 @@ fn lines(
         num(forced_above),
         supports.mark.as_str()
     ));
-    match settings.nozzle_diameter_mm {
-        Some(size) => out.push(format!("nozzle = {} mm (set in the settings)", num(size))),
-        None => out.push(format!(
-            "nozzle = {} mm (assumed: not set)",
-            num(DEFAULT_NOZZLE_DIAMETER)
-        )),
+    let nozzle_mm = crate::profiles::fitted_nozzle_diameter(settings);
+    if settings.nozzle_diameter_mm.is_some() {
+        out.push(format!(
+            "nozzle = {} mm (set in the settings)",
+            num(nozzle_mm)
+        ));
+    } else {
+        out.push(format!("nozzle = {} mm (assumed: not set)", num(nozzle_mm)));
     }
     out.push(format!(
         "min wall = {} mm, where the build check warns (judgment: about two extrusion lines)",
@@ -683,6 +685,14 @@ mod tests {
         assert_eq!(line("plate"), "plate = textured-pei (Textured PEI Plate)");
         assert_eq!(line("material"), "material = pla-generic, family PLA");
         assert_eq!(line("nozzle"), "nozzle = 0.4 mm (assumed: not set)");
+        let mut wide = settings.clone();
+        wide.nozzle_diameter_mm = Some(0.6);
+        let text = brief(&wide, None, &[]);
+        assert!(
+            text.lines()
+                .any(|l| l == "nozzle = 0.6 mm (set in the settings)"),
+            "{text}"
+        );
         assert_eq!(
             line("fits"),
             "fits = guessed: not calibrated for this printer and material (judgment)"

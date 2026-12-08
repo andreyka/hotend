@@ -1843,6 +1843,7 @@ impl PrintService {
             self.shared.profile.id(),
             material_id,
             material_family,
+            record.job.get("nozzle_diameter_mm").and_then(Value::as_f64),
             &self
                 .data
                 .root()

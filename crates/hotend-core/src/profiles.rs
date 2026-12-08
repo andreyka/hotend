@@ -20,9 +20,21 @@ const OTHER_PRINTERS_JSON: &str = include_str!("../profiles/printers.json");
 /// The printer used when the settings name none.
 pub const DEFAULT_PRINTER_ID: &str = "bambu-x2d";
 
-/// The nozzle diameter models are checked for. The fitted nozzle is the user's choice, not
-/// a fact of the printer model; until it is a setting every nozzle counts as 0.4 mm.
+/// The nozzle diameter assumed while the settings name none. The fitted nozzle is the
+/// person's choice, not a fact of the printer model ([`fitted_nozzle_diameter`]).
 pub const DEFAULT_NOZZLE_DIAMETER: f64 = 0.4;
+
+/// The diameter of every fitted nozzle, in mm: the one the settings name, else
+/// [`DEFAULT_NOZZLE_DIAMETER`]. The engine context (and through it the fits, the
+/// calibration entry, the small-features check and the gauges), the plan, the agent's brief
+/// and what a version is recorded as built for all read it here, so a model, its gauge and
+/// its review are made for one nozzle. A printer's nozzles (the X2D has two) count as the
+/// same size: the settings hold one.
+pub fn fitted_nozzle_diameter(settings: &crate::settings::Settings) -> f64 {
+    settings
+        .nozzle_diameter_mm
+        .unwrap_or(DEFAULT_NOZZLE_DIAMETER)
+}
 
 /// Where a printer's facts are kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,8 +204,9 @@ pub fn printer_layer_profile(id: &str) -> Option<hotend_printer::PrinterProfile>
 }
 
 impl PrinterProfile {
-    /// The part of the profile the engine needs for its build-volume and feature checks.
-    pub fn engine_context(&self) -> PrinterContext {
+    /// The part of the profile the engine needs for its build-volume and feature checks,
+    /// every nozzle `nozzle_mm` wide ([`fitted_nozzle_diameter`]).
+    pub fn engine_context(&self, nozzle_mm: f64) -> PrinterContext {
         PrinterContext {
             id: self.id.clone(),
             nozzles: self
@@ -202,7 +215,7 @@ impl PrinterProfile {
                 .map(|nozzle| NozzleContext {
                     id: nozzle.id,
                     role: nozzle.role.clone(),
-                    diameter: nozzle.diameter,
+                    diameter: nozzle_mm,
                     reach: Some(nozzle.reach.clone()),
                 })
                 .collect(),
@@ -235,9 +248,23 @@ mod tests {
         assert_eq!((aux.id, aux.slicer_extruder), (0, 2));
         assert_eq!(aux.reach.x, [20.5, 256.0]);
         assert_eq!(aux.max_speed_mm_s, Some(200.0));
-        assert_eq!(x2d.engine_context().nozzles.len(), 2);
+        assert_eq!(x2d.engine_context(0.4).nozzles.len(), 2);
         assert!(printer_layer_profile(DEFAULT_PRINTER_ID).is_some());
         assert!(printer_profile("unknown").is_none());
+    }
+
+    /// The size the settings name is the size of every nozzle the engine is told of; 0.4 mm
+    /// while none is set.
+    #[test]
+    fn the_fitted_nozzle_is_the_settings_size_for_every_nozzle() {
+        let mut settings = crate::settings::Settings::default();
+        assert_eq!(fitted_nozzle_diameter(&settings), 0.4);
+        settings.nozzle_diameter_mm = Some(0.6);
+        assert_eq!(fitted_nozzle_diameter(&settings), 0.6);
+        let x2d = printer_profile(DEFAULT_PRINTER_ID).unwrap();
+        let context = x2d.engine_context(fitted_nozzle_diameter(&settings));
+        assert_eq!(context.nozzles.len(), 2);
+        assert!(context.nozzles.iter().all(|nozzle| nozzle.diameter == 0.6));
     }
 
     /// The facts of one printer live in one file: drift between two copies is impossible

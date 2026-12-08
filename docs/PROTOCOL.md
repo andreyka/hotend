@@ -23,8 +23,9 @@ Every file path a child reports is relative to its job folder; the core rejects 
       result.json                   engine result (section 3.3)
       model.step  model.brep        exact geometry
       model.parts.json              names and colours of the parts in model.brep, in order
-      built_for.json                {printer_id, material_id, calibration_sha256}: the settings
-                                    the version was built and checked with
+      built_for.json                {printer_id, material_id, material_family,
+                                    calibration_sha256, nozzle_mm}: the settings the version
+                                    was built and checked with
       mesh.json                     tessellation for the viewer
       views/<name>.png              only in versions built before builds stopped rendering
                                     pictures; kept and tolerated, never needed. A new version
@@ -162,9 +163,13 @@ How the core (`hotend-core`) keeps this:
   blocks of `hotend-slicer`'s `printers.toml` are generated from `hotend_core::profiles`
   (section 6). Every fact carries `verified: false` until it has been measured on a real
   printer.
-- A version is built and checked for one printer and one material (`built_for.json`). A
-  preparation for other settings still runs, and says so in `Preparation.warnings` ("Version
-  N was built and checked for the material ... build it again before you print it"); the
+- A version is built and checked for one printer, one material and one nozzle size
+  (`built_for.json`). The core gives every nozzle of `context.printer` the size the settings
+  name (`nozzle_diameter_mm`, else 0.4 mm), so the fits, the calibration entry, the
+  small-features check and the gauges are made for it, and the plan and the agent's brief say
+  the same size. A preparation for other settings still runs, and says so in
+  `Preparation.warnings` ("Version N was built and checked for the material ..." or "... for
+  a 0.4 mm nozzle (now 0.6 mm) ... build it again before you print it"); the
   slice and the print review carry that warning with them. `prepare` refuses copies or
   orientations for a part the version does not have, and a nozzle the printer does not have
   (`invalid_input`). A layout in which nothing fits is stored like any other: `plates` is
@@ -4231,7 +4236,7 @@ into the core and has no entry (section 8).
    CLI review and the confirmation dialog write it as the line "Plate previews: drawn by
    Hotend" among the facts, the window as its "Plate previews" fact, and the slice section
    as a quiet line instead of a tag; the slice record keeps the warning of that code. Besides the linter's warnings, `warnings` carries `built_for_other`
-   (the version was built for another printer, material or calibration) and
+   (the version was built for another printer, material, nozzle size or calibration) and
    `nozzle_size_assumed` (the slice record's `job.nozzle_size_set` is not `true`: the
    person did not set the fitted nozzle's size, so the size the job is checked for is an
    assumption; a record older than that field counts as not set), `outside_holder` (the

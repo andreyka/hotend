@@ -299,7 +299,7 @@ printed, the exact sliced file is kept with it.
       result.json            the engine's result and checks
       model.step, model.brep exact geometry
       model.parts.json       names and colours of the parts
-      built_for.json         printer, material and calibration the version was built with
+      built_for.json         printer, material, nozzle size and calibration the version was built with
       mesh.json              tessellation for the viewer
       views/                 only in versions built before builds stopped rendering
                              pictures; kept, never needed (views are rendered on request)

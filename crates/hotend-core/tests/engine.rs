@@ -59,7 +59,7 @@ impl Bench {
 
 fn context() -> EngineContext {
     EngineContext {
-        printer: Some(printer_profile("bambu-x2d").unwrap().engine_context()),
+        printer: Some(printer_profile("bambu-x2d").unwrap().engine_context(0.4)),
         material: Some(MaterialContext {
             id: "pla-basic".into(),
             family: "PLA".into(),

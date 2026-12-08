@@ -356,6 +356,7 @@ impl Modeler {
             &settings.printer_id,
             &settings.material.id,
             Some(&settings.material.family),
+            Some(crate::profiles::fitted_nozzle_diameter(settings)),
             &self.calibration_file(&settings.printer_id),
         )
     }
