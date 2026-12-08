@@ -1,0 +1,27 @@
+[package]
+name = "hotend-decode"
+description = "Decodes one key picture of the printer camera with the decoder file the person fetched"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "hotend-decode"
+path = "src/main.rs"
+
+[dependencies]
+# Loads the decoder file Cisco builds and publishes. No default features: the feature
+# `source` would compile the codec source that the openh264-sys2 package carries, and
+# Hotend never does (tests/source_feature.rs fails if it becomes active).
+openh264 = { version = "=0.9.10", default-features = false, features = ["libloading"] }
+png = "0.18.1"
+sha2 = "0.11.1"
+
+[dev-dependencies]
+hotend-sandbox = { path = "../hotend-sandbox" }
+tempfile = "3"
