@@ -400,7 +400,7 @@ run_desktop_e2e() {
 # The tests of the scripts themselves (run against stand-in tools) and of what the documents
 # promise. Kept out of python/: they belong to scripts/ and docs/, not to a Python package.
 run_script_tests() {
-  py uv run --frozen ruff check "$REPO/scripts/tests" \
+  py uv run --frozen ruff check "$REPO/scripts/tests" "$REPO/scripts/installer" \
     && py uv run --frozen pytest -q -p no:cacheprovider "$REPO/scripts/tests"
 }
 

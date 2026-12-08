@@ -1,0 +1,104 @@
+# Where the licence text of a shipped component comes from when its own package holds none.
+# Read by scripts/installer/collect_licences.py, which fails when a shipped component has
+# no licence file and no entry here, and when an entry here matches nothing shipped.
+#
+# An entry names the component exactly (name and version; for a library inside a wheel,
+# the wheel too), says in `note` why the text is the right one, and lists its sources:
+#   crate  = "<folder>"   a file of another crate in cargo's registry (`file`, default LICENSE)
+#   common = "<name>"     a licence text in /usr/share/common-licenses
+#   debian = "<package>"  the copyright file of an Ubuntu package, /usr/share/doc/<package>
+#   repo   = "<file>"     a file at the top of this repository
+#   text   = "<name>"     scripts/installer/licence-texts/<name>.txt
+# Every source is a file already on the computer that builds the payload; nothing is
+# downloaded.
+
+# ---------------------------------------------------------------- Rust crates
+
+[[rust]]
+name = "alloc-stdlib"
+version = "0.3.0"
+sources = [{ crate = "alloc-no-stdlib-3.0.0" }]
+note = "Its manifest declares BSD-3-Clause. alloc-no-stdlib comes from the same repository (dropbox/rust-alloc-no-stdlib) and the same author, and its LICENSE is that repository's BSD-3-Clause text with Dropbox's copyright line."
+
+[[rust]]
+name = "jsonschema-regex"
+version = "0.61.2"
+sources = [{ crate = "jsonschema-0.61.2" }]
+note = "Its manifest declares MIT. jsonschema 0.61.2 is published from the same repository (Stranger6667/jsonschema) at the same version, and its LICENSE is that repository's MIT text with the author's copyright line."
+
+[[rust]]
+name = "jsonschema-value"
+version = "0.61.2"
+sources = [{ crate = "jsonschema-0.61.2" }]
+note = "Its manifest declares MIT. jsonschema 0.61.2 is published from the same repository (Stranger6667/jsonschema) at the same version, and its LICENSE is that repository's MIT text with the author's copyright line."
+
+[[rust]]
+name = "specta"
+version = "2.0.0-rc.28"
+sources = [{ crate = "tauri-specta-2.0.0-rc.29" }]
+note = "Its manifest declares MIT and names Oscar Beaumont as its author. tauri-specta comes from the same project (specta-rs) and the same author, and its LICENSE is the MIT text with his copyright line."
+
+[[rust]]
+name = "specta-serde"
+version = "0.0.15"
+sources = [{ crate = "tauri-specta-2.0.0-rc.29" }]
+note = "Its manifest declares MIT and names Oscar Beaumont as its author. tauri-specta comes from the same project (specta-rs) and the same author, and its LICENSE is the MIT text with his copyright line."
+
+[[rust]]
+name = "specta-typescript"
+version = "0.0.15"
+sources = [{ crate = "tauri-specta-2.0.0-rc.29" }]
+note = "Its manifest declares MIT and names Oscar Beaumont as its author. tauri-specta comes from the same project (specta-rs) and the same author, and its LICENSE is the MIT text with his copyright line."
+
+[[rust]]
+name = "specta-util"
+version = "0.0.15"
+sources = [{ crate = "tauri-specta-2.0.0-rc.29" }]
+note = "Its manifest declares MIT and names Oscar Beaumont as its author. tauri-specta comes from the same project (specta-rs) and the same author, and its LICENSE is the MIT text with his copyright line."
+
+[[rust]]
+name = "vsimd"
+version = "0.8.0"
+sources = [{ crate = "outref-0.5.2" }]
+note = "Its manifest declares MIT; it comes from Nugine/simd. outref is another crate of the same author, Nugine, and its LICENSE is the MIT text with that author's copyright line."
+
+[[rust]]
+name = "uuid-simd"
+version = "0.8.0"
+sources = [{ crate = "outref-0.5.2" }]
+note = "Its manifest declares MIT; it comes from Nugine/simd. outref is another crate of the same author, Nugine, and its LICENSE is the MIT text with that author's copyright line."
+
+[[rust]]
+name = "dlopen2"
+version = "0.8.2"
+sources = [{ text = "MIT" }]
+note = "Its manifest declares MIT and names its authors: Szymon Wieloch, Ahmed Masud and OpenByte (repository OpenByteDev/dlopen2). The file is the standard MIT text; the copyright belongs to those authors."
+
+[[rust]]
+name = "libappindicator-sys"
+version = "0.9.0"
+sources = [{ common = "Apache-2.0" }]
+note = "Its manifest declares Apache-2.0 OR MIT; Hotend takes Apache-2.0, whose standard text this is."
+
+[[rust]]
+name = "rumqttc"
+version = "0.25.1"
+sources = [{ common = "Apache-2.0" }]
+note = "Its manifest declares Apache-2.0 (repository bytebeamio/rumqtt); this is the standard text of that licence."
+
+[[rust]]
+name = "selectors"
+version = "0.38.0"
+sources = [{ common = "MPL-2.0" }]
+note = "Its manifest declares MPL-2.0 (The Servo Project Developers, repository servo/stylo); this is the standard text of that licence. It is shipped unmodified, and its source is on crates.io (docs/DEPENDENCIES.md)."
+
+# ---------------------------------------------------------------- window
+
+# Build-time packages whose code is in the window's files.
+[[window_build]]
+name = "tailwindcss"
+why = "its base styles are part of the window's style sheet"
+
+[[window_build]]
+name = "vite"
+why = "it adds its small module-loading helper to the window's script"
