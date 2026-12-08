@@ -781,7 +781,8 @@ enum KeyArg {
     Google,
     Openrouter,
     Ollama,
-    /// Keenable's search API (optional: Keenable also has a keyless trial path).
+    /// Keenable's search API (the installed Hotend asks for your key; development builds
+    /// also have Keenable's keyless trial path).
     Keenable,
     /// Tavily's search API.
     Tavily,
@@ -792,7 +793,7 @@ enum KeyArg {
 enum SourceArg {
     /// The AI provider's own web search (Anthropic). The default.
     BuiltIn,
-    /// Keenable's search API: with your key, or keyless as a trial.
+    /// Keenable's search API, with your key (development builds also keyless, as a trial).
     Keenable,
     /// Tavily's search API, with your key.
     Tavily,
