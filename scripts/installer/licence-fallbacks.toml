@@ -302,3 +302,37 @@ name = "libquadmath"
 within = "scipy"
 sources = [{ debian = "libquadmath0" }, { common = "LGPL-2.1" }]
 note = "GCC's quad-precision maths library: LGPL-2.1-or-later, as Ubuntu's libquadmath package states; the LGPL-2.1 text is added."
+
+# The five libraries below have no text in any package on this computer; their texts were
+# taken from each project's own source and are kept in licence-texts/ (SOURCES.md says
+# where from).
+
+[[bundled]]
+name = "freeimage"
+within = "cadquery-ocp-novtk"
+sources = [{ text = "FreeImage-3.17.0" }]
+note = "FreeImage 3.17.0 is offered under the FreeImage Public License 1.0 or the GPL; Hotend uses it under the FreeImage Public License (https://freeimage.sourceforge.io), whose text this is."
+
+[[bundled]]
+name = "LibRaw"
+within = "cadquery-ocp-novtk"
+sources = [{ text = "LibRaw-0.19.5" }]
+note = "LibRaw 0.19.5 is offered under LGPL-2.1 or CDDL-1.0; Hotend takes LGPL-2.1, whose text LibRaw ships as LICENSE.LGPL."
+
+[[bundled]]
+name = "jasper-libs"
+within = "cadquery-ocp-novtk"
+sources = [{ text = "JasPer-2.0.14" }]
+note = "JasPer 2.0.14 is under the JasPer License 2.0, the LICENSE file of that version."
+
+[[bundled]]
+name = "jxrlib"
+within = "cadquery-ocp-novtk"
+sources = [{ text = "jxrlib-1.1" }]
+note = "jxrlib 1.1 is under the BSD-2-Clause licence of its LICENSE file."
+
+[[bundled]]
+name = "fmt"
+within = "cadquery-ocp-novtk"
+sources = [{ text = "fmt-6.2.1" }]
+note = "fmt 6.2.1 is under the MIT licence of its LICENSE.rst, with the project's exception for embedded parts."
