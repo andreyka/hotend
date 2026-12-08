@@ -124,7 +124,7 @@ def test_hotend_must_not_be_running_when_the_distribution_is_changed_or_deleted(
     stop = function("StopDistribution")
     assert stop.index("HotendRunning()") < stop.index("--terminate {#Distro}")
     prepare = function("PrepareToInstall")
-    assert prepare.index("StopDistribution()") < prepare.index("FileCopy(")
+    assert prepare.index("StopDistribution()") < prepare.index("CopyFile(")
     uninstall = function("InitializeUninstall")
     assert uninstall.index("StopDistribution()") < uninstall.index("--export {#Distro}")
 
@@ -147,3 +147,36 @@ def test_uninstall_offers_a_copy_deletion_without_one_asked_twice_or_cancel():
     assert uninstall.index("--export {#Distro}") < uninstall.index(
         "--unregister {#Distro}"
     )
+
+
+def test_no_line_starts_with_a_hash_that_is_not_a_preprocessor_directive():
+    # Inno Setup's preprocessor reads every line whose first character (after spaces) is
+    # "#" as a directive, so a character constant such as #13#10 must not begin a line.
+    directives = ("#define", "#ifndef", "#ifdef", "#endif", "#else", "#error", "#include")
+    for number, line in enumerate(SETUP.splitlines(), start=1):
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            assert stripped.startswith(directives), f"line {number}: {line!r}"
+
+
+def test_a_define_pasted_into_the_code_has_no_lone_apostrophe():
+    # {#Name} is pasted into a Pascal string literal, where a lone ' ends the string.
+    code = SETUP.split("[Code]", 1)[1]
+    passed = {"Version", "Payload", "PayloadSha256", "Repo"}  # given to the compiler
+    for name in set(re.findall(r"\{#(\w+)\}", code)) - passed:
+        value = define(name).replace("''", "")
+        assert "'" not in value, f"{name}: {define(name)!r}"
+
+
+def test_no_support_function_that_inno_setup_7_renamed():
+    # Inno Setup 7.1.1 warns that FileCopy is now CopyFile.
+    assert "FileCopy(" not in SETUP
+
+
+def test_only_section_headers_start_with_a_bracket():
+    # The compiler reads any line whose first character (after spaces) is "[" as a section
+    # header, so an array argument in the code must not begin a line.
+    sections = {"[Setup]", "[Files]", "[Icons]", "[Code]"}
+    for number, line in enumerate(SETUP.splitlines(), start=1):
+        if line.lstrip().startswith("["):
+            assert line in sections, f"line {number}: {line!r}"

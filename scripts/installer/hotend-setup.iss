@@ -53,7 +53,8 @@
 #define SetupKey "Software\Hotend"
 #define SlicerVersion "02.09.01.70"
 #define SlicerMegabytes "244"
-#define SlicerSource "Bambu Lab's release page on GitHub (github.com/bambulab/BambuStudio)"
+; Defines are pasted into Pascal strings in [Code]: an apostrophe in one is written twice.
+#define SlicerSource "Bambu Lab''s release page on GitHub (github.com/bambulab/BambuStudio)"
 #define BambuConnectLink "https://wiki.bambulab.com/en/software/third-party-integration"
 ; The first WSL whose "wsl --install" takes --name and --location.
 #define MinWsl "2.4.4"
@@ -351,8 +352,8 @@ begin
   end;
   if not WslVersionOk() then
   begin
-    MsgBox('Hotend needs WSL {#MinWsl} or later, and the WSL on this computer is older.' +
-      #13#10#13#10 + 'Update it (in a terminal: wsl --update), and run this Setup again.',
+    MsgBox('Hotend needs WSL {#MinWsl} or later, and the WSL on this computer is older.' + #13#10#13#10 +
+      'Update it (in a terminal: wsl --update), and run this Setup again.',
       mbInformation, MB_OK);
     Exit;
   end;
@@ -487,8 +488,8 @@ begin
     WorkPage.SetText('Preparing Hotend''s files', '');
     ExtractTemporaryFile('hotend-payload.tar.gz');
     ExtractTemporaryFile('install-payload.sh');
-    if not FileCopy(ExpandConstant('{tmp}\hotend-payload.tar.gz'), Work + '\hotend-payload.tar.gz', False) or
-      not FileCopy(ExpandConstant('{tmp}\install-payload.sh'), Work + '\install-payload.sh', False) then
+    if not CopyFile(ExpandConstant('{tmp}\hotend-payload.tar.gz'), Work + '\hotend-payload.tar.gz', False) or
+      not CopyFile(ExpandConstant('{tmp}\install-payload.sh'), Work + '\install-payload.sh', False) then
     begin
       Result := 'Setup cannot write to ' + Work + '.';
       Exit;
@@ -584,8 +585,7 @@ begin
     GetDateTimeString('yyyy-mm-dd', '-', ':') + '.tar';
   Answer := TaskDialogMsgBox('Save a copy of the distribution first?',
     'A copy is saved to ' + Backup + ' and can be brought back with wsl --import.',
-    mbConfirmation, MB_YESNOCANCEL,
-    ['Save a copy, then delete', 'Delete without a copy'], 0);
+    mbConfirmation, MB_YESNOCANCEL, ['Save a copy, then delete', 'Delete without a copy'], 0);
   if Answer = IDCANCEL then
   begin
     Result := False;
