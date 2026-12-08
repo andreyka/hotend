@@ -8,7 +8,8 @@
 #   1. downloads the AppImage over HTTPS only (a file:// address is taken for tests), and
 #      stops if it is not exactly <size> bytes with SHA-256 <sha256>; a connection that
 #      does not open within 30 seconds, or that stays under 20 kB/s for a minute, ends the
-#      download, so Setup never waits on a dead connection;
+#      download, so Setup never waits on a dead connection; every two seconds it prints
+#      "progress <bytes so far> <size>", which Setup shows as a bar;
 #   2. reads where the AppImage's file system starts from its ELF header (the AppImage is
 #      never started, so no FUSE is needed) and unpacks it with unsquashfs into
 #      <folder>/tree, which must not exist yet.
@@ -40,12 +41,19 @@ case "$URL" in
   https://*)
     curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
       --tlsv1.2 --max-filesize "$SIZE" --connect-timeout 30 \
-      --speed-limit 20000 --speed-time 60 --output "$IMAGE" -- "$URL" \
+      --speed-limit 20000 --speed-time 60 --output "$IMAGE" -- "$URL" &
+    download=$!
+    while kill -0 "$download" 2>/dev/null; do
+      printf 'progress %s %s\n' "$(stat -c %s -- "$IMAGE" 2>/dev/null || echo 0)" "$SIZE"
+      sleep 2
+    done
+    wait "$download" \
       || fail "the download did not finish, so nothing was kept; run Setup again to try once more"
     ;;
   file:///*) cp -- "${URL#file://}" "$IMAGE" || fail "copying $URL failed" ;;
   *) fail "not an https address: $URL" ;;
 esac
+printf 'progress %s %s\n' "$SIZE" "$SIZE"
 [ "$(stat -c %s -- "$IMAGE")" = "$SIZE" ] || fail "the download is not $SIZE bytes; nothing was kept"
 ACTUAL="$(sha256sum -- "$IMAGE" | cut -d ' ' -f 1)"
 [ "$ACTUAL" = "$SHA256" ] \

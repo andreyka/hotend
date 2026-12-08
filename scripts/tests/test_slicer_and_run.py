@@ -118,6 +118,7 @@ def test_fetch_unpacks_an_appimage_without_running_it(tmp_path):
     assert done.returncode == 0, done.stderr
     assert "ran" not in done.stderr
     assert sorted(p.name for p in folder.iterdir()) == ["tree"]
+    assert f"progress {size} {size}" in done.stdout.splitlines()
     assert os.access(folder / "tree/bin/bambu-studio", os.X_OK)
 
 

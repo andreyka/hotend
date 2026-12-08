@@ -312,6 +312,8 @@ class System:
     def run(
         self, command: list[str], what: str, **kwargs
     ) -> subprocess.CompletedProcess:
+        # Setup shows the latest "step:" line under its progress bar.
+        print(f"step: {what}", flush=True)
         done = self._run(command, **kwargs)
         if done.returncode != 0:
             raise Refused(f"{what} failed (exit {done.returncode})")
