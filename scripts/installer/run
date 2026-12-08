@@ -1,0 +1,33 @@
+#!/bin/sh
+# The one place that decides which Python and which slicer Hotend uses.
+#
+# Usage:   /opt/hotend/libexec/run hotend|hotend-desktop [arguments]
+#
+# Both the hotend command (/usr/local/bin/hotend) and the window started from Windows'
+# Start menu (wsl.exe -d Hotend -- /opt/hotend/libexec/run hotend-desktop) come through
+# here, so they find the same Python and the same slicer by the same rule: the Python
+# environment shipped in Hotend's folder, and the Bambu Studio Setup unpacked beside it in
+# bambu-studio/ when it is there. Values inherited from the environment are not used.
+
+set -eu
+case "${1:-}" in
+  hotend | hotend-desktop) ;;
+  *)
+    echo "usage: run hotend|hotend-desktop [arguments]" >&2
+    exit 2
+    ;;
+esac
+program="$1"
+shift
+here="$(dirname -- "$(readlink -f -- "$0")")"
+root="$(dirname -- "$here")"
+HOTEND_PYTHON="$root/lib/Hotend/python/bin/python"
+export HOTEND_PYTHON
+slicer="$(dirname -- "$root")/bambu-studio/AppRun"
+if [ -x "$slicer" ]; then
+  HOTEND_BAMBU_STUDIO="$slicer"
+  export HOTEND_BAMBU_STUDIO
+else
+  unset HOTEND_BAMBU_STUDIO
+fi
+exec "$root/bin/$program" "$@"

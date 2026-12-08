@@ -7,13 +7,18 @@ read-only and the hand-off folder without programs, set-user-id or devices; Hote
 of /etc/fstab replaces itself and leaves other lines alone; `configure` writes the WSL
 settings, the user and the `hotend` command, refuses a user number taken by someone else,
 and repeats safely; `finish` refuses a distribution without Setup's marker, wrong mount
-options and other Windows folders, and writes the version file and the marker last.
+options and other Windows folders, and writes the version file and the marker last. Bambu
+Studio, unpacked by a stand-in for fetch-slicer.sh, ends up at /opt/bambu-studio-<version>
+owned by root, without set-user-id bits or write rights for others, and is not fetched
+again; a tree with a link leading outside it, or a failed fetch, leaves nothing behind,
+and leftovers of an interrupted run are removed.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -152,6 +157,8 @@ class Distribution:
     def __init__(self, root: Path):
         self.root = root
         self.ran: list[list[str]] = []
+        self.owners: dict[str, int] = {}
+        self.unpack = self.good_tree
         (root / "etc").mkdir(parents=True)
         (root / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/bash\n")
         (root / "etc/group").write_text("root:x:0:\nsudo:x:27:\n")
@@ -161,7 +168,23 @@ class Distribution:
         (share / "packages.txt").write_text(
             "# runtime\nlibgtk-3-0t64\nlibwebkit2gtk-4.1-0  # window\n"
         )
-        self.system = first.System(root, self.run)
+        self.system = first.System(root, self.run, self.chown)
+
+    def chown(self, path, uid, gid):
+        self.owners[str(Path(path).relative_to(self.root))] = uid
+
+    @staticmethod
+    def good_tree(tree: Path) -> None:
+        (tree / "bin").mkdir(parents=True)
+        (tree / "AppRun").write_text("#!/bin/sh\n")
+        (tree / "bin/bambu-studio").write_text("program\n")
+        (tree / "resources").mkdir()
+        (tree / "resources/profile.json").write_text("{}\n")
+        (tree / "lib").symlink_to("bin")
+        os.chmod(tree / "AppRun", 0o4775)
+        os.chmod(tree / "bin/bambu-studio", 0o777)
+        os.chmod(tree / "resources/profile.json", 0o666)
+        os.chmod(tree, 0o700)
 
     programs_start = False  # whether a program in the hand-off folder would start
 
@@ -171,6 +194,19 @@ class Distribution:
                 raise PermissionError(13, "Permission denied", command[0])
             return subprocess.CompletedProcess(command, 0)
         self.ran.append(command)
+        if command[:2] == ["runuser", "-u"] and command[5].endswith("fetch-slicer.sh"):
+            assert command[6:9] == [
+                first.SLICER_URL,
+                str(first.SLICER_SIZE),
+                first.SLICER_SHA256,
+            ]
+            folder = self.root / command[9].lstrip("/")
+            assert folder.parent == self.root / "home/maker" and not any(
+                folder.iterdir()
+            )
+            if self.unpack is None:
+                return subprocess.CompletedProcess(command, 1)
+            self.unpack(folder / "tree")
         if command[0] == "useradd":
             with (self.root / "etc/passwd").open("a") as passwd:
                 passwd.write("maker:x:1000:1000:Hotend:/home/maker:/bin/bash\n")
@@ -205,6 +241,7 @@ def test_configure_writes_the_settings_the_user_and_the_command_and_repeats_safe
     )
     command = tmp_path / "usr/local/bin/hotend"
     assert command.stat().st_mode & 0o777 == 0o755
+    assert 'exec /opt/hotend/libexec/run hotend "$@"' in command.read_text()
     assert (tmp_path / "mnt/c/Users/Zoë Müller/Hotend").is_dir()
     assert (tmp_path / "home/maker").stat().st_mode & 0o777 == 0o750
     fstab = (tmp_path / "etc/fstab").read_text()
@@ -279,7 +316,7 @@ def test_finish_writes_the_version_file_and_the_marker_last(tmp_path):
         "serial": 7,
         "complete": True,
     }
-    settings = [c for c in dist.ran if c[:2] == ["runuser", "-u"]]
+    settings = [c for c in dist.ran if "settings" in c]
     assert settings[-1][-2:] == ["--handoff-folder", "/mnt/c/Users/Zoë Müller/Hotend"]
     assert not list((tmp_path / "mnt/c/Users/Zoë Müller/Hotend").iterdir())
 
@@ -325,3 +362,77 @@ def test_finish_refuses_a_handoff_folder_where_a_program_starts(tmp_path):
     with pytest.raises(first.Refused, match="starts; it must not"):
         first.finish(dist.system, HANDOFF, WINDOWS, info)
     assert not list((tmp_path / "mnt/c/Users/Zoë Müller/Hotend").iterdir())
+
+
+def fetches(dist):
+    return [c for c in dist.ran if any(str(a).endswith("fetch-slicer.sh") for a in c)]
+
+
+def test_finish_puts_bambu_studio_in_place_as_roots_and_does_not_fetch_it_twice(
+    tmp_path,
+):
+    dist, info = finished_setup(tmp_path)
+    mounts(tmp_path, GOOD_MOUNTS)
+    (tmp_path / "opt/bambu-studio-02.08.00.01").mkdir(parents=True)
+    first.finish(dist.system, HANDOFF, WINDOWS, info)
+    opt = tmp_path / "opt"
+    final = opt / f"bambu-studio-{first.SLICER_VERSION}"
+    assert os.readlink(opt / "bambu-studio") == final.name
+    assert sorted(p.name for p in opt.iterdir()) == [
+        "bambu-studio",
+        final.name,
+        "hotend",
+    ]
+    assert (final / "lib").is_symlink()
+    # Owners change before the tree moves into place: compare inside the tree.
+    roots = {
+        "/" + path.split("/tree", 1)[1].lstrip("/")
+        for path, uid in dist.owners.items()
+        if "/tree" in path and uid == 0
+    }
+    for path in [final, *final.rglob("*")]:
+        inside = "/" + str(path.relative_to(final)).removeprefix(".")
+        assert inside.rstrip("/") in {r.rstrip("/") for r in roots}, inside
+        if not path.is_symlink():
+            assert path.lstat().st_mode & 0o7022 == 0, inside
+    assert (final / "AppRun").stat().st_mode & 0o777 == 0o755
+    assert (final / "resources/profile.json").stat().st_mode & 0o777 == 0o644
+    assert not [p for p in (tmp_path / "home/maker").iterdir()]
+    first.finish(dist.system, HANDOFF, WINDOWS, info)
+    assert len(fetches(dist)) == 1
+
+
+def outside_link(tree):
+    Distribution.good_tree(tree)
+    (tree / "resources/escape").symlink_to("/etc")
+
+
+@pytest.mark.parametrize(
+    ("unpack", "message"),
+    [
+        (outside_link, "link that leads outside"),
+        (None, "fetching Bambu Studio failed"),
+        (lambda tree: tree.mkdir(), "AppRun is missing"),
+    ],
+)
+def test_a_refused_bambu_studio_leaves_nothing_and_no_marker(tmp_path, unpack, message):
+    dist, info = finished_setup(tmp_path)
+    mounts(tmp_path, GOOD_MOUNTS)
+    dist.unpack = unpack
+    with pytest.raises(first.Refused, match=message):
+        first.finish(dist.system, HANDOFF, WINDOWS, info)
+    assert sorted(p.name for p in (tmp_path / "opt").iterdir()) == ["hotend"]
+    assert not [p for p in (tmp_path / "home/maker").iterdir()]
+    assert json.loads((tmp_path / "etc/hotend/install.json").read_text()) == {
+        "complete": False
+    }
+
+
+def test_leftovers_of_an_interrupted_slicer_install_are_removed(tmp_path):
+    dist, info = finished_setup(tmp_path)
+    mounts(tmp_path, GOOD_MOUNTS)
+    opt = tmp_path / "opt"
+    (opt / ".bambu-studio-new.k2j4x9/tree").mkdir(parents=True)
+    (opt / ".bambu-studio-new.link.42").symlink_to("bambu-studio-01")
+    first.finish(dist.system, HANDOFF, WINDOWS, info)
+    assert not list(opt.glob(".bambu-studio-new.*"))

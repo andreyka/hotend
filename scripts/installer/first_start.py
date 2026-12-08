@@ -14,9 +14,17 @@ creates the user `maker` (uid 1000, no password, no sudo), writes /etc/wsl.conf,
 /etc/wsl-distribution.conf and Hotend's block of /etc/fstab, creates the two mount points,
 and puts the `hotend` command on PATH. `finish` checks that the two folders are mounted as
 written and that a program in the hand-off folder does not start, sets the hand-off folder
-in maker's settings, compiles the Python files once, and writes the version file and the
-marker last: a distribution without the marker's `complete: true` is not a finished
+in maker's settings, puts Bambu Studio in place (below), compiles the Python files once,
+and writes the version file and the marker last: a distribution without the marker's `complete: true` is not a finished
 installation. Both steps can run again; each step repeats safely.
+
+Bambu Studio, the one version pinned here, is downloaded and unpacked by maker
+(libexec/fetch-slicer.sh, which never runs the download) into a new empty folder; then, as
+root, the tree is moved out of maker's reach, made root's without following links, cleared
+of set-user-id bits and of write rights for the group and others, checked that every link
+stays inside, and only then moved to /opt/bambu-studio-<version>, with /opt/bambu-studio
+pointing at it. A failure anywhere leaves nothing. maker can read and run it, not change
+it. When that version is already in place nothing is downloaded.
 
 Every answer comes as an argument; nothing is asked. The two folders are plain absolute
 Windows paths on a drive letter (Setup has already checked that the drive is fixed); they
@@ -30,6 +38,8 @@ import argparse
 import compileall
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -42,6 +52,16 @@ UID = 1000
 HOTEND = Path("/opt/hotend")
 PYTHON = HOTEND / "lib" / "Hotend" / "python" / "bin" / "python"
 MARKER = Path("/etc/hotend/install.json")
+RUN = HOTEND / "libexec" / "run"
+SLICER_VERSION = "02.09.01.70"
+SLICER_FILE = f"BambuStudio_ubu24-v{SLICER_VERSION}-20261103183404.AppImage"
+SLICER_URL = (
+    "https://github.com/bambulab/BambuStudio/releases/download/"
+    f"v{SLICER_VERSION}/{SLICER_FILE}"
+)
+SLICER_SIZE = 255822328
+SLICER_SHA256 = "668dabb1be53c758189ed6bc89935285dea5e0af46216546b1bafd6882e9aff0"
+SLICER_LINK = Path("/opt/bambu-studio")
 FSTAB_BEGIN = "# BEGIN Hotend: written by Hotend's Setup; changed only by it"
 FSTAB_END = "# END Hotend"
 MAX_WINDOWS_PATH = 240
@@ -86,15 +106,9 @@ enabled = false
 
 HOTEND_COMMAND = """\
 #!/bin/sh
-# Written by Hotend's Setup: the hotend command with the installed Python environment
-# and, when it is installed, the slicer Setup unpacked.
-HOTEND_PYTHON=/opt/hotend/lib/Hotend/python/bin/python
-export HOTEND_PYTHON
-if [ -x /opt/bambu-studio/AppRun ]; then
-  HOTEND_BAMBU_STUDIO=/opt/bambu-studio/AppRun
-  export HOTEND_BAMBU_STUDIO
-fi
-exec /opt/hotend/bin/hotend "$@"
+# Written by Hotend's Setup: the hotend command. /opt/hotend/libexec/run decides which
+# Python and which slicer it uses, the same way as for the window started from Start.
+exec /opt/hotend/libexec/run hotend "$@"
 """
 
 
@@ -234,9 +248,16 @@ class System:
     """What a step does to the distribution; the tests give it a root folder of their own
     and a stand-in for the programs it runs."""
 
-    def __init__(self, root: Path = Path("/"), run=None):
+    def __init__(self, root: Path = Path("/"), run=None, chown=None):
         self.root = root
         self._run = run or self._real_run
+        self._chown = chown or (
+            lambda path, uid, gid: os.chown(path, uid, gid, follow_symlinks=False)
+        )
+
+    def chown(self, path: Path, uid: int, gid: int) -> None:
+        """Changes the owner of a path itself, never of what a link leads to."""
+        self._chown(path, uid, gid)
 
     def path(self, absolute: Path | str) -> Path:
         return self.root / Path(absolute).relative_to("/")
@@ -467,6 +488,110 @@ def as_maker(system: System, command: list[str], what: str) -> None:
     system.run(["runuser", "-u", USER, "--", *command], what, env=env)
 
 
+# ---------------------------------------------------------------- the slicer
+
+
+def slicer_in_place(system: System) -> bool:
+    final = system.path(SLICER_LINK.parent / f"bambu-studio-{SLICER_VERSION}")
+    link = system.path(SLICER_LINK)
+    return (
+        link.is_symlink()
+        and os.readlink(link) == final.name
+        and (final / "AppRun").is_file()
+        and os.access(final / "AppRun", os.X_OK)
+    )
+
+
+def seal_tree(system: System, tree: Path) -> None:
+    """Makes an unpacked tree root's and unchangeable by others; refuses anything but files,
+    folders and links that stay inside it."""
+    top = tree.resolve()
+    system.chown(top, 0, 0)
+    os.chmod(top, 0o755)
+    for folder, names, files in os.walk(top, topdown=True, followlinks=False):
+        for name in [*names, *files]:
+            path = Path(folder) / name
+            info = path.lstat()
+            system.chown(path, 0, 0)
+            if stat.S_ISLNK(info.st_mode):
+                target = Path(os.path.realpath(path))
+                if not target.is_relative_to(top) or not target.exists():
+                    raise Refused(
+                        "Bambu Studio's files hold a link that leads outside them"
+                    )
+                continue
+            if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+                raise Refused("Bambu Studio's files hold something that is not a file")
+            # Readable by all, runnable where the owner could run it, writable by root
+            # alone; no set-user-id or set-group-id bit.
+            runnable = stat.S_ISDIR(info.st_mode) or info.st_mode & stat.S_IXUSR
+            os.chmod(path, 0o755 if runnable else 0o644)
+
+
+def install_slicer(system: System, url: str = SLICER_URL) -> None:
+    """Puts the pinned Bambu Studio at /opt/bambu-studio-<version>; nothing on failure."""
+    opt = system.path(SLICER_LINK.parent)
+    for leftover in opt.glob(".bambu-studio-new.*"):
+        if leftover.is_symlink():
+            leftover.unlink()
+        else:
+            shutil.rmtree(leftover, ignore_errors=True)
+    if slicer_in_place(system):
+        return
+    home = system.path(f"/home/{USER}")
+    work = Path(tempfile.mkdtemp(dir=home, prefix=".hotend-slicer."))
+    staging = None
+    try:
+        system.chown(work, UID, UID)
+        os.chmod(work, 0o700)
+        as_maker(
+            system,
+            [
+                "/bin/bash",
+                str(HOTEND / "libexec" / "fetch-slicer.sh"),
+                url,
+                str(SLICER_SIZE),
+                SLICER_SHA256,
+                "/" + str(work.relative_to(system.root)),
+            ],
+            "fetching Bambu Studio",
+        )
+        tree = work / "tree"
+        if tree.is_symlink() or not tree.is_dir():
+            raise Refused("fetching Bambu Studio left no unpacked program")
+        # Out of maker's reach first: /opt is root's.
+        staging = Path(tempfile.mkdtemp(dir=opt, prefix=".bambu-studio-new."))
+        os.chmod(staging, 0o700)
+        moved = staging / "tree"
+        os.rename(tree, moved)
+        seal_tree(system, moved)
+        for program in ("AppRun", "bin/bambu-studio"):
+            path = moved / program
+            if path.is_symlink() or not os.access(path, os.X_OK):
+                raise Refused(f"Bambu Studio's {program} is missing")
+        final = opt / f"bambu-studio-{SLICER_VERSION}"
+        if final.is_symlink():
+            final.unlink()
+        elif final.exists():
+            shutil.rmtree(final)
+        os.rename(moved, final)
+        link = opt / f".bambu-studio-new.link.{os.getpid()}"
+        link.unlink(missing_ok=True)
+        link.symlink_to(final.name)
+        system.chown(link, 0, 0)
+        os.replace(link, system.path(SLICER_LINK))
+        for older in opt.glob("bambu-studio-*"):
+            if older != final and not older.is_symlink() and older.is_dir():
+                shutil.rmtree(older)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- finish
+
+
 def finish(
     system: System, handoff: WindowsFolder, windows: WindowsFolder, payload_info: Path
 ) -> None:
@@ -491,6 +616,7 @@ def finish(
         ],
         "setting the hand-off folder",
     )
+    install_slicer(system)
     library = system.path(HOTEND / "lib" / "Hotend" / "python" / "lib")
     if library.is_dir() and not compileall.compile_dir(
         str(library),

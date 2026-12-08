@@ -31,12 +31,15 @@
 #   lib/Hotend/                 the window's resource folder (Tauri looks in ../lib/Hotend)
 #   lib/Hotend/python/          the Python environment; bin/python is its interpreter
 #   libexec/first_start.py      run by Setup as root after unpacking (first_start.py says how)
+#   libexec/run                 starts hotend or hotend-desktop with the one Python and slicer
+#   libexec/fetch-slicer.sh     downloads and unpacks the pinned Bambu Studio, as maker
 #   share/packages.txt          the Ubuntu packages Setup installs, from what the programs,
 #                               the Python environment and the slicer load
 #                               (runtime_packages.py)
 #
 # The slicer is not in the payload, but its libraries go on the package list: set
-# HOTEND_SLICER_TREE to Bambu Studio unpacked by fetch-slicer.sh, the version it pins.
+# HOTEND_SLICER_TREE to Bambu Studio unpacked by fetch-slicer.sh, the version
+# first_start.py pins.
 #   licences/                   LICENSE, NOTICE and every shipped component's files
 #   hotend-payload.json         {"version", "commit", "serial"}; serial orders two payloads
 #
@@ -129,6 +132,8 @@ for program in hotend-desktop hotend hotend-sandbox; do
   install -m 0755 "$BUILD_DIR/release/$program" "$STAGE/bin/$program"
 done
 install -m 0644 "$HERE/first_start.py" "$STAGE/libexec/first_start.py"
+install -m 0755 "$HERE/run" "$STAGE/libexec/run"
+install -m 0755 "$HERE/fetch-slicer.sh" "$STAGE/libexec/fetch-slicer.sh"
 
 say "== the Python environment"
 ENV="$STAGE/lib/Hotend/python"
