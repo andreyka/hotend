@@ -215,6 +215,13 @@ impl PythonRuntime {
     }
 }
 
+/// The checkout's `python/` folder, known to debug builds only: a release program carries no
+/// path of the computer it was built on.
+#[cfg(debug_assertions)]
+const CHECKOUT_PYTHON: Option<&str> = Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../python"));
+#[cfg(not(debug_assertions))]
+const CHECKOUT_PYTHON: Option<&str> = None;
+
 /// Where the interpreter and the package sources are, from the two environment variables
 /// and the kind of build.
 fn locate(
@@ -222,10 +229,10 @@ fn locate(
     python: Option<PathBuf>,
     source: Option<PathBuf>,
 ) -> Result<(PathBuf, Option<PathBuf>), RuntimeError> {
-    if !debug_build {
+    let checkout = CHECKOUT_PYTHON.filter(|_| debug_build);
+    let Some(dev_root) = checkout.map(PathBuf::from) else {
         return Ok((python.ok_or(RuntimeError::NotConfigured)?, source));
-    }
-    let dev_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python");
+    };
     let python = python.unwrap_or_else(|| {
         dev_root.join(if cfg!(windows) {
             ".venv/Scripts/python.exe"
@@ -313,6 +320,9 @@ mod tests {
         assert_eq!(source.as_deref(), Some(Path::new("/opt/hotend/src")));
 
         // A debug build uses the checkout, and the variables win over it.
+        if !cfg!(debug_assertions) {
+            return;
+        }
         let (python, source) = locate(true, None, None).unwrap();
         assert!(python.starts_with(env!("CARGO_MANIFEST_DIR")));
         assert!(source.is_some_and(|source| source.starts_with(env!("CARGO_MANIFEST_DIR"))));
