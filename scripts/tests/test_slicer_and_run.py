@@ -4,7 +4,8 @@ What is checked: the hotend command and the window go through run and get the sa
 and the same slicer by the same rule, whatever the environment held before, and no slicer
 when none is unpacked; fetch-slicer.sh unpacks a made-up AppImage from its ELF offset
 without running it, and a wrong hash, a file that is not an AppImage, an address that is
-not HTTPS or a folder that is not empty leave nothing behind.
+not HTTPS or a folder that is not empty leave nothing behind; the download gives up on a
+connection that does not open or stalls, and says Setup can be run again.
 """
 
 from __future__ import annotations
@@ -138,3 +139,10 @@ def test_a_refused_fetch_leaves_nothing(tmp_path, spoil):
     assert done.returncode != 0
     left = sorted(p.name for p in folder.iterdir())
     assert left == (["old"] if spoil == "full" else [])
+
+
+def test_the_download_gives_up_on_a_dead_or_stalled_connection():
+    script = (INSTALLER / "fetch-slicer.sh").read_text()
+    assert "--connect-timeout 30" in script
+    assert "--speed-limit 20000 --speed-time 60" in script
+    assert "run Setup again" in script

@@ -6,7 +6,9 @@
 # Run by first_start.py as the user maker, never as root, with the version first_start.py
 # pins. <folder> is a new, empty folder of maker's. It:
 #   1. downloads the AppImage over HTTPS only (a file:// address is taken for tests), and
-#      stops if it is not exactly <size> bytes with SHA-256 <sha256>;
+#      stops if it is not exactly <size> bytes with SHA-256 <sha256>; a connection that
+#      does not open within 30 seconds, or that stays under 20 kB/s for a minute, ends the
+#      download, so Setup never waits on a dead connection;
 #   2. reads where the AppImage's file system starts from its ELF header (the AppImage is
 #      never started, so no FUSE is needed) and unpacks it with unsquashfs into
 #      <folder>/tree, which must not exist yet.
@@ -37,8 +39,9 @@ trap 'status=$?; [ "$status" = 0 ] || rm -rf -- "$IMAGE" "$TREE"' EXIT
 case "$URL" in
   https://*)
     curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
-      --tlsv1.2 --max-filesize "$SIZE" --output "$IMAGE" -- "$URL" \
-      || fail "the download failed; nothing was kept"
+      --tlsv1.2 --max-filesize "$SIZE" --connect-timeout 30 \
+      --speed-limit 20000 --speed-time 60 --output "$IMAGE" -- "$URL" \
+      || fail "the download did not finish, so nothing was kept; run Setup again to try once more"
     ;;
   file:///*) cp -- "${URL#file://}" "$IMAGE" || fail "copying $URL failed" ;;
   *) fail "not an https address: $URL" ;;

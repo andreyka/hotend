@@ -151,6 +151,9 @@ def test_hotends_block_replaces_itself_and_keeps_other_lines():
         first.with_block(first.FSTAB_BEGIN + "\n", block)
 
 
+INFO = {"version": "0.1.0", "commit": "ab" * 20, "serial": 7, "release": "24.04"}
+
+
 class Distribution:
     """A folder standing for the distribution, and a record of the programs run in it."""
 
@@ -163,6 +166,9 @@ class Distribution:
         (root / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/bash\n")
         (root / "etc/group").write_text("root:x:0:\nsudo:x:27:\n")
         (root / "etc/fstab").write_text("LABEL=cloudimg-rootfs / ext4 defaults 0 1\n")
+        (root / "etc/os-release").write_text('NAME="Ubuntu"\nVERSION_ID="24.04"\n')
+        (root / "etc/hotend").mkdir()
+        (root / "etc/hotend/pending-payload.json").write_text(json.dumps(INFO))
         share = root / "opt/hotend/share"
         share.mkdir(parents=True)
         (share / "packages.txt").write_text(
@@ -291,10 +297,9 @@ GOOD_MOUNTS = [
 def finished_setup(tmp_path):
     dist = Distribution(tmp_path)
     first.configure(dist.system, HANDOFF, WINDOWS)
-    (tmp_path / "etc/hotend").mkdir()
     (tmp_path / "etc/hotend/install.json").write_text('{"complete": false}\n')
     info = tmp_path / "payload.json"
-    info.write_text(json.dumps({"version": "0.1.0", "commit": "ab" * 20, "serial": 7}))
+    info.write_text(json.dumps(INFO))
     return dist, info
 
 
@@ -307,15 +312,10 @@ def test_finish_writes_the_version_file_and_the_marker_last(tmp_path):
         order.append(str(path)),
         real_write(path, *a, **k),
     )
-    first.finish(dist.system, HANDOFF, WINDOWS, info)
+    first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="fetch")
     assert order == ["/opt/hotend/hotend-payload.json", "/etc/hotend/install.json"]
     marker = json.loads((tmp_path / "etc/hotend/install.json").read_text())
-    assert marker == {
-        "version": "0.1.0",
-        "commit": "ab" * 20,
-        "serial": 7,
-        "complete": True,
-    }
+    assert marker == {**INFO, "complete": True}
     settings = [c for c in dist.ran if "settings" in c]
     assert settings[-1][-2:] == ["--handoff-folder", "/mnt/c/Users/Zoë Müller/Hotend"]
     assert not list((tmp_path / "mnt/c/Users/Zoë Müller/Hotend").iterdir())
@@ -326,7 +326,7 @@ def test_finish_refuses_a_distribution_setup_did_not_make(tmp_path):
     (tmp_path / "etc/hotend/install.json").unlink()
     mounts(tmp_path, GOOD_MOUNTS)
     with pytest.raises(first.Refused, match="no Hotend marker"):
-        first.finish(dist.system, HANDOFF, WINDOWS, info)
+        first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="fetch")
 
 
 @pytest.mark.parametrize(
@@ -348,7 +348,7 @@ def test_finish_refuses_mounts_other_than_written(tmp_path, lines, message):
     dist, info = finished_setup(tmp_path)
     mounts(tmp_path, lines)
     with pytest.raises(first.Refused, match=message):
-        first.finish(dist.system, HANDOFF, WINDOWS, info)
+        first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="fetch")
     assert json.loads((tmp_path / "etc/hotend/install.json").read_text()) == {
         "complete": False
     }
@@ -360,7 +360,7 @@ def test_finish_refuses_a_handoff_folder_where_a_program_starts(tmp_path):
     mounts(tmp_path, GOOD_MOUNTS)
     dist.programs_start = True
     with pytest.raises(first.Refused, match="starts; it must not"):
-        first.finish(dist.system, HANDOFF, WINDOWS, info)
+        first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="fetch")
     assert not list((tmp_path / "mnt/c/Users/Zoë Müller/Hotend").iterdir())
 
 
@@ -374,7 +374,7 @@ def test_finish_puts_bambu_studio_in_place_as_roots_and_does_not_fetch_it_twice(
     dist, info = finished_setup(tmp_path)
     mounts(tmp_path, GOOD_MOUNTS)
     (tmp_path / "opt/bambu-studio-02.08.00.01").mkdir(parents=True)
-    first.finish(dist.system, HANDOFF, WINDOWS, info)
+    first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="fetch")
     opt = tmp_path / "opt"
     final = opt / f"bambu-studio-{first.SLICER_VERSION}"
     assert os.readlink(opt / "bambu-studio") == final.name
@@ -398,7 +398,7 @@ def test_finish_puts_bambu_studio_in_place_as_roots_and_does_not_fetch_it_twice(
     assert (final / "AppRun").stat().st_mode & 0o777 == 0o755
     assert (final / "resources/profile.json").stat().st_mode & 0o777 == 0o644
     assert not [p for p in (tmp_path / "home/maker").iterdir()]
-    first.finish(dist.system, HANDOFF, WINDOWS, info)
+    first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="fetch")
     assert len(fetches(dist)) == 1
 
 
@@ -420,7 +420,7 @@ def test_a_refused_bambu_studio_leaves_nothing_and_no_marker(tmp_path, unpack, m
     mounts(tmp_path, GOOD_MOUNTS)
     dist.unpack = unpack
     with pytest.raises(first.Refused, match=message):
-        first.finish(dist.system, HANDOFF, WINDOWS, info)
+        first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="fetch")
     assert sorted(p.name for p in (tmp_path / "opt").iterdir()) == ["hotend"]
     assert not [p for p in (tmp_path / "home/maker").iterdir()]
     assert json.loads((tmp_path / "etc/hotend/install.json").read_text()) == {
@@ -434,5 +434,45 @@ def test_leftovers_of_an_interrupted_slicer_install_are_removed(tmp_path):
     opt = tmp_path / "opt"
     (opt / ".bambu-studio-new.k2j4x9/tree").mkdir(parents=True)
     (opt / ".bambu-studio-new.link.42").symlink_to("bambu-studio-01")
-    first.finish(dist.system, HANDOFF, WINDOWS, info)
+    first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="fetch")
     assert not list(opt.glob(".bambu-studio-new.*"))
+
+
+def test_finish_with_the_slicer_skipped_fetches_nothing_and_finishes(tmp_path):
+    dist, info = finished_setup(tmp_path)
+    mounts(tmp_path, GOOD_MOUNTS)
+    first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="skip")
+    assert not fetches(dist)
+    assert sorted(p.name for p in (tmp_path / "opt").iterdir()) == ["hotend"]
+    marker = json.loads((tmp_path / "etc/hotend/install.json").read_text())
+    assert marker["complete"] is True
+
+
+def test_finish_needs_to_be_told_whether_to_fetch_the_slicer(tmp_path):
+    with pytest.raises(SystemExit) as stopped:
+        first.main(
+            [
+                "finish",
+                "--handoff",
+                r"C:\H",
+                "--windows",
+                r"C:\Windows",
+                "--payload-info",
+                str(tmp_path / "p.json"),
+            ]
+        )
+    assert stopped.value.code == 2
+
+
+def test_both_steps_refuse_a_distribution_of_another_release(tmp_path):
+    dist, info = finished_setup(tmp_path)
+    mounts(tmp_path, GOOD_MOUNTS)
+    (tmp_path / "etc/os-release").write_text('NAME="Ubuntu"\nVERSION_ID="26.04"\n')
+    message = "built for Ubuntu 24.04, and this distribution is Ubuntu 26.04"
+    with pytest.raises(first.Refused, match=message):
+        first.configure(dist.system, HANDOFF, WINDOWS)
+    with pytest.raises(first.Refused, match=message):
+        first.finish(dist.system, HANDOFF, WINDOWS, info, slicer="skip")
+    assert json.loads((tmp_path / "etc/hotend/install.json").read_text()) == {
+        "complete": False
+    }

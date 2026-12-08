@@ -36,12 +36,17 @@
 #   share/packages.txt          the Ubuntu packages Setup installs, from what the programs,
 #                               the Python environment and the slicer load
 #                               (runtime_packages.py)
+#   licences/                   LICENSE, NOTICE and every shipped component's files
+#   hotend-payload.json         {"version", "commit", "serial", "release"}; serial orders
+#                               two payloads, release is the Ubuntu release it is built for
 #
 # The slicer is not in the payload, but its libraries go on the package list: set
 # HOTEND_SLICER_TREE to Bambu Studio unpacked by fetch-slicer.sh, the version
 # first_start.py pins.
-#   licences/                   LICENSE, NOTICE and every shipped component's files
-#   hotend-payload.json         {"version", "commit", "serial"}; serial orders two payloads
+#
+# The package names and the C library the programs need come from the system that builds
+# the payload, so it builds only on the Ubuntu release Setup installs (RELEASE below), and
+# first start refuses a distribution of another release.
 #
 # Nothing outside the checkout, the cargo target directory and --out is written. The output
 # folder defaults to <target directory>/payload.
@@ -71,6 +76,15 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+# The one Ubuntu release Setup installs; first_start.py checks the payload against it.
+RELEASE="24.04"
+BUILD_SYSTEM="$(. /etc/os-release && printf '%s %s' "${ID:-}" "${VERSION_ID:-}")"
+if [ "$BUILD_SYSTEM" != "ubuntu $RELEASE" ]; then
+  say "build-payload: builds only on Ubuntu $RELEASE, the release Setup installs; this"
+  say "system is '${BUILD_SYSTEM}'."
+  exit 1
+fi
 
 cd "$REPO"
 if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
@@ -207,11 +221,12 @@ python3 "$HERE/check_build_paths.py" "$STAGE" --text "$HOME" --text "$REPO" \
   --text "$TARGET_DIR" --text "$OUT" --word "$(id -un)"
 
 # Written last: a staging folder without it is not a payload.
-python3 - "$STAGE/hotend-payload.json" "$VERSION" "$COMMIT" "$SERIAL" <<'PY'
+python3 - "$STAGE/hotend-payload.json" "$VERSION" "$COMMIT" "$SERIAL" "$RELEASE" <<'PY'
 import json, sys
-path, version, commit, serial = sys.argv[1:]
+path, version, commit, serial, release = sys.argv[1:]
+info = {"version": version, "commit": commit, "serial": int(serial), "release": release}
 with open(path, "w", encoding="utf-8") as f:
-    json.dump({"version": version, "commit": commit, "serial": int(serial)}, f, indent=2)
+    json.dump(info, f, indent=2)
     f.write("\n")
 PY
 chmod 0644 "$STAGE/hotend-payload.json"

@@ -5,7 +5,7 @@ Setup runs it in two steps, with the distribution restarted between them so that
 
     first_start.py configure --handoff <Windows folder> --windows <Windows folder>
     first_start.py finish    --handoff <Windows folder> --windows <Windows folder> \
-                             --payload-info <file>
+                             --payload-info <file> --slicer fetch|skip
 
 `configure` upgrades the packages already in the distribution (a plain upgrade, never to
 a new Ubuntu release) and installs the runtime packages from Ubuntu's archive
@@ -18,13 +18,20 @@ in maker's settings, puts Bambu Studio in place (below), compiles the Python fil
 and writes the version file and the marker last: a distribution without the marker's `complete: true` is not a finished
 installation. Both steps can run again; each step repeats safely.
 
-Bambu Studio, the one version pinned here, is downloaded and unpacked by maker
+Both steps first check that the distribution is the Ubuntu release the payload was built
+for (its version information says which): the packages it names and the C library its
+programs need are that release's.
+
+With `--slicer fetch` (the person pressed for it on Setup's slicer page), Bambu Studio,
+the one version pinned here, is downloaded and unpacked by maker
 (libexec/fetch-slicer.sh, which never runs the download) into a new empty folder; then, as
 root, the tree is moved out of maker's reach, made root's without following links, cleared
 of set-user-id bits and of write rights for the group and others, checked that every link
 stays inside, and only then moved to /opt/bambu-studio-<version>, with /opt/bambu-studio
 pointing at it. A failure anywhere leaves nothing. maker can read and run it, not change
-it. When that version is already in place nothing is downloaded.
+it. When that version is already in place nothing is downloaded. With `--slicer skip` the
+distribution is finished without it; Hotend's window then says the slicer is missing, and
+Setup offers the page again when it runs again.
 
 Every answer comes as an argument; nothing is asked. The two folders are plain absolute
 Windows paths on a drive letter (Setup has already checked that the drive is fixed); they
@@ -52,6 +59,7 @@ UID = 1000
 HOTEND = Path("/opt/hotend")
 PYTHON = HOTEND / "lib" / "Hotend" / "python" / "bin" / "python"
 MARKER = Path("/etc/hotend/install.json")
+PENDING = Path("/etc/hotend/pending-payload.json")  # written by install-payload.sh
 RUN = HOTEND / "libexec" / "run"
 SLICER_VERSION = "02.09.01.70"
 SLICER_FILE = f"BambuStudio_ubu24-v{SLICER_VERSION}-20261103183404.AppImage"
@@ -241,6 +249,41 @@ def with_block(current: str, block: str) -> str:
     return text + block
 
 
+# ---------------------------------------------------------------- the release
+
+
+def read_payload_info(path: Path) -> dict:
+    """The payload's version information, as build-payload.sh writes it."""
+    try:
+        info = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise Refused(f"the payload's version information cannot be read: {error}")
+    if (
+        not isinstance(info, dict)
+        or set(info) != {"version", "commit", "serial", "release"}
+        or not isinstance(info["serial"], int)
+        or not isinstance(info["release"], str)
+    ):
+        raise Refused("the payload's version information is not as Setup writes it")
+    return info
+
+
+def check_release(system: System, info: dict) -> None:
+    """The distribution must be the Ubuntu release the payload was built for."""
+    found = ""
+    release = system.path("/etc/os-release")
+    if release.exists():
+        for line in release.read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition("=")
+            if key == "VERSION_ID":
+                found = value.strip().strip('"')
+    if found != info["release"]:
+        raise Refused(
+            f"this Hotend is built for Ubuntu {info['release']}, and this distribution is "
+            f"Ubuntu {found or 'of an unknown release'}"
+        )
+
+
 # ---------------------------------------------------------------- the distribution
 
 
@@ -408,6 +451,7 @@ def mkdirs_in_view(view: Path, points: list[str]) -> None:
 
 def configure(system: System, handoff: WindowsFolder, windows: WindowsFolder) -> None:
     block = fstab_block(handoff, windows)
+    check_release(system, read_payload_info(system.path(PENDING)))
     install_packages(system)
     ensure_user(system)
     system.write("/etc/wsl.conf", WSL_CONF)
@@ -593,13 +637,17 @@ def install_slicer(system: System, url: str = SLICER_URL) -> None:
 
 
 def finish(
-    system: System, handoff: WindowsFolder, windows: WindowsFolder, payload_info: Path
+    system: System,
+    handoff: WindowsFolder,
+    windows: WindowsFolder,
+    payload_info: Path,
+    *,
+    slicer: str,
 ) -> None:
-    info = json.loads(payload_info.read_text(encoding="utf-8"))
-    if set(info) != {"version", "commit", "serial"} or not isinstance(
-        info["serial"], int
-    ):
-        raise Refused("the payload's version information is not as Setup writes it")
+    if slicer not in ("fetch", "skip"):
+        raise Refused("--slicer is fetch or skip")
+    info = read_payload_info(payload_info)
+    check_release(system, info)
     marker = system.path(MARKER)
     if not marker.exists():
         raise Refused("this distribution has no Hotend marker; Setup did not make it")
@@ -616,7 +664,8 @@ def finish(
         ],
         "setting the hand-off folder",
     )
-    install_slicer(system)
+    if slicer == "fetch":
+        install_slicer(system)
     library = system.path(HOTEND / "lib" / "Hotend" / "python" / "lib")
     if library.is_dir() and not compileall.compile_dir(
         str(library),
@@ -643,6 +692,7 @@ def main(argv: list[str] | None = None) -> int:
         one.add_argument("--windows", required=True)
         if step == "finish":
             one.add_argument("--payload-info", type=Path, required=True)
+            one.add_argument("--slicer", choices=("fetch", "skip"), required=True)
     hidden = sub.add_parser("mkdirs")
     hidden.add_argument("view", type=Path)
     hidden.add_argument("points", nargs="+")
@@ -659,7 +709,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.step == "configure":
             configure(system, handoff, windows)
         else:
-            finish(system, handoff, windows, args.payload_info)
+            finish(system, handoff, windows, args.payload_info, slicer=args.slicer)
     except Refused as error:
         print(f"Hotend's first start stopped: {error}", file=sys.stderr)
         return 1
