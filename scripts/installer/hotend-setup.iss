@@ -189,6 +189,9 @@ var
   N: Integer;
 begin
   Log(S);
+  { For the log only: where an unexpected error came from. }
+  if Copy(S, 1, 5) = 'log: ' then
+    Exit;
   if Copy(S, 1, 9) = 'progress ' then
   begin
     Parts := TStringList.Create;
@@ -504,8 +507,8 @@ begin
       Mode := '--new';
       if not Registered then
       begin
-        WorkPage.SetText('Installing Ubuntu 24.04 through WSL',
-          'WSL downloads Ubuntu from Microsoft''s list.');
+        WorkPage.SetText('Adding a separate Linux system for Hotend',
+          'WSL downloads Ubuntu 24.04. Your other Linux systems are not changed.');
         Code := -1;
         if not WslLogged('--install Ubuntu-24.04 --name {#Distro} --location ' +
           Arg(ExpandConstant('{app}\distribution')) + ' --no-launch', Code) then
@@ -553,7 +556,8 @@ begin
       ' --windows ' + Arg(Windows) + ' --payload-info /etc/hotend/pending-payload.json' +
       ' --slicer ' + Slicer, 'Finishing Hotend', Failure) then
     begin
-      Result := Failure + #13#10#13#10 + 'Run Setup again to try once more.';
+      Result := Failure + #13#10#13#10 + 'Run Setup again to try once more. If it stops ' +
+        'here again, report it with Setup''s log: ' + ExpandConstant('{log}');
       Exit;
     end;
   finally

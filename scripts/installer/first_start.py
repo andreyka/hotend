@@ -50,8 +50,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import traceback
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 USER = "maker"
@@ -73,6 +74,11 @@ SLICER_LINK = Path("/opt/bambu-studio")
 FSTAB_BEGIN = "# BEGIN Hotend: written by Hotend's Setup; changed only by it"
 FSTAB_END = "# END Hotend"
 MAX_WINDOWS_PATH = 240
+RUNUSER = "/usr/sbin/runuser"
+# Where Hotend starts Explorer and Bambu Connect's link from (opener.rs, WSL_WINDOWS_DIR).
+# Windows may spell its folder in capitals; names in Linux differ by case, so it is always
+# mounted here.
+WINDOWS_MOUNT = Path("/mnt/c/Windows")
 FORBIDDEN = set('<>:"/\\|?*')
 RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
 DIGITS = set("0123456789\u00b9\u00b2\u00b3")
@@ -131,6 +137,7 @@ class Refused(Exception):
 class WindowsFolder:
     drive: str  # one upper-case letter
     names: tuple[str, ...]
+    mount: Path | None = None  # where it is mounted, if not at its own path
 
     @property
     def windows(self) -> str:
@@ -138,7 +145,7 @@ class WindowsFolder:
 
     @property
     def linux(self) -> Path:
-        return Path("/mnt", self.drive.lower(), *self.names)
+        return self.mount or Path("/mnt", self.drive.lower(), *self.names)
 
     def fstab_source(self) -> str:
         return fstab_escape(self.windows)
@@ -194,6 +201,11 @@ def windows_folder(text: str) -> WindowsFolder:
     return WindowsFolder(letter.upper(), names)
 
 
+def system_folder(text: str) -> WindowsFolder:
+    """Windows' own folder, mounted where Hotend looks for it however it is spelled."""
+    return replace(windows_folder(text), mount=WINDOWS_MOUNT)
+
+
 def fstab_escape(field: str) -> str:
     """A field of /etc/fstab: the characters that would end or change it are written as
     the octal escapes mount reads back (backslash first)."""
@@ -206,9 +218,10 @@ def fstab_escape(field: str) -> str:
 
 
 def fstab_block(handoff: WindowsFolder, windows: WindowsFolder) -> str:
+    inner = [name.casefold() for name in handoff.names]
+    outer = [name.casefold() for name in windows.names]
     if handoff.drive == windows.drive and (
-        handoff.names[: len(windows.names)] == windows.names
-        or windows.names[: len(handoff.names)] == handoff.names
+        inner[: len(outer)] == outer or outer[: len(inner)] == inner
     ):
         raise Refused(
             "the hand-off folder cannot be inside the Windows folder or hold it"
@@ -293,6 +306,7 @@ class System:
 
     def __init__(self, root: Path = Path("/"), run=None, chown=None):
         self.root = root
+        self.step = ""  # the latest step, for the message of an unexpected error
         self._run = run or self._real_run
         self._chown = chown or (
             lambda path, uid, gid: os.chown(path, uid, gid, follow_symlinks=False)
@@ -313,8 +327,14 @@ class System:
         self, command: list[str], what: str, **kwargs
     ) -> subprocess.CompletedProcess:
         # Setup shows the latest "step:" line under its progress bar.
+        self.step = what
         print(f"step: {what}", flush=True)
-        done = self._run(command, **kwargs)
+        try:
+            done = self._run(command, **kwargs)
+        except OSError as error:
+            raise Refused(
+                f"{what} failed: {command[0]} cannot be started ({error.strerror})"
+            ) from error
         if done.returncode != 0:
             raise Refused(f"{what} failed (exit {done.returncode})")
         return done
@@ -531,7 +551,9 @@ def as_maker(system: System, command: list[str], what: str) -> None:
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",
     }
-    system.run(["runuser", "-u", USER, "--", *command], what, env=env)
+    # By its full path: a program is looked up on the PATH it is given, and maker's has no
+    # /usr/sbin.
+    system.run([RUNUSER, "-u", USER, "--", *command], what, env=env)
 
 
 # ---------------------------------------------------------------- the slicer
@@ -701,6 +723,7 @@ def main(argv: list[str] | None = None) -> int:
     hidden.add_argument("view", type=Path)
     hidden.add_argument("points", nargs="+")
     args = parser.parse_args(argv)
+    system = System()
     try:
         if os.geteuid() != 0:
             raise Refused("first_start.py runs as root, started by Setup")
@@ -708,14 +731,23 @@ def main(argv: list[str] | None = None) -> int:
             mkdirs_in_view(args.view, args.points)
             return 0
         handoff = windows_folder(args.handoff)
-        windows = windows_folder(args.windows)
-        system = System()
+        windows = system_folder(args.windows)
         if args.step == "configure":
             configure(system, handoff, windows)
         else:
             finish(system, handoff, windows, args.payload_info, slicer=args.slicer)
     except Refused as error:
         print(f"Hotend's first start stopped: {error}", file=sys.stderr)
+        return 1
+    except Exception as error:  # noqa: BLE001
+        # Setup writes a "log:" line to its log only, and shows the plain sentence.
+        for line in traceback.format_exc().splitlines():
+            print(f"log: {line}", flush=True)
+        print(
+            f"Hotend's first start stopped at {system.step or args.step}, for a reason it "
+            f"did not expect: {type(error).__name__}: {error}",
+            file=sys.stderr,
+        )
         return 1
     print(f"Hotend's first start: {args.step} done")
     return 0

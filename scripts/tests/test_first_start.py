@@ -19,6 +19,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -125,12 +126,23 @@ def test_the_fstab_block_mounts_windows_read_only_and_the_handoff_without_progra
     assert set(handoff[3].split(",")) >= {"rw", "noexec", "nosuid", "nodev"}
 
 
-def test_the_handoff_folder_cannot_be_inside_windows():
+@pytest.mark.parametrize("handoff", [r"C:\Windows\Temp\Hotend", r"c:\windows\Hotend"])
+def test_the_handoff_folder_cannot_be_inside_windows(handoff):
     with pytest.raises(first.Refused, match="inside the Windows folder"):
         first.fstab_block(
-            first.windows_folder(r"C:\Windows\Temp\Hotend"),
-            first.windows_folder(r"C:\Windows"),
+            first.windows_folder(handoff), first.system_folder(r"C:\WINDOWS")
         )
+
+
+@pytest.mark.parametrize("spelled", [r"C:\Windows", r"C:\WINDOWS", r"D:\WinNT"])
+def test_windows_is_mounted_where_hotend_starts_its_programs(spelled):
+    block = first.fstab_block(
+        first.windows_folder(r"D:\Hotend"), first.system_folder(spelled)
+    )
+    source, target = block.splitlines()[1].split()[:2]
+    assert source == spelled.replace("\\", "\\134")
+    opener = SCRIPT.parents[2] / "crates/hotend-printer/src/opener.rs"
+    assert f'WSL_WINDOWS_DIR: &str = "{target}"' in opener.read_text(encoding="utf-8")
 
 
 def test_hotends_block_replaces_itself_and_keeps_other_lines():
@@ -152,6 +164,10 @@ def test_hotends_block_replaces_itself_and_keeps_other_lines():
 
 
 INFO = {"version": "0.1.0", "commit": "ab" * 20, "serial": 7, "release": "24.04"}
+
+
+# What root has under `wsl --exec` in stock Ubuntu 24.04.
+ROOT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 class Distribution:
@@ -200,7 +216,15 @@ class Distribution:
                 raise PermissionError(13, "Permission denied", command[0])
             return subprocess.CompletedProcess(command, 0)
         self.ran.append(command)
-        if command[:2] == ["runuser", "-u"] and command[5].endswith("fetch-slicer.sh"):
+        # As subprocess looks a program up: on the PATH it is given, or on root's. It must
+        # really be there on Ubuntu.
+        path = kwargs.get("env", os.environ).get("PATH")
+        if path == os.environ.get("PATH"):
+            path = ROOT_PATH
+        assert shutil.which(command[0], path=path), (
+            f"{command[0]} is not on the PATH {path}"
+        )
+        if command[0] == first.RUNUSER and command[5].endswith("fetch-slicer.sh"):
             assert command[6:9] == [
                 first.SLICER_URL,
                 str(first.SLICER_SIZE),
@@ -221,7 +245,7 @@ class Distribution:
 
 
 HANDOFF = first.windows_folder(r"C:\Users\Zoë Müller\Hotend")
-WINDOWS = first.windows_folder(r"C:\Windows")
+WINDOWS = first.system_folder(r"C:\WINDOWS")
 
 
 def test_configure_writes_the_settings_the_user_and_the_command_and_repeats_safely(
@@ -319,6 +343,50 @@ def test_finish_writes_the_version_file_and_the_marker_last(tmp_path):
     settings = [c for c in dist.ran if "settings" in c]
     assert settings[-1][-2:] == ["--handoff-folder", "/mnt/c/Users/Zoë Müller/Hotend"]
     assert not list((tmp_path / "mnt/c/Users/Zoë Müller/Hotend").iterdir())
+
+
+def test_a_step_of_makers_starts_through_the_real_lookup(tmp_path, monkeypatch):
+    """Nothing stands in for subprocess here, only for runuser itself."""
+    said = tmp_path / "said"
+    stand_in = tmp_path / "runuser"
+    stand_in.write_text(f'#!/bin/sh\nprintf "%s\\n" "$PATH" "$HOME" "$@" > "{said}"\n')
+    stand_in.chmod(0o755)
+    assert Path(first.RUNUSER).is_absolute()
+    monkeypatch.setattr(first, "RUNUSER", str(stand_in))
+    first.as_maker(first.System(tmp_path), ["/bin/true", "a b"], "a step")
+    assert said.read_text().splitlines() == [
+        "/usr/local/bin:/usr/bin:/bin",
+        "/home/maker",
+        "-u",
+        "maker",
+        "--",
+        "/bin/true",
+        "a b",
+    ]
+
+
+def test_an_unexpected_error_is_one_sentence_and_its_traceback_only_for_the_log(
+    monkeypatch, capsys
+):
+    def broken(system, *_args, **_kwargs):
+        system.step = "compiling"
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(first.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(first, "configure", broken)
+    folders = ["--handoff", r"D:\Hotend", "--windows", r"C:\WINDOWS"]
+    assert first.main(["configure", *folders]) == 1
+    out, err = capsys.readouterr()
+    assert err.count("\n") == 1
+    assert "stopped at compiling" in err and "No space left on device" in err
+    assert "Traceback" in out
+    assert all(line.startswith("log: ") for line in out.splitlines())
+
+
+def test_a_program_that_cannot_be_started_is_a_plain_refusal(tmp_path):
+    system = first.System(tmp_path)
+    with pytest.raises(first.Refused, match="a step failed: no-such-program cannot be"):
+        system.run(["no-such-program"], "a step", env={"PATH": "/usr/bin"})
 
 
 def test_finish_refuses_a_distribution_setup_did_not_make(tmp_path):
