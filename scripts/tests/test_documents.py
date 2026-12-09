@@ -64,7 +64,7 @@ def test_readme_states_what_of_the_desktop_application_is_tested_and_what_is_not
     assert "headless Chromium" in unproven and "development bridge" in unproven
     assert "No automated test opens the desktop application's own window" in unproven
     assert "Windows and macOS" in unproven
-    assert "An installer." in not_built
+    assert "An installer for Linux or macOS." in not_built
 
 
 def test_the_scripts_list_every_setting_they_read():
