@@ -422,15 +422,17 @@ begin
     HandoffPage.Values[0] := ExpandConstant('{%USERPROFILE}\Hotend');
 
   SlicerPage := CreateInputOptionPage(HandoffPage.ID, 'Bambu Studio',
-    'Hotend slices with Bambu Studio, which Setup downloads.',
+    'Hotend needs its own Bambu Studio to slice.',
+    'Hotend runs in its own Linux system and cannot use the Bambu Studio you may ' +
+    'have in Windows. That one is not touched, and you can go on using it.' + #13#10#13#10 +
     'Bambu Studio {#SlicerVersion} for Linux, about {#SlicerMegabytes} MB, from ' +
     '{#SlicerSource}. Licence: GNU Affero General Public License 3.0. Setup checks the ' +
     'download against the SHA-256 it expects, keeps nothing if it differs, and never ' +
     'downloads Bambu''s network plug-in.',
     True, False);
   SlicerPage.Add('Download Bambu Studio now (needed for slicing)');
-  SlicerPage.Add('Not now: Hotend designs and checks models but cannot slice until ' +
-    'Setup runs again');
+  SlicerPage.Add('Not now: Hotend cannot slice until you run Setup again and choose ' +
+    'the download');
   SlicerPage.SelectedValueIndex := 0;
 
   WorkPage := CreateOutputProgressPage('Installing Hotend', '');

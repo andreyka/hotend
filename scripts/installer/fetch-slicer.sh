@@ -58,6 +58,7 @@ printf 'progress %s %s\n' "$SIZE" "$SIZE"
 ACTUAL="$(sha256sum -- "$IMAGE" | cut -d ' ' -f 1)"
 [ "$ACTUAL" = "$SHA256" ] \
   || fail "the download's SHA-256 is not the one Hotend expects; nothing was kept"
+printf 'Bambu Studio: %s bytes with SHA-256 %s, as Hotend expects\n' "$SIZE" "$ACTUAL"
 
 # The file system starts where the ELF runtime in front of it ends: after its section
 # headers (e_shoff + e_shentsize * e_shnum of a 64-bit little-endian ELF header).

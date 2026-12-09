@@ -33,6 +33,7 @@ def layout(opt: Path, slicer: bool) -> Path:
         path = hotend / "bin" / program
         path.write_text(
             '#!/bin/sh\necho "$HOTEND_PYTHON|${HOTEND_BAMBU_STUDIO-none}|$*"\n'
+            'echo "$HOTEND_SECRETS|${HOTEND_SECRETS_FILE-none}"\n'
         )
         os.chmod(path, 0o755)
     if slicer:
@@ -46,6 +47,8 @@ def layout(opt: Path, slicer: bool) -> Path:
 def start(run: Path, *args: str) -> subprocess.CompletedProcess:
     env = {"PATH": "/usr/bin:/bin", "HOTEND_PYTHON": "/elsewhere/python"}
     env["HOTEND_BAMBU_STUDIO"] = "/elsewhere/AppRun"
+    env["HOTEND_SECRETS"] = "env"
+    env["HOTEND_SECRETS_FILE"] = "/elsewhere/secrets.json"
     return subprocess.run(
         [str(run), *args], capture_output=True, text=True, env=env, check=False
     )
@@ -58,11 +61,14 @@ def test_the_command_and_the_window_get_the_same_python_and_slicer(tmp_path, sli
     command = start(run, "hotend", "build", "a b.py")
     window = start(run, "hotend-desktop")
     assert command.returncode == 0 and window.returncode == 0, command.stderr
-    python, found, args = command.stdout.strip().split("|")
+    first, keys = command.stdout.splitlines()
+    python, found, args = first.split("|")
     assert python == str(opt / "hotend/lib/Hotend/python/bin/python")
     assert found == (str(opt / "bambu-studio/AppRun") if slicer else "none")
     assert args == "build a b.py"
-    assert window.stdout.strip() == f"{python}|{found}|"
+    assert window.stdout.splitlines() == [f"{python}|{found}|", keys]
+    # Keys go to Hotend's own file at its usual place, whatever was inherited.
+    assert keys == "file|none"
 
 
 def test_run_starts_nothing_else(tmp_path):
@@ -118,7 +124,10 @@ def test_fetch_unpacks_an_appimage_without_running_it(tmp_path):
     assert done.returncode == 0, done.stderr
     assert "ran" not in done.stderr
     assert sorted(p.name for p in folder.iterdir()) == ["tree"]
-    assert f"progress {size} {size}" in done.stdout.splitlines()
+    lines = done.stdout.splitlines()
+    assert f"progress {size} {size}" in lines
+    matched = f"Bambu Studio: {size} bytes with SHA-256 {sha}, as Hotend expects"
+    assert lines.index(matched) < lines.index("Bambu Studio: unpacked")
     assert os.access(folder / "tree/bin/bambu-studio", os.X_OK)
 
 
@@ -138,6 +147,7 @@ def test_a_refused_fetch_leaves_nothing(tmp_path, spoil):
         (folder / "old").write_text("x")
     done = fetch(url, size, sha, folder)
     assert done.returncode != 0
+    assert ("as Hotend expects" in done.stdout) == (spoil == "elf")
     left = sorted(p.name for p in folder.iterdir())
     assert left == (["old"] if spoil == "full" else [])
 

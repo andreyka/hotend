@@ -22,9 +22,10 @@ one PC only. There is no published Setup file yet; it is built from this reposit
    or open in Explorer. The default is a `Hotend` folder in your user folder, not in
    Documents, which cloud drives often synchronise and would then upload every print file.
    The folder must be on a fixed drive of the computer, at most 240 characters long.
-3. It asks whether to download Bambu Studio now. Download now is the default and is needed
-   for slicing; with Not now, Hotend designs and checks models but cannot slice until you run
-   Setup again.
+3. It asks whether to download Bambu Studio now. Hotend needs its own Bambu Studio inside
+   its Linux distribution to slice; it cannot use one you have in Windows, and does not
+   touch it. Download now is the default; with Not now, Hotend designs and checks models
+   but cannot slice until you run Setup again and choose the download.
 4. On the first run, WSL installs Ubuntu 24.04 as a distribution named `Hotend`. Setup
    records WSL's identifier of it at once, so a later run knows it as its own, also after a
    run that failed half-way. A distribution named `Hotend` that Setup did not make is left
@@ -88,6 +89,22 @@ is a small extra, not a wall. Hotend itself acts with your rights on Windows and
 programs under `C:\Windows`, as any Windows program can. The code a model writes runs only in
 Hotend's sandbox, which sees neither folder and cannot start a Windows program; Hotend's
 doctor checks that.
+
+## Where your AI key is kept
+
+The distribution has no keychain, so the installed Hotend keeps the keys you enter in a
+file inside the distribution: `.config/hotend/secrets.json` in the home folder of its
+user, `maker`. The file and its folder are open to that user only, and Hotend refuses to
+use them when others can read or change them.
+
+- This is weaker than a keychain: the file is not encrypted, and any program running as
+  that user can read it.
+- A program running as you on Windows can reach the distribution's files, and so this one.
+- Setup puts nothing but Hotend and what it needs in the distribution. The assistant's
+  code and the code a model writes run in Hotend's sandbox, which cannot read that
+  folder; Hotend's doctor checks that.
+- Deleting the distribution deletes the keys. A copy of the distribution, such as the one
+  Uninstall offers to save, holds them too: keep it as you would keep the keys.
 
 ## Licences
 

@@ -90,8 +90,11 @@ WSL_CONF = """\
 # not a wall: Hotend itself acts with the person's rights on Windows and can start
 # programs under C:\\Windows, as any Windows program can. Model code runs only in
 # Hotend's sandbox, which sees neither folder.
+# The command at each start makes maker's private runtime folder, which systemd would
+# make: Hotend keeps there which CPUs its jobs use, so that they do not share them.
 [boot]
 systemd = false
+command = /usr/bin/install -d -m 0700 -o maker -g maker /run/user/1000
 
 [user]
 default = maker

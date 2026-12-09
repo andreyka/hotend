@@ -265,6 +265,13 @@ def test_configure_writes_the_settings_the_user_and_the_command_and_repeats_safe
         and "enabled = false" in wsl
         and "appendWindowsPath = false" in wsl
     )
+    # Without systemd the one command at each start makes maker's private runtime folder.
+    boot = wsl.split("[boot]\n")[1].split("\n\n")[0].splitlines()
+    assert boot == [
+        "systemd = false",
+        "command = /usr/bin/install -d -m 0700 -o maker -g maker /run/user/1000",
+    ]
+    assert (first.USER, first.UID) == ("maker", 1000)
     assert (
         "[shortcut]\nenabled = false"
         in (tmp_path / "etc/wsl-distribution.conf").read_text()

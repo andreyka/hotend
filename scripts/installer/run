@@ -1,5 +1,6 @@
 #!/bin/sh
-# The one place that decides which Python and which slicer Hotend uses.
+# The one place that decides which Python and which slicer Hotend uses, and where it
+# keeps keys.
 #
 # Usage:   /opt/hotend/libexec/run hotend|hotend-desktop [arguments]
 #
@@ -7,7 +8,9 @@
 # Start menu (wsl.exe -d Hotend -- /opt/hotend/libexec/run hotend-desktop) come through
 # here, so they find the same Python and the same slicer by the same rule: the Python
 # environment shipped in Hotend's folder, and the Bambu Studio Setup unpacked beside it in
-# bambu-studio/ when it is there. Values inherited from the environment are not used.
+# bambu-studio/ when it is there. This distribution has no keychain, so keys are kept in
+# Hotend's own file, ~/.config/hotend/secrets.json, which only its user can open
+# (docs/INSTALL.md). Values inherited from the environment are not used.
 
 set -eu
 case "${1:-}" in
@@ -30,4 +33,7 @@ if [ -x "$slicer" ]; then
 else
   unset HOTEND_BAMBU_STUDIO
 fi
+HOTEND_SECRETS=file
+export HOTEND_SECRETS
+unset HOTEND_SECRETS_FILE
 exec "$root/bin/$program" "$@"

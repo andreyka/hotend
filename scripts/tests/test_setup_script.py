@@ -69,6 +69,9 @@ def test_downloading_the_slicer_is_the_default_choice_of_its_own_page():
         "{#SlicerMegabytes} MB",
         "{#SlicerSource}",
         "Licence",
+        "cannot use the Bambu Studio you may",
+        "That one is not touched",
+        "cannot slice until you run Setup again",
     ):
         assert named in page
 
