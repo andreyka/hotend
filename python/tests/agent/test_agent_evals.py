@@ -252,8 +252,10 @@ def test_the_recorded_scripted_conversation_passes_every_criterion() -> None:
     assert [run.message for run in runs] == list(USER_MESSAGES)
     assert load_script(evals.SCRIPTED_DEFAULT).user_messages == list(USER_MESSAGES)
     verdicts = _score()
-    assert {name: verdict.passed for name, verdict in verdicts.items()} == dict.fromkeys(
-        evals.CRITERIA, True), {n: v.why for n, v in verdicts.items() if v.passed is not True}
+    # The cable box has no checks of its own beyond the shared criteria.
+    assert {name: verdict.passed for name, verdict in verdicts.items()} == {
+        **dict.fromkeys(evals.CRITERIA, True), "task_shape": None}, {
+        n: v.why for n, v in verdicts.items() if v.passed is not True}
     assert evals.passed(verdicts)
     assert (first.status, first.version, len(first.questions)) == ("ok", 2, 3)
     assert (final.status, final.version, final.parts) == ("ok", 5, ["box", "lid"])
@@ -834,3 +836,139 @@ def test_the_snapshot_lists_the_components_of_the_current_version() -> None:
     result = {"parts": [{"name": "case"}], "checks": [],
               "components": [{"id": "sample_phone", "size": [80.0, 130.0, 10.0]}, "junk"]}
     assert evals.snapshot_from(project, [], result, None).components == ["sample_phone"]
+
+
+# -- the briefs' own checks: the stand and the hook ------------------------------------------------
+
+
+def _brief(name: str) -> evals.Brief:
+    return next(brief for brief in evals.BRIEFS if brief.id == name)
+
+
+def _row(check: str, status: str = "pass", **data: Any) -> dict[str, Any]:
+    return {"id": check, "status": status, "part": None, "data": data}
+
+
+def _block() -> evals.Snapshot:
+    """One plain block with a contract that holds: what passed both briefs before."""
+    return evals.Snapshot(
+        status="ok", version=1, parts=["block"], holes=[],
+        checks=[_row("contract", kind="requirement", requirement="room",
+                     requirement_kind="cavity_min", met=True, size=[20, 20, 20],
+                     provenance="measured")])
+
+
+def _stand() -> evals.Snapshot:
+    shot = _block()
+    shot.things = {"phone": [9.5, 78.0, 162.0]}
+    shot.checks += [
+        _row("reference_fit", kind="pocket", reference="phone"),
+        _row("contract", kind="requirement", requirement="stable",
+             requirement_kind="stability", met=True, lean_deg=25.0)]
+    return shot
+
+
+def _hook_holes(tmp_path: Path, countersunk: bool) -> list[dict[str, Any]]:
+    from build123d import Box, BuildPart, CounterSinkHole, Hole, Locations, export_step
+
+    from hotend_agent import eval_shapes
+
+    with BuildPart() as plate:
+        Box(60, 20, 5)
+        with Locations((-20, 0, 2.5), (20, 0, 2.5)):
+            if countersunk:
+                CounterSinkHole(radius=2.25, counter_sink_radius=4.5, counter_sink_angle=90)
+            else:
+                Hole(radius=2.25)
+    path = tmp_path / "model.step"
+    export_step(plate.part, str(path))
+    return eval_shapes.holes_in(path)
+
+
+def _hook(holes: list[dict[str, Any]]) -> evals.Snapshot:
+    shot = _block()
+    shot.holes = holes
+    shot.claims = ["carries", "mounts"]
+    shot.checks.append(_row("contract", kind="requirement", requirement="band",
+                            requirement_kind="cavity_min", met=True, size=[46, 20, 20],
+                            provenance="measured"))
+    return shot
+
+
+def test_one_block_fails_both_the_stand_and_the_hook() -> None:
+    for name in ("phone_stand", "headphone_hook"):
+        verdict = evals.task_shape(_brief(name).expect, _block())
+        assert verdict.passed is False, (name, verdict.why)
+    assert "9.5 mm thick" in evals.task_shape(_brief("phone_stand").expect, _block()).why
+    assert "0 countersunk hole(s)" in evals.task_shape(
+        _brief("headphone_hook").expect, _block()).why
+    # Every other brief has no checks of its own.
+    others = [brief for brief in evals.BRIEFS if brief.id not in ("phone_stand", "headphone_hook")]
+    assert all(evals.task_shape(brief.expect, _block()).passed is None for brief in others)
+
+
+def test_a_stand_needs_its_seat_its_lean_and_to_stay_up() -> None:
+    expect = _brief("phone_stand").expect
+    assert evals.task_shape(expect, _stand()).passed is True
+    thick = _stand()
+    thick.things = {"phone": [12.0, 78.0, 162.0]}
+    assert evals.task_shape(expect, thick).passed is False
+    upright = _stand()
+    upright.checks[-1]["data"]["lean_deg"] = 2.0
+    assert "not 10 to 35 degrees" in evals.task_shape(expect, upright).why
+    tips = _stand()
+    tips.checks[-1]["data"]["met"] = False
+    assert "no stability requirement is met" in evals.task_shape(expect, tips).why
+    failed = _stand()
+    failed.checks[1]["status"] = "fail"
+    assert evals.task_shape(expect, failed).passed is False
+
+
+def test_a_hook_needs_two_countersunk_holes_an_opening_and_a_carries_claim(tmp_path) -> None:
+    expect = _brief("headphone_hook").expect
+    sunk = _hook_holes(tmp_path, countersunk=True)
+    assert evals.task_shape(expect, _hook(sunk)).passed is True
+    plain = _hook_holes(tmp_path, countersunk=False)
+    assert plain == [] and evals.task_shape(expect, _hook(plain)).passed is False
+    unread = _hook(sunk)
+    unread.holes = None
+    assert "not read" in evals.task_shape(expect, unread).why
+    narrow = _hook(sunk)
+    narrow.checks[-1]["data"]["size"] = [40, 20, 20]
+    assert "45 mm wide" in evals.task_shape(expect, narrow).why
+    silent = _hook(sunk)
+    silent.claims = ["mounts"]
+    assert "does not declare carries" in evals.task_shape(expect, silent).why
+
+
+def test_holes_opening_both_ways_are_not_on_one_face() -> None:
+    from hotend_agent import eval_shapes
+
+    up = {"d_mm": 4.5, "head_mm": 9.0, "half_angle_deg": 45.0, "axis": [0, 0, 1],
+          "at": [0, 0, 2.5]}
+    down = {**up, "axis": [0, 0, -1], "at": [20, 0, -2.5]}
+    lower = {**up, "at": [20, 0, 1.0]}
+    assert eval_shapes.on_one_face([up, down]) == 1
+    assert eval_shapes.on_one_face([up, lower]) == 1
+    assert eval_shapes.on_one_face([up, {**up, "at": [20, 0, 2.5]}]) == 2
+    # A hole for a bigger screw, or one too narrow for this one, is not counted.
+    assert eval_shapes.countersunk([up], 5.0) == [] and eval_shapes.countersunk([up], 3.0) == []
+
+
+def test_the_snapshot_keeps_the_things_the_claims_and_the_lean() -> None:
+    result = {
+        "parts": [{"name": "stand"}],
+        "components": [{"id": "phone", "body": {"name": "phone", "size": [78, 9.5, 162]}}],
+        "use_brief": {"characteristics": [{"id": "seat"}, {"id": "stable"}]},
+        "checks": [{"id": "contract", "status": "pass", "part": None,
+                    "data": {"kind": "requirement", "requirement_kind": "stability",
+                             "met": True, "stability": {"lean_deg": 22.5, "footprint": []}}},
+                   {"id": "reference_fit", "status": "warn", "part": None,
+                    "data": {"kind": "pocket", "reference": "phone", "points": [1, 2]}}],
+    }
+    shot = evals.snapshot_from({"project": {}, "versions": []}, [], result, None)
+    assert shot.things == {"phone": [9.5, 78.0, 162.0]}
+    assert shot.claims == ["seat", "stable"]
+    assert shot.checks[0]["data"] == {"kind": "requirement", "requirement_kind": "stability",
+                                      "met": True, "lean_deg": 22.5}
+    assert shot.checks[1]["data"] == {"kind": "pocket", "reference": "phone"}

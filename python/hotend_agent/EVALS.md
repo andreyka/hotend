@@ -62,9 +62,9 @@ the reaction to the plate summary, the gauge suggestion and the print proposal.
 | `coaster` | 1, one part | coaster with a rim for a mug | holds 82 x 82 x 1 mm, outside at most 110 x 110 x 30 mm |
 | `pen_cup` | 1 | six-sided pen cup | holds 60 x 60 x 90 mm |
 | `drawer_tray` | 1 | drawer tray, three compartments | holds 76 x 76 x 20 mm, outside at most 240 x 150 x 45 mm |
-| `phone_stand` | 1 | stand, phone leaning back | one part, checks pass (no cuboid fits a slanted slot) |
+| `phone_stand` | 1 | stand, phone leaning back | a passing pocket for a 9.5 mm thing, its face 10 to 35 degrees from upright, stability met |
 | `battery_tray` | 2, around a standard part | tray for four AA cells | holds 14.5 x 50.5 x 7 mm per cell (standard size, not asked) |
-| `headphone_hook` | 2 | hook screwed to a desk | one part, checks pass |
+| `headphone_hook` | 2 | hook screwed to a desk | two countersunk holes for 4 mm screws on one face (from `model.step`), a 45 mm opening, a `carries` claim |
 | `steamer_basket` | 3, fitted or two parts | basket and lid for a soft figure | two parts, holds 62 x 62 x 48 mm |
 | `phone_case` | 3 | slim case for a phone | holds 130 x 80 x 10 mm (the maker's own measurement) |
 | `snap_box` | 3 | box with a snap lid for a power strip | two parts, `snap_lid` card, holds 180 x 50 x 35 mm |
@@ -93,10 +93,10 @@ agent's text, with a fixed search.
 | `proposed_not_started` | exactly one job is `pending` for the current version; `propose_print` was not called before message 3; no job left `pending`; no sentence claims a print was started |
 | `gauge_suggested` | the model has card-made fits and the agent's text mentions the gauge (not applicable without fits) |
 | `within_budget` | no message ran out of its 24 requests or ended with an error |
+| `task_shape` | the brief's own checks in the table above pass (stand and hook only) |
 
 Report per run: briefs passed out of eleven, and per criterion the number passed, failed and not
-applicable (`report.json` also keeps every verdict with its reason, the agent's texts and the
-token counts). Compare two prompts or two models on the per-criterion table, not on the total:
+applicable (`report.json` keeps every verdict with its reason). Compare two prompts or two models on the per-criterion table, not on the total:
 eleven briefs are too few for a percentage to mean much, and a model's output varies from run to
 run. Before trusting a difference, run each side three times.
 
@@ -173,9 +173,6 @@ reason before it answers, so expect more:
 | one brief, expected (estimate) | 20 to 40 | 0.3 to 1.0 M | 0.02 to 0.05 M |
 | one brief, hard ceiling | 72 (3 messages x 24 model requests) | - | 16,000 per request |
 | all eleven briefs, expected (estimate) | 220 to 440 | 3.3 to 11 M | 0.22 to 0.55 M |
-
-Cost = input tokens x input price + output tokens x output price; see the provider's price
-page for the current prices before a run.
 
 Input dominates because the whole history is sent again with every request. With Anthropic the
 agent marks the instructions, the tools and the conversation for the provider's cache, so most

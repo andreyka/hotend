@@ -93,6 +93,26 @@ class Expect:
     holds: tuple[float, float, float] | None = None
     #: An `outer_max` requirement no larger than this must be in the contract and met.
     within: tuple[float, float, float] | None = None
+    #: A thing this thick (within `SEAT_MM`) sits in a pocket whose reference check passes.
+    seat_mm: float | None = None
+    #: The stability check leans the thing's face this many degrees from upright, low to high.
+    lean_deg: tuple[float, float] | None = None
+    #: A stability requirement is in the contract and met.
+    stable: bool = False
+    #: This many countersunk holes for a screw of this diameter on one face (`eval_shapes`).
+    screw_holes: tuple[int, float] | None = None
+    #: An opening at least this wide: a met `cavity_min` or a passing pocket for a thing.
+    opening_mm: float | None = None
+    #: Characteristics the use contract must declare, whatever their state.
+    claims: tuple[str, ...] = ()
+
+    def has_task(self) -> bool:
+        return bool(self.seat_mm or self.lean_deg or self.stable or self.screw_holes
+                    or self.opening_mm or self.claims)
+
+
+#: How far a thing's smallest size may be from the thickness a brief states.
+SEAT_MM = 0.25
 
 
 @dataclass(frozen=True)
@@ -128,7 +148,7 @@ BRIEFS: tuple[Brief, ...] = (
     Brief("phone_stand", 1,
           "A desk stand that holds my phone upright in landscape, leaning back a little.",
           "With its case the phone is 9.5 mm thick, 78 mm wide and 162 mm long.",
-          Expect(parts=(1, 1))),
+          Expect(parts=(1, 1), seat_mm=9.5, lean_deg=(10.0, 35.0), stable=True)),
     Brief("battery_tray", 2,
           "A tray that holds four AA batteries side by side, so they stop rolling around in "
           "my drawer.",
@@ -138,7 +158,7 @@ BRIEFS: tuple[Brief, ...] = (
     Brief("headphone_hook", 2,
           "A hook for my headphones that I screw to the side of my desk with two screws.",
           "The headband is 45 mm wide. The screws are 4 mm countersunk wood screws.",
-          Expect(parts=(1, 1))),
+          Expect(parts=(1, 1), screw_holes=(2, 4.0), opening_mm=45.0, claims=("carries",))),
     Brief("steamer_basket", 3,
           "A round steamer basket with a lid, as a home for a soft figure.",
           "I measured the figure: 62 mm across at its widest and 48 mm high.",
@@ -369,6 +389,8 @@ CRITERIA: dict[str, str] = {
     "gauge_suggested": "with fits in the model and a printer that is not calibrated, the "
                        "agent suggests the fit gauge",
     "within_budget": "no message ran out of turns or ended with an error",
+    "task_shape": "the brief's own checks pass: the stand's seat, lean and stability; the "
+                  "hook's countersunk holes, opening and carries claim (others: none)",
 }
 
 
@@ -410,9 +432,17 @@ class Snapshot:
     print_jobs: list[dict[str, Any]] = field(default_factory=list)
     #: The ids of the bought components the current version is built around.
     components: list[str] = field(default_factory=list)
+    #: Every declared thing, reference or component body of the version: name -> its three
+    #: sizes, smallest first.
+    things: dict[str, list[float]] = field(default_factory=dict)
+    #: The ids of the use contract's characteristics.
+    claims: list[str] = field(default_factory=list)
+    #: The cylinder-and-cone holes of `model.step` (`eval_shapes.holes_in`); None: not read.
+    holes: list[dict[str, Any]] | None = None
 
 
-CHECK_DATA_KEYS = ("kind", "card", "requirement", "requirement_kind", "provenance", "met", "size")
+CHECK_DATA_KEYS = ("kind", "card", "requirement", "requirement_kind", "provenance", "met", "size",
+                   "reference")
 
 
 def slim_checks(checks: Any) -> list[dict[str, Any]]:
@@ -422,9 +452,13 @@ def slim_checks(checks: Any) -> list[dict[str, Any]]:
         if not isinstance(check, dict):
             continue
         data = check.get("data") if isinstance(check.get("data"), dict) else {}
+        slim = {key: data[key] for key in CHECK_DATA_KEYS if key in data}
+        stability = data.get("stability")
+        if isinstance(stability, dict) and isinstance(stability.get("lean_deg"), int | float):
+            slim["lean_deg"] = float(stability["lean_deg"])
         rows.append({
             "id": check.get("id"), "status": check.get("status"), "part": check.get("part"),
-            "data": {key: data[key] for key in CHECK_DATA_KEYS if key in data},
+            "data": slim,
         })
     return rows
 
@@ -441,6 +475,16 @@ def snapshot_from(project: dict[str, Any], questions: Any, result: Any, preparat
         shot.checks = slim_checks(result.get("checks"))
         shot.components = [str(item.get("id")) for item in result.get("components") or []
                            if isinstance(item, dict)]
+        bodies = [item.get("body") for item in result.get("components") or []
+                  if isinstance(item, dict)] + list(result.get("references") or [])
+        for body in bodies:
+            size = body.get("size") if isinstance(body, dict) else None
+            if (isinstance(size, list) and len(size) == 3
+                    and all(isinstance(v, int | float) for v in size)):
+                shot.things[str(body.get("name"))] = sorted(float(v) for v in size)
+        brief = result.get("use_brief") if isinstance(result.get("use_brief"), dict) else {}
+        shot.claims = [str(row.get("id")) for row in brief.get("characteristics") or []
+                       if isinstance(row, dict)]
     shot.questions = [q for q in questions if isinstance(q, dict)] if isinstance(questions, list) else []
     if isinstance(preparation, dict):
         shot.plate = {
@@ -593,11 +637,61 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
     else:
         verdicts["gauge_suggested"] = Verdict(None, "the model has no card-made fit")
 
+    verdicts["task_shape"] = task_shape(expect, final)
+
     broke = [index + 1 for index, run in enumerate(runs) if run.exit_code != 0 or run.out_of_turns]
     verdicts["within_budget"] = Verdict(
         not broke, f"message(s) {broke} ran out of turns or failed" if broke
         else f"{sum(run.requests for run in runs)} model requests in {len(runs)} messages")
     return verdicts
+
+
+def task_shape(expect: Expect, final: Snapshot) -> Verdict:
+    """The brief's own checks (`Expect.has_task`): what the shape must be beyond a contract
+    that holds, read from check rows, the things of the version and its exact geometry."""
+    from . import eval_shapes
+
+    if not expect.has_task():
+        return Verdict(None, "the brief has no checks of its own")
+    problems = []
+    rows = final.checks
+    pockets = [c for c in rows if c["id"] == "reference_fit" and c["data"].get("kind") == "pocket"
+               and c["status"] != "fail"]
+    seated = {str(c["data"].get("reference")) for c in pockets}
+    if expect.seat_mm is not None and not any(
+            abs(size[0] - expect.seat_mm) <= SEAT_MM
+            for name, size in final.things.items() if name in seated):
+        problems.append(f"no pocket that passes holds a thing {expect.seat_mm:g} mm thick")
+    stability = _requirements(final, "stability")
+    if expect.stable and not any(c["data"].get("met") is True for c in stability):
+        problems.append("no stability requirement is met")
+    if expect.lean_deg is not None:
+        low, high = expect.lean_deg
+        leans = [c["data"]["lean_deg"] for c in stability if "lean_deg" in c["data"]]
+        if not any(low <= lean <= high for lean in leans):
+            said = ", ".join(f"{lean:.0f}" for lean in leans) or "none read"
+            problems.append(f"the lean is not {low:g} to {high:g} degrees from upright ({said})")
+    if expect.screw_holes is not None:
+        count, screw = expect.screw_holes
+        if final.holes is None:
+            problems.append("the exact geometry was not read")
+        else:
+            found = eval_shapes.on_one_face(eval_shapes.countersunk(final.holes, screw))
+            if found < count:
+                problems.append(f"{found} countersunk hole(s) for a {screw:g} mm screw on one "
+                                f"face, not {count}")
+    if expect.opening_mm is not None:
+        wide = expect.opening_mm - 0.01
+        cavities = [c for c in _requirements(final, "cavity_min") if c["data"].get("met") is True
+                    and (size := _sorted_size(c)) and size[-1] >= wide]
+        things = [name for name, size in final.things.items()
+                  if name in seated and size[-1] >= wide]
+        if not cavities and not things:
+            problems.append(f"no opening at least {expect.opening_mm:g} mm wide is checked")
+    missing = [claim for claim in expect.claims if claim not in final.claims]
+    if missing:
+        problems.append(f"the use contract does not declare {', '.join(missing)}")
+    return Verdict(not problems, "; ".join(problems) or "the brief's own checks pass")
 
 
 def passed(verdicts: dict[str, Verdict]) -> bool:
@@ -728,8 +822,23 @@ class Hotend:
                       / str(current))
             result = _read_json(folder / "result.json")
             preparation = _read_json(folder / "prepare" / "prepare.json")
-        return snapshot_from(shown, self.json("questions", "--project", project), result,
+        shot = snapshot_from(shown, self.json("questions", "--project", project), result,
                              preparation)
+        if current is not None:
+            shot.holes = _holes(folder / "model.step")
+        return shot
+
+
+def _holes(path: Path) -> list[dict[str, Any]] | None:
+    """The holes of a version's exact geometry; None when it cannot be read."""
+    from . import eval_shapes
+
+    if not path.is_file():
+        return None
+    try:
+        return eval_shapes.holes_in(path)
+    except Exception:  # noqa: BLE001 - a STEP the reader refuses is "not read", never a crash
+        return None
 
 
 def _read_json(path: Path) -> Any:
