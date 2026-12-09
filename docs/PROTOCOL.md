@@ -4834,7 +4834,9 @@ payload puts all four programs in `bin/`). `HOTEND_PYTHON` still names another i
 debug build uses the checkout. `src-tauri/tauri.bundle.conf.json` is the bundle
 configuration for that layout (`pnpm tauri build --config src-tauri/tauri.bundle.conf.json`):
 `externalBin` `binaries/hotend-sandbox` (Tauri places it beside the executable) and the
-resource folder `bundle/python/` as `python/`. It is a file of its own because its sources
+resource folder `bundle/python/` as `python/`. That configuration does not carry the decode
+helper yet, so in that layout the camera card shows the helper as missing; the WSL
+installer's payload carries it. It is a file of its own because its sources
 exist only after the packaging steps; no step in this repository produces them yet, and no
 bundle has been built. `bundle.icon` lists `icon.ico` (Windows resource) and `icon.icns`
 (macOS); `bundle.macOS.minimumSystemVersion` is 13.3. When the environment is missing the
