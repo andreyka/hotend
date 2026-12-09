@@ -35,6 +35,7 @@ mod brief_flow_tests;
 pub mod camera;
 pub mod camera_audit;
 pub mod camera_check;
+pub mod camera_fetch;
 #[cfg(test)]
 mod camera_look_tests;
 pub mod camera_stills;

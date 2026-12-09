@@ -33,6 +33,8 @@ A transitive dependency has a line when its licence needs a note. Hotend is Apac
 | png (Rust, hotend-decode) | 0.18.1 | MIT OR Apache-2.0 | Writes the decoded picture as `frame.png` for the core |
 | sha2 (Rust, hotend-decode) | 0.11.1 | MIT OR Apache-2.0 | The decoder library's SHA-256, compared with the pinned value before the file is loaded |
 | hotend-sandbox, tempfile (Rust, hotend-decode, dev) | 0.1.0, 3.27.0 | Apache-2.0, MIT OR Apache-2.0 | The helper's tests: job folders, and the real-library test inside the `decoder` profile |
+| bzip2 (Rust, hotend-core) | 0.6.1, default features | MIT OR Apache-2.0 | Unpacks Cisco's packed decoder file when a person fetches it (`hotend_core::camera_fetch`), after its size and SHA-256 are the pinned ones, under a 16 MiB cap |
+| libbz2-rs-sys (Rust, transitive, hotend-core) | 0.2.7 | bzip2-1.0.6 | The bzip2 format in Rust, bzip2's default backend: no C library is compiled or linked |
 | tokio (Rust, hotend-core) | 1.54.1 | MIT | Async runtime: child processes (engine jobs, the agent), timers, channels, the event broadcast |
 | serde, serde_json (Rust, hotend-core) | 1.0.229, 1.0.154 | MIT OR Apache-2.0 | Typed, strict parsing of engine results, tool arguments, JSON-RPC messages, settings |
 | serde_path_to_error (Rust, hotend-core) | 0.1.20 | MIT OR Apache-2.0 | The path of an unknown field in stored data a newer build wrote, so that this build reads it without that one key (`crate::stored`). Already in the lock through axum; no new crate |

@@ -3,7 +3,8 @@
 //! Ignored by default: run with `--ignored` and `HOTEND_TEST_OPENH264` set to Cisco's
 //! `libopenh264-2.7.0-linux64.8.so` on this computer, and `HOTEND_SANDBOX_BIN` to the
 //! sandbox launcher. The test makes its own picture: it encodes a colour pattern with the
-//! same library outside the sandbox, then has the helper decode it inside.
+//! same library outside the sandbox, then has the helper decode it inside. Before the library
+//! is loaded outside the sandbox, its SHA-256 must be the one the helper pins.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -13,6 +14,7 @@ use hotend_sandbox::{Policy, Profile};
 use openh264::OpenH264API;
 use openh264::encoder::{Encoder, EncoderConfig};
 use openh264::formats::{RgbSliceU8, YUVBuffer};
+use sha2::{Digest, Sha256};
 
 const HELPER: &str = env!("CARGO_BIN_EXE_hotend-decode");
 const WIDTH: usize = 64;
@@ -48,8 +50,32 @@ fn pattern() -> Vec<u8> {
     rgb
 }
 
-/// The pattern as Annex B bytes: the parameter sets and one key picture.
+/// The SHA-256 the helper pins (`OPENH264_SHA256` in src/main.rs).
+fn pinned() -> &'static str {
+    let source = include_str!("../src/main.rs");
+    let after = source
+        .split_once("pub const OPENH264_SHA256: &str =")
+        .expect("the helper pins a hash")
+        .1;
+    after
+        .split('"')
+        .nth(1)
+        .expect("the pinned hash is a string")
+}
+
+/// The pattern as Annex B bytes: the parameter sets and one key picture. The library is
+/// loaded here, outside the sandbox, only when it is the pinned file.
 fn encoded(library: &Path, rgb: &[u8]) -> Vec<u8> {
+    let bytes = std::fs::read(library).unwrap();
+    let sha256: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(
+        sha256,
+        pinned(),
+        "HOTEND_TEST_OPENH264 is not Cisco's pinned file"
+    );
     let api = OpenH264API::from_blob_path(library).unwrap();
     let mut encoder = Encoder::with_api_config(api, EncoderConfig::new()).unwrap();
     let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(rgb, (WIDTH, HEIGHT)));

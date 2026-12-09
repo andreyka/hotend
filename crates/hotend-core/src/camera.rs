@@ -114,14 +114,20 @@ pub struct CameraPicture {
     pub taken_at_ms: i64,
 }
 
-/// Removes the fetched decoder, a regular file only; nothing to remove is not an error.
+/// Removes the fetched decoder and its licence, regular files only; nothing to remove is not
+/// an error.
 pub fn remove_decoder(data: &DataDir) -> std::io::Result<()> {
-    let path = decoder_path(data);
-    match std::fs::symlink_metadata(&path) {
+    remove_file(&decoder_path(data))?;
+    remove_file(&decoder_dir(data).join(crate::camera_fetch::LICENCE_FILE))
+}
+
+/// Removes one file; nothing there is fine, a folder is refused.
+fn remove_file(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
         Ok(meta) if meta.is_dir() => Err(std::io::Error::other("not a file")),
-        Ok(_) => std::fs::remove_file(&path),
+        Ok(_) => std::fs::remove_file(path),
     }
 }
 
@@ -423,16 +429,23 @@ mod tests {
     }
 
     #[test]
-    fn removing_the_decoder_removes_the_file_and_nothing_else() {
+    fn removing_the_decoder_removes_the_file_its_licence_and_nothing_else() {
         let tmp = tempfile::tempdir().unwrap();
         let data = DataDir::resolve(Some(&tmp.path().join("d"))).unwrap();
         remove_decoder(&data).unwrap();
         std::fs::create_dir_all(decoder_dir(&data)).unwrap();
         std::fs::write(decoder_path(&data), b"made up").unwrap();
+        let licence = decoder_dir(&data).join(crate::camera_fetch::LICENCE_FILE);
+        std::fs::write(&licence, b"made up").unwrap();
         std::fs::write(decoder_dir(&data).join("other"), b"kept").unwrap();
         remove_decoder(&data).unwrap();
         assert!(!decoder_path(&data).exists());
+        assert!(!licence.exists());
         assert!(decoder_dir(&data).join("other").exists());
+        // The licence alone goes too.
+        std::fs::write(&licence, b"made up").unwrap();
+        remove_decoder(&data).unwrap();
+        assert!(!licence.exists());
         let status = CameraDecoder::of(&data);
         assert_eq!(status.notice, CISCO_NOTICE);
         assert_eq!(status.file, OPENH264_FILE);

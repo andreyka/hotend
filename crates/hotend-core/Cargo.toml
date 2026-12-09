@@ -27,6 +27,8 @@ required-features = ["camera-test"]
 
 [dependencies]
 base64 = "0.23.1"
+# Unpacks Cisco's packed decoder file (`camera_fetch`); its default backend is pure Rust.
+bzip2 = "0.6.1"
 directories = "6.0.0"
 futures-util = "0.3.34"
 getrandom = "0.4.3"

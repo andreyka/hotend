@@ -101,8 +101,42 @@ impl Core {
         status
     }
 
-    /// `camera_decoder_remove`: removes the fetched decoder; audited. Fetch it again to use the
-    /// camera.
+    /// `camera_decoder_fetch`: fetches Cisco's OpenH264 decoder and Cisco's licence for it
+    /// into the data folder ([`crate::camera_fetch`]): from Cisco's two addresses only, over
+    /// HTTPS, no redirect, each answer under a cap; the packed file and the unpacked library
+    /// must both be the pinned ones, or nothing is kept. Audited, with the reason when it
+    /// fails. Only a person's own click calls it.
+    pub async fn camera_decoder_fetch(&self) -> Result<crate::camera::CameraDecoder, CoreError> {
+        let data = self.inner.data.clone();
+        if let Err(error) = crate::camera_fetch::fetch_decoder(&data).await {
+            self.camera_audit(
+                "decoder_fetch",
+                None,
+                "failed",
+                serde_json::json!({"reason": error.sentence()}),
+            );
+            return Err(CoreError::InvalidInput(error.sentence()));
+        }
+        self.camera_audit(
+            "decoder_fetch",
+            Some(crate::camera::OPENH264_SHA256.to_owned()),
+            "ok",
+            serde_json::json!({}),
+        );
+        self.camera_decoder_status().await
+    }
+
+    /// `camera_decoder_licence`: Cisco's licence for its decoder as fetched with it, to show
+    /// before and beside the decoder; `None` while it is not fetched.
+    pub async fn camera_decoder_licence(&self) -> Result<Option<String>, CoreError> {
+        let data = self.inner.data.clone();
+        tokio::task::spawn_blocking(move || crate::camera_fetch::licence_text(&data))
+            .await
+            .map_err(|error| CoreError::Setup(error.to_string()))
+    }
+
+    /// `camera_decoder_remove`: removes the fetched decoder and its licence; audited. Fetch it
+    /// again to use the camera.
     pub async fn camera_decoder_remove(&self) -> Result<crate::camera::CameraDecoder, CoreError> {
         let data = self.inner.data.clone();
         let status = tokio::task::spawn_blocking(move || {
