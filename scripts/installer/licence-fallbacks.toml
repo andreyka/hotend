@@ -75,6 +75,18 @@ sources = [{ text = "MIT" }]
 note = "Its manifest declares MIT and names its authors: Szymon Wieloch, Ahmed Masud and OpenByte (repository OpenByteDev/dlopen2). The file is the standard MIT text; the copyright belongs to those authors."
 
 [[rust]]
+name = "openh264"
+version = "0.9.10"
+sources = [{ text = "BSD-2-Clause" }]
+note = "Its manifest declares BSD-2-Clause and names Ralf Biedert as its author (repository ralfbiedert/openh264-rs); its README says the wrapper code is BSD-2, Ralf Biedert. The file is the standard text of that licence; the copyright belongs to that author. The crate holds no code of the decoder itself."
+
+[[rust]]
+name = "openh264-sys2"
+version = "0.9.10"
+sources = [{ text = "BSD-2-Clause" }, { crate = "openh264-sys2-0.9.10", file = "upstream/LICENSE" }]
+note = "Its manifest declares BSD-2-Clause and names Ralf Biedert as its author (repository ralfbiedert/openh264-rs). Its bindings describe the interface of the OpenH264 source the package carries, whose BSD-2-Clause licence with Cisco's copyright line is the package's own upstream/LICENSE, added here; the standard text stands for the wrapper code, whose copyright belongs to that author. Hotend builds none of the carried source (docs/DEPENDENCIES.md)."
+
+[[rust]]
 name = "libappindicator-sys"
 version = "0.9.0"
 sources = [{ common = "Apache-2.0" }]

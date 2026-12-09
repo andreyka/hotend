@@ -12,3 +12,7 @@ breaks were changed so that the file is plain text with line feeds.
 | `JasPer-2.0.14.txt` | JasPer 2.0.14 | JasPer License 2.0 | `LICENSE` at tag `version-2.0.14`, https://github.com/jasper-software/jasper | `4ad1bb42aff888c4403d792e6e2c5f1716d6c279fea70b296333c9d577d30b81` |
 | `jxrlib-1.1.txt` | jxrlib 1.1 | BSD 2-clause | `LICENSE`, https://github.com/4creators/jxrlib | `c5f651028d89cdc3b3825d6571deebb58b6081c2465a3d061d8a8e1263de8ca4` |
 | `fmt-6.2.1.txt` | fmt 6.2.1 | MIT, with the project's exception for embedded parts | `LICENSE.rst` at tag `6.2.1`, https://github.com/fmtlib/fmt | `825c9324e70f8c839c8ba910543dd4a7daee243b86ef960594c11381a19980b8` |
+
+`MIT.txt` and `BSD-2-Clause.txt` are the standard texts of those two licences without a
+copyright line, for components whose package declares the licence and brings no file of it.
+The fallback list names the copyright holders of each component that uses them.
