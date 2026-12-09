@@ -48,6 +48,7 @@
     "allow-print-picture-list",
     "allow-print-picture-remove",
     "allow-camera-decoder-status",
+    "allow-camera-decoder-fetch",
     "allow-camera-decoder-remove",
     "allow-camera-take-picture",
     "allow-print-camera-pictures",
