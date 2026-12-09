@@ -259,7 +259,7 @@ impl From<&CoreError> for ApiError {
                                                      plate that exists."
                         .to_owned(),
                     _ => "Open the slicer list in the settings: it shows which slicers were \
-                          found and why one cannot be used. Hotend never downloads a slicer."
+                          found, why one cannot be used and what to do."
                         .to_owned(),
                 },
                 message,

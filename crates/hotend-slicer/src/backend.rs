@@ -348,6 +348,26 @@ fn installation_row(installation: &Installation, printers: &[String]) -> SlicerI
     }
 }
 
+/// What to do about a slicer that was not found. Setup brings Bambu Studio when the
+/// person chooses it there; nothing else in Hotend downloads a slicer.
+fn missing_fix(kind: SlicerKind, installed_by_setup: bool) -> String {
+    let name = kind.display_name();
+    match (installed_by_setup, kind) {
+        (true, SlicerKind::BambuStudio) => "run Hotend's Setup again and choose to download \
+             Bambu Studio; Hotend cannot use the one installed in Windows"
+            .to_owned(),
+        (true, _) => format!(
+            "not needed for printers sliced with Bambu Studio; Setup does not \
+             bring {name}"
+        ),
+        (false, _) => format!(
+            "install {name} yourself (Hotend never downloads a slicer); if it is not found, \
+             choose its executable in the settings or set {}",
+            kind.override_env()
+        ),
+    }
+}
+
 fn missing_row(
     kind: SlicerKind,
     printers: &[String],
@@ -362,11 +382,9 @@ fn missing_row(
         stand_in: false,
         verdict: "missing".to_owned(),
         reason,
-        fix: Some(format!(
-            "install {} yourself (Hotend never downloads a slicer); if it is not found, \
-             choose its executable in the settings or set {}",
-            kind.display_name(),
-            kind.override_env()
+        fix: Some(missing_fix(
+            kind,
+            hotend_core::runtime::installed_by_setup(),
         )),
         usable: false,
         printers: printers.to_vec(),
@@ -695,6 +713,26 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::job::{FilamentUsage, SliceWarning, SlicerInfo};
+
+    #[test]
+    fn an_installed_hotend_sends_people_to_setup_for_bambu_studio() {
+        let installed = missing_fix(SlicerKind::BambuStudio, true);
+        assert!(
+            installed.contains("run Hotend's Setup again"),
+            "{installed}"
+        );
+        assert!(!installed.contains("never downloads"), "{installed}");
+        let prusa = missing_fix(SlicerKind::PrusaSlicer, true);
+        assert!(
+            prusa.contains("Setup does not bring PrusaSlicer"),
+            "{prusa}"
+        );
+        for kind in SlicerKind::ALL {
+            let checkout = missing_fix(kind, false);
+            assert!(checkout.contains("never downloads a slicer"), "{checkout}");
+            assert!(checkout.contains(kind.override_env()));
+        }
+    }
 
     fn result() -> SliceResult {
         SliceResult {

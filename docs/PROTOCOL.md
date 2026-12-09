@@ -3585,6 +3585,13 @@ create a file in each folder the engine may only read, and reports any folder wh
 worked. The same check warns when such a folder is on a 9p filesystem
 (`hotend_sandbox::on_9p`).
 
+With the file store (`HOTEND_SECRETS=file`) the required check `sandbox.keys` runs a process
+under the engine's and under the agent's profile that tries to list the folder the secrets
+file is in and to open the file, without reading it; reaching either fails the check. While
+that folder does not exist, the nearest folder above it in the home folder is tried and the
+row says so; with none it is `skipped`. The row names no path. Without the file store there
+is no such row.
+
 ## 8. UI <-> core (the facade)
 
 Every UI command is an async method of `hotend_core::Core` (opened with

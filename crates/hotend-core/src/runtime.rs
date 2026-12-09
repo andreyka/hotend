@@ -215,6 +215,20 @@ impl PythonRuntime {
     }
 }
 
+/// Whether this program is the one Setup installed: Setup writes its version file beside
+/// the `bin` folder of the Hotend it installs, and a build from a checkout has none. It
+/// decides only which advice Hotend gives (run Setup again, or do it yourself).
+pub fn installed_by_setup() -> bool {
+    std::env::current_exe().is_ok_and(|program| in_setup_layout(&program))
+}
+
+fn in_setup_layout(program: &Path) -> bool {
+    program.parent().is_some_and(|bin| {
+        bin.file_name().is_some_and(|name| name == "bin")
+            && bin.with_file_name("hotend-payload.json").is_file()
+    })
+}
+
 /// The checkout's `python/` folder, known to debug builds only: a release program carries no
 /// path of the computer it was built on.
 #[cfg(debug_assertions)]
@@ -328,6 +342,18 @@ mod tests {
         assert!(source.is_some_and(|source| source.starts_with(env!("CARGO_MANIFEST_DIR"))));
         let (python, _) = locate(true, Some("/opt/hotend/bin/python".into()), None).unwrap();
         assert_eq!(python, Path::new("/opt/hotend/bin/python"));
+    }
+
+    #[test]
+    fn setups_layout_is_known_by_its_version_file_beside_bin() {
+        let top = tempfile::tempdir().unwrap();
+        let program = top.path().join("hotend/bin/hotend");
+        assert!(!in_setup_layout(&program));
+        std::fs::create_dir_all(top.path().join("hotend/bin")).unwrap();
+        std::fs::write(top.path().join("hotend/hotend-payload.json"), "{}").unwrap();
+        assert!(in_setup_layout(&program));
+        assert!(!in_setup_layout(&top.path().join("hotend/debug/hotend")));
+        assert!(!installed_by_setup());
     }
 
     /// The home folder, anything above it, `~/.local` and the top of a drive are refused as

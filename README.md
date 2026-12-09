@@ -323,7 +323,7 @@ data directory: `--data-dir`, else `HOTEND_DATA_DIR`, else the platform's data f
 
 | Command | What it does |
 | --- | --- |
-| `hotend doctor [--json]` | Reports the sandbox, the Python environment, an engine self-test and an agent self-test (both run for real in the sandbox; the agent replays a written conversation, no model is asked), the slicers with the version policy's verdict and the printers each serves, the printer, and the key stores. Exits 1 if a hard requirement is missing and names the fix |
+| `hotend doctor [--json]` | Reports the sandbox, the Python environment, an engine self-test and an agent self-test (both run for real in the sandbox; the agent replays a written conversation, no model is asked), whether a sandboxed job can reach the folder of the key file when keys are kept in one, the slicers with the version policy's verdict and the printers each serves, the printer, and the key stores. Exits 1 if a hard requirement is missing and names the fix |
 | `hotend demo [--out <dir>] [--simulate-print]` | The offline end-to-end run on a cable box: describe, contract, code (the first version fails a check), fix, checks, views, mesh, prepare and slice, pending print job, G-code check with the confirmation summary. With `--simulate-print`, and only after you type `yes` at the terminal, the job runs on the simulated printer to its end. Uses its own data directory inside `<dir>` |
 | `hotend project new <name>` / `list` / `show [<project>]` | Projects, their versions, print jobs and conversation |
 | `hotend build <model.py> [--param k=v] [--project <p>]` | Builds a model script in the sandbox and stores it as the next version of the project (named after the file by default) |

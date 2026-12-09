@@ -135,6 +135,9 @@ pub async fn report(options: DoctorOptions) -> DoctorReport {
     if let (true, Some(runtime)) = (sandbox_ok, &runtime) {
         read_only_folders(&mut checks, runtime).await;
         windows_access(&mut checks, runtime).await;
+        let home = directories::BaseDirs::new();
+        let home = home.as_ref().map(directories::BaseDirs::home_dir);
+        key_folder(&mut checks, runtime, &SecretBackend::from_env(), home).await;
     }
     if options.skip_self_tests {
         for (id, label) in [("engine", "engine self-test"), ("agent", "agent self-test")] {
@@ -427,8 +430,15 @@ async fn windows_access(checks: &mut Vec<DoctorCheck>, runtime: &PythonRuntime) 
     }
     let probe = runtime.clone();
     let (shown_folders, shown_programs) = (folders.len(), programs.len());
-    let tried =
-        tokio::task::spawn_blocking(move || try_to_reach(&probe, &folders, &programs)).await;
+    let targets: Vec<(char, std::path::PathBuf)> = folders
+        .into_iter()
+        .map(|path| ('d', path))
+        .chain(programs.into_iter().map(|path| ('x', path)))
+        .collect();
+    let tried = tokio::task::spawn_blocking(move || {
+        try_to_reach(&probe, hotend_sandbox::Profile::Engine, &targets)
+    })
+    .await;
     let check = match tried {
         Ok(Ok(reached)) if reached.is_empty() => DoctorCheck::new(
             "sandbox.windows",
@@ -462,6 +472,134 @@ async fn windows_access(checks: &mut Vec<DoctorCheck>, runtime: &PythonRuntime) 
         ),
     };
     checks.push(check.required());
+}
+
+/// What the key-folder row tries: the folder the secrets file is in and the file, or, while
+/// there is no such folder, the nearest real folder above it.
+#[derive(Debug, PartialEq, Eq)]
+struct KeyPlace {
+    folder: std::path::PathBuf,
+    file: Option<std::path::PathBuf>,
+    /// How the row names `folder`: never a path, and never the name of the home folder.
+    words: String,
+}
+
+/// Where to try for `file`. The walk up ends at the home folder and passes over links that
+/// lead out of it; `None` when no folder of the kind is there to try.
+fn key_place(file: &std::path::Path, home: Option<&std::path::Path>) -> Option<KeyPlace> {
+    let named = |folder: &std::path::Path| {
+        folder.file_name().map_or_else(
+            || "the top folder".to_owned(),
+            |name| format!("`{}`", clean(&name.to_string_lossy())),
+        )
+    };
+    let home = home.and_then(|home| home.canonicalize().ok());
+    let folder = file.parent()?;
+    // The key's own folder is tried wherever it is: a job must not read it there either.
+    if let Ok(real) = folder.canonicalize()
+        && real.is_dir()
+    {
+        return Some(KeyPlace {
+            words: if home.as_deref() == Some(real.as_path()) {
+                "the home folder, which holds the keys".to_owned()
+            } else {
+                format!("the folder {}, which holds the keys", named(folder))
+            },
+            folder: real,
+            file: file.is_file().then(|| file.to_path_buf()),
+        });
+    }
+    let home = home?;
+    folder
+        .ancestors()
+        .skip(1)
+        .filter_map(|above| Some((above, above.canonicalize().ok()?)))
+        .find(|(_, real)| real.starts_with(&home) && real.is_dir())
+        .map(|(above, real)| KeyPlace {
+            words: if real == home {
+                "the home folder, where the key folder will be (no key is saved yet)".to_owned()
+            } else {
+                format!(
+                    "the folder {}, where the key folder will be (no key is saved yet)",
+                    named(above)
+                )
+            },
+            folder: real,
+            file: None,
+        })
+}
+
+/// Whether a job can read the folder Hotend keeps keys in, tried for real as the engine
+/// (which runs model code) and as the assistant. Only with the file store; the file is
+/// opened by the probe at most, never read.
+async fn key_folder(
+    checks: &mut Vec<DoctorCheck>,
+    runtime: &PythonRuntime,
+    backend: &SecretBackend,
+    home: Option<&std::path::Path>,
+) {
+    if !matches!(backend, SecretBackend::File) {
+        return;
+    }
+    let store = FileSecretStore::from_env();
+    let place = store.path().and_then(|file| key_place(file, home));
+    checks.push(key_folder_check(runtime, place).await);
+}
+
+async fn key_folder_check(runtime: &PythonRuntime, place: Option<KeyPlace>) -> DoctorCheck {
+    let row =
+        |status, detail: String| DoctorCheck::new("sandbox.keys", "  key folder", status, detail);
+    let Some(KeyPlace {
+        folder,
+        file,
+        words,
+    }) = place
+    else {
+        return row(
+            DoctorStatus::Skipped,
+            "not tried: the key folder does not exist yet, and no folder of yours above it \
+             does"
+                .to_owned(),
+        );
+    };
+    let probe = runtime.clone();
+    let targets: Vec<(char, std::path::PathBuf)> = std::iter::once(('d', folder))
+        .chain(file.map(|file| ('f', file)))
+        .collect();
+    let opened = targets.len() > 1;
+    let tried = tokio::task::spawn_blocking(move || {
+        let mut reached = false;
+        for profile in [
+            hotend_sandbox::Profile::Engine,
+            hotend_sandbox::Profile::Agent,
+        ] {
+            reached |= !try_to_reach(&probe, profile, &targets)?.is_empty();
+        }
+        Ok::<bool, String>(reached)
+    })
+    .await;
+    match tried {
+        Ok(Ok(false)) => row(
+            DoctorStatus::Ok,
+            format!(
+                "a sandboxed process, as the engine and as the assistant, could not list \
+                 {words}{}",
+                if opened {
+                    ", nor open the key file"
+                } else {
+                    ""
+                }
+            ),
+        ),
+        Ok(Ok(true)) => row(
+            DoctorStatus::Fail,
+            format!("a sandboxed process could reach {words}"),
+        )
+        .fix("do not run models on this machine as it is; report this as a fault of Hotend"),
+        Ok(Err(problem)) => row(DoctorStatus::Fail, problem),
+        Err(error) => row(DoctorStatus::Fail, error.to_string()),
+    }
+    .required()
 }
 
 /// The mount points of Windows folders in a `/proc/self/mounts` text: WSL mounts them as
@@ -508,6 +646,8 @@ const REACH_PROBE: &str = "import os, sys\n\
         try:\n        \
             if kind == 'd':\n            \
                 os.listdir(path)\n        \
+            elif kind == 'f':\n            \
+                os.close(os.open(path, os.O_RDONLY))\n        \
             else:\n            \
                 pid = os.posix_spawn(path, [path], {})\n            \
                 os.waitpid(pid, 0)\n    \
@@ -516,24 +656,19 @@ const REACH_PROBE: &str = "import os, sys\n\
         else:\n        \
             print('reached')\n";
 
-/// Runs the reach probe in the engine's sandbox: lists each folder and starts each
-/// program. Returns what it reached.
+/// Runs the reach probe in the sandbox of `profile`: lists each folder (`d`), opens each
+/// file without reading it (`f`) and starts each program (`x`). Returns what it reached.
 fn try_to_reach(
     runtime: &PythonRuntime,
-    folders: &[std::path::PathBuf],
-    programs: &[std::path::PathBuf],
+    profile: hotend_sandbox::Profile,
+    targets: &[(char, std::path::PathBuf)],
 ) -> Result<Vec<std::path::PathBuf>, String> {
     let job = tempfile::tempdir().map_err(|error| format!("no temporary folder: {error}"))?;
-    let mut policy = hotend_sandbox::Policy::new(hotend_sandbox::Profile::Engine, job.path());
+    let mut policy = hotend_sandbox::Policy::new(profile, job.path());
     policy.read_only = runtime.read_only.clone();
     policy.limits.wall_seconds = 60;
-    let targets: Vec<(char, &std::path::PathBuf)> = folders
-        .iter()
-        .map(|path| ('d', path))
-        .chain(programs.iter().map(|path| ('x', path)))
-        .collect();
     let mut args: Vec<std::ffi::OsString> = vec!["-I".into(), "-c".into(), REACH_PROBE.into()];
-    for (kind, path) in &targets {
+    for (kind, path) in targets {
         let mut arg = std::ffi::OsString::from(format!("{kind}:"));
         arg.push(path.as_os_str());
         args.push(arg);
@@ -557,7 +692,7 @@ fn try_to_reach(
         .iter()
         .zip(answers)
         .filter(|(_, answer)| *answer != "refused")
-        .map(|((_, path), _)| (*path).clone())
+        .map(|((_, path), _)| path.clone())
         .collect())
 }
 
@@ -1261,13 +1396,86 @@ mod tests {
         }
         // A folder the job may read is listed: the probe can tell the two apart.
         let readable = runtime.read_only[0].clone();
-        let folders = vec![outside.path().to_path_buf(), readable.clone()];
-        let reached =
-            tokio::task::spawn_blocking(move || try_to_reach(&runtime, &folders, &[program]))
-                .await
-                .unwrap()
-                .unwrap();
+        let targets = vec![
+            ('d', outside.path().to_path_buf()),
+            ('d', readable.clone()),
+            ('x', program),
+        ];
+        let reached = tokio::task::spawn_blocking(move || {
+            try_to_reach(&runtime, hotend_sandbox::Profile::Engine, &targets)
+        })
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(reached, [readable], "the job reached more than it may read");
+    }
+
+    /// A made-up key folder and file: neither is reached under either profile. A folder the
+    /// job may read is, so the row can fail.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_job_cannot_read_the_key_folder_and_the_row_can_fail() {
+        let Some(runtime) =
+            crate::testutil::sandboxed_python("a_job_cannot_read_the_key_folder").await
+        else {
+            return;
+        };
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(".config/hotend");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("secrets.json");
+        std::fs::write(&file, "made up").unwrap();
+        let place = key_place(&file, Some(home.path())).unwrap();
+        assert_eq!(place.file.as_deref(), Some(file.as_path()));
+        let check = key_folder_check(&runtime, Some(place)).await;
+        assert_eq!(check.status, DoctorStatus::Ok, "{}", check.detail);
+        assert!(check.required);
+        assert!(check.detail.contains("nor open the key file"));
+        assert!(check.detail.contains("`hotend`"), "{}", check.detail);
+        let shown = home.path().display().to_string();
+        assert!(!check.detail.contains(&shown), "{}", check.detail);
+
+        let readable = KeyPlace {
+            folder: runtime.read_only[0].clone(),
+            file: None,
+            words: "a folder it may read".to_owned(),
+        };
+        let check = key_folder_check(&runtime, Some(readable)).await;
+        assert_eq!(check.status, DoctorStatus::Fail, "{}", check.detail);
+        assert!(check.required && check.fix.is_some());
+    }
+
+    /// Before the first key there is no folder: the nearest one above is tried, never one
+    /// outside the home folder, also when a link leads there.
+    #[cfg(unix)]
+    #[test]
+    fn the_key_row_looks_above_a_missing_folder_but_never_out_of_the_home_folder() {
+        let top = tempfile::tempdir().unwrap();
+        let top = top.path().canonicalize().unwrap();
+        let home = top.join("somebody");
+        let elsewhere = top.join("elsewhere");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::create_dir(&elsewhere).unwrap();
+        let file = home.join(".config/hotend/secrets.json");
+
+        let place = key_place(&file, Some(&home)).unwrap();
+        assert_eq!(place.folder, home);
+        assert!(place.words.contains("the home folder"), "{}", place.words);
+        assert!(place.words.contains("no key is saved yet"));
+        assert!(!place.words.contains("somebody"), "{}", place.words);
+
+        std::os::unix::fs::symlink(&elsewhere, home.join(".config")).unwrap();
+        assert_eq!(key_place(&file, Some(&home)).unwrap().folder, home);
+
+        std::fs::remove_file(home.join(".config")).unwrap();
+        std::fs::create_dir(home.join(".config")).unwrap();
+        let place = key_place(&file, Some(&home)).unwrap();
+        assert_eq!(place.folder, home.join(".config"));
+        assert!(place.words.contains("`.config`"), "{}", place.words);
+
+        let outside = top.join("missing/secrets.json");
+        assert_eq!(key_place(&outside, Some(&home)), None);
+        assert_eq!(key_place(&file, None), None);
     }
 
     #[test]
