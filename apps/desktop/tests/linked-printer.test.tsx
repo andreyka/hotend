@@ -141,7 +141,8 @@ describe("the live state of a linked printer", () => {
     expect(liveState(lan({ latest: status("finished") })).line).toBe(S.chip.finished);
     const long = `Nozzle\n${"x".repeat(400)}`;
     const said = liveState(lan({ latest: status("failed", [{ message: long, meaning: null }]) }));
-    expect(said.line).toBe(S.chip.failed);
+    // The connection is fine: it is the printer's last print that did not finish.
+    expect(said.line).toBe("Connected. The printer says its last print did not finish.");
     expect(said.problems).toHaveLength(1);
     const problem = said.problems[0] ?? "";
     expect(problem.startsWith("The printer reports: “Nozzle x")).toBe(true);

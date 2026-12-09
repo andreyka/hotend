@@ -44,6 +44,10 @@ def function(name: str) -> str:
     return CODE[start : CODE.index("\nend;\n", start)]
 
 
+# A backslash at the end of a line of Setup's script: the next line belongs to it.
+LINE_GOES_ON = chr(92) + "\n"
+
+
 def test_the_start_entry_opens_the_window_through_the_one_launcher_without_a_console():
     entry = SETUP.split("[Icons]", 1)[1].split("[", 1)[0]
     assert 'Filename: "{commonpf64}\\WSL\\wslg.exe"' in entry
@@ -189,7 +193,25 @@ def test_no_support_function_that_inno_setup_7_renamed():
 def test_only_section_headers_start_with_a_bracket():
     # The compiler reads any line whose first character (after spaces) is "[" as a section
     # header, so an array argument in the code must not begin a line.
-    sections = {"[Setup]", "[Files]", "[Icons]", "[Code]"}
+    sections = {"[Setup]", "[Files]", "[Icons]", "[Run]", "[Code]"}
     for number, line in enumerate(SETUP.splitlines(), start=1):
         if line.lstrip().startswith("["):
             assert line in sections, f"line {number}: {line!r}"
+
+
+def test_the_last_page_offers_the_start_menus_own_start_ticked_and_never_silently():
+    def command(section):
+        text = SETUP[SETUP.index(f"[{section}]") :].replace(LINE_GOES_ON, "")
+        line = next(
+            one for one in text.splitlines() if one.startswith(("Name:", "File"))
+        )
+        fields = dict(
+            part.strip().split(": ", 1) for part in line.split(";") if ": " in part
+        )
+        return line, (fields["Filename"], fields["Parameters"])
+
+    line, start = command("Run")
+    assert start == command("Icons")[1]
+    assert 'Description: "Start Hotend now"' in line
+    flags = line[line.index("Flags:") :].split()[1:]
+    assert sorted(flags) == ["nowait", "postinstall", "skipifsilent"]

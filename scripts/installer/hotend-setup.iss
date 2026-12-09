@@ -115,6 +115,12 @@ Name: "{userprograms}\Hotend"; Filename: "{commonpf64}\WSL\wslg.exe"; \
   Parameters: "-d {#Distro} --cd ~ -- /opt/hotend/libexec/run hotend-desktop"; \
   IconFilename: "{app}\hotend.ico"; Comment: "Design and print with Hotend"
 
+[Run]
+; The ticked box on the last page. The same start as the Start menu's; none in a silent run.
+Filename: "{commonpf64}\WSL\wslg.exe"; Description: "Start Hotend now"; \
+  Parameters: "-d {#Distro} --cd ~ -- /opt/hotend/libexec/run hotend-desktop"; \
+  Flags: postinstall nowait skipifsilent
+
 [Code]
 const
   MarkerPath = '/etc/hotend/install.json';

@@ -37,6 +37,7 @@ one PC only. There is no published Setup file yet; it is built from this reposit
    you chose it.
 6. It puts Hotend in the Start menu. The entry starts Hotend's window through WSL's
    launcher for graphical programs, so no console window opens.
+   Setup's last page offers the same start, "Start Hotend now".
 
 If a step fails, Setup stops with the reason and the last lines it saw. Run Setup again to
 try once more; it goes on from where the distribution is.

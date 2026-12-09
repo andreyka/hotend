@@ -23,7 +23,7 @@ import {
   type SearchSourceOption,
 } from "@/lib/core/pending";
 import { cn } from "@/lib/utils";
-import { ApiErrorCard, StatusIcon } from "@/hotend/bits";
+import { ApiErrorCard, OutsideLink, StatusIcon } from "@/hotend/bits";
 
 import { useCore, usePending } from "./core-context";
 import { Row } from "./sections";
@@ -185,10 +185,36 @@ function accessCodeText(source: PrinterLanSetup["access_code"]): string {
 
 /** Settings, Printer: the printer whose status Hotend reads on the local network. */
 export function PrinterLanSection() {
+  return (
+    <>
+      <Sub>{H.printerLan.title}</Sub>
+      <div className={CARD}>
+        <PrinterLanFields />
+      </div>
+    </>
+  );
+}
+
+/**
+ * The fields of the printer on the local network, without a card of their own.
+ *
+ * `firstStart` is for the first-start page: the fields are optional there, and what undoes
+ * something (removing the code, forgetting the certificate or the printer, no longer
+ * listening) is left to Settings.
+ */
+export function PrinterLanFields({
+  firstStart = false,
+  onUnsaved,
+}: {
+  firstStart?: boolean;
+  /** Told whether an address, a serial or a code was typed and is not saved. */
+  onUnsaved?: (unsaved: boolean) => void;
+}) {
   const pending = usePending();
   const [loaded, setLoaded] = useState<Loaded<PrinterLanSetup>>({ state: "loading" });
   const [ip, setIp] = useState("");
   const [serial, setSerial] = useState("");
+  const [codeDraft, setCodeDraft] = useState(false);
   const [declined, setDeclined] = useState(false);
   const { busy, error, run } = useAction();
 
@@ -231,202 +257,219 @@ export function PrinterLanSection() {
   // Where a typed code would be kept; with the environment store, nowhere.
   const codeStore = setup?.access_code_store ?? null;
   const codeReadOnly = codeStore === "environment" ? H.secretStore.readOnly(H.printerLan.codeVariable) : null;
+  const unsaved = codeDraft || (setup !== null && (ip.trim() !== (setup.address?.ip ?? "") || serial.trim() !== (setup.address?.serial ?? "")));
+  useEffect(() => {
+    if (!unsaved) return;
+    onUnsaved?.(true);
+    return () => onUnsaved?.(false);
+  }, [unsaved, onUnsaved]);
 
   return (
-    <>
-      <Sub>{H.printerLan.title}</Sub>
-      <div className={cn(CARD, "space-y-3")} data-testid="printer-lan" data-state={loaded.state}>
+    <div className="space-y-3" data-testid="printer-lan" data-state={loaded.state}>
+      {firstStart ? (
+        <div className="space-y-1">
+          <p className="t-ui-strong">{H.printerLan.optional}</p>
+          <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="printer-lan-later">
+            {setup?.linked ? H.printerLan.readsOnly : `${H.printerLan.notNow} ${H.printerLan.readsOnly}`}
+          </p>
+        </div>
+      ) : (
         <p className="t-ui max-w-[68ch] text-app-text-2">{H.printerLan.why}</p>
-        {loaded.state === "unavailable" ? <NotAvailable text={H.printerLan.notAvailable} testId="printer-lan-unavailable" /> : null}
-        {loaded.state === "failed" ? <ApiErrorCard error={loaded.error} /> : null}
+      )}
+      {loaded.state === "unavailable" ? <NotAvailable text={H.printerLan.notAvailable} testId="printer-lan-unavailable" /> : null}
+      {loaded.state === "failed" ? <ApiErrorCard error={loaded.error} /> : null}
 
-        <form
-          className="space-y-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void run(async () => {
-              await listenIfLinked(await pending.printer_lan_set(ip.trim(), serial.trim()));
-            });
-          }}
-        >
-          <Row label={H.printerLan.ip}>
-            <Input
-              value={ip}
-              disabled={off}
-              aria-label={H.printerLan.ip}
-              placeholder={H.printerLan.ipPlaceholder}
-              inputMode="decimal"
-              spellCheck={false}
-              data-testid="printer-lan-ip"
-              onChange={(event) => {
-                setIp(event.target.value);
-              }}
-            />
-          </Row>
-          <Row label={H.printerLan.serial}>
-            <Input
-              value={serial}
-              disabled={off}
-              aria-label={H.printerLan.serial}
-              placeholder={H.printerLan.serialPlaceholder}
-              spellCheck={false}
-              data-testid="printer-lan-serial"
-              onChange={(event) => {
-                setSerial(event.target.value);
-              }}
-            />
-          </Row>
-          <Row label="">
-            <Button type="submit" variant="outline" size="sm" disabled={off || ip.trim() === "" || serial.trim() === ""} data-testid="printer-lan-save">
-              {busy ? H.printerLan.saving : H.printerLan.save}
-            </Button>
-          </Row>
-        </form>
+      <form
+        className="space-y-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => {
+            await listenIfLinked(await pending.printer_lan_set(ip.trim(), serial.trim()));
+          });
+        }}
+      >
+        <Row label={H.printerLan.ip}>
+          <Input
+            value={ip}
+            disabled={off}
+            aria-label={H.printerLan.ip}
+            placeholder={H.printerLan.ipPlaceholder}
+            inputMode="decimal"
+            spellCheck={false}
+            data-testid="printer-lan-ip"
+            onChange={(event) => {
+              setIp(event.target.value);
+            }}
+          />
+        </Row>
+        <Row label={H.printerLan.serial}>
+          <Input
+            value={serial}
+            disabled={off}
+            aria-label={H.printerLan.serial}
+            placeholder={H.printerLan.serialPlaceholder}
+            spellCheck={false}
+            data-testid="printer-lan-serial"
+            onChange={(event) => {
+              setSerial(event.target.value);
+            }}
+          />
+        </Row>
+        <Row label="">
+          <Button type="submit" variant="outline" size="sm" disabled={off || ip.trim() === "" || serial.trim() === ""} data-testid="printer-lan-save">
+            {busy ? H.printerLan.saving : H.printerLan.save}
+          </Button>
+        </Row>
+      </form>
 
-        <Row label={H.printerLan.accessCode} top>
-          <div className="space-y-1.5">
-            <p className="t-ui min-h-7 py-[5px]" data-testid="printer-lan-code">
-              {setup ? accessCodeText(setup.access_code) : H.printerLan.codeMissing}
+      <Row label={H.printerLan.accessCode} top>
+        <div className="space-y-1.5">
+          <p className="t-ui min-h-7 py-[5px]" data-testid="printer-lan-code">
+            {setup ? accessCodeText(setup.access_code) : H.printerLan.codeMissing}
+          </p>
+          <SecretField
+            label={H.printerLan.accessCode}
+            placeholder={H.printerLan.codePlaceholder}
+            saveLabel={H.printerLan.codeSave}
+            disabled={off}
+            readOnly={codeReadOnly}
+            testId="printer-lan-code"
+            onDraft={setCodeDraft}
+            onSave={async (code) => {
+              let stored = false;
+              await run(async () => {
+                await pending.printer_lan_key_set(code);
+                stored = true;
+                await listenIfLinked(await pending.printer_lan_get());
+              });
+              return stored;
+            }}
+          />
+          {codeReadOnly === null ? (
+            <p className="t-caption text-app-text-2" data-testid="printer-lan-code-where">
+              {codeStore ? H.printerLan.codeStoredIn[codeStore] : H.printerLan.codeStored}
+              {codeStore === "file" ? ` ${H.secretStore.fileNote}` : ""}
             </p>
-            <SecretField
-              label={H.printerLan.accessCode}
-              placeholder={H.printerLan.codePlaceholder}
-              saveLabel={H.printerLan.codeSave}
+          ) : null}
+          {setup?.access_code === "secret_store" && !firstStart ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ml-2"
               disabled={off}
-              readOnly={codeReadOnly}
-              testId="printer-lan-code"
-              onSave={async (code) => {
-                let stored = false;
-                await run(async () => {
-                  await pending.printer_lan_key_set(code);
-                  stored = true;
-                  await listenIfLinked(await pending.printer_lan_get());
+              data-testid="printer-lan-code-remove"
+              onClick={() => {
+                void run(async () => {
+                  await pending.printer_lan_key_delete();
+                  await read();
                 });
-                return stored;
               }}
-            />
-            {codeReadOnly === null ? (
-              <p className="t-caption text-app-text-2" data-testid="printer-lan-code-where">
-                {codeStore ? H.printerLan.codeStoredIn[codeStore] : H.printerLan.codeStored}
-                {codeStore === "file" ? ` ${H.secretStore.fileNote}` : ""}
-              </p>
-            ) : null}
-            {setup?.access_code === "secret_store" ? (
+            >
+              {H.printerLan.codeRemove}
+            </Button>
+          ) : null}
+        </div>
+      </Row>
+
+      <Row label={H.printerLan.certificate} top>
+        <div className="space-y-1.5">
+          <p className="t-ui min-h-7 py-[5px]" data-testid="printer-lan-trust">
+            {setup ? (H.printerLan.trust[setup.trust] ?? setup.trust) : H.printerLan.trust.unconfirmed}
+          </p>
+          {setup?.pin ? <p className="t-mono text-app-text-2">{H.printerLan.pinned(setup.pin.sha256)}</p> : null}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={off || setup?.address == null || setup.trust === "ca_file"}
+              data-testid="printer-lan-confirm"
+              onClick={() => {
+                setDeclined(false);
+                void run(async () => {
+                  const answer = await pending.printer_certificate_check();
+                  show(answer.setup);
+                  setDeclined(!answer.confirmed);
+                  if (answer.confirmed) await listenIfLinked(answer.setup);
+                });
+              }}
+            >
+              {H.printerLan.confirm}
+            </Button>
+            {setup?.pin && !firstStart ? (
               <Button
                 variant="ghost"
                 size="sm"
-                className="-ml-2"
                 disabled={off}
-                data-testid="printer-lan-code-remove"
+                data-testid="printer-lan-forget-certificate"
                 onClick={() => {
                   void run(async () => {
-                    await pending.printer_lan_key_delete();
+                    await pending.printer_certificate_forget();
                     await read();
                   });
                 }}
               >
-                {H.printerLan.codeRemove}
+                {H.printerLan.forgetCertificate}
               </Button>
             ) : null}
           </div>
-        </Row>
-
-        <Row label={H.printerLan.certificate} top>
-          <div className="space-y-1.5">
-            <p className="t-ui min-h-7 py-[5px]" data-testid="printer-lan-trust">
-              {setup ? (H.printerLan.trust[setup.trust] ?? setup.trust) : H.printerLan.trust.unconfirmed}
+          <p className="t-caption max-w-[60ch] text-app-text-2">{H.printerLan.confirmNote}</p>
+          {declined ? (
+            <p className="t-ui text-app-text-2" role="status" data-testid="printer-lan-declined">
+              {H.printerLan.notConfirmed}
             </p>
-            {setup?.pin ? <p className="t-mono text-app-text-2">{H.printerLan.pinned(setup.pin.sha256)}</p> : null}
-            <div className="flex flex-wrap gap-2">
+          ) : null}
+        </div>
+      </Row>
+
+      {setup?.watching ? (
+        <div className="space-y-1" data-testid="printer-lan-watching">
+          <p className="t-ui text-app-text-2">{H.printerLan.watching}</p>
+          {firstStart ? null : (
+            <>
               <Button
                 variant="outline"
                 size="sm"
-                disabled={off || setup?.address == null || setup.trust === "ca_file"}
-                data-testid="printer-lan-confirm"
+                disabled={off}
+                data-testid="printer-lan-stop"
                 onClick={() => {
-                  setDeclined(false);
                   void run(async () => {
-                    const answer = await pending.printer_certificate_check();
-                    show(answer.setup);
-                    setDeclined(!answer.confirmed);
-                    if (answer.confirmed) await listenIfLinked(answer.setup);
+                    await pending.printer_watch_stop();
+                    await read();
                   });
                 }}
               >
-                {H.printerLan.confirm}
+                {H.printerLan.stopListening}
               </Button>
-              {setup?.pin ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={off}
-                  data-testid="printer-lan-forget-certificate"
-                  onClick={() => {
-                    void run(async () => {
-                      await pending.printer_certificate_forget();
-                      await read();
-                    });
-                  }}
-                >
-                  {H.printerLan.forgetCertificate}
-                </Button>
-              ) : null}
-            </div>
-            <p className="t-caption max-w-[60ch] text-app-text-2">{H.printerLan.confirmNote}</p>
-            {declined ? (
-              <p className="t-ui text-app-text-2" role="status" data-testid="printer-lan-declined">
-                {H.printerLan.notConfirmed}
-              </p>
-            ) : null}
-          </div>
-        </Row>
-
-        {setup?.watching ? (
-          <div className="space-y-1" data-testid="printer-lan-watching">
-            <p className="t-ui text-app-text-2">{H.printerLan.watching}</p>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={off}
-              data-testid="printer-lan-stop"
-              onClick={() => {
-                void run(async () => {
-                  await pending.printer_watch_stop();
-                  await read();
-                });
-              }}
-            >
-              {H.printerLan.stopListening}
-            </Button>
-            <p className="t-caption text-app-text-2">{H.printerLan.stopNote}</p>
-          </div>
-        ) : null}
-        {setup?.address ? (
-          <div className="space-y-1 border-t border-app-line pt-3">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={off}
-              data-testid="printer-lan-forget"
-              onClick={() => {
-                void run(async () => {
-                  await pending.printer_lan_clear();
-                  await read();
-                });
-              }}
-            >
-              {H.printerLan.forget}
-            </Button>
-            <p className="t-caption text-app-text-2">{H.printerLan.forgetNote}</p>
-          </div>
-        ) : loaded.state === "ready" ? (
-          <p className="t-ui text-app-text-2" data-testid="printer-lan-none">
-            {H.printerLan.notSet}
-          </p>
-        ) : null}
-        {error ? <ApiErrorCard error={error} /> : null}
-      </div>
-    </>
+              <p className="t-caption text-app-text-2">{H.printerLan.stopNote}</p>
+            </>
+          )}
+        </div>
+      ) : null}
+      {firstStart ? null : setup?.address ? (
+        <div className="space-y-1 border-t border-app-line pt-3">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={off}
+            data-testid="printer-lan-forget"
+            onClick={() => {
+              void run(async () => {
+                await pending.printer_lan_clear();
+                await read();
+              });
+            }}
+          >
+            {H.printerLan.forget}
+          </Button>
+          <p className="t-caption text-app-text-2">{H.printerLan.forgetNote}</p>
+        </div>
+      ) : loaded.state === "ready" ? (
+        <p className="t-ui text-app-text-2" data-testid="printer-lan-none">
+          {H.printerLan.notSet}
+        </p>
+      ) : null}
+      {error ? <ApiErrorCard error={error} /> : null}
+    </div>
   );
 }
 
@@ -564,18 +607,16 @@ function ServiceKey({
               </p>
             ) : null}
             {link ? (
-              <Button
+              <OutsideLink
                 variant="link"
                 size="sm"
                 className="h-auto p-0 text-app-accent"
-                data-testid={`research-key-${service}-link`}
-                onClick={() => {
-                  void client.open_link(link).catch(() => undefined);
-                }}
+                testId={`research-key-${service}-link`}
+                open={() => client.open_link(link)}
               >
                 {H.research.whereKey}
                 <ExternalLink className="size-3.5" strokeWidth={1.5} aria-hidden />
-              </Button>
+              </OutsideLink>
             ) : null}
           </div>
         </>

@@ -43,7 +43,7 @@ function actions(overrides: Partial<CameraCardActions> = {}): CameraCardActions 
     fetch: vi.fn(() => Promise.resolve({ ...decoder("ready"), licence: "An invented licence text." })),
     remove: vi.fn(() => Promise.resolve(decoder("not_fetched"))),
     take: vi.fn(() => Promise.resolve({ width: 1568, height: 882, preview_png_base64: "cGljdHVyZQ==", taken_at_ms: 1 })),
-    licence: vi.fn(),
+    licence: vi.fn(() => Promise.resolve(null)),
     ...overrides,
   };
 }
@@ -113,6 +113,16 @@ describe("the camera card", () => {
     finish(decoder("ready"));
     await waitFor(() => expect(screen.getByTestId("camera-decoder-state").dataset.status).toBe("ready"));
     expect(act.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that Cisco's licence page could not be opened, with its address from the shell", async () => {
+    const answer = { kind: "internal", message: "no browser", next_step: "Open https://www.openh264.org/BINARY_LICENSE.txt in your browser." };
+    const act = actions({ licence: vi.fn(() => Promise.reject(answer)) });
+    render(<CameraCardView camera={OFF} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />);
+    fireEvent.click(screen.getByTestId("camera-licence-page"));
+    expect((await screen.findByTestId("camera-licence-page-failed")).textContent).toBe(
+      "No browser. Open https://www.openh264.org/BINARY_LICENSE.txt in your browser.",
+    );
   });
 
   it("draws the licence as plain text: markup and links stay literal", () => {

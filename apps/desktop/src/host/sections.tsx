@@ -13,7 +13,7 @@ import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import type { DoctorReport, Effort, LanPrinterStatus, LinkId, ProviderKind, ProviderSettings } from "@/lib/core";
 import { cn } from "@/lib/utils";
-import { ApiErrorCard, SimTag, StatusIcon, type StatusKind } from "@/hotend/bits";
+import { ApiErrorCard, OutsideLink, SimTag, StatusIcon, type StatusKind } from "@/hotend/bits";
 
 import { useCore, useHost, useHostStore } from "./core-context";
 import providerData from "./data/providers.json";
@@ -287,17 +287,16 @@ function KeyRow({
       </form>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <p className="t-caption text-app-text-2">{inFile ? `${H.ai.storedFile} ${H.secretStore.fileNote}` : H.ai.stored}</p>
-        <Button
+        <OutsideLink
           variant="link"
           size="sm"
           className="h-auto p-0 text-app-accent"
-          onClick={() => {
-            void client.open_link(PROVIDERS[kind].link as LinkId).catch(() => undefined);
-          }}
+          testId="key-link"
+          open={() => client.open_link(PROVIDERS[kind].link as LinkId)}
         >
           {H.ai.whereKey}
           <ExternalLink className="size-3.5" strokeWidth={1.5} aria-hidden />
-        </Button>
+        </OutsideLink>
       </div>
       {hostError ? <ApiErrorCard error={hostError} /> : null}
     </div>

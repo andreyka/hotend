@@ -34,6 +34,7 @@ export const H = {
     // The link in Settings that opens this page again.
     again: "Set up Hotend",
     printer: "Your printer",
+    plateNote: "The plate that lies on the printer. Hotend cannot slice until it is chosen.",
     computer: "This computer",
     start: "Start designing",
     example: "Open the example instead (no key needed)",
@@ -192,6 +193,10 @@ export const H = {
     save: "Save",
     saving: "Saving…",
     notSet: "No printer set up.",
+    // On the first-start page, where linking a printer is one of the things to do or leave.
+    optional: "Link your printer (optional)",
+    notNow: "Leave this empty for now if you like: the simulated X2D stays until a printer is linked, and you can link yours later in Settings, Printer and material.",
+    readsOnly: "Linking lets Hotend read the printer's status on your own network. Hotend sends the printer nothing.",
     accessCode: "Access code",
     codeSet: "Set",
     codeEnv: "Set, read from BAMBU_LAN_ACCESS_CODE",

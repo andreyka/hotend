@@ -7,12 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/host/App";
 import { H } from "@/host/strings";
 import type { CoreClient, DoctorReport, Settings } from "@/lib/core";
-import type { SearchSource, SearchSourceOption } from "@/lib/core/pending";
+import type { PrinterLanSetup, SearchSource, SearchSourceOption } from "@/lib/core/pending";
 
 import { cableBoxClient, settled } from "./cable-box";
 
 const AI_KEY = "not-a-real-key-1234";
 const SEARCH_KEY = "not-a-real-search-key";
+// An address of the range kept for documents, and a serial and a code that are no printer's.
+const PRINTER = { ip: "192.0.2.10", serial: "NOTAREALSERIAL1" };
+const ACCESS_CODE = "00000000";
 
 // The router is the window's own, one for the whole file: each test starts at its first page.
 async function toStart() {
@@ -53,7 +56,28 @@ async function firstStart(more: Partial<CoreClient> = {}) {
       chosen: one === source,
       agreed: false,
     }));
+  let lan: PrinterLanSetup = {
+    address: null,
+    trust: "unconfirmed",
+    ca_file: null,
+    pin: null,
+    access_code: "missing",
+    access_code_store: "file",
+    access_code_present: false,
+    watching: false,
+    linked: false,
+    link: null,
+  };
   const calls = {
+    printer_lan_set: vi.fn((ip: string, serial: string) => {
+      lan = { ...lan, address: { ip, serial } };
+      return Promise.resolve(lan);
+    }),
+    printer_lan_key_set: vi.fn(() => {
+      lan = { ...lan, access_code: "secret_store", access_code_present: true };
+      return Promise.resolve(null);
+    }),
+    printer_watch_start: vi.fn(),
     settings_set: vi.fn((next: Settings) => {
       settings = next;
       return Promise.resolve(null);
@@ -75,6 +99,7 @@ async function firstStart(more: Partial<CoreClient> = {}) {
     settings_get: vi.fn(() => Promise.resolve(settings)),
     provider_key_status: vi.fn(() => Promise.resolve(keys > 0)),
     research_source_options: vi.fn(() => Promise.resolve(options())),
+    printer_lan_get: vi.fn(() => Promise.resolve(lan)),
     ...calls,
     ...more,
   } as Partial<CoreClient>);
@@ -158,6 +183,71 @@ describe("Set up Hotend", () => {
     await click(start);
     expect(screen.getByTestId("home")).toBeTruthy();
     expect(calls.search_key_set).not.toHaveBeenCalled();
+  });
+
+  it("asks for the material, the plate and, if the person likes, the printer on the network", async () => {
+    const { client, calls } = await firstStart();
+    await open(client);
+    const page = screen.getByTestId("setup");
+    expect(page.textContent).toContain("Bambu Lab X2D");
+    expect(screen.getByRole("combobox", { name: H.printer.material })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: H.printer.plate })).toBeTruthy();
+    expect(page.textContent).toContain("Link your printer (optional)");
+    const later = screen.getByTestId("printer-lan-later").textContent;
+    expect(later).toContain("the simulated X2D stays until a printer is linked");
+    expect(later).toContain("Hotend sends the printer nothing.");
+    // Nothing that undoes something, and nothing was saved or started by showing the page.
+    for (const id of ["printer-lan-forget", "printer-lan-code-remove", "printer-lan-forget-certificate", "printer-lan-stop", "printer-lan-none"]) {
+      expect(screen.queryByTestId(id), id).toBeNull();
+    }
+    expect(calls.settings_set).not.toHaveBeenCalled();
+    expect(calls.printer_lan_set).not.toHaveBeenCalled();
+    expect(calls.printer_watch_start).not.toHaveBeenCalled();
+  });
+
+  it("says that the page about AI keys could not be opened, with its address from the shell", async () => {
+    const answer = { kind: "internal", message: `no browser ${"x".repeat(900)}`, next_step: "Open https://console.anthropic.com/settings/keys in your browser." };
+    const { client } = await firstStart({ open_link: vi.fn(() => Promise.reject(answer)) } as unknown as Partial<CoreClient>);
+    await open(client);
+    await click(screen.getByTestId("key-link"));
+    const said = screen.getByTestId("key-link-failed");
+    expect(said.textContent).toContain("Open https://console.anthropic.com/settings/keys in your browser.");
+    expect(said.textContent?.length).toBeLessThan(400);
+    // Text to copy, not another link that could fail.
+    expect(said.querySelectorAll("a")).toHaveLength(0);
+  });
+
+  it("links a printer on the page and sends the code once", async () => {
+    const { client, calls } = await firstStart();
+    const view = await open(client);
+    fireEvent.change(screen.getByTestId("printer-lan-ip"), { target: { value: PRINTER.ip } });
+    fireEvent.change(screen.getByTestId("printer-lan-serial"), { target: { value: PRINTER.serial } });
+    expect(screen.getByTestId("setup-unsaved")).toBeTruthy();
+    await click(screen.getByTestId("printer-lan-save"));
+    expect(calls.printer_lan_set).toHaveBeenCalledWith(PRINTER.ip, PRINTER.serial);
+    expect(screen.queryByTestId("setup-unsaved")).toBeNull();
+    fireEvent.change(screen.getByTestId("printer-lan-code-field"), { target: { value: ACCESS_CODE } });
+    expect(screen.getByTestId("setup-unsaved")).toBeTruthy();
+    await click(screen.getByTestId("printer-lan-code-save"));
+    expect(calls.printer_lan_key_set).toHaveBeenCalledWith(ACCESS_CODE);
+    expect(view.container.innerHTML).not.toContain(ACCESS_CODE);
+    expect(screen.getByTestId("printer-lan-code").textContent).toBe(H.printerLan.codeSet);
+    expect(screen.queryByTestId("printer-lan-code-remove")).toBeNull();
+  });
+
+  it("says what is wrong with an address in the card, and lets the person start all the same", async () => {
+    const refusal = { kind: "invalid_input", message: "This is not an address on a local network.", next_step: "Read it from the printer's screen." };
+    const { client } = await firstStart({ printer_lan_set: vi.fn(() => Promise.reject(refusal)) } as unknown as Partial<CoreClient>);
+    await open(client);
+    await saveAiKey();
+    fireEvent.change(screen.getByTestId("printer-lan-ip"), { target: { value: PRINTER.ip } });
+    fireEvent.change(screen.getByTestId("printer-lan-serial"), { target: { value: PRINTER.serial } });
+    await click(screen.getByTestId("printer-lan-save"));
+    expect(screen.getByTestId("printer-lan").textContent).toContain(refusal.message);
+    const start = screen.getByTestId<HTMLButtonElement>("setup-start");
+    expect(start.disabled).toBe(false);
+    await click(start);
+    expect(screen.getByTestId("home")).toBeTruthy();
   });
 
   it("opens again from Settings, and that changes no setting", async () => {

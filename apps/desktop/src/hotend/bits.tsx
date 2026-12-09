@@ -20,9 +20,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { ApiError } from "@/lib/core";
+import { toApiError, type ApiError } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
+import { plainLine, sentence } from "./format";
 import { S } from "./strings";
 
 export type StatusKind = "ok" | "fact" | "note" | "problem" | "question" | "skipped" | "busy" | "history" | "sim" | "none";
@@ -190,6 +191,45 @@ export function ErrorCard({
         <ErrorDetails code={code} raw={raw} />
       </div>
     </div>
+  );
+}
+
+/**
+ * A button that opens a page in the person's browser. The window names the page and the
+ * shell holds its address; when the browser could not be opened the shell's answer says so
+ * and carries the address, shown as plain text that can be selected and copied.
+ */
+export function OutsideLink({
+  open,
+  testId,
+  children,
+  ...button
+}: {
+  open(): Promise<unknown>;
+  testId: string;
+  children: ReactNode;
+} & Pick<React.ComponentProps<typeof Button>, "variant" | "size" | "className">) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const go = async () => {
+    setFailed(null);
+    try {
+      await open();
+    } catch (thrown) {
+      const error = toApiError(thrown);
+      setFailed([error.message, error.next_step].filter(Boolean).map((text) => sentence(plainLine(text, 300))).join(" "));
+    }
+  };
+  return (
+    <>
+      <Button type="button" {...button} data-testid={testId} onClick={() => void go()}>
+        {children}
+      </Button>
+      {failed !== null ? (
+        <p role="alert" className="t-caption min-w-0 basis-full break-words text-app-text-2 select-text" data-testid={`${testId}-failed`}>
+          {failed}
+        </p>
+      ) : null}
+    </>
   );
 }
 

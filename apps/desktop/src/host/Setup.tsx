@@ -15,8 +15,8 @@ import { S } from "@/hotend/strings";
 import { BrandMark } from "./BrandMark";
 import { useCore, useHost, useHostStore } from "./core-context";
 import { failedRequired } from "./health";
-import { ResearchChoice } from "./pending-sections";
-import { AiSection, Card, firstModel, healthCounts, HealthRows, MaterialSelect, PrinterIntro, Row } from "./sections";
+import { PrinterLanFields, ResearchChoice } from "./pending-sections";
+import { AiSection, Card, firstModel, healthCounts, HealthRows, MaterialSelect, PlateSelect, PrinterIntro, Row } from "./sections";
 import { H } from "./strings";
 
 export function Setup() {
@@ -33,7 +33,8 @@ export function Setup() {
   const [provider, setProvider] = useState<ProviderSettings | null>(null);
   const [stored, setStored] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<"start" | "example" | null>(null);
-  const [unsaved, setUnsaved] = useState(false);
+  const [searchUnsaved, setSearchUnsaved] = useState(false);
+  const [printerUnsaved, setPrinterUnsaved] = useState(false);
 
   useEffect(() => {
     void store.getState().checkComputer();
@@ -87,7 +88,7 @@ export function Setup() {
         </Card>
 
         <Card title={H.setup.research}>
-          <ResearchChoice builtInReason={builtInReason} providerKey={settings?.provider?.kind ?? null} onUnsaved={setUnsaved} />
+          <ResearchChoice builtInReason={builtInReason} providerKey={settings?.provider?.kind ?? null} onUnsaved={setSearchUnsaved} />
           <p className="t-caption text-app-text-2">{H.setup.researchLater}</p>
         </Card>
 
@@ -96,6 +97,15 @@ export function Setup() {
           <Row label={H.printer.material}>
             <MaterialSelect />
           </Row>
+          <Row label={H.printer.plate} top>
+            <div className="space-y-1.5">
+              <PlateSelect />
+              <p className="t-caption max-w-[60ch] text-app-text-2">{H.setup.plateNote}</p>
+            </div>
+          </Row>
+          <div className="border-t border-app-line pt-3">
+            <PrinterLanFields firstStart onUnsaved={setPrinterUnsaved} />
+          </div>
         </Card>
 
         <Card
@@ -126,7 +136,7 @@ export function Setup() {
               {missing}
             </p>
           ) : null}
-          {unsaved ? (
+          {searchUnsaved || printerUnsaved ? (
             <p className="t-ui text-app-text-2" data-testid="setup-unsaved">
               {H.setup.unsaved}
             </p>

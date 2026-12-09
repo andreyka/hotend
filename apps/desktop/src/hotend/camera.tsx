@@ -24,7 +24,7 @@ import {
 import { useCore, useHost } from "@/host/core-context";
 import { H } from "@/host/strings";
 
-import { ApiErrorCard, StatusIcon } from "./bits";
+import { ApiErrorCard, OutsideLink, StatusIcon } from "./bits";
 import { useHotend } from "./context";
 
 const CARD = "rounded-card border border-app-line bg-app-raised p-4";
@@ -51,7 +51,7 @@ export type CameraCardActions = {
   remove(): Promise<CameraDecoder>;
   take(): Promise<CameraPicture>;
   /** Opens Cisco's licence page in the browser. */
-  licence(): void;
+  licence(): Promise<unknown>;
 };
 
 /** The camera card: the switch, the AI check, the decoder, a picture now. */
@@ -180,9 +180,9 @@ export function CameraCardView({
               <summary className="cursor-default text-app-text-2">{H.camera.licence}</summary>
               <div className="space-y-2 pt-2">
                 <p className="max-w-[68ch] text-app-text-2">{H.camera.patent}</p>
-                <Button variant="outline" size="sm" onClick={() => actions.licence()} data-testid="camera-licence-page">
+                <OutsideLink variant="outline" size="sm" testId="camera-licence-page" open={() => actions.licence()}>
                   {H.camera.licencePage}
-                </Button>
+                </OutsideLink>
                 {licenceText ? (
                   <div className="space-y-1" data-testid="camera-licence-fetched">
                     <p className="text-app-text-2">{H.camera.licenceFetched}</p>
@@ -288,7 +288,7 @@ export function CameraCard() {
     fetch: () => client.camera_decoder_fetch(),
     remove: () => client.camera_decoder_remove(),
     take: () => client.camera_take_picture(),
-    licence: () => void client.open_link("openh264_licence").catch(() => undefined),
+    licence: () => client.open_link("openh264_licence"),
   };
   return (
     <CameraCardView camera={cameraOf(settings)} decoder={decoder} provider={settings?.provider ?? null} linked={linked} actions={actions} />

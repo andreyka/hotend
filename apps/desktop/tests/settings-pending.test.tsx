@@ -445,6 +445,20 @@ describe("Settings, Web research", () => {
     await click(button("research-key-keenable-link"));
     // The window names the link; the shell holds the address.
     expect(open).toHaveBeenCalledWith("keenable_keys");
+    expect(screen.queryByTestId("research-key-keenable-link-failed")).toBeNull();
+    // A browser that cannot be opened is said, with the address of the shell's answer.
+    open.mockRejectedValueOnce({
+      kind: "internal",
+      message: "the system browser could not be opened: nothing opens a link here",
+      next_step: "Open https://docs.keenable.ai/api-keys in your browser.",
+    });
+    await click(button("research-key-keenable-link"));
+    expect(screen.getByTestId("research-key-keenable-link-failed").textContent).toBe(
+      "The system browser could not be opened: nothing opens a link here. Open https://docs.keenable.ai/api-keys in your browser.",
+    );
+    // The next click that works takes the words away.
+    await click(button("research-key-keenable-link"));
+    expect(screen.queryByTestId("research-key-keenable-link-failed")).toBeNull();
   });
 
   it("puts the button that turns research on after the key", async () => {

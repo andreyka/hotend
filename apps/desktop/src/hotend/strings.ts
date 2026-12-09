@@ -1157,7 +1157,8 @@ export const S = {
     connecting: "Connecting to the printer…",
     notConnected: (why: string) => (why ? `Not connected: ${why}` : "Not connected."),
     finished: "Finished",
-    failed: "Failed",
+    // The printer's own last state, not the state of the connection.
+    failed: "Connected. The printer says its last print did not finish.",
     problem: (text: string) => `The printer reports: \u201c${text}\u201d`,
     fromPrinter: "From the printer\u2019s own reports. Hotend sends it nothing.",
   },
