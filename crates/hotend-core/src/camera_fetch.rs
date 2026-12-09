@@ -5,9 +5,11 @@
 //! sends no cookie or key, and reads each answer under a byte cap. The packed library must
 //! have the size and SHA-256 pinned here; it is unpacked (bzip2) under a cap of its own, and
 //! the unpacked file's SHA-256 must be the one `crate::camera` pins, which decides, before
-//! anything is written. Cisco's licence must be plain text. Both files are then written
-//! whole (a new file renamed into place) into `<data>/codecs/openh264/`, the licence first,
-//! so a library that is there has its licence beside it.
+//! anything is written. Cisco's licence must be plain text (UTF-8, else Windows-1252) and is
+//! kept exactly as served. Both files are then written whole (a new file renamed into place)
+//! into `<data>/codecs/openh264/`, the licence first, so a library that is there has its
+//! licence beside it; when the library cannot be written and none was there before, the
+//! licence is taken away again, so nothing of that fetch is kept.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -111,7 +113,9 @@ async fn fetch_from(data: &DataDir, source: Source) -> Result<(), FetchError> {
         .timeout(ANSWER_FOR)
         .build()
         .map_err(|_| FetchError::Unreachable)?;
-    let licence = plain_text(get(&client, &source.licence, MAX_LICENCE).await?)?;
+    // Kept as served, byte for byte; read only to see that it is plain text.
+    let licence = get(&client, &source.licence, MAX_LICENCE).await?;
+    plain_text(&licence)?;
     let packed = get(&client, &source.library, source.packed_size).await?;
     if packed.len() as u64 != source.packed_size || sha256_hex(&packed) != source.packed_sha256 {
         return Err(FetchError::Differs);
@@ -123,8 +127,14 @@ async fn fetch_from(data: &DataDir, source: Source) -> Result<(), FetchError> {
             return Err(FetchError::Differs);
         }
         std::fs::create_dir_all(&dir).map_err(|_| FetchError::Write)?;
-        write_whole(&dir, LICENCE_FILE, licence.as_bytes())?;
-        write_whole(&dir, OPENH264_FILE, &library)
+        let had_library =
+            std::fs::symlink_metadata(dir.join(OPENH264_FILE)).is_ok_and(|meta| meta.is_file());
+        write_whole(&dir, LICENCE_FILE, &licence)?;
+        let written = write_whole(&dir, OPENH264_FILE, &library);
+        if written.is_err() && !had_library {
+            let _ = std::fs::remove_file(dir.join(LICENCE_FILE));
+        }
+        written
     })
     .await
     .map_err(|_| FetchError::Write)?
@@ -171,10 +181,33 @@ fn unpack(packed: &[u8]) -> Result<Vec<u8>, FetchError> {
     Ok(library)
 }
 
-/// The licence as text: UTF-8, not empty, not a web page, no control characters but line
-/// breaks and tabs.
-fn plain_text(bytes: Vec<u8>) -> Result<String, FetchError> {
-    let text = String::from_utf8(bytes).map_err(|_| FetchError::Licence)?;
+/// The characters Windows-1252 puts at 0x80 to 0x9F where Latin-1 has control characters;
+/// the five places it leaves empty stay controls, which plain text refuses.
+const WINDOWS_1252: [char; 32] = [
+    '\u{20AC}', '\u{81}', '\u{201A}', '\u{192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{2C6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8D}', '\u{17D}', '\u{8F}',
+    '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}', '\u{17E}', '\u{178}',
+];
+
+/// Bytes read as Windows-1252: Latin-1 but for 0x80 to 0x9F.
+fn from_windows_1252(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|&b| match b {
+            0x80..=0x9F => WINDOWS_1252[usize::from(b - 0x80)],
+            _ => char::from(b),
+        })
+        .collect()
+}
+
+/// The licence as text: UTF-8, else Windows-1252; not empty, not a web page, no control
+/// characters but line breaks and tabs.
+fn plain_text(bytes: &[u8]) -> Result<String, FetchError> {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => from_windows_1252(bytes),
+    };
     let plain = !text.trim().is_empty()
         && !text.trim_start().starts_with('<')
         && text
@@ -207,7 +240,7 @@ pub fn licence_text(data: &DataDir) -> Option<String> {
     if !meta.is_file() || meta.len() > MAX_LICENCE {
         return None;
     }
-    plain_text(std::fs::read(path).ok()?).ok()
+    plain_text(&std::fs::read(path).ok()?).ok()
 }
 
 #[cfg(test)]
@@ -222,8 +255,8 @@ mod tests {
 
     use super::*;
 
-    const LICENCE: &str = "About The Cisco-Provided Binary of OpenH264 Video Codec\n\
-                           A licence a test stands in for.\n";
+    const LICENCE: &str = "Terms a test stands in for\n\
+                           Invented words, nobody's licence.\n";
 
     /// A file standing in for the library; not Cisco's, so the tests pin its own hash.
     fn library() -> Vec<u8> {
@@ -528,18 +561,54 @@ mod tests {
 
     #[test]
     fn the_licence_must_be_plain_text() {
-        assert!(plain_text(LICENCE.as_bytes().to_vec()).is_ok());
-        assert_eq!(plain_text(Vec::new()), Err(FetchError::Licence));
-        assert_eq!(plain_text(b"  \n".to_vec()), Err(FetchError::Licence));
+        assert!(plain_text(LICENCE.as_bytes()).is_ok());
+        assert_eq!(plain_text(b""), Err(FetchError::Licence));
+        assert_eq!(plain_text(b"  \n"), Err(FetchError::Licence));
+        assert_eq!(plain_text(b"<html>moved</html>"), Err(FetchError::Licence));
+        assert_eq!(plain_text(b"text\x00more"), Err(FetchError::Licence));
+        // A place Windows-1252 leaves empty is a control character, as in Latin-1.
+        assert_eq!(plain_text(b"text \x81 more"), Err(FetchError::Licence));
+    }
+
+    /// Invented words with curly quotes, a dash and a copyright sign.
+    const CURLY: &str = "\u{2018}Ours\u{2019} \u{2014} \u{201C}made up\u{201D} \u{A9} 2026\n";
+
+    #[test]
+    fn a_licence_reads_as_utf_8_or_else_as_windows_1252() {
+        assert_eq!(plain_text(CURLY.as_bytes()).unwrap(), CURLY);
+        let windows: &[u8] = b"\x91Ours\x92 \x97 \x93made up\x94 \xA9 2026\n";
+        assert_eq!(plain_text(windows).unwrap(), CURLY);
+        assert_eq!(from_windows_1252(b"\x80\x9F\xE9"), "\u{20AC}\u{178}\u{E9}");
+    }
+
+    #[tokio::test]
+    async fn a_licence_in_windows_1252_is_kept_byte_for_byte_and_shown_as_text() {
+        let setup = setup();
+        let packed = packed(&library());
+        let windows: &[u8] = b"\x91Ours\x92 \x97 \x93made up\x94 \xA9 2026\n";
+        let server = serve(Answer::ok(&packed), Answer::ok(windows)).await;
+        fetch_from(&setup.data, server.source(&packed))
+            .await
+            .unwrap();
+        let dir = decoder_dir(&setup.data);
+        assert_eq!(std::fs::read(dir.join(LICENCE_FILE)).unwrap(), windows);
+        assert_eq!(licence_text(&setup.data).unwrap(), CURLY);
+    }
+
+    #[tokio::test]
+    async fn a_first_fetch_whose_library_cannot_be_written_keeps_no_licence() {
+        let setup = setup();
+        let dir = decoder_dir(&setup.data);
+        // A folder where the library would go: the rename onto it fails.
+        std::fs::create_dir_all(dir.join(OPENH264_FILE)).unwrap();
+        let packed = packed(&library());
+        let server = serve(Answer::ok(&packed), Answer::ok(LICENCE.as_bytes())).await;
         assert_eq!(
-            plain_text(b"<html>moved</html>".to_vec()),
-            Err(FetchError::Licence)
+            fetch_from(&setup.data, server.source(&packed)).await,
+            Err(FetchError::Write)
         );
-        assert_eq!(
-            plain_text(b"text\x00more".to_vec()),
-            Err(FetchError::Licence)
-        );
-        assert_eq!(plain_text(vec![0xff, 0xfe]), Err(FetchError::Licence));
+        assert_eq!(entries(&setup), [OPENH264_FILE]);
+        assert!(!dir.join(LICENCE_FILE).exists());
     }
 
     #[test]

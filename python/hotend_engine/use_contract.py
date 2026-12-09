@@ -434,6 +434,28 @@ def characteristic_state(item: Any, requirements: dict, checks: list[dict], spec
     return CANNOT_CHECK, None, "nothing checks it: say so to the maker"
 
 
+def read_joints(use: Any, card: Any, requirements: dict) -> Any:
+    """A version written before fits named their joint: where a claim's only fit form names a
+    joint and the proof is a fit with none named, the proof is read as that joint, so a lid's
+    own snap keeps its tick and pegs offered as the lid get the plain sentence. Never on a
+    write by the assistant (`check_use_required`), which must name the joint."""
+    if card is None:
+        return use
+    wanted = {c.id: c for c in card.required + card.optional}
+    changed = []
+    for item in use.characteristics:
+        claim = wanted.get(item.id)
+        requirement = requirements.get(item.proof.requirement) if item.proof.requirement else None
+        joints = [form.aspect for form in (claim.proof_forms if claim else ())
+                  if form.requirement == "fit"]
+        if (requirement is not None and requirement.kind == "fit" and item.proof.aspect is None
+                and len(joints) == 1 and joints[0] is not None):
+            proof = item.proof.model_copy(update={"aspect": joints[0]})
+            item = item.model_copy(update={"proof": proof})
+        changed.append(item)
+    return use.model_copy(update={"characteristics": tuple(changed)})
+
+
 def contract_rows(use: Any, family: str, checks: list[dict], specs: dict, contract: Any,
                   test_pieces: Any) -> tuple[list[dict], list[dict]]:
     """(characteristics, caveats) of a use brief written as the use contract."""
@@ -442,6 +464,7 @@ def contract_rows(use: Any, family: str, checks: list[dict], specs: dict, contra
 
     requirements = {r.id: r for r in contract.requirements} if contract is not None else {}
     card = card_for(use.kind)
+    use = read_joints(use, card, requirements)
     rows = []
     retired = retired_ids(use.kind)
     for item in use.characteristics:

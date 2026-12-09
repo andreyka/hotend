@@ -218,3 +218,25 @@ def test_the_card_text_teaches_the_split_to_the_assistant():
     assert "board_fits" not in text
     moves = kinds.card_text(kinds.card_for("articulated"))
     assert "aspect hinge: a peg_hole fit" in moves
+
+
+def test_a_stored_bare_fit_reads_as_the_joint_the_claim_names(tmp_path):
+    from hotend_engine.errors import ModelError
+    from hotend_engine.model import check_use_required
+
+    def stored(fit: str) -> dict:
+        return {"kind": "enclosure", "characteristics": [
+            {"id": "lid_closes", "what": "The lid closes", "feature": "lid",
+             "proof": {"requirement": fit}}]}
+
+    model = load(tmp_path, stored("snaps"))
+    rows = rows_of(model, [met("snaps")])
+    assert rows["lid_closes"]["state"] == CHECKED
+    assert rows["lid_closes"]["proof"]["aspect"] == "lid"
+    model = load(tmp_path, stored("pegs"))
+    rows = rows_of(model, [met("pegs")])
+    assert rows["lid_closes"]["state"] == NOT_CHECKED
+    assert rows["lid_closes"]["next"].startswith("this is the fit of a peg in its hole, not of")
+    # A write by the assistant must name the joint.
+    with pytest.raises(ModelError, match="lid_closes"):
+        check_use_required(load(tmp_path, stored("snaps")), "PETG")

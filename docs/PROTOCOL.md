@@ -1354,7 +1354,10 @@ A card may split a claim an earlier card had (`hotend_fit.kinds.RETIRED`: the en
 `plug_reaches`; the holder's `fits` into `room` and `goes_in`). A stored `USE` that still
 declares one is read, never refused: the old claim is `not_checked` whatever its proof reads,
 with a step that says what replaced it, and the card's claims it leaves out are `not_checked`
-too, each with the card's print question as its step (not `not_declared`).
+too, each with the card's print question as its step (not `not_declared`). On every build
+but a write by the assistant, a proof by a `fit` with no aspect, for a claim whose only `fit`
+form names a joint, is read as that joint (a stored snap-lid fit keeps the lid checked; pegs
+get the plain sentence); a write by the assistant must name the joint.
 
 The state of a characteristic comes from its proof alone, the same for every kind:
 - a requirement: `checked` when its row reads as met and nothing under it is a guess (not the
