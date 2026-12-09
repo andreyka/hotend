@@ -1,10 +1,16 @@
 # Installing Hotend on Windows
 
-Hotend's Setup for Windows installs Hotend for one person, without administrator rights. It
-is written and its parts are tested, but Setup itself has not yet run on a PC: until it has,
-read this page as what it is built to do. After that first run it will have been tried on
-one PC only. There is no published Setup file yet; it is built from this repository
-(`scripts/installer/hotend-setup.iss`, after `scripts/installer/build-payload.sh`).
+Hotend's Setup for Windows installs Hotend for one person, without administrator rights. The
+file is about 340 MB. It is built from this repository (`scripts/installer/hotend-setup.iss`,
+after `scripts/installer/build-payload.sh`) and will be on the repository's releases page with
+the first release.
+
+What has been tried, so far on one PC with Windows 11 only: a first installation, with and
+without the download of Bambu Studio; Setup run again over an installed Hotend, with a later
+build of the same version; the window from the Start menu; and slicing a small part inside
+the distribution, in PLA and in TPU. Not yet tried: updating from one release to the next,
+uninstalling, and Windows 10. Where this page speaks of those it says what Setup is built to
+do.
 
 ## What you need
 
@@ -56,11 +62,25 @@ Ubuntu's packages are updated only when Setup runs, not in between.
 
 ## Setup is not signed
 
-Setup carries no code signature. When you open it, Windows may show "Windows protected your
-PC"; choose More info, then Run anyway. Your browser may also warn about the download. Run
-Setup only if you got it from a place you trust.
+Setup carries no code signature, so nothing but its SHA-256 tells you that the file is the
+one that was published. Compare it before you open Setup. In PowerShell, in the folder of the
+download:
+
+```powershell
+Get-FileHash .\Hotend-Setup-0.1.0.exe -Algorithm SHA256
+```
+
+The result must be the SHA-256 the release states; capital and small letters do not matter.
+If it differs, delete the file.
+
+When you open Setup, Windows may show "Windows protected your PC"; choose More info, then Run
+anyway. Your browser may also warn about the download. Run Setup only if you got it from a
+place you trust.
 
 ## Updating
+
+Not yet tried from one release to the next (a later build of the same version has been
+installed over an earlier one).
 
 Run a newer Setup. It updates Hotend in place and keeps the distribution, your projects and
 your settings. Before it changes anything it checks that Hotend is not running (close Hotend
@@ -68,6 +88,9 @@ and its jobs when it asks) and stops the distribution. A Setup older than the in
 Hotend changes nothing.
 
 ## Uninstalling
+
+Not yet tried on a PC. If what you made matters to you, save a copy first when Uninstall
+offers it.
 
 Use Windows' Settings, Apps, Installed apps, Hotend, Uninstall. Uninstall then asks whether to
 delete Hotend's distribution:

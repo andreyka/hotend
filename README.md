@@ -46,8 +46,8 @@ becoming CAD or slicer experts.
 ## Status
 
 Early, and honest about it. Hotend runs from a checkout on Linux and on Windows through
-WSL2. A Setup for Windows is written ([`docs/INSTALL.md`](docs/INSTALL.md)) but has not been
-published or yet run on a PC.
+WSL2, and on Windows from its own Setup ([`docs/INSTALL.md`](docs/INSTALL.md)), which has been
+run on one PC so far. Updating to a later release and uninstalling have not been tried.
 
 **Works today**
 
@@ -199,7 +199,7 @@ published or yet run on a PC.
 
 **Not built**
 
-- An installer. The application runs from a checkout only.
+- An installer for Linux or macOS. There the application runs from a checkout only.
 - Control of a real printer. Prints are handed to Bambu Connect (Windows and macOS) or
   written to a folder, and you start them yourself.
 - Delivery for printers other than the Bambu Lab X2D. A Prusa profile can be sliced; its
@@ -225,9 +225,26 @@ build may not rebuild in an older one.
 ## Install on Windows
 
 Setup installs Hotend for one person inside its own WSL distribution, says first what it
-downloads and from whom, and puts Hotend in the Start menu. What it does, what it needs, how
-to update and uninstall, and where the licences are: [`docs/INSTALL.md`](docs/INSTALL.md).
-It has not been published or yet run on a PC.
+downloads and from whom, and puts Hotend in the Start menu.
+
+You need:
+
+- Windows 11, or Windows 10 version 2004 or later, on a 64-bit Intel or AMD processor;
+- the Windows Subsystem for Linux (WSL) 2.4.4 or later: `wsl --version` shows it,
+  `wsl --install --no-distribution` installs it and `wsl --update` updates it;
+- about 8 GB free on the drive of your user folder, and an internet connection.
+
+Setup will be on this repository's releases page with the first release; until then it can
+be built from a checkout. It is not signed, so Windows may warn when you open it. Before you
+run it, compare its SHA-256 with the one the release states:
+
+```powershell
+Get-FileHash .\Hotend-Setup-0.1.0.exe -Algorithm SHA256
+```
+
+What Setup does step by step, how to update and uninstall, where your key is kept, what to do
+when the window does not open, and where the licences are:
+[`docs/INSTALL.md`](docs/INSTALL.md).
 
 ## Quick start (Linux or WSL2, Ubuntu 24.04)
 
@@ -284,7 +301,7 @@ PrusaSlicer put your settings under
 (`docs/PROTOCOL.md`, section 6); without them a generic demo profile is used, and the result
 says so.
 
-The desktop application, from the checkout (there is no installer):
+The desktop application, from the checkout:
 
 ```bash
 cd apps/desktop

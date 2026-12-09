@@ -33,8 +33,8 @@
 ; whether to save a copy first; it deletes only the distribution whose identifier Setup
 ; recorded, and keeps Setup's registry key as long as the distribution is kept.
 ;
-; To verify at the first compile: WSL_UTF8=1 makes wsl.exe print UTF-8, which
-; ExecAndLogOutput and ExecAndCaptureOutput then read as plain text.
+; WSL_UTF8=1 makes wsl.exe print UTF-8 instead of UTF-16, so that ExecAndLogOutput and
+; ExecAndCaptureOutput read its output as plain text.
 
 #ifndef Version
   #error Pass /DVersion=<x.y.z>
