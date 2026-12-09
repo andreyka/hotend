@@ -25,7 +25,10 @@
 #      (<target directory>/payload-build) so that everyday builds keep theirs;
 #   5. writes hotend-payload.json, which says which version this is, last;
 #   6. packs the staging folder into hotend-payload-<version>-<commit>.tar.gz, owned by
-#      root, with fixed dates and order, and writes its SHA-256 beside it.
+#      root, with fixed dates and order, and writes its SHA-256 beside it;
+#   7. unpacks that archive as Setup would and slices a small part with it and the real
+#      Bambu Studio (prove_payload.py). Only then is there a proof beside the archive, and
+#      without one the archive is deleted and no Setup can be compiled from it.
 #
 # The layout, as it lands in /opt/hotend:
 #   bin/                        hotend-desktop, hotend and the helper programs
@@ -242,9 +245,17 @@ chmod 0644 "$STAGE/hotend-payload.json"
 say "== archive"
 find "$STAGE" -type d -exec chmod 0755 {} +
 python3 "$HERE/check_payload_tree.py" "$STAGE"
-rm -f "$OUT/$NAME.tar.gz" "$OUT/$NAME.tar.gz.sha256"
+rm -f "$OUT/$NAME.tar.gz" "$OUT/$NAME.tar.gz.sha256" "$OUT/$NAME.tar.gz.proof"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SERIAL" \
   --format=gnu -C "$STAGE" -cf - . | gzip -n -6 >"$OUT/$NAME.tar.gz"
 (cd "$OUT" && sha256sum "$NAME.tar.gz" >"$NAME.tar.gz.sha256")
+
+say "== a real slice through the payload"
+if ! python3 "$HERE/prove_payload.py" "$OUT/$NAME.tar.gz" --slicer "$HOTEND_SLICER_TREE" \
+  --counter-proof; then
+  rm -f "$OUT/$NAME.tar.gz" "$OUT/$NAME.tar.gz.sha256" "$OUT/$NAME.tar.gz.proof"
+  say "build-payload: this payload cannot slice; its archive is deleted"
+  exit 1
+fi
 say "build-payload: $OUT/$NAME.tar.gz ($(du -h "$OUT/$NAME.tar.gz" | cut -f1))"
 cat "$OUT/$NAME.tar.gz.sha256"

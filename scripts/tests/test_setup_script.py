@@ -159,6 +159,8 @@ def test_no_line_starts_with_a_hash_that_is_not_a_preprocessor_directive():
         "#define",
         "#ifndef",
         "#ifdef",
+        "#if ",
+        "#expr ",
         "#endif",
         "#else",
         "#error",

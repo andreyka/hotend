@@ -48,6 +48,21 @@
 #ifndef Repo
   #error Pass /DRepo=<checkout>
 #endif
+; Only the archive that prove_payload.py sliced with becomes a Setup: its proof lies beside
+; it, and the first line is the archive's SHA-256.
+#define ProofFile Payload + ".proof"
+#if !FileExists(ProofFile)
+  #error This payload has no proof (<payload>.proof); build it with build-payload.sh
+#endif
+#if GetSHA256OfFile(Payload) != PayloadSha256
+  #error The payload is not the file /DPayloadSha256 names
+#endif
+#define ProofHandle FileOpen(ProofFile)
+#define ProvenSha256 FileRead(ProofHandle)
+#expr FileClose(ProofHandle)
+#if ProvenSha256 != PayloadSha256
+  #error The proof beside this payload is for another archive
+#endif
 
 #define Distro "Hotend"
 #define SetupKey "Software\Hotend"
