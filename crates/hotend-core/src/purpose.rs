@@ -683,6 +683,11 @@ fn aspect_words(aspect: &str) -> &'static str {
         "way_out" => "the way out",
         "keep_outs" => "the openings kept free",
         "room" => "the room around the thing",
+        "insertion" => "the way in",
+        "lid" => "the joint that holds the lid",
+        "mount" => "the joint it mounts by",
+        "seat" => "the joint it sits in",
+        "hinge" => "the hinge",
         _ => "an aspect this Hotend does not know",
     }
 }
@@ -857,6 +862,19 @@ pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;
+
+    /// Every aspect a proof may name has plain words; none reads as one Hotend does not know.
+    #[test]
+    fn every_aspect_has_plain_words() {
+        for aspect in crate::engine::USE_ASPECTS {
+            let words = aspect_words(aspect);
+            assert!(
+                !words.contains("does not know") && !words.contains('_'),
+                "{aspect}"
+            );
+        }
+        assert_eq!(aspect_words("insertion"), "the way in");
+    }
 
     fn note(id: &str, url: &str) -> ResearchNote {
         ResearchNote {

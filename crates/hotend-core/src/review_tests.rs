@@ -87,6 +87,37 @@ fn the_cards_give_the_views_and_what_to_look_for() {
     );
 }
 
+/// The enclosure card splits "the board fits": the reviewer is asked to look for the way in,
+/// a lid held by its own joint and room for the plugs, and a print report asks about each
+/// new claim; the old claim has no question any more.
+#[test]
+fn the_enclosure_review_lists_the_split_claims() {
+    let (_, look_for) = card_review("enclosure");
+    for wanted in [
+        "a way for the board to go in past the walls",
+        "a lid held by a snap, hook or screw joint, not by pegs alone",
+        "room for every plug to go fully in",
+        "mounts under every hole of the board",
+    ] {
+        assert!(
+            look_for.iter().any(|line| line == wanted),
+            "{wanted}: {look_for:?}"
+        );
+    }
+    for id in [
+        "board_room",
+        "board_goes_in",
+        "mounts_align",
+        "lid_closes",
+        "plug_reaches",
+    ] {
+        assert!(card_question("enclosure", id).is_some(), "{id}");
+    }
+    assert_eq!(card_question("enclosure", "board_fits"), None);
+    assert_eq!(card_question("holder", "fits"), None);
+    assert!(card_question("holder", "goes_in").is_some());
+}
+
 /// The input is what the version is: its use table, the pictures, its card's lines, its
 /// checks and its parameters with the model's words quoted on one line. Nothing else of the
 /// stored result is in it, the scored set's marker least of all.

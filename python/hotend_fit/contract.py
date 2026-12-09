@@ -521,11 +521,21 @@ MAX_USE_CHARACTERISTICS = 12
 MAX_USE_CAVEATS = 12
 # The aspects of a requirement a proof may name, by requirement kind: one answer of the
 # requirement's rows each (hotend_engine.use_brief reads them). Without an aspect a proof
-# reads the requirement's own `met`.
+# reads the requirement's own `met`. A fit's aspect is the joint it is: it counts only when
+# the fit's card makes that joint (FIT_JOINTS); a fit is always between two printed parts.
 USE_ASPECTS: dict[str, tuple[str, ...]] = {
-    "reference_fit": ("hold", "way_out", "keep_outs", "room"),
+    "reference_fit": ("hold", "way_out", "insertion", "keep_outs", "room"),
+    "fit": ("lid", "mount", "seat", "hinge"),
 }
-UseAspect = Literal["hold", "way_out", "keep_outs", "room"]
+UseAspect = Literal["hold", "way_out", "insertion", "keep_outs", "room", "lid", "mount", "seat",
+                    "hinge"]
+# The feature cards that make each joint a fit's aspect names.
+FIT_JOINTS: dict[str, tuple[str, ...]] = {
+    "lid": ("snap_lid", "screw_boss", "snap_hook", "standoff"),
+    "mount": ("standoff", "screw_boss"),
+    "seat": ("peg_hole", "snap_hook"),
+    "hinge": ("peg_hole",),
+}
 
 
 def _plain(value: str | None, what: str) -> None:

@@ -288,7 +288,17 @@ pub const CHARACTERISTIC_STATES: [&str; 10] = [
 /// How a characteristic is proven.
 pub const PROOF_KINDS: [&str; 4] = ["requirement", "test_piece", "measure", "cannot_check"];
 /// The aspects of a requirement a proof may name.
-pub const USE_ASPECTS: [&str; 4] = ["hold", "way_out", "keep_outs", "room"];
+pub const USE_ASPECTS: [&str; 9] = [
+    "hold",
+    "way_out",
+    "insertion",
+    "keep_outs",
+    "room",
+    "lid",
+    "mount",
+    "seat",
+    "hinge",
+];
 /// How a caveat is answered; `not_declared` when the kind's card names one the USE leaves out.
 pub const CAVEAT_ANSWERS: [&str; 3] = ["handled_by", "accepted", "not_declared"];
 /// The most characteristic rows: the script's 12 and what a card requires that it leaves out.

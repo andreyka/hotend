@@ -4,12 +4,9 @@
   "what": "A box around a circuit board or other electronics, with a lid, mounts inside and openings for its ports.",
   "required": [
     {
-      "id": "board_fits",
-      "what": "The board fits on its mounts",
+      "id": "board_room",
+      "what": "The board has room inside the box",
       "proof_forms": [
-        {
-          "requirement": "fit"
-        },
         {
           "requirement": "reference_fit",
           "aspect": "room"
@@ -21,14 +18,42 @@
           "test_piece": true
         }
       ],
-      "report": "Did the board drop onto its mounts and line up with the holes?"
+      "report": "Did the board sit inside without touching the walls?"
+    },
+    {
+      "id": "board_goes_in",
+      "what": "The board goes in past the walls to its place",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "aspect": "insertion"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Could you put the board in without bending it or forcing a wall?"
+    },
+    {
+      "id": "mounts_align",
+      "what": "The mounts line up with the board's holes",
+      "proof_forms": [
+        {
+          "test_piece": true
+        },
+        {
+          "measure": true
+        }
+      ],
+      "report": "Did a screw go through every hole of the board into its mount?"
     },
     {
       "id": "lid_closes",
       "what": "The lid closes and stays shut",
       "proof_forms": [
         {
-          "requirement": "fit"
+          "requirement": "fit",
+          "aspect": "lid"
         },
         {
           "test_piece": true
@@ -55,6 +80,19 @@
     }
   ],
   "optional": [
+    {
+      "id": "plug_reaches",
+      "what": "A plug goes fully into its port through the opening",
+      "proof_forms": [
+        {
+          "test_piece": true
+        },
+        {
+          "measure": true
+        }
+      ],
+      "report": "Could you push every plug all the way in with the box closed?"
+    },
     {
       "id": "cooling",
       "what": "The board stays cool enough inside",
@@ -127,7 +165,7 @@
     ]
   },
   "test_piece": {
-    "for": "board_fits",
+    "for": "mounts_align",
     "what": "The floor with its mounts and one wall with its port openings"
   },
   "review": {
@@ -143,6 +181,9 @@
     ],
     "look_for": [
       "mounts under every hole of the board",
+      "a way for the board to go in past the walls",
+      "a lid held by a snap, hook or screw joint, not by pegs alone",
+      "room for every plug to go fully in",
       "an opening in front of every port",
       "room for cables and plugs behind the openings",
       "a way for heat to leave"

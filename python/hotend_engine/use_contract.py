@@ -187,6 +187,31 @@ def _keep_outs(checks: list[dict], requirement: Any) -> Answer:
     return Answer(True, rows)
 
 
+# A joint and a feature card in the words a maker reads: never a card id or an aspect word.
+JOINT_WORDS = {"lid": "the lid", "mount": "the mounting", "seat": "the seat",
+               "hinge": "the hinge"}
+CARD_WORDS = {"snap_lid": "a snap lid", "screw_boss": "a screw in its boss",
+              "snap_hook": "a snap hook", "standoff": "a screw on a post",
+              "peg_hole": "a peg in its hole"}
+
+
+def _joint(aspect: str) -> Reader:
+    """A fit read as one joint: the fit's own `met`, but only when its card makes that joint
+    (FIT_JOINTS). A fit is always between two printed parts (the contract refuses one part
+    twice). Another joint proves nothing about this one: not checked, with the step."""
+    from hotend_fit.contract import FIT_JOINTS
+
+    def read(checks: list[dict], requirement: Any) -> Answer:
+        if requirement.card not in FIT_JOINTS[aspect]:
+            return Answer(None, [], (), (
+                f"this is the fit of {CARD_WORDS.get(requirement.card, 'another joint')}, not "
+                f"of {JOINT_WORDS[aspect]}: prove {JOINT_WORDS[aspect]} by its own joint or a "
+                "test piece"))
+        return _own(checks, requirement)
+
+    return read
+
+
 def _room(checks: list[dict], requirement: Any) -> Answer:
     rows = _pocket_rows(checks, requirement)
     if not rows:
@@ -249,9 +274,13 @@ def _stability(checks: list[dict], requirement: Any) -> Answer:
     return Answer(met, [row], tuple(guesses), step)
 
 
+# The way in is the way out read the other way: the same path of the thing's room through
+# the parts (the reference path check), or a held pocket's way past its lip.
 READERS: dict[str, dict[str | None, Reader]] = {
-    "reference_fit": {None: _own, "hold": _hold, "way_out": _way_out,
+    "reference_fit": {None: _own, "hold": _hold, "way_out": _way_out, "insertion": _way_out,
                       "keep_outs": _keep_outs, "room": _room},
+    "fit": {None: _own, **{aspect: _joint(aspect) for aspect in ("lid", "mount", "seat",
+                                                                  "hinge")}},
     "heat_limit": {None: _heat},
     "stability": {None: _stability},
 }
@@ -278,13 +307,14 @@ def _clearance_guessed(rows: list[dict]) -> bool:
 # The aspects that read the rounding of the thing's edges: a lip reaches over it and the
 # thing passes the lip on its way out. Room and keep-outs do not: a rounder edge only
 # leaves more room in a pocket cut for a square one.
-EDGE_ASPECTS = ("hold", "way_out")
+EDGE_ASPECTS = ("hold", "way_out", "insertion")
 # The aspects each general guess counts for; `None` is a proof without aspect. The hold
 # margin is what a hold reads; the fit calibration decides every gap but a keep-out's.
 GUESS_ASPECTS: dict[str, tuple[str | None, ...]] = {
     "edge_rounding": (*EDGE_ASPECTS, None),
     "hold_margin": ("hold", None),
-    "fit_calibration": ("hold", "way_out", "room", None),
+    "fit_calibration": ("hold", "way_out", "insertion", "room", "lid", "mount", "seat",
+                        "hinge", None),
 }
 
 
@@ -408,13 +438,18 @@ def contract_rows(use: Any, family: str, checks: list[dict], specs: dict, contra
                   test_pieces: Any) -> tuple[list[dict], list[dict]]:
     """(characteristics, caveats) of a use brief written as the use contract."""
     from hotend_fit.contract import clip_use_text
-    from hotend_fit.kinds import card_for, missing
+    from hotend_fit.kinds import card_for, missing, retired_ids
 
     requirements = {r.id: r for r in contract.requirements} if contract is not None else {}
     card = card_for(use.kind)
     rows = []
+    retired = retired_ids(use.kind)
     for item in use.characteristics:
         state, by, step = characteristic_state(item, requirements, checks, specs, test_pieces)
+        if item.id in retired:
+            # A claim the card now splits: whatever its old proof reads, it is not checked;
+            # the card's own claims say what is.
+            state, by, step = NOT_CHECKED, f"card:{use.kind}", retired[item.id]
         if step == KEEP_OUTS_UNREAD_STEP and card is not None:
             step = _unread_step(card, item.id) or step
         what, what_cut = clip_use_text(item.what)
@@ -447,6 +482,7 @@ def contract_rows(use: Any, family: str, checks: list[dict], specs: dict, contra
                 "what": f"Where it is used: {PLACES[requirement.place].words}",
                 "what_cut": False, "why_cut": False,
                 "why": "assumed: the request did not say where it is used"})
+    old_shape = any(item.id in retired for item in use.characteristics)
     for gap in missing(use, family, requirements):
         what, what_cut = clip_use_text(gap["what"])
         if gap["item"] == "characteristic" and gap.get("declared"):
@@ -454,6 +490,14 @@ def contract_rows(use: Any, family: str, checks: list[dict], specs: dict, contra
             row = next(row for row in rows if row["id"] == gap["id"])
             row.update({"state": NOT_DECLARED, "by": f"card:{use.kind}",
                         "next": f"prove it by {gap['forms']}: the card does not take this proof"})
+        elif gap["item"] == "characteristic" and old_shape:
+            # A version written before the card split its claim: what replaced it is not
+            # checked yet, with the question a print answers.
+            wanted = next(c for c in card.required + card.optional if c.id == gap["id"])
+            rows.append({"id": gap["id"], "what": what, "what_cut": what_cut, "feature": None,
+                         "feature_cut": False, "part": None, "proof": None,
+                         "state": NOT_CHECKED, "by": f"card:{use.kind}",
+                         "next": wanted.report})
         elif gap["item"] == "characteristic":
             rows.append({"id": gap["id"], "what": what, "what_cut": what_cut, "feature": None,
                          "feature_cut": False, "part": None, "proof": None,

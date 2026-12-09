@@ -4,8 +4,8 @@
   "what": "A pocket or cradle that a thing sits in and is taken out of: a tool, a remote, a block on a desk or a wall.",
   "required": [
     {
-      "id": "fits",
-      "what": "The thing fits in its place",
+      "id": "room",
+      "what": "The thing has room in its place",
       "proof_forms": [
         {
           "requirement": "reference_fit",
@@ -18,7 +18,21 @@
           "test_piece": true
         }
       ],
-      "report": "Did the thing go into its place without forcing?"
+      "report": "Did the thing sit in its place without forcing?"
+    },
+    {
+      "id": "goes_in",
+      "what": "The thing goes into its place by hand",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "aspect": "insertion"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Could you put the thing in by hand without forcing it?"
     },
     {
       "id": "comes_out",
@@ -54,11 +68,8 @@
     },
     {
       "id": "mounts",
-      "what": "The holder mounts where it goes",
+      "what": "The holder's holes line up with where it mounts",
       "proof_forms": [
-        {
-          "requirement": "fit"
-        },
         {
           "measure": true
         },
@@ -105,7 +116,7 @@
     ]
   },
   "test_piece": {
-    "for": "fits",
+    "for": "room",
     "what": "A thin slice of the pocket at its tightest place"
   },
   "review": {
@@ -120,7 +131,8 @@
     "look_for": [
       "room all round the thing, or a fit that says why not",
       "an open way for the thing to come out",
-      "a base that sits flat on the plate"
+      "a base that sits flat on the plate",
+      "an open way for the thing to go in"
     ]
   },
   "search": "the size of the thing it holds, from its maker"

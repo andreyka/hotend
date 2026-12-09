@@ -847,7 +847,7 @@ pub struct UseProof {
     pub kind: String,
     #[serde(rename = "ref")]
     pub reference: Option<String>,
-    /// `hold`, `way_out`, `keep_outs` or `room`, for a requirement.
+    /// One of hotend-core's `USE_ASPECTS`, for a requirement.
     pub aspect: Option<String>,
     /// Why it cannot be checked, for `cannot_check`: the model's words, one plain line.
     pub why: Option<String>,

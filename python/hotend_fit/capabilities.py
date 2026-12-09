@@ -58,11 +58,10 @@ def use_contract() -> dict:
                             "accepted": "it is wiped clean"}]}
 
     A proof is exactly one of `requirement` (a CONTRACT requirement, not a dimension, with an
-    optional `aspect`: for reference_fit `hold`, `way_out`, `keep_outs` or `room`),
+    optional `aspect` of the returned ones; a fit's is its joint, as the kind's card says),
     `test_piece` (a TEST_PIECES name), `measure` (a guessed, web or measured PARAMS size the
     maker measures) or `cannot_check` (why, one line). A caveat is answered by `handled_by`
-    (a characteristic id) or `accepted` (why it does not matter: an assumption the maker
-    reads). At most 12 characteristics and 12 caveats; each text one plain line. Each build
+    (a characteristic id) or `accepted` (why it does not matter, read by the maker). At most 12 characteristics and 12 caveats; each text one plain line. Each build
     reports every characteristic's state and next step. A tie that does not resolve is a model error.
     Returns the limits and the aspects.
     """

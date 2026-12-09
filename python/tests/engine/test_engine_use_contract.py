@@ -38,9 +38,11 @@ def build(p, ctx):
 
 USE = {"kind": "holder", "purpose": "keeps the block on the desk", "holds": "block",
        "characteristics": [
-           {"id": "fits", "what": "The block sits with room all round",
+           {"id": "room", "what": "The block sits with room all round",
             "feature": "pocket", "part": "tray",
             "proof": {"requirement": "seat", "aspect": "room"}},
+           {"id": "goes_in", "what": "The block goes in from the top",
+            "feature": "open top", "proof": {"requirement": "seat", "aspect": "insertion"}},
            {"id": "comes_out", "what": "The block lifts out", "feature": "open top",
             "proof": {"requirement": "seat", "aspect": "way_out"}},
            {"id": "sized", "what": "The pocket is cut to the real block",
@@ -139,11 +141,13 @@ def test_the_characteristics_are_read_from_the_rows_of_the_same_build(jobs):
     assert result["status"] == "ok", result.get("error")
     brief = result["use_brief"]
     rows = {row["id"]: row for row in brief["characteristics"]}
-    assert list(rows) == ["fits", "comes_out", "sized", "drop"]
-    # Room and way out rest on a guessed size (bh), so neither is plainly checked.
-    assert rows["fits"]["state"] == "on_guess"
-    assert rows["fits"]["by"] == "contract:seat/room"
-    assert rows["fits"]["next"] == "measure Block height"
+    assert list(rows) == ["room", "goes_in", "comes_out", "sized", "drop"]
+    # Room, way in and way out rest on a guessed size (bh), so none is plainly checked.
+    assert rows["room"]["state"] == "on_guess"
+    assert rows["room"]["by"] == "contract:seat/room"
+    assert rows["room"]["next"] == "measure Block height"
+    assert rows["goes_in"]["state"] == "on_guess"
+    assert rows["goes_in"]["by"] == "contract:seat/insertion"
     assert rows["comes_out"]["state"] == "on_guess"
     assert rows["sized"]["state"] == "to_measure" and rows["sized"]["next"] == (
         "measure Block height")
@@ -185,7 +189,7 @@ def test_a_tie_left_open_refuses_the_version_on_every_build(jobs):
     result = jobs["open_tie"].result
     assert result["status"] == "model_error"
     assert result["error"]["message"] == (
-        "USE characteristic fits: proof requirement nope is not a requirement of "
+        "USE characteristic room: proof requirement nope is not a requirement of "
         "CONTRACT")
 
 
@@ -203,7 +207,8 @@ def test_the_docs_op_finds_the_use_contract_and_declared_things():
         found = search(entries, query, 5)
         assert name in [entry["name"] for entry in found], query
     assert capabilities.use_contract()["aspects"] == {
-        "reference_fit": ["hold", "way_out", "keep_outs", "room"]}
+        "reference_fit": ["hold", "way_out", "insertion", "keep_outs", "room"],
+        "fit": ["lid", "mount", "seat", "hinge"]}
     assert capabilities.declared_things()["max_mm"] == 600.0
 
 
@@ -218,8 +223,8 @@ def test_a_guessed_size_of_the_thing_is_a_guess_even_when_the_requirement_names_
     # The edge rounding is not given either; the room does not read it.
     assert pockets and pockets[0]["data"]["body_unverified"] == ["bw", "edge_radius"]
     rows = {row["id"]: row for row in result["use_brief"]["characteristics"]}
-    assert rows["fits"]["state"] == "on_guess"
-    assert rows["fits"]["next"] == "measure Block width"
+    assert rows["room"]["state"] == "on_guess"
+    assert rows["room"]["next"] == "measure Block width"
 
 
 def test_a_build_that_rewrites_its_param_specs_changes_nothing(jobs):

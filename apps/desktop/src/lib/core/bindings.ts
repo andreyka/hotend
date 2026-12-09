@@ -2521,7 +2521,7 @@ export type UseProof = {
 	/**  `requirement`, `test_piece`, `measure` or `cannot_check`. */
 	kind: string,
 	ref: string | null,
-	/**  `hold`, `way_out`, `keep_outs` or `room`, for a requirement. */
+	/**  One of hotend-core's `USE_ASPECTS`, for a requirement. */
 	aspect: string | null,
 	/**  Why it cannot be checked, for `cannot_check`: the model's words, one plain line. */
 	why: string | null,

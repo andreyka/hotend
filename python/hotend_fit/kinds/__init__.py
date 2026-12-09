@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from ..contract import USE_ASPECTS, USE_KINDS, UseAspect, UseWay
+from ..contract import FIT_JOINTS, USE_ASPECTS, USE_KINDS, UseAspect, UseWay
 
 DATA_DIR = Path(__file__).resolve().parent
 #: The words the gateway's `list_kinds` searches the docs index for (its KINDS_QUERY): "kind"
@@ -74,7 +74,12 @@ class ProofForm(_Strict):
         words = f"a {self.requirement} requirement"
         if self.fit_class:
             words += f" with fit_class {self.fit_class}"
-        if self.aspect:
+        if self.aspect in FIT_JOINTS and self.requirement == "fit":
+            # A fit counts for a joint only through a card that makes it.
+            cards = list(FIT_JOINTS[self.aspect])
+            words += (f" (aspect {self.aspect}: a {', '.join(cards[:-1])} or {cards[-1]} fit)"
+                      if len(cards) > 1 else f" (aspect {self.aspect}: a {cards[0]} fit)")
+        elif self.aspect:
             words += f" (aspect {self.aspect})"
         return words
 
@@ -240,6 +245,22 @@ def list_kinds() -> dict:
     return {"kinds": [{"kind": kind, "card": kind in have,
                        "what": have[kind].what if kind in have else None}
                       for kind in USE_KINDS]}
+
+
+# Claims an earlier card had and this one splits, by kind: a stored USE that declares one is
+# read, never refused, and the claim is not checked, with what replaced it (in words a maker
+# reads). Cards change between releases; a stored version never breaks on one.
+RETIRED: dict[str, dict[str, str]] = {
+    "enclosure": {"board_fits": "Hotend now checks this in parts: room for the board, the way "
+                                "in, the mounting holes and the plugs; see those rows"},
+    "holder": {"fits": "Hotend now checks this in parts: room for the thing and the way in; "
+                       "see those rows"},
+}
+
+
+def retired_ids(kind: str) -> dict[str, str]:
+    """The claim ids a kind's card no longer has, with what replaced each."""
+    return RETIRED.get(kind, {})
 
 
 def missing(use: Any, family: str, requirements: dict) -> list[dict]:

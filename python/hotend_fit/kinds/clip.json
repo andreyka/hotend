@@ -8,9 +8,6 @@
       "what": "The clip grips its target and stays on",
       "proof_forms": [
         {
-          "requirement": "fit"
-        },
-        {
           "requirement": "reference_fit",
           "fit_class": "hold",
           "aspect": "hold"

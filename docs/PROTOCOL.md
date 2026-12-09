@@ -1327,8 +1327,15 @@ USE = {
 - Texts are one plain line each, cut for showing at 120 characters like `purpose`.
 - An aspect reads one answer of a requirement's rows (`hotend_engine.use_contract.READERS`).
   `reference_fit`: `hold` (the hold verdict of a `hold` requirement), `way_out` (the pocket's
-  way out, or for a holding lip how the thing gets past it), `keep_outs` (the component's
-  keep-outs and proud features against the parts) and `room` (the room free all round).
+  way out, or for a holding lip how the thing gets past it), `insertion` (the way in: the same
+  path read the other way), `keep_outs` (the component's keep-outs and proud features against
+  the parts) and `room` (the room free all round). `fit`: the joint the fit is, `lid` (a
+  `snap_lid`, `screw_boss`, `snap_hook` or `standoff` fit), `mount` (`standoff` or
+  `screw_boss`), `seat` (`peg_hole` or `snap_hook`) or `hinge` (`peg_hole`); it reads the
+  fit's own `met` only when the fit's card makes that joint, else the row is `not_checked`
+  with a step in the maker's words ("this is the fit of a peg in its hole, not of the lid:
+  ..."). A fit is always between two different printed parts, so a joint is never proven
+  against a bought thing; a fit never proves that holes line up with something else.
   Without an aspect the proof reads the requirement's own `met`.
 
 Ties within the script are `model_error`s of type `UseError` on every build: "USE
@@ -1341,6 +1348,13 @@ parameter <p> is a style choice; a measurement proves only a guessed, web or mea
 (standard and calibrated sizes have their own sentence); "... part <x> is not a part build
 returns"; "USE caveat <id>: handled_by <c> is not a characteristic of this USE"; "USE lists
 both needs and characteristics; write characteristics only".
+
+A card may split a claim an earlier card had (`hotend_fit.kinds.RETIRED`: the enclosure's
+`board_fits` into `board_room`, `board_goes_in`, `mounts_align` and the optional
+`plug_reaches`; the holder's `fits` into `room` and `goes_in`). A stored `USE` that still
+declares one is read, never refused: the old claim is `not_checked` whatever its proof reads,
+with a step that says what replaced it, and the card's claims it leaves out are `not_checked`
+too, each with the card's print question as its step (not `not_declared`).
 
 The state of a characteristic comes from its proof alone, the same for every kind:
 - a requirement: `checked` when its row reads as met and nothing under it is a guess (not the

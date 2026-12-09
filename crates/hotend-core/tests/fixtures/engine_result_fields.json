@@ -150,7 +150,7 @@
     "use_proof": {
       "kind": "one_of:requirement,test_piece,measure,cannot_check",
       "ref": "name|null",
-      "aspect": "one_of:hold,way_out,keep_outs,room|null",
+      "aspect": "one_of:hold,way_out,insertion,keep_outs,room,lid,mount,seat,hinge|null",
       "why": "text|null",
       "why_cut": "bool"
     },

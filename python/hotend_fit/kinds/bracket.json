@@ -8,9 +8,6 @@
       "what": "The holes line up with what it mounts to",
       "proof_forms": [
         {
-          "requirement": "fit"
-        },
-        {
           "measure": true
         },
         {

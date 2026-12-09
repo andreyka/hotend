@@ -5,7 +5,7 @@
   "required": [
     {
       "id": "seat",
-      "what": "The device rests in its slot",
+      "what": "The device has room in its slot",
       "proof_forms": [
         {
           "requirement": "reference_fit",
@@ -19,6 +19,20 @@
         }
       ],
       "report": "Did the device sit in the stand without wobbling?"
+    },
+    {
+      "id": "goes_in",
+      "what": "The device goes into its slot by hand",
+      "proof_forms": [
+        {
+          "requirement": "reference_fit",
+          "aspect": "insertion"
+        },
+        {
+          "test_piece": true
+        }
+      ],
+      "report": "Could you set the device in its slot without forcing it?"
     },
     {
       "id": "stable",
@@ -113,7 +127,8 @@
     "look_for": [
       "the device's weight over the base, not past its edge",
       "a lip that holds the device's bottom edge",
-      "a path for the cable to the port"
+      "a path for the cable to the port",
+      "an open way for the device to go into its slot"
     ]
   },
   "search": "the device's size and weight, and where its port is"

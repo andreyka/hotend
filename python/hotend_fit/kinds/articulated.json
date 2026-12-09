@@ -8,7 +8,8 @@
       "what": "The joints move freely after printing",
       "proof_forms": [
         {
-          "requirement": "fit"
+          "requirement": "fit",
+          "aspect": "hinge"
         },
         {
           "test_piece": true
