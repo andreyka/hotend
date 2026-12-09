@@ -9,9 +9,15 @@
 //! waiting) on one byte of the file `hotend-cpus/slots` in the user's runtime folder: byte
 //! `layer × 1024 + cpu`, where layer 0 is a CPU's first claim, layer 1 its second, up to
 //! [`LAYERS`]. The kernel drops every lock of a description when its last descriptor is
-//! closed, so a launcher that dies, even from SIGKILL, frees its CPUs at once. The
-//! descriptor is opened close-on-exec, so the job never holds one. Nothing ever asks who
-//! holds a lock: a claim is taken or it is not.
+//! closed, so a launcher that dies, even from SIGKILL, frees its CPUs. The descriptor is
+//! opened close-on-exec, so the job never holds one; but a process forked while a lease is
+//! open holds a copy of the descriptor until it execs or closes it, so the CPUs are free
+//! when the last copy is closed, which can be a moment after the lease is dropped. The
+//! launcher is single-threaded and forks only while it holds its lease (the job's first
+//! process, which closes everything at its exec, and the watchdog, which closes everything
+//! but its pipe at once), so in Hotend that moment ends before the lease does; a test
+//! process whose other threads fork is where it shows. Nothing ever asks who holds a lock:
+//! a claim is taken or it is not.
 //!
 //! The lease is a courtesy like the mask itself. When the folder cannot be trusted, or
 //! every layer is taken, the job gets the mask it would have got without leases.
@@ -551,6 +557,92 @@ pub(crate) mod tests {
         open(&[dir.to_path_buf()], uid(), &[])
     }
 
+    /// What `take` gives once `free` holds of it, taken again (each miss dropped first) until
+    /// it does or five seconds have passed; then the last one, for the caller's assertion to
+    /// refuse. A dropped lease is free once the last copy of its descriptor is closed, and a
+    /// process another thread of this test binary forks holds a copy until it execs or
+    /// exits. Every test that expects dropped claims back waits through this.
+    pub(crate) fn once_free<T>(mut take: impl FnMut() -> T, free: impl Fn(&T) -> bool) -> T {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let taken = take();
+            if free(&taken) || std::time::Instant::now() >= until {
+                return taken;
+            }
+            drop(taken);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// A lease of four CPUs, once it is `want` (see [`once_free`]).
+    fn lease_once_free(dir: &Path, ranked: &[usize], want: &[usize]) -> Lease {
+        once_free(
+            || open_one(dir).unwrap().lease(ranked, 4).unwrap().unwrap(),
+            |lease| lease.cpus == want,
+        )
+    }
+
+    /// A forked child that waits on a pipe before its exec, holding a copy of every
+    /// descriptor. It is let go on every path, an assertion that fails first included, and
+    /// it goes on by itself if the parent's end closes, so no child is left holding them.
+    struct HeldChild {
+        pid: libc::pid_t,
+        go: Option<OwnedFd>,
+    }
+
+    impl HeldChild {
+        fn fork() -> Self {
+            let mut ends = [0; 2];
+            // SAFETY: makes a pipe into a valid array of two descriptors.
+            cvt(unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) }).unwrap();
+            // SAFETY: both ends were just made and are owned here only.
+            let (wait_end, go_end) =
+                unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
+            let program = CString::new("/bin/true").unwrap();
+            let argv = [program.as_ptr(), std::ptr::null()];
+            // SAFETY: the child calls only close, read, execv and _exit, which are safe
+            // after a fork.
+            let pid = cvt(unsafe { libc::fork() }).unwrap();
+            if pid == 0 {
+                let mut byte = 0u8;
+                // SAFETY: closes its copy of the parent's end (so a parent that is gone ends
+                // the wait), reads one byte into a valid buffer, then replaces or ends this
+                // process.
+                unsafe {
+                    libc::close(go_end.as_raw_fd());
+                    libc::read(wait_end.as_raw_fd(), (&raw mut byte).cast(), 1);
+                    libc::execv(program.as_ptr(), argv.as_ptr());
+                    libc::_exit(127);
+                }
+            }
+            drop(wait_end);
+            Self {
+                pid,
+                go: Some(go_end),
+            }
+        }
+
+        /// Lets the child go on to its exec and waits for it; its wait status.
+        fn release(&mut self) -> i32 {
+            if let Some(go) = self.go.take() {
+                // SAFETY: writes one byte from a valid buffer to a pipe this process owns.
+                unsafe { libc::write(go.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
+            }
+            let mut status = 0;
+            // SAFETY: waits for this process's own child.
+            unsafe { libc::waitpid(self.pid, &raw mut status, 0) };
+            status
+        }
+    }
+
+    impl Drop for HeldChild {
+        fn drop(&mut self) {
+            if self.go.is_some() {
+                self.release();
+            }
+        }
+    }
+
     #[test]
     fn two_leases_are_disjoint_and_a_closed_one_is_free_again() {
         let runtime = runtime_folder();
@@ -568,11 +660,8 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(second.cpus, [8, 10, 12, 14]);
         drop(first);
-        let third = open_one(runtime.path())
-            .unwrap()
-            .lease(&ranked, 4)
-            .unwrap()
-            .unwrap();
+        // Free again once no forked process holds a copy of its descriptor.
+        let third = lease_once_free(runtime.path(), &ranked, &[0, 2, 4, 6]);
         assert_eq!(third.cpus, [0, 2, 4, 6]);
         // The folder and the file as the launcher made them.
         let folder = runtime.path().join(FOLDER);
@@ -584,6 +673,37 @@ pub(crate) mod tests {
         };
         assert_eq!(mode(&folder) & 0o777, 0o700);
         assert_eq!(mode(&folder.join(SLOTS)) & 0o777, 0o600);
+        drop((second, third));
+    }
+
+    #[test]
+    fn a_dropped_lease_stays_claimed_while_a_forked_process_holds_its_descriptor() {
+        let runtime = runtime_folder();
+        let ranked = wsl_ranked();
+        let first = open_one(runtime.path())
+            .unwrap()
+            .lease(&ranked, 4)
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.cpus, [0, 2, 4, 6]);
+        // The child holds a copy of every descriptor, the lease's too, until its exec.
+        let mut child = HeldChild::fork();
+        drop(first);
+        // The child still holds the description: its CPUs are not free.
+        let second = open_one(runtime.path())
+            .unwrap()
+            .lease(&ranked, 4)
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.cpus, [8, 10, 12, 14]);
+        // Let the child go on to its exec, which closes its copy.
+        let status = child.release();
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "{status}"
+        );
+        let third = lease_once_free(runtime.path(), &ranked, &[0, 2, 4, 6]);
+        assert_eq!(third.cpus, [0, 2, 4, 6]);
         drop((second, third));
     }
 

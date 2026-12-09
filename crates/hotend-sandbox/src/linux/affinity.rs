@@ -305,8 +305,12 @@ mod tests {
             }
         });
         assert_eq!(cpus(decided), without.clone().map(|cpus| (cpus, false)));
-        // Without errors: a lease, the next free CPUs beside one already held.
-        let held = decide(&all(32), 4, wsl, open, lease::claim).unwrap();
+        // Without errors: a lease, the next free CPUs beside one already held. The claims
+        // dropped just above are free once no forked process holds a copy of their file.
+        let held = lease::tests::once_free(
+            || decide(&all(32), 4, wsl, open, lease::claim).unwrap(),
+            |held| held.0 == [0, 2, 4, 6],
+        );
         assert_eq!((held.0.clone(), held.1.is_some()), (vec![0, 2, 4, 6], true));
         let next = decide(&all(32), 4, wsl, open, lease::claim).unwrap();
         assert_eq!((next.0, next.1.is_some()), (vec![8, 10, 12, 14], true));
