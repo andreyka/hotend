@@ -33,6 +33,7 @@ const decoder = (status: CameraDecoder["status"], helper_found = true): CameraDe
   notice: NOTICE,
   helper_found,
   look_cost: "One look costs at most about 2 cents, at Anthropic's list prices.",
+  licence: null,
 });
 
 function actions(overrides: Partial<CameraCardActions> = {}): CameraCardActions {

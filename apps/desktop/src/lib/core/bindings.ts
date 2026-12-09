@@ -474,6 +474,8 @@ export type CameraDecoder = {
 	 *  model that takes pictures.
 	 */
 	look_cost: string | null,
+	/**  Cisco's licence as fetched with the decoder; none while it is not fetched. */
+	licence: string | null,
 };
 
 /**  A look of the camera's AI check (`hotend_core::camera_stills::Look`). */

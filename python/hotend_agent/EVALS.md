@@ -96,9 +96,10 @@ agent's text, with a fixed search.
 | `task_shape` | the brief's own checks in the table above pass (stand and hook only) |
 
 Report per run: briefs passed out of eleven, and per criterion the number passed, failed and not
-applicable (`report.json` keeps every verdict with its reason). Compare two prompts or two models on the per-criterion table, not on the total:
-eleven briefs are too few for a percentage to mean much, and a model's output varies from run to
-run. Before trusting a difference, run each side three times.
+applicable (`report.json` also keeps every verdict with its reason, the agent's texts and the
+token counts). Compare two prompts or two models on the per-criterion table, not on the total:
+eleven briefs are too few for a percentage, and output varies from run to run. Before trusting
+a difference, run each side three times.
 
 Known limits. `asks_few` and the claim search are text heuristics and can be wrong
 both ways; read the quoted sentence in the report. `gauge_suggested` only looks for the word.
@@ -162,10 +163,9 @@ gets the facts itself (hotend_agent/scenarios.md, scenario 2):
 
 Not measured. Estimated from the scripted reference conversation (a cable box, 4 messages, 14
 model requests, 13 tool calls), counting 4 characters per token: the system prompt and the tool
-definitions were about 4,300 tokens when this was computed and are sent with every request, the
+definitions were about 4,300 tokens and are sent with every request, the
 history grows to about 19,000 tokens, and the whole conversation is about 190,000 input and
-7,000 output tokens. A real model retries, reads documentation, tries slider ranges and may
-reason before it answers, so expect more:
+7,000 output tokens. A real model retries and reasons, so expect more:
 
 | | model requests | input tokens | output tokens |
 |---|---|---|---|
@@ -174,9 +174,10 @@ reason before it answers, so expect more:
 | one brief, hard ceiling | 72 (3 messages x 24 model requests) | - | 16,000 per request |
 | all eleven briefs, expected (estimate) | 220 to 440 | 3.3 to 11 M | 0.22 to 0.55 M |
 
-Input dominates because the whole history is sent again with every request. With Anthropic the
+Input dominates: the whole history is sent again with every request. With Anthropic the
 agent marks the instructions, the tools and the conversation for the provider's cache, so most
 of that input is billed at the cached price; with the other providers nothing is marked. The
 harness prints the measured requests and tokens of every run, and the cost when the two price
 variables are set: run `--brief coaster` first to see the real cost. A local model through
-ollama costs nothing but time.
+ollama costs only time. Cost = tokens x price; read the provider's price page for
+current prices before a run.

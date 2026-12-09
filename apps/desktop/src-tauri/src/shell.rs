@@ -722,7 +722,12 @@ impl Shell {
         Ok(self.core()?.camera_decoder_status().await?)
     }
 
-    /// Removes the fetched decoder.
+    /// Fetches Cisco's decoder and its licence; only a person's click in the camera card.
+    pub async fn camera_decoder_fetch(&self) -> Outcome<hotend_core::camera::CameraDecoder> {
+        Ok(self.core()?.camera_decoder_fetch().await?)
+    }
+
+    /// Removes the fetched decoder and its licence.
     pub async fn camera_decoder_remove(&self) -> Outcome<hotend_core::camera::CameraDecoder> {
         Ok(self.core()?.camera_decoder_remove().await?)
     }

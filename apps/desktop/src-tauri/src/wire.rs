@@ -2456,6 +2456,8 @@ pub struct CameraDecoder {
     /// What one look of the AI check costs with the model chosen now; none without a chosen
     /// model that takes pictures.
     pub look_cost: Option<String>,
+    /// Cisco's licence as fetched with the decoder; none while it is not fetched.
+    pub licence: Option<String>,
 }
 
 /// A picture from the camera, drawn again (`hotend_core::camera::CameraPicture`): the

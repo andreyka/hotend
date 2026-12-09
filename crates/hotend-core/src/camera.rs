@@ -90,6 +90,9 @@ pub struct CameraDecoder {
     /// ([`crate::camera_check::cost_sentence`]); none without a chosen model that takes
     /// pictures.
     pub look_cost: Option<String>,
+    /// Cisco's licence as fetched beside the decoder
+    /// ([`crate::camera_fetch::licence_text`]); none while it is not fetched.
+    pub licence: Option<String>,
 }
 
 impl CameraDecoder {
@@ -100,6 +103,7 @@ impl CameraDecoder {
             notice: CISCO_NOTICE.to_owned(),
             helper_found: helper_path().is_ok(),
             look_cost: None,
+            licence: crate::camera_fetch::licence_text(data),
         }
     }
 }

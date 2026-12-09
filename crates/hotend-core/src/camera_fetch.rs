@@ -421,6 +421,15 @@ mod tests {
         let dir = decoder_dir(&setup.data);
         assert_eq!(std::fs::read(dir.join(OPENH264_FILE)).unwrap(), library());
         assert_eq!(licence_text(&setup.data).unwrap(), LICENCE);
+        // The record the window reads carries the licence.
+        let record = crate::camera::CameraDecoder::of(&setup.data);
+        assert_eq!(record.licence.as_deref(), Some(LICENCE));
+    }
+
+    #[test]
+    fn the_record_has_no_licence_while_nothing_is_fetched() {
+        let setup = setup();
+        assert_eq!(crate::camera::CameraDecoder::of(&setup.data).licence, None);
     }
 
     #[tokio::test]
@@ -609,6 +618,7 @@ mod tests {
         );
         assert_eq!(entries(&setup), [OPENH264_FILE]);
         assert!(!dir.join(LICENCE_FILE).exists());
+        assert_eq!(crate::camera::CameraDecoder::of(&setup.data).licence, None);
     }
 
     #[test]

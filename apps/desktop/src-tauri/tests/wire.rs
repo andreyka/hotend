@@ -1442,6 +1442,8 @@ fn the_camera_mirrors_describe_what_the_core_sends() {
             helper_found: true,
             look_cost: (status == DecoderStatus::Ready)
                 .then(|| "One look costs at most about 2 cents.".to_owned()),
+            licence: (status == DecoderStatus::Ready)
+                .then(|| "Invented words, nobody's licence.".to_owned()),
         };
         same_through::<w::CameraDecoder>(
             "camera_decoder_status",
