@@ -80,12 +80,31 @@ fn build_request(params: &[(&str, f64)]) -> BuildRequest {
     }
 }
 
-/// The names of every file and folder under `root`, links not followed.
-fn walkdir_names(root: &std::path::Path) -> impl Iterator<Item = String> {
+/// The names of every file and folder under `root`, links not followed, and the folders
+/// left out: a folder directly in `jobs` that is closed (mode 000) is not entered, as a
+/// spare engine closes its job folder until its go (`crate::spare`). Every other folder
+/// that cannot be read fails the test.
+fn walkdir_names(
+    root: &std::path::Path,
+    jobs: &std::path::Path,
+) -> (Vec<String>, Vec<std::path::PathBuf>) {
     let mut names = Vec::new();
+    let mut closed = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
-        for item in std::fs::read_dir(&folder).unwrap() {
+        let items = match std::fs::read_dir(&folder) {
+            Ok(items) => items,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::PermissionDenied
+                    && folder.parent() == Some(jobs)
+                    && is_closed(&folder) =>
+            {
+                closed.push(folder);
+                continue;
+            }
+            Err(error) => panic!("{}: {error}", folder.display()),
+        };
+        for item in items {
             let item = item.unwrap();
             if item.file_type().unwrap().is_dir() {
                 folders.push(item.path());
@@ -93,7 +112,53 @@ fn walkdir_names(root: &std::path::Path) -> impl Iterator<Item = String> {
             names.push(item.file_name().to_string_lossy().into_owned());
         }
     }
-    names.into_iter()
+    (names, closed)
+}
+
+/// Whether `folder` has mode 000, as a spare engine leaves its job folder until its go.
+#[cfg(unix)]
+fn is_closed(folder: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::symlink_metadata(folder).is_ok_and(|meta| meta.permissions().mode() & 0o7777 == 0)
+}
+
+#[cfg(not(unix))]
+fn is_closed(_folder: &std::path::Path) -> bool {
+    false
+}
+
+#[cfg(unix)]
+#[test]
+fn the_walk_leaves_out_a_closed_job_folder_and_only_that() {
+    use std::os::unix::fs::PermissionsExt;
+    let set = |path: &std::path::Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let jobs = tmp.path().join("jobs");
+    let waiting = jobs.join("0190aaaa-0000-7000-8000-000000000009");
+    std::fs::create_dir_all(&waiting).unwrap();
+    std::fs::write(waiting.join("input.bin"), b"invented").unwrap();
+    let open = jobs.join("0190aaaa-0000-7000-8000-00000000000a");
+    std::fs::create_dir_all(&open).unwrap();
+    std::fs::write(open.join("model.py"), b"").unwrap();
+    set(&waiting, 0o000);
+    let (names, closed) = walkdir_names(tmp.path(), &jobs);
+    set(&waiting, 0o700);
+    assert_eq!(closed, vec![waiting.clone()]);
+    assert!(names.contains(&"model.py".to_owned()), "{names:?}");
+    assert!(!names.contains(&"input.bin".to_owned()), "{names:?}");
+
+    // A closed folder anywhere but directly in the jobs folder still fails the walk.
+    let elsewhere = tmp.path().join("projects").join("closed");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    set(&elsewhere, 0o000);
+    let walked = std::panic::catch_unwind(|| walkdir_names(tmp.path(), &jobs));
+    set(&elsewhere, 0o700);
+    assert!(
+        walked.is_err(),
+        "a closed folder outside the jobs folder was left out"
+    );
 }
 
 fn code(text: &str) -> Vec<(&'static str, JobFile)> {
@@ -391,9 +456,17 @@ async fn timeouts_crashes_and_refused_requests_are_typed_errors() {
         0,
         "a job out of time leaves no folder behind"
     );
+    // The next build's spare may already wait, its folder closed until its go: the only
+    // folder the walk may leave out, and it holds nothing of a job before then.
+    let (names, closed) = walkdir_names(bench.data.root(), &bench.data.jobs_dir());
     assert!(
-        walkdir_names(bench.data.root()).all(|name| name != "input.bin"),
+        names.iter().all(|name| name != "input.bin"),
         "no picked file is left under the data folder"
+    );
+    let spare = bench.runner.spare_launcher().map(|(_, dir)| dir);
+    assert!(
+        closed.len() <= 1 && closed.iter().all(|dir| Some(dir) == spare.as_ref()),
+        "only the waiting spare's folder is closed: {closed:?}, spare {spare:?}"
     );
 
     let error = bench
