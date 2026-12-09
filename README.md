@@ -149,10 +149,10 @@ published or yet run on a PC.
   on one observation of that name; the window says how a job was matched, and a match by name
   is never called the checked file.
 - The camera: the AI check and the watch view are tested with a stand-in model and stand-in
-  stills only. The button that fetches the video decoder is not built yet; until it is, the
-  decoder file has to be placed under `codecs/openh264/` of the data folder by hand, and
-  Hotend uses it only when its SHA-256 is the one Cisco publishes. Decoders are pinned for
-  Linux x86-64 only. The printer's own timelapse file is not fetched.
+  stills only. The camera card's Fetch button downloads Cisco's video decoder and Cisco's
+  licence from Cisco's own addresses; the fetch itself is tested against a local stand-in
+  server, and Hotend uses the file only when its SHA-256 is the one Cisco publishes. Decoders
+  are pinned for Linux x86-64 only. The printer's own timelapse file is not fetched.
 - TPU: Generic TPU from the outside holder of the main nozzle, on the Textured PEI Plate only
   (the other plates are refused until a TPU slice there is measured). Its outer wall is held to
   30 mm/s, leaning walls included. Three printer lines of its own (two in the start routine, the

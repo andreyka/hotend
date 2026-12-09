@@ -150,7 +150,13 @@ export const commands = {
 	 *  whether the decode helper is installed.
 	 */
 	camera_decoder_status: (options?: InvokeOptions) => __TAURI_INVOKE<CameraDecoder>("camera_decoder_status", undefined, options),
-	/**  Removes the fetched decoder; where it stands then. */
+	/**
+	 *  Fetches Cisco's decoder and Cisco's licence for it, on the person's click in the camera
+	 *  card; where the decoder stands then (its `licence` included). Refused with the reason
+	 *  when the fetch fails.
+	 */
+	camera_decoder_fetch: (options?: InvokeOptions) => __TAURI_INVOKE<CameraDecoder>("camera_decoder_fetch", undefined, options),
+	/**  Removes the fetched decoder and its licence; where it stands then. */
 	camera_decoder_remove: (options?: InvokeOptions) => __TAURI_INVOKE<CameraDecoder>("camera_decoder_remove", undefined, options),
 	/**  One picture from the printer's camera now, drawn again; stored nowhere, sent nowhere. */
 	camera_take_picture: (options?: InvokeOptions) => __TAURI_INVOKE<CameraPicture>("camera_take_picture", undefined, options),

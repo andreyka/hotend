@@ -63,6 +63,44 @@ fn interface_sources() -> String {
     out
 }
 
+/// The files under `dir` (relative to this crate) whose text contains `needle`, sorted.
+fn files_naming(dir: &str, needle: &str) -> Vec<String> {
+    fn walk(base: &Path, dir: &Path, needle: &str, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(base, &path, needle, out);
+            } else if std::fs::read_to_string(&path).is_ok_and(|text| text.contains(needle)) {
+                let rel = path.strip_prefix(base).unwrap();
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+    let mut out = Vec::new();
+    walk(&base, &base, needle, &mut out);
+    out.sort();
+    out
+}
+
+#[test]
+fn only_the_camera_cards_click_reaches_the_decoder_fetch() {
+    // In the shell: its method, the command table and the names the permissions come from.
+    assert_eq!(
+        files_naming("src", "camera_decoder_fetch"),
+        ["ipc.rs", "shell.rs"]
+    );
+    assert_eq!(
+        files_naming("build", "camera_decoder_fetch"),
+        ["command_names.rs"]
+    );
+    // In the window: the generated bindings and the camera card's button, nothing else.
+    assert_eq!(
+        files_naming("../src", "camera_decoder_fetch"),
+        ["hotend/camera.tsx", "lib/core/bindings.ts"]
+    );
+}
+
 #[test]
 fn a_command_is_granted_exactly_when_the_interface_calls_it() {
     let sources = interface_sources();

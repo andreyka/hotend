@@ -256,7 +256,11 @@ shell_commands! {
     /// Where the camera's video decoder stands (its file hashed now), Cisco's sentence and
     /// whether the decode helper is installed.
     fn camera_decoder_status() -> Wire<hotend_core::camera::CameraDecoder, w::CameraDecoder>;
-    /// Removes the fetched decoder; where it stands then.
+    /// Fetches Cisco's decoder and Cisco's licence for it, on the person's click in the camera
+    /// card; where the decoder stands then (its `licence` included). Refused with the reason
+    /// when the fetch fails.
+    fn camera_decoder_fetch() -> Wire<hotend_core::camera::CameraDecoder, w::CameraDecoder>;
+    /// Removes the fetched decoder and its licence; where it stands then.
     fn camera_decoder_remove() -> Wire<hotend_core::camera::CameraDecoder, w::CameraDecoder>;
     /// One picture from the printer's camera now, drawn again; stored nowhere, sent nowhere.
     fn camera_take_picture() -> Wire<hotend_core::camera::CameraPicture, w::CameraPicture>;

@@ -633,6 +633,9 @@ async fn typescript_types_walk() {
         .await;
     assert_ne!(decoder["status"], "ready");
     assert_eq!(decoder["notice"], hotend_core::camera::CISCO_NOTICE);
+    // Nothing fetched: no licence in the record. The fetch itself reaches Cisco, so the wire
+    // test does not click it; the core's tests fetch from a loopback server.
+    assert!(decoder["licence"].is_null(), "{decoder}");
     c.ok::<w::CameraDecoder>("camera_decoder_remove", json!({}))
         .await;
     let off = c.refused("camera_take_picture", json!({})).await;
@@ -810,6 +813,9 @@ async fn typescript_types_walk() {
         // Refused here (the camera is off); its answer is checked on the core's values
         // below (`the_camera_mirrors_describe_what_the_core_sends`).
         "camera_take_picture",
+        // Reaches Cisco, so not clicked here; its answer is the decoder record, checked on
+        // the core's values below (`the_camera_mirrors_describe_what_the_core_sends`).
+        "camera_decoder_fetch",
     ];
     let mut covered: BTreeSet<String> = c.checked.lock().unwrap().clone();
     covered.extend(plain.iter().map(|name| (*name).to_owned()));

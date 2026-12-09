@@ -253,7 +253,11 @@ export const H = {
     checks: "Looks per print",
     decoder: "Video decoder",
     notFetched:
-      "Not fetched yet. The camera sends video, and Hotend reads one picture of it with Cisco's OpenH264 decoder. The button that fetches it comes in the next version of Hotend.",
+      "Not fetched yet. The camera sends video, and Hotend reads one picture of it with Cisco's OpenH264 decoder, which each person fetches from Cisco.",
+    fetchWhat:
+      "Fetch downloads Cisco's licence from openh264.org and then Cisco's own decoder file (about 0.6 MB) from ciscobinary.openh264.org, and keeps them in Hotend's data folder. Hotend uses the file only when it is exactly the one Cisco published.",
+    fetch: "Fetch the decoder from Cisco",
+    fetching: "Fetching from Cisco…",
     ready: "Fetched, and it is the file Hotend checked.",
     differs: "The decoder file is not the one Hotend checked, so it is not used. Remove it.",
     notAvailable: "No decoder is available for this system yet, so the camera cannot be used here.",
@@ -262,6 +266,7 @@ export const H = {
     licence: "Licence",
     patent: "Cisco's licence says whom its patent cover is for, and on what terms; read it before you fetch the decoder.",
     licencePage: "Open Cisco's licence",
+    licenceFetched: "Cisco's licence, as fetched with the decoder:",
     take: "Take a picture now",
     taken: (time: string) => `Taken at ${time}. Shown here only; kept nowhere and sent nowhere.`,
     needsDecoder: "A picture needs the video decoder.",

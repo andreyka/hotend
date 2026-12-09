@@ -639,6 +639,55 @@ mod tests {
         assert_eq!(licence_text(&setup.data), None);
     }
 
+    /// The files under the core's src/ whose text contains `needle`, sorted.
+    fn files_naming(needle: &str) -> Vec<String> {
+        fn walk(base: &Path, dir: &Path, needle: &str, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(base, &path, needle, out);
+                } else if std::fs::read_to_string(&path).is_ok_and(|text| text.contains(needle)) {
+                    let rel = path.strip_prefix(base).unwrap();
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut out = Vec::new();
+        walk(&base, &base, needle, &mut out);
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn no_assistant_tool_and_no_review_path_reaches_the_fetch() {
+        // No tool offered to the assistant is about the decoder.
+        for spec in crate::gateway::tools::tool_specs() {
+            for word in ["decoder", "openh264", "cisco"] {
+                assert!(!spec.name.to_lowercase().contains(word), "{}", spec.name);
+                assert!(
+                    !spec.description.to_lowercase().contains(word),
+                    "{}",
+                    spec.name
+                );
+            }
+        }
+        // In the core only the window's op calls the fetch, and nothing calls that op: the
+        // agent's tools (gateway), the review and the agent supervisor name neither.
+        assert_eq!(
+            files_naming("fetch_decoder("),
+            ["camera_fetch.rs", "core/camera_ops.rs"]
+        );
+        assert_eq!(
+            files_naming("camera_decoder_fetch("),
+            ["camera_fetch.rs", "core/camera_ops.rs"]
+        );
+        assert_eq!(
+            files_naming("camera_fetch::"),
+            ["camera.rs", "camera_fetch.rs", "core/camera_ops.rs"]
+        );
+    }
+
     #[test]
     fn every_reason_reads_as_a_sentence() {
         assert_eq!(

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-camera-decoder-fetch"
+description = "Enables the camera_decoder_fetch command without any pre-configured scope."
+commands.allow = ["camera_decoder_fetch"]
+
+[[permission]]
+identifier = "deny-camera-decoder-fetch"
+description = "Denies the camera_decoder_fetch command without any pre-configured scope."
+commands.deny = ["camera_decoder_fetch"]

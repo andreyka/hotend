@@ -1,6 +1,7 @@
 // The printer's camera: off by default; switching it on shows at once that the AI check is
 // on and where the pictures go; Cisco's sentence where the decoder is controlled, with the
-// licence page; no fetch button yet; a picture now only with the decoder and a linked
+// licence page; the fetch from Cisco on a click, and the licence the record carries; a
+// picture now only with the decoder and a linked
 // printer; the one offer to set it up; a print's pictures that play and are removed at once.
 // Every picture here is invented.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -39,6 +40,7 @@ const decoder = (status: CameraDecoder["status"], helper_found = true): CameraDe
 function actions(overrides: Partial<CameraCardActions> = {}): CameraCardActions {
   return {
     change: vi.fn(() => Promise.resolve(true)),
+    fetch: vi.fn(() => Promise.resolve({ ...decoder("ready"), licence: "An invented licence text." })),
     remove: vi.fn(() => Promise.resolve(decoder("not_fetched"))),
     take: vi.fn(() => Promise.resolve({ width: 1568, height: 882, preview_png_base64: "cGljdHVyZQ==", taken_at_ms: 1 })),
     licence: vi.fn(),
@@ -78,15 +80,73 @@ describe("the camera card", () => {
     expect(screen.getByTestId("camera-ai-state").textContent).toBe(H.camera.aiOff);
   });
 
-  it("shows Cisco's sentence and the licence page, and no fetch button before the fetch exists", () => {
+  it("shows Cisco's sentence, the licence page and what Fetch downloads, and fetches only on a click", async () => {
     const act = actions();
     render(<CameraCardView camera={OFF} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />);
     expect(screen.getByTestId("camera-notice").textContent).toBe(NOTICE);
     expect(screen.getByTestId("camera-decoder-state").textContent).toBe(H.camera.notFetched);
-    expect(screen.queryByText(/^Fetch/)).toBeNull();
+    expect(screen.getByTestId("camera-decoder-fetch-area").textContent).toContain(H.camera.fetchWhat);
     expect(screen.queryByTestId("camera-decoder-remove")).toBeNull();
+    expect(screen.queryByTestId("camera-licence-fetched")).toBeNull();
+    expect(act.fetch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("camera-licence-page"));
     expect(act.licence).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("camera-decoder-fetch"));
+    await waitFor(() => expect(screen.getByTestId("camera-decoder-state").dataset.status).toBe("ready"));
+    expect(act.fetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("camera-decoder-fetch")).toBeNull();
+    // The licence the fetched record carries is shown under Licence.
+    expect(screen.getByTestId("camera-licence-text").textContent).toBe("An invented licence text.");
+  });
+
+  it("fetches once however often the button is clicked while it runs, and says it is fetching", async () => {
+    let finish: (decoder: CameraDecoder) => void = () => undefined;
+    const act = actions({ fetch: vi.fn(() => new Promise<CameraDecoder>((resolve) => (finish = resolve))) });
+    render(<CameraCardView camera={OFF} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />);
+    const button = screen.getByTestId("camera-decoder-fetch");
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByTestId("camera-decoder-fetch").textContent).toBe(H.camera.fetching));
+    expect((screen.getByTestId("camera-decoder-fetch") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("camera-decoder-fetch"));
+    expect(act.fetch).toHaveBeenCalledTimes(1);
+    finish(decoder("ready"));
+    await waitFor(() => expect(screen.getByTestId("camera-decoder-state").dataset.status).toBe("ready"));
+    expect(act.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws the licence as plain text: markup and links stay literal", () => {
+    const outside = "<b>Invented</b> terms, see <a href=\"https://example.invalid/\">here</a> or https://example.invalid/terms";
+    render(<CameraCardView camera={OFF} decoder={{ ...decoder("ready"), licence: outside }} provider={PROVIDER} linked actions={actions()} />);
+    const text = screen.getByTestId("camera-licence-text");
+    expect(text.textContent).toBe(outside);
+    expect(text.querySelector("b")).toBeNull();
+    expect(text.querySelector("a")).toBeNull();
+    expect(screen.getByTestId("camera-licence-fetched").querySelectorAll("a")).toHaveLength(0);
+  });
+
+  it("says why a fetch failed and keeps the button", async () => {
+    const act = actions({
+      fetch: vi.fn(() =>
+        Promise.reject({ kind: "invalid_input", message: "Cisco's server sent a file that is not the one Hotend expects, so it was not kept.", next_step: "Try again." }),
+      ),
+    });
+    render(<CameraCardView camera={OFF} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />);
+    fireEvent.click(screen.getByTestId("camera-decoder-fetch"));
+    await waitFor(() => expect(screen.getByText(/not the one Hotend expects/)).toBeTruthy());
+    expect(screen.getByTestId("camera-decoder-state").dataset.status).toBe("not_fetched");
+    expect(screen.getByTestId("camera-decoder-fetch").textContent).toBe(H.camera.fetch);
+  });
+
+  it("offers a fetch again for a file that differs, and none for a decoder that is ready", () => {
+    const act = actions();
+    const { rerender } = render(<CameraCardView camera={OFF} decoder={decoder("differs")} provider={PROVIDER} linked actions={act} />);
+    expect(screen.getByTestId("camera-decoder-fetch")).toBeTruthy();
+    rerender(<CameraCardView camera={OFF} decoder={decoder("not_available")} provider={PROVIDER} linked actions={act} />);
+    expect(screen.queryByTestId("camera-decoder-fetch")).toBeNull();
+    rerender(<CameraCardView camera={OFF} decoder={{ ...decoder("ready"), licence: "Invented terms." }} provider={PROVIDER} linked actions={act} />);
+    expect(screen.queryByTestId("camera-decoder-fetch")).toBeNull();
+    expect(screen.getByTestId("camera-licence-text").textContent).toBe("Invented terms.");
   });
 
   it("removes a fetched decoder and shows where it stands then", async () => {

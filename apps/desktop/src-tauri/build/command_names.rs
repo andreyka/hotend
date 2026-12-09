@@ -49,6 +49,7 @@ const COMMAND_NAMES: &[&str] = &[
     "print_picture_list",
     "print_picture_remove",
     "camera_decoder_status",
+    "camera_decoder_fetch",
     "camera_decoder_remove",
     "camera_take_picture",
     "print_camera_pictures",

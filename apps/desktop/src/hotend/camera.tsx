@@ -3,7 +3,7 @@
 // another like a timelapse. Off until the person switches it on; the AI check of the
 // pictures on by default once it is on. Every view here takes its data and actions as
 // props, and the wired components below pass the core's commands.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { Button } from "@/components/ui/button";
@@ -46,8 +46,11 @@ function png(base64: string): string {
 export type CameraCardActions = {
   /** Saves a change of the camera's settings; false when it was not saved. */
   change(next: CameraSettings): Promise<boolean>;
+  /** Fetches Cisco's decoder and its licence; where the decoder stands then. */
+  fetch(): Promise<CameraDecoder>;
   remove(): Promise<CameraDecoder>;
   take(): Promise<CameraPicture>;
+  /** Opens Cisco's licence page in the browser. */
   licence(): void;
 };
 
@@ -65,9 +68,14 @@ export function CameraCardView({
   linked: boolean;
   actions: CameraCardActions;
 }) {
-  // What a removal left, for as long as the decoder given is the one it was removed from.
+  // What a fetch or a removal left, for as long as the decoder given is the one it changed.
   const [removed, setRemoved] = useState<{ from: CameraDecoder | null; to: CameraDecoder } | null>(null);
   const shown = removed !== null && removed.from === decoder ? removed.to : decoder;
+  const [fetching, setFetching] = useState(false);
+  // One fetch at a time: a click while one runs does nothing, before any re-render too.
+  const fetchingNow = useRef(false);
+  // Cisco's licence comes inside the decoder's record; shown while the decoder is ready.
+  const licenceText = shown?.status === "ready" ? shown.licence : null;
   const [picture, setPicture] = useState<CameraPicture | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -175,8 +183,41 @@ export function CameraCardView({
                 <Button variant="outline" size="sm" onClick={() => actions.licence()} data-testid="camera-licence-page">
                   {H.camera.licencePage}
                 </Button>
+                {licenceText ? (
+                  <div className="space-y-1" data-testid="camera-licence-fetched">
+                    <p className="text-app-text-2">{H.camera.licenceFetched}</p>
+                    <pre className="t-caption max-h-64 max-w-[68ch] overflow-auto whitespace-pre-wrap rounded-tag border border-app-line p-2" data-testid="camera-licence-text">
+                      {licenceText}
+                    </pre>
+                  </div>
+                ) : null}
               </div>
             </details>
+            {shown.status === "not_fetched" || shown.status === "differs" ? (
+              <div className="space-y-2" data-testid="camera-decoder-fetch-area">
+                <p className="t-ui max-w-[68ch] text-app-text-2">{H.camera.fetchWhat}</p>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  data-testid="camera-decoder-fetch"
+                  onClick={() => {
+                    if (fetchingNow.current) return;
+                    fetchingNow.current = true;
+                    void run(async () => {
+                      setFetching(true);
+                      try {
+                        setRemoved({ from: decoder, to: await actions.fetch() });
+                      } finally {
+                        setFetching(false);
+                        fetchingNow.current = false;
+                      }
+                    });
+                  }}
+                >
+                  {fetching ? H.camera.fetching : H.camera.fetch}
+                </Button>
+              </div>
+            ) : null}
             {shown.status === "ready" || shown.status === "differs" ? (
               <Button
                 variant="outline"
@@ -244,6 +285,7 @@ export function CameraCard() {
   }, [client, kind, model]);
   const actions: CameraCardActions = {
     change: (next) => change({ camera: next }),
+    fetch: () => client.camera_decoder_fetch(),
     remove: () => client.camera_decoder_remove(),
     take: () => client.camera_take_picture(),
     licence: () => void client.open_link("openh264_licence").catch(() => undefined),
