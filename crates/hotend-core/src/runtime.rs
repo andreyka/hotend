@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use hotend_sandbox::in_setup_layout;
+
 /// Environment variable naming the Python interpreter (normally `<venv>/bin/python`).
 pub const PYTHON_ENV: &str = "HOTEND_PYTHON";
 /// Environment variable naming the folder that holds the `hotend_*` packages when they are
@@ -33,8 +35,8 @@ pub const PYTHON_SRC_ENV: &str = "HOTEND_PYTHON_SRC";
 pub enum RuntimeError {
     /// No interpreter at the configured or default location.
     #[error(
-        "no Python interpreter at {path}; run `uv sync --frozen` in the python/ folder or set \
-         {PYTHON_ENV} to the environment's interpreter"
+        "no Python interpreter at {path}; {}",
+        interpreter_advice(installed_by_setup())
     )]
     PythonNotFound { path: PathBuf },
     /// A release build was not told where its interpreter is.
@@ -59,6 +61,18 @@ pub enum RuntimeError {
          everything in it"
     )]
     ReadOnlyTooWide { path: PathBuf },
+}
+
+/// Where a missing interpreter comes from: Setup, or the checkout's locked environment.
+fn interpreter_advice(installed_by_setup: bool) -> String {
+    if installed_by_setup {
+        "run Hotend's Setup again".to_owned()
+    } else {
+        format!(
+            "run `uv sync --frozen` in the python/ folder or set {PYTHON_ENV} to the \
+             environment's interpreter"
+        )
+    }
 }
 
 impl RuntimeError {
@@ -215,18 +229,9 @@ impl PythonRuntime {
     }
 }
 
-/// Whether this program is the one Setup installed: Setup writes its version file beside
-/// the `bin` folder of the Hotend it installs, and a build from a checkout has none. It
-/// decides only which advice Hotend gives (run Setup again, or do it yourself).
+/// Whether this program is the one Setup installed ([`in_setup_layout`]).
 pub fn installed_by_setup() -> bool {
     std::env::current_exe().is_ok_and(|program| in_setup_layout(&program))
-}
-
-fn in_setup_layout(program: &Path) -> bool {
-    program.parent().is_some_and(|bin| {
-        bin.file_name().is_some_and(|name| name == "bin")
-            && bin.with_file_name("hotend-payload.json").is_file()
-    })
 }
 
 /// The checkout's `python/` folder, known to debug builds only: a release program carries no
@@ -354,6 +359,19 @@ mod tests {
         assert!(in_setup_layout(&program));
         assert!(!in_setup_layout(&top.path().join("hotend/debug/hotend")));
         assert!(!installed_by_setup());
+    }
+
+    #[test]
+    fn a_missing_interpreter_says_where_it_comes_from() {
+        assert_eq!(interpreter_advice(true), "run Hotend's Setup again");
+        let checkout = interpreter_advice(false);
+        assert!(checkout.contains("uv sync --frozen") && checkout.contains(PYTHON_ENV));
+        let path = PathBuf::from("/x/python");
+        let error = RuntimeError::PythonNotFound { path }.to_string();
+        assert_eq!(
+            error,
+            format!("no Python interpreter at /x/python; {checkout}")
+        );
     }
 
     /// The home folder, anything above it, `~/.local` and the top of a drive are refused as

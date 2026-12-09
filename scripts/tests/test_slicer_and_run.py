@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -69,6 +70,97 @@ def test_the_command_and_the_window_get_the_same_python_and_slicer(tmp_path, sli
     assert window.stdout.splitlines() == [f"{python}|{found}|", keys]
     # Keys go to Hotend's own file at its usual place, whatever was inherited.
     assert keys == "file|none"
+
+
+def window(tmp_path: Path, home: Path, says: str) -> subprocess.CompletedProcess:
+    """Starts a stand-in window that writes `says` to its error output."""
+    opt = tmp_path / "opt"
+    run = opt / "hotend/libexec/run"
+    if not run.exists():
+        layout(opt, False)
+        (opt / "hotend/hotend-payload.json").write_text(
+            '{\n  "version": "0.1.0",\n  "commit": "abc123",\n  "serial": 1\n}\n'
+        )
+        for program in ("hotend", "hotend-desktop"):
+            (opt / "hotend/bin" / program).write_text(
+                '#!/bin/sh\necho "$SAYS" >&2\numask\nexit 3\n'
+            )
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "SAYS": says}
+    return subprocess.run(
+        [str(run), "hotend-desktop"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        umask=0o022,
+    )
+
+
+def test_the_windows_error_output_is_kept_in_a_log_of_its_own(tmp_path):
+    home = tmp_path / "ho me"
+    home.mkdir()
+    done = window(tmp_path, home, "first trouble")
+    state = home / ".local/state/hotend"
+    log, previous = state / "window.log", state / "window.previous.log"
+    # The window's own end and file modes are as without the log.
+    assert done.returncode == 3 and done.stderr == ""
+    assert done.stdout.strip() == "0022"
+    head, *rest = log.read_text().splitlines()
+    assert re.fullmatch(
+        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d Hotend 0\.1\.0, commit abc123",
+        head,
+    )
+    assert rest == ["first trouble"]
+    assert state.stat().st_mode & 0o777 == 0o700
+    assert log.stat().st_mode & 0o777 == 0o600
+    assert not previous.exists()
+    # A second start keeps the first one's log, and no more than that one.
+    window(tmp_path, home, "second trouble")
+    assert previous.read_text().splitlines()[1:] == ["first trouble"]
+    window(tmp_path, home, "third trouble")
+    assert log.read_text().splitlines()[1:] == ["third trouble"]
+    assert previous.read_text().splitlines()[1:] == ["second trouble"]
+    assert sorted(p.name for p in state.iterdir()) == [
+        "window.log",
+        "window.previous.log",
+    ]
+
+
+def test_the_log_is_never_written_through_a_link(tmp_path):
+    home = tmp_path / "home"
+    state = home / ".local/state/hotend"
+    state.mkdir(parents=True)
+    other = tmp_path / "other.txt"
+    other.write_text("untouched")
+    (state / "window.log").symlink_to(other)
+    window(tmp_path, home, "trouble")
+    assert other.read_text() == "untouched"
+    assert (state / "window.log").read_text().splitlines()[1:] == ["trouble"]
+
+
+def test_the_window_starts_also_when_there_can_be_no_log(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".local").write_text("in the way")
+    done = window(tmp_path, home, "trouble")
+    assert done.returncode == 3 and done.stderr == "trouble\n"
+
+
+def test_the_command_keeps_its_error_output_in_the_terminal(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    window(tmp_path, home, "x")
+    log = home / ".local/state/hotend/window.log"
+    before = log.read_text()
+    done = subprocess.run(
+        [str(tmp_path / "opt/hotend/libexec/run"), "hotend"],
+        capture_output=True,
+        text=True,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(home), "SAYS": "here"},
+        check=False,
+    )
+    assert done.returncode == 3 and done.stderr == "here\n"
+    assert log.read_text() == before
 
 
 def test_run_starts_nothing_else(tmp_path):

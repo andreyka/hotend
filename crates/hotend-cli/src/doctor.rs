@@ -27,8 +27,14 @@ fn word(status: DoctorStatus) -> &'static str {
 }
 
 /// The row for Hotend's own stand-in slicer, placed after the installed slicers.
-fn stand_in_row() -> DoctorCheck {
-    match hotend_slicer::fake::locate() {
+///
+/// It is a tool for building Hotend: an installed Hotend has none, and no row about it.
+fn stand_in_row(
+    found: Option<std::path::PathBuf>,
+    installed_by_setup: bool,
+) -> Option<DoctorCheck> {
+    Some(match found {
+        None if installed_by_setup => return None,
         Some(path) => DoctorCheck::new(
             "slicer.fake",
             "slicer: stand-in",
@@ -46,7 +52,7 @@ fn stand_in_row() -> DoctorCheck {
             "not found",
         )
         .fix("build it with `cargo build --workspace`; `hotend demo` needs it"),
-    }
+    })
 }
 
 /// The row for the device folder of the data directory, read where it is; nothing is
@@ -70,7 +76,13 @@ pub async fn run(as_json: bool, data_dir: Option<std::path::PathBuf>) -> Result<
         .iter()
         .rposition(|check| check.id.starts_with("slicer"))
         .map_or(report.checks.len(), |index| index + 1);
-    report.checks.insert(after_slicers, stand_in_row());
+    let stand_in = stand_in_row(
+        hotend_slicer::fake::locate(),
+        hotend_core::runtime::installed_by_setup(),
+    );
+    if let Some(row) = stand_in {
+        report.checks.insert(after_slicers, row);
+    }
     report.checks.extend(devices_row(data_dir.as_deref()));
 
     if as_json {
@@ -92,6 +104,15 @@ fn bullet(text: &str) {
         "{}",
         render::indented(&render::clean(text), "    ").replacen("    ", "  - ", 1)
     );
+}
+
+/// `hotend demo` slices with the stand-in, so it is named only where that is.
+fn demo_hint(report: &DoctorReport) -> &'static str {
+    if report.checks.iter().any(|check| check.id == "slicer.fake") {
+        " Try `hotend demo`."
+    } else {
+        ""
+    }
 }
 
 fn print_report(report: &DoctorReport) {
@@ -146,7 +167,7 @@ fn print_report(report: &DoctorReport) {
     }
     let missing: Vec<&DoctorCheck> = report.checks.iter().filter(hard).collect();
     if missing.is_empty() {
-        println!("\nAll hard requirements are met. Try `hotend demo`.");
+        println!("\nAll hard requirements are met.{}", demo_hint(report));
     } else {
         println!("\n{} hard requirement(s) missing:", missing.len());
         for check in missing {
@@ -164,8 +185,14 @@ mod tests {
     fn only_a_failed_required_check_is_shown_as_a_hard_failure() {
         assert_eq!(word(DoctorStatus::Fail), "FAIL");
         assert_eq!(word(DoctorStatus::Info), "-");
-        let row = stand_in_row();
-        assert_eq!(row.id, "slicer.fake");
-        assert!(!row.required);
+        // A checkout hears how to build the stand-in; an installed Hotend hears nothing.
+        let row = stand_in_row(None, false);
+        assert!(
+            row.is_some_and(|row| {
+                row.id == "slicer.fake" && !row.required && row.fix.is_some()
+            })
+        );
+        assert!(stand_in_row(None, true).is_none());
+        assert!(stand_in_row(Some("/x/hotend-fake-slicer".into()), true).is_some());
     }
 }

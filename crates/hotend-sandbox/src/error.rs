@@ -1,6 +1,6 @@
 //! The error type shared by the library and the launcher.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Exit code of the launcher when the sandbox could not be applied. The program was not started.
 pub const EXIT_SANDBOX_FAILED: i32 = 125;
@@ -37,8 +37,8 @@ pub enum SandboxError {
 
     /// The launcher binary is missing.
     #[error(
-        "sandbox launcher not found at {path}; it belongs next to the running program (in a \
-         development checkout: `cargo build -p hotend-sandbox`)"
+        "sandbox launcher not found at {path}; it belongs next to the running program ({})",
+        launcher_advice(path)
     )]
     LauncherNotFound { path: PathBuf },
 
@@ -59,6 +59,15 @@ pub enum SandboxError {
     Probe(String),
 }
 
+/// Where a launcher that is not at `path` comes from: Setup, or a build of the checkout.
+fn launcher_advice(path: &Path) -> &'static str {
+    if crate::in_setup_layout(path) {
+        "run Hotend's Setup again"
+    } else {
+        "in a development checkout: `cargo build -p hotend-sandbox`"
+    }
+}
+
 impl SandboxError {
     /// The launcher exit code for this error (PROTOCOL.md section 7).
     pub fn exit_code(&self) -> i32 {
@@ -77,4 +86,27 @@ impl SandboxError {
 pub(crate) fn report(message: impl std::fmt::Display) {
     use std::io::Write;
     let _ = writeln!(std::io::stderr(), "hotend-sandbox: {message}");
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// An installed Hotend is sent to Setup, a checkout to the build command.
+    #[test]
+    fn a_missing_launcher_says_where_it_comes_from() {
+        let top = tempfile::tempdir().unwrap();
+        let path = top.path().join("hotend/bin/hotend-sandbox");
+        let text = || SandboxError::LauncherNotFound { path: path.clone() }.to_string();
+        assert!(text().contains("cargo build -p hotend-sandbox"));
+        std::fs::create_dir_all(top.path().join("hotend/bin")).unwrap();
+        std::fs::write(top.path().join("hotend/hotend-payload.json"), "{}").unwrap();
+        let installed = text();
+        assert!(
+            installed.contains("(run Hotend's Setup again)"),
+            "{installed}"
+        );
+        assert!(!installed.contains("cargo"), "{installed}");
+    }
 }

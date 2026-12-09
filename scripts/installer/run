@@ -11,6 +11,11 @@
 # bambu-studio/ when it is there. This distribution has no keychain, so keys are kept in
 # Hotend's own file, ~/.config/hotend/secrets.json, which only its user can open
 # (docs/INSTALL.md). Values inherited from the environment are not used.
+#
+# The window started from the Start menu has no console, so its error output goes to
+# ~/.local/state/hotend/window.log. The log of the start before is kept as
+# window.previous.log: a second start must not wipe what the first one wrote. The hotend
+# command keeps its error output in the terminal.
 
 set -eu
 case "${1:-}" in
@@ -36,4 +41,31 @@ fi
 HOTEND_SECRETS=file
 export HOTEND_SECRETS
 unset HOTEND_SECRETS_FILE
+
+# The value of a name in the version file Setup writes.
+field() {
+  sed -n 's/^ *"'"$1"'": "\([^"]*\)".*$/\1/p' "$root/hotend-payload.json"
+}
+
+# Starts a new window log: its first line says when, and which Hotend.
+new_log() {
+  umask 077
+  [ -n "${HOME:-}" ] && mkdir -p -- "$state" && chmod 700 -- "$state" || return 1
+  if [ -e "$log" ] || [ -L "$log" ]; then
+    mv -f -- "$log" "$state/window.previous.log" || return 1
+  fi
+  version="$(field version)"
+  commit="$(field commit)"
+  printf '%s Hotend %s, commit %s\n' "$(date -Iseconds)" "${version:-unknown}" \
+    "${commit:-unknown}" >"$log"
+}
+
+if [ "$program" = hotend-desktop ]; then
+  state="${HOME:-}/.local/state/hotend"
+  log="$state/window.log"
+  # Without a log the window starts all the same.
+  if (new_log) 2>/dev/null; then
+    exec "$root/bin/$program" "$@" 2>>"$log"
+  fi
+fi
 exec "$root/bin/$program" "$@"

@@ -156,6 +156,9 @@ pub async fn report(options: DoctorOptions) -> DoctorReport {
     printer(&mut checks);
     checks.push(camera_check(crate::camera::helper_path().is_ok()));
     secrets(&mut checks).await;
+    if crate::runtime::installed_by_setup() {
+        advise_an_installed_hotend(&mut checks);
+    }
     let ok = !checks
         .iter()
         .any(|check| check.required && check.status == DoctorStatus::Fail);
@@ -167,6 +170,28 @@ pub async fn report(options: DoctorOptions) -> DoctorReport {
         sandbox: probe,
         slicers,
         keys_from_environment: keys_from_environment(SecretBackend::from_env().kind()),
+    }
+}
+
+/// Words only advice for a build from a checkout, or for a Hotend put together by hand,
+/// holds.
+const BUILDERS_ADVICE: [&str; 5] = [
+    "cargo ",
+    "uv sync",
+    "setup-wsl",
+    "next to `hotend`",
+    "install Hotend again",
+];
+
+/// In a Hotend that Setup installed every part comes from Setup: advice to build, sync or
+/// place one by hand becomes advice to run Setup again. Other advice stays.
+fn advise_an_installed_hotend(checks: &mut [DoctorCheck]) {
+    for fix in checks.iter_mut().filter_map(|check| check.fix.as_mut()) {
+        if BUILDERS_ADVICE.iter().any(|words| fix.contains(words)) {
+            *fix = "run Hotend's Setup again; if this stays, report it with the whole output \
+                    of `hotend doctor`"
+                .to_owned();
+        }
     }
 }
 
@@ -1484,6 +1509,30 @@ mod tests {
         assert!(installed.contains("install Hotend again"), "{installed}");
         assert!(!installed.contains("setup-wsl") && !installed.contains("uv sync"));
         assert!(python_fix(true).contains("scripts/setup-wsl.sh"));
+    }
+
+    #[test]
+    fn an_installed_hotend_is_sent_to_setup_instead_of_to_a_builders_tools() {
+        let row = |fix: &str| {
+            DoctorCheck::new("x", "x", DoctorStatus::Fail, "detail").fix(fix.to_owned())
+        };
+        let kept = "fix what the reason names, or install a version the policy allows";
+        let mut checks = vec![
+            row(python_fix(true)),
+            row(python_fix(false)),
+            row("build it with `cargo build --workspace`"),
+            camera_check(false),
+            row(kept),
+            DoctorCheck::new("y", "y", DoctorStatus::Ok, "detail"),
+        ];
+        advise_an_installed_hotend(&mut checks);
+        for check in &checks[..4] {
+            let fix = check.fix.as_deref().unwrap();
+            assert!(fix.starts_with("run Hotend's Setup again"), "{fix}");
+            assert!(fix.contains("report it") && fix.contains("`hotend doctor`"));
+        }
+        assert_eq!(checks[4].fix.as_deref(), Some(kept));
+        assert_eq!(checks[5].fix, None);
     }
 
     #[test]

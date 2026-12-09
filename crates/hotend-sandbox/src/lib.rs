@@ -46,6 +46,7 @@ mod backend;
 pub mod cli;
 mod command;
 pub mod error;
+mod layout;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -65,5 +66,6 @@ pub use command::{
 #[cfg(unix)]
 pub use command::{StartSignal, WarmLaunch, warm_command};
 pub use error::SandboxError;
+pub use layout::in_setup_layout;
 pub use policy::{Limits, Policy, Profile, SANDBOX_DIR};
 pub use probe::{CpuLeases, ProbeReport, ProcessCapMode, ProcessCapReport};

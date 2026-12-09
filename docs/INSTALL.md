@@ -90,6 +90,21 @@ programs under `C:\Windows`, as any Windows program can. The code a model writes
 Hotend's sandbox, which sees neither folder and cannot start a Windows program; Hotend's
 doctor checks that.
 
+## If the window does not open
+
+The window has no console, so what it reports while it starts goes to a small log inside
+the distribution. From Windows it is at
+`\\wsl.localhost\Hotend\home\maker\.local\state\hotend\window.log`. The first line says
+when the window was started and which Hotend it was; `window.previous.log` beside it is
+the log of the start before. A window that hangs without reporting anything leaves a log
+with nothing but its first line.
+
+To let Hotend check itself, run this in a Windows terminal:
+
+```
+wsl -d Hotend -- /usr/local/bin/hotend doctor
+```
+
 ## Where your AI key is kept
 
 The distribution has no keychain, so the installed Hotend keeps the keys you enter in a
