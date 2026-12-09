@@ -4828,8 +4828,9 @@ address of the computer).
 by environment: the Python environment is the folder `python` under the application's
 resource folder, with the interpreter at `python/bin/python` (`python/python.exe` on
 Windows) and the `hotend_*` packages installed in it
-(`PythonRuntime::packaged_interpreter`); the sandbox launcher is `hotend-sandbox` beside
-the main executable. `HOTEND_PYTHON` still names another interpreter when set, and a
+(`PythonRuntime::packaged_interpreter`); the sandbox launcher `hotend-sandbox` and the
+camera's decode helper `hotend-decode` are beside the main executable (the WSL installer's
+payload puts all four programs in `bin/`). `HOTEND_PYTHON` still names another interpreter when set, and a
 debug build uses the checkout. `src-tauri/tauri.bundle.conf.json` is the bundle
 configuration for that layout (`pnpm tauri build --config src-tauri/tauri.bundle.conf.json`):
 `externalBin` `binaries/hotend-sandbox` (Tauri places it beside the executable) and the

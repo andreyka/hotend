@@ -5,9 +5,10 @@
 # Usage:   bash scripts/installer/build-payload.sh [--out <folder>]
 #
 # What it does, in order, from a clean checkout and without the network:
-#   1. builds the window's files (pnpm build) and the three programs for release:
-#      hotend-desktop (the window, with its files built in), hotend (the command line) and
-#      hotend-sandbox (the launcher every job starts through; it must sit beside them);
+#   1. builds the window's files (pnpm build) and the four programs for release:
+#      hotend-desktop (the window, with its files built in), hotend (the command line),
+#      hotend-sandbox (the launcher every job starts through) and hotend-decode (the
+#      camera's decode helper, run in the sandbox); the last two must sit beside the others;
 #   2. puts them in the layout below, in a staging folder, with the Python environment:
 #      a copy of the Python that uv manages (python-build-standalone, which runs from
 #      any folder) with the locked packages of python/uv.lock installed into it from
@@ -27,7 +28,7 @@
 #      root, with fixed dates and order, and writes its SHA-256 beside it.
 #
 # The layout, as it lands in /opt/hotend:
-#   bin/hotend-desktop, bin/hotend, bin/hotend-sandbox
+#   bin/hotend-desktop, bin/hotend, bin/hotend-sandbox, bin/hotend-decode
 #   lib/Hotend/                 the window's resource folder (Tauri looks in ../lib/Hotend)
 #   lib/Hotend/python/          the Python environment; bin/python is its interpreter
 #   libexec/first_start.py      run by Setup as root after unpacking (first_start.py says how)
@@ -136,13 +137,14 @@ export CARGO_ENCODED_RUSTFLAGS="$REMAP" CFLAGS="$CMAP" CXXFLAGS="$CMAP"
 cargo build --release --locked --offline --target-dir "$BUILD_DIR" \
   -p hotend-desktop --bin hotend-desktop --features tauri/custom-protocol
 cargo build --release --locked --offline --target-dir "$BUILD_DIR" \
-  -p hotend-cli --bin hotend -p hotend-sandbox --bin hotend-sandbox
+  -p hotend-cli --bin hotend -p hotend-sandbox --bin hotend-sandbox \
+  -p hotend-decode --bin hotend-decode
 unset CARGO_ENCODED_RUSTFLAGS CFLAGS CXXFLAGS
 
 say "== staging"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/lib/Hotend" "$STAGE/libexec"
-for program in hotend-desktop hotend hotend-sandbox; do
+for program in hotend-desktop hotend hotend-sandbox hotend-decode; do
   install -m 0755 "$BUILD_DIR/release/$program" "$STAGE/bin/$program"
 done
 install -m 0644 "$HERE/first_start.py" "$STAGE/libexec/first_start.py"

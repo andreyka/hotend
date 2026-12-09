@@ -72,6 +72,7 @@ def roots(tmp):
         crate(tmp, "hotend-cli", own=True, files=()),
         crate(tmp, "hotend-desktop", own=True, files=()),
         crate(tmp, "hotend-sandbox", own=True, files=()),
+        crate(tmp, "hotend-decode", own=True, files=()),
     ]
 
 
@@ -97,11 +98,23 @@ def test_only_crates_linked_into_the_programs_count(tmp_path):
     names = [c.name for c in collect.rust_components(metadata(packages, edges))]
     assert names == [
         "hotend-cli",
+        "hotend-decode",
         "hotend-desktop",
         "hotend-sandbox",
         "linked",
         "linked-through-linked",
     ]
+
+
+def test_the_decode_helper_is_a_shipped_program_whose_crates_count(tmp_path):
+    packages = roots(tmp_path) + [
+        crate(tmp_path, "decoder-binding"),
+        crate(tmp_path, "unrelated"),
+    ]
+    edges = {"hotend-decode": [dep("decoder-binding")]}
+    names = [c.name for c in collect.rust_components(metadata(packages, edges))]
+    assert "hotend-decode" in collect.RUST_ROOTS
+    assert "decoder-binding" in names and "unrelated" not in names
 
 
 def test_a_crate_without_a_licence_file_and_without_an_entry_fails_the_run(tmp_path):

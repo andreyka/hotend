@@ -280,11 +280,11 @@ begin
         Result := True;
 end;
 
-{ Hotend's window, command or sandbox running in the distribution. }
+{ Hotend's window, command, sandbox or decode helper running in the distribution. }
 function HotendRunning(): Boolean;
 begin
   Result := DistroRunning() and (Plain('-d {#Distro} -u root --cd / --exec pgrep -x ' +
-    '"hotend|hotend-desktop|hotend-sandbox"') = 0);
+    '"hotend|hotend-desktop|hotend-sandbox|hotend-decode"') = 0);
 end;
 
 { Before a distribution that exists is changed, exported or deleted: Hotend must not be

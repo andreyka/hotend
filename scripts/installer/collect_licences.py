@@ -5,7 +5,7 @@ Run by scripts/installer/build-payload.sh; reads only what is already on this co
 downloads nothing:
 
 - Rust: every crate linked into the shipped programs (`hotend`, `hotend-desktop`,
-  `hotend-sandbox`), from `cargo metadata` for Linux x86_64. Normal dependencies only:
+  `hotend-sandbox`, `hotend-decode`), from `cargo metadata` for Linux x86_64. Normal dependencies only:
   build scripts, development dependencies and procedural macros run while building and are
   not part of a program, so they and what only they use are left out. The files come from
   the crate's own folder in cargo's registry.
@@ -43,7 +43,7 @@ LICENCE_NAME = re.compile(
     r"^(licen[cs]e|copying|notice|unlicense|copyright|patents)", re.IGNORECASE
 )
 # The shipped programs: the packages whose linked crates are collected.
-RUST_ROOTS = ("hotend-cli", "hotend-desktop", "hotend-sandbox")
+RUST_ROOTS = ("hotend-cli", "hotend-desktop", "hotend-sandbox", "hotend-decode")
 TARGET = "x86_64-unknown-linux-gnu"
 COMMON_LICENCES = Path("/usr/share/common-licenses")
 DEBIAN_DOCS = Path("/usr/share/doc")
