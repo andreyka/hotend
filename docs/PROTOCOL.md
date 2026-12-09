@@ -2535,11 +2535,13 @@ milliseconds; if it has not ended after 3 s the agent answers `agent.run` itself
   characters>", "state", "source"}`: the `state` and `source` of the run's `research` parameter
   (null when the core sent none). The transcript is unchanged by it. The window offers, next to
   that answer: for `needs_consent` (or null) "Turn on web research", which opens the shell's own
-  consent dialog (`research_consent_ask`) for the chosen source, or Settings when no usable source
-  is chosen or it is agreed already; for `off`, `needs_key`, `provider_refused` and
-  `unsupported_provider` the reason and a button to Settings, AI model, Web research; for
-  `budget_used` and `stopped` the reason alone. It says research is on only after the person
-  agreed in that dialog. A run with web research never sends it.
+  consent dialog (`research_consent_ask`) for the chosen source; for `off`, `needs_key`,
+  `provider_refused` and `unsupported_provider` the reason and a button to Settings, AI model,
+  Web research; for `budget_used` and `stopped` the reason alone. When that dialog cannot be
+  asked (no usable source is chosen, another dialog is open, any error) the reason is said
+  beside the button, with a second button to those settings. It says research is on only when
+  the person agreed in that dialog, now or since the answer. A run with web research never
+  sends it.
 - `thinking` `{text}`.
 - `tool_start` `{name, tool_call_id, args}`, or `args_omitted: true` instead of `args` when the
   arguments are over 4000 characters as JSON (a model script), and `note` (the call's `note`
@@ -4738,7 +4740,7 @@ section 8 with these differences:
 | `chat_create`, `chat_rename`, `chat_archive` | as in section 8: New chat, Rename, and Archive or Bring back in the chat list; New chat from a version off the chat's line on the versions rail and in the snapshots |
 | `doctor_report` | also answers when the core could not be opened |
 | `folder_pick`, `file_pick` | `title` -> the path picked in the system's dialog, or `null`. The only source of paths the shell accepts, each for what it was picked as (a folder to write into, the hand-off folder, or a slicer program). A folder picked under exactly "Choose the Bambu Connect hand-off folder" (`grants::HANDOFF_TITLE`, the window's `H.handoff.pickTitle`) is granted as the hand-off folder and as nothing else, so it is not a folder for an export either; a folder picked under exactly "Save snapshot files" (`grants::SNAPSHOT_TITLE`) is granted as the snapshot export folder and as nothing else; a folder picked under any other title is a folder to write into and never the hand-off or snapshot folder. The dialog shows `title` only when it is one of the interface's own picker titles (`grants.rs`: `FOLDER_TITLES`, and "Choose the <slicer> program" for a known slicer); any other text is replaced by "Choose a folder" or "Choose a slicer program" |
-| `open_link` | `link`, one of `anthropic_keys`, `openai_keys`, `google_keys`, `openrouter_keys`, `ollama_download` -> nothing. The shell holds the address; it opens `https` addresses of the listed hosts only, in the system browser. The window cannot pass an address |
+| `open_link` | `link`, one of `anthropic_keys`, `openai_keys`, `google_keys`, `openrouter_keys`, `ollama_download`, `openh264_licence`, `keenable_keys` -> nothing. The shell holds the address; it opens only whole addresses of its own list, in the system browser; under WSL that is Windows' browser, through `rundll32.exe` by its full path with the address as one argument and no shell, and the system's own openers when that program is missing. The window cannot pass an address |
 | `events_subscribe` | a Tauri channel -> nothing; the channel then receives every `CoreEvent` as JSON (a followed printer's reports as `{"channel": "printer", "status"}`, the core's own form), and `{"channel": "lagged", "missed": n}` when the window read too slowly and `n` events were dropped. One subscription per window: a new one ends the last |
 
 `print_confirm` is the only way a print is confirmed from the window, and the window's part in

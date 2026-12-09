@@ -304,6 +304,7 @@ export const S = {
       why: (lookup: string) => (lookup ? `Hotend would look up: ${lookup}` : "Hotend would look this up on the web."),
       on: "Web research is on. Send your message again and Hotend will look it up.",
       declined: "Web research stays off.",
+      asking: "Hotend is asking you in a window of its own. If you do not see it, look behind this one.",
       chooseSource: "Choose a web research source",
       settings: "Web research settings",
       // Why the run had no research, for each state of the core but "not agreed yet".
@@ -311,7 +312,10 @@ export const S = {
         noSource: "No web research source is chosen.",
         off: "Web research is off for this project.",
         needs_key: "The search service needs an API key.",
-        provider_refused: "The AI provider refused web search for this account.",
+        provider_refused:
+          "Your AI provider refused web search for this account. Choose another search service in Web research settings.",
+        // The chosen source cannot be used, and the core gave no reason.
+        unusable: "The chosen web research source cannot be used.",
         unsupported_provider: "This AI provider has no web research in Hotend.",
         budget: "This project has used its web research allowance.",
       },
@@ -808,7 +812,11 @@ export const S = {
       out_of_reach: "A piece lies outside the nozzle's reach.",
       material_not_allowed: "This material cannot be printed on that nozzle.",
       slicer_version_refused: "This slicer version is too old to be run safely.",
+      bed_type_not_chosen: "Choose the build plate that is on your printer, then slice again.",
+      profile_unusable: "Hotend cannot use the slicer's print profiles.",
     } as Record<string, string>,
+    choosePlate: "Choose the build plate",
+    checkComputer: "Check this computer",
     turned: (turned: string) => turned.charAt(0).toUpperCase() + turned.slice(1),
   },
   print: {

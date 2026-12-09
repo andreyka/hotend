@@ -19,7 +19,7 @@
 //!   another ([`packaged_python`]). The sandbox launcher is the `hotend-sandbox` beside
 //!   the executable. `tauri.bundle.conf.json` is the bundle configuration with that layout.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -128,6 +128,20 @@ struct SystemBrowser;
 
 impl LinkOpener for SystemBrowser {
     fn open(&self, url: &Url) -> Result<(), String> {
+        if !crate::links::listed(url.as_str()) {
+            return Err("it is not one of Hotend's links".to_owned());
+        }
+        if hotend_core::HostKind::detect() == hotend_core::HostKind::Wsl
+            && let Ok(mut command) = windows_browser(
+                url,
+                Path::new(hotend_core::WSL_RUNDLL32),
+                Path::new(hotend_core::WSL_WINDOWS_DIR),
+            )
+            // Windows' exit status says nothing here, so it is not waited for.
+            && start(&mut command, Duration::ZERO).is_ok()
+        {
+            return Ok(());
+        }
         let mut problem = "this system has no program that opens a link".to_owned();
         for mut command in browser_commands(url) {
             match start(&mut command, OPENER_FAILS_WITHIN) {
@@ -139,6 +153,27 @@ impl LinkOpener for SystemBrowser {
     }
 }
 
+/// Under WSL the person's browser is the one of Windows, and a distribution of Hotend's own
+/// has none: the command that hands `url` to the Windows shell, as the hand-off to Bambu
+/// Connect does. `program` is named by its full path on the mount of Windows' folder, never
+/// looked up, and gets the link as one argument; no shell is started. Only an address of
+/// [`crate::links::LINKS`], whole, gets there. This runs in the window's own process:
+/// sandboxed jobs reach no Windows program.
+fn windows_browser(url: &Url, program: &Path, windows_dir: &Path) -> Result<Command, String> {
+    if !crate::links::listed(url.as_str()) {
+        return Err("it is not one of Hotend's links".to_owned());
+    }
+    if !program.is_file() {
+        return Err(format!("`{}` is not there", program.display()));
+    }
+    let mut command = Command::new(program);
+    command
+        .args([hotend_core::FILE_PROTOCOL_HANDLER, url.as_str()])
+        .current_dir(windows_dir);
+    detached(&mut command);
+    Ok(command)
+}
+
 /// The commands that show `url` in the person's browser, the first that works is enough:
 /// the operating system's openers as the `open` crate lists them, without standard streams
 /// and with Hotend's environment less the variables that may hold a secret
@@ -146,15 +181,20 @@ impl LinkOpener for SystemBrowser {
 fn browser_commands(url: &Url) -> Vec<Command> {
     let mut commands = open::commands(url.as_str());
     for command in &mut commands {
-        without_secret_env(command)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        // Ctrl-C in the terminal Hotend was started from does not reach the browser.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(command, 0);
+        detached(command);
     }
     commands
+}
+
+/// Without standard streams and without the variables that may hold a secret.
+fn detached(command: &mut Command) {
+    without_secret_env(command)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Ctrl-C in the terminal Hotend was started from does not reach the browser.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
 }
 
 /// How long an opener may take to say that it failed; one that still runs is taken to have
@@ -350,6 +390,45 @@ mod tests {
         assert!(commands.iter().any(|command| {
             command.get_program() == "xdg-open" && command.get_args().eq([link.as_str()])
         }));
+    }
+
+    /// Under WSL a link goes to Windows' own opener by its full path, as one argument (built,
+    /// never started). An address that is not exactly one of the table, or a missing
+    /// program, builds no command at all.
+    #[test]
+    fn only_a_whole_link_of_the_table_goes_to_the_windows_opener() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("rundll32.exe");
+        let link = url("https://docs.keenable.ai/api-keys");
+        let build = |address: &Url| windows_browser(address, &program, folder.path());
+        assert!(build(&link).unwrap_err().contains("is not there"));
+
+        std::fs::write(&program, "").unwrap();
+        let command = build(&link).unwrap();
+        assert_eq!(command.get_program(), program.as_os_str());
+        assert!(command.get_args().eq([
+            hotend_core::FILE_PROTOCOL_HANDLER,
+            "https://docs.keenable.ai/api-keys"
+        ]));
+        assert_eq!(command.get_current_dir(), Some(folder.path()));
+        for name in hotend_core::secrets::SECRET_ENV {
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(key, value)| key == name && value.is_none()),
+                "{name}"
+            );
+        }
+        for other in [
+            "https://docs.keenable.ai/",
+            "https://docs.keenable.ai/api-keys?next=https://example.com",
+            "https://docs.keenable.ai/api-keys&calc.exe",
+            "https://example.com/",
+            "file:///C:/Windows/System32/calc.exe",
+        ] {
+            assert!(build(&url(other)).is_err(), "{other}");
+            assert!(SystemBrowser.open(&url(other)).is_err(), "{other}");
+        }
     }
 
     /// An opener that is not there or fails at once is an error, so the next one is tried.

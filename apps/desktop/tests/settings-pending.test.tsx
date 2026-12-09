@@ -381,9 +381,9 @@ describe("Settings, Web research", () => {
     // The window names the source only; the shell's dialog decides.
     expect(ask).toHaveBeenCalledWith("keenable");
     expect(screen.getByTestId("research-consent-keenable").textContent).toBe(H.research.agreed);
-    fireEvent.change(screen.getByTestId("research-key-tavily-field"), { target: { value: KEY } });
-    await click(button("research-key-tavily-save"));
-    expect(keySet).toHaveBeenCalledWith("tavily", KEY);
+    fireEvent.change(screen.getByTestId("research-key-keenable-field"), { target: { value: KEY } });
+    await click(button("research-key-keenable-save"));
+    expect(keySet).toHaveBeenCalledWith("keenable", KEY);
   });
 
   it("shows the choices switched off in a window that cannot change them", async () => {
@@ -394,7 +394,9 @@ describe("Settings, Web research", () => {
     expect(radios).toHaveLength(4);
     for (const radio of radios) expect(radio.getAttribute("aria-disabled") ?? radio.getAttribute("data-disabled")).not.toBeNull();
     expect(button("research-turn-on").disabled).toBe(true);
-    expect(screen.getByTestId<HTMLInputElement>("research-key-tavily-field").disabled).toBe(true);
+    // No service is known to be chosen: no key field.
+    expect(screen.queryByTestId("research-key-tavily")).toBeNull();
+    expect(screen.queryByTestId("research-key-keenable")).toBeNull();
   });
 
   it("lists every source with where its queries go, why one cannot be chosen, and the agreement", async () => {
@@ -410,8 +412,100 @@ describe("Settings, Web research", () => {
     expect(screen.getByTestId("research-source-keenable").textContent).toContain(H.research.suggested);
     expect(screen.getByTestId("research-source-keenable").textContent).toContain(H.research.keyless);
     expect(screen.getByTestId("research-consent-keenable").textContent).toBe(H.research.notAgreed);
+    // Only the chosen service asks for a key, inside its own choice, and says it is optional.
+    expect(screen.getByTestId("research-key-keenable-status").textContent).toBe("Key (optional)");
+    expect(screen.queryByTestId("research-key-tavily")).toBeNull();
+  });
+
+  it("says that Tavily needs a key, and links only to a key page that is known", async () => {
+    const open = vi.fn(() => Promise.resolve(null));
+    const at = (source: SearchSource) => (
+      <CoreContext value={fakeClient({ open_link: open })}>
+        <PendingContext
+          value={standInPending({
+            research_source_options: vi.fn(() => Promise.resolve((["built_in", "keenable", "tavily", "off"] as SearchSource[]).map((one) => option(one, { chosen: one === source })))),
+          })}
+        >
+          <ResearchSection />
+        </PendingContext>
+      </CoreContext>
+    );
+    render(at("tavily"));
+    await act(async () => {
+      await settled();
+    });
     expect(screen.getByTestId("research-key-tavily-status").textContent).toBe(H.research.keyNeeded);
-    expect(screen.getByTestId("research-key-keenable-status").textContent).toBe(H.research.keyMissing);
+    expect(screen.queryByTestId("research-key-tavily-link")).toBeNull();
+    cleanup();
+    render(at("keenable"));
+    await act(async () => {
+      await settled();
+    });
+    expect(button("research-key-keenable-link").textContent).toBe("Where do I get a key?");
+    await click(button("research-key-keenable-link"));
+    // The window names the link; the shell holds the address.
+    expect(open).toHaveBeenCalledWith("keenable_keys");
+  });
+
+  it("puts the button that turns research on after the key", async () => {
+    await show(
+      standInPending({ research_source_options: vi.fn(() => Promise.resolve([option("built_in"), option("keenable", { chosen: true }), option("tavily"), option("off")])) }),
+      <ResearchSection />,
+    );
+    const key = screen.getByTestId("research-key-keenable-field");
+    expect(key.compareDocumentPosition(button("research-turn-on")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("after a save shows the saved line with Replace and Remove, and that research still waits", async () => {
+    let present = false;
+    const ask = vi.fn();
+    const keySet = vi.fn(() => {
+      present = true;
+      return Promise.resolve(null);
+    });
+    await show(
+      standInPending({
+        research_source_options: vi.fn(() => Promise.resolve([option("built_in"), option("keenable", { chosen: true, key_present: present }), option("tavily"), option("off")])),
+        search_key_set: keySet,
+        research_consent_ask: ask,
+      }),
+      <ResearchSection />,
+    );
+    expect(screen.queryByTestId("research-key-turn-on")).toBeNull();
+    fireEvent.change(screen.getByTestId("research-key-keenable-field"), { target: { value: KEY } });
+    expect(screen.getByTestId("research-key-keenable-unsaved").textContent).toBe("Not saved yet. Press Save to keep it.");
+    await click(button("research-key-keenable-save"));
+    expect(screen.queryByTestId("research-key-keenable-field")).toBeNull();
+    expect(screen.getByTestId("research-key-turn-on").textContent).toBe("Key saved. Press Turn on to use Keenable.");
+    // A saved key is not an agreement.
+    expect(ask).not.toHaveBeenCalled();
+    expect(screen.getByTestId("research-consent-keenable").textContent).toBe(H.research.notAgreed);
+    expect(button("research-key-keenable-remove")).toBeTruthy();
+    await click(button("research-key-keenable-replace"));
+    expect(screen.getByTestId("research-key-keenable-field")).toBeTruthy();
+    await click(button("research-key-keenable-cancel"));
+    expect(screen.queryByTestId("research-key-keenable-field")).toBeNull();
+  });
+
+  it("says so when a typed key goes with the service it was for", async () => {
+    let chosen: SearchSource = "tavily";
+    const keySet = vi.fn();
+    await show(
+      standInPending({
+        research_source_options: vi.fn(() => Promise.resolve((["built_in", "keenable", "tavily", "off"] as SearchSource[]).map((one) => option(one, { chosen: one === chosen })))),
+        research_source_set: vi.fn((source: SearchSource) => {
+          chosen = source;
+          return Promise.resolve({} as never);
+        }),
+        search_key_set: keySet,
+      }),
+      <ResearchSection />,
+    );
+    fireEvent.change(screen.getByTestId("research-key-tavily-field"), { target: { value: KEY } });
+    const keenable = screen.getAllByRole("radio").find((radio) => radio.closest("label")?.contains(screen.getByTestId("research-source-keenable")));
+    await click(keenable as HTMLElement);
+    expect(screen.getByTestId("research-key-dropped").textContent).toBe("The key you typed was not saved.");
+    expect(keySet).not.toHaveBeenCalled();
   });
 
   it("turns research on only through the shell's own dialog, for the chosen source", async () => {
@@ -433,6 +527,59 @@ describe("Settings, Web research", () => {
     await click(button("research-turn-on"));
     expect(ask).toHaveBeenCalledWith("keenable");
     expect(screen.getByTestId("research-declined").textContent).toBe(H.research.notAgreedNow);
+  });
+
+  it("says where the question is while the dialog is open, and no longer after it", async () => {
+    const options = [option("built_in"), option("keenable", { chosen: true }), option("tavily"), option("off")];
+    let close: () => void = () => undefined;
+    const ask = vi.fn(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          close = () => {
+            reject({ kind: "busy", message: "a confirmation is waiting", next_step: "Answer the dialog first." });
+          };
+        }),
+    );
+    await show(standInPending({ research_source_options: vi.fn(() => Promise.resolve(options)), research_consent_ask: ask }), <ResearchSection />);
+    expect(screen.queryByTestId("research-asking")).toBeNull();
+    await click(button("research-turn-on"));
+    expect(screen.getByTestId("research-asking").textContent).toContain("look behind this one");
+    await act(async () => {
+      close();
+      await settled();
+    });
+    expect(screen.queryByTestId("research-asking")).toBeNull();
+    expect(screen.getByText("Answer the dialog first.")).toBeTruthy();
+  });
+
+  it("removes a saved key of a service that is not chosen, and leaves the choice and its agreement alone", async () => {
+    let saved = true;
+    const remove = vi.fn(() => {
+      saved = false;
+      return Promise.resolve(null);
+    });
+    const set = vi.fn();
+    const withdraw = vi.fn();
+    await show(
+      standInPending({
+        research_source_options: vi.fn(() =>
+          Promise.resolve([option("built_in"), option("keenable", { chosen: true, agreed: true, key_present: true }), option("tavily", { key_present: saved }), option("off")]),
+        ),
+        research_source_set: set,
+        research_consent_withdraw: withdraw,
+        search_key_delete: remove,
+      }),
+      <ResearchSection />,
+    );
+    // The chosen service has its own row.
+    expect(screen.queryByTestId("research-other-key-keenable")).toBeNull();
+    expect(screen.getByTestId("research-other-key-tavily").textContent).toContain("A key for Tavily is saved.");
+    await click(button("research-other-key-tavily-remove"));
+    expect(remove).toHaveBeenCalledWith("tavily");
+    expect(screen.queryByTestId("research-other-key-tavily")).toBeNull();
+    expect(set).not.toHaveBeenCalled();
+    expect(withdraw).not.toHaveBeenCalled();
+    expect(screen.getByTestId("research-consent-keenable").textContent).toBe(H.research.agreed);
   });
 
   it("withdraws an agreement with one button", async () => {
@@ -477,7 +624,7 @@ describe("Settings, Web research", () => {
     });
     const view = await show(
       standInPending({
-        research_source_options: vi.fn(() => Promise.resolve([option("built_in", { chosen: true }), option("keenable"), option("tavily", { key_present: present }), option("off")])),
+        research_source_options: vi.fn(() => Promise.resolve([option("built_in"), option("keenable"), option("tavily", { chosen: true, key_present: present }), option("off")])),
         search_key_set: keySet,
       }),
       <ResearchSection />,
@@ -495,15 +642,19 @@ describe("Settings, Web research", () => {
   it("says before anything is typed that a read-only key store keeps no key, and the way out", async () => {
     const keySet = vi.fn(() => Promise.resolve(null));
     const all = (change: Partial<SearchSourceOption>) =>
-      (["built_in", "keenable", "tavily", "off"] as SearchSource[]).map((one) => option(one, { chosen: one === "built_in", ...change }));
-    await show(
-      standInPending({ research_source_options: vi.fn(() => Promise.resolve(all({ key_store: "environment" }))), search_key_set: keySet }),
-      <ResearchSection />,
-    );
+      (["built_in", "keenable", "tavily", "off"] as SearchSource[]).map((one) => option(one, change));
     for (const [service, variable] of [
       ["keenable", "KEENABLE_API_KEY"],
       ["tavily", "TAVILY_API_KEY"],
     ] as const) {
+      cleanup();
+      await show(
+        standInPending({
+          research_source_options: vi.fn(() => Promise.resolve(all({ key_store: "environment" }).map((one) => ({ ...one, chosen: one.source === service })))),
+          search_key_set: keySet,
+        }),
+        <ResearchSection />,
+      );
       expect(screen.getByTestId<HTMLInputElement>(`research-key-${service}-field`).disabled).toBe(true);
       expect(button(`research-key-${service}-save`).disabled).toBe(true);
       const note = screen.getByTestId(`research-key-${service}-read-only`).textContent;
@@ -526,9 +677,9 @@ describe("Settings, Web research", () => {
       standInPending({
         research_source_options: vi.fn(() =>
           Promise.resolve([
-            option("built_in", { chosen: true, key_store: "file" }),
-            option("keenable", { key_store: "file", key_present: true, key_from_environment: true }),
-            option("tavily", { key_store: "file", key_present: present }),
+            option("built_in", { key_store: "file" }),
+            option("keenable", { key_store: "file" }),
+            option("tavily", { chosen: true, key_store: "file", key_present: present }),
             option("off", { key_store: "file" }),
           ]),
         ),
@@ -538,9 +689,6 @@ describe("Settings, Web research", () => {
     );
     expect(screen.queryByTestId("research-key-tavily-read-only")).toBeNull();
     expect(screen.getByTestId("research-key-tavily-where").textContent).toBe(`${H.research.keyStoredIn.file} ${H.secretStore.fileNote}`);
-    // A key in the environment is used instead of a saved one, and is not removed from here.
-    expect(screen.getByTestId("research-key-keenable-status").textContent).toBe(H.secretStore.fromEnvironment("KEENABLE_API_KEY"));
-    expect(screen.queryByTestId("research-key-keenable-remove")).toBeNull();
     const field = screen.getByTestId<HTMLInputElement>("research-key-tavily-field");
     expect(field.disabled).toBe(false);
     fireEvent.change(field, { target: { value: KEY } });
@@ -549,13 +697,26 @@ describe("Settings, Web research", () => {
     expect(field.value).toBe("");
     expect(screen.getByTestId("research-key-tavily-status").textContent).toBe(H.research.keySavedIn.file);
     expect(button("research-key-tavily-remove")).toBeTruthy();
+
+    // A key in the environment is used instead of a saved one: no field, nothing to remove.
+    cleanup();
+    await show(
+      standInPending({
+        research_source_options: vi.fn(() =>
+          Promise.resolve([option("built_in"), option("keenable", { chosen: true, key_store: "file", key_present: true, key_from_environment: true }), option("tavily"), option("off")]),
+        ),
+      }),
+      <ResearchSection />,
+    );
+    expect(screen.getByTestId("research-key-keenable-status").textContent).toBe(H.secretStore.fromEnvironment("KEENABLE_API_KEY"));
+    for (const part of ["remove", "replace", "field"]) expect(screen.queryByTestId(`research-key-keenable-${part}`)).toBeNull();
   });
 
   it("empties the key field even when saving the key is refused", async () => {
     const keySet = vi.fn(() => Promise.reject(new Error("the key store is locked")));
     const view = await show(
       standInPending({
-        research_source_options: vi.fn(() => Promise.resolve([option("built_in", { chosen: true }), option("keenable"), option("tavily"), option("off")])),
+        research_source_options: vi.fn(() => Promise.resolve([option("built_in"), option("keenable"), option("tavily", { chosen: true }), option("off")])),
         search_key_set: keySet,
       }),
       <ResearchSection />,

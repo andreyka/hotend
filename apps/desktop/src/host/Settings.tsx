@@ -81,6 +81,10 @@ function Ai() {
   return (
     <div data-testid="settings-ai">
       <Title>{H.sections.ai}</Title>
+      {/* The first-start page again; opening it changes no setting. */}
+      <Link to="/setup" className="t-ui mb-3 inline-flex min-h-7 items-center rounded-tag text-app-accent underline-offset-2 hover:underline" data-testid="open-setup">
+        {H.setup.again}
+      </Link>
       <div className={cn(CARD, "space-y-3")}>
         <AiSection
           value={value}
@@ -235,13 +239,14 @@ function WebResearch() {
   const state = location.state as { focus?: unknown; from?: unknown } | null;
   const focus = state?.focus === "web-research";
   const projectId = projectOf(state?.from);
+  const providerKey = useHost((host) => host.settings?.provider?.kind ?? null);
   const [section, setSection] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (focus && section) section.scrollIntoView?.({ block: "start" });
   }, [focus, section]);
   return (
     <div id="web-research" ref={setSection} data-testid="web-research" data-focus={focus || undefined}>
-      <ResearchSection projectId={projectId} />
+      <ResearchSection projectId={projectId} providerKey={providerKey} />
     </div>
   );
 }
@@ -256,6 +261,27 @@ function projectOf(from: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The build plate in Settings, Printer. A slice refused because none is chosen opens this
+ * page with `focus: "plate"`: the choice is then brought into view.
+ */
+function Plate() {
+  const location = useLocation();
+  const state = location.state as { focus?: unknown } | null;
+  const focus = state?.focus === "plate";
+  const [section, setSection] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (focus && section) section.scrollIntoView?.({ block: "start" });
+  }, [focus, section]);
+  return (
+    <div id="plate" ref={setSection} data-testid="plate-setting" data-focus={focus || undefined}>
+      <Sub>{H.printer.plate}</Sub>
+      <PlateSelect />
+      <p className="t-caption max-w-[68ch] pt-1.5 text-app-text-2">{H.printer.plateNote}</p>
+    </div>
+  );
 }
 
 /**
@@ -409,9 +435,7 @@ export function Printer() {
         <p className="t-caption pt-1.5 text-app-text-2">{H.printer.materialNote}</p>
       </div>
 
-      <Sub>{H.printer.plate}</Sub>
-      <PlateSelect />
-      <p className="t-caption max-w-[68ch] pt-1.5 text-app-text-2">{H.printer.plateNote}</p>
+      <Plate />
 
       <Sub>{H.printer.spool}</Sub>
       <SpoolSelect report={lan?.linked && lan.latest?.connected ? lan.latest : null} />

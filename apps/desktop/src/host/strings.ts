@@ -25,6 +25,14 @@ export const H = {
     title: "Set up Hotend",
     line: "You describe a product. Hotend models it, checks it and gets it ready to print.",
     ai: "Your AI",
+    research: "Web research (optional)",
+    researchLater: "You can also do this later in Settings, AI model.",
+    // Why the AI provider's own search cannot be chosen yet, before a provider is stored.
+    researchKeyFirst: "Save your AI key above first.",
+    researchStartFirst: "Press Start designing first, then turn it on in Settings, AI model.",
+    unsaved: "Something you typed above is not saved. Press the Save button next to it, or it is lost when you leave this page.",
+    // The link in Settings that opens this page again.
+    again: "Set up Hotend",
     printer: "Your printer",
     computer: "This computer",
     start: "Start designing",
@@ -343,6 +351,7 @@ export const H = {
     offNote: "Nothing is searched.",
     turnOn: "Turn on…",
     turnOnNote: "Hotend explains where the searches go in a window of its own, and turns research on only if you agree there.",
+    asking: "Hotend is asking you in a window of its own. If you do not see it, look behind this one.",
     notAgreedNow: "You closed the dialog without agreeing. Research stays off.",
     turnOff: "Turn off",
     limits: "Limits",
@@ -367,11 +376,19 @@ export const H = {
     noticeDismiss: "Dismiss",
     key: (service: string) => `${service} key`,
     keySaved: "Key saved · in this computer's keychain",
-    keyMissing: "No key saved.",
+    keyOptional: "Key (optional)",
     keyNeeded: "Needs a key.",
     keyPlaceholder: "Paste your key",
     keySave: "Save",
+    keyReplace: "Replace",
+    keyCancel: "Cancel",
+    whereKey: "Where do I get a key?",
+    // After a save, while nothing is agreed: a saved key alone sends nothing.
+    keySavedTurnOn: (service: string) => `Key saved. Press Turn on to use ${service}.`,
+    keyDropped: "The key you typed was not saved.",
     keyRemove: "Remove",
+    // A saved key of a service that is not the chosen one: it is not used, and can go.
+    otherKey: (service: string) => `A key for ${service} is saved.`,
     keyStored: "Stored in this computer's keychain. Hotend's AI never sees it.",
     keySavedIn: {
       keychain: "Key saved · in this computer's keychain",
@@ -392,6 +409,7 @@ export const H = {
     readOnly: (variable: string) =>
       `Hotend cannot save a key here: it was started with HOTEND_SECRETS=env, which only reads keys from the environment. Put ${variable}=<your key> in your environment file and start Hotend again, or start Hotend with HOTEND_SECRETS=file to save keys from this window in a file of your own.`,
     fromEnvironment: (variable: string) => `Set, read from ${variable}. It is used instead of a saved key.`,
+    unsaved: (button: string) => `Not saved yet. Press ${button} to keep it.`,
     fileNote:
       "The secrets file is weaker than a keychain: any program running as you can read it, just as it can read an environment file.",
   },

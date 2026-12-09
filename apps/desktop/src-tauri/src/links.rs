@@ -10,19 +10,20 @@ use url::Url;
 
 use crate::wire::LinkId;
 
-/// The hosts a link may point to: the key pages of the model providers, Ollama's
-/// download page and the licence of Cisco's video decoder.
-pub const ALLOWED_HOSTS: [&str; 6] = [
+/// The hosts a link may point to: the key pages of the model providers and of Keenable,
+/// Ollama's download page and the licence of Cisco's video decoder.
+pub const ALLOWED_HOSTS: [&str; 7] = [
     "console.anthropic.com",
     "platform.openai.com",
     "aistudio.google.com",
     "openrouter.ai",
     "ollama.com",
     "www.openh264.org",
+    "docs.keenable.ai",
 ];
 
 /// Every link the window can ask for.
-pub const LINKS: [(LinkId, &str); 6] = [
+pub const LINKS: [(LinkId, &str); 7] = [
     (
         LinkId::AnthropicKeys,
         "https://console.anthropic.com/settings/keys",
@@ -38,6 +39,7 @@ pub const LINKS: [(LinkId, &str); 6] = [
         LinkId::Openh264Licence,
         "https://www.openh264.org/BINARY_LICENSE.txt",
     ),
+    (LinkId::KeenableKeys, "https://docs.keenable.ai/api-keys"),
 ];
 
 fn refused(reason: &str) -> ApiError {
@@ -75,6 +77,11 @@ pub fn resolve(link: LinkId) -> Result<Url, ApiError> {
     allowed(address)
 }
 
+/// Whether `address` is, as a whole, an address of [`LINKS`].
+pub fn listed(address: &str) -> bool {
+    LINKS.iter().any(|(_, known)| *known == address)
+}
+
 /// Something that can show an address to the person in their own browser.
 pub trait LinkOpener: Send + Sync {
     fn open(&self, url: &Url) -> Result<(), String>;
@@ -93,6 +100,18 @@ mod tests {
     }
 
     #[test]
+    fn only_a_whole_address_of_the_table_is_listed() {
+        for (_, address) in LINKS {
+            assert!(listed(address));
+            for longer in ["/", "?x=1", " ", "&calc", "#top"] {
+                assert!(!listed(&format!("{address}{longer}")), "{address}{longer}");
+            }
+        }
+        assert!(!listed("https://openrouter.ai/"));
+        assert!(!listed(""));
+    }
+
+    #[test]
     fn nothing_but_https_to_a_listed_host_is_opened() {
         for address in [
             "http://console.anthropic.com/settings/keys",
@@ -103,6 +122,8 @@ mod tests {
             "https://openrouter.ai:8443/keys",
             "http://www.openh264.org/BINARY_LICENSE.txt",
             "https://openh264.org.evil.example/BINARY_LICENSE.txt",
+            "http://docs.keenable.ai/api-keys",
+            "https://docs.keenable.ai.evil.example/api-keys",
             "https://127.0.0.1/",
             "file:///etc/passwd",
             "javascript:alert(1)",

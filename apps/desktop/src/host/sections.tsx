@@ -96,7 +96,15 @@ export function Card({ title, aside, children, className }: { title?: string; as
   );
 }
 
-function KeyRow({ kind, onStored }: { kind: ProviderKind; onStored?: (stored: boolean | null) => void }) {
+function KeyRow({
+  kind,
+  onStored,
+  onSaved,
+}: {
+  kind: ProviderKind;
+  onStored?: (stored: boolean | null) => void;
+  onSaved?: () => void;
+}) {
   const client = useCore();
   const store = useHostStore();
   const doctor = useHost((state) => state.doctor);
@@ -159,6 +167,7 @@ function KeyRow({ kind, onStored }: { kind: ProviderKind; onStored?: (stored: bo
       setKey("");
       setReplacing(false);
       setStored(true);
+      onSaved?.();
     }
   };
 
@@ -301,11 +310,14 @@ export function AiSection({
   onChange,
   scripted,
   onStored,
+  onKeySaved,
 }: {
   value: ProviderSettings;
   onChange(next: ProviderSettings): void;
   /** Told whether a key for the chosen provider is stored; null while that is read. */
   onStored?: (stored: boolean | null) => void;
+  /** Told when the person saved a key here. */
+  onKeySaved?: () => void;
   /** The bridge's written conversation stands in for a model. */
   scripted: boolean;
 }) {
@@ -393,7 +405,7 @@ export function AiSection({
         </Row>
       ) : (
         <Row label={H.ai.key} top>
-          <KeyRow key={value.kind} kind={value.kind} onStored={onStored} />
+          <KeyRow key={value.kind} kind={value.kind} onStored={onStored} onSaved={onKeySaved} />
         </Row>
       )}
     </div>

@@ -11,7 +11,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useHost, usePending } from "@/host/core-context";
 import { canTalk, pictureConsents } from "@/host/store";
 import { H } from "@/host/strings";
-import type { ApiError, EngineResult, ProjectDetail, ProvenGuess, TranscriptEntry, Version } from "@/lib/core";
+import { toApiError, type ApiError, type EngineResult, type ProjectDetail, type ProvenGuess, type TranscriptEntry, type Version } from "@/lib/core";
 import type { ResearchNeeded } from "@/lib/core/agent-events";
 import { cn } from "@/lib/utils";
 
@@ -19,7 +19,7 @@ import { ErrorCard, StatusIcon } from "./bits";
 import { ChatList } from "./ChatList";
 import { chatLock, currentOf } from "./chats";
 import { useHotend } from "./context";
-import { plainLine } from "./format";
+import { plainLine, sentence } from "./format";
 import { refusalText } from "./inspector/PrintReport";
 import { Markdown } from "./markdown";
 import { proofOf, statusLine } from "./proof";
@@ -209,7 +209,9 @@ function Steps({ steps, caption = false, title }: { steps: readonly { id: string
  * - no source chosen, switched off for the project, a key needed, the provider refusing or
  *   having no research: the reason and a button to Settings, AI model, Web research;
  * - the project's allowance used up: the reason alone.
- * It says research is on only after the person agreed in that dialog.
+ * It says research is on only when the person agreed in that dialog, now or since the
+ * answer. What keeps it from being turned on is said beside the button, with a second
+ * button to the settings: the page is never left without a reason.
  */
 export function researchOffer(need: ResearchNeeded): { kind: "consent" | "settings" | "none"; reason: string | null } {
   const reasons = S.talk.research.reasons;
@@ -235,29 +237,37 @@ export function ResearchAction({ need }: { need: ResearchNeeded }) {
   const pending = usePending();
   const navigate = useNavigate();
   const location = useLocation();
-  const [state, setState] = useState<"idle" | "busy" | "on" | "declined">("idle");
+  const [state, setState] = useState<"idle" | "busy" | "asking" | "on" | "declined" | "problem">("idle");
+  const [problem, setProblem] = useState("");
   const offer = researchOffer(need);
   const lookup = need.lookup;
   const toSettings = () => {
     void navigate("/settings/ai", { state: { from: location.pathname, focus: "web-research" } });
+  };
+  const stuck = (why: string) => {
+    setProblem(why);
+    setState("problem");
   };
   const turnOn = async () => {
     setState("busy");
     try {
       const options = await pending.research_source_options();
       const chosen = options.find((option) => option.chosen) ?? null;
-      if (chosen === null || chosen.source === "off" || !chosen.available || chosen.agreed) {
-        // Nothing to agree to here (or it was agreed since): the settings say what stands.
-        setState("idle");
-        toSettings();
+      if (chosen === null || chosen.source === "off") {
+        stuck(S.talk.research.reasons.noSource);
+      } else if (!chosen.available) {
+        stuck(chosen.reason ? sentence(plainLine(chosen.reason, 300)) : S.talk.research.reasons.unusable);
+      } else if (chosen.agreed) {
+        // Agreed since this answer: there is nothing to ask.
+        setState("on");
       } else {
+        setState("asking");
         const answer = await pending.research_consent_ask(chosen.source);
         setState(answer.agreed ? "on" : "declined");
       }
-    } catch {
-      // A shell without these commands, or a failure: the settings show what is wrong.
-      setState("idle");
-      toSettings();
+    } catch (thrown) {
+      const error = toApiError(thrown);
+      stuck([error.message, error.next_step].filter(Boolean).map((text) => sentence(plainLine(text, 300))).join(" "));
     }
   };
   if (offer.kind !== "consent") {
@@ -275,12 +285,25 @@ export function ResearchAction({ need }: { need: ResearchNeeded }) {
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="research-action" data-kind="consent" data-state={state}>
       {state === "on" ? null : (
-        <Button variant="outline" size="sm" disabled={state === "busy"} onClick={() => void turnOn()} data-testid="research-turn-on-here">
+        <Button variant="outline" size="sm" disabled={state === "busy" || state === "asking"} onClick={() => void turnOn()} data-testid="research-turn-on-here">
           {S.talk.research.turnOn}
         </Button>
       )}
-      <span className="t-caption text-app-text-2" role={state === "on" || state === "declined" ? "status" : undefined}>
-        {state === "on" ? S.talk.research.on : state === "declined" ? S.talk.research.declined : S.talk.research.why(lookup)}
+      {state === "problem" ? (
+        <Button variant="outline" size="sm" onClick={toSettings} data-testid="research-settings-here">
+          {S.talk.research.settings}
+        </Button>
+      ) : null}
+      <span className="t-caption text-app-text-2" role={state === "idle" || state === "busy" ? undefined : "status"}>
+        {state === "on"
+          ? S.talk.research.on
+          : state === "declined"
+            ? S.talk.research.declined
+            : state === "problem"
+              ? problem
+              : state === "asking"
+                ? S.talk.research.asking
+                : S.talk.research.why(lookup)}
       </span>
     </div>
   );

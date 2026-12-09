@@ -1,8 +1,9 @@
 // "Turn on web research" next to an answer that would have looked something up with research
 // off. The window learns it from the agent's structured marker (`research_needed` on a
 // `text_delta` without text), never from the answer's words, and asks for the agreement in
-// the shell's own dialog (`research_consent_ask`), as Settings does; with no usable source
-// chosen it opens Settings, AI model, Web research.
+// the shell's own dialog (`research_consent_ask`), as Settings does. What keeps it from
+// being turned on is said beside the button, with a second button to Settings, AI model,
+// Web research.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -137,14 +138,38 @@ describe("Turn on web research", () => {
     expect(screen.getByTestId<HTMLButtonElement>("research-turn-on-here").disabled).toBe(false);
   });
 
-  it("never says research is on when it was agreed already: the settings say what stands", async () => {
+  it("says where the question is while the dialog is open", async () => {
+    const options = [option("keenable", { chosen: true })];
+    let answer: (agreed: boolean) => void = () => undefined;
+    const ask = vi.fn(
+      () =>
+        new Promise<{ agreed: boolean; options: typeof options }>((resolve) => {
+          answer = (agreed) => {
+            resolve({ agreed, options });
+          };
+        }),
+    );
+    await showAction(standInPending({ research_source_options: vi.fn(() => Promise.resolve(options)), research_consent_ask: ask }));
+    await click(screen.getByTestId("research-turn-on-here"));
+    expect(screen.getByRole("status").textContent).toBe(
+      "Hotend is asking you in a window of its own. If you do not see it, look behind this one.",
+    );
+    expect(screen.getByTestId<HTMLButtonElement>("research-turn-on-here").disabled).toBe(true);
+    await act(async () => {
+      answer(true);
+      await settled();
+    });
+    expect(screen.getByRole("status").textContent).toBe(S.talk.research.on);
+  });
+
+  it("says research is on, asking nothing, when it was agreed since the answer", async () => {
     const options = [option("keenable", { chosen: true, agreed: true })];
     const ask = vi.fn();
     await showAction(standInPending({ research_source_options: vi.fn(() => Promise.resolve(options)), research_consent_ask: ask }));
     await click(screen.getByTestId("research-turn-on-here"));
     expect(ask).not.toHaveBeenCalled();
-    expect(screen.queryByText(S.talk.research.on)).toBeNull();
-    expect(screen.getByTestId("where").textContent).toContain('"focus":"web-research"');
+    expect(screen.getByRole("status").textContent).toBe("Web research is on. Send your message again and Hotend will look it up.");
+    expect(screen.queryByTestId("where")).toBeNull();
   });
 
   it("asks for the agreement too when an older agent does not say why", async () => {
@@ -160,21 +185,61 @@ describe("Turn on web research", () => {
   });
 
   it.each([
-    ["the chosen source is off", [option("built_in"), option("off", { chosen: true })]],
-    ["the chosen source cannot be used", [option("built_in", { chosen: true, available: false, reason: "no search" })]],
-    ["nothing is chosen", [option("built_in"), option("off")]],
-  ])("opens Settings, AI model, Web research when %s", async (_, options) => {
+    ["the chosen source is off", [option("built_in"), option("off", { chosen: true })], S.talk.research.reasons.noSource],
+    ["the chosen source cannot be used", [option("built_in", { chosen: true, available: false, reason: "no search" })], "No search."],
+    ["it cannot be used and nobody says why", [option("built_in", { chosen: true, available: false })], S.talk.research.reasons.unusable],
+    ["nothing is chosen", [option("built_in"), option("off")], S.talk.research.reasons.noSource],
+  ])("says why, with a button to the settings, when %s", async (_, options, reason) => {
     const ask = vi.fn();
     await showAction(standInPending({ research_source_options: vi.fn(() => Promise.resolve(options)), research_consent_ask: ask }));
     await click(screen.getByTestId("research-turn-on-here"));
     expect(ask).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toBe(reason);
+    // The page is left only by the person's own click.
+    expect(screen.queryByTestId("where")).toBeNull();
+    await click(screen.getByTestId("research-settings-here"));
     expect(screen.getByTestId("where").textContent).toBe('/settings/ai {"from":"/hotend/p/p1/design","focus":"web-research"}');
   });
 
-  it("opens the settings when the shell does not carry the commands", async () => {
+  it.each([
+    [
+      "another dialog is open",
+      { kind: "busy", message: "a confirmation is waiting for an answer in the Hotend dialog", next_step: "Answer the dialog first." },
+      "A confirmation is waiting for an answer in the Hotend dialog. Answer the dialog first.",
+    ],
+    [
+      "the dialog cannot be shown",
+      { kind: "not_configured", message: "this Hotend has no window to ask in", next_step: "Agree in the Hotend application." },
+      "This Hotend has no window to ask in. Agree in the Hotend application.",
+    ],
+  ])("says why beside the button when %s, and can be pressed again", async (_, error, said) => {
+    const options = [option("built_in", { chosen: true })];
+    const ask = vi.fn(() => Promise.reject(error));
+    await showAction(standInPending({ research_source_options: vi.fn(() => Promise.resolve(options)), research_consent_ask: ask }));
+    await click(screen.getByTestId("research-turn-on-here"));
+    expect(screen.getByRole("status").textContent).toBe(said);
+    expect(screen.queryByTestId("where")).toBeNull();
+    expect(screen.getByTestId("research-settings-here").textContent).toBe("Web research settings");
+    expect(screen.getByTestId<HTMLButtonElement>("research-turn-on-here").disabled).toBe(false);
+    await click(screen.getByTestId("research-turn-on-here"));
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows an error as one clipped line of plain text", async () => {
+    const error = { kind: "internal", message: `broken\nline ${"x".repeat(900)}`, next_step: "" };
+    await showAction(standInPending({ research_source_options: vi.fn(() => Promise.reject(error)) }));
+    await click(screen.getByTestId("research-turn-on-here"));
+    const said = screen.getByRole("status").textContent ?? "";
+    expect(said.startsWith("Broken line xxx")).toBe(true);
+    expect(said.length).toBeLessThan(310);
+  });
+
+  it("says why when the shell does not carry the commands", async () => {
     await showAction(standInPending({}));
     await click(screen.getByTestId("research-turn-on-here"));
-    expect(screen.getByTestId("where").textContent).toContain("/settings/ai");
+    expect(screen.getByRole("status").textContent).not.toBe("");
+    expect(screen.queryByTestId("where")).toBeNull();
+    expect(screen.getByTestId("research-settings-here")).toBeTruthy();
   });
 });
 

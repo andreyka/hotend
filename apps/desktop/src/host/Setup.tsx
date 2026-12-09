@@ -1,5 +1,6 @@
-// Setup (DESIGN_SPEC 4.1): one page, three sections, any order, no step counter. The
-// health check starts by itself when the page opens.
+// Setup (DESIGN_SPEC 4.1): one page, its sections in any order, no step counter. The
+// health check starts by itself when the page opens. Only the AI and the check hold
+// "Start designing" back. Settings opens the page again; opening it stores nothing.
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -14,6 +15,7 @@ import { S } from "@/hotend/strings";
 import { BrandMark } from "./BrandMark";
 import { useCore, useHost, useHostStore } from "./core-context";
 import { failedRequired } from "./health";
+import { ResearchChoice } from "./pending-sections";
 import { AiSection, Card, firstModel, healthCounts, HealthRows, MaterialSelect, PrinterIntro, Row } from "./sections";
 import { H } from "./strings";
 
@@ -31,6 +33,7 @@ export function Setup() {
   const [provider, setProvider] = useState<ProviderSettings | null>(null);
   const [stored, setStored] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<"start" | "example" | null>(null);
+  const [unsaved, setUnsaved] = useState(false);
 
   useEffect(() => {
     void store.getState().checkComputer();
@@ -43,6 +46,14 @@ export function Setup() {
   const hasKey = chosen.kind === "ollama" || stored === true;
   const ready = failed === null && hasModel && hasKey && doctor !== null && !doctorBusy;
   const missing = failed ? null : !hasModel ? H.setup.missingProvider : !hasKey ? H.setup.missingKey : null;
+
+  // Saving a key for a provider is choosing that provider. The page stays open.
+  const keySaved = () => {
+    if (hasModel) void store.getState().change({ provider: { kind: chosen.kind, model: chosen.model.trim() } });
+  };
+  // Until a provider is stored its own search cannot be chosen: what to do first.
+  const builtInReason =
+    settings?.provider || chosen.kind === "ollama" ? null : stored === true ? H.setup.researchStartFirst : H.setup.researchKeyFirst;
 
   const start = async () => {
     if (!ready || busy !== null) return;
@@ -72,7 +83,12 @@ export function Setup() {
 
         <Card title={H.setup.ai}>
           <p className="t-ui text-app-text-2">{H.ai.intro}</p>
-          <AiSection value={chosen} onChange={setProvider} onStored={setStored} scripted={client.transport === "bridge"} />
+          <AiSection value={chosen} onChange={setProvider} onStored={setStored} onKeySaved={keySaved} scripted={client.transport === "bridge"} />
+        </Card>
+
+        <Card title={H.setup.research}>
+          <ResearchChoice builtInReason={builtInReason} providerKey={settings?.provider?.kind ?? null} onUnsaved={setUnsaved} />
+          <p className="t-caption text-app-text-2">{H.setup.researchLater}</p>
         </Card>
 
         <Card title={H.setup.printer}>
@@ -108,6 +124,11 @@ export function Setup() {
           ) : missing && doctor !== null ? (
             <p className="t-ui text-app-text-2" data-testid="setup-missing">
               {missing}
+            </p>
+          ) : null}
+          {unsaved ? (
+            <p className="t-ui text-app-text-2" data-testid="setup-unsaved">
+              {H.setup.unsaved}
             </p>
           ) : null}
           {hotendError ? <ApiErrorCard error={hotendError} /> : null}

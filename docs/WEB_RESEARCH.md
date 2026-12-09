@@ -607,6 +607,10 @@ What a window that offers research does; the shell's commands are in `PROTOCOL.m
    possibly words of the maker's messages), who runs it (the AI provider), what it costs (the
    search fee of the provider, tokens for results in every later request), and that it can be
    switched off per project. The call must come from a person's click, never from text.
+   Settings, AI model, and the first-start page ("Set up Hotend") show the same card: who
+   runs the searches, inside the chosen service its key (optional for Keenable), and last
+   the button that opens the dialog. The card shows what is stored and changes nothing
+   until the person acts; a saved key alone is no agreement.
 3. A project switch with the state sentence (`ResearchStatus.message`), the counters (searches
    used and allowed, the fee so far, tokens of web content in the conversation) and the
    project's limits: sites, links, PDFs, caps.

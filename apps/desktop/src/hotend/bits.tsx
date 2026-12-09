@@ -126,6 +126,34 @@ export function SectionLabel({ children, aside, id }: { children: ReactNode; asi
   );
 }
 
+/** The core's code and what the other side said word for word: for a bug report, so closed. */
+export function ErrorDetails({ code, raw }: { code?: string | null; raw?: string | null }) {
+  const [open, setOpen] = useState(false);
+  if (!code && !raw) return null;
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        data-testid="error-details"
+        onClick={() => {
+          setOpen(!open);
+        }}
+        className="t-caption inline-flex min-h-7 items-center gap-0.5 rounded-tag pr-1 text-app-text-2 hover:text-app-text"
+      >
+        {open ? <ChevronDown className="size-3.5" strokeWidth={1.5} aria-hidden /> : <ChevronRight className="size-3.5" strokeWidth={1.5} aria-hidden />}
+        {S.error.details}
+      </button>
+      {open ? (
+        <div className="space-y-1" data-testid="error-code">
+          {raw ? <p className="t-caption break-words text-app-text-2">{raw}</p> : null}
+          {code ? <p className="t-mono break-words text-app-text-2">{code}</p> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Error anatomy (DESIGN_SPEC 1.2, item 9): what happened, what to do, one button. It
  * stays until it is dealt with; nothing disappears by itself.
@@ -150,7 +178,6 @@ export function ErrorCard({
   action?: ReactNode;
   className?: string;
 } & Omit<React.ComponentProps<"div">, "title" | "children" | "className" | "role">) {
-  const [open, setOpen] = useState(false);
   return (
     // Never wider than a column of text: across a wide window it would be a red slab.
     <div role="alert" className={cn("app-enter flex max-w-[720px] gap-2 rounded-card bg-app-fail-wash p-4", className)} {...props}>
@@ -160,28 +187,7 @@ export function ErrorCard({
         {detail ? <p className="t-ui break-words text-app-text-2">{detail}</p> : null}
         {nextStep ? <p className="t-ui text-app-text-2">{nextStep}</p> : null}
         {action ? <div className="pt-1">{action}</div> : null}
-        {code || raw ? (
-          <div>
-            <button
-              type="button"
-              aria-expanded={open}
-              data-testid="error-details"
-              onClick={() => {
-                setOpen(!open);
-              }}
-              className="t-caption inline-flex min-h-7 items-center gap-0.5 rounded-tag pr-1 text-app-text-2 hover:text-app-text"
-            >
-              {open ? <ChevronDown className="size-3.5" strokeWidth={1.5} aria-hidden /> : <ChevronRight className="size-3.5" strokeWidth={1.5} aria-hidden />}
-              {S.error.details}
-            </button>
-            {open ? (
-              <div className="space-y-1" data-testid="error-code">
-                {raw ? <p className="t-caption break-words text-app-text-2">{raw}</p> : null}
-                {code ? <p className="t-mono break-words text-app-text-2">{code}</p> : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        <ErrorDetails code={code} raw={raw} />
       </div>
     </div>
   );

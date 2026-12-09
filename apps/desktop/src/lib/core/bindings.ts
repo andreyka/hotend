@@ -1038,7 +1038,9 @@ export type LanTrust =
 /**  A page outside the window that `open_link` may open in the system browser. */
 export type LinkId = "anthropic_keys" | "openai_keys" | "google_keys" | "openrouter_keys" | "ollama_download" | 
 /**  Cisco's licence of its OpenH264 decoder binary, which the camera uses. */
-"openh264_licence";
+"openh264_licence" | 
+/**  Keenable's page about keys for its search service. */
+"keenable_keys";
 
 /**  `connecting`, `connected`, `not_connected` (another attempt follows) or `stopped`. */
 export type LinkState = "connecting" | "connected" | "not_connected" | "stopped";

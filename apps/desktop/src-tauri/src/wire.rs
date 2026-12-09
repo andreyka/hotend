@@ -2999,4 +2999,6 @@ pub enum LinkId {
     OllamaDownload,
     /// Cisco's licence of its OpenH264 decoder binary, which the camera uses.
     Openh264Licence,
+    /// Keenable's page about keys for its search service.
+    KeenableKeys,
 }

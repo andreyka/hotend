@@ -3,14 +3,15 @@
 // In a window whose shell does not carry them they show their rows switched off and say so. What only a person may decide, trusting the printer's certificate and agreeing
 // to send searches somewhere, is asked in the shell's own native dialog: the window has a
 // button that asks for that dialog, and never a switch that decides it.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink } from "lucide-react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NumberField } from "@/components/ui/number-field";
 import { RadioGroup, RadioRow } from "@/components/ui/radio-group";
-import { toApiError, type ApiError } from "@/lib/core";
+import { toApiError, type ApiError, type LinkId } from "@/lib/core";
 import {
   isNotAvailable,
   type PrinterLanSetup,
@@ -24,7 +25,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ApiErrorCard, StatusIcon } from "@/hotend/bits";
 
-import { usePending } from "./core-context";
+import { useCore, usePending } from "./core-context";
 import { Row } from "./sections";
 import { H } from "./strings";
 
@@ -79,6 +80,8 @@ function useAction() {
  *
  * When the key store keeps nothing (`HOTEND_SECRETS=env`), `readOnly` is the reason and
  * the way out: it is shown above the field, which is switched off, before anything is typed.
+ *
+ * Text that was typed and not saved is said under the field, and told to `onDraft`.
  */
 function SecretField({
   label,
@@ -88,6 +91,7 @@ function SecretField({
   readOnly = null,
   testId,
   onSave,
+  onDraft,
 }: {
   label: string;
   placeholder: string;
@@ -96,9 +100,17 @@ function SecretField({
   readOnly?: string | null;
   testId: string;
   onSave(secret: string): Promise<boolean>;
+  /** Told whether the field holds text that is not saved; false when the field goes. */
+  onDraft?: (unsaved: boolean) => void;
 }) {
   const [secret, setSecret] = useState("");
   const [saving, setSaving] = useState(false);
+  const unsaved = secret.trim() !== "";
+  useEffect(() => {
+    if (!unsaved) return;
+    onDraft?.(true);
+    return () => onDraft?.(false);
+  }, [unsaved, onDraft]);
   if (readOnly !== null) {
     return (
       <div className="space-y-1.5">
@@ -113,39 +125,46 @@ function SecretField({
     );
   }
   return (
-    <form
-      className="flex items-center gap-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const text = secret.trim();
-        if (text === "" || saving || disabled) return;
-        setSaving(true);
-        setSecret("");
-        void onSave(text)
-          .catch(() => false)
-          .finally(() => {
-            setSaving(false);
-          });
-      }}
-    >
-      <Input
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        value={secret}
-        disabled={disabled}
-        readOnly={saving}
-        aria-label={label}
-        placeholder={placeholder}
-        data-testid={`${testId}-field`}
-        onChange={(event) => {
-          setSecret(event.target.value);
+    <div className="space-y-1.5">
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const text = secret.trim();
+          if (text === "" || saving || disabled) return;
+          setSaving(true);
+          setSecret("");
+          void onSave(text)
+            .catch(() => false)
+            .finally(() => {
+              setSaving(false);
+            });
         }}
-      />
-      <Button type="submit" variant="outline" disabled={disabled || saving || secret.trim() === ""} data-testid={`${testId}-save`}>
-        {saveLabel}
-      </Button>
-    </form>
+      >
+        <Input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={secret}
+          disabled={disabled}
+          readOnly={saving}
+          aria-label={label}
+          placeholder={placeholder}
+          data-testid={`${testId}-field`}
+          onChange={(event) => {
+            setSecret(event.target.value);
+          }}
+        />
+        <Button type="submit" variant="outline" disabled={disabled || saving || secret.trim() === ""} data-testid={`${testId}-save`}>
+          {saveLabel}
+        </Button>
+      </form>
+      {unsaved ? (
+        <p className="t-caption text-app-text-2" data-testid={`${testId}-unsaved`}>
+          {H.secretStore.unsaved(saveLabel)}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -414,49 +433,79 @@ export function PrinterLanSection() {
 // ---- where web research comes from ------------------------------------------------------
 
 const SOURCES: SearchSource[] = ["built_in", "keenable", "tavily", "off"];
-const SERVICES: { service: SearchService; label: string; variable: string }[] = [
-  { service: "keenable", label: "Keenable", variable: "KEENABLE_API_KEY" },
-  { service: "tavily", label: "Tavily", variable: "TAVILY_API_KEY" },
-];
+const SERVICES: Record<SearchService, { label: string; variable: string; link: LinkId | null }> = {
+  keenable: { label: "Keenable", variable: "KEENABLE_API_KEY", link: "keenable_keys" },
+  // No address is known for Tavily's keys: no link.
+  tavily: { label: "Tavily", variable: "TAVILY_API_KEY", link: null },
+};
 
-/** One search service's key: whether it is stored, and a write-only field. */
+/** The search service a source is, if it is one. */
+function serviceOf(source: SearchSource | undefined): SearchService | null {
+  return source === "keenable" || source === "tavily" ? source : null;
+}
+
+/**
+ * The chosen search service's key, as the AI key's row: a write-only field with a link to
+ * where a key comes from, or the saved line with Replace and Remove and no field.
+ */
 function ServiceKey({
   service,
-  label,
-  variable,
   option,
   disabled,
   onChanged,
+  onDraft,
   run,
 }: {
   service: SearchService;
-  label: string;
-  variable: string;
-  option: SearchSourceOption | null;
+  option: SearchSourceOption;
   disabled: boolean;
   onChanged(): Promise<void>;
+  onDraft(unsaved: boolean): void;
   run(work: () => Promise<void>): Promise<void>;
 }) {
   const pending = usePending();
-  const present = option?.key_present ?? false;
-  const fromEnvironment = present && (option?.key_from_environment ?? false);
-  const store = option?.key_store ?? null;
+  const client = useCore();
+  const [replacing, setReplacing] = useState(false);
+  const { label, variable, link } = SERVICES[service];
+  const present = option.key_present;
+  const fromEnvironment = present && option.key_from_environment;
+  const store = option.key_store;
   // With the environment store nothing typed here could be kept: said before typing.
   const readOnly = store === "environment" ? H.secretStore.readOnly(variable) : null;
-  const saved = fromEnvironment
-    ? H.secretStore.fromEnvironment(variable)
-    : store
-      ? H.research.keySavedIn[store]
-      : H.research.keySaved;
+  const changeable = present && !fromEnvironment && readOnly === null;
   return (
-    <Row label={H.research.key(label)} top>
-      <div className="space-y-1.5" data-testid={`research-key-${service}`}>
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="t-ui flex min-h-7 flex-1 items-center gap-2" data-testid={`research-key-${service}-status`}>
-            {present ? <StatusIcon kind="ok" /> : null}
-            {present ? saved : option?.needs_key ? H.research.keyNeeded : H.research.keyMissing}
-          </p>
-          {present && !fromEnvironment && readOnly === null ? (
+    <div
+      className="mb-2 ml-8 space-y-1.5"
+      data-testid={`research-key-${service}`}
+      // The arrow keys move in the field, not between the choices around it.
+      onKeyDown={(event) => {
+        event.stopPropagation();
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="t-ui flex min-h-7 flex-1 items-center gap-2" data-testid={`research-key-${service}-status`}>
+          {present ? <StatusIcon kind="ok" /> : null}
+          {fromEnvironment
+            ? H.secretStore.fromEnvironment(variable)
+            : present
+              ? (H.research.keySavedIn[store] ?? H.research.keySaved)
+              : option.needs_key
+                ? H.research.keyNeeded
+                : H.research.keyOptional}
+        </p>
+        {changeable && !replacing ? (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={disabled}
+              data-testid={`research-key-${service}-replace`}
+              onClick={() => {
+                setReplacing(true);
+              }}
+            >
+              {H.research.keyReplace}
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -471,33 +520,67 @@ function ServiceKey({
             >
               {H.research.keyRemove}
             </Button>
-          ) : null}
-        </div>
-        <SecretField
-          label={H.research.key(label)}
-          placeholder={H.research.keyPlaceholder}
-          saveLabel={H.research.keySave}
-          disabled={disabled}
-          readOnly={readOnly}
-          testId={`research-key-${service}`}
-          onSave={async (key) => {
-            let stored = false;
-            await run(async () => {
-              await pending.search_key_set(service, key);
-              stored = true;
-              await onChanged();
-            });
-            return stored;
-          }}
-        />
-        {readOnly === null ? (
-          <p className="t-caption text-app-text-2" data-testid={`research-key-${service}-where`}>
-            {store ? H.research.keyStoredIn[store] : H.research.keyStored}
-            {store === "file" ? ` ${H.secretStore.fileNote}` : ""}
-          </p>
+          </>
+        ) : null}
+        {changeable && replacing ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid={`research-key-${service}-cancel`}
+            onClick={() => {
+              setReplacing(false);
+            }}
+          >
+            {H.research.keyCancel}
+          </Button>
         ) : null}
       </div>
-    </Row>
+      {!present || (changeable && replacing) ? (
+        <>
+          <SecretField
+            label={H.research.key(label)}
+            placeholder={H.research.keyPlaceholder}
+            saveLabel={H.research.keySave}
+            disabled={disabled}
+            readOnly={readOnly}
+            testId={`research-key-${service}`}
+            onDraft={onDraft}
+            onSave={async (key) => {
+              let stored = false;
+              await run(async () => {
+                await pending.search_key_set(service, key);
+                stored = true;
+                setReplacing(false);
+                await onChanged();
+              });
+              return stored;
+            }}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            {readOnly === null ? (
+              <p className="t-caption text-app-text-2" data-testid={`research-key-${service}-where`}>
+                {H.research.keyStoredIn[store] ?? H.research.keyStored}
+                {store === "file" ? ` ${H.secretStore.fileNote}` : ""}
+              </p>
+            ) : null}
+            {link ? (
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto p-0 text-app-accent"
+                data-testid={`research-key-${service}-link`}
+                onClick={() => {
+                  void client.open_link(link).catch(() => undefined);
+                }}
+              >
+                {H.research.whereKey}
+                <ExternalLink className="size-3.5" strokeWidth={1.5} aria-hidden />
+              </Button>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+    </div>
   );
 }
 
@@ -682,13 +765,28 @@ export function ResearchLimitsNotice() {
 }
 
 /**
- * Settings, AI model: who runs the web searches, their keys, the person's agreement, and the
- * limits of `projectId`, the project the person came from.
+ * Who runs the web searches, the chosen service's key, and last the person's agreement: one
+ * component for Settings, AI model, and for the first-start page. It shows what is stored
+ * and stores nothing until the person acts; a saved key is not an agreement.
  */
-export function ResearchSection({ projectId = null }: { projectId?: string | null }) {
+export function ResearchChoice({
+  builtInReason = null,
+  providerKey = null,
+  onUnsaved,
+}: {
+  /** Said in place of the core's reason while the AI provider's own search cannot be chosen. */
+  builtInReason?: string | null;
+  /** The stored AI provider: what can be chosen is read again when it changes. */
+  providerKey?: string | null;
+  /** Told whether a typed key is not saved. */
+  onUnsaved?: (unsaved: boolean) => void;
+}) {
   const pending = usePending();
   const [loaded, setLoaded] = useState<Loaded<SearchSourceOption[]>>({ state: "loading" });
   const [declined, setDeclined] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [draft, setDraft] = useState(false);
+  const [dropped, setDropped] = useState(false);
   const { busy, error, run } = useAction();
 
   const fetchOptions = useCallback(() => loadedFrom(pending.research_source_options()), [pending]);
@@ -704,127 +802,192 @@ export function ResearchSection({ projectId = null }: { projectId?: string | nul
     return () => {
       gone = true;
     };
-  }, [fetchOptions]);
+  }, [fetchOptions, providerKey]);
+
+  const onDraft = useCallback(
+    (unsaved: boolean) => {
+      setDraft(unsaved);
+      if (unsaved) setDropped(false);
+      onUnsaved?.(unsaved);
+    },
+    [onUnsaved],
+  );
 
   const options = loaded.state === "ready" ? loaded.value : [];
   const optionOf = (source: SearchSource) => options.find((option) => option.source === source) ?? null;
   const chosen = options.find((option) => option.chosen) ?? null;
   const off = loaded.state !== "ready" || busy;
+  const service = serviceOf(chosen?.source);
+  // Saved keys of the services that are not chosen: each can go without choosing it.
+  const otherKeys = options
+    .filter((option) => !option.chosen && option.key_present && !option.key_from_environment && option.key_store !== "environment")
+    .map((option) => serviceOf(option.source))
+    .filter((one) => one !== null);
 
   return (
-    <>
-      <Sub>{H.research.title}</Sub>
-      <div className={cn(CARD, "space-y-3")} data-testid="research" data-state={loaded.state}>
-        <p className="t-ui max-w-[68ch] text-app-text-2">{H.research.why}</p>
-        {loaded.state === "unavailable" ? <NotAvailable text={H.research.notAvailable} testId="research-unavailable" /> : null}
-        {loaded.state === "failed" ? <ApiErrorCard error={loaded.error} /> : null}
+    <div className="space-y-3" data-testid="research" data-state={loaded.state}>
+      <p className="t-ui max-w-[68ch] text-app-text-2">{H.research.why}</p>
+      {loaded.state === "unavailable" ? <NotAvailable text={H.research.notAvailable} testId="research-unavailable" /> : null}
+      {loaded.state === "failed" ? <ApiErrorCard error={loaded.error} /> : null}
 
-        <Row label={H.research.source} top>
-          <RadioGroup
-            aria-label={H.research.source}
-            value={chosen?.source ?? null}
-            disabled={off}
-            className="-mx-2"
-            onValueChange={(value) => {
-              const source = SOURCES.find((one) => one === value);
-              if (source === undefined || source === chosen?.source) return;
-              setDeclined(false);
-              void run(async () => {
-                await pending.research_source_set(source);
-                await read();
-              });
-            }}
-          >
-            {SOURCES.map((source) => {
-              const option = optionOf(source);
-              const usable = option?.available ?? false;
-              return (
-                <RadioRow key={source} value={source} disabled={off || !usable}>
+      <Row label={H.research.source} top>
+        <RadioGroup
+          aria-label={H.research.source}
+          value={chosen?.source ?? null}
+          disabled={off}
+          className="-mx-2"
+          onValueChange={(value) => {
+            const source = SOURCES.find((one) => one === value);
+            if (source === undefined || source === chosen?.source) return;
+            setDeclined(false);
+            // The field of the service left behind goes, and with it what was typed there.
+            setDropped(draft);
+            void run(async () => {
+              await pending.research_source_set(source);
+              await read();
+            });
+          }}
+        >
+          {SOURCES.map((source) => {
+            const option = optionOf(source);
+            const usable = option?.available ?? false;
+            const ownKey = serviceOf(source);
+            return (
+              <Fragment key={source}>
+                <RadioRow value={source} disabled={off || !usable}>
                   <span className="block" data-testid={`research-source-${source}`}>
                     <span className={cn("flex flex-wrap items-center gap-2", !usable && "text-app-text-2")}>
                       {H.research.sources[source] ?? source}
                       {option?.suggested ? <Badge tone="accent">{H.research.suggested}</Badge> : null}
                     </span>
                     {option && !option.available && option.reason ? (
-                      <span className="block text-app-text-2">{H.research.unavailable(option.reason)}</span>
+                      <span className="block text-app-text-2">
+                        {source === "built_in" && builtInReason !== null ? builtInReason : H.research.unavailable(option.reason)}
+                      </span>
                     ) : null}
                     {option?.host ? <span className="block text-app-text-2">{H.research.host(option.host)}</span> : null}
                     {option?.keyless && !option.key_present ? <span className="block text-app-text-2">{H.research.keyless}</span> : null}
                     {option && source !== "off" ? (
                       <span className="block text-app-text-2" data-testid={`research-consent-${source}`}>
-                        {option.agreed ? H.research.agreed : option.chosen ? H.research.notAgreed : ""}
+                        {option.agreed ? H.research.agreed : option.chosen && option.available ? H.research.notAgreed : ""}
                       </span>
                     ) : null}
                   </span>
                 </RadioRow>
-              );
-            })}
-          </RadioGroup>
-        </Row>
+                {option?.chosen && ownKey !== null ? (
+                  <ServiceKey service={ownKey} option={option} disabled={off} onChanged={read} onDraft={onDraft} run={run} />
+                ) : null}
+              </Fragment>
+            );
+          })}
+        </RadioGroup>
+        {otherKeys.map((one) => (
+          <div key={one} className="flex flex-wrap items-center gap-2" data-testid={`research-other-key-${one}`}>
+            <p className="t-ui flex-1 text-app-text-2">{H.research.otherKey(SERVICES[one].label)}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={off}
+              aria-label={`${H.research.keyRemove}: ${H.research.key(SERVICES[one].label)}`}
+              data-testid={`research-other-key-${one}-remove`}
+              onClick={() => {
+                void run(async () => {
+                  await pending.search_key_delete(one);
+                  await read();
+                });
+              }}
+            >
+              {H.research.keyRemove}
+            </Button>
+          </div>
+        ))}
+      </Row>
+      {dropped ? (
+        <p className="t-ui text-app-text-2" role="status" data-testid="research-key-dropped">
+          {H.research.keyDropped}
+        </p>
+      ) : null}
+      {error ? <ApiErrorCard error={error} /> : null}
 
-        {/* The agreement for the chosen source: asked in the shell's own dialog, never here. */}
-        <Row label="" top>
-          <div className="space-y-1.5">
-            {chosen?.source === "off" ? (
-              <p className="t-ui text-app-text-2">{H.research.offNote}</p>
-            ) : chosen?.agreed ? (
+      {/* The agreement for the chosen source: asked in the shell's own dialog, never here. */}
+      <Row label="" top>
+        <div className="space-y-1.5">
+          {chosen?.source === "off" ? (
+            <p className="t-ui text-app-text-2">{H.research.offNote}</p>
+          ) : chosen?.agreed ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={off}
+              data-testid="research-turn-off"
+              onClick={() => {
+                void run(async () => {
+                  await pending.research_consent_withdraw();
+                  await read();
+                });
+              }}
+            >
+              {H.research.turnOff}
+            </Button>
+          ) : (
+            <>
+              {service !== null && chosen?.key_present && !chosen.key_from_environment ? (
+                <p className="t-ui" data-testid="research-key-turn-on">
+                  {H.research.keySavedTurnOn(SERVICES[service].label)}
+                </p>
+              ) : null}
               <Button
                 variant="outline"
                 size="sm"
-                disabled={off}
-                data-testid="research-turn-off"
+                disabled={off || chosen === null || !chosen.available}
+                data-testid="research-turn-on"
                 onClick={() => {
+                  if (chosen === null) return;
+                  setDeclined(false);
+                  setAsking(true);
                   void run(async () => {
-                    await pending.research_consent_withdraw();
-                    await read();
-                  });
-                }}
-              >
-                {H.research.turnOff}
-              </Button>
-            ) : (
-              <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={off || chosen === null || !chosen.available}
-                  data-testid="research-turn-on"
-                  onClick={() => {
-                    if (chosen === null) return;
-                    setDeclined(false);
-                    void run(async () => {
+                    try {
                       const answer = await pending.research_consent_ask(chosen.source);
                       setLoaded({ state: "ready", value: answer.options });
                       setDeclined(!answer.agreed);
-                    });
-                  }}
-                >
-                  {H.research.turnOn}
-                </Button>
+                    } finally {
+                      setAsking(false);
+                    }
+                  });
+                }}
+              >
+                {H.research.turnOn}
+              </Button>
+              {asking ? (
+                <p className="t-ui max-w-[60ch]" role="status" data-testid="research-asking">
+                  {H.research.asking}
+                </p>
+              ) : (
                 <p className="t-caption max-w-[60ch] text-app-text-2">{H.research.turnOnNote}</p>
-              </>
-            )}
-            {declined ? (
-              <p className="t-ui text-app-text-2" role="status" data-testid="research-declined">
-                {H.research.notAgreedNow}
-              </p>
-            ) : null}
-          </div>
-        </Row>
+              )}
+            </>
+          )}
+          {declined ? (
+            <p className="t-ui text-app-text-2" role="status" data-testid="research-declined">
+              {H.research.notAgreedNow}
+            </p>
+          ) : null}
+        </div>
+      </Row>
+    </div>
+  );
+}
 
-        {SERVICES.map(({ service, label, variable }) => (
-          <ServiceKey
-            key={service}
-            service={service}
-            label={label}
-            variable={variable}
-            option={optionOf(service)}
-            disabled={off}
-            onChanged={read}
-            run={run}
-          />
-        ))}
-        {error ? <ApiErrorCard error={error} /> : null}
+/**
+ * Settings, AI model: who runs the web searches, its key, the person's agreement, and the
+ * limits of `projectId`, the project the person came from.
+ */
+export function ResearchSection({ projectId = null, providerKey = null }: { projectId?: string | null; providerKey?: string | null }) {
+  return (
+    <>
+      <Sub>{H.research.title}</Sub>
+      <div className={CARD}>
+        <ResearchChoice providerKey={providerKey} />
       </div>
       <Sub>{H.research.limits}</Sub>
       <div className={CARD} data-testid="research-limits-card">

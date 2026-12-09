@@ -90,8 +90,9 @@ pub mod vision;
 
 /// The character classes a confirmation refuses or drops, for the desktop's dialog.
 pub use hotend_printer::is_hidden_format;
-pub use hotend_printer::{ConfirmationAuthority, PROJECT_OUTSIDE_CHECK};
 /// The Bambu Connect hand-off: the opener interface, its stand-in, and the host kind.
+pub use hotend_printer::opener::{FILE_PROTOCOL_HANDLER, WSL_RUNDLL32, WSL_WINDOWS_DIR};
+pub use hotend_printer::{ConfirmationAuthority, PROJECT_OUTSIDE_CHECK};
 pub use hotend_printer::{HostKind, LinkOpener, OpenError, StandInOpener, platform_opener};
 
 pub use crate::agent::{AgentCommand, AgentError, AgentLimits, RunEvent, StopReason};

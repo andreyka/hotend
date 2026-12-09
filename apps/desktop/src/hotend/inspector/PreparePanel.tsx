@@ -3,7 +3,7 @@
 // offers. The other test pieces it would offer are listed here, each with its own button.
 import { FlaskConical, TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ import { H } from "@/host/strings";
 import type { CheckResult, Orientation, Value } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
-import { ApiErrorCard, SectionLabel, StatusIcon } from "../bits";
+import { ApiErrorCard, ErrorDetails, SectionLabel, StatusIcon } from "../bits";
 import { currentOf } from "../chats";
 import { useHotend } from "../context";
 import { area, duration, partWords, plain, sentence, weight } from "../format";
@@ -280,6 +280,7 @@ function PlateSection() {
 function SliceSection() {
   const state = useHotend((s) => s);
   const { slice, slicing, quality, setQuality } = state;
+  const navigate = useNavigate();
   const version = currentOf(state.project);
   const shown = slice && slice.record.version === version ? slice : null;
   const stale = shown !== null && currentSlice(state) === null;
@@ -333,14 +334,36 @@ function SliceSection() {
             <StatusIcon kind="problem" className="mt-px" />
             <div className="min-w-0 flex-1 space-y-1">
               <p className="t-ui">{failure.sentence}</p>
-              {/* What the slicer itself said belongs here, and only here. */}
-              {failure.said !== failure.sentence ? (
-                <p className="t-ui break-words text-app-text-2" data-testid="slice-said">
-                  {sentence(failure.said)}
-                </p>
-              ) : null}
-              {state.sliceError?.next_step ? <p className="t-ui text-app-text-2">{state.sliceError.next_step}</p> : null}
-              {failure.code ? <p className="t-mono text-app-text-2">{failure.code}</p> : null}
+              {failure.code === "bed_type_not_chosen" ? (
+                // The sentence is the whole advice; the button leads to the choice.
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="slice-choose-plate"
+                  onClick={() => void navigate("/settings/printer", { state: { focus: "plate" } })}
+                >
+                  {S.prepare.choosePlate}
+                </Button>
+              ) : failure.code === "profile_unusable" ? (
+                // Why is the core's, for a bug report: a person is sent to the health check.
+                <>
+                  {state.sliceError?.next_step ? <p className="t-ui text-app-text-2">{state.sliceError.next_step}</p> : null}
+                  <Button variant="outline" size="sm" data-testid="slice-check-computer" onClick={() => void navigate("/settings/computer")}>
+                    {S.prepare.checkComputer}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  {/* What the slicer itself said belongs here, and only here. */}
+                  {failure.said !== failure.sentence ? (
+                    <p className="t-ui break-words text-app-text-2" data-testid="slice-said">
+                      {sentence(failure.said)}
+                    </p>
+                  ) : null}
+                  {state.sliceError?.next_step ? <p className="t-ui text-app-text-2">{state.sliceError.next_step}</p> : null}
+                </>
+              )}
+              <ErrorDetails code={failure.code} raw={failure.code === "profile_unusable" ? failure.said : null} />
             </div>
           </div>
         ) : summary ? (
