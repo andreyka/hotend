@@ -28,6 +28,7 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use hotend_sandbox::helpers::PROFILE_READER;
 use hotend_sandbox::{Limits, Profile};
 use serde::Deserialize;
 
@@ -596,11 +597,11 @@ pub(crate) fn flatten_into_job(
     };
     let helper = match reader {
         Some(reader) => reader.to_path_buf(),
-        None => flatten::locate_helper().ok_or_else(|| {
+        None => PROFILE_READER.locate().ok_or_else(|| {
             unusable(format!(
                 "the profile reader `{}` is not next to the running program, so the \
-                 installed profiles cannot be read; it is built with this crate",
-                flatten::helper_name()
+                 installed profiles cannot be read",
+                PROFILE_READER.file_name()
             ))
         })?,
     };

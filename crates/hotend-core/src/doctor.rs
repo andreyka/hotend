@@ -11,6 +11,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hotend_sandbox::helpers::{HELPERS, Helper};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentCommand, RunEvent, StopReason};
@@ -154,6 +155,7 @@ pub async fn report(options: DoctorOptions) -> DoctorReport {
     }
     let slicers = slicers(&mut checks, options.slicers).await;
     printer(&mut checks);
+    helpers(&mut checks).await;
     checks.push(camera_check(crate::camera::helper_path().is_ok()));
     secrets(&mut checks).await;
     if crate::runtime::installed_by_setup() {
@@ -173,6 +175,10 @@ pub async fn report(options: DoctorOptions) -> DoctorReport {
     }
 }
 
+/// What to do in a Hotend that Setup installed when a part of it is missing or broken.
+const SETUP_AGAIN: &str = "run Hotend's Setup again; if this stays, report it with the whole \
+                           output of `hotend doctor`";
+
 /// Words only advice for a build from a checkout, or for a Hotend put together by hand,
 /// holds.
 const BUILDERS_ADVICE: [&str; 5] = [
@@ -188,9 +194,7 @@ const BUILDERS_ADVICE: [&str; 5] = [
 fn advise_an_installed_hotend(checks: &mut [DoctorCheck]) {
     for fix in checks.iter_mut().filter_map(|check| check.fix.as_mut()) {
         if BUILDERS_ADVICE.iter().any(|words| fix.contains(words)) {
-            *fix = "run Hotend's Setup again; if this stays, report it with the whole output \
-                    of `hotend doctor`"
-                .to_owned();
+            *fix = SETUP_AGAIN.to_owned();
         }
     }
 }
@@ -1123,6 +1127,79 @@ fn printer(checks: &mut Vec<DoctorCheck>) {
     ));
 }
 
+/// The programs Hotend starts from beside itself: each is there and starts. Without one of
+/// them a part of Hotend cannot work, whatever else this report says, so it is required.
+async fn helpers(checks: &mut Vec<DoctorCheck>) {
+    let found = tokio::task::spawn_blocking(|| {
+        HELPERS
+            .iter()
+            .filter_map(|helper| {
+                let problem = match helper.locate() {
+                    None => Some("is missing".to_owned()),
+                    Some(path) => helper
+                        .check(&path)
+                        .err()
+                        .map(|why| format!("is there, but {why}")),
+                };
+                problem.map(|problem| (*helper, problem))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await;
+    checks.push(match found {
+        Ok(problems) => helpers_check(&problems, crate::runtime::installed_by_setup()),
+        Err(error) => DoctorCheck::new(
+            "helpers",
+            "helper programs",
+            DoctorStatus::Fail,
+            error.to_string(),
+        )
+        .required(),
+    });
+}
+
+/// The row for the helper programs, from what is wrong with each of them. Its advice is
+/// Setup's in a Hotend that Setup installed, and the build command in a checkout.
+fn helpers_check(problems: &[(Helper, String)], installed_by_setup: bool) -> DoctorCheck {
+    if problems.is_empty() {
+        let names: Vec<String> = HELPERS
+            .iter()
+            .map(|helper| format!("`{}`", helper.program))
+            .collect();
+        return DoctorCheck::new(
+            "helpers",
+            "helper programs",
+            DoctorStatus::Ok,
+            format!("next to `hotend`, and they start: {}", names.join(", ")),
+        )
+        .required();
+    }
+    let said: Vec<String> = problems
+        .iter()
+        .map(|(helper, problem)| {
+            format!(
+                "`{}` {problem}: Hotend cannot {}",
+                helper.program, helper.needed_to
+            )
+        })
+        .collect();
+    DoctorCheck::new(
+        "helpers",
+        "helper programs",
+        DoctorStatus::Fail,
+        clean(&said.join("; ")),
+    )
+    .required()
+    .fix(if installed_by_setup {
+        SETUP_AGAIN
+    } else if cfg!(debug_assertions) {
+        "build them with `cargo build --workspace`"
+    } else {
+        "install the programs this row names next to `hotend`; a release build looks for them \
+         nowhere else"
+    })
+}
+
 /// Whether the camera's decode helper sits beside `hotend`. The video decoder itself is
 /// fetched only on the person's press in Settings, so it is not looked for here.
 fn camera_check(helper_found: bool) -> DoctorCheck {
@@ -1533,6 +1610,30 @@ mod tests {
         }
         assert_eq!(checks[4].fix.as_deref(), Some(kept));
         assert_eq!(checks[5].fix, None);
+    }
+
+    /// Without the profile reader no part can be sliced: that is never "all requirements met".
+    #[test]
+    fn a_missing_helper_is_a_hard_failure_that_names_it_and_sends_an_installed_hotend_to_setup() {
+        let whole = helpers_check(&[], true);
+        assert_eq!(whole.status, DoctorStatus::Ok);
+        assert!(whole.required && whole.fix.is_none());
+        for helper in HELPERS {
+            assert!(whole.detail.contains(helper.program), "{}", whole.detail);
+        }
+        let missing = hotend_sandbox::helpers::PROFILE_READER;
+        let row = |installed: bool| {
+            let row = helpers_check(&[(missing, "is missing".to_owned())], installed);
+            assert_eq!(row.status, DoctorStatus::Fail);
+            assert!(row.required);
+            assert_eq!(
+                row.detail,
+                "`hotend-profile-flatten` is missing: Hotend cannot slice"
+            );
+            row.fix.unwrap()
+        };
+        assert!(row(false).contains("cargo build"));
+        assert_eq!(row(true), SETUP_AGAIN);
     }
 
     #[test]

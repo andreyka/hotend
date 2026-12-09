@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use hotend_sandbox::helpers::DECODER;
 use hotend_sandbox::{Policy, Profile};
 
 use crate::paths::DataDir;
@@ -33,8 +34,6 @@ pub const OPENH264_SHA256: &str =
     "1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3";
 /// The sentence Cisco's licence asks for where the person controls the decoder.
 pub const CISCO_NOTICE: &str = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
-/// The helper's name, beside the sandbox launcher.
-pub const HELPER: &str = "hotend-decode";
 /// In a debug build, a path that replaces the helper (the tests' stand-in). A release build
 /// ignores it.
 pub const HELPER_ENV: &str = "HOTEND_DECODE_BIN";
@@ -234,13 +233,10 @@ pub fn helper_path() -> Result<PathBuf, DecodeError> {
             Err(DecodeError::NoHelper)
         };
     }
-    let exe = std::env::current_exe().map_err(|_| DecodeError::NoHelper)?;
-    let name = format!("{HELPER}{}", std::env::consts::EXE_SUFFIX);
-    let beside = exe.parent().map(|dir| dir.join(&name));
-    match beside {
-        Some(path) if path.is_file() => Ok(path),
-        _ => Err(DecodeError::NoHelper),
-    }
+    DECODER
+        .beside()
+        .filter(|path| path.is_file())
+        .ok_or(DecodeError::NoHelper)
 }
 
 /// The decoder file to use: there, and its SHA-256 the pinned one, checked now.

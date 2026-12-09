@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 
 use crate::backend::unsupported_platform;
 use crate::error::SandboxError;
+use crate::helpers::LAUNCHER;
 use crate::policy::{Policy, prepare_job_dirs};
 use crate::probe::ProbeReport;
 
@@ -479,22 +480,15 @@ fn resolve_launcher(
             Err(SandboxError::LauncherNotFound { path })
         };
     }
-    let name = format!("hotend-sandbox{}", std::env::consts::EXE_SUFFIX);
+    let name = LAUNCHER.file_name();
     let exe = current_exe.ok_or_else(|| SandboxError::LauncherNotFound {
         path: PathBuf::from(&name),
     })?;
-    let dir = exe.parent().unwrap_or(std::path::Path::new("."));
-    let beside = dir.join(&name);
-    if beside.is_file() {
-        return Ok(beside);
-    }
-    if dir.file_name().is_some_and(|n| n == "deps")
-        && let Some(above) = dir.parent().map(|d| d.join(&name))
-        && above.is_file()
-    {
-        return Ok(above);
-    }
-    Err(SandboxError::LauncherNotFound { path: beside })
+    LAUNCHER
+        .locate_from(exe)
+        .ok_or_else(|| SandboxError::LauncherNotFound {
+            path: exe.with_file_name(&name),
+        })
 }
 
 #[cfg(test)]

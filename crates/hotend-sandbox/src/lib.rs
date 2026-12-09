@@ -46,6 +46,7 @@ mod backend;
 pub mod cli;
 mod command;
 pub mod error;
+pub mod helpers;
 mod layout;
 #[cfg(target_os = "linux")]
 mod linux;

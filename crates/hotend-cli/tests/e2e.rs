@@ -1012,7 +1012,7 @@ fn doctor_reports_the_machine_and_fails_on_a_missing_requirement() {
             .find(|check| check["id"] == id)
             .unwrap_or_else(|| panic!("no check `{id}` in {report}"))
     };
-    for id in ["sandbox", "python", "engine", "agent"] {
+    for id in ["sandbox", "python", "engine", "agent", "helpers"] {
         assert_eq!(check(id)["status"], "ok", "{}", check(id));
         assert_eq!(check(id)["required"], true);
     }

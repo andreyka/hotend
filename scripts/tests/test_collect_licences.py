@@ -73,6 +73,7 @@ def roots(tmp):
         crate(tmp, "hotend-desktop", own=True, files=()),
         crate(tmp, "hotend-sandbox", own=True, files=()),
         crate(tmp, "hotend-decode", own=True, files=()),
+        crate(tmp, "hotend-slicer", own=True, files=()),
     ]
 
 
@@ -101,6 +102,7 @@ def test_only_crates_linked_into_the_programs_count(tmp_path):
         "hotend-decode",
         "hotend-desktop",
         "hotend-sandbox",
+        "hotend-slicer",
         "linked",
         "linked-through-linked",
     ]

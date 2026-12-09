@@ -4,8 +4,8 @@
 Run by scripts/installer/build-payload.sh; reads only what is already on this computer and
 downloads nothing:
 
-- Rust: every crate linked into the shipped programs (`hotend`, `hotend-desktop`,
-  `hotend-sandbox`, `hotend-decode`), from `cargo metadata` for Linux x86_64. Normal dependencies only:
+- Rust: every crate linked into the shipped programs (`hotend`, `hotend-desktop` and the
+  helpers of helper_programs.py), from `cargo metadata` for Linux x86_64. Normal dependencies only:
   build scripts, development dependencies and procedural macros run while building and are
   not part of a program, so they and what only they use are left out. The files come from
   the crate's own folder in cargo's registry.
@@ -38,12 +38,17 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helper_programs import helpers  # noqa: E402
+
 # File names that hold a licence or a notice. Matched against the start of the name, any case.
 LICENCE_NAME = re.compile(
     r"^(licen[cs]e|copying|notice|unlicense|copyright|patents)", re.IGNORECASE
 )
 # The shipped programs: the packages whose linked crates are collected.
-RUST_ROOTS = ("hotend-cli", "hotend-desktop", "hotend-sandbox", "hotend-decode")
+RUST_ROOTS = tuple(
+    dict.fromkeys(["hotend-cli", "hotend-desktop", *(package for _, package in helpers())])
+)
 TARGET = "x86_64-unknown-linux-gnu"
 COMMON_LICENCES = Path("/usr/share/common-licenses")
 DEBIAN_DOCS = Path("/usr/share/doc")

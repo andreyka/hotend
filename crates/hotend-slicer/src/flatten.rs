@@ -1289,27 +1289,6 @@ pub fn helper_main(args: &[OsString]) -> i32 {
     if written.is_some() { code } else { 2 }
 }
 
-/// File name of the helper's executable.
-pub fn helper_name() -> String {
-    format!("hotend-profile-flatten{}", std::env::consts::EXE_SUFFIX)
-}
-
-/// Where the helper is when it was built with the running program: next to the current
-/// executable, or one folder up when running from cargo's `deps` folder.
-pub fn locate_helper() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let name = helper_name();
-    let beside = dir.join(&name);
-    if beside.is_file() {
-        return Some(beside);
-    }
-    let above = dir
-        .parent()
-        .filter(|_| dir.file_name().is_some_and(|n| n == "deps"))?;
-    Some(above.join(name)).filter(|path| path.is_file())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]

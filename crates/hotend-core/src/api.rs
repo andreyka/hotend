@@ -116,6 +116,27 @@ impl ApiError {
 
 const DOCTOR: &str = "Run the doctor report; it says what is missing on this machine and how \
                       to fix it.";
+/// What to do about a slice refused with `code`.
+fn slice_next_step(code: &str, installed_by_setup: bool) -> &'static str {
+    match code {
+        "bed_type_not_chosen" => {
+            "Choose the build plate that is on the printer in the settings, then slice again."
+        }
+        "profile_unusable" if installed_by_setup => {
+            "Run the health check in the settings: it says whether a program Hotend needs is \
+             missing. If one is, run Hotend's Setup again."
+        }
+        "profile_unusable" => {
+            "Run `hotend doctor`: it says whether a program Hotend needs is missing and how to \
+             build it."
+        }
+        _ => {
+            "Open the slicer list in the settings: it shows which slicers were found, why one \
+             cannot be used and what to do."
+        }
+    }
+}
+
 /// The other ways to print a file Bambu Connect cannot import: the short second line of
 /// every `not_importable` next step.
 const NOT_IMPORTABLE_OTHER_WAYS: &str = "Other ways: make the editable Bambu Studio project, \
@@ -258,8 +279,7 @@ impl From<&CoreError> for ApiError {
                     SliceFailure::NoPlate { .. } => "Prepare the version again and pick a \
                                                      plate that exists."
                         .to_owned(),
-                    _ => "Open the slicer list in the settings: it shows which slicers were \
-                          found, why one cannot be used and what to do."
+                    other => slice_next_step(other.code(), crate::runtime::installed_by_setup())
                         .to_owned(),
                 },
                 message,
@@ -381,6 +401,25 @@ mod tests {
 
         let missing = ApiError::from(CoreError::Modeling(ModelingError::NoCurrentVersion));
         assert!(matches!(missing, ApiError::NoModel { .. }));
+    }
+
+    /// A slice refused for the plate or for a program that is missing does not send the
+    /// person to the slicer list, which has nothing to say about either.
+    #[test]
+    fn a_refused_slice_says_what_to_do_about_its_own_reason() {
+        let next = |code: &str| {
+            let error = CoreError::Slice(SliceFailure::Slice(crate::SliceError::Failed {
+                code: code.to_owned(),
+                message: "why".to_owned(),
+            }));
+            ApiError::from(error).next_step().to_owned()
+        };
+        assert!(next("bed_type_not_chosen").contains("Choose the build plate"));
+        assert!(next("profile_unusable").contains("hotend doctor"));
+        assert!(slice_next_step("profile_unusable", true).contains("Hotend's Setup again"));
+        for other in ["slicer_failed", "not_configured"] {
+            assert!(next(other).contains("slicer list"), "{other}");
+        }
     }
 
     /// The other chat's run and a version off the chat's line have kinds of their own, so

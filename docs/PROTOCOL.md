@@ -3488,6 +3488,12 @@ words such as `the lease folder is open to other users`, and the same reason is 
 `limitations`). The probe creates and claims nothing; whether a policy reaches the lease folder
 is decided at each launch. `hotend doctor` shows it as the row `sandbox.cpu_leases`: `ok` when
 on, `info` with the reason when off (not a fault: the jobs then start on the same CPUs).
+Its row `helpers` is required: every program Hotend starts from beside itself (the sandbox
+launcher `hotend-sandbox`, the reader of the slicer's profiles `hotend-profile-flatten` and the
+camera's `hotend-decode`) is there and starts; each is called without arguments, in an empty
+environment, and must end with its usage code (125, 2 and 2). The detail names a missing one
+and what Hotend cannot do without it. The list is `hotend_sandbox::helpers::HELPERS`; the
+lookups, this row and the payload build of the Windows installer all use it.
 `hotend doctor` also shows the row `camera.helper` (`info`, never required): whether the camera's
 decode helper `hotend-decode` sits next to `hotend`. A release build looks for it nowhere else; a
 debug build also takes its path from `HOTEND_DECODE_BIN`. The helper runs under the `decoder`
@@ -4835,15 +4841,14 @@ address of the computer).
 by environment: the Python environment is the folder `python` under the application's
 resource folder, with the interpreter at `python/bin/python` (`python/python.exe` on
 Windows) and the `hotend_*` packages installed in it
-(`PythonRuntime::packaged_interpreter`); the sandbox launcher `hotend-sandbox` and the
-camera's decode helper `hotend-decode` are beside the main executable (the WSL installer's
-payload puts all four programs in `bin/`). `HOTEND_PYTHON` still names another interpreter when set, and a
+(`PythonRuntime::packaged_interpreter`); the helper programs (`hotend_sandbox::helpers`) are
+beside the main executable (the WSL installer's payload puts all programs in `bin/`). `HOTEND_PYTHON` still names another interpreter when set, and a
 debug build uses the checkout. `src-tauri/tauri.bundle.conf.json` is the bundle
 configuration for that layout (`pnpm tauri build --config src-tauri/tauri.bundle.conf.json`):
 `externalBin` `binaries/hotend-sandbox` (Tauri places it beside the executable) and the
-resource folder `bundle/python/` as `python/`. That configuration does not carry the decode
-helper yet, so in that layout the camera card shows the helper as missing; the WSL
-installer's payload carries it. It is a file of its own because its sources
+resource folder `bundle/python/` as `python/`. That configuration carries only the
+launcher yet, so in that layout nothing can be sliced, the camera has no decoder and the
+doctor's row `helpers` fails; the WSL installer's payload carries every helper. It is a file of its own because its sources
 exist only after the packaging steps; no step in this repository produces them yet, and no
 bundle has been built. `bundle.icon` lists `icon.ico` (Windows resource) and `icon.icns`
 (macOS); `bundle.macOS.minimumSystemVersion` is 13.3. When the environment is missing the
