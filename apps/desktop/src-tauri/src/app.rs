@@ -311,6 +311,22 @@ fn title_once_input_is_there() -> &'static str {
     "Hotend"
 }
 
+/// Says so, in the log and in the window's title, when the display took the mouse and the
+/// keyboard away from the open window. Nothing is restarted.
+#[cfg(target_os = "linux")]
+fn tell_when_input_is_lost(app: tauri::AppHandle) {
+    crate::seat::watch(move || {
+        eprintln!(
+            "hotend-desktop: the display took its mouse and keyboard away; the window no \
+             longer reacts to clicks and keys"
+        );
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            let _ = window
+                .set_title("Hotend (mouse and keyboard lost: close it and open Hotend again)");
+        }
+    });
+}
+
 /// Runs the application until its window is closed.
 pub fn run() {
     let title = title_once_input_is_there();
@@ -353,6 +369,8 @@ pub fn run() {
                 .on_navigation(move |url| is_app_address(url, dev_server.as_ref()))
                 .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
                 .build()?;
+            #[cfg(target_os = "linux")]
+            tell_when_input_is_lost(handle);
             Ok(())
         })
         .run(context);

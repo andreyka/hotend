@@ -1,5 +1,5 @@
 //! Waits, before the window is made, until there is a display and it has a mouse or a
-//! keyboard.
+//! keyboard, and notices when an open window has lost them.
 //!
 //! GTK takes the display's seat (its mouse and keyboard) only while it opens the display.
 //! On a Wayland display that gets its seat later, the window is drawn but no click or key
@@ -7,6 +7,9 @@
 //! process helps. WSL's display is such a one: when the window is what starts WSL, the
 //! program can be there before Windows has connected the mouse and the keyboard, or before
 //! the display itself. Without any display GTK does not start at all.
+//!
+//! For the same reason a window goes dead when the display takes its seat away while the
+//! window is open, also when it offers a new one right after.
 //!
 //! Guarantees:
 //!
@@ -20,6 +23,9 @@
 //!   end, and changes nothing there. It waits until the display offers a seat.
 //! - A display it cannot ask (another toolkit backend chosen, an answer it does not
 //!   understand) is no reason to wait: the window opens as without it.
+//! - [`watch`] tells once that every seat the display had when the window opened is gone. It
+//!   heals and restarts nothing. It sleeps until the display says something, does not keep
+//!   the program alive, and ends without a word when it cannot do its work.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{ErrorKind, Read, Write};
@@ -223,15 +229,71 @@ fn wayland_socket(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     set("XDG_RUNTIME_DIR").map(|folder| Path::new(&folder).join(name))
 }
 
-fn ask_for_seat(mut display: UnixStream, longest: Duration) -> Seat {
-    let start = Instant::now();
+/// Calls `lost` once, from a thread of its own, when every seat the display has now is gone.
+/// Call it when the window has been made: those are the seats GTK took.
+pub fn watch(lost: impl FnOnce() + Send + 'static) {
+    let Some(socket) = wayland_socket(|name| std::env::var_os(name)) else {
+        return;
+    };
+    // Without the thread the window is as good as without this function.
+    let _ = thread::Builder::new()
+        .name("hotend-seat".to_owned())
+        .spawn(move || {
+            if UnixStream::connect(socket).is_ok_and(seats_go) {
+                lost();
+            }
+        });
+}
+
+/// Returns when the seats the display has now are gone (true), or when there is none, or
+/// the display ends or cannot be understood (false).
+fn seats_go(mut display: UnixStream) -> bool {
+    if ask_what_is_offered(&mut display).is_err() {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    let mut seats = Vec::new();
+    let mut listed = false;
+    loop {
+        loop {
+            match next_event(&mut bytes) {
+                Event::Seat(name) if !listed => seats.push(name),
+                Event::Withdrawn(name) => seats.retain(|seat| *seat != name),
+                Event::Listed if seats.is_empty() => return false,
+                Event::Listed => listed = true,
+                Event::Seat(_) | Event::Other => {}
+                Event::Incomplete => break,
+                Event::Unknown => return false,
+            }
+            if listed && seats.is_empty() {
+                return true;
+            }
+        }
+        match display.read(&mut chunk) {
+            Ok(0) => return false,
+            Ok(count) => bytes.extend_from_slice(chunk.get(..count).unwrap_or_default()),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+}
+
+/// Asks for the list of what the display offers, now and from now on, and for a note where
+/// the list of now ends.
+fn ask_what_is_offered(display: &mut UnixStream) -> std::io::Result<()> {
     let mut requests = Vec::new();
     // wl_display.get_registry(new id 2), then wl_display.sync(new id 3). A message is the
     // object's id, its size and number in one word, and its arguments, in native words.
     for word in [DISPLAY, 12 << 16 | 1, REGISTRY, DISPLAY, 12 << 16, LISTED] {
         requests.extend_from_slice(&word.to_ne_bytes());
     }
-    if display.write_all(&requests).is_err() {
+    display.write_all(&requests)
+}
+
+fn ask_for_seat(mut display: UnixStream, longest: Duration) -> Seat {
+    let start = Instant::now();
+    if ask_what_is_offered(&mut display).is_err() {
         return Seat::NoWait;
     }
     let mut bytes = Vec::new();
@@ -241,10 +303,10 @@ fn ask_for_seat(mut display: UnixStream, longest: Duration) -> Seat {
     loop {
         loop {
             match next_event(&mut bytes) {
-                Event::Seat if listed => return Seat::Came(start.elapsed()),
-                Event::Seat | Event::Unknown => return Seat::NoWait,
+                Event::Seat(_) if listed => return Seat::Came(start.elapsed()),
+                Event::Seat(_) | Event::Unknown => return Seat::NoWait,
                 Event::Listed => listed = true,
-                Event::Other => {}
+                Event::Withdrawn(_) | Event::Other => {}
                 Event::Incomplete => break,
             }
         }
@@ -274,8 +336,10 @@ const REGISTRY: u32 = 2;
 const LISTED: u32 = 3;
 
 enum Event {
-    /// The display offers a seat.
-    Seat,
+    /// The display offers a seat, under this name.
+    Seat(u32),
+    /// The display no longer offers what had this name.
+    Withdrawn(u32),
     /// All that was on offer when it was asked has been told.
     Listed,
     Other,
@@ -305,12 +369,11 @@ fn next_event(bytes: &mut Vec<u8>) -> Event {
         // wl_registry.global(name, interface, version): the interface is its length with
         // the closing zero byte, then the text.
         (REGISTRY, 0) => {
-            if word(12) == Some(8) && bytes.get(16..24) == Some(b"wl_seat\0".as_slice()) {
-                Event::Seat
-            } else {
-                Event::Other
-            }
+            let seat = word(12) == Some(8) && bytes.get(16..24) == Some(b"wl_seat\0".as_slice());
+            word(8).filter(|_| seat).map_or(Event::Other, Event::Seat)
         }
+        // wl_registry.global_remove(name)
+        (REGISTRY, 1) => word(8).map_or(Event::Unknown, Event::Withdrawn),
         (LISTED, 0) => Event::Listed,
         (DISPLAY, 0) => Event::Unknown,
         _ => Event::Other,
@@ -451,6 +514,55 @@ mod tests {
                 .contains("after 15 s")
         );
         server.join().unwrap();
+    }
+
+    fn withdrawn(name: u32) -> Vec<u8> {
+        message(REGISTRY, 1, &name.to_ne_bytes())
+    }
+
+    fn lost(parts: Vec<(u64, Vec<u8>)>, keep: bool) -> bool {
+        let (_folder, socket, server) = display(parts, keep);
+        let lost = seats_go(UnixStream::connect(&socket).unwrap());
+        server.join().unwrap();
+        lost
+    }
+
+    #[test]
+    fn the_loss_of_every_seat_the_window_had_is_noticed() {
+        let first = || [global(1, "wl_shm"), global(2, "wl_seat"), listed()].concat();
+        assert!(lost(vec![(0, first()), (50, withdrawn(2))], true));
+        // A new seat does not help the window, whether it comes before the old one goes or
+        // after it.
+        let replaced = [global(3, "wl_seat"), withdrawn(2)].concat();
+        assert!(lost(vec![(0, first()), (50, replaced)], true));
+        let two = [global(2, "wl_seat"), global(4, "wl_seat"), listed()].concat();
+        let both = vec![(0, two.clone()), (20, withdrawn(4)), (20, withdrawn(2))];
+        assert!(lost(both, true));
+
+        // One of two, something else, or a seat that came later: the window still reacts.
+        // The display then ends, and with it the watch.
+        assert!(!lost(vec![(0, two), (20, withdrawn(4))], false));
+        assert!(!lost(vec![(0, first()), (20, withdrawn(1))], false));
+        let later = [global(3, "wl_seat"), withdrawn(3)].concat();
+        assert!(!lost(vec![(0, first()), (20, later)], false));
+    }
+
+    #[test]
+    fn a_watch_that_cannot_work_ends_without_a_word() {
+        // No seat from the start, an error, another protocol.
+        let none = [
+            global(1, "wl_shm"),
+            listed(),
+            global(2, "wl_seat"),
+            withdrawn(2),
+        ]
+        .concat();
+        assert!(!lost(vec![(0, none)], true));
+        assert!(!lost(vec![(0, message(DISPLAY, 0, &[0; 12]))], true));
+        assert!(!lost(
+            vec![(0, b"HTTP/1.1 400 Bad Request\r\n\r\n".to_vec())],
+            true
+        ));
     }
 
     #[test]

@@ -1,27 +1,34 @@
-/* A display for late_seat.sh: no picture and no seat (mouse and keyboard) at first.
+/* A display for late_seat.sh, without a picture. It speaks as much of the Wayland protocol
+ * as a GTK window needs to open.
  *
- * It speaks as much of the Wayland protocol as a GTK window needs to open. Its seat comes
- * 1.5 s after the first program connected. Two seconds after a window was made the mouse
- * enters it, and a program that hears of it answers by setting the mouse pointer's picture.
+ * late:  It has no seat (mouse and keyboard) at first. The seat comes 1.5 s after the first
+ *        program connected. Two seconds after a window was made the mouse enters it, and a
+ *        program that hears of it answers by setting the mouse pointer's picture.
+ * taken: It has its seat from the start and takes it away two seconds after a window was
+ *        made, with a new one right after. Once the window's title says that they were
+ *        lost, it asks the window to close, and the program must end.
  *
- * Usage: late_seat <socket name>      (in $XDG_RUNTIME_DIR)
- * Exit status: 0 the window heard the mouse, 1 it did not, or no window within a minute.
+ * Usage: late_seat <socket name> late|taken      (the socket is in $XDG_RUNTIME_DIR)
+ * Exit status: 0 all of that happened, 1 something did not, or no window within a minute.
  */
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-server.h>
 
 #include "xdg-shell-server.h"
 
-enum { SEAT_AFTER_MS = 1500, ENTER_AFTER_MS = 2000, ANSWER_WITHIN_MS = 2000, LONGEST_MS = 60000 };
+enum { SEAT_AFTER_MS = 1500, WINDOW_FOR_MS = 2000, ANSWER_WITHIN_MS = 5000, LONGEST_MS = 60000 };
 
 static struct wl_display *display;
+static struct wl_global *seat_offer;
 static struct wl_resource *window; /* the surface of the program's window */
+static struct wl_client *window_client;
 static struct wl_resource *pointers[16];
-static int pointer_count, has_seat, connected, result = 1;
+static int taken, pointer_count, has_seat, connected, told, result = 1;
 
 static uint32_t now(void) {
   struct timespec time;
@@ -60,7 +67,9 @@ static struct wl_resource *make(struct wl_client *client, const struct wl_interf
 
 static int verdict(void *data) {
   (void)data;
-  say("the window did not hear the mouse");
+  say(!taken ? "the window did not hear the mouse"
+      : told ? "the program did not end"
+             : "the window's title does not say that mouse and keyboard were lost");
   wl_display_terminate(display);
   return 0;
 }
@@ -113,15 +122,33 @@ static void bind_seat(struct wl_client *client, void *data, uint32_t version, ui
 static int give_seat(void *data) {
   say("the display gets its mouse and keyboard");
   has_seat = 1;
-  wl_global_create(display, &wl_seat_interface, 5, data, bind_seat);
+  seat_offer = wl_global_create(display, &wl_seat_interface, 5, data, bind_seat);
   return 0;
 }
+
+static int take_seat(void *data) {
+  struct wl_global *old = seat_offer;
+  say("the display takes its mouse and keyboard away");
+  wl_global_destroy(old);
+  give_seat(data);
+  after(ANSWER_WITHIN_MS, verdict);
+  return 0;
+}
+
+static void program_ended(struct wl_listener *listener, void *client) {
+  (void)listener, (void)client;
+  if (!told) return;
+  say("the program ended");
+  result = 0;
+  wl_display_terminate(display);
+}
+static struct wl_listener end_listener = {.notify = program_ended};
 
 static void on_connection(struct wl_listener *listener, void *client) {
   (void)listener, (void)client;
   if (connected++) return;
   say("a program connected");
-  after(SEAT_AFTER_MS, give_seat);
+  if (!taken) after(SEAT_AFTER_MS, give_seat);
 }
 
 /* Surfaces: a buffer is given back at once, and a frame is done as soon as it is asked for. */
@@ -184,8 +211,17 @@ static const struct wl_data_device_manager_interface manager_requests = {create_
 
 /* Windows. */
 
+static void set_title(struct wl_client *client, struct wl_resource *toplevel,
+                      const char *title) {
+  (void)client;
+  if (!taken || told || !strstr(title, "mouse and keyboard lost")) return;
+  say("the window's title says that mouse and keyboard were lost");
+  told = 1;
+  say("the window is asked to close");
+  xdg_toplevel_send_close(toplevel);
+}
 static const struct xdg_toplevel_interface toplevel_requests = {
-    destroy, ignore, ignore, ignore, ignore, ignore, ignore,
+    destroy, ignore, set_title, ignore, ignore, ignore, ignore,
     ignore,  ignore, ignore, ignore, ignore, ignore, ignore};
 static const struct xdg_popup_interface popup_requests = {destroy, ignore, ignore};
 static const struct xdg_positioner_interface positioner_requests = {
@@ -197,7 +233,11 @@ static void get_toplevel(struct wl_client *client, struct wl_resource *surface, 
   struct wl_array states;
   say(has_seat ? "the window is made, after the mouse and keyboard came"
                : "the window is made, before the mouse and keyboard came");
-  if (!window) after(ENTER_AFTER_MS, enter);
+  if (!window_client) {
+    window_client = client;
+    wl_client_add_destroy_listener(client, &end_listener);
+    after(WINDOW_FOR_MS, taken ? take_seat : enter);
+  }
   window = wl_resource_get_user_data(surface);
   wl_array_init(&states);
   xdg_toplevel_send_configure(toplevel, 0, 0, &states);
@@ -255,16 +295,18 @@ static int too_long(void *data) {
 int main(int count, char **arguments) {
   struct wl_listener listener = {.notify = on_connection};
   display = wl_display_create();
-  if (count != 2 || !display || wl_display_add_socket(display, arguments[1])) {
+  if (count != 3 || !display || wl_display_add_socket(display, arguments[1])) {
     fprintf(stderr, "late_seat: no socket\n");
     return 2;
   }
+  taken = !strcmp(arguments[2], "taken");
   wl_display_init_shm(display);
   wl_global_create(display, &wl_compositor_interface, 4, NULL, bind_compositor);
   wl_global_create(display, &wl_subcompositor_interface, 1, NULL, bind_subcompositor);
   wl_global_create(display, &wl_data_device_manager_interface, 3, NULL, bind_manager);
   wl_global_create(display, &wl_output_interface, 2, NULL, bind_output);
   wl_global_create(display, &xdg_wm_base_interface, 1, NULL, bind_base);
+  if (taken) give_seat(NULL);
   wl_display_add_client_created_listener(display, &listener);
   after(LONGEST_MS, too_long);
   wl_display_run(display);

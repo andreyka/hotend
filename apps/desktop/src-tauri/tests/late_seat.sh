@@ -2,6 +2,8 @@
 # The window on a display that comes late, and whose mouse and keyboard come later still, as
 # on WSL when the window is what starts WSL: it must wait for both (src/seat.rs). Without the
 # display it would not open, and without the other two no click would ever reach it.
+# Then the window on a display that takes mouse and keyboard away: its title and the log must
+# say so, and the program must still end when the window is closed.
 #
 # The display is late_seat.c, built here, on a socket in a throwaway folder: nothing
 # appears on a screen. The program runs with throwaway data folders.
@@ -41,33 +43,55 @@ finish() {
 }
 trap finish EXIT
 
-mkdir -m 700 "$WORK/run" "$WORK/home"
 wayland-scanner server-header "$XDG_SHELL" "$WORK/xdg-shell-server.h" \
   && wayland-scanner private-code "$XDG_SHELL" "$WORK/xdg-shell.c" || exit 1
 # shellcheck disable=SC2046 # the flags are words
 cc -std=gnu11 -O1 -I "$WORK" -o "$WORK/late_seat" "$HERE/late_seat.c" "$WORK/xdg-shell.c" \
   $(pkg-config --cflags --libs wayland-server) || exit 1
 
-# No session bus: a bus would start the desktop's helpers, which mount a folder of their own.
-setsid env -i PATH=/usr/bin:/bin HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/run" \
-  GDK_BACKEND=wayland WAYLAND_DISPLAY=late HOTEND_SECRETS=file NO_AT_BRIDGE=1 \
-  LIBGL_ALWAYS_SOFTWARE=1 DBUS_SESSION_BUS_ADDRESS=disabled: "$PROGRAM" \
-  </dev/null >"$WORK/window.log" 2>&1 &
-window=$!
+# start_window <case>: the program, for the display of that name.
+start_window() {
+  mkdir -m 700 "$WORK/$1" "$WORK/$1/run" "$WORK/$1/home"
+  # No session bus: a bus would start the desktop's helpers, which mount a folder of their
+  # own.
+  setsid env -i PATH=/usr/bin:/bin HOME="$WORK/$1/home" XDG_RUNTIME_DIR="$WORK/$1/run" \
+    GDK_BACKEND=wayland WAYLAND_DISPLAY="$1" HOTEND_SECRETS=file NO_AT_BRIDGE=1 \
+    LIBGL_ALWAYS_SOFTWARE=1 DBUS_SESSION_BUS_ADDRESS=disabled: "$PROGRAM" \
+    </dev/null >"$WORK/$1/window.log" 2>&1 &
+  window=$!
+}
+
+start_display() {
+  XDG_RUNTIME_DIR="$WORK/$1/run" "$WORK/late_seat" "$1" "$1" >"$WORK/$1/display.log" 2>&1 &
+  shown=$!
+}
+
+# verdict <case> <lines> <pattern>: the display is content, and the log has those lines.
+verdict() {
+  local status lines
+  wait "$shown"
+  status=$?
+  shown=""
+  lines="$(grep -cE "$3" "$WORK/$1/window.log")"
+  cat "$WORK/$1/display.log" >&2
+  if [ "$status" -ne 0 ] || [ "$lines" -ne "$2" ]; then
+    say "$1: FAILED: display status $status, $lines of $2 lines in the log. The program's messages:"
+    tail -n 20 "$WORK/$1/window.log" >&2
+    exit 1
+  fi
+  grep -E "$3" "$WORK/$1/window.log" >&2
+  kill -TERM -- "-$window" 2>/dev/null
+  wait "$window" 2>/dev/null
+  window=""
+  say "$1: passed"
+}
 
 # The display comes one second after the program.
+start_window late
 sleep 1
-XDG_RUNTIME_DIR="$WORK/run" "$WORK/late_seat" late >"$WORK/display.log" 2>&1 &
-shown=$!
-wait "$shown"
-status=$?
-shown=""
-waited="$(grep -cE 'there was no display yet; it came after|the display had no mouse or keyboard yet; they came after' "$WORK/window.log")"
-cat "$WORK/display.log" >&2
-if [ "$status" -ne 0 ] || [ "$waited" -ne 2 ]; then
-  say "FAILED: display status $status, $waited of 2 lines about a wait. The program's messages:"
-  tail -n 20 "$WORK/window.log" >&2
-  exit 1
-fi
-grep 'came after' "$WORK/window.log" >&2
-say "passed"
+start_display late
+verdict late 2 'there was no display yet; it came after|the display had no mouse or keyboard yet; they came after'
+
+start_window taken
+start_display taken
+verdict taken 1 'the display took its mouse and keyboard away'

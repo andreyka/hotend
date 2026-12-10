@@ -127,7 +127,9 @@ with nothing but its first line.
 
 When the window is what starts WSL, it waits up to 15 seconds for WSL's display and its
 mouse and keyboard, and the log says how long that took. If mouse and keyboard did not come, the
-window's title says so: it would react to nothing, so close it and open Hotend again.
+window's title says so: it would react to nothing, so close it and open Hotend again. The title
+and the log also say so if WSL's display takes the mouse and the keyboard away while the
+window is open.
 
 To let Hotend check itself, run this in a Windows terminal:
 
