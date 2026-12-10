@@ -58,7 +58,7 @@ pub(crate) struct Camera {
 pub(crate) enum WatchError<E> {
     /// A check-in kept the camera's turn too long.
     Busy,
-    /// The camera's details could not be had.
+    /// Something else Hotend needs is missing or failed.
     Setup(E),
     /// The camera gave none: one plain line.
     Camera(String),

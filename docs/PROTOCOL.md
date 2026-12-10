@@ -3566,15 +3566,16 @@ the AI check's readings so far (`print_camera_pictures`). **With `watch` the cor
 read-only connection to the camera for as long as the view keeps asking**
 (`hotend_printer::lan::held`, `crate::camera_watch`). One thread reads it and keeps only the newest
 whole key picture; nothing queues, so a slow decode skips pictures instead of falling behind.
-Each call returns the first key picture newer than the last one returned, so the view moves at
+The access code is read only to open a connection, not for each picture. Each call returns the
+first key picture newer than the last one returned, so the view moves at
 the pace of the camera's key pictures (observed once on one X2D: one a second). The helper
 reduces it to at most 1024 pixels and hands over plain pixels; the core checks the stated size
 and the exact length, refuses anything else and writes the PNG itself, so a watch picture runs no
 engine job and writes no job line. `taken_at_ms` is when the picture arrived.
 
 The connection closes 3 seconds after the last call ended (closing the view and the print's end
-stop the calls), at once when the camera is switched off or the status link is found gone at a
-call, after 5 seconds without any byte, after 15 seconds without a whole key picture, on an error, and
+stop the calls), at once when the camera is switched off, the stored access code is deleted or
+the status link is found gone at a call, after 5 seconds without any byte, after 15 seconds without a whole key picture, on an error, and
 after 10 minutes; the decoder file is hashed before every picture as everywhere. When it reached
 its 10 minutes, or the camera closed a stream that had run for at least 10 seconds, the same call
 opens a new one and nothing is said unless that fails. A new connection opens only after the one

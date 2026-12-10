@@ -243,3 +243,140 @@ async fn told_to_end_it_ends_and_another_printer_finds_the_connection_closed() {
     assert!(watch.fresh(&other).await.is_none());
     assert!(camera.gone_within(ms(100)), "closed before another opens");
 }
+
+// ---- the core's calls ---------------------------------------------------------------------
+
+/// A secret store in memory that counts how often a secret is read.
+#[derive(Debug, Default)]
+struct Counting {
+    inner: crate::secrets::MemorySecretStore,
+    reveals: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::secrets::SecretStore for Counting {
+    fn set(
+        &self,
+        name: &str,
+        secret: crate::secrets::Secret,
+    ) -> Result<(), crate::secrets::SecretError> {
+        self.inner.set(name, secret)
+    }
+    fn delete(&self, name: &str) -> Result<(), crate::secrets::SecretError> {
+        self.inner.delete(name)
+    }
+    fn is_set(&self, name: &str) -> Result<bool, crate::secrets::SecretError> {
+        self.inner.is_set(name)
+    }
+    fn reveal(
+        &self,
+        name: &str,
+        token: &crate::secrets::RevealToken,
+    ) -> Result<Option<crate::secrets::Secret>, crate::secrets::SecretError> {
+        self.reveals.fetch_add(1, Ordering::SeqCst);
+        self.inner.reveal(name, token)
+    }
+}
+
+/// A core with the stand-in camera's access code stored.
+async fn core(dir: &std::path::Path) -> (crate::Core, Arc<Counting>) {
+    let secrets = Arc::new(Counting::default());
+    let core = crate::Core::open(crate::CoreConfig {
+        data_dir: Some(dir.join("data")),
+        secrets: crate::SecretBackend::Custom(secrets.clone()),
+        runtime: Some(crate::PythonRuntime {
+            python: dir.join("no-python"),
+            read_only: Vec::new(),
+        }),
+        config_dir: Some(dir.join("config")),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    core.printer_lan_key_set(stand_in::CODE.into())
+        .await
+        .unwrap();
+    (core, secrets)
+}
+
+/// The next picture as the core asks for it, with the stand-in as the linked printer.
+async fn asked(
+    core: &crate::Core,
+    camera: &LiveCamera,
+    times: Times,
+) -> Result<u64, WatchError<crate::CoreError>> {
+    let ready = || {
+        let (ip, serial) = who();
+        let trust = camera.trust();
+        Ok((
+            "the-helper".into(),
+            crate::printer_lan::StillLink { ip, serial, trust },
+        ))
+    };
+    core.camera_watch_next(camera.port, times, ready)
+        .await
+        .map(|(_, taken)| taken.picture.number)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_access_code_is_read_once_for_a_connection_not_for_each_picture() {
+    let camera = LiveCamera::start(Plan::default());
+    let dir = tempfile::tempdir().unwrap();
+    let (core, secrets) = core(dir.path()).await;
+    let before = secrets.reveals.load(Ordering::SeqCst);
+    let read = || secrets.reveals.load(Ordering::SeqCst) - before;
+    let next = || asked(&core, &camera, times());
+    let mut last = 0;
+    for _ in 0..5 {
+        let given = next().await.unwrap();
+        assert!(given > last);
+        last = given;
+    }
+    assert_eq!((camera.connections(), read()), (1, 1));
+    // A new connection reads it again.
+    assert!(camera.gone_within(ms(1_500)));
+    assert!(next().await.is_ok());
+    assert_eq!((camera.connections(), read()), (2, 2));
+    // Deleted: the connection opened with it ends, and the next call says what is missing.
+    core.printer_lan_key_delete().await.unwrap();
+    assert!(camera.gone_within(ms(1_000)));
+    let Err(WatchError::Setup(missing)) = next().await else {
+        panic!("no access code, no picture");
+    };
+    assert!(missing.to_string().contains("no access code"), "{missing}");
+    assert_eq!(camera.connections(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_camera_kept_by_a_check_in_writes_no_audit_line_and_other_failures_do() {
+    let camera = LiveCamera::start(Plan::default());
+    let dir = tempfile::tempdir().unwrap();
+    let (core, secrets) = core(dir.path()).await;
+    let before = secrets.reveals.load(Ordering::SeqCst);
+    let lines = || {
+        core.store_for_tests()
+            .audit_times("camera", 0)
+            .unwrap()
+            .len()
+    };
+    let audited = lines();
+    let mut short = times();
+    short.turn_for = ms(100);
+    let turn = core.camera_turn_for_tests();
+    let busy = asked(&core, &camera, short).await.unwrap_err();
+    assert!(matches!(busy, WatchError::Busy));
+    assert_eq!(
+        core.camera_watch_refused(busy).to_string(),
+        crate::camera::CAMERA_BUSY
+    );
+    assert_eq!(lines(), audited, "nothing is counted");
+    assert_eq!(secrets.reveals.load(Ordering::SeqCst), before);
+    assert_eq!(camera.connections(), 0);
+    drop(turn);
+
+    let failed = core.camera_watch_refused(WatchError::Camera("it said no".to_owned()));
+    assert_eq!(
+        failed.to_string(),
+        "The camera gave no picture: it said no."
+    );
+    assert_eq!(lines(), audited + 1);
+}

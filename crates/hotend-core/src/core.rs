@@ -3119,7 +3119,10 @@ impl Core {
     /// Removes the stored access code.
     pub async fn printer_lan_key_delete(&self) -> Result<(), CoreError> {
         let lan = Arc::clone(&self.inner.lan);
-        crate::printer_lan::blocking(move || lan.delete_access_code()).await
+        let deleted = crate::printer_lan::blocking(move || lan.delete_access_code()).await;
+        // The watch view's connection was opened with it.
+        self.inner.camera_watch.halt();
+        deleted
     }
 
     /// `printer_lan_key_status`: where the access code would come from: `environment`,

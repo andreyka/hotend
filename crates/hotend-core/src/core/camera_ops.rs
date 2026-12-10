@@ -9,8 +9,9 @@ use super::{Core, CoreError, Inner};
 use crate::agent::{ReviewAnswer, ReviewInput, RunRequest};
 use crate::camera_check::{self, CheckRecord};
 use crate::camera_stills::{self, PrintCameraPictures, StillEntry, StillRequest, StillSender};
-use crate::camera_watch::{Camera, Times, WatchError};
+use crate::camera_watch::{Camera, Taken, Times, WatchError};
 use crate::egress::Effort;
+use crate::printer_lan::{StillInputs, StillLink};
 use crate::redraw::{Redrawn, Sides};
 use crate::store::NewAudit;
 
@@ -38,7 +39,7 @@ async fn blocking<T: Send + 'static>(
 /// What a still needs before the camera is asked: the helper and the printer's details.
 struct Ready {
     helper: PathBuf,
-    inputs: crate::printer_lan::StillInputs,
+    inputs: StillInputs,
 }
 
 /// A still taken and drawn again, and what the camera sent for it.
@@ -58,17 +59,15 @@ fn at_ms(time: std::time::SystemTime) -> i64 {
         .unwrap_or_else(crate::util::now_ms)
 }
 
-/// The camera at the linked printer's address.
-fn camera_of(inputs: crate::printer_lan::StillInputs) -> Result<Camera, CoreError> {
-    let crate::printer_lan::StillInputs {
-        ip,
-        serial,
-        trust,
+/// The camera at the linked printer's address, on `port`.
+fn camera_of(inputs: StillInputs, port: u16) -> Result<Camera, CoreError> {
+    let StillInputs {
+        link: StillLink { ip, serial, trust },
         code,
     } = inputs;
     let target = hotend_printer::lan::camera::CameraTarget::new(
         ip,
-        hotend_printer::lan::camera::RTSP_PORT,
+        port,
         serial.clone(),
         hotend_printer::lan::camera::Form::Rtsp,
     )
@@ -81,6 +80,11 @@ fn camera_of(inputs: crate::printer_lan::StillInputs) -> Result<Camera, CoreErro
         trust,
         code,
     })
+}
+
+/// The refusal of a printer link that is not set up, in its own sentence.
+fn not_set_up(sentence: &str) -> CoreError {
+    CoreError::NotConfigured(sentence.to_owned())
 }
 
 /// The line for a camera that gave no picture.
@@ -203,7 +207,8 @@ impl Core {
     /// With `watch`, for the watch view, the core holds one read-only connection for as long as
     /// the view keeps asking (`crate::camera_watch`): each call returns the first whole key
     /// picture newer than the last one returned, reduced by the helper and written as a PNG by
-    /// the core, without the engine ([`crate::camera::decode_small`]).
+    /// the core, without the engine ([`crate::camera::decode_small`]). The access code is read
+    /// only to open a connection.
     pub async fn camera_take_picture(
         &self,
         watch: bool,
@@ -216,15 +221,9 @@ impl Core {
             ));
         }
         if watch {
-            let picture = Box::pin(self.camera_watch_picture()).await;
-            if let Err(error) = &picture {
-                self.picture_audit(
-                    "failed",
-                    None,
-                    serde_json::json!({"why": error.to_string(), "watch": true}),
-                );
-            }
-            return picture;
+            return Box::pin(self.camera_watch_picture())
+                .await
+                .map_err(|error| self.camera_watch_refused(error));
         }
         let Ok(_turn) = self.inner.camera_turn.try_lock() else {
             return Err(CoreError::NotConfigured(
@@ -270,25 +269,20 @@ impl Core {
     }
 
     /// The watch view's next picture: from the held connection, reduced, and shown only.
-    async fn camera_watch_picture(&self) -> Result<crate::camera::CameraPicture, CoreError> {
-        let watch = &self.inner.camera_watch;
-        let Ready { helper, inputs } = self.camera_ready().inspect_err(|_| watch.halt())?;
-        let who = (inputs.ip, inputs.serial);
-        let taken = watch
-            .next(&self.inner.camera_turn, &who, Times::default(), || {
-                self.camera_ready()
-                    .and_then(|ready| camera_of(ready.inputs))
-            })
-            .await
-            .map_err(|error| match error {
-                WatchError::Busy => CoreError::NotConfigured(crate::camera::CAMERA_BUSY.to_owned()),
-                WatchError::Setup(error) => error,
-                WatchError::Camera(line) => no_picture(&line),
-            })?;
+    async fn camera_watch_picture(
+        &self,
+    ) -> Result<crate::camera::CameraPicture, WatchError<CoreError>> {
+        let (helper, taken) = self
+            .camera_watch_next(
+                hotend_printer::lan::camera::RTSP_PORT,
+                Times::default(),
+                || self.camera_watch_ready(),
+            )
+            .await?;
         let still = &taken.picture.still;
         let small = crate::camera::decode_small(&self.inner.data, &helper, &still.annex_b)
             .await
-            .map_err(|error| CoreError::InvalidInput(error.sentence()))?;
+            .map_err(|error| WatchError::Setup(CoreError::InvalidInput(error.sentence())))?;
         self.picture_audit(
             "ok",
             Some(crate::util::sha256_hex(&small.png)),
@@ -309,6 +303,59 @@ impl Core {
             },
             taken_at_ms: at_ms(taken.picture.arrived),
         })
+    }
+
+    /// The next key picture of the held connection to the camera on `port`, and the helper.
+    /// `ready` checks what a picture needs, on every call; the access code is read only when a
+    /// connection is opened.
+    pub(crate) async fn camera_watch_next(
+        &self,
+        port: u16,
+        times: Times,
+        ready: impl Fn() -> Result<(PathBuf, StillLink), CoreError>,
+    ) -> Result<(PathBuf, Taken), WatchError<CoreError>> {
+        let watch = &self.inner.camera_watch;
+        let (helper, link) = ready().map_err(|error| {
+            watch.halt();
+            WatchError::Setup(error)
+        })?;
+        let who = (link.ip, link.serial);
+        let taken = watch
+            .next(&self.inner.camera_turn, &who, times, || {
+                // Checked again: the turn may have been waited for.
+                let (_, link) = ready()?;
+                let code = self.inner.lan.still_code().map_err(not_set_up)?;
+                camera_of(StillInputs { link, code }, port)
+            })
+            .await?;
+        Ok((helper, taken))
+    }
+
+    /// What the watch view checks on every call: the decoder, the helper, the link and that
+    /// the printer's status is being read. The access code is not read.
+    fn camera_watch_ready(&self) -> Result<(PathBuf, StillLink), CoreError> {
+        let helper = self.camera_tools()?;
+        let link = self.inner.lan.still_link().map_err(not_set_up)?;
+        self.camera_connected()?;
+        Ok((helper, link))
+    }
+
+    /// The watch view's error for the person. Audited, except that the camera was kept by a
+    /// print's scheduled still: then nothing was tried.
+    pub(crate) fn camera_watch_refused(&self, error: WatchError<CoreError>) -> CoreError {
+        let error = match error {
+            WatchError::Busy => {
+                return CoreError::NotConfigured(crate::camera::CAMERA_BUSY.to_owned());
+            }
+            WatchError::Setup(error) => error,
+            WatchError::Camera(line) => no_picture(&line),
+        };
+        self.picture_audit(
+            "failed",
+            None,
+            serde_json::json!({"why": error.to_string(), "watch": true}),
+        );
+        error
     }
 
     /// `print_camera_pictures`: the camera's stills of a print, oldest first, with their
@@ -802,15 +849,22 @@ impl Core {
 
     /// The decoder, the helper and the printer, checked before the camera is asked.
     fn camera_ready(&self) -> Result<Ready, CoreError> {
+        let helper = self.camera_tools()?;
+        let inputs = self.inner.lan.still_inputs().map_err(not_set_up)?;
+        self.camera_connected()?;
+        Ok(Ready { helper, inputs })
+    }
+
+    /// The decoder, hashed now, and the helper's path.
+    fn camera_tools(&self) -> Result<PathBuf, CoreError> {
         let refused =
             |error: crate::camera::DecodeError| CoreError::NotConfigured(error.sentence());
         crate::camera::checked_decoder(&self.inner.data).map_err(refused)?;
-        let helper = crate::camera::helper_path().map_err(refused)?;
-        let inputs = self
-            .inner
-            .lan
-            .still_inputs()
-            .map_err(|sentence| CoreError::NotConfigured(sentence.to_owned()))?;
+        crate::camera::helper_path().map_err(refused)
+    }
+
+    /// Refused while the printer's status is not being read.
+    fn camera_connected(&self) -> Result<(), CoreError> {
         let reading = self.inner.lan.latest();
         if !reading.is_some_and(|status| status.connected && status.ended.is_none()) {
             return Err(CoreError::NotConfigured(
@@ -819,14 +873,14 @@ impl Core {
                     .to_owned(),
             ));
         }
-        Ok(Ready { helper, inputs })
+        Ok(())
     }
 
     /// One still: taken, decoded in the sandbox and drawn again. While the watch view holds a
     /// connection the still is its next key picture; else a connection of its own takes it.
     /// The caller has the camera's turn.
     async fn camera_shot(&self, ready: Ready) -> Result<Shot, CoreError> {
-        let camera = camera_of(ready.inputs)?;
+        let camera = camera_of(ready.inputs, hotend_printer::lan::camera::RTSP_PORT)?;
         let held = self.inner.camera_watch.fresh(&camera.who).await;
         let (still, taken_at_ms) = match held {
             Some(taken) => (taken.picture.still.clone(), at_ms(taken.picture.arrived)),

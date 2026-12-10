@@ -523,10 +523,15 @@ fn no_access_code() -> CoreError {
 /// What a camera still needs from the link ([`crate::camera`]). No `Debug`: it holds the
 /// address, the serial and the pin.
 pub(crate) struct StillInputs {
+    pub(crate) link: StillLink,
+    pub(crate) code: AccessCode,
+}
+
+/// The same without the access code. No `Debug`: it holds the address, the serial and the pin.
+pub(crate) struct StillLink {
     pub(crate) ip: Ipv4Addr,
     pub(crate) serial: Serial,
     pub(crate) trust: Trust,
-    pub(crate) code: AccessCode,
 }
 
 impl LanService {
@@ -534,6 +539,22 @@ impl LanService {
     /// way a status session settles them, without connecting. Each refusal is a fixed
     /// sentence for the person: it never names the address, the serial or a fingerprint.
     pub(crate) fn still_inputs(&self) -> Result<StillInputs, &'static str> {
+        Ok(StillInputs {
+            link: self.still_link()?,
+            code: self.still_code()?,
+        })
+    }
+
+    /// The access code alone, read now.
+    pub(crate) fn still_code(&self) -> Result<AccessCode, &'static str> {
+        self.access_code().map_err(
+            |_| "Hotend has no access code for the printer: enter it in Settings, Printer.",
+        )
+    }
+
+    /// [`LanService::still_inputs`] without the access code, which is not read: what the watch
+    /// view checks on every call, while only opening a connection needs the code.
+    pub(crate) fn still_link(&self) -> Result<StillLink, &'static str> {
         let address = self.address().ok().flatten().ok_or(
             "The printer is not linked: link it in Settings, Printer, before using its camera.",
         )?;
@@ -543,15 +564,7 @@ impl LanService {
         let (trust, _) = self.trust(&address).map_err(|_| {
             "The printer's certificate cannot be checked: confirm it again in Settings, Printer."
         })?;
-        let code = self.access_code().map_err(
-            |_| "Hotend has no access code for the printer: enter it in Settings, Printer.",
-        )?;
-        Ok(StillInputs {
-            ip,
-            serial,
-            trust,
-            code,
-        })
+        Ok(StillLink { ip, serial, trust })
     }
 }
 
@@ -1784,6 +1797,12 @@ mod tests {
         assert!(lan.setup().unwrap().linked);
         lan.delete_access_code().unwrap();
         assert!(!lan.setup().unwrap().linked, "no access code");
+        // The watch view checks the link on every call without reading the code.
+        assert!(lan.still_link().is_ok());
+        assert!(
+            lan.still_inputs()
+                .is_err_and(|e| e.contains("no access code"))
+        );
         lan.set_access_code(CODE.into()).unwrap();
         lan.set_address("192.168.1.51", SERIAL).unwrap();
         assert!(
