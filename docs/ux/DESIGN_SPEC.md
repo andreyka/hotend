@@ -826,7 +826,7 @@ There is no Slice button in the inspector: the verdict bar carries it.
 | --- | --- | --- |
 | `fake_slicer` | Stand-in slicer: rough numbers, no printable file | `sim` |
 | `demo_profile` | Generic profile, not tuned for this printer | `warn` |
-| `slicer_version` | This slicer version has not been tested with Hotend | `warn` |
+| `slicer_version` | This slicer version is not fully tested with Hotend | `warn` |
 | `reach_unchecked` | The slicer did not confirm the nozzle's reach | `warn` |
 | `unverified_printer_facts` | X2D limits not confirmed on a real printer (the core's `message` is the tooltip) | `warn` |
 | `time_unknown`, `layers_unknown`, `filament_use_unknown` | The number is replaced by "not stated by the slicer"; nothing is estimated | |
@@ -2045,7 +2045,7 @@ first line, so that translation is possible later.
 | 25 | Run errors | The table of 4.3.5 |
 | 26 | Prepare | "PLATE 1 of 1" · `Turn…` · "How should the lid lie on the plate?" · "no support" · "support under 7 630 mm²" · "288 mm² on the bed" · "10.4 mm tall" · "Does not fit" · "Change in Settings" · "Standard · 0.20 mm" · "Fine · 0.12 mm" · "Not sliced yet." · "Changed since this slice." · "Sliced before Hotend drew plate previews. Slice again to hand it to Bambu Connect." · "not stated by the slicer" |
 | 27 | Verdict, Prepare | "Laying out the plate" · "Fits on one plate." · "Fits on 2 plates. Showing plate 1." · "The lid does not fit on a plate. Turn it, or make it smaller." · "Slicing plate 1" · "Sliced: 59 min · 28 g" · "Changed since the last slice." · "Sliced before Hotend drew plate previews." · "No slicer is set up, so there is no time or weight yet." · "Fix 1 problem in Design first." · "Nothing to prepare yet." · `Test the camera opening first (about 4 g)` · "Test piece of the camera opening sliced: 12 min · 4 g" · `Back to the whole part` · `Slice the whole part` |
-| 28 | Slice tags | "Stand-in slicer: rough numbers, no printable file" · "Generic profile, not tuned for this printer" · "This slicer version has not been tested with Hotend" · "The slicer did not confirm the nozzle's reach" · "X2D limits not confirmed on a real printer" |
+| 28 | Slice tags | "Stand-in slicer: rough numbers, no printable file" · "Generic profile, not tuned for this printer" · "This slicer version is not fully tested with Hotend" · "The slicer did not confirm the nozzle's reach" · "X2D limits not confirmed on a real printer" |
 | 29 | Review | "Read from the sliced file." · "not stated" · "A simulated print. Nothing is made." · "Hotend saves the file. You open it there and start it; Hotend does not control the print." · `Choose a folder…` · `Start print…` · `Save for Bambu Connect…` · `Save file…` · "The stand-in slicer makes no printable file." · "Guess: Inside width 120 mm, measure the real thing it stands for, or change it in Sizes" · "To measure: <question>" · "Guess: and 2 more" |
 | 30 | Review, blocked | "Hotend stopped this file before it reached the printer." · "The job needs PLA on the main nozzle. No loaded spool matches." · "The sliced file has changed since it was made. Slice it again." · `Back to Prepare` |
 | 31 | Confirmation (drawn by the shell) | "Start this print?" · "SIMULATED PRINTER. Nothing will be printed." · "These numbers were read from the sliced file." · `Cancel` · `Start print` · "Save this file for Bambu Connect?" · `Save` · "Save this file?" · `Save` · "Start this test piece?" · "Save this test piece for Bambu Connect?" · "Save this test piece?" · "Test piece: only the camera opening region of 'case', not the whole part." |

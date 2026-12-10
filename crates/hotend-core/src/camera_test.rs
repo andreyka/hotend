@@ -43,7 +43,8 @@ use crate::paths::DataDir;
 use crate::printer_lan::{LanService, config_dir};
 use crate::store::{Store, StoreError};
 
-/// The candidate ports, in the order they are looked at. Both forms are guesses for an X2D.
+/// The candidate ports, in the order they are looked at. On one X2D the RTSP form was observed
+/// to send pictures, once; the framed form is a guess for that printer.
 pub const PORTS: [(u16, Form); 2] = [(RTSP_PORT, Form::Rtsp), (FRAMES_PORT, Form::Frames)];
 
 /// Where to look and what to keep.

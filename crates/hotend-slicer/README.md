@@ -241,9 +241,11 @@ this way. `result.json` carries the estimates as before.
 ## Versions
 
 `profiles/slicer-versions.toml` records 02.09.01.70 as the measured release. It still has
-the verdict `warn`, because Hotend has not yet passed its regression suite with it. Every other
-Bambu Studio version is `warn` with the reason that it is not the measured one. When the steps
-below have passed, set the measured release to `allow` and the catch-all rule to `refuse`.
+the verdict `warn`. The tests with the real program pass (`tests/real_bambu_studio.rs`,
+`tests/real_dry_run.rs` and `tests/real_reference.rs`, run before each release), but no print of
+a file it sliced has been compared with the slice. Every other Bambu Studio version is `warn`
+with the reason that it is not the measured one. When such a print has been compared and the
+steps below have passed, set the measured release to `allow` and the catch-all rule to `refuse`.
 
 Detection reads a version by running `<program> --help` inside the sandbox. The Windows
 program prints nothing, so its version is unknown before a slice. After every run of a real

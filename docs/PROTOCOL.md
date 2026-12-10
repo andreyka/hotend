@@ -2681,9 +2681,9 @@ is the file's, or `unknown` when it states none (judged by the policy's `unknown
 table: per kind an ordered list of version ranges with a verdict `allow`, `warn` (runs; every
 result carries the warning `slicer_version`) or `refuse` (error `slicer_version_refused`), and a
 verdict for an unreadable version. PrusaSlicer below 2.9.7 and from 3.0 is refused. For Bambu
-Studio the table names 02.09.01.70 as the measured release. It is still `warn`, because Hotend
-has not yet passed its regression suite with it, and every other version is `warn` with the
-reason that it is not the measured one.
+Studio the table names 02.09.01.70 as the measured release. Hotend's tests with the real program
+pass, but it is still `warn`, because no print of a file it sliced has been compared with the
+slice, and every other version is `warn` with the reason that it is not the measured one.
 
 **Printer facts.** `crates/hotend-slicer/profiles/printers.toml` (`schema`, `revision`) holds,
 per printer: the slicer kind; per nozzle `ids = {device_extruder, slicer_extruder}`, `reach`

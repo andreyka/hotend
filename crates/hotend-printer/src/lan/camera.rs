@@ -46,7 +46,9 @@
 //!   opaque value.
 //! - The access code is written once per sign-in, from buffers that are wiped right after.
 //!
-//! Protocol facts, all unverified on an X2D (the source does not mention it): OpenBambuAPI
+//! Protocol facts. The source does not mention the X2D. The RTSP form was observed once on one
+//! X2D: it signed Hotend in and sent H.264 pictures. The framed form is a guess for it: there
+//! that port answered with an error and no picture. OpenBambuAPI
 //! `video.md` for the RTSP form (port 322, path `/streaming/live/1`, user `bblp`, the
 //! access code as password, TLS; off by default on H2 printers, where the connection then
 //! closes at once) and the framed form (port 6000, TLS, an 80-byte sign-in packet of four

@@ -367,9 +367,14 @@ mod tests {
         };
         // The measured release, as the sliced file states it and without leading zeros.
         for measured in ["02.09.01.70", "2.9.1.70"] {
+            let said = reason(measured);
             assert!(
-                reason(measured).contains("was measured against, but"),
-                "{measured}"
+                said.contains("was measured against, and Hotend's tests with the real program"),
+                "{measured}: {said}"
+            );
+            assert!(
+                said.contains("no print of a file it sliced has been compared"),
+                "{measured}: {said}"
             );
         }
         // Its neighbours and everything else are named as not measured.

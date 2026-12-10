@@ -15,7 +15,8 @@ its own, a home folder and a data folder in the temporary folder. Then:
   2. the test box (python/tests/models/box.py) is built;
   3. it is sliced for the X2D on the Textured PEI plate, with Generic PLA and with Generic
      TPU. Each slice must come from the real slicer, for that material and plate, and its
-     file must be there with the SHA-256 the slice names.
+     file must be there with the SHA-256 the slice names. How long the whole `hotend slice`
+     took on this computer is recorded beside the print time the slicer states.
 
 With `--counter-proof` the helper programs are then removed from the copy one at a time:
 doctor must fail and name the one that is missing, and a slice must fail without the
@@ -39,6 +40,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -139,7 +141,7 @@ def check_doctor(report: dict) -> None:
         raise Failed(f"doctor does not find Bambu Studio {SLICER_VERSION} usable")
 
 
-def check_slice(outcome: dict, material: str) -> str:
+def check_slice(outcome: dict, material: str, took_s: float) -> str:
     """What the slice was, in one line; `Failed` if it is not the slice asked for."""
     summary, job = outcome["summary"], outcome["record"]["job"]
     slicer = summary["slicer"]
@@ -157,7 +159,8 @@ def check_slice(outcome: dict, material: str) -> str:
     if summary["layers"] < 1 or summary["time_s"] <= 0:
         raise Failed(f"{material}: {summary['layers']} layers in {summary['time_s']} s")
     return (
-        f"{material} on {PLATE}: {summary['layers']} layers, {summary['time_s']:.0f} s, "
+        f"{material} on {PLATE}: {summary['layers']} layers, "
+        f"print time {summary['time_s']:.0f} s, sliced in {took_s:.1f} s, "
         f"{slicer['name']} {slicer['version']}, file {summary['sha256'].lower()}"
     )
 
@@ -181,7 +184,10 @@ def prove(hotend: Installed) -> list[str]:
     hotend.must("build", str(MODEL))
     for material in MATERIALS:
         choose(hotend, material)
-        lines.append(check_slice(json.loads(hotend.must("slice", "--json")), material))
+        started = time.monotonic()
+        said = hotend.must("slice", "--json")
+        took_s = time.monotonic() - started
+        lines.append(check_slice(json.loads(said), material, took_s))
     return lines
 
 

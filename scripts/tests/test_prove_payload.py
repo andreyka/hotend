@@ -2,7 +2,8 @@
 
 What is checked: the payload is used through `libexec/run` with an environment, a home and a
 data folder of its own; a payload that meets doctor and slices both materials gets a proof
-record whose first line is the archive's SHA-256 and which says what is not proven; a slice
+record whose first line is the archive's SHA-256 and which says how long each slice took and
+what is not proven; a slice
 by another slicer, for another plate, or with another file than the one recorded, a doctor
 that misses something, and a doctor that does not notice a missing helper all fail and leave
 no proof, also when an older one was there; nothing is left of the temporary folder.
@@ -11,6 +12,7 @@ no proof, also when an older one was there; nothing is left of the temporary fol
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 import tarfile
 from pathlib import Path
@@ -109,8 +111,13 @@ def test_a_payload_that_slices_gets_a_proof_of_its_own_hash(tmp_path):
     lines = prove.proof_path(archive).read_text().splitlines()
     assert lines[0] == prove.sha256(archive)
     text = "\n".join(lines)
-    for said in ("pla-generic on textured-pei", "tpu-generic on textured-pei"):
-        assert said in text
+    for material in ("pla-generic", "tpu-generic"):
+        assert re.search(
+            rf"^{material} on textured-pei: 200 layers, print time 3600 s, "
+            r"sliced in [0-9]+[.][0-9] s, Bambu Studio ",
+            text,
+            re.MULTILINE,
+        )
     assert "without hotend-profile-flatten: doctor fails, a slice fails" in text
     assert all(limit in lines for limit in prove.LIMITS)
     assert sorted(p.name for p in archive.parent.iterdir()) == [

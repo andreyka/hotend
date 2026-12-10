@@ -148,9 +148,11 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   parsed a full report. Tying a report to a Hotend job by the name the printer reports rests
   on one observation of that name; the window says how a job was matched, and a match by name
   is never called the checked file.
-- The camera: the AI check and the watch view are tested with a stand-in model and stand-in
-  stills only. The camera card's Fetch button downloads Cisco's video decoder and Cisco's
-  licence from Cisco's own addresses; the fetch itself is tested against a local stand-in
+- The camera has shown pictures of one real X2D in the watch view of an installed Hotend, with
+  the decoder fetched by the card's button. The pictures Hotend takes by itself during a print
+  and the AI check have not been tried on a real printer; their tests use a stand-in model and
+  stand-in stills. The camera card's Fetch button downloads Cisco's video decoder and Cisco's
+  licence from Cisco's own addresses; the fetch is tested against a local stand-in
   server, and Hotend uses the file only when its SHA-256 is the one Cisco publishes. Decoders
   are pinned for Linux x86-64 only. The printer's own timelapse file is not fetched.
 - TPU: Generic TPU from the outside holder of the main nozzle, on the Textured PEI Plate only

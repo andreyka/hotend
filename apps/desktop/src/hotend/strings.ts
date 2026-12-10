@@ -797,7 +797,7 @@ export const S = {
     tags: {
       fake_slicer: "Rough numbers, and no file a real printer could print.",
       demo_profile: "Generic profile, not tuned for this printer",
-      slicer_version: "This slicer version has not been tested with Hotend",
+      slicer_version: "This slicer version is not fully tested with Hotend",
       reach_unchecked: "The slicer did not confirm the nozzle's reach",
       unverified_printer_facts: "X2D limits not confirmed on a real printer",
     } as Record<string, string>,
