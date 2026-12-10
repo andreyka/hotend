@@ -294,17 +294,17 @@ pub fn verdict_options() -> Result<hotend_core::modeling::VerdictOptions, String
     })
 }
 
-/// Waits, where that matters, for the display's mouse and keyboard, before anything opens
-/// the display. Returns the window's title, which says so when neither came: such a window
+/// Waits, where that matters, for the display and its mouse and keyboard, before anything
+/// opens the display. Returns the window's title, which says so when neither came: such a window
 /// shows everything and reacts to nothing, so the title is the one place left to say it.
 fn title_once_input_is_there() -> &'static str {
     #[cfg(target_os = "linux")]
     {
-        let seat = crate::seat::wait();
-        if let Some(line) = seat.log_line() {
+        let found = crate::seat::wait();
+        for line in found.log_lines() {
             eprintln!("{line}");
         }
-        if matches!(seat, crate::seat::Seat::Missing(_)) {
+        if matches!(found.seat, crate::seat::Seat::Missing(_)) {
             return "Hotend (no mouse or keyboard: close it and open Hotend again)";
         }
     }

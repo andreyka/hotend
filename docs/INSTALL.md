@@ -125,9 +125,9 @@ when the window was started and which Hotend it was; `window.previous.log` besid
 the log of the start before. A window that hangs without reporting anything leaves a log
 with nothing but its first line.
 
-When the window is what starts WSL, it waits up to 15 seconds for WSL's display to get the
-mouse and the keyboard, and the log says how long that took. If neither came, the window's
-title says so: it would react to nothing, so close it and open Hotend again.
+When the window is what starts WSL, it waits up to 15 seconds for WSL's display and its
+mouse and keyboard, and the log says how long that took. If mouse and keyboard did not come, the
+window's title says so: it would react to nothing, so close it and open Hotend again.
 
 To let Hotend check itself, run this in a Windows terminal:
 

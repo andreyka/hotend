@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The window on a display whose mouse and keyboard come late, as WSL's do when the window
-# is what starts WSL: it must wait for them (src/seat.rs), or no click ever reaches it.
+# The window on a display that comes late, and whose mouse and keyboard come later still, as
+# on WSL when the window is what starts WSL: it must wait for both (src/seat.rs). Without the
+# display it would not open, and without the other two no click would ever reach it.
 #
 # The display is late_seat.c, built here, on a socket in a throwaway folder: nothing
 # appears on a screen. The program runs with throwaway data folders.
@@ -47,15 +48,6 @@ wayland-scanner server-header "$XDG_SHELL" "$WORK/xdg-shell-server.h" \
 cc -std=gnu11 -O1 -I "$WORK" -o "$WORK/late_seat" "$HERE/late_seat.c" "$WORK/xdg-shell.c" \
   $(pkg-config --cflags --libs wayland-server) || exit 1
 
-XDG_RUNTIME_DIR="$WORK/run" "$WORK/late_seat" late >"$WORK/display.log" 2>&1 &
-shown=$!
-tries=0
-while [ ! -S "$WORK/run/late" ]; do
-  [ "$tries" -ge 100 ] && { say "the test display did not start"; exit 1; }
-  sleep 0.05
-  tries=$((tries + 1))
-done
-
 # No session bus: a bus would start the desktop's helpers, which mount a folder of their own.
 setsid env -i PATH=/usr/bin:/bin HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/run" \
   GDK_BACKEND=wayland WAYLAND_DISPLAY=late HOTEND_SECRETS=file NO_AT_BRIDGE=1 \
@@ -63,14 +55,19 @@ setsid env -i PATH=/usr/bin:/bin HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/run" \
   </dev/null >"$WORK/window.log" 2>&1 &
 window=$!
 
+# The display comes one second after the program.
+sleep 1
+XDG_RUNTIME_DIR="$WORK/run" "$WORK/late_seat" late >"$WORK/display.log" 2>&1 &
+shown=$!
 wait "$shown"
 status=$?
 shown=""
-waited="$(grep -c 'the display had no mouse or keyboard yet; they came after' "$WORK/window.log")"
+waited="$(grep -cE 'there was no display yet; it came after|the display had no mouse or keyboard yet; they came after' "$WORK/window.log")"
 cat "$WORK/display.log" >&2
-if [ "$status" -ne 0 ] || [ "$waited" -ne 1 ]; then
-  say "FAILED: display status $status, $waited lines about a wait. The program's messages:"
+if [ "$status" -ne 0 ] || [ "$waited" -ne 2 ]; then
+  say "FAILED: display status $status, $waited of 2 lines about a wait. The program's messages:"
   tail -n 20 "$WORK/window.log" >&2
   exit 1
 fi
-say "passed: $(grep 'they came after' "$WORK/window.log")"
+grep 'came after' "$WORK/window.log" >&2
+say "passed"
