@@ -55,6 +55,7 @@ pub mod discover;
 mod ftps;
 pub mod held;
 pub mod listen;
+pub mod pictures;
 pub mod still;
 pub mod tls;
 

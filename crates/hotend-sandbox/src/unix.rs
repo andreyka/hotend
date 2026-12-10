@@ -15,6 +15,8 @@ use crate::policy::{CHILD_PATH, Policy, prepare_job_dirs};
 pub(crate) struct Prepared {
     /// Canonical job folder.
     pub job: PathBuf,
+    /// Whether the child may write it.
+    pub job_writable: bool,
     /// Canonical read-only paths.
     pub read_only: Vec<PathBuf>,
     pub program: CString,
@@ -50,6 +52,7 @@ pub(crate) fn prepare(
     }
     Ok(Prepared {
         job,
+        job_writable: policy.job_writable,
         read_only,
         program: cstring(program_path.as_os_str())?,
         argv,

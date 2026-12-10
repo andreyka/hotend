@@ -646,7 +646,8 @@ mod tests {
         let job = tempfile::tempdir().unwrap();
         let mut policy = Policy::new(Profile::Slicer, job.path())
             .read_only(job.path())
-            .allow_env("LC_ALL");
+            .allow_env("LC_ALL")
+            .job_read_only();
         policy.namespaces = false;
         policy.limits = Limits {
             wall_seconds: 11,
@@ -688,6 +689,7 @@ mod tests {
             let Policy {
                 profile,
                 job_dir,
+                job_writable,
                 read_only,
                 limits,
                 env_allowlist,
@@ -695,6 +697,7 @@ mod tests {
             } = &parsed.policy;
             assert_eq!(*profile, policy.profile);
             assert_eq!(*job_dir, policy.job_dir);
+            assert_eq!(*job_writable, policy.job_writable);
             assert_eq!(*read_only, policy.read_only);
             assert_eq!(*env_allowlist, policy.env_allowlist);
             assert_eq!(*namespaces, policy.namespaces);

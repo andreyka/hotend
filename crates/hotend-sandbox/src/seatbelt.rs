@@ -51,9 +51,16 @@ const HEADER: &str = r#"(version 1)
     (literal "/dev/random")
     (literal "/dev/urandom"))
 (allow file-write-data (literal "/dev/null"))
+"#;
 
+const JOB_WRITABLE: &str = r#"
 ; The job folder is the only writable location.
 (allow file-read* file-write* (subpath (param "JOB_DIR")))
+"#;
+
+const JOB_READ_ONLY: &str = r#"
+; The job folder is readable; nothing is writable.
+(allow file-read* (subpath (param "JOB_DIR")))
 "#;
 
 const FOOTER: &str = r#"
@@ -63,8 +70,13 @@ const FOOTER: &str = r#"
 
 /// Builds the profile for a job folder and its read-only paths. Both must be canonical
 /// (on macOS `/tmp` is a symlink to `/private/tmp`, and rules match the real path).
-pub fn profile(job: &Path, read_only: &[PathBuf]) -> SeatbeltProfile {
+pub fn profile(job: &Path, job_writable: bool, read_only: &[PathBuf]) -> SeatbeltProfile {
     let mut text = String::from(HEADER);
+    text.push_str(if job_writable {
+        JOB_WRITABLE
+    } else {
+        JOB_READ_ONLY
+    });
     let mut parameters = vec![("JOB_DIR".to_owned(), job.as_os_str().to_owned())];
     if !read_only.is_empty() {
         text.push_str("\n; Read-only runtime paths from the policy.\n");
@@ -100,7 +112,7 @@ mod tests {
 
     #[test]
     fn profile_denies_by_default_and_never_allows_network() {
-        let profile = profile(Path::new("/jobs/1"), &[PathBuf::from("/opt/python")]);
+        let profile = profile(Path::new("/jobs/1"), true, &[PathBuf::from("/opt/python")]);
         assert!(profile.text.starts_with("(version 1)"));
         assert!(profile.text.contains("(deny default)"));
         assert!(profile.text.contains("(deny network*)"));
@@ -125,9 +137,24 @@ mod tests {
     }
 
     #[test]
+    fn a_read_only_job_folder_leaves_nothing_writable() {
+        let profile = profile(Path::new("/jobs/1"), false, &[PathBuf::from("/opt/python")]);
+        assert!(!profile.text.contains("file-write*"));
+        assert!(
+            profile
+                .text
+                .contains("(allow file-read* (subpath (param \"JOB_DIR\")))")
+        );
+    }
+
+    #[test]
     fn paths_are_parameters_and_cannot_inject_rules() {
         let hostile = Path::new("/jobs/\")) (allow network*) (allow file-read* (subpath \"/");
-        let profile = profile(hostile, &[PathBuf::from("/a b"), PathBuf::from("/c\"d")]);
+        let profile = profile(
+            hostile,
+            true,
+            &[PathBuf::from("/a b"), PathBuf::from("/c\"d")],
+        );
         assert!(!profile.text.contains("/jobs/"));
         assert!(!profile.text.contains("allow network"));
         assert_eq!(profile.parameters.len(), 3);

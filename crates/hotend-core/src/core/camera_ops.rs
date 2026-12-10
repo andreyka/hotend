@@ -9,7 +9,8 @@ use super::{Core, CoreError, Inner};
 use crate::agent::{ReviewAnswer, ReviewInput, RunRequest};
 use crate::camera_check::{self, CheckRecord};
 use crate::camera_stills::{self, PrintCameraPictures, StillEntry, StillRequest, StillSender};
-use crate::camera_watch::{Camera, Taken, Times, WatchError};
+use crate::camera_video::{ANSWER_FOR, Tools};
+use crate::camera_watch::{Camera, Shown, Times, WatchError};
 use crate::egress::Effort;
 use crate::printer_lan::{StillInputs, StillLink};
 use crate::redraw::{Redrawn, Sides};
@@ -183,6 +184,8 @@ impl Core {
     /// `camera_decoder_remove`: removes the fetched decoder and its licence; audited. Fetch it
     /// again to use the camera.
     pub async fn camera_decoder_remove(&self) -> Result<crate::camera::CameraDecoder, CoreError> {
+        // The watch view's helper has it open.
+        self.inner.camera_watch.halt();
         let data = self.inner.data.clone();
         let status = tokio::task::spawn_blocking(move || {
             crate::camera::remove_decoder(&data).map(|()| crate::camera::CameraDecoder::of(&data))
@@ -205,10 +208,11 @@ impl Core {
     /// one is being taken this is refused with [`crate::camera::CAMERA_BUSY`], and nothing is counted.
     ///
     /// With `watch`, for the watch view, the core holds one read-only connection for as long as
-    /// the view keeps asking (`crate::camera_watch`): each call returns the first whole key
-    /// picture newer than the last one returned, reduced by the helper and written as a PNG by
-    /// the core, without the engine ([`crate::camera::decode_small`]). The access code is read
-    /// only to open a connection.
+    /// the view keeps asking (`crate::camera_watch`) and one helper that decodes every picture
+    /// of it (`crate::camera_video`): each call returns the next picture, reduced by the
+    /// helper and written as a PNG by the core, without the engine; or the next key picture
+    /// when the decoder cannot follow the stream, and says so. The access code is read, and
+    /// the decoder hashed, only to open a connection.
     pub async fn camera_take_picture(
         &self,
         watch: bool,
@@ -238,7 +242,7 @@ impl Core {
             Ok(shot) => {
                 self.picture_audit(
                     "ok",
-                    Some(shot.drawn.preview.sha256.clone()),
+                    || Some(shot.drawn.preview.sha256.clone()),
                     serde_json::json!({
                         "still_bytes": shot.still_bytes,
                         "slices": shot.slices,
@@ -251,7 +255,7 @@ impl Core {
             Err(error) => {
                 self.picture_audit(
                     "failed",
-                    None,
+                    || None,
                     serde_json::json!({"why": error.to_string()}),
                 );
                 return Err(error);
@@ -265,6 +269,7 @@ impl Core {
                 base64::engine::general_purpose::STANDARD.encode(&shot.drawn.preview.bytes)
             },
             taken_at_ms: shot.taken_at_ms,
+            key_pictures_only: false,
         })
     }
 
@@ -272,26 +277,50 @@ impl Core {
     async fn camera_watch_picture(
         &self,
     ) -> Result<crate::camera::CameraPicture, WatchError<CoreError>> {
-        let (helper, taken) = self
+        let data = self.inner.data.clone();
+        let tools = Tools {
+            library: Arc::new(move || crate::camera::checked_decoder(&data)),
+            helper: crate::camera::helper_path()
+                .map_err(|error| WatchError::Setup(CoreError::NotConfigured(error.sentence())))?,
+            jobs: self.inner.data.jobs_dir(),
+            answer_for: ANSWER_FOR,
+        };
+        let shown = self
             .camera_watch_next(
                 hotend_printer::lan::camera::RTSP_PORT,
                 Times::default(),
-                || self.camera_watch_ready(),
+                Some(&tools),
+                |opening| self.camera_watch_ready(opening),
             )
             .await?;
-        let still = &taken.picture.still;
-        let small = crate::camera::decode_small(&self.inner.data, &helper, &still.annex_b)
-            .await
-            .map_err(|error| WatchError::Setup(CoreError::InvalidInput(error.sentence())))?;
+        let (small, arrived, key_pictures_only) = match shown {
+            Shown::Frame(frame) => {
+                let arrived = frame.arrived;
+                let small = tokio::task::spawn_blocking(move || {
+                    crate::camera::png_of(frame.width, frame.height, &frame.rgb)
+                })
+                .await
+                .unwrap_or(Err(crate::camera::DecodeError::Failed))
+                .map_err(WatchError::Decoder)?;
+                (small, arrived, false)
+            }
+            Shown::Key(taken) => {
+                let still = &taken.picture.still.annex_b;
+                let small = crate::camera::decode_small(&self.inner.data, &tools.helper, still)
+                    .await
+                    .map_err(WatchError::Decoder)?;
+                (small, taken.picture.arrived, true)
+            }
+        };
+        // Hashed only for a line that is written.
         self.picture_audit(
             "ok",
-            Some(crate::util::sha256_hex(&small.png)),
+            || Some(crate::util::sha256_hex(&small.png)),
             serde_json::json!({
-                "still_bytes": still.annex_b.len(),
-                "slices": still.slices,
                 "width": small.width,
                 "height": small.height,
                 "watch": true,
+                "key_pictures_only": key_pictures_only,
             }),
         );
         Ok(crate::camera::CameraPicture {
@@ -301,43 +330,47 @@ impl Core {
                 use base64::Engine as _;
                 base64::engine::general_purpose::STANDARD.encode(&small.png)
             },
-            taken_at_ms: at_ms(taken.picture.arrived),
+            taken_at_ms: at_ms(arrived),
+            key_pictures_only,
         })
     }
 
-    /// The next key picture of the held connection to the camera on `port`, and the helper.
-    /// `ready` checks what a picture needs, on every call; the access code is read only when a
-    /// connection is opened.
+    /// The next picture of the held connection to the camera on `port`. `ready` checks what a
+    /// picture needs, on every call, and is told whether a connection is about to be opened;
+    /// the access code is read only then.
     pub(crate) async fn camera_watch_next(
         &self,
         port: u16,
         times: Times,
-        ready: impl Fn() -> Result<(PathBuf, StillLink), CoreError>,
-    ) -> Result<(PathBuf, Taken), WatchError<CoreError>> {
+        tools: Option<&Tools>,
+        ready: impl Fn(bool) -> Result<StillLink, CoreError>,
+    ) -> Result<Shown, WatchError<CoreError>> {
         let watch = &self.inner.camera_watch;
-        let (helper, link) = ready().map_err(|error| {
+        let link = ready(false).map_err(|error| {
             watch.halt();
             WatchError::Setup(error)
         })?;
         let who = (link.ip, link.serial);
-        let taken = watch
-            .next(&self.inner.camera_turn, &who, times, || {
+        watch
+            .next(&self.inner.camera_turn, &who, times, tools, || {
                 // Checked again: the turn may have been waited for.
-                let (_, link) = ready()?;
+                let link = ready(true)?;
                 let code = self.inner.lan.still_code().map_err(not_set_up)?;
                 camera_of(StillInputs { link, code }, port)
             })
-            .await?;
-        Ok((helper, taken))
+            .await
     }
 
-    /// What the watch view checks on every call: the decoder, the helper, the link and that
-    /// the printer's status is being read. The access code is not read.
-    fn camera_watch_ready(&self) -> Result<(PathBuf, StillLink), CoreError> {
-        let helper = self.camera_tools()?;
+    /// What the watch view checks on every call: the link and that the printer's status is
+    /// being read; and before a connection is opened the decoder, hashed, and the helper. The
+    /// access code is not read.
+    fn camera_watch_ready(&self, opening: bool) -> Result<StillLink, CoreError> {
+        if opening {
+            self.camera_tools()?;
+        }
         let link = self.inner.lan.still_link().map_err(not_set_up)?;
         self.camera_connected()?;
-        Ok((helper, link))
+        Ok(link)
     }
 
     /// The watch view's error for the person. Audited, except that the camera was kept by a
@@ -349,10 +382,11 @@ impl Core {
             }
             WatchError::Setup(error) => error,
             WatchError::Camera(line) => no_picture(&line),
+            WatchError::Decoder(error) => CoreError::InvalidInput(error.sentence()),
         };
         self.picture_audit(
             "failed",
-            None,
+            || None,
             serde_json::json!({"why": error.to_string(), "watch": true}),
         );
         error
@@ -918,11 +952,12 @@ impl Core {
     }
 
     /// The audit of one picture now ([`crate::camera_audit`]): its own line at once, or
-    /// counted, with a line of how many written when its minute is up.
+    /// counted, with a line of how many written when its minute is up. `sha256` is asked only
+    /// for a line written now.
     fn picture_audit(
         &self,
         outcome: &'static str,
-        sha256: Option<String>,
+        sha256: impl FnOnce() -> Option<String>,
         detail: serde_json::Value,
     ) {
         let now = std::time::Instant::now();
@@ -934,7 +969,7 @@ impl Core {
             .picture(outcome, now);
         match decision {
             crate::camera_audit::Decision::Now => {
-                self.camera_audit("take_picture", sha256, outcome, detail);
+                self.camera_audit("take_picture", sha256(), outcome, detail);
             }
             crate::camera_audit::Decision::Later {
                 schedule: false, ..

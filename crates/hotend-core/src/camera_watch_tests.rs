@@ -12,9 +12,9 @@ use super::*;
 #[path = "../../hotend-printer/tests/support/h264.rs"]
 mod h264;
 #[path = "../../hotend-printer/tests/support/live_camera.rs"]
-mod live_camera;
+pub(crate) mod live_camera;
 #[path = "../../hotend-printer/tests/support/stand_in.rs"]
-mod stand_in;
+pub(crate) mod stand_in;
 
 use live_camera::{Fate, LiveCamera, Plan};
 
@@ -45,8 +45,8 @@ async fn next(
     camera: &LiveCamera,
     times: Times,
 ) -> Result<Taken, WatchError<()>> {
-    watch
-        .next(turn, &who(), times, || {
+    let shown = watch
+        .next(turn, &who(), times, None, || {
             Ok(Camera {
                 who: who(),
                 target: camera.target(),
@@ -54,7 +54,16 @@ async fn next(
                 code: camera.code(),
             })
         })
-        .await
+        .await?;
+    Ok(key(shown))
+}
+
+/// A key picture: what the view gets without a decoder for the stream.
+fn key(shown: Shown) -> Taken {
+    match shown {
+        Shown::Key(taken) => taken,
+        Shown::Frame(_) => panic!("there is no decoder"),
+    }
 }
 
 /// The picture's number, or what went wrong.
@@ -304,17 +313,14 @@ async fn asked(
     camera: &LiveCamera,
     times: Times,
 ) -> Result<u64, WatchError<crate::CoreError>> {
-    let ready = || {
+    let ready = |_opening| {
         let (ip, serial) = who();
         let trust = camera.trust();
-        Ok((
-            "the-helper".into(),
-            crate::printer_lan::StillLink { ip, serial, trust },
-        ))
+        Ok(crate::printer_lan::StillLink { ip, serial, trust })
     };
-    core.camera_watch_next(camera.port, times, ready)
+    core.camera_watch_next(camera.port, times, None, ready)
         .await
-        .map(|(_, taken)| taken.picture.number)
+        .map(|shown| key(shown).picture.number)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

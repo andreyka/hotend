@@ -14,11 +14,12 @@
 //! its own sandbox and the core checks that result as it checks any picked picture. So a
 //! camera still leaves through the same redraw and checks as a person's picture.
 //!
-//! The watch view's pictures take a shorter way ([`decode_small`]), because there is one about
-//! every second and none is kept or sent: the same helper in the same sandbox reduces the
-//! picture and writes its plain pixels, the core checks the stated size against fixed bounds
-//! and the length against the size, and writes the PNG itself. No picture file of the
-//! helper's is read, and no engine job runs.
+//! The watch view's pictures take a shorter way, because there are several a second and none is
+//! kept or sent: a helper in the same profile, kept for the connection, decodes the stream
+//! (`crate::camera_video`), reduces a picture and gives its plain pixels; the core checks the
+//! stated size against fixed bounds and the length against the size, and writes the PNG
+//! itself. No picture file of the helper's is read, and no engine job runs. When only key
+//! pictures can be shown, [`decode_small`] does the same for one of them.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -126,6 +127,9 @@ pub struct CameraPicture {
     pub preview_png_base64: String,
     /// When the picture arrived from the camera.
     pub taken_at_ms: i64,
+    /// Whether the watch view shows key pictures alone, because the decoder could not follow
+    /// the camera's moving picture. Never set for a single picture.
+    pub key_pictures_only: bool,
 }
 
 /// Removes the fetched decoder and its licence, regular files only; nothing to remove is not
@@ -345,7 +349,11 @@ fn small_picture(bytes: &[u8]) -> Result<SmallPicture, DecodeError> {
     if !(1..=SMALL_SIDE).contains(&width) || !(1..=SMALL_SIDE).contains(&height) {
         return Err(DecodeError::Untrusted("the picture's size is out of range"));
     }
-    let pixels = &bytes[8..];
+    png_of(width, height, &bytes[8..])
+}
+
+/// `pixels`, 8-bit RGB rows of `width` by `height`, as a PNG.
+pub(crate) fn png_of(width: u32, height: u32, pixels: &[u8]) -> Result<SmallPicture, DecodeError> {
     if pixels.len() != width as usize * height as usize * 3 {
         return Err(DecodeError::Untrusted(
             "the picture's length does not match its size",
@@ -402,23 +410,28 @@ async fn run_helper(
         .await
         .map_err(|_| DecodeError::Limits)?
         .map_err(|_| DecodeError::Failed)?;
-    match status.code() {
-        Some(exit::DECODED) => {}
-        Some(exit::NO_PICTURE) => return Err(DecodeError::NoPicture),
-        Some(exit::DECODER_REFUSED) => return Err(DecodeError::DecoderRefused),
-        Some(exit::LIBRARY_REFUSED) => return Err(DecodeError::LibraryRefused),
-        Some(exit::TOO_LARGE) => return Err(DecodeError::TooLarge),
-        Some(hotend_sandbox::error::EXIT_LIMIT | hotend_sandbox::error::EXIT_WALL_CLOCK) => {
-            return Err(DecodeError::Limits);
-        }
-        Some(hotend_sandbox::error::EXIT_SANDBOX_FAILED) => {
-            return Err(DecodeError::Sandbox(
-                "the sandbox could not be set up".into(),
-            ));
-        }
-        _ => return Err(DecodeError::Failed),
+    match helper_refusal(status.code()) {
+        Some(refusal) => Err(refusal),
+        None => Ok(job),
     }
-    Ok(job)
+}
+
+/// What the helper's exit code says; none when it did what it was asked.
+pub(crate) fn helper_refusal(code: Option<i32>) -> Option<DecodeError> {
+    match code {
+        Some(exit::DECODED) => None,
+        Some(exit::NO_PICTURE) => Some(DecodeError::NoPicture),
+        Some(exit::DECODER_REFUSED) => Some(DecodeError::DecoderRefused),
+        Some(exit::LIBRARY_REFUSED) => Some(DecodeError::LibraryRefused),
+        Some(exit::TOO_LARGE) => Some(DecodeError::TooLarge),
+        Some(hotend_sandbox::error::EXIT_LIMIT | hotend_sandbox::error::EXIT_WALL_CLOCK) => {
+            Some(DecodeError::Limits)
+        }
+        Some(hotend_sandbox::error::EXIT_SANDBOX_FAILED) => Some(DecodeError::Sandbox(
+            "the sandbox could not be set up".into(),
+        )),
+        _ => Some(DecodeError::Failed),
+    }
 }
 
 /// A regular file of at most `cap` bytes, never through a link.
@@ -431,7 +444,7 @@ fn read_capped(path: &Path, cap: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= cap).then_some(bytes)
 }
 
-fn sandbox_class(error: &hotend_sandbox::SandboxError) -> String {
+pub(crate) fn sandbox_class(error: &hotend_sandbox::SandboxError) -> String {
     match error {
         hotend_sandbox::SandboxError::LauncherNotFound { .. } => {
             "the sandbox launcher is missing".to_owned()
@@ -446,6 +459,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+    use crate::testutil::sandbox_usable;
 
     /// A PNG of 2 x 1 pixels, as the png crate writes it: signature, IHDR, IDAT, IEND.
     fn tiny_png() -> Vec<u8> {
@@ -503,22 +517,6 @@ mod tests {
             jobs,
             tools,
         }
-    }
-
-    /// Without a usable sandbox these tests prove nothing: they fail, unless
-    /// `HOTEND_TEST_ALLOW_SKIP=1`, when they are skipped with the reason.
-    fn sandbox_usable(test: &str) -> bool {
-        crate::testutil::ensure_launcher();
-        let problem = match hotend_sandbox::probe() {
-            Ok(report) if report.usable => return true,
-            Ok(report) => format!("the sandbox is not usable here: {:?}", report.reason),
-            Err(error) => error.to_string(),
-        };
-        if std::env::var_os("HOTEND_TEST_ALLOW_SKIP").is_some_and(|v| v == "1") {
-            println!("SKIPPED {test}: {problem}");
-            return false;
-        }
-        panic!("{test} needs a usable sandbox: {problem}");
     }
 
     async fn decode(setup: &Setup, body: &str) -> Result<Vec<u8>, DecodeError> {

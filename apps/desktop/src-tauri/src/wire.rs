@@ -2461,13 +2461,15 @@ pub struct CameraDecoder {
 }
 
 /// A picture from the camera (`hotend_core::camera::CameraPicture`): the preview is a PNG in
-/// base64, `taken_at_ms` when the picture arrived from the camera.
+/// base64, `taken_at_ms` when the picture arrived from the camera, `key_pictures_only` whether
+/// the watch view shows the camera's key pictures alone.
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct CameraPicture {
     pub width: u32,
     pub height: u32,
     pub preview_png_base64: String,
     pub taken_at_ms: i64,
+    pub key_pictures_only: bool,
 }
 
 /// Why the camera took a still of a print (`hotend_core::camera_stills::Moment`).

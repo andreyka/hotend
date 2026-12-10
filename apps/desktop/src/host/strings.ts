@@ -303,7 +303,9 @@ export const H = {
     watch: "Watch the print",
     stopWatching: "Stop watching",
     watchNote:
-      "About one picture a second, as the camera sends them, while this is open; it stops when you close it, leave Hotend for a while or the print ends. Shown only: kept nowhere and sent nowhere.",
+      "Several pictures a second while this is open, as fast as this computer shows them; it stops when you close it, leave Hotend for a while or the print ends. Shown only: kept nowhere and sent nowhere.",
+    watchKeyOnly:
+      "Hotend could not decode this camera's moving picture, so you see only the whole pictures the camera sends now and then.",
     watchTaken: (time: string, seconds: number) =>
       `Picture of ${time}, ${seconds < 1 ? "just now" : seconds < 120 ? `${seconds} second${seconds === 1 ? "" : "s"} ago` : `${Math.floor(seconds / 60)} minutes ago`}.`,
     watchAgain: "Try again",

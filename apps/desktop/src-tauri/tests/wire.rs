@@ -1465,6 +1465,7 @@ fn the_camera_mirrors_describe_what_the_core_sends() {
         height: 882,
         preview_png_base64: "iVBORw0KGgo=".to_owned(),
         taken_at_ms: 1_700_000_000_000,
+        key_pictures_only: true,
     };
     same_through::<w::CameraPicture>(
         "camera_take_picture",

@@ -1,4 +1,6 @@
 //! `hotend-decode <library> <job> [small]`: decodes one key picture of the printer camera.
+//! `hotend-decode --stream <library>`: decodes the pictures of one connection to it, one after
+//! another, for the watch view ([`stream`]).
 //!
 //! The core runs this program in the sandbox's `decoder` profile (no network, no other
 //! process or thread, read access to the library and itself, write access to the job folder
@@ -14,6 +16,8 @@
 //! Cisco's published builds, a second check that never replaces the first.
 
 #![forbid(unsafe_code)]
+
+mod stream;
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -36,10 +40,13 @@ const MAX_SIDE: usize = 4096;
 const SMALL_SIDE: usize = 1024;
 /// The argument that asks for a small picture.
 const SMALL: &str = "small";
+/// The argument that asks for the stream mode.
+const STREAM: &str = "--stream";
 
 /// The exit codes, a closed list; `hotend_core::camera::exit` has the same numbers.
 pub mod exit {
-    /// A picture was decoded and written as `frame.png` (or `frame.rgb`).
+    /// A picture was decoded and written as `frame.png` (or `frame.rgb`); the stream mode's
+    /// input ended.
     pub const DECODED: i32 = 0;
     /// The input held no whole picture.
     pub const NO_PICTURE: i32 = 10;
@@ -56,6 +63,7 @@ pub mod exit {
 fn main() {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let code = match args.as_slice() {
+        [mode, library] if mode == STREAM => stream::run(Path::new(library)),
         [library, job] => run(Path::new(library), Path::new(job), false),
         [library, job, small] if small == SMALL => run(Path::new(library), Path::new(job), true),
         _ => Err(exit::USAGE),

@@ -72,7 +72,7 @@ impl Backend for SeatbeltBackend {
             return Err(SandboxError::Unavailable(refusal()));
         }
         let prepared = unix::prepare(policy, program, args)?;
-        let profile = seatbelt::profile(&prepared.job, &prepared.read_only);
+        let profile = seatbelt::profile(&prepared.job, prepared.job_writable, &prepared.read_only);
         let cstring = |value: &OsStr| {
             CString::new(value.as_bytes())
                 .map_err(|_| SandboxError::InvalidPolicy("paths cannot contain NUL bytes".into()))

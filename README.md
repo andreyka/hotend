@@ -118,8 +118,8 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   now and then while it prints, at the last layer and at the end, decodes it in the sandbox
   with Cisco's OpenH264 decoder and draws it again, so nothing of the camera's file but its
   pixels is kept. The print panel plays a print's stills and can watch the print over
-  one connection: the newest of the camera's key pictures, again and again while the view is
-  open (shown only, kept nowhere). The
+  one connection: a moving picture, several pictures a second while the view is open (shown
+  only, kept nowhere). The
   printer's live view for the local network must be switched on at the printer, and the
   printer stays connected to Bambu's cloud as before. An AI check,
   on by default once the camera is on and switched off in the same place, sends a few of the
@@ -151,9 +151,10 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   is never called the checked file.
 - The camera has shown pictures of one real X2D in the watch view of an installed Hotend, with
   the decoder fetched by the card's button: first with one new connection for each picture,
-  then over the one connection the watch view now holds open, both in the person's own Watch
-  and with no timing measured. Its times and its failures are tested with a stand-in camera
-  only. The pictures Hotend takes by itself during a print and the AI check have not been
+  then over the one connection the watch view now holds open, both in the person's own Watch,
+  with the camera's key pictures only (about one a second) and no timing measured. The moving
+  picture is newer and has not been tried on a real printer: it, its times and its failures
+  are tested with a stand-in camera and made-up video. The pictures Hotend takes by itself during a print and the AI check have not been
   tried on a real printer; their tests use a stand-in model and
   stand-in stills. The camera card's Fetch button downloads Cisco's video decoder and Cisco's
   licence from Cisco's own addresses; the fetch is tested against a local stand-in
@@ -519,7 +520,7 @@ instead of opening a public issue ([SECURITY.md](SECURITY.md)).
 | `docs/notes/` | The sandbox in detail with its known limits; an open defect |
 | `docs/ux/` | The interface's design specification and pictures of every screen |
 | `crates/hotend-core` | Store, sandboxed jobs, tool gateway, agent supervisor, egress, secrets, print jobs |
-| `crates/hotend-decode` | The camera's decode helper: one key picture to one picture file, in the sandbox |
+| `crates/hotend-decode` | The camera's decode helper: one key picture to one picture file, or a stream to the pictures of the watch view, in the sandbox |
 | `crates/hotend-sandbox` | Sandbox launcher and library |
 | `crates/hotend-slicer` | Slicer detection, sandboxed runs, result parsing |
 | `crates/hotend-printer` | G-code check, confirmation summary, deliveries, simulated printer, status listener, receive-only discovery listener |

@@ -27,7 +27,7 @@ A transitive dependency has a line when its licence needs a note. Hotend is Apac
 | serde, serde_json (Rust, hotend-sandbox) | 1.0.229, 1.0.154 | MIT OR Apache-2.0 | The `probe` report as JSON, written by the launcher and parsed by the library |
 | thiserror (Rust, hotend-sandbox) | 2.0.21 | MIT OR Apache-2.0 | Typed `SandboxError` |
 | tempfile (Rust, hotend-sandbox, dev) | 3.27.0 | MIT OR Apache-2.0 | Throwaway job folders in the sandbox tests |
-| openh264 (Rust, hotend-decode) | 0.9.10, no default features, feature libloading only | BSD-2-Clause | Loads Cisco's OpenH264 library file (`docs/DEPENDENCIES.md`, Fetched at run time) and decodes one key picture of the printer camera's video, on one thread, in the sandboxed helper `hotend-decode` |
+| openh264 (Rust, hotend-decode) | 0.9.10, no default features, feature libloading only | BSD-2-Clause | Loads Cisco's OpenH264 library file (`docs/DEPENDENCIES.md`, Fetched at run time) and decodes a key picture or, for the watch view, the stream of the printer camera's video, on one thread, in the sandboxed helper `hotend-decode` |
 | openh264-sys2 (Rust, transitive, hotend-decode) | 0.9.10 | BSD-2-Clause | The decoder library's function table, opened with libloading 0.8.9 (ISC); it also checks the file against its list of Cisco's published builds, a second check after Hotend's own pinned SHA-256, which decides. The package carries the codec's C++ source (`upstream/`) as published. Hotend never compiles it: the feature `source` that would is off, and `crates/hotend-decode/tests/source_feature.rs` fails if anything turns it on. That source stays in cargo's download cache; it is not in this repository and not in anything Hotend ships |
 | wide, safe_arch (Rust, transitive, hotend-decode) | 1.7.1, 1.2.0 | Zlib OR Apache-2.0 OR MIT (taken as MIT OR Apache-2.0) | The colour conversion of a decoded picture, through openh264 |
 | png (Rust, hotend-decode) | 0.18.1 | MIT OR Apache-2.0 | Writes the decoded picture as `frame.png` for the core |
@@ -142,7 +142,7 @@ A transitive dependency has a line when its licence needs a note. Hotend is Apac
 
 | Name | Version | Licence | Why |
 | --- | --- | --- | --- |
-| OpenH264, Cisco's binary build (Cisco Systems, Inc.) | 2.7.0, `libopenh264-2.7.0-linux64.8.so` | Source: BSD 2-clause. Cisco's binary build comes under Cisco's own binary licence: https://www.openh264.org/BINARY_LICENSE.txt | Decodes one picture of the printer camera's video, inside the sandboxed helper `hotend-decode` (`crates/hotend-core/src/camera.rs`). Not in this repository and not shipped with Hotend: each person fetches Cisco's own file to their data folder (`codecs/openh264/`), and Hotend loads it only when its SHA-256 is Cisco's published value. The camera card shows Cisco's notice and links to Cisco's licence page |
+| OpenH264, Cisco's binary build (Cisco Systems, Inc.) | 2.7.0, `libopenh264-2.7.0-linux64.8.so` | Source: BSD 2-clause. Cisco's binary build comes under Cisco's own binary licence: https://www.openh264.org/BINARY_LICENSE.txt | Decodes the printer camera's video, inside the sandboxed helper `hotend-decode` (`crates/hotend-core/src/camera.rs`). Not in this repository and not shipped with Hotend: each person fetches Cisco's own file to their data folder (`codecs/openh264/`), and Hotend loads it only when its SHA-256 is Cisco's published value. The camera card shows Cisco's notice and links to Cisco's licence page |
 
 ## Building the Windows installer
 

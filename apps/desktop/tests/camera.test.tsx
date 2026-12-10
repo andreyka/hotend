@@ -42,7 +42,7 @@ function actions(overrides: Partial<CameraCardActions> = {}): CameraCardActions 
     change: vi.fn(() => Promise.resolve(true)),
     fetch: vi.fn(() => Promise.resolve({ ...decoder("ready"), licence: "An invented licence text." })),
     remove: vi.fn(() => Promise.resolve(decoder("not_fetched"))),
-    take: vi.fn(() => Promise.resolve({ width: 1568, height: 882, preview_png_base64: "cGljdHVyZQ==", taken_at_ms: 1 })),
+    take: vi.fn(() => Promise.resolve({ width: 1568, height: 882, preview_png_base64: "cGljdHVyZQ==", taken_at_ms: 1, key_pictures_only: false })),
     licence: vi.fn(() => Promise.resolve(null)),
     ...overrides,
   };
@@ -283,7 +283,13 @@ describe("a print's camera pictures", () => {
 });
 
 describe("the watch view of a print", () => {
-  const frame = (n: number) => ({ width: 1568, height: 882, preview_png_base64: `d2F0Y2g${n}`, taken_at_ms: n * 5_000 });
+  const frame = (n: number, keyOnly = false) => ({
+    width: 1568,
+    height: 882,
+    preview_png_base64: `d2F0Y2g${n}`,
+    taken_at_ms: n * 5_000,
+    key_pictures_only: keyOnly,
+  });
   const look = {
     sha256: "a".repeat(64),
     width: 1568,
@@ -336,6 +342,45 @@ describe("the watch view of a print", () => {
     expect(screen.queryByTestId("camera-watch-view")).toBeNull();
     act(() => vi.advanceTimersByTime(20_000));
     expect(take).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for several pictures a second, one at a time, and no faster than they come", async () => {
+    vi.useFakeTimers({ now: 5_000 });
+    let out = 0;
+    let most = 0;
+    let n = 0;
+    const take = vi.fn(() => {
+      out += 1;
+      most = Math.max(most, out);
+      return new Promise<ReturnType<typeof frame>>((resolve) =>
+        setTimeout(() => {
+          out -= 1;
+          resolve(frame(++n));
+        }, 30),
+      );
+    });
+    render(<CameraWatch ended={false} looks={[]} take={take} />);
+    fireEvent.click(screen.getByTestId("camera-watch-toggle"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(take.mock.calls.length).toBeGreaterThanOrEqual(12);
+    expect(take.mock.calls.length).toBeLessThanOrEqual(14);
+    expect(most).toBe(1);
+  });
+
+  it("says in one line when only the camera's whole pictures can be shown, and not before", async () => {
+    vi.useFakeTimers({ now: 5_000 });
+    const take = vi.fn().mockResolvedValueOnce(frame(1)).mockResolvedValue(frame(2, true));
+    render(<CameraWatch ended={false} looks={[]} take={take} />);
+    fireEvent.click(screen.getByTestId("camera-watch-toggle"));
+    await flush();
+    expect(screen.queryByTestId("camera-watch-key-only")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(WATCH_LEAST_MS);
+    });
+    expect(screen.getByTestId("camera-watch-key-only").textContent).toBe(H.camera.watchKeyOnly);
+    expect(screen.queryByTestId("camera-watch-failure")).toBeNull();
   });
 
   it("keeps the last picture with its age when a refresh fails, and asks again only on Try again", async () => {

@@ -501,13 +501,15 @@ export type CameraLook = {
 
 /**
  *  A picture from the camera (`hotend_core::camera::CameraPicture`): the preview is a PNG in
- *  base64, `taken_at_ms` when the picture arrived from the camera.
+ *  base64, `taken_at_ms` when the picture arrived from the camera, `key_pictures_only` whether
+ *  the watch view shows the camera's key pictures alone.
  */
 export type CameraPicture = {
 	width: number,
 	height: number,
 	preview_png_base64: string,
 	taken_at_ms: number,
+	key_pictures_only: boolean,
 };
 
 /**

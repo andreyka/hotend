@@ -110,6 +110,7 @@ pub(crate) const DEVICES_READ_ONLY: [&str; 3] = ["/dev/zero", "/dev/urandom", "/
 /// because the kernel would otherwise be free to recreate the inode without the rule.
 pub(crate) fn apply(
     job: &Path,
+    job_writable: bool,
     read_only: &[PathBuf],
     proc_self: Option<BorrowedFd<'_>>,
 ) -> Result<(), String> {
@@ -146,7 +147,8 @@ pub(crate) fn apply(
         .create()
         .map_err(text)?;
 
-    ruleset = allow(ruleset, job, read_write, true)?;
+    let in_job = if job_writable { read_write } else { read };
+    ruleset = allow(ruleset, job, in_job, true)?;
     for path in read_only {
         ruleset = allow(ruleset, path, read_execute, true)?;
     }

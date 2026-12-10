@@ -13,7 +13,8 @@ usage: hotend-sandbox run --profile <engine|agent|slicer|decoder> --job <dir>
            [--ro <path>]... [--env <NAME>]...
            [--wall-seconds N] [--cpu-seconds N] [--memory-mb N]
            [--max-processes N] [--max-file-mb N] [--max-disk-mb N]
-           [--max-open-files N] [--cpus N] [--no-namespaces] -- <program> [args]...
+           [--max-open-files N] [--cpus N] [--job-read-only]
+           [--no-namespaces] -- <program> [args]...
        hotend-sandbox probe
 
 exit codes: the program's own code; 128+N when it died from signal N;
@@ -40,6 +41,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<RunCommand, San
     let mut env_allowlist = Vec::new();
     let mut limits: Vec<(String, u64)> = Vec::new();
     let mut namespaces = true;
+    let mut job_writable = true;
     let mut start_fd: Option<u64> = None;
     let mut idle_seconds: Option<u64> = None;
     let mut rest: Option<Vec<OsString>> = None;
@@ -80,6 +82,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<RunCommand, San
                     return Err(invalid(&format!("{flag} may be given once")));
                 }
             }
+            "--job-read-only" => job_writable = false,
             "--no-namespaces" => namespaces = false,
             "--" => {
                 rest = Some(args.collect());
@@ -102,6 +105,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<RunCommand, San
     policy.read_only = read_only;
     policy.env_allowlist = env_allowlist;
     policy.namespaces = namespaces;
+    policy.job_writable = job_writable;
     for (flag, number) in limits {
         let field = match flag.as_str() {
             "--wall-seconds" => &mut policy.limits.wall_seconds,

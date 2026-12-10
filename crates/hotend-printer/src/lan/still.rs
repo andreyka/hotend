@@ -128,22 +128,27 @@ fn read_still(
 }
 
 pub(super) fn still_of((units, slices): (Vec<Vec<u8>>, usize), bytes_read: u64) -> Still {
-    let mut annex_b = Vec::new();
-    for unit in &units {
-        annex_b.extend_from_slice(&[0, 0, 0, 1]);
-        annex_b.extend_from_slice(unit);
-    }
     Still {
-        annex_b,
+        annex_b: annex_b_of(&units),
         slices,
         bytes_read,
     }
 }
 
-const NAL_SLICE: u8 = 1;
-const NAL_IDR: u8 = 5;
-const NAL_SPS: u8 = 7;
-const NAL_PPS: u8 = 8;
+/// `units` as Annex B bytes: each after a four-byte start code.
+pub(super) fn annex_b_of<'a>(units: impl IntoIterator<Item = &'a Vec<u8>>) -> Vec<u8> {
+    let mut annex_b = Vec::new();
+    for unit in units {
+        annex_b.extend_from_slice(&[0, 0, 0, 1]);
+        annex_b.extend_from_slice(unit);
+    }
+    annex_b
+}
+
+pub(super) const NAL_SLICE: u8 = 1;
+pub(super) const NAL_IDR: u8 = 5;
+pub(super) const NAL_SPS: u8 = 7;
+pub(super) const NAL_PPS: u8 = 8;
 const NAL_STAP_A: u8 = 24;
 const NAL_FU_A: u8 = 28;
 /// The largest unit kept (a key picture's slice; FU-A pieces are joined up to it), and the
@@ -173,6 +178,119 @@ impl Picture {
     }
 }
 
+/// What one RTP packet brought.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Event {
+    /// Packets were lost, or a unit was cut: the picture it belongs to is not whole.
+    Cut,
+    /// One whole NAL unit, never empty.
+    Unit { timestamp: u32, unit: Vec<u8> },
+    /// The packet was its picture's last one.
+    End { timestamp: u32 },
+}
+
+/// RTP packets in, NAL units out (RFC 6184: single units, STAP-A, FU-A).
+#[derive(Debug, Default)]
+pub(super) struct Depacketizer {
+    expected: Option<u16>,
+    /// An FU-A unit being joined, and its timestamp.
+    fragment: Option<(u32, Vec<u8>)>,
+}
+
+impl Depacketizer {
+    /// One RTP packet. A packet that is not RTP version 2 is read past.
+    pub(super) fn packet(&mut self, packet: &[u8]) -> Vec<Event> {
+        let mut events = Vec::new();
+        if packet.len() < 12 || packet[0] >> 6 != 2 {
+            return events;
+        }
+        let contributors = usize::from(packet[0] & 0x0F);
+        let marker = packet[1] & 0x80 != 0;
+        let sequence = u16::from_be_bytes([packet[2], packet[3]]);
+        let timestamp = u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]);
+        let mut start = 12 + 4 * contributors;
+        if packet[0] & 0x10 != 0 {
+            let Some(words) = packet.get(start + 2..start + 4) else {
+                return events;
+            };
+            start += 4 + 4 * usize::from(u16::from_be_bytes([words[0], words[1]]));
+        }
+        let mut end = packet.len();
+        if packet[0] & 0x20 != 0 {
+            end = end.saturating_sub(usize::from(packet[packet.len() - 1]));
+        }
+        if start >= end {
+            return events;
+        }
+        if let Some(expected) = self.expected
+            && sequence != expected
+        {
+            // A gap: the unit being joined is cut, and its picture with it.
+            self.fragment = None;
+            events.push(Event::Cut);
+        }
+        self.expected = Some(sequence.wrapping_add(1));
+        self.payload(timestamp, &packet[start..end], &mut events);
+        if marker {
+            events.push(Event::End { timestamp });
+        }
+        events
+    }
+
+    fn payload(&mut self, timestamp: u32, payload: &[u8], events: &mut Vec<Event>) {
+        let mut unit = |timestamp, unit: &[u8]| {
+            events.push(Event::Unit {
+                timestamp,
+                unit: unit.to_vec(),
+            });
+        };
+        let Some(&first) = payload.first() else {
+            return;
+        };
+        match first & 0x1F {
+            1..=23 => unit(timestamp, payload),
+            NAL_STAP_A => {
+                let mut rest = &payload[1..];
+                while rest.len() >= 2 {
+                    let size = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
+                    let Some(one) = rest.get(2..2 + size) else {
+                        break;
+                    };
+                    if !one.is_empty() {
+                        unit(timestamp, one);
+                    }
+                    rest = &rest[2 + size..];
+                }
+            }
+            NAL_FU_A => {
+                let Some(&header) = payload.get(1) else {
+                    return;
+                };
+                let piece = &payload[2..];
+                if header & 0x80 != 0 {
+                    let mut joined = vec![(first & 0xE0) | (header & 0x1F)];
+                    joined.extend_from_slice(piece);
+                    self.fragment = Some((timestamp, joined));
+                } else if let Some((at, joined)) = self.fragment.as_mut() {
+                    if *at != timestamp || joined.len() + piece.len() > MAX_UNIT_BYTES {
+                        self.fragment = None;
+                        events.push(Event::Cut);
+                        return;
+                    }
+                    joined.extend_from_slice(piece);
+                }
+                // A piece without its start (after a gap) is dropped.
+                if header & 0x40 != 0
+                    && let Some((at, joined)) = self.fragment.take()
+                {
+                    unit(at, &joined);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Interleaved frames in, one whole key picture out.
 #[derive(Debug)]
 pub(crate) struct Collector {
@@ -181,9 +299,7 @@ pub(crate) struct Collector {
     head: Vec<u8>,
     frame: Vec<u8>,
     want: usize,
-    expected: Option<u16>,
-    /// An FU-A unit being joined, and its timestamp.
-    fragment: Option<(u32, Vec<u8>)>,
+    rtp: Depacketizer,
     sps: Option<Vec<u8>>,
     pps: Option<Vec<u8>>,
     picture: Option<Picture>,
@@ -197,8 +313,7 @@ impl Collector {
             head: Vec::with_capacity(4),
             frame: Vec::new(),
             want: 0,
-            expected: None,
-            fragment: None,
+            rtp: Depacketizer::default(),
             sps: None,
             pps: None,
             picture: None,
@@ -206,39 +321,12 @@ impl Collector {
         }
     }
 
-    /// The SPS and PPS of `sprop-parameter-sets` in the first video section of an SDP
-    /// description, when given (RFC 6184 8.2.1). The stream's own replace them.
+    /// Takes the description's parameter sets ([`parameter_sets_of`]); the stream's own
+    /// replace them.
     pub(crate) fn parameter_sets(&mut self, description: &[u8]) {
-        let text = String::from_utf8_lossy(description);
-        let mut video = false;
-        let mut seen_video = false;
-        for line in text.lines() {
-            let line = line.trim_end();
-            if let Some(media) = line.strip_prefix("m=") {
-                video = media.starts_with("video ") && !seen_video;
-                seen_video |= video;
-                continue;
-            }
-            if !video || !line.starts_with("a=fmtp:") {
-                continue;
-            }
-            let Some(sets) = line
-                .split([';', ' '])
-                .find_map(|part| part.trim().strip_prefix("sprop-parameter-sets="))
-            else {
-                continue;
-            };
-            for set in sets.split(',') {
-                let Some(unit) = base64_decode(set.trim()) else {
-                    continue;
-                };
-                match unit.first().map(|b| b & 0x1F) {
-                    Some(NAL_SPS) => self.sps = Some(unit),
-                    Some(NAL_PPS) => self.pps = Some(unit),
-                    _ => {}
-                }
-            }
-        }
+        let (sps, pps) = parameter_sets_of(description);
+        self.sps = sps.or(self.sps.take());
+        self.pps = pps.or(self.pps.take());
     }
 
     /// The picture, once whole: SPS, PPS, its slices; and how many slices.
@@ -283,91 +371,25 @@ impl Collector {
         Ok(())
     }
 
-    /// One RTP packet. A packet that is not RTP version 2 is read past.
     fn packet(&mut self, packet: &[u8]) {
-        if packet.len() < 12 || packet[0] >> 6 != 2 {
-            return;
-        }
-        let contributors = usize::from(packet[0] & 0x0F);
-        let marker = packet[1] & 0x80 != 0;
-        let sequence = u16::from_be_bytes([packet[2], packet[3]]);
-        let timestamp = u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]);
-        let mut start = 12 + 4 * contributors;
-        if packet[0] & 0x10 != 0 {
-            let Some(words) = packet.get(start + 2..start + 4) else {
-                return;
-            };
-            start += 4 + 4 * usize::from(u16::from_be_bytes([words[0], words[1]]));
-        }
-        let mut end = packet.len();
-        if packet[0] & 0x20 != 0 {
-            end = end.saturating_sub(usize::from(packet[packet.len() - 1]));
-        }
-        if start >= end {
-            return;
-        }
-        if let Some(expected) = self.expected
-            && sequence != expected
-        {
-            // A gap: the unit being joined is cut, and the picture with it.
-            self.fragment = None;
-            if let Some(picture) = self.picture.as_mut() {
-                picture.broken = true;
-            }
-        }
-        self.expected = Some(sequence.wrapping_add(1));
-        self.payload(timestamp, &packet[start..end]);
-        if marker
-            && let Some(picture) = &self.picture
-            && picture.timestamp == timestamp
-        {
-            self.finish();
-        }
-    }
-
-    fn payload(&mut self, timestamp: u32, payload: &[u8]) {
-        let Some(&first) = payload.first() else {
-            return;
-        };
-        match first & 0x1F {
-            1..=23 => self.unit(timestamp, payload),
-            NAL_STAP_A => {
-                let mut rest = &payload[1..];
-                while rest.len() >= 2 {
-                    let size = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
-                    let Some(unit) = rest.get(2..2 + size) else {
-                        break;
-                    };
-                    if !unit.is_empty() {
-                        self.unit(timestamp, unit);
+        for event in self.rtp.packet(packet) {
+            match event {
+                Event::Cut => {
+                    if let Some(picture) = self.picture.as_mut() {
+                        picture.broken = true;
                     }
-                    rest = &rest[2 + size..];
                 }
-            }
-            NAL_FU_A => {
-                let Some(&header) = payload.get(1) else {
-                    return;
-                };
-                let piece = &payload[2..];
-                if header & 0x80 != 0 {
-                    let mut unit = vec![(first & 0xE0) | (header & 0x1F)];
-                    unit.extend_from_slice(piece);
-                    self.fragment = Some((timestamp, unit));
-                } else if let Some((at, unit)) = self.fragment.as_mut() {
-                    if *at != timestamp || unit.len() + piece.len() > MAX_UNIT_BYTES {
-                        self.fragment = None;
-                        return;
+                Event::Unit { timestamp, unit } => self.unit(timestamp, &unit),
+                Event::End { timestamp } => {
+                    if self
+                        .picture
+                        .as_ref()
+                        .is_some_and(|picture| picture.timestamp == timestamp)
+                    {
+                        self.finish();
                     }
-                    unit.extend_from_slice(piece);
-                }
-                // A piece without its start (after a gap) is dropped.
-                if header & 0x40 != 0
-                    && let Some((at, unit)) = self.fragment.take()
-                {
-                    self.unit(at, &unit);
                 }
             }
-            _ => {}
         }
     }
 
@@ -426,9 +448,46 @@ impl Collector {
     }
 }
 
+/// The SPS and PPS of `sprop-parameter-sets` in the first video section of an SDP
+/// description, when given (RFC 6184 8.2.1).
+pub(super) fn parameter_sets_of(description: &[u8]) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let (mut sps, mut pps) = (None, None);
+    let text = String::from_utf8_lossy(description);
+    let mut video = false;
+    let mut seen_video = false;
+    for line in text.lines() {
+        let line = line.trim_end();
+        if let Some(media) = line.strip_prefix("m=") {
+            video = media.starts_with("video ") && !seen_video;
+            seen_video |= video;
+            continue;
+        }
+        if !video || !line.starts_with("a=fmtp:") {
+            continue;
+        }
+        let Some(sets) = line
+            .split([';', ' '])
+            .find_map(|part| part.trim().strip_prefix("sprop-parameter-sets="))
+        else {
+            continue;
+        };
+        for set in sets.split(',') {
+            let Some(unit) = base64_decode(set.trim()) else {
+                continue;
+            };
+            match unit.first().map(|b| b & 0x1F) {
+                Some(NAL_SPS) => sps = Some(unit),
+                Some(NAL_PPS) => pps = Some(unit),
+                _ => {}
+            }
+        }
+    }
+    (sps, pps)
+}
+
 /// `first_mb_in_slice`, the first exp-Golomb number after a slice's NAL header, read past
 /// emulation prevention bytes.
-fn first_mb_in_slice(unit: &[u8]) -> Option<u32> {
+pub(super) fn first_mb_in_slice(unit: &[u8]) -> Option<u32> {
     let mut bits = Vec::with_capacity(64);
     let mut zeros = 0;
     for &byte in unit.iter().skip(1).take(12) {

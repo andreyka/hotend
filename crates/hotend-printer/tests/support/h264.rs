@@ -234,6 +234,125 @@ pub fn non_idr_slice(first: u32, length: usize) -> Vec<u8> {
     nal(2, 1, &rbsp)
 }
 
+/// High profile (100), level 4.0, picture order count type 0 with 8 bits, one reference frame:
+/// a stream whose decoder has to think about the order of its pictures.
+pub fn high_sps(size: Size) -> Vec<u8> {
+    let mut b = Bits::default();
+    b.u(8, 100); // profile_idc
+    b.u(8, 0); // no constraint
+    b.u(8, 40); // level_idc
+    b.ue(0); // seq_parameter_set_id
+    b.ue(1); // chroma_format_idc: 4:2:0
+    b.ue(0); // bit_depth_luma_minus8
+    b.ue(0); // bit_depth_chroma_minus8
+    b.u(1, 0); // qpprime_y_zero_transform_bypass_flag
+    b.u(1, 0); // seq_scaling_matrix_present_flag
+    b.ue(0); // log2_max_frame_num_minus4
+    b.ue(0); // pic_order_cnt_type
+    b.ue(4); // log2_max_pic_order_cnt_lsb_minus4
+    b.ue(1); // max_num_ref_frames
+    b.u(1, 0); // gaps_in_frame_num_value_allowed_flag
+    b.ue(size.width_mbs - 1);
+    b.ue(size.height_mbs - 1);
+    b.u(1, 1); // frame_mbs_only_flag
+    b.u(1, 1); // direct_8x8_inference_flag
+    b.u(1, 0); // frame_cropping_flag
+    b.u(1, 0); // vui_parameters_present_flag
+    nal(3, 7, &b.trailing())
+}
+
+/// A moving stream of [`high_sps`], made as it goes: in every picture one macroblock more has
+/// its own flat colour. A key picture carries every macroblock, a dependent one only the one
+/// that changes and leaves the rest as they were, so a wrong or missing picture before it
+/// shows. [`Moving::luma`] is what a decoder must give back, exactly.
+pub struct Moving {
+    pub size: Size,
+    /// A key picture every so many pictures.
+    pub key_every: u32,
+    /// Slices of one picture.
+    pub slices: u32,
+    /// The luma of every macroblock after the last picture.
+    pub luma: Vec<u8>,
+    made: u32,
+}
+
+impl Moving {
+    pub fn new(size: Size, key_every: u32, slices: u32) -> Self {
+        Self {
+            size,
+            key_every,
+            slices,
+            luma: vec![40; (size.width_mbs * size.height_mbs) as usize],
+            made: 0,
+        }
+    }
+
+    /// The next picture's units (a key picture without its parameter sets), and whether it is
+    /// a key picture.
+    pub fn next_picture(&mut self) -> (Vec<Vec<u8>>, bool) {
+        let at = self.made % self.key_every;
+        let total = self.size.width_mbs * self.size.height_mbs;
+        let changed = self.made * 5 % total;
+        self.luma[changed as usize] = 50 + (self.made * 37 % 180) as u8;
+        let rows = self.size.height_mbs.div_ceil(self.slices);
+        let each = rows * self.size.width_mbs;
+        let units = (0..total.div_ceil(each))
+            .map(|slice| {
+                let first = slice * each;
+                self.slice(at, first, each.min(total - first), changed)
+            })
+            .collect();
+        self.made += 1;
+        (units, at == 0)
+    }
+
+    fn slice(&self, at: u32, first: u32, count: u32, changed: u32) -> Vec<u8> {
+        let key = at == 0;
+        let mut b = Bits::default();
+        b.ue(first); // first_mb_in_slice
+        b.ue(if key { 7 } else { 5 }); // slice_type: I or P, all slices of the picture
+        b.ue(0); // pic_parameter_set_id
+        b.u(4, at % 16); // frame_num
+        if key {
+            b.ue(self.made / self.key_every % 8); // idr_pic_id
+        }
+        b.u(8, at * 2 % 256); // pic_order_cnt_lsb
+        if key {
+            b.u(1, 0); // no_output_of_prior_pics_flag
+            b.u(1, 0); // long_term_reference_flag
+        } else {
+            b.u(1, 0); // num_ref_idx_active_override_flag
+            b.u(1, 0); // ref_pic_list_modification_flag_l0
+            b.u(1, 0); // adaptive_ref_pic_marking_mode_flag
+        }
+        b.se(0); // slice_qp_delta
+        b.ue(1); // disable_deblocking_filter_idc: off
+        let mut skipped = 0;
+        for mb in first..first + count {
+            if !key && mb != changed {
+                skipped += 1;
+                continue;
+            }
+            if !key {
+                b.ue(skipped); // mb_skip_run
+                skipped = 0;
+            }
+            b.ue(if key { 25 } else { 30 }); // mb_type I_PCM, in an I or a P slice
+            b.align_zero(); // pcm_alignment_zero_bit
+            for _ in 0..256 {
+                b.byte(self.luma[mb as usize]);
+            }
+            for _ in 0..128 {
+                b.byte(128);
+            }
+        }
+        if skipped > 0 {
+            b.ue(skipped);
+        }
+        nal(3, if key { 5 } else { 1 }, &b.trailing())
+    }
+}
+
 /// The Annex B form of `units`: each after a four-byte start code.
 pub fn annex_b<'a>(units: impl IntoIterator<Item = &'a Vec<u8>>) -> Vec<u8> {
     let mut out = Vec::new();

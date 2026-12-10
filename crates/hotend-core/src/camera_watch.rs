@@ -5,6 +5,9 @@
 //!   (`Inner::camera_turn`), and only after the one before it is closed. A print's check-in and
 //!   a picture from Settings take the next key picture from the held stream while there is
 //!   one ([`Watch::fresh`]), and open their own only when there is none.
+//! - **Moving.** Every picture of the stream is decoded in order ([`crate::camera_video`]); a
+//!   call gets the next one. When the decoder cannot follow the stream, calls get its key
+//!   pictures alone for as long as the connection lasts ([`Shown::Key`]).
 //! - **Only while asked.** The stream closes by itself a few seconds after the last call; the
 //!   core ends it at once when the camera is switched off or the status link is gone.
 //! - **Reopened quietly, once.** When the stream ended for no fault (its longest time, nobody
@@ -12,15 +15,18 @@
 //!   other end, and a reopening that fails, is the call's error; the next call starts anew.
 
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hotend_printer::AccessCode;
 use hotend_printer::ident::Serial;
 use hotend_printer::lan::Trust;
-use hotend_printer::lan::camera::CameraTarget;
+use hotend_printer::lan::camera::{CameraTarget, Refusal};
 use hotend_printer::lan::held::{HeldEnd, HeldLimits, HeldStream, KeyPicture, Lease};
+
+use crate::camera::DecodeError;
+use crate::camera_video::{End, Frame, Tools, Video};
 
 /// The longest wait for one picture; the stream's own limits end it sooner.
 const PICTURE_FOR: Duration = Duration::from_secs(30);
@@ -62,13 +68,45 @@ pub(crate) enum WatchError<E> {
     Setup(E),
     /// The camera gave none: one plain line.
     Camera(String),
+    /// The decoder failed, though the camera sent pictures.
+    Decoder(DecodeError),
 }
 
 struct Watched {
     who: (Ipv4Addr, Serial),
-    stream: HeldStream,
-    /// The number of the last picture given to the view.
+    stream: Arc<HeldStream>,
+    /// The number of the last key picture given to the view.
     shown: AtomicU64,
+    /// The stream's decoder, while one runs.
+    video: Mutex<Option<Arc<Video>>>,
+    /// The decoder could not follow this stream.
+    key_pictures_only: AtomicBool,
+}
+
+impl Watched {
+    /// The stream's decoder, started with `tools` when none runs.
+    fn video(&self, tools: &Tools) -> Arc<Video> {
+        let mut video = self.video.lock().unwrap_or_else(|e| e.into_inner());
+        let running =
+            video.get_or_insert_with(|| Arc::new(Video::start(&self.stream, tools.clone())));
+        Arc::clone(running)
+    }
+
+    /// Lets `done` go, so that the next call starts another.
+    fn forget(&self, done: &Arc<Video>) {
+        let mut video = self.video.lock().unwrap_or_else(|e| e.into_inner());
+        if video.as_ref().is_some_and(|now| Arc::ptr_eq(now, done)) {
+            *video = None;
+        }
+    }
+}
+
+/// What a call of the view gets.
+pub(crate) enum Shown {
+    /// The next picture of the moving stream.
+    Frame(Arc<Frame>),
+    /// The next key picture, still to be decoded: the view shows key pictures alone.
+    Key(Taken),
 }
 
 /// A picture of the held stream, and the lease that keeps the stream while it is worked on.
@@ -112,15 +150,17 @@ impl Watch {
         Some((watched, lease))
     }
 
-    /// The next key picture for the view: newer than the last one given, from the held stream,
-    /// opened when there is none. `camera` is asked for each opening.
+    /// The next picture for the view: newer than the last one given, from the held stream,
+    /// opened when there is none. `camera` is asked for each opening. Without `tools` for a
+    /// decoder, and once it could not follow the stream, it is the next key picture.
     pub(crate) async fn next<E>(
         &self,
         turn: &tokio::sync::Mutex<()>,
         who: &(Ipv4Addr, Serial),
         times: Times,
+        tools: Option<&Tools>,
         camera: impl Fn() -> Result<Camera, E>,
-    ) -> Result<Taken, WatchError<E>> {
+    ) -> Result<Shown, WatchError<E>> {
         let mut opened = false;
         loop {
             let (watched, lease) = match self.held(who) {
@@ -138,23 +178,31 @@ impl Watch {
                                 self.clear(&other).await;
                             }
                             opened = true;
-                            self.open(camera().map_err(WatchError::Setup)?, times)
+                            self.open(camera().map_err(WatchError::Setup)?, times, tools)
                                 .await
                                 .map_err(WatchError::Camera)?
                         }
                     }
                 }
             };
-            let shown = watched.shown.load(Ordering::SeqCst);
-            let end = match wait_after(&watched, shown).await {
-                Ok(picture) => {
-                    watched.shown.fetch_max(picture.number, Ordering::SeqCst);
-                    return Ok(Taken {
-                        picture,
-                        _lease: lease,
-                    });
+            let end = match moving(&watched, tools).await {
+                Some(Ok(frame)) => return Ok(Shown::Frame(frame)),
+                Some(Err(End::Stream(end))) => end,
+                Some(Err(End::Helper(error))) => return Err(WatchError::Decoder(error)),
+                Some(Err(End::Late)) => HeldEnd::Failed(Refusal::NoKeyPicture),
+                Some(Err(End::KeyPicturesOnly)) | None => {
+                    let shown = watched.shown.load(Ordering::SeqCst);
+                    match wait_after(&watched, shown).await {
+                        Ok(picture) => {
+                            watched.shown.fetch_max(picture.number, Ordering::SeqCst);
+                            return Ok(Shown::Key(Taken {
+                                picture,
+                                _lease: lease,
+                            }));
+                        }
+                        Err(end) => end,
+                    }
                 }
-                Err(end) => end,
             };
             drop(lease);
             self.clear(&watched).await;
@@ -180,6 +228,7 @@ impl Watch {
         &self,
         camera: Camera,
         times: Times,
+        tools: Option<&Tools>,
     ) -> Result<(Arc<Watched>, Option<Lease>), String> {
         let Camera {
             who,
@@ -196,9 +245,15 @@ impl Watch {
         let lease = stream.lease();
         let watched = Arc::new(Watched {
             who,
-            stream,
+            stream: Arc::new(stream),
             shown: AtomicU64::new(0),
+            video: Mutex::default(),
+            key_pictures_only: AtomicBool::new(false),
         });
+        // At once, so that the stream's first key picture is not missed.
+        if let Some(tools) = tools {
+            watched.video(tools);
+        }
         *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&watched));
         Ok((watched, lease))
     }
@@ -224,6 +279,23 @@ impl Watch {
     }
 }
 
+/// The next picture of the moving stream; none when the view shows key pictures alone.
+async fn moving(watched: &Watched, tools: Option<&Tools>) -> Option<Result<Arc<Frame>, End>> {
+    let tools = tools?;
+    if watched.key_pictures_only.load(Ordering::SeqCst) {
+        return None;
+    }
+    let video = watched.video(tools);
+    let given = video.next(PICTURE_FOR).await;
+    if let Err(end) = &given {
+        if *end == End::KeyPicturesOnly {
+            watched.key_pictures_only.store(true, Ordering::SeqCst);
+        }
+        watched.forget(&video);
+    }
+    Some(given)
+}
+
 /// Waits off the async threads.
 async fn wait_after(watched: &Arc<Watched>, number: u64) -> Result<Arc<KeyPicture>, HeldEnd> {
     let waiting = Arc::clone(watched);
@@ -234,4 +306,4 @@ async fn wait_after(watched: &Arc<Watched>, number: u64) -> Result<Arc<KeyPictur
 
 #[cfg(test)]
 #[path = "camera_watch_tests.rs"]
-mod tests;
+pub(crate) mod tests;

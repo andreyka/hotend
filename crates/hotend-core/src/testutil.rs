@@ -130,3 +130,19 @@ pub(crate) fn offline_version(
     let modeler = Arc::new(crate::modeling::Modeler::new(data, store, jobs));
     (tmp, modeler, project)
 }
+
+/// Without a usable sandbox these tests prove nothing: they fail, unless
+/// `HOTEND_TEST_ALLOW_SKIP=1`, when they are skipped with the reason.
+pub(crate) fn sandbox_usable(test: &str) -> bool {
+    ensure_launcher();
+    let problem = match hotend_sandbox::probe() {
+        Ok(report) if report.usable => return true,
+        Ok(report) => format!("the sandbox is not usable here: {:?}", report.reason),
+        Err(error) => error.to_string(),
+    };
+    if std::env::var_os("HOTEND_TEST_ALLOW_SKIP").is_some_and(|v| v == "1") {
+        println!("SKIPPED {test}: {problem}");
+        return false;
+    }
+    panic!("{test} needs a usable sandbox: {problem}");
+}

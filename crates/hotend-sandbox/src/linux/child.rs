@@ -214,6 +214,7 @@ fn confine(context: &Context<'_>, is_program: bool) -> Result<Option<OwnedFd>, C
         .map_err(|e| ChildFailure::setup("no_new_privs", e))?;
     fs::apply(
         &prepared.job,
+        prepared.job_writable,
         &prepared.read_only,
         proc_self.as_ref().map(|fd| fd.as_fd()),
     )

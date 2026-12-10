@@ -1277,6 +1277,57 @@ fn the_decoder_profile_runs_one_process_and_ends_a_job_with_more() {
     }
 }
 
+/// With a read-only job folder the program writes nowhere, its home and temporary folders
+/// included, and cannot open the folder up again; its standard streams still carry data.
+#[test]
+fn a_read_only_job_folder_leaves_the_program_nothing_to_write() {
+    let _cpus = cpus_shared();
+    if !sandbox_available("a_read_only_job_folder_leaves_the_program_nothing_to_write") {
+        return;
+    }
+    for namespaces in namespace_modes() {
+        let job = tempfile::tempdir().unwrap();
+        std::fs::write(job.path().join("given"), b"given").unwrap();
+        let script = r#"
+attempt("read", lambda: open("given").read())
+attempt("create", lambda: open("new", "w"))
+attempt("overwrite", lambda: open("given", "w"))
+attempt("remove", lambda: os.remove("given"))
+attempt("folder", lambda: os.mkdir("folder"))
+attempt("home", lambda: open(os.path.join(os.environ["HOME"], "new"), "w"))
+attempt("temporary", lambda: open(os.path.join(os.environ["TMPDIR"], "new"), "w"))
+attempt("truncate", lambda: os.truncate("given", 0))
+"#;
+        let mut open = policy(Profile::Engine, job.path(), namespaces);
+        let writable = run_python(&open, "attempt('create', lambda: open('first', 'w'))");
+        assert!(
+            writable.stdout.contains("create=ALLOWED"),
+            "{}",
+            writable.stderr
+        );
+        open.job_writable = false;
+        let run = run_python(&open, script);
+        assert!(run.stdout.contains("read=ALLOWED"), "{}", run.stderr);
+        for name in [
+            "create",
+            "overwrite",
+            "remove",
+            "folder",
+            "home",
+            "temporary",
+            "truncate",
+        ] {
+            assert!(
+                run.stdout.contains(&format!("{name}=DENIED:")),
+                "namespaces {namespaces}, {name}: {} {}",
+                run.stdout,
+                run.stderr
+            );
+        }
+        assert_eq!(std::fs::read(job.path().join("given")).unwrap(), b"given");
+    }
+}
+
 #[test]
 fn memory_hog_is_stopped() {
     let _cpus = cpus_shared();

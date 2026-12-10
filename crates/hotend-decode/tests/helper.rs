@@ -69,6 +69,23 @@ fn a_library_whose_hash_is_not_the_pinned_one_is_refused_before_loading() {
 }
 
 #[test]
+fn the_stream_mode_refuses_the_same_libraries_before_it_reads_or_says_anything() {
+    let job = job();
+    for there in [true, false] {
+        if !there {
+            std::fs::remove_file(&job.library).unwrap();
+        }
+        let output = Command::new(HELPER)
+            .arg("--stream")
+            .arg(&job.library)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(12));
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
 fn a_missing_library_is_refused() {
     let job = job();
     std::fs::remove_file(&job.library).unwrap();
@@ -103,6 +120,26 @@ fn the_exit_codes_and_the_pinned_hash_are_the_cores() {
         "\"1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3\";",
     ] {
         assert!(camera.contains(line), "the core lacks {line}");
+        assert!(helper.contains(line), "the helper lacks {line}");
+    }
+}
+
+/// The same for what the two say to each other in the stream mode.
+#[test]
+fn the_stream_modes_flags_and_status_bytes_are_the_cores() {
+    let at = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let core = std::fs::read_to_string(at.join("../hotend-core/src/camera_video.rs")).unwrap();
+    let helper = std::fs::read_to_string(at.join("src/stream.rs")).unwrap();
+    for line in [
+        "const KEY: u8 = 1;",
+        "const WANTED: u8 = 2;",
+        "pub const READY: u8 = 1;",
+        "pub const PICTURE: u8 = 2;",
+        "pub const DECODED: u8 = 3;",
+        "pub const NOTHING: u8 = 4;",
+        "pub const REFUSED: u8 = 5;",
+    ] {
+        assert!(core.contains(line), "the core lacks {line}");
         assert!(helper.contains(line), "the helper lacks {line}");
     }
 }

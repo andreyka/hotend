@@ -434,9 +434,8 @@ export function CameraStripView({ pictures, onDelete }: { pictures: PrintCameraP
 }
 
 /** The least time between two questions for a picture (the core answers each when the next
- *  whole picture has arrived, about one a second), and how long Hotend may be in the
- *  background before the view stops. */
-export const WATCH_LEAST_MS = 250;
+ *  picture is decoded), and how long Hotend may be in the background before the view stops. */
+export const WATCH_LEAST_MS = 80;
 export const WATCH_AWAY_MS = 60_000;
 
 /** The watch view of a followed print: closed by default; while open, it asks for the next
@@ -537,6 +536,11 @@ export function CameraWatch({
       {watching ? (
         <div className="space-y-2" data-testid="camera-watch-view">
           <p className="t-caption max-w-[68ch] text-app-text-2">{H.camera.watchNote}</p>
+          {frame?.key_pictures_only ? (
+            <p className="t-caption max-w-[68ch] text-app-text-2" data-testid="camera-watch-key-only">
+              {H.camera.watchKeyOnly}
+            </p>
+          ) : null}
           {frame ? (
             <figure className="space-y-1">
               <img

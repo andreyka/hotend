@@ -1,5 +1,6 @@
 //! The camera's stream held open for the watch view: one connection, read by one thread,
-//! which keeps only the newest whole key picture. It is the still client ([`super::still`])
+//! which keeps only the newest whole key picture, and, while somebody decodes the stream, the
+//! few pictures that wait for the decoder ([`super::pictures`]). It is the still client ([`super::still`])
 //! that does not close after its first picture: the same checked address, certificate checks,
 //! sign-in and requests ([`super::camera`]), and the same reading of the stream. This module
 //! never decodes.
@@ -27,6 +28,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::Trust;
 use super::camera::{self, CameraTarget, Counter, Form, KeepAlive, Limits, Refusal};
+use super::pictures::{Cutter, Queue, VideoPicture};
 use super::still::{Collector, STILL_MAX_BYTES, Still, still_of};
 use crate::secret::AccessCode;
 
@@ -104,6 +106,8 @@ impl HeldEnd {
 #[derive(Debug)]
 struct State {
     newest: Option<Arc<KeyPicture>>,
+    /// Every picture, for a decoder.
+    video: Queue,
     leases: usize,
     /// When the last lease ended (or the stream began).
     idle_since: Instant,
@@ -197,6 +201,7 @@ impl HeldStream {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 newest: None,
+                video: Queue::default(),
                 leases: 0,
                 idle_since: now,
                 halt: false,
@@ -207,6 +212,7 @@ impl HeldStream {
         });
         let mut reading = Reading {
             collector,
+            cutter: Cutter::new(channel, &started.description),
             pending,
             keep_alive: started.keep_alive.map(|keep| (keep, code)),
             unanswered: 0,
@@ -264,6 +270,45 @@ impl HeldStream {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(HeldEnd::Failed(Refusal::NoKeyPicture));
+            }
+            state = self
+                .shared
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+    }
+
+    /// Keeps the stream's pictures for a decoder from now on, starting with the next key
+    /// picture; what waited before is dropped.
+    pub fn video_from_key(&self) {
+        self.shared.state().video.start_at_key();
+    }
+
+    /// Keeps them no more.
+    pub fn video_off(&self) {
+        self.shared.state().video.off();
+    }
+
+    /// The next picture for the decoder, waiting for it at most `wait_for`; none when none came
+    /// in that time; or why the stream ended. Every picture is given once, in order, and after
+    /// a loss the next one given is a key picture. Blocks.
+    pub fn next_video(&self, wait_for: Duration) -> Result<Option<VideoPicture>, HeldEnd> {
+        let until = Instant::now() + wait_for;
+        let mut state = self.shared.state();
+        loop {
+            if let Some((end, _)) = &state.end {
+                return Err(end.clone());
+            }
+            if !state.closing
+                && let Some(picture) = state.video.take()
+            {
+                return Ok(Some(picture));
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(None);
             }
             state = self
                 .shared
@@ -334,6 +379,7 @@ impl Drop for Ending {
 /// What the reading thread works with.
 struct Reading {
     collector: Collector,
+    cutter: Cutter,
     /// Bytes read and not yet a whole frame or answer.
     pending: Vec<u8>,
     keep_alive: Option<(KeepAlive, AccessCode)>,
@@ -437,6 +483,16 @@ impl Reading {
                     break;
                 }
                 self.collector.feed(&rest[..size])?;
+                let cuts = self.cutter.feed(&rest[..size]);
+                if !cuts.is_empty() {
+                    let arrived = SystemTime::now();
+                    let mut state = self.shared.state();
+                    for cut in cuts {
+                        state.video.put(cut, arrived);
+                    }
+                    drop(state);
+                    self.shared.changed.notify_all();
+                }
                 at += size;
                 if let Some(picture) = self.collector.take() {
                     self.number += 1;

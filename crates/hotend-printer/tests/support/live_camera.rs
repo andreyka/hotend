@@ -16,7 +16,7 @@ use hotend_printer::lan::Trust;
 use hotend_printer::lan::camera::{CameraTarget, Form};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use super::h264::{Rtp, Size, idr_picture, interleaved, non_idr_slice, pps, sps};
+use super::h264::{Moving, Rtp, Size, high_sps, idr_picture, interleaved, non_idr_slice, pps, sps};
 use super::stand_in::{BASIC, CODE, SERIAL, certificate, header, read_request};
 
 pub const SIZE: Size = Size {
@@ -55,6 +55,9 @@ pub struct Plan {
     pub expires: Option<Duration>,
     pub options: Options,
     pub fate: Fate,
+    /// A stream that decodes ([`Moving`]): a key picture every 30 pictures, whatever
+    /// `key_every` says.
+    pub moving: bool,
 }
 
 impl Default for Plan {
@@ -65,6 +68,7 @@ impl Default for Plan {
             expires: None,
             options: Options::Accept,
             fate: Fate::Streams,
+            moving: false,
         }
     }
 }
@@ -76,6 +80,8 @@ pub struct Seen {
     pub open: AtomicUsize,
     pub most_open: AtomicUsize,
     pub requests: Mutex<Vec<String>>,
+    /// Pictures sent over all connections.
+    pub pictures: AtomicUsize,
 }
 
 pub struct LiveCamera {
@@ -231,6 +237,7 @@ fn stream(plan: Plan, tls: &mut Tls, seen: &Seen) {
     let mut asked = started;
     let mut next_key = started;
     let (mut rtp, mut timestamp, mut id) = (Rtp::default(), 9000u32, 0u32);
+    let mut moving = Moving::new(SIZE, 30, 2);
     let mut incoming = Vec::new();
     loop {
         let mut send = true;
@@ -250,6 +257,14 @@ fn stream(plan: Plan, tls: &mut Tls, seen: &Seen) {
             timestamp = timestamp.wrapping_add(3000);
             let packets = if plan.fate == Fate::Floods {
                 rtp.picture(timestamp, &[non_idr_slice(0, 60_000)])
+            } else if plan.moving {
+                let (units, key) = moving.next_picture();
+                let mut packets = Vec::new();
+                if key {
+                    packets.push(rtp.stap_a(timestamp, &[&high_sps(SIZE), &pps()], false));
+                }
+                packets.extend(rtp.picture(timestamp, &units));
+                packets
             } else if Instant::now() >= next_key {
                 next_key += plan.key_every;
                 id += 1;
@@ -262,6 +277,7 @@ fn stream(plan: Plan, tls: &mut Tls, seen: &Seen) {
             if tls.write_all(&frames(&packets)).is_err() {
                 return;
             }
+            seen.pictures.fetch_add(1, Ordering::SeqCst);
         }
         if plan.fate == Fate::Floods {
             continue;

@@ -209,6 +209,9 @@ pub struct Policy {
     pub profile: Profile,
     /// The only writable location. Also the child's working directory.
     pub job_dir: PathBuf,
+    /// Whether the child may write the job folder at all (default). Without it the child has
+    /// no writable location: it reads its job folder and talks through its standard streams.
+    pub job_writable: bool,
     /// Extra paths the child may read and execute, for example the Python environment.
     pub read_only: Vec<PathBuf>,
     pub limits: Limits,
@@ -231,6 +234,7 @@ impl Policy {
         Self {
             profile,
             job_dir: job_dir.into(),
+            job_writable: true,
             read_only: Vec::new(),
             limits: profile.default_limits(),
             env_allowlist: Vec::new(),
@@ -241,6 +245,12 @@ impl Policy {
     /// Adds a path the child may read and execute.
     pub fn read_only(mut self, path: impl Into<PathBuf>) -> Self {
         self.read_only.push(path.into());
+        self
+    }
+
+    /// Takes the child's one writable location away ([`Policy::job_writable`]).
+    pub fn job_read_only(mut self) -> Self {
+        self.job_writable = false;
         self
     }
 
@@ -311,6 +321,9 @@ impl Policy {
         for (flag, value) in limits {
             args.push(flag.into());
             args.push(value.to_string().into());
+        }
+        if !self.job_writable {
+            args.push("--job-read-only".into());
         }
         if !self.namespaces {
             args.push("--no-namespaces".into());
@@ -472,7 +485,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut policy = Policy::new(Profile::Slicer, dir.path())
             .read_only(dir.path())
-            .allow_env("LC_ALL");
+            .allow_env("LC_ALL")
+            .job_read_only();
         policy.namespaces = false;
         policy.limits.memory_mb = 123;
         policy.limits.cpus = 3;
