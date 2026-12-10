@@ -117,8 +117,9 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   Settings, Printer). During a print that Hotend follows, it takes a still after the first layer,
   now and then while it prints, at the last layer and at the end, decodes it in the sandbox
   with Cisco's OpenH264 decoder and draws it again, so nothing of the camera's file but its
-  pixels is kept. The print panel plays a print's stills and can watch the print, a new
-  picture every five seconds while the view is open (shown only, kept nowhere). The
+  pixels is kept. The print panel plays a print's stills and can watch the print over
+  one connection: the newest of the camera's key pictures, again and again while the view is
+  open (shown only, kept nowhere). The
   printer's live view for the local network must be switched on at the printer, and the
   printer stays connected to Bambu's cloud as before. An AI check,
   on by default once the camera is on and switched off in the same place, sends a few of the
@@ -149,10 +150,11 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   on one observation of that name; the window says how a job was matched, and a match by name
   is never called the checked file.
 - The camera has shown pictures of one real X2D in the watch view of an installed Hotend, with
-  the decoder fetched by the card's button, one new connection for each picture. The one
-  connection the watch view now holds open has been tested with a stand-in camera only. The
-  pictures Hotend takes by itself during a print
-  and the AI check have not been tried on a real printer; their tests use a stand-in model and
+  the decoder fetched by the card's button: first with one new connection for each picture,
+  then over the one connection the watch view now holds open, both in the person's own Watch
+  and with no timing measured. Its times and its failures are tested with a stand-in camera
+  only. The pictures Hotend takes by itself during a print and the AI check have not been
+  tried on a real printer; their tests use a stand-in model and
   stand-in stills. The camera card's Fetch button downloads Cisco's video decoder and Cisco's
   licence from Cisco's own addresses; the fetch is tested against a local stand-in
   server, and Hotend uses the file only when its SHA-256 is the one Cisco publishes. Decoders
