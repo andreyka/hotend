@@ -3499,12 +3499,15 @@ lookups, this row and the payload build of the Windows installer all use it.
 `hotend doctor` also shows the row `camera.helper` (`info`, never required): whether the camera's
 decode helper `hotend-decode` sits next to `hotend`. A release build looks for it nowhere else; a
 debug build also takes its path from `HOTEND_DECODE_BIN`. The helper runs under the `decoder`
-profile as `hotend-decode <library> <job folder>` with the library and the helper as its only
-`--ro` paths. It reads `input.h264` and writes `frame.png`. Its exit codes are a closed list:
+profile as `hotend-decode <library> <job folder> [small]` with the library and the helper as its
+only `--ro` paths. It reads `input.h264` and writes `frame.png`; with `small`, for the watch view,
+it writes `frame.rgb` instead: the width and the height as two little-endian 32-bit words, then
+the 8-bit RGB rows of the picture reduced to at most 1024 pixels on its long side. Its exit codes are a closed list:
 0 decoded, 2 called wrongly, 10 no whole picture in the input, 11 the decoder refused the input,
 12 the library was refused, 13 larger than 4096 pixels on a side. The core reads `frame.png`
 (at most 64 MB, a regular file, its PNG header at most 4096 pixels on a side) and hands it to the
-redraw as a picked picture.
+redraw as a picked picture. Of `frame.rgb` it takes a regular file whose two words are 1 to 1024
+and whose length is exactly 8 bytes and three per pixel; anything else is refused.
 
 While the camera is on (`settings.camera.enabled`) and the core follows the printer
 (`printer_watch_start`), the job it holds by name (section on following a printer) is looked
@@ -3557,13 +3560,37 @@ prices for an Anthropic model whose price Hotend knows, else the tokens it sends
 
 **The watch view.** Under a followed print that has not ended, with the camera on and the
 decoder ready, the window offers to watch the print: closed by default; while open it calls
-`camera_take_picture` every 5 seconds, one call at a time, and shows the newest picture with
-its time beside the AI check's readings so far (`print_camera_pictures`). A failed picture
-keeps the last one with its time and shows the core's one line; it is never counted toward
+`camera_take_picture` with `watch: true`, one call at a time, the next as soon as an answer came
+(at least 250 ms between two calls), and shows the newest picture with its time and age beside
+the AI check's readings so far (`print_camera_pictures`). **With `watch` the core holds one
+read-only connection to the camera for as long as the view keeps asking**
+(`hotend_printer::lan::held`, `crate::camera_watch`). One thread reads it and keeps only the newest
+whole key picture; nothing queues, so a slow decode skips pictures instead of falling behind.
+Each call returns the first key picture newer than the last one returned, so the view moves at
+the pace of the camera's key pictures (observed once on one X2D: one a second). The helper
+reduces it to at most 1024 pixels and hands over plain pixels; the core checks the stated size
+and the exact length, refuses anything else and writes the PNG itself, so a watch picture runs no
+engine job and writes no job line. `taken_at_ms` is when the picture arrived.
+
+The connection closes 3 seconds after the last call ended (closing the view and the print's end
+stop the calls), at once when the camera is switched off or the status link is found gone at a
+call, after 5 seconds without any byte, after 15 seconds without a whole key picture, on an error, and
+after 10 minutes; the decoder file is hashed before every picture as everywhere. When it reached
+its 10 minutes, or the camera closed a stream that had run for at least 10 seconds, the same call
+opens a new one and nothing is said unless that fails. A new connection opens only after the one
+before it is closed. There is one connection, not two: a print's check-in (and a picture from
+Settings) takes the next key picture of the held stream, and is then redrawn and kept as always;
+it opens its own connection only when none is held. After PLAY Hotend sends the camera one kind of
+message and only when the camera's SETUP answer names a session timeout: a signed-in OPTIONS for
+that session, on the same connection, at half that time. If the camera answers one with an error
+no more are sent and the stream is read on. Without a named timeout nothing is sent.
+
+A failed picture keeps the last one with its time, shows the core's one line and offers "Try
+again"; the view asks no more until then, and a failure is never counted toward
 resting. The view stops when it is closed, when the window has been in the background for 60
 seconds and when the print ends. Its pictures are shown only: kept nowhere, never sent to the
 model, and they make no AI request; when watching ends for any reason the window drops the
-last picture too. There is no video at 30 frames a second. Pictures now that come in a row
+last picture too. There is no video at 30 frames a second: only key pictures are decoded. Pictures now that come in a row
 (closer than 30 seconds) are audited as one line at once for the first, then at most one line a minute per
 outcome (`ok`, `failed`) that says how many there were since that outcome's last line
 (`pictures_in_a_row`); what is pending is written when its minute is up, without waiting for
@@ -3665,7 +3692,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `camera_decoder_fetch` | | `CameraDecoder` afterwards: fetches Cisco's licence (`https://www.openh264.org/BINARY_LICENSE.txt`, plain text, at most 64 KiB) and then Cisco's packed decoder (`https://ciscobinary.openh264.org/libopenh264-2.7.0-linux64.8.so.bz2`) into `<data>/codecs/openh264/` (`hotend_core::camera_fetch`). Those two addresses only, over HTTPS, no proxy, no redirect followed, each answer under its cap; the packed file must have the pinned size and SHA-256 before it is unpacked (at most 16 MiB), and the unpacked library the SHA-256 `hotend_core::camera` pins; each file is written whole or not at all, the licence first. Refused (`invalid_input`, the reason as a sentence) when any of it fails, with nothing kept of that fetch; `not_available` where no decoder is pinned. Audited (kind `camera`, name `decoder_fetch`, the reason when it fails). Only a person's own click calls it; no agent tool reaches it |
 | `camera_decoder_licence` | | Cisco's licence text as fetched with the decoder, or `null` while it is not fetched (a regular file only, at most 64 KiB) |
 | `camera_decoder_remove` | | `CameraDecoder`: removes the fetched decoder file and its licence and nothing else; audited (kind `camera`) |
-| `camera_take_picture` | | `CameraPicture {width, height, preview_png_base64, taken_at_ms}`: one still from the printer's camera now, taken over the printer's own network, decoded by the helper in the sandbox and drawn again as a picked picture is; stored nowhere and sent nowhere; audited (kind `camera`, the preview's hash). Refused (`not_configured`, said as it is) while the camera is off in the settings, the decoder is not ready, the helper is missing, no printer is linked or its status is not being read. A print's scheduled still goes first: the camera has one turn at a time, a check-in waits for it and this takes it only when it is free, else it is refused (`not_configured`) with `camera::CAMERA_BUSY`; nothing is counted |
+| `camera_take_picture` | `watch: bool` | `CameraPicture {width, height, preview_png_base64, taken_at_ms}`: one still from the printer's camera now, taken over the printer's own network, decoded by the helper in the sandbox and drawn again as a picked picture is (with `watch`, the next key picture of a connection held while the watch view keeps asking, reduced by the helper and written as a PNG by the core; section "The watch view" above); stored nowhere and sent nowhere; audited (kind `camera`, the preview's hash). Refused (`not_configured`, said as it is) while the camera is off in the settings, the decoder is not ready, the helper is missing, no printer is linked or its status is not being read. A print's scheduled still goes first: the camera has one turn at a time, a check-in waits for it and this takes it only when it is free, else it is refused (`not_configured`) with `camera::CAMERA_BUSY`; nothing is counted |
 | `print_camera_pictures` | `job_id` | `PrintCameraPictures {job_id, stills: [{sha256, width, height, moment, layer, total_layers, taken_at_ms, preview_png_base64, look}], rested}`: the camera's stills of a print, oldest first; `moment` is `first_layer`, `interval`, `last_layer` or `end`; `look` is the AI check's look at the still (`{outcome, reading: {reading, kind, sentence} \| null, model, overview_stills, at_ms}`) or `null`; a still whose preview is gone or not what the index says is left out. Refused for a job that does not exist |
 | `print_camera_pictures_delete` | `job_id` | `PrintCameraPictures` (empty): removes every still of the print and the camera's record of it, its looks with it; audited (kind `camera`) |
 | `handoff_status` | | `HandOffStatus {host, chosen, folder, windows_folder, problem, opener, opens}`: the Bambu Connect hand-off as it is set up now |
@@ -4889,7 +4916,9 @@ and has no way to publish, the discovery listener (`lan::discover`, see "Finding
 which only receives, and the camera still client (`lan::still`), which takes one picture from the
 printer's RTSP camera port (322) and writes only the requests RTSP needs before a stream:
 DESCRIBE (signed in with the access code, Digest or Basic, at most three times), SETUP of the video
-track interleaved on the same connection, and PLAY; then it closes the connection. It checks the
+track interleaved on the same connection, and PLAY; then it closes the connection. The watch
+view's held stream (`lan::held`) starts the same way, reads on while it is used, and adds only
+the signed-in OPTIONS described under "The watch view". The still client checks the
 certificate as the status link does, reads at most 3 s and 4 MB of the stream, and keeps the
 parameter sets (SPS, PPS, from the stream or the description's `sprop-parameter-sets`) and every
 slice of one key (IDR) picture, from its first macroblock to the RTP marker or the next picture

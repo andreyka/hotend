@@ -149,7 +149,9 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   on one observation of that name; the window says how a job was matched, and a match by name
   is never called the checked file.
 - The camera has shown pictures of one real X2D in the watch view of an installed Hotend, with
-  the decoder fetched by the card's button. The pictures Hotend takes by itself during a print
+  the decoder fetched by the card's button, one new connection for each picture. The one
+  connection the watch view now holds open has been tested with a stand-in camera only. The
+  pictures Hotend takes by itself during a print
   and the AI check have not been tried on a real printer; their tests use a stand-in model and
   stand-in stills. The camera card's Fetch button downloads Cisco's video decoder and Cisco's
   licence from Cisco's own addresses; the fetch is tested against a local stand-in
@@ -515,7 +517,7 @@ instead of opening a public issue ([SECURITY.md](SECURITY.md)).
 | `docs/notes/` | The sandbox in detail with its known limits; an open defect |
 | `docs/ux/` | The interface's design specification and pictures of every screen |
 | `crates/hotend-core` | Store, sandboxed jobs, tool gateway, agent supervisor, egress, secrets, print jobs |
-| `crates/hotend-decode` | The camera's decode helper: one key picture to one PNG, in the sandbox |
+| `crates/hotend-decode` | The camera's decode helper: one key picture to one picture file, in the sandbox |
 | `crates/hotend-sandbox` | Sandbox launcher and library |
 | `crates/hotend-slicer` | Slicer detection, sandboxed runs, result parsing |
 | `crates/hotend-printer` | G-code check, confirmation summary, deliveries, simulated printer, status listener, receive-only discovery listener |

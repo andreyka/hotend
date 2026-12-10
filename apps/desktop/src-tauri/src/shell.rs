@@ -732,10 +732,13 @@ impl Shell {
         Ok(self.core()?.camera_decoder_remove().await?)
     }
 
-    /// One picture from the printer's camera now, drawn again.
-    pub async fn camera_take_picture(&self) -> Outcome<hotend_core::camera::CameraPicture> {
+    /// One picture from the printer's camera now; with `watch`, the watch view's next one.
+    pub async fn camera_take_picture(
+        &self,
+        watch: bool,
+    ) -> Outcome<hotend_core::camera::CameraPicture> {
         // Boxed: the decode and redraw futures are large.
-        Ok(Box::pin(self.core()?.camera_take_picture()).await?)
+        Ok(Box::pin(self.core()?.camera_take_picture(watch)).await?)
     }
 
     /// The camera's stills of a print.

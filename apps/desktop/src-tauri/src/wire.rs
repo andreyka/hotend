@@ -2460,8 +2460,8 @@ pub struct CameraDecoder {
     pub licence: Option<String>,
 }
 
-/// A picture from the camera, drawn again (`hotend_core::camera::CameraPicture`): the
-/// preview is a PNG in base64.
+/// A picture from the camera (`hotend_core::camera::CameraPicture`): the preview is a PNG in
+/// base64, `taken_at_ms` when the picture arrived from the camera.
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct CameraPicture {
     pub width: u32,

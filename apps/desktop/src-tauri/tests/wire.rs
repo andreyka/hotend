@@ -638,12 +638,16 @@ async fn typescript_types_walk() {
     assert!(decoder["licence"].is_null(), "{decoder}");
     c.ok::<w::CameraDecoder>("camera_decoder_remove", json!({}))
         .await;
-    let off = c.refused("camera_take_picture", json!({})).await;
-    assert!(
-        off.message().contains("Switch the camera on"),
-        "{}",
-        off.message()
-    );
+    for watch in [false, true] {
+        let off = c
+            .refused("camera_take_picture", json!({"watch": watch}))
+            .await;
+        assert!(
+            off.message().contains("Switch the camera on"),
+            "{}",
+            off.message()
+        );
+    }
 
     c.ok::<w::HandOffStatus>("handoff_status", json!({})).await;
     c.ok::<Vec<w::EditableProject>>("print_projects", json!({"projectId": id}))

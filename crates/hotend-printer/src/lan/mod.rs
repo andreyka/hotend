@@ -4,7 +4,8 @@
 //! Two features, both off by default:
 //! - `lan-status`: the read-only status listener ([`listen`]), the certificate checks
 //!   ([`tls`]), the receive-only discovery listener ([`discover`]) and the receive-only
-//!   camera still client ([`still`], on top of [`camera`]'s RTSP steps). This is all the
+//!   camera clients ([`still`], one picture, and [`held`], the watch view's held stream; both
+//!   on top of [`camera`]'s RTSP steps). This is all the
 //!   application (`hotend-core`) enables; a build with only it
 //!   contains no `LanPrinter`, no command publishing and no FTPS client.
 //! - `lan` (implies `lan-status`): adds the commanding transport (`LanPrinter`, `pair`,
@@ -52,6 +53,7 @@ mod command;
 pub mod discover;
 #[cfg(feature = "lan")]
 mod ftps;
+pub mod held;
 pub mod listen;
 pub mod still;
 pub mod tls;

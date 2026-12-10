@@ -9,6 +9,7 @@ use super::{Core, CoreError, Inner};
 use crate::agent::{ReviewAnswer, ReviewInput, RunRequest};
 use crate::camera_check::{self, CheckRecord};
 use crate::camera_stills::{self, PrintCameraPictures, StillEntry, StillRequest, StillSender};
+use crate::camera_watch::{Camera, Times, WatchError};
 use crate::egress::Effort;
 use crate::redraw::{Redrawn, Sides};
 use crate::store::NewAudit;
@@ -45,6 +46,46 @@ struct Shot {
     drawn: Redrawn,
     still_bytes: usize,
     slices: usize,
+    /// When the still arrived from the camera.
+    taken_at_ms: i64,
+}
+
+/// A moment as the store keeps it.
+fn at_ms(time: std::time::SystemTime) -> i64 {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_millis()).ok())
+        .unwrap_or_else(crate::util::now_ms)
+}
+
+/// The camera at the linked printer's address.
+fn camera_of(inputs: crate::printer_lan::StillInputs) -> Result<Camera, CoreError> {
+    let crate::printer_lan::StillInputs {
+        ip,
+        serial,
+        trust,
+        code,
+    } = inputs;
+    let target = hotend_printer::lan::camera::CameraTarget::new(
+        ip,
+        hotend_printer::lan::camera::RTSP_PORT,
+        serial.clone(),
+        hotend_printer::lan::camera::Form::Rtsp,
+    )
+    .map_err(|_| {
+        CoreError::NotConfigured("The saved printer address is not on your own network.".to_owned())
+    })?;
+    Ok(Camera {
+        who: (ip, serial),
+        target,
+        trust,
+        code,
+    })
+}
+
+/// The line for a camera that gave no picture.
+fn no_picture(line: &str) -> CoreError {
+    CoreError::InvalidInput(format!("The camera gave no picture: {line}."))
 }
 
 /// The AI check's worker: one look at a time, in the order the stills were kept, for as
@@ -158,12 +199,32 @@ impl Core {
     /// linked with its status being read. The redrawn preview is returned and stored nowhere;
     /// nothing is sent anywhere. Audited by sizes. A print's scheduled still goes first: while
     /// one is being taken this is refused with [`crate::camera::CAMERA_BUSY`], and nothing is counted.
-    pub async fn camera_take_picture(&self) -> Result<crate::camera::CameraPicture, CoreError> {
+    ///
+    /// With `watch`, for the watch view, the core holds one read-only connection for as long as
+    /// the view keeps asking (`crate::camera_watch`): each call returns the first whole key
+    /// picture newer than the last one returned, reduced by the helper and written as a PNG by
+    /// the core, without the engine ([`crate::camera::decode_small`]).
+    pub async fn camera_take_picture(
+        &self,
+        watch: bool,
+    ) -> Result<crate::camera::CameraPicture, CoreError> {
         let settings = self.inner.modeler.settings()?;
         if !settings.camera.enabled {
+            self.inner.camera_watch.halt();
             return Err(CoreError::NotConfigured(
                 "Switch the camera on in Settings, Printer, first.".to_owned(),
             ));
+        }
+        if watch {
+            let picture = Box::pin(self.camera_watch_picture()).await;
+            if let Err(error) = &picture {
+                self.picture_audit(
+                    "failed",
+                    None,
+                    serde_json::json!({"why": error.to_string(), "watch": true}),
+                );
+            }
+            return picture;
         }
         let Ok(_turn) = self.inner.camera_turn.try_lock() else {
             return Err(CoreError::NotConfigured(
@@ -204,7 +265,49 @@ impl Core {
                 use base64::Engine as _;
                 base64::engine::general_purpose::STANDARD.encode(&shot.drawn.preview.bytes)
             },
-            taken_at_ms: crate::util::now_ms(),
+            taken_at_ms: shot.taken_at_ms,
+        })
+    }
+
+    /// The watch view's next picture: from the held connection, reduced, and shown only.
+    async fn camera_watch_picture(&self) -> Result<crate::camera::CameraPicture, CoreError> {
+        let watch = &self.inner.camera_watch;
+        let Ready { helper, inputs } = self.camera_ready().inspect_err(|_| watch.halt())?;
+        let who = (inputs.ip, inputs.serial);
+        let taken = watch
+            .next(&self.inner.camera_turn, &who, Times::default(), || {
+                self.camera_ready()
+                    .and_then(|ready| camera_of(ready.inputs))
+            })
+            .await
+            .map_err(|error| match error {
+                WatchError::Busy => CoreError::NotConfigured(crate::camera::CAMERA_BUSY.to_owned()),
+                WatchError::Setup(error) => error,
+                WatchError::Camera(line) => no_picture(&line),
+            })?;
+        let still = &taken.picture.still;
+        let small = crate::camera::decode_small(&self.inner.data, &helper, &still.annex_b)
+            .await
+            .map_err(|error| CoreError::InvalidInput(error.sentence()))?;
+        self.picture_audit(
+            "ok",
+            Some(crate::util::sha256_hex(&small.png)),
+            serde_json::json!({
+                "still_bytes": still.annex_b.len(),
+                "slices": still.slices,
+                "width": small.width,
+                "height": small.height,
+                "watch": true,
+            }),
+        );
+        Ok(crate::camera::CameraPicture {
+            width: small.width,
+            height: small.height,
+            preview_png_base64: {
+                use base64::Engine as _;
+                base64::engine::general_purpose::STANDARD.encode(&small.png)
+            },
+            taken_at_ms: at_ms(taken.picture.arrived),
         })
     }
 
@@ -719,38 +822,29 @@ impl Core {
         Ok(Ready { helper, inputs })
     }
 
-    /// One still: taken, decoded in the sandbox and drawn again.
+    /// One still: taken, decoded in the sandbox and drawn again. While the watch view holds a
+    /// connection the still is its next key picture; else a connection of its own takes it.
+    /// The caller has the camera's turn.
     async fn camera_shot(&self, ready: Ready) -> Result<Shot, CoreError> {
-        let crate::printer_lan::StillInputs {
-            ip,
-            serial,
-            trust,
-            code,
-        } = ready.inputs;
-        let target = hotend_printer::lan::camera::CameraTarget::new(
-            ip,
-            hotend_printer::lan::camera::RTSP_PORT,
-            serial,
-            hotend_printer::lan::camera::Form::Rtsp,
-        )
-        .map_err(|_| {
-            CoreError::NotConfigured(
-                "The saved printer address is not on your own network.".to_owned(),
-            )
-        })?;
-        let still = tokio::task::spawn_blocking(move || {
-            hotend_printer::lan::still::take_still(
-                &target,
-                &trust,
-                &code,
-                hotend_printer::lan::still::still_limits(CONNECT_FOR),
-            )
-        })
-        .await
-        .map_err(|error| CoreError::Setup(error.to_string()))?
-        .map_err(|refusal| {
-            CoreError::InvalidInput(format!("The camera gave no picture: {}.", refusal.line()))
-        })?;
+        let camera = camera_of(ready.inputs)?;
+        let held = self.inner.camera_watch.fresh(&camera.who).await;
+        let (still, taken_at_ms) = match held {
+            Some(taken) => (taken.picture.still.clone(), at_ms(taken.picture.arrived)),
+            None => {
+                let still = tokio::task::spawn_blocking(move || {
+                    hotend_printer::lan::still::take_still(
+                        &camera.target,
+                        &camera.trust,
+                        &camera.code,
+                        hotend_printer::lan::still::still_limits(CONNECT_FOR),
+                    )
+                })
+                .await
+                .map_err(|error| CoreError::Setup(error.to_string()))?
+                .map_err(|refusal| no_picture(&refusal.line()))?;
+                (still, crate::util::now_ms())
+            }
+        };
         let png = crate::camera::decode_still(&self.inner.data, &ready.helper, &still.annex_b)
             .await
             .map_err(|error| CoreError::InvalidInput(error.sentence()))?;
@@ -765,6 +859,7 @@ impl Core {
             drawn,
             still_bytes: still.annex_b.len(),
             slices: still.slices,
+            taken_at_ms,
         })
     }
 

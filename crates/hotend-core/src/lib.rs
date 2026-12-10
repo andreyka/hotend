@@ -41,6 +41,7 @@ mod camera_look_tests;
 pub mod camera_stills;
 #[cfg(feature = "camera-test")]
 pub mod camera_test;
+mod camera_watch;
 pub mod chat_pictures;
 #[cfg(test)]
 mod chat_pictures_flow_tests;

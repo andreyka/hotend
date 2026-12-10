@@ -14,7 +14,7 @@ import {
   CameraStripView,
   CameraWatch,
   WATCH_AWAY_MS,
-  WATCH_EVERY_MS,
+  WATCH_LEAST_MS,
   cameraOf,
   offerDue,
   type CameraCardActions,
@@ -308,7 +308,7 @@ describe("the watch view of a print", () => {
   };
 
   it("is closed by default, refreshes while open with the readings beside it, and stops on close", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: 7_500 });
     let n = 0;
     const take = vi.fn(() => Promise.resolve(frame(++n)));
     render(<CameraWatch ended={false} looks={[look]} take={take} />);
@@ -322,34 +322,57 @@ describe("the watch view of a print", () => {
       H.camera.watchAlt(new Date(5_000).toLocaleTimeString()),
     );
     expect(screen.getByTestId("camera-watch-looks").querySelector("q")?.textContent).toBe("Loose strands by the part.");
+    expect(screen.getByTestId("camera-watch-time").textContent).toBe(H.camera.watchTaken(new Date(5_000).toLocaleTimeString(), 2));
+    // The next one is asked for as soon as this one came, with a short breath between.
+    act(() => vi.advanceTimersByTime(WATCH_LEAST_MS - 1));
+    expect(take).toHaveBeenCalledTimes(1);
     await act(async () => {
-      vi.advanceTimersByTime(WATCH_EVERY_MS);
+      vi.advanceTimersByTime(1);
       await Promise.resolve();
     });
     expect(take).toHaveBeenCalledTimes(2);
     expect((screen.getByTestId("camera-watch-picture") as HTMLImageElement).src).toContain("d2F0Y2g2");
     fireEvent.click(screen.getByTestId("camera-watch-toggle"));
     expect(screen.queryByTestId("camera-watch-view")).toBeNull();
-    act(() => vi.advanceTimersByTime(WATCH_EVERY_MS * 3));
+    act(() => vi.advanceTimersByTime(20_000));
     expect(take).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the last picture with its time and one line when a refresh fails", async () => {
-    vi.useFakeTimers();
+  it("keeps the last picture with its age when a refresh fails, and asks again only on Try again", async () => {
+    vi.useFakeTimers({ now: 5_000 });
     const take = vi
       .fn()
       .mockResolvedValueOnce(frame(1))
-      .mockRejectedValueOnce({ kind: "not_configured", message: "The camera gave no picture: it did not answer.", next_step: "Try again." });
+      .mockRejectedValueOnce({ kind: "not_configured", message: "The camera gave no picture: it did not answer.", next_step: "Try again." })
+      .mockResolvedValueOnce(frame(2))
+      .mockReturnValue(new Promise<never>(() => undefined));
     render(<CameraWatch ended={false} looks={[]} take={take} />);
     fireEvent.click(screen.getByTestId("camera-watch-toggle"));
     await flush();
     await act(async () => {
-      vi.advanceTimersByTime(WATCH_EVERY_MS);
+      vi.advanceTimersByTime(WATCH_LEAST_MS);
       await Promise.resolve();
     });
     expect((screen.getByTestId("camera-watch-picture") as HTMLImageElement).src).toContain("d2F0Y2g1");
-    expect(screen.getByTestId("camera-watch-time").textContent).toBe(H.camera.watchTaken(new Date(5_000).toLocaleTimeString()));
+    expect(screen.getByTestId("camera-watch-time").textContent).toBe(H.camera.watchTaken(new Date(5_000).toLocaleTimeString(), 0));
     expect(screen.getByTestId("camera-watch-failure").textContent).toBe("The camera gave no picture: it did not answer.");
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(take).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("camera-watch-time").textContent).toBe(H.camera.watchTaken(new Date(5_000).toLocaleTimeString(), 10));
+    fireEvent.click(screen.getByTestId("camera-watch-again"));
+    // The last picture stays while the next is on its way.
+    expect(screen.queryByTestId("camera-watch-failure")).toBeNull();
+    expect((screen.getByTestId("camera-watch-picture") as HTMLImageElement).src).toContain("d2F0Y2g1");
+    await flush();
+    expect(take).toHaveBeenCalledTimes(3);
+    expect((screen.getByTestId("camera-watch-picture") as HTMLImageElement).src).toContain("d2F0Y2g2");
+  });
+
+  it("says a picture's age in plain words", () => {
+    expect(H.camera.watchTaken("18:02", 0)).toBe("Picture of 18:02, just now.");
+    expect(H.camera.watchTaken("18:02", 1)).toBe("Picture of 18:02, 1 second ago.");
+    expect(H.camera.watchTaken("18:02", 9)).toBe("Picture of 18:02, 9 seconds ago.");
+    expect(H.camera.watchTaken("18:02", 200)).toBe("Picture of 18:02, 3 minutes ago.");
   });
 
   it("asks for one picture at a time", async () => {
@@ -357,7 +380,7 @@ describe("the watch view of a print", () => {
     const take = vi.fn(() => new Promise<never>(() => undefined));
     render(<CameraWatch ended={false} looks={[]} take={take} />);
     fireEvent.click(screen.getByTestId("camera-watch-toggle"));
-    act(() => vi.advanceTimersByTime(WATCH_EVERY_MS * 4));
+    act(() => vi.advanceTimersByTime(20_000));
     expect(take).toHaveBeenCalledTimes(1);
   });
 
@@ -372,7 +395,7 @@ describe("the watch view of a print", () => {
     expect(screen.queryByTestId("camera-watch-view")).toBeNull();
     expect(screen.getByTestId("camera-watch-away").textContent).toBe(H.camera.watchStopped);
     const asked = take.mock.calls.length;
-    act(() => vi.advanceTimersByTime(WATCH_EVERY_MS * 3));
+    act(() => vi.advanceTimersByTime(20_000));
     expect(take).toHaveBeenCalledTimes(asked);
     // Opened again, the old picture does not come back: the window kept none.
     const never = vi.fn(() => new Promise<never>(() => undefined));
@@ -386,7 +409,7 @@ describe("the watch view of a print", () => {
     rerender(<CameraWatch ended looks={[]} take={take} />);
     expect(screen.queryByTestId("camera-watch")).toBeNull();
     const atEnd = take.mock.calls.length;
-    act(() => vi.advanceTimersByTime(WATCH_EVERY_MS * 3));
+    act(() => vi.advanceTimersByTime(20_000));
     expect(take).toHaveBeenCalledTimes(atEnd);
   });
 });

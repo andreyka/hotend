@@ -127,7 +127,7 @@ fn read_still(
     }
 }
 
-fn still_of((units, slices): (Vec<Vec<u8>>, usize), bytes_read: u64) -> Still {
+pub(super) fn still_of((units, slices): (Vec<Vec<u8>>, usize), bytes_read: u64) -> Still {
     let mut annex_b = Vec::new();
     for unit in &units {
         annex_b.extend_from_slice(&[0, 0, 0, 1]);
@@ -146,7 +146,8 @@ const NAL_SPS: u8 = 7;
 const NAL_PPS: u8 = 8;
 const NAL_STAP_A: u8 = 24;
 const NAL_FU_A: u8 = 28;
-/// The largest unit kept (a key picture's slice; FU-A pieces are joined up to it).
+/// The largest unit kept (a key picture's slice; FU-A pieces are joined up to it), and the
+/// largest key picture.
 const MAX_UNIT_BYTES: usize = STILL_MAX_BYTES;
 
 /// The key picture being collected.
@@ -154,7 +155,22 @@ const MAX_UNIT_BYTES: usize = STILL_MAX_BYTES;
 struct Picture {
     timestamp: u32,
     slices: Vec<Vec<u8>>,
+    bytes: usize,
     broken: bool,
+}
+
+impl Picture {
+    /// Keeps one more slice; past [`MAX_UNIT_BYTES`] in all the picture is given up.
+    fn push(&mut self, slice: &[u8]) {
+        self.bytes += slice.len();
+        if self.bytes > MAX_UNIT_BYTES {
+            self.broken = true;
+            self.slices.clear();
+        }
+        if !self.broken {
+            self.slices.push(slice.to_vec());
+        }
+    }
 }
 
 /// Interleaved frames in, one whole key picture out.
@@ -228,6 +244,11 @@ impl Collector {
     /// The picture, once whole: SPS, PPS, its slices; and how many slices.
     pub(crate) fn still(&self) -> Option<(Vec<Vec<u8>>, usize)> {
         self.done.clone()
+    }
+
+    /// The picture, once whole, taken out: what is fed next may complete another.
+    pub(crate) fn take(&mut self) -> Option<(Vec<Vec<u8>>, usize)> {
+        self.done.take()
     }
 
     /// Takes stream bytes: interleaved frames only.
@@ -351,30 +372,26 @@ impl Collector {
     }
 
     fn unit(&mut self, timestamp: u32, unit: &[u8]) {
-        if self.done.is_some() {
-            return;
-        }
         if self
             .picture
             .as_ref()
             .is_some_and(|picture| picture.timestamp != timestamp)
         {
-            // The first unit of the next picture ends the key picture.
+            // The first unit of the next picture ends the key picture. The unit itself still
+            // counts: it may begin the key picture after it.
             self.finish();
-            if self.done.is_some() {
-                return;
-            }
         }
         match unit[0] & 0x1F {
             NAL_SPS if self.picture.is_none() => self.sps = Some(unit.to_vec()),
             NAL_PPS if self.picture.is_none() => self.pps = Some(unit.to_vec()),
             NAL_IDR => match self.picture.as_mut() {
-                Some(picture) => picture.slices.push(unit.to_vec()),
+                Some(picture) => picture.push(unit),
                 // A key picture is taken only from its first macroblock on.
                 None if first_mb_in_slice(unit) == Some(0) => {
                     self.picture = Some(Picture {
                         timestamp,
                         slices: vec![unit.to_vec()],
+                        bytes: unit.len(),
                         broken: false,
                     });
                 }
@@ -562,6 +579,39 @@ mod tests {
         let (units, slices) = c.still().unwrap();
         assert_eq!(slices, 1);
         assert_eq!(units[2], slice);
+    }
+
+    #[test]
+    fn taken_out_a_picture_makes_room_for_the_next_even_without_markers() {
+        let mut c = Collector::new(0);
+        c.feed(&framed(0, &rtp(1, 90, false, &stap(&[&SPS, &PPS]))))
+            .unwrap();
+        c.feed(&framed(0, &rtp(2, 90, false, &idr(0)))).unwrap();
+        assert_eq!(c.take(), None);
+        // The next key picture's first slice ends the first one and begins its own.
+        c.feed(&framed(0, &rtp(3, 180, false, &idr(0)))).unwrap();
+        assert_eq!(c.take().unwrap().1, 1);
+        assert_eq!(c.take(), None);
+        c.feed(&framed(0, &rtp(4, 270, true, &[0x41, 0x9A])))
+            .unwrap();
+        assert_eq!(c.take().unwrap().1, 1);
+    }
+
+    #[test]
+    fn a_key_picture_past_the_cap_is_given_up_and_not_kept_in_memory() {
+        let mut picture = Picture {
+            timestamp: 1,
+            slices: Vec::new(),
+            bytes: 0,
+            broken: false,
+        };
+        let slice = vec![0u8; MAX_UNIT_BYTES / 2];
+        picture.push(&slice);
+        picture.push(&slice);
+        assert_eq!((picture.slices.len(), picture.broken), (2, false));
+        picture.push(&[0]);
+        picture.push(&slice);
+        assert_eq!((picture.slices.len(), picture.broken), (0, true));
     }
 
     #[test]

@@ -84,6 +84,16 @@ fn encoded(library: &Path, rgb: &[u8]) -> Vec<u8> {
 
 /// Runs the helper in the `decoder` profile on `input`; its exit code and picture, if any.
 fn decode_in_sandbox(library: &Path, input: &[u8]) -> (i32, Option<Vec<u8>>) {
+    decode_as(library, input, None, "frame.png")
+}
+
+/// [`decode_in_sandbox`] with the helper's last argument, when given, and the file it writes.
+fn decode_as(
+    library: &Path,
+    input: &[u8],
+    form: Option<&str>,
+    written: &str,
+) -> (i32, Option<Vec<u8>>) {
     let tmp = tempfile::tempdir().unwrap();
     let job = tmp.path().canonicalize().unwrap().join("job");
     std::fs::create_dir(&job).unwrap();
@@ -92,12 +102,15 @@ fn decode_in_sandbox(library: &Path, input: &[u8]) -> (i32, Option<Vec<u8>>) {
     let policy = Policy::new(Profile::Decoder, &job)
         .read_only(library)
         .read_only(&helper);
-    let status = hotend_sandbox::command(&policy, &helper, [library.as_os_str(), job.as_os_str()])
+    let arguments = [library.as_os_str(), job.as_os_str()]
+        .into_iter()
+        .chain(form.map(std::ffi::OsStr::new));
+    let status = hotend_sandbox::command(&policy, &helper, arguments)
         .unwrap()
         .status()
         .unwrap();
     let code = status.code().expect("the launcher ends with an exit code");
-    (code, std::fs::read(job.join("frame.png")).ok())
+    (code, std::fs::read(job.join(written)).ok())
 }
 
 #[test]
@@ -127,6 +140,27 @@ fn the_helper_decodes_one_key_picture_inside_the_decoder_profile() {
             );
         }
     }
+}
+
+#[test]
+#[ignore = "needs Cisco's library on this computer (HOTEND_TEST_OPENH264)"]
+fn the_small_form_is_the_size_and_the_plain_pixels_inside_the_decoder_profile() {
+    let library = library();
+    let rgb = pattern();
+    let input = encoded(&library, &rgb);
+    let (code, frame) = decode_as(&library, &input, Some("small"), "frame.rgb");
+    assert_eq!(code, 0, "the helper decoded the picture");
+    let frame = frame.expect("frame.rgb written");
+    assert_eq!(frame[..4], (WIDTH as u32).to_le_bytes());
+    assert_eq!(frame[4..8], (HEIGHT as u32).to_le_bytes());
+    assert_eq!(frame.len(), 8 + WIDTH * HEIGHT * 3);
+    let at = (36 * WIDTH + 16) * 3;
+    for channel in 0..3 {
+        let got = i32::from(frame[8 + at + channel]);
+        assert!((got - i32::from(rgb[at + channel])).abs() <= 24, "{got}");
+    }
+    let (code, frame) = decode_as(&library, &input, Some("large"), "frame.rgb");
+    assert_eq!((code, frame), (2, None), "no other form is known");
 }
 
 #[test]

@@ -4,7 +4,8 @@
 //!
 //! Its connection, certificate checks, sign-in and RTSP steps before the stream are also
 //! those of the still client ([`super::still`]), which the application uses to take one
-//! picture: it writes exactly what [`look`] writes on the RTSP port.
+//! picture: it writes exactly what [`look`] writes on the RTSP port. The watch view's held
+//! stream ([`super::held`]) starts with them too, and may add OPTIONS to keep its session.
 //!
 //! What it finds out, per candidate port: whether a connection opens, which TLS version is
 //! spoken, whether the access code is accepted, what kind of stream comes back (its stated
@@ -25,7 +26,8 @@
 //!     it refuses a Digest sign-in with another nonce (stale or not), or once with Basic when
 //!     Digest was refused with the same nonce and the camera offered Basic too; then SETUP of the described video track, carried on the
 //!     same connection, and PLAY: the requests RTSP needs before a stream sends anything. No
-//!     other request (the connection is closed, without TEARDOWN).
+//!     other request (the connection is closed, without TEARDOWN). The watch view's held
+//!     stream ([`super::held`]) starts the same way and may add OPTIONS; this test never does.
 //!
 //!   Once SETUP is sent, interleaved frames (RFC 2326 10.12: `$`, a channel byte, a two-byte
 //!   length, the data) that come before an answer are read past and counted as received;
@@ -654,7 +656,7 @@ fn connect_refusal(error: &std::io::Error) -> Refusal {
 
 /// A plain class for a failed secure connection: never the error's own text, which may
 /// carry what the certificate says.
-fn tls_class(error: &std::io::Error) -> String {
+pub(super) fn tls_class(error: &std::io::Error) -> String {
     match error
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<rustls::Error>())
@@ -1456,6 +1458,88 @@ pub(super) const CLOSED: Refusal = Refusal::Protocol("the camera closed the conn
 pub(super) struct Started {
     /// The body of the DESCRIBE answer (SDP).
     pub(super) description: Vec<u8>,
+    /// How the session is kept alive, when the camera's SETUP answer names a timeout.
+    pub(super) keep_alive: Option<KeepAlive>,
+}
+
+/// What keeps a session alive: a signed-in OPTIONS for it, at half the timeout the camera
+/// named. Only the held stream ([`super::held`]) sends it.
+pub(super) struct KeepAlive {
+    /// How long after the last one (or the start) the next is due.
+    pub(super) every: Duration,
+    url: String,
+    session: String,
+    sequence: u32,
+    sign_in: Option<SignIn>,
+    agent: String,
+}
+
+impl KeepAlive {
+    /// Sends one OPTIONS; its answer comes among the stream's frames ([`whole_answer`]).
+    pub(super) fn send(&mut self, link: &mut Link, code: &AccessCode) -> Result<(), Refusal> {
+        self.sequence += 1;
+        let header = self
+            .sign_in
+            .as_mut()
+            .map(|sign_in| sign_in.header("OPTIONS", &self.url, code));
+        link.send(
+            request(
+                "OPTIONS",
+                &self.url,
+                self.sequence,
+                &[("Session", &self.session)],
+                header.as_deref().map(String::as_str),
+                &self.agent,
+            )
+            .as_bytes(),
+        )
+    }
+}
+
+/// The timeout a Session header names, in whole seconds (RFC 2326 12.37); none when it names
+/// none or one that cannot be meant (0, or more than a day).
+fn session_timeout(header: &str) -> Option<Duration> {
+    header
+        .split(';')
+        .skip(1)
+        .filter_map(|part| part.split_once('='))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("timeout"))
+        .and_then(|(_, value)| value.trim().parse::<u64>().ok())
+        .filter(|seconds| (1..=86_400).contains(seconds))
+        .map(Duration::from_secs)
+}
+
+/// The RTSP answer at the start of `data`: its status code and its length with its body, or
+/// none while it is not whole. Empty lines before it belong to it.
+pub(super) fn whole_answer(data: &[u8]) -> Result<Option<(u16, usize)>, Refusal> {
+    let blank = data
+        .iter()
+        .take_while(|b| matches!(b, b'\r' | b'\n'))
+        .count();
+    let text = &data[blank..];
+    let start = text.len().min(5);
+    if blank > MAX_BLANK_BYTES || text[..start] != b"RTSP/"[..start] {
+        return Err(Refusal::Protocol(
+            "the camera's stream is not in interleaved frames",
+        ));
+    }
+    let Some(end) = find(text, b"\r\n\r\n") else {
+        return if text.len() > MAX_HEAD_BYTES {
+            Err(Refusal::Protocol("the camera's answer is too long"))
+        } else {
+            Ok(None)
+        };
+    };
+    let head = parse_head(&text[..end])?;
+    let length = head
+        .header("content-length")
+        .map_or(Ok(0), |v| v.trim().parse::<usize>())
+        .map_err(|_| Refusal::Protocol("the camera's answer has a bad length"))?;
+    if length > MAX_BODY_BYTES {
+        return Err(Refusal::Protocol("the camera's answer is too long"));
+    }
+    let size = end + 4 + length;
+    Ok((text.len() >= size).then_some((head.code, blank + size)))
 }
 
 /// DESCRIBE (signed in as asked), SETUP of the described video track interleaved on the
@@ -1609,6 +1693,7 @@ pub(super) fn rtsp_start(
         });
     }
     report.transport = answer.header("transport").map(transport);
+    let timeout = answer.header("session").and_then(session_timeout);
     let session = answer
         .header("session")
         .and_then(|s| s.split(';').next())
@@ -1640,7 +1725,18 @@ pub(super) fn rtsp_start(
         });
     }
 
-    Ok(Started { description })
+    let keep_alive = timeout.map(|timeout| KeepAlive {
+        every: timeout / 2,
+        url: base,
+        session,
+        sequence,
+        sign_in,
+        agent: agent.to_owned(),
+    });
+    Ok(Started {
+        description,
+        keep_alive,
+    })
 }
 
 fn rtsp(

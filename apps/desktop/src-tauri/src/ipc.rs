@@ -262,8 +262,10 @@ shell_commands! {
     fn camera_decoder_fetch() -> Wire<hotend_core::camera::CameraDecoder, w::CameraDecoder>;
     /// Removes the fetched decoder and its licence; where it stands then.
     fn camera_decoder_remove() -> Wire<hotend_core::camera::CameraDecoder, w::CameraDecoder>;
-    /// One picture from the printer's camera now, drawn again; stored nowhere, sent nowhere.
-    fn camera_take_picture() -> Wire<hotend_core::camera::CameraPicture, w::CameraPicture>;
+    /// One picture from the printer's camera now; stored nowhere, sent nowhere. With `watch`,
+    /// for the watch view, the core keeps one connection to the camera open between calls, and
+    /// each answer is the next whole picture: it closes a few seconds after the last call.
+    fn camera_take_picture(watch: bool) -> Wire<hotend_core::camera::CameraPicture, w::CameraPicture>;
     /// The camera's stills of a print, oldest first, with their previews, and whether the
     /// camera rests for it.
     fn print_camera_pictures(job_id: String) -> Wire<hotend_core::camera_stills::PrintCameraPictures, w::PrintCameraPictures>;

@@ -13,6 +13,12 @@
 //! the redraw (`crate::redraw`) as if a person had picked it: the engine draws it again in
 //! its own sandbox and the core checks that result as it checks any picked picture. So a
 //! camera still leaves through the same redraw and checks as a person's picture.
+//!
+//! The watch view's pictures take a shorter way ([`decode_small`]), because there is one about
+//! every second and none is kept or sent: the same helper in the same sandbox reduces the
+//! picture and writes its plain pixels, the core checks the stated size against fixed bounds
+//! and the length against the size, and writes the PNG itself. No picture file of the
+//! helper's is read, and no engine job runs.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -44,6 +50,10 @@ pub const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_SIDE: u32 = 4096;
 /// How long the core waits for the helper, beyond which the launcher has ended it already.
 const WAIT: Duration = Duration::from_secs(20);
+/// The largest side of a watch picture, as the helper makes it.
+pub const SMALL_SIDE: u32 = 1024;
+/// The helper's argument that asks for a watch picture.
+const SMALL: &str = "small";
 
 /// The helper's exit codes, a closed list. `hotend-decode` defines the same numbers.
 pub mod exit {
@@ -107,13 +117,14 @@ impl CameraDecoder {
     }
 }
 
-/// A picture taken now, drawn again: shown, stored nowhere.
+/// A picture taken now: shown, stored nowhere.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CameraPicture {
     pub width: u32,
     pub height: u32,
-    /// The redrawn preview, a PNG, in base64.
+    /// The preview, a PNG, in base64.
     pub preview_png_base64: String,
+    /// When the picture arrived from the camera.
     pub taken_at_ms: i64,
 }
 
@@ -270,6 +281,100 @@ async fn decode_with(
     helper: &Path,
     still: &[u8],
 ) -> Result<Vec<u8>, DecodeError> {
+    let job = run_helper(library, jobs, helper, still, None).await?;
+    let frame = read_capped(&job.path().join("frame.png"), MAX_FRAME_BYTES).ok_or(
+        DecodeError::Untrusted("the picture could not be read whole"),
+    )?;
+    let (width, height) = crate::redraw::png_size(&frame)
+        .ok_or(DecodeError::Untrusted("the picture is not a PNG"))?;
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+        return Err(DecodeError::Untrusted("the picture's size is out of range"));
+    }
+    Ok(frame)
+}
+
+/// A watch picture: its size and its PNG, written by the core from checked pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmallPicture {
+    pub width: u32,
+    pub height: u32,
+    pub png: Vec<u8>,
+}
+
+/// Decodes one still for the watch view: at most [`SMALL_SIDE`] on its long side. The decoder
+/// file is checked as for [`decode_still`], at every picture.
+pub async fn decode_small(
+    data: &DataDir,
+    helper: &Path,
+    still: &[u8],
+) -> Result<SmallPicture, DecodeError> {
+    let library = checked_decoder(data)?;
+    decode_small_with(&library, &data.jobs_dir(), helper, still).await
+}
+
+/// [`decode_small`] with a library already checked.
+async fn decode_small_with(
+    library: &Path,
+    jobs: &Path,
+    helper: &Path,
+    still: &[u8],
+) -> Result<SmallPicture, DecodeError> {
+    let job = run_helper(library, jobs, helper, still, Some(SMALL)).await?;
+    tokio::task::spawn_blocking(move || {
+        let cap = 8 + u64::from(SMALL_SIDE) * u64::from(SMALL_SIDE) * 3;
+        let bytes = read_capped(&job.path().join("frame.rgb"), cap).ok_or(
+            DecodeError::Untrusted("the picture could not be read whole"),
+        )?;
+        small_picture(&bytes)
+    })
+    .await
+    .map_err(|_| DecodeError::Failed)?
+}
+
+/// The helper's plain pixels as a PNG: the stated size must be in bounds, and the length
+/// exactly what that size needs.
+fn small_picture(bytes: &[u8]) -> Result<SmallPicture, DecodeError> {
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .and_then(|four| four.try_into().ok())
+            .map(u32::from_le_bytes)
+            .ok_or(DecodeError::Untrusted("the picture states no size"))
+    };
+    let (width, height) = (word(0)?, word(4)?);
+    if !(1..=SMALL_SIDE).contains(&width) || !(1..=SMALL_SIDE).contains(&height) {
+        return Err(DecodeError::Untrusted("the picture's size is out of range"));
+    }
+    let pixels = &bytes[8..];
+    if pixels.len() != width as usize * height as usize * 3 {
+        return Err(DecodeError::Untrusted(
+            "the picture's length does not match its size",
+        ));
+    }
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    encoder
+        .write_header()
+        .and_then(|mut writer| {
+            writer.write_image_data(pixels)?;
+            writer.finish()
+        })
+        .map_err(|_| DecodeError::Failed)?;
+    Ok(SmallPicture { width, height, png })
+}
+
+/// Runs the helper on one still in a job folder of its own, with `form` as its last argument
+/// when given; the folder with what it wrote. The folder is removed when dropped.
+async fn run_helper(
+    library: &Path,
+    jobs: &Path,
+    helper: &Path,
+    still: &[u8],
+    form: Option<&str>,
+) -> Result<tempfile::TempDir, DecodeError> {
     if still.len() > MAX_STILL_BYTES {
         return Err(DecodeError::StillTooLarge);
     }
@@ -282,9 +387,11 @@ async fn decode_with(
     let policy = Policy::new(Profile::Decoder, &job_path)
         .read_only(library)
         .read_only(helper);
-    let command =
-        hotend_sandbox::command(&policy, helper, [library.as_os_str(), job_path.as_os_str()])
-            .map_err(|e| DecodeError::Sandbox(sandbox_class(&e)))?;
+    let arguments = [library.as_os_str(), job_path.as_os_str()]
+        .into_iter()
+        .chain(form.map(std::ffi::OsStr::new));
+    let command = hotend_sandbox::command(&policy, helper, arguments)
+        .map_err(|e| DecodeError::Sandbox(sandbox_class(&e)))?;
     let mut command = tokio::process::Command::from(command);
     command
         .stdin(Stdio::null())
@@ -311,16 +418,7 @@ async fn decode_with(
         }
         _ => return Err(DecodeError::Failed),
     }
-    let frame = read_capped(&job_path.join("frame.png"), MAX_FRAME_BYTES).ok_or(
-        DecodeError::Untrusted("the picture could not be read whole"),
-    )?;
-    let (width, height) = crate::redraw::png_size(&frame)
-        .ok_or(DecodeError::Untrusted("the picture is not a PNG"))?;
-    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
-        return Err(DecodeError::Untrusted("the picture's size is out of range"));
-    }
-    drop(job);
-    Ok(frame)
+    Ok(job)
 }
 
 /// A regular file of at most `cap` bytes, never through a link.
@@ -534,6 +632,70 @@ mod tests {
             decode(&setup, &body).await,
             Err(DecodeError::Untrusted(_))
         ));
+    }
+
+    /// A helper's small picture: the stated size, then `length` bytes.
+    fn pixels(width: u32, height: u32, length: usize) -> Vec<u8> {
+        let mut out = width.to_le_bytes().to_vec();
+        out.extend_from_slice(&height.to_le_bytes());
+        out.extend((0..length).map(|at| at as u8));
+        out
+    }
+
+    #[test]
+    fn a_watch_picture_is_taken_only_at_its_exact_length_and_in_bounds() {
+        let good = small_picture(&pixels(4, 3, 36)).unwrap();
+        assert_eq!((good.width, good.height), (4, 3));
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&good.png))
+            .read_info()
+            .unwrap();
+        let mut back = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut back).unwrap();
+        assert_eq!((info.width, info.height), (4, 3));
+        assert_eq!(back[..info.buffer_size()], pixels(4, 3, 36)[8..]);
+        for wrong in [
+            pixels(4, 3, 35),
+            pixels(4, 3, 37),
+            pixels(4, 3, 0),
+            pixels(0, 3, 0),
+            pixels(1025, 1, 3075),
+            pixels(1, 1025, 3075),
+            pixels(u32::MAX, u32::MAX, 3),
+            vec![1, 0, 0, 0, 1],
+            Vec::new(),
+        ] {
+            assert!(matches!(
+                small_picture(&wrong),
+                Err(DecodeError::Untrusted(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_watch_picture_comes_from_the_helper_asked_for_its_small_form() {
+        if !sandbox_usable("a_watch_picture_comes_from_the_helper_asked_for_its_small_form") {
+            return;
+        }
+        let setup = setup();
+        for (bytes, whole) in [(pixels(2, 1, 6), true), (pixels(2, 1, 5), false)] {
+            let script = format!(
+                "#!/bin/sh\n[ $# -eq 3 ] && [ \"$3\" = small ] || exit 2\ncd \"$2\" || exit 2\n\
+                 printf '{}' > frame.rgb\nexit 0\n",
+                octal(&bytes)
+            );
+            let helper = setup.tools.join("small");
+            std::fs::write(&helper, script).unwrap();
+            std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let still = b"\0\0\0\x01\x67";
+            let got = decode_small_with(&setup.library, &setup.jobs, &helper, still).await;
+            if whole {
+                let got = got.unwrap();
+                assert_eq!((got.width, got.height), (2, 1));
+            } else {
+                assert!(matches!(got, Err(DecodeError::Untrusted(_))));
+            }
+            assert_eq!(std::fs::read_dir(&setup.jobs).unwrap().count(), 0);
+        }
     }
 
     #[tokio::test]

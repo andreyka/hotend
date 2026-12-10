@@ -365,6 +365,8 @@ struct Inner {
     /// One turn at the camera at a time: a print's scheduled still waits for its turn, a
     /// picture now takes one only when it is free ([`camera_ops`]).
     camera_turn: tokio::sync::Mutex<()>,
+    /// The watch view's held connection, when there is one ([`crate::camera_watch`]).
+    camera_watch: crate::camera_watch::Watch,
     /// What the audit counts of pictures now that came in a row ([`crate::camera_audit`]).
     picture_audit: std::sync::Mutex<crate::camera_audit::PictureAudit>,
     /// The AI check's queue of kept stills, its worker started with the first still kept:
@@ -648,6 +650,7 @@ impl Core {
                 lan,
                 camera_queue: std::sync::OnceLock::new(),
                 camera_turn: tokio::sync::Mutex::new(()),
+                camera_watch: crate::camera_watch::Watch::default(),
                 picture_audit: std::sync::Mutex::new(crate::camera_audit::PictureAudit::default()),
                 look_queue: std::sync::OnceLock::new(),
                 events,

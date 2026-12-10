@@ -158,8 +158,12 @@ export const commands = {
 	camera_decoder_fetch: (options?: InvokeOptions) => __TAURI_INVOKE<CameraDecoder>("camera_decoder_fetch", undefined, options),
 	/**  Removes the fetched decoder and its licence; where it stands then. */
 	camera_decoder_remove: (options?: InvokeOptions) => __TAURI_INVOKE<CameraDecoder>("camera_decoder_remove", undefined, options),
-	/**  One picture from the printer's camera now, drawn again; stored nowhere, sent nowhere. */
-	camera_take_picture: (options?: InvokeOptions) => __TAURI_INVOKE<CameraPicture>("camera_take_picture", undefined, options),
+	/**
+	 *  One picture from the printer's camera now; stored nowhere, sent nowhere. With `watch`,
+	 *  for the watch view, the core keeps one connection to the camera open between calls, and
+	 *  each answer is the next whole picture: it closes a few seconds after the last call.
+	 */
+	camera_take_picture: (watch: boolean, options?: InvokeOptions) => __TAURI_INVOKE<CameraPicture>("camera_take_picture", { watch }, options),
 	/**
 	 *  The camera's stills of a print, oldest first, with their previews, and whether the
 	 *  camera rests for it.
@@ -496,8 +500,8 @@ export type CameraLook = {
 };
 
 /**
- *  A picture from the camera, drawn again (`hotend_core::camera::CameraPicture`): the
- *  preview is a PNG in base64.
+ *  A picture from the camera (`hotend_core::camera::CameraPicture`): the preview is a PNG in
+ *  base64, `taken_at_ms` when the picture arrived from the camera.
  */
 export type CameraPicture = {
 	width: number,

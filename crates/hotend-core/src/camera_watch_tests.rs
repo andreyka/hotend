@@ -1,0 +1,245 @@
+//! The watch view's connection against a stand-in camera on loopback (the printer layer's
+//! `tests/support`), inside this process. Nothing here leaves the machine.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::time::{Duration, Instant};
+
+use hotend_printer::ident::Serial;
+use hotend_printer::lan::held::HeldLimits;
+
+use super::*;
+
+#[path = "../../hotend-printer/tests/support/h264.rs"]
+mod h264;
+#[path = "../../hotend-printer/tests/support/live_camera.rs"]
+mod live_camera;
+#[path = "../../hotend-printer/tests/support/stand_in.rs"]
+mod stand_in;
+
+use live_camera::{Fate, LiveCamera, Plan};
+
+type Turn = tokio::sync::Mutex<()>;
+
+fn ms(ms: u64) -> Duration {
+    Duration::from_millis(ms)
+}
+
+fn who() -> (Ipv4Addr, Serial) {
+    (Ipv4Addr::LOCALHOST, Serial::new(stand_in::SERIAL).unwrap())
+}
+
+fn times() -> Times {
+    Times {
+        held: HeldLimits {
+            idle_for: ms(600),
+            ..HeldLimits::default()
+        },
+        ran_well: ms(300),
+        turn_for: ms(5_000),
+    }
+}
+
+async fn next(
+    watch: &Watch,
+    turn: &Turn,
+    camera: &LiveCamera,
+    times: Times,
+) -> Result<Taken, WatchError<()>> {
+    watch
+        .next(turn, &who(), times, || {
+            Ok(Camera {
+                who: who(),
+                target: camera.target(),
+                trust: camera.trust(),
+                code: camera.code(),
+            })
+        })
+        .await
+}
+
+/// The picture's number, or what went wrong.
+async fn number(watch: &Watch, turn: &Turn, camera: &LiveCamera, times: Times) -> u64 {
+    match next(watch, turn, camera, times).await {
+        Ok(taken) => taken.picture.number,
+        Err(error) => panic!("{error:?}"),
+    }
+}
+
+fn line(result: Result<Taken, WatchError<()>>) -> String {
+    match result {
+        Err(WatchError::Camera(line)) => line,
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("a picture came"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_call_gets_a_newer_picture_over_one_connection_that_closes_after_the_last() {
+    let camera = LiveCamera::start(Plan::default());
+    let (watch, turn) = (Watch::default(), Turn::default());
+    let mut last = 0;
+    for _ in 0..5 {
+        let given = number(&watch, &turn, &camera, times()).await;
+        assert!(given > last);
+        last = given;
+    }
+    assert_eq!(camera.connections(), 1);
+    // The view was closed: no call comes, and the connection goes.
+    assert!(camera.gone_within(ms(1_500)));
+    // Opened again later, it starts a new one without a word.
+    number(&watch, &turn, &camera, times()).await;
+    assert_eq!((camera.connections(), camera.most_open()), (2, 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_picture_being_worked_on_keeps_the_connection() {
+    let camera = LiveCamera::start(Plan::default());
+    let (watch, turn) = (Watch::default(), Turn::default());
+    let Ok(taken) = next(&watch, &turn, &camera, times()).await else {
+        panic!("no picture");
+    };
+    tokio::time::sleep(ms(1_200)).await;
+    let first = taken.picture.number;
+    drop(taken);
+    let after = number(&watch, &turn, &camera, times()).await;
+    assert!(after >= first + 8, "the old ones are skipped");
+    assert_eq!(camera.connections(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_check_in_takes_the_next_picture_of_the_held_stream() {
+    let camera = LiveCamera::start(Plan::default());
+    let (watch, turn) = (Watch::default(), Turn::default());
+    assert!(watch.fresh(&who()).await.is_none(), "nothing is held yet");
+    let shown = number(&watch, &turn, &camera, times()).await;
+    let _turn = turn.lock().await;
+    let who = who();
+    let (check_in, view) = tokio::join!(watch.fresh(&who), number(&watch, &turn, &camera, times()));
+    // The check-in has the turn, and the view goes on all the same.
+    assert!(check_in.unwrap().picture.number > shown);
+    assert!(view > shown);
+    assert_eq!((camera.connections(), camera.most_open()), (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_check_in_after_the_stream_ended_finds_its_connection_closed() {
+    let camera = LiveCamera::start(Plan {
+        fate: Fate::Stalls(ms(200)),
+        ..Plan::default()
+    });
+    let (watch, turn) = (Watch::default(), Turn::default());
+    let mut times = times();
+    times.held.quiet_for = ms(500);
+    number(&watch, &turn, &camera, times).await;
+    let _turn = turn.lock().await;
+    tokio::time::sleep(ms(300)).await;
+    assert!(watch.fresh(&who()).await.is_none());
+    assert!(camera.gone_within(ms(300)), "its own one may open now");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_view_waits_for_the_turn_to_open_and_says_so_when_it_is_kept() {
+    let camera = LiveCamera::start(Plan::default());
+    let (watch, turn) = (Watch::default(), Turn::default());
+    let held = turn.lock().await;
+    let mut short = times();
+    short.turn_for = ms(200);
+    assert!(matches!(
+        next(&watch, &turn, &camera, short).await,
+        Err(WatchError::Busy)
+    ));
+    assert_eq!(camera.connections(), 0);
+    drop(held);
+    number(&watch, &turn, &camera, short).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_longest_time_and_a_camera_that_closes_a_good_stream_are_not_said() {
+    let mut up = times();
+    up.held.session_for = ms(500);
+    for (fate, times) in [(Fate::Streams, up), (Fate::Closes(ms(500)), times())] {
+        let camera = LiveCamera::start(Plan {
+            fate,
+            ..Plan::default()
+        });
+        let (watch, turn) = (Watch::default(), Turn::default());
+        let until = Instant::now() + ms(1_900);
+        while Instant::now() < until {
+            number(&watch, &turn, &camera, times).await;
+        }
+        assert!(camera.connections() >= 3, "{}", camera.connections());
+        assert_eq!(camera.most_open(), 1, "never two at once");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_that_runs_out_without_a_named_timeout_is_opened_again() {
+    // The camera closes after a while and never said it would: nothing is sent, and the view
+    // goes on over a new connection.
+    let camera = LiveCamera::start(Plan {
+        expires: Some(ms(500)),
+        ..Plan::default()
+    });
+    let (watch, turn) = (Watch::default(), Turn::default());
+    let until = Instant::now() + ms(10_000);
+    while camera.connections() < 3 && Instant::now() < until {
+        number(&watch, &turn, &camera, times()).await;
+    }
+    assert!(camera.connections() >= 3);
+    assert!(camera.requests("OPTIONS").is_empty());
+    assert_eq!(camera.most_open(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fault_is_said_and_the_next_call_starts_anew() {
+    let camera = LiveCamera::start(Plan {
+        fate: Fate::Garbage(ms(150)),
+        ..Plan::default()
+    });
+    let (watch, turn) = (Watch::default(), Turn::default());
+    number(&watch, &turn, &camera, times()).await;
+    let said = loop {
+        match next(&watch, &turn, &camera, times()).await {
+            Ok(_) => {}
+            other => break line(other),
+        }
+    };
+    assert_eq!(said, "the camera's stream is not in interleaved frames");
+    assert_eq!(camera.connections(), 1, "a fault is not opened over");
+    camera.plan.lock().unwrap().fate = Fate::Streams;
+    number(&watch, &turn, &camera, times()).await;
+    assert_eq!((camera.connections(), camera.most_open()), (2, 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_camera_that_closes_at_once_is_said_and_not_asked_over_and_over() {
+    let camera = LiveCamera::start(Plan {
+        fate: Fate::Closes(ms(0)),
+        ..Plan::default()
+    });
+    let (watch, turn) = (Watch::default(), Turn::default());
+    for calls in 1..=2 {
+        let said = line(next(&watch, &turn, &camera, times()).await);
+        assert_eq!(said, "the camera closed the connection");
+        assert_eq!(camera.connections(), calls);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn told_to_end_it_ends_and_another_printer_finds_the_connection_closed() {
+    let camera = LiveCamera::start(Plan::default());
+    let (watch, turn) = (Watch::default(), Turn::default());
+    watch.halt();
+    let taken = next(&watch, &turn, &camera, times()).await;
+    assert!(taken.is_ok());
+    watch.halt();
+    assert!(camera.gone_within(ms(500)), "a lease does not keep it");
+    drop(taken);
+    number(&watch, &turn, &camera, times()).await;
+    let other = (
+        Ipv4Addr::LOCALHOST,
+        Serial::new("20P0TEST00000005").unwrap(),
+    );
+    assert!(watch.fresh(&other).await.is_none());
+    assert!(camera.gone_within(ms(100)), "closed before another opens");
+}

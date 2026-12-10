@@ -2219,11 +2219,11 @@ mod tests {
         settings.camera.enabled = true;
         core.settings_set(settings).await.unwrap();
         let turn = core.camera_turn_for_tests();
-        let busy = core.camera_take_picture().await.unwrap_err();
+        let busy = core.camera_take_picture(false).await.unwrap_err();
         assert_eq!(busy.to_string(), crate::camera::CAMERA_BUSY);
         drop(turn);
         // Free again: refused for what is missing (no decoder here), not for the turn.
-        let missing = core.camera_take_picture().await.unwrap_err();
+        let missing = core.camera_take_picture(false).await.unwrap_err();
         assert_ne!(missing.to_string(), crate::camera::CAMERA_BUSY);
     }
 

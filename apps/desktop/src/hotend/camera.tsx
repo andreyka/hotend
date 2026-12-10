@@ -287,7 +287,7 @@ export function CameraCard() {
     change: (next) => change({ camera: next }),
     fetch: () => client.camera_decoder_fetch(),
     remove: () => client.camera_decoder_remove(),
-    take: () => client.camera_take_picture(),
+    take: () => client.camera_take_picture(false),
     licence: () => client.open_link("openh264_licence"),
   };
   return (
@@ -433,16 +433,19 @@ export function CameraStripView({ pictures, onDelete }: { pictures: PrintCameraP
   );
 }
 
-/** How often the watch view asks for a new picture, and how long Hotend may be in the
- *  background before it stops. */
-export const WATCH_EVERY_MS = 5_000;
+/** The least time between two questions for a picture (the core answers each when the next
+ *  whole picture has arrived, about one a second), and how long Hotend may be in the
+ *  background before the view stops. */
+export const WATCH_LEAST_MS = 250;
 export const WATCH_AWAY_MS = 60_000;
 
-/** The watch view of a followed print: closed by default; while open, a new picture every
- *  [`WATCH_EVERY_MS`], one at a time, and the AI check's readings so far. A failed picture
- *  keeps the last one with its time and says why in one line. It stops when closed, when the
- *  window is away for [`WATCH_AWAY_MS`] and when the print ends. Its pictures are shown only:
- *  kept nowhere and sent nowhere. */
+/** The watch view of a followed print: closed by default; while open, it asks for the next
+ *  picture as soon as the last one came, one at a time, and shows it with its age and the AI
+ *  check's readings so far. A failure keeps the last picture with its time, says why in one
+ *  line and waits for "Try again". It stops when closed, when the window is away for
+ *  [`WATCH_AWAY_MS`] and when the print ends: the core then closes the camera's connection,
+ *  because nothing asks any more. Its pictures are shown only: kept nowhere and sent
+ *  nowhere. */
 export function CameraWatch({
   ended,
   looks,
@@ -456,29 +459,38 @@ export function CameraWatch({
   const [away, setAway] = useState(false);
   const [frame, setFrame] = useState<CameraPicture | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // Raised by "Try again": the asking starts anew.
+  const [attempt, setAttempt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   const watching = open && !ended;
   useEffect(() => {
     if (!watching) return;
     let gone = false;
-    let asking = false;
+    let next: ReturnType<typeof setTimeout> | null = null;
     const ask = () => {
-      if (asking || gone) return;
-      asking = true;
+      const asked = Date.now();
       take().then(
         (picture) => {
           if (gone) return;
           setFrame(picture);
-          setFailure(null);
+          setNow(Date.now());
+          next = setTimeout(ask, Math.max(0, WATCH_LEAST_MS - (Date.now() - asked)));
         },
         (thrown: unknown) => {
           if (!gone) setFailure(toApiError(thrown).message);
         },
-      ).finally(() => {
-        asking = false;
-      });
+      );
     };
     ask();
-    const timer = setInterval(ask, WATCH_EVERY_MS);
+    return () => {
+      gone = true;
+      if (next !== null) clearTimeout(next);
+    };
+  }, [watching, take, attempt]);
+  useEffect(() => {
+    if (!watching) return;
+    // The age beside the picture goes on when no new one comes.
+    const clock = setInterval(() => setNow(Date.now()), 1_000);
     let leave: ReturnType<typeof setTimeout> | null = null;
     const onBlur = () => {
       leave ??= setTimeout(() => {
@@ -493,8 +505,7 @@ export function CameraWatch({
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", onFocus);
     return () => {
-      gone = true;
-      clearInterval(timer);
+      clearInterval(clock);
       if (leave !== null) clearTimeout(leave);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("focus", onFocus);
@@ -502,7 +513,7 @@ export function CameraWatch({
       setFrame(null);
       setFailure(null);
     };
-  }, [watching, take]);
+  }, [watching]);
   if (ended) return null;
   const looked = looks.filter((each) => each.look !== null);
   return (
@@ -525,26 +536,40 @@ export function CameraWatch({
       ) : null}
       {watching ? (
         <div className="space-y-2" data-testid="camera-watch-view">
-          <p className="t-caption max-w-[68ch] text-app-text-2">{H.camera.watchNote(WATCH_EVERY_MS / 1000)}</p>
+          <p className="t-caption max-w-[68ch] text-app-text-2">{H.camera.watchNote}</p>
           {frame ? (
             <figure className="space-y-1">
               <img
                 src={png(frame.preview_png_base64)}
                 alt={H.camera.watchAlt(time(frame.taken_at_ms))}
+                decoding="sync"
                 className="w-full rounded-tag border border-app-line"
                 data-testid="camera-watch-picture"
               />
               <figcaption className="t-caption num text-app-text-2" data-testid="camera-watch-time">
-                {H.camera.watchTaken(time(frame.taken_at_ms))}
+                {H.camera.watchTaken(time(frame.taken_at_ms), Math.floor(Math.max(0, now - frame.taken_at_ms) / 1_000))}
               </figcaption>
             </figure>
           ) : failure === null ? (
             <p className="t-caption text-app-text-2">{H.camera.watchWaiting}</p>
           ) : null}
           {failure !== null ? (
-            <p className="t-ui text-app-text-2" data-testid="camera-watch-failure">
-              {failure}
-            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="t-ui text-app-text-2" data-testid="camera-watch-failure">
+                {failure}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                data-testid="camera-watch-again"
+                onClick={() => {
+                  setFailure(null);
+                  setAttempt((before) => before + 1);
+                }}
+              >
+                {H.camera.watchAgain}
+              </Button>
+            </div>
           ) : null}
           {looked.length > 0 ? (
             <div className="space-y-1" data-testid="camera-watch-looks">
@@ -593,7 +618,7 @@ export function CameraStrip({ job }: { job: PrintJob }) {
       gone = true;
     };
   }, [client]);
-  const take = useCallback(() => client.camera_take_picture(), [client]);
+  const take = useCallback(() => client.camera_take_picture(true), [client]);
   if (pictures === null || (!enabled && pictures.stills.length === 0)) return null;
   return (
     <div className="space-y-3">
