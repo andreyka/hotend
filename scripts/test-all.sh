@@ -14,7 +14,9 @@
 #   and, when the checkout holds apps/desktop, the desktop interface: the development bridge
 #   is built, the native print confirmation is shown on a virtual screen and pressed
 #   (apps/desktop/src-tauri/tests/confirm_dialog.sh; needs xvfb-run and xdotool, and is
-#   reported as skipped without them), then pnpm install --frozen-lockfile, typecheck, lint,
+#   reported as skipped without them), the window is started on a test display whose mouse
+#   and keyboard come late (apps/desktop/src-tauri/tests/late_seat.sh; reported as skipped
+#   where that display cannot be built), then pnpm install --frozen-lockfile, typecheck, lint,
 #   unit tests, build and the end-to-end tests in headless Chromium (needs Node 22 or newer,
 #   pnpm and a Chromium; scripts/setup-wsl.sh installs all three).
 #
@@ -114,6 +116,7 @@ DESKTOP="$REPO/apps/desktop"
 if [ -f "$DESKTOP/package.json" ]; then
   plan "desktop: build the bridge"
   plan "desktop: confirmation dialog"
+  plan "desktop: late mouse, keyboard"
   plan "desktop: pnpm install"
   plan "desktop: typecheck"
   plan "desktop: lint"
@@ -392,6 +395,12 @@ run_confirm_dialog() {
   bash "$DESKTOP/src-tauri/tests/confirm_dialog.sh" "$TARGET_DIR/debug/hotend-confirm-dialog"
 }
 
+# The window on a display whose mouse and keyboard come late. The script returns 77 (skipped)
+# when the machine cannot build that display, and says so.
+run_late_seat() {
+  bash "$DESKTOP/src-tauri/tests/late_seat.sh" "$TARGET_DIR/debug/hotend-desktop"
+}
+
 # The interface's end-to-end tests: the bridge build of the interface in headless Chromium,
 # against the hotend-bridge the step before built. HOTEND_CHROMIUM names the Chromium to
 # use; without it Playwright looks for the browser of its own `playwright install chromium`.
@@ -428,6 +437,7 @@ if [ -f "$DESKTOP/package.json" ]; then
   step cargo_in_repo build --locked -p hotend-desktop --features hotend-desktop/dev-bridge \
     -p hotend-sandbox -p hotend-slicer
   step run_confirm_dialog
+  step run_late_seat
   step desktop pnpm install --frozen-lockfile
   step desktop pnpm typecheck
   step desktop pnpm lint

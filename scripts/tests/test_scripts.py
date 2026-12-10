@@ -251,8 +251,8 @@ def _desktop_stand_ins(checkout: Path, bin_dir: Path, logs: Path, home: Path,
     (desktop / "package.json").write_text(json.dumps(
         {"name": "hotend-desktop", "packageManager": f"pnpm@{PNPM_VERSION}",
          "engines": {"node": ">=22"}}, indent=2), encoding="utf-8")
-    (desktop / "src-tauri" / "tests" / "confirm_dialog.sh").write_text("exit 0\n",
-                                                                       encoding="utf-8")
+    for script in ("confirm_dialog.sh", "late_seat.sh"):
+        (desktop / "src-tauri" / "tests" / script).write_text("exit 0\n", encoding="utf-8")
     # The browser's state is a file both stand-ins read: the stand-in node "starts" it,
     # the stand-in pnpm "installs" it.
     state = bin_dir / "chromium.state"

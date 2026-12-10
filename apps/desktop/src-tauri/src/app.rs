@@ -294,8 +294,26 @@ pub fn verdict_options() -> Result<hotend_core::modeling::VerdictOptions, String
     })
 }
 
+/// Waits, where that matters, for the display's mouse and keyboard, before anything opens
+/// the display. Returns the window's title, which says so when neither came: such a window
+/// shows everything and reacts to nothing, so the title is the one place left to say it.
+fn title_once_input_is_there() -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        let seat = crate::seat::wait();
+        if let Some(line) = seat.log_line() {
+            eprintln!("{line}");
+        }
+        if matches!(seat, crate::seat::Seat::Missing(_)) {
+            return "Hotend (no mouse or keyboard: close it and open Hotend again)";
+        }
+    }
+    "Hotend"
+}
+
 /// Runs the application until its window is closed.
 pub fn run() {
+    let title = title_once_input_is_there();
     let specta = ipc::specta_builder::<tauri::Wry>();
     let context = tauri::generate_context!();
     let dev_server = if cfg!(debug_assertions) {
@@ -329,7 +347,7 @@ pub fn run() {
             )));
             app.manage(Subscription::default());
             WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-                .title("Hotend")
+                .title(title)
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(1100.0, 700.0)
                 .on_navigation(move |url| is_app_address(url, dev_server.as_ref()))

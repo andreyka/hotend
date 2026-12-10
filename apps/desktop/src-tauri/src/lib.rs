@@ -11,6 +11,7 @@
 //! | [`links`] | The system browser is opened only for a fixed list of https addresses |
 //! | [`events`] | The core's events (agent runs, print jobs, a followed printer's reports) are passed on in order, unchanged |
 //! | [`wire`] | The TypeScript types describe what the core serialises |
+//! | [`seat`] | Linux: the window is made only once the display has a mouse or a keyboard, or after 15 s |
 //! | [`app`] | The window: no navigation away from the application, no new windows, native dialogs from Rust only |
 //! | [`bridge`] | Development only (`dev-bridge`, debug builds): the same commands over loopback HTTP behind a random token; it never shows or answers a confirmation (a print, an editable project, a printer certificate pin or a search agreement) unless started with the test switch |
 
@@ -23,6 +24,8 @@ pub mod events;
 pub mod grants;
 pub mod ipc;
 pub mod links;
+#[cfg(target_os = "linux")]
+pub mod seat;
 pub mod shell;
 pub mod wire;
 
