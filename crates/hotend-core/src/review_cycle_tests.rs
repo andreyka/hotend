@@ -174,6 +174,7 @@ fn the_summary_says_what_was_done_and_what_is_left() {
         found: 4,
         open: vec!["general: \"Thin\" (risk)".to_owned()],
         questions: vec!["\"Is it for outside?\"".to_owned()],
+        answered: Vec::new(),
         input_tokens: 1_204_001,
         output_tokens: 1,
         cents: Some(412),
@@ -197,6 +198,22 @@ fn the_summary_says_what_was_done_and_what_is_left() {
         ..Summary::default()
     };
     assert_eq!(stopped.text(), "You stopped the reviewer.");
+    let answered = Summary {
+        sentence: End::Stopped.sentence(),
+        from: 1,
+        to: 2,
+        reviews: 1,
+        found: 1,
+        answered: vec!["general: \"Thin\" (risk)".to_owned()],
+        ..Summary::default()
+    };
+    assert_eq!(
+        answered.text(),
+        "You stopped the reviewer.\n\
+         1 review: 1 doubt found. The design went from version 1 to version 2.\n\
+         The designer answered these in version 2; nobody has looked at them again:\n\
+         - general: \"Thin\" (risk)"
+    );
 }
 
 /// Dollars are told only when both sides have a list price; a side that used nothing needs

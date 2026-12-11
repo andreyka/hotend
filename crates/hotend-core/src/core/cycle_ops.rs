@@ -77,7 +77,11 @@ struct State {
     checks: Vec<CheckResult>,
     earlier: Vec<EarlierRound>,
     questions: Vec<Finding>,
+    /// The doubts of the last review that are not settled: about `reviewed`, or answered in a
+    /// version made after it.
     open: Vec<Finding>,
+    /// The version the last review that gave an answer looked at.
+    reviewed: u32,
     /// The tokens in and out of each side, as the providers counted them.
     reviewer: [u64; 2],
     designer: [u64; 2],
@@ -240,7 +244,9 @@ impl Inner {
             &new.project_id,
             &new.chat_id,
             &new.id,
-            Step::Ended { summary },
+            Step::Ended {
+                summary: Box::new(summary),
+            },
         );
     }
 
@@ -364,6 +370,7 @@ impl Core {
             earlier: Vec::new(),
             questions: Vec::new(),
             open: Vec::new(),
+            reviewed: new.version,
             reviewer: [0; 2],
             designer: [0; 2],
             summary: Summary {
@@ -385,11 +392,18 @@ impl Core {
             .modeler
             .current_version(&new.project_id, &new.chat_id)
             .map_or(state.version, |version| version.number);
-        summary.open = state
+        let lines = state
             .open
             .iter()
             .map(|finding| review::finding_line(finding, brief.as_deref()))
             .collect();
+        // Doubts about the version the chat has are still open; those the designer answered in
+        // a version nobody looked at since are told apart.
+        if summary.to == state.reviewed {
+            summary.open = lines;
+        } else {
+            summary.answered = lines;
+        }
         summary.questions = state.questions.iter().map(cycle::question_line).collect();
         summary.cents = inner
             .modeler
@@ -410,7 +424,9 @@ impl Core {
             &new.project_id,
             &new.chat_id,
             &new.id,
-            Step::Ended { summary },
+            Step::Ended {
+                summary: Box::new(summary),
+            },
         );
         inner.read_back_chat(&new.project_id, &new.chat_id);
     }
@@ -544,6 +560,7 @@ impl Core {
                 return End::ReviewFailed(sentence);
             }
             state.summary.reviews += 1;
+            state.reviewed = state.version;
             let Split { fix, again, goals } = cycle::split(&record.findings, &state.earlier);
             state.summary.found += fix.len();
             cycle::add_questions(&mut state.questions, goals);
@@ -631,7 +648,6 @@ impl Core {
             if inner.modeler.same_shape(&new.project_id, before, current) {
                 return End::SameShape;
             }
-            state.open.clear();
             state.earlier.push(EarlierRound {
                 findings: fix,
                 answer: said,

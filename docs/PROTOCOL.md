@@ -4685,8 +4685,11 @@ does this (`CoreConfig::review_cycle`); the command line starts no cycle.
   length limit, in a script or in its last words; half a script is never a version),
   `time_limit` (45 minutes), `day_limit` (60 reviews,
   45 answers of the designer). The chat keeps the summary under the role `review_note`, which no
-  model is sent: the sentence, how many reviews, doubts and answers, what is still in doubt, the
-  questions for the maker and the tokens in and out, with an estimated cost when Anthropic's
+  model is sent: the sentence, how many reviews, doubts and answers, what is still in doubt about
+  the version the chat has, the doubts the designer answered in a version no review looked at
+  again (`answered`, whatever the end; a worse version that was dropped leaves them in doubt), the
+  questions for the maker and the tokens in and out as the providers reported them, with an
+  estimated cost when Anthropic's
   price of both models is known and does not depend on the size of a request (it does for
   `claude-haiku-5-5`). Nothing in it says that a part is good, safe, will print or
   will fit.

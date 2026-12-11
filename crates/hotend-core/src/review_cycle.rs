@@ -339,6 +339,10 @@ pub struct Summary {
     /// quoted plain line each.
     pub open: Vec<String>,
     pub questions: Vec<String>,
+    /// The doubts the designer answered in the version the chat has at the end, which no review
+    /// looked at again: the reviewer's words, one quoted plain line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered: Vec<String>,
     /// The tokens of all requests of the cycle, as the providers reported them.
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -376,6 +380,13 @@ impl Summary {
         if !self.open.is_empty() {
             lines.push("Still in doubt, for you to decide:".to_owned());
             lines.extend(self.open.iter().map(|line| format!("- {line}")));
+        }
+        if !self.answered.is_empty() {
+            lines.push(format!(
+                "The designer answered these in version {}; nobody has looked at them again:",
+                self.to
+            ));
+            lines.extend(self.answered.iter().map(|line| format!("- {line}")));
         }
         if !self.questions.is_empty() {
             lines.push("The reviewer asks you:".to_owned());
@@ -496,8 +507,8 @@ pub enum Step {
         doubts: u32,
         run_id: String,
     },
-    /// The cycle ended.
-    Ended { summary: Summary },
+    /// The cycle ended. Boxed: the other steps, and the events that carry them, stay small.
+    Ended { summary: Box<Summary> },
 }
 
 /// Whether one more answer of the designer may start at `now_ms`, given when earlier ones did.

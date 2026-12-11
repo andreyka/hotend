@@ -226,7 +226,7 @@ impl Fixture {
     async fn end(&mut self) -> Summary {
         loop {
             if let Step::Ended { summary } = self.step().await {
-                return summary;
+                return *summary;
             }
         }
     }
@@ -1011,7 +1011,13 @@ async fn an_answer_cut_at_its_length_ends_the_cycle_and_says_so() {
                 assert_eq!((fx.current() as usize, versions), (kept, kept), "{case}");
             }
         }
-        assert_eq!(summary.open.len(), 1, "{case}: the doubt is still told");
+        // Answered in a version nobody looked at again, or still open.
+        let (open, answered) = if built == Some("5") { (0, 1) } else { (1, 0) };
+        assert_eq!(
+            (summary.open.len(), summary.answered.len()),
+            (open, answered),
+            "{case}: {summary:?}"
+        );
         assert!(sent <= requests, "{case}: {sent} requests");
         assert!(fx.core.review_cycle_of(&fx.project).is_none(), "{case}");
     }
@@ -1105,4 +1111,46 @@ async fn a_refused_review_is_told_in_one_plain_sentence() {
             }
         }
     }
+}
+
+/// A doubt the designer answered in a new version is not told as still open while nobody looked
+/// at that version, and does not vanish when the next look fails.
+#[tokio::test]
+async fn a_doubt_answered_and_not_looked_at_again_is_told_apart() {
+    let Some(mut fx) = fixture(
+        "a_doubt_answered_and_not_looked_at_again_is_told_apart",
+        |_| {},
+    )
+    .await
+    else {
+        return;
+    };
+    designs(&fx.upstream, "toolu_1", &plate("4"), "A plate.");
+    reviews(&fx.upstream, &[("risk", "Too thin", None)]);
+    designs(
+        &fx.upstream,
+        "toolu_2",
+        &plate("5"),
+        "I made it 5 mm thick.",
+    );
+    fx.upstream.queue(Reply {
+        status: 500,
+        content_type: "application/json",
+        chunks: vec![
+            br#"{"type": "error", "error": {"type": "api_error", "message": "no"}}"#.to_vec(),
+        ],
+    });
+    fx.maker_says("a plate").await;
+    let summary = fx.end().await;
+    assert_eq!(summary.end, "review_failed", "{summary:?}");
+    assert_eq!((summary.to, fx.current()), (2, 2));
+    assert!(summary.open.is_empty(), "{summary:?}");
+    assert_eq!(summary.answered.len(), 1, "{summary:?}");
+    assert!(
+        summary
+            .text()
+            .contains("The designer answered these in version 2; nobody has looked at them again:\n- general: \"Too thin\""),
+        "{}",
+        summary.text()
+    );
 }

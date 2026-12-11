@@ -220,7 +220,7 @@ impl<'a> Bill<'a> {
                                 self.requests.len(),
                                 self.dollars
                             ));
-                            return Some(summary);
+                            return Some(*summary);
                         }
                         Step::Waiting { line, .. } => {
                             self.say(&format!("no review: {line}"));
