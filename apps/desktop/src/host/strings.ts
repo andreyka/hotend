@@ -57,6 +57,7 @@ export const H = {
     ollamaPlaceholder: "The name of a model you have pulled",
     suggestions: "Suggestions",
     listFrom: (date: string, source: string) => `Suggestions as of ${date}, from ${source}.`,
+    reviewerOnlyFrom: (models: string, date: string, source: string) => `${models}: as of ${date}, from ${source}.`,
     key: "API key",
     keyPlaceholder: "Paste your key",
     save: "Save",

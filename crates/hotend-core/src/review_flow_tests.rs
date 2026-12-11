@@ -501,6 +501,102 @@ async fn a_review_stops_at_the_ceiling_its_time_limit_and_when_its_caller_goes()
     assert!(review::stored(store, &project, version).unwrap().is_none());
 }
 
+/// The request for Gemini 4 Neon goes to Google alone, with the thinking level and the room
+/// the core gives it; a blocked answer is told as the model's refusal.
+#[tokio::test]
+async fn gemini_4_neon_reviews_with_its_own_limits_and_its_refusal_is_said_plainly() {
+    let test = "gemini_4_neon_reviews_with_its_own_limits_and_its_refusal_is_said_plainly";
+    let Some(runtime) = sandboxed_python(test).await else {
+        return;
+    };
+    const REVIEWER_KEY: &str = "sk-reviewer-key-for-tests";
+    let tmp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecretStore::default());
+    secrets
+        .set(
+            &provider_key_name(ProviderKind::Anthropic),
+            Secret::new(KEY),
+        )
+        .unwrap();
+    let upstream = spawn_upstream().await;
+    let config = CoreConfig {
+        data_dir: Some(tmp.path().to_path_buf()),
+        agent: Some(AgentCommand::python_module(&runtime)),
+        runtime: Some(runtime),
+        agent_limits: AgentLimits::default(),
+        ..CoreConfig::default()
+    };
+    let store: Arc<dyn SecretStore> = Arc::clone(&secrets) as Arc<dyn SecretStore>;
+    let core = Core::open_with_upstream_for_tests(config, store, &upstream.origin)
+        .await
+        .unwrap();
+    let mut settings = Settings {
+        provider: Some(ProviderSettings {
+            kind: ProviderKind::Anthropic,
+            model: "claude-fable-5-2".into(),
+        }),
+        ..Settings::default()
+    };
+    settings.review.provider = Some(ProviderSettings {
+        kind: ProviderKind::Google,
+        model: review::NEON.into(),
+    });
+    core.settings_set(settings).await.unwrap();
+    let project = core.project_create("phone case").await.unwrap().id;
+    core.model_build(&project, None, CASE, BTreeMap::new(), "")
+        .await
+        .unwrap();
+
+    secrets
+        .set(
+            &provider_key_name(ProviderKind::Google),
+            Secret::new(REVIEWER_KEY),
+        )
+        .unwrap();
+    let event = json!({
+        "candidates": [{"index": 0, "content": {"role": "model", "parts": []},
+                        "finishReason": "SAFETY"}],
+        "modelVersion": review::NEON, "responseId": "r1",
+        "usageMetadata": {"promptTokenCount": 7900, "candidatesTokenCount": 0,
+                          "totalTokenCount": 7900}});
+    upstream.queue(Reply {
+        status: 200,
+        content_type: "text/event-stream",
+        chunks: vec![format!("data: {event}\n\n").into_bytes()],
+    });
+    let shown = core
+        .review_run(&project, 1, &crate::util::new_id())
+        .await
+        .unwrap();
+    assert_eq!(shown.outcome, "refused", "{shown:?}");
+    assert_eq!(
+        shown.lines,
+        [
+            "Reviewer's doubts (gemini-4-neon):",
+            "The model declined to review this version."
+        ]
+    );
+    let seen = upstream.seen();
+    assert_eq!(seen.len(), 1);
+    assert!(
+        seen[0]
+            .path
+            .starts_with("/v1beta/models/gemini-4-neon:streamGenerateContent"),
+        "{}",
+        seen[0].path
+    );
+    assert_eq!(seen[0].headers["x-goog-api-key"], REVIEWER_KEY);
+    let body = String::from_utf8(seen[0].body.clone()).unwrap();
+    assert!(!body.contains(KEY) && !body.contains(REVIEWER_KEY));
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["generationConfig"]["maxOutputTokens"], 16_000);
+    assert_eq!(
+        body["generationConfig"]["thinkingConfig"],
+        json!({"thinking_level": "MEDIUM"})
+    );
+    assert!(body.get("tools").is_none());
+}
+
 /// A reviewer with a provider of its own: without its key nothing is drawn or sent; with it the
 /// one request goes to that provider on its own key, and the designer's is not used.
 #[tokio::test]

@@ -10,8 +10,7 @@ use crate::agent::{CancelHandle, ReviewAnswer, ReviewInput, RunRequest};
 use crate::egress::Effort;
 use crate::engine::{EngineResult, Section, SectionPlane};
 use crate::review::{
-    self, DesignReview, REVIEW_MAX_TOKENS, REVIEW_PROMPT, REVIEW_VIEW_PX, ReviewOffer,
-    ReviewRecord, SECTIONS,
+    self, DesignReview, REVIEW_PROMPT, REVIEW_VIEW_PX, ReviewOffer, ReviewRecord, SECTIONS,
 };
 use crate::settings::Settings;
 use crate::store::NewAudit;
@@ -128,7 +127,7 @@ impl Core {
     /// [`review::REVIEWS_PER_DAY`] reviews may have started on this installation in the last
     /// 24 hours ([`review::ceiling`]). One request: the version's pictures and text as
     /// [`review::input_text`] builds them, the fixed instructions, effort medium, at most
-    /// [`REVIEW_MAX_TOKENS`] tokens out. The answer is read strictly and kept as an audit
+    /// [`review::limits_of`] tokens out. The answer is read strictly and kept as an audit
     /// entry; a review that could not run (reviews off, no pictures, the agent failed) or
     /// was stopped (its time limit, `run_cancel`, its project closed) keeps nothing but the
     /// record that it started. Nothing of it changes the job, its checks or the
@@ -270,6 +269,7 @@ impl Core {
                 Some(Effort::Medium),
             )
             .await?;
+        let (max_tokens, thinking_level) = review::limits_of(provider.kind, &provider.model);
         let request = RunRequest {
             run_id: run_id.clone(),
             project_id: project_id.clone(),
@@ -284,12 +284,13 @@ impl Core {
             research: Value::Null,
             research_tools: false,
             web: None,
-            max_output_tokens: REVIEW_MAX_TOKENS.min(grant.max_output_tokens),
+            max_output_tokens: max_tokens.min(grant.max_output_tokens),
             brief: None,
             review: Some(ReviewInput {
                 instructions: REVIEW_PROMPT.to_owned(),
                 text,
                 images,
+                thinking_level,
             }),
             pictures: crate::agent::RunPictures::default(),
             fix: false,

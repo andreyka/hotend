@@ -7,6 +7,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CoreContext, HostProvider, PendingContext } from "@/host/core-context";
+import { AiSection, firstModel } from "@/host/sections";
 import { DesignReviews } from "@/host/Settings";
 import { H } from "@/host/strings";
 import { chatLock } from "@/hotend/chats";
@@ -363,6 +364,39 @@ describe("the reviewer in the settings", () => {
       await settled();
     });
     expect(saved()).toMatchObject({ provider: null, fix_rounds: 2 });
+  });
+
+  it("offers Gemini 4 Neon to the reviewer alone, with the day its name was read", async () => {
+    const { saved } = await settingsWith({ provider: { kind: "google", model: "gemini-2.5-pro" }, fix_rounds: 3, about: [] });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: H.ai.suggestions }));
+      await settled();
+    });
+    expect(screen.getByTestId("reviewer-only-source").textContent).toContain("gemini-4-neon: as of December 10, 2026, from Google's public documentation");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "gemini-4-neon" }));
+      await settled();
+    });
+    expect(saved().provider).toEqual({ kind: "google", model: "gemini-4-neon" });
+    cleanup();
+    // The designer's own list does not know it.
+    render(
+      <CoreContext value={cableBoxClient({ provider_key_status: vi.fn(() => Promise.resolve(true)) } as unknown as Partial<CoreClient>)}>
+        <PendingContext value={standInPending({})}>
+          <HostProvider>
+            <AiSection value={{ kind: "google", model: "gemini-2.5-pro" }} onChange={vi.fn()} scripted={false} />
+          </HostProvider>
+        </PendingContext>
+      </CoreContext>,
+    );
+    await act(async () => {
+      await settled();
+      fireEvent.click(screen.getByRole("button", { name: H.ai.suggestions }));
+      await settled();
+    });
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).not.toContain("gemini-4-neon");
+    expect(firstModel("google")).not.toBe("gemini-4-neon");
+    expect(firstModel("google", true)).toBe("gemini-4-neon");
   });
 
   it("says that a local designer cannot review, and shows nothing more when it is off", async () => {

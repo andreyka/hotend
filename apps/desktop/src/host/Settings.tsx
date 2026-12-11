@@ -193,7 +193,7 @@ export function DesignReviews() {
               value={own === null ? "same" : "another"}
               onChange={(which) => {
                 if ((own === null) === (which === "same")) return;
-                choose(which === "same" ? null : { kind: first, model: firstModel(first) });
+                choose(which === "same" ? null : { kind: first, model: firstModel(first, true) });
               }}
               segments={[
                 { value: "same", label: H.reviews.same },
@@ -202,7 +202,7 @@ export function DesignReviews() {
             />
           </Row>
           {own !== null ? (
-            <AiSection value={own} onChange={choose} scripted={false} kinds={REVIEWER_KINDS} testId="reviewer-model" />
+            <AiSection value={own} onChange={choose} scripted={false} kinds={REVIEWER_KINDS} testId="reviewer-model" reviewer />
           ) : designer?.kind === "ollama" ? (
             <p className="t-ui max-w-[68ch]" data-testid="reviewer-local">
               {H.reviews.localDesigner}

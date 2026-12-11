@@ -808,6 +808,7 @@ impl Core {
                 instructions: camera_check::CAMERA_CHECK_PROMPT.to_owned(),
                 text: text.to_owned(),
                 images,
+                thinking_level: None,
             }),
             pictures: crate::agent::RunPictures::default(),
             fix: false,

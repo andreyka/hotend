@@ -46,6 +46,25 @@ pub const DOUBT_CHARS: usize = 200;
 pub const MAX_INPUT_TEXT: usize = 14_000;
 /// The most output tokens of a review, thinking included.
 pub const REVIEW_MAX_TOKENS: u64 = 8_000;
+/// The model Google documents as Gemini 4 Neon (its public documentation, read on December 10,
+/// 2026). It takes a thinking level and no thinking budget, and needs a paid key. Nobody has
+/// reviewed a part with it in Hotend yet ([`UNTRIED`]).
+pub const NEON: &str = "gemini-4-neon";
+/// The most output tokens of a review by [`NEON`], thinking included.
+pub const NEON_MAX_TOKENS: u64 = 16_000;
+/// Said beside a reviewer's model Hotend was never run with.
+pub const UNTRIED: &str = "Hotend has not tried this model yet.";
+
+/// What a review's request asks of a model: the most output tokens, thinking included, and the
+/// thinking level for a model that is told one. Every other model decides on its thinking.
+pub fn limits_of(provider: ProviderKind, model: &str) -> (u64, Option<&'static str>) {
+    if provider == ProviderKind::Google && model == NEON {
+        (NEON_MAX_TOKENS, Some("medium"))
+    } else {
+        (REVIEW_MAX_TOKENS, None)
+    }
+}
+
 /// The input tokens a review is priced at: at most six pictures of [`REVIEW_VIEW_PX`] px
 /// (about 790 tokens each by the provider's own count) and the bounded text with the
 /// instructions; typical and most.
@@ -960,8 +979,9 @@ pub fn cost_sentence(provider: ProviderKind, model: &str) -> String {
     let Some((_, input, output)) = price else {
         return format!(
             "Hotend does not know the price of {model_words}: one review sends about {} tokens \
-             and receives at most {REVIEW_MAX_TOKENS}, paid to {} on your key.",
+             and receives at most {}, paid to {} on your key.",
             INPUT_TOKENS[1],
+            limits_of(provider, model).0,
             provider_name(provider)
         );
     };

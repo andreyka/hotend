@@ -25,6 +25,10 @@ TEXT = "Kind: case.\nPictures: iso, top; section XZ and section YZ through the c
 ANSWER = '{"findings": [{"row": "general", "kind": "risk", "doubt": "It sags", "where": "iso"}]}'
 
 
+GOOGLE = {"kind": "google", "model": "gemini-4-neon",
+          "base_url": "https://generativelanguage.googleapis.com"}
+
+
 def params(**overrides: Any) -> dict[str, Any]:
     value = {
         "run_id": "run-1",
@@ -124,6 +128,52 @@ def test_a_refusal_and_a_cut_answer_come_back_with_their_finish(stop: str, finis
     assert "error" not in result
 
 
+def google_answer(text: str | None, finish: str | None, blocked: str | None = None) -> LlmReply:
+    """One streamed Gemini answer; `blocked` is the reason the prompt itself was refused."""
+    event: dict[str, Any] = {"modelVersion": "gemini-4-neon", "responseId": "resp-1",
+                             "usageMetadata": {"promptTokenCount": 7900, "candidatesTokenCount": 40,
+                                               "totalTokenCount": 7940}}
+    if blocked:
+        event["promptFeedback"] = {"blockReason": blocked}
+    else:
+        parts = [{"text": text}] if text else []
+        event["candidates"] = [{"index": 0, "content": {"role": "model", "parts": parts},
+                                "finishReason": finish}]
+    return LlmReply(chunks=[sse(event)])
+
+
+def test_gemini_gets_the_thinking_level_and_no_budget_or_sampling_values():
+    result, channel = asyncio.run(review(
+        lambda _: google_answer(ANSWER, "STOP"), provider=GOOGLE, thinking_level="medium",
+        max_output_tokens=16_000))
+    assert result["text"] == ANSWER and result["finish_reason"] == "stop", result
+    assert result["usage"]["input_tokens"] == 7900
+    [request] = channel.llm_requests
+    assert "gemini-4-neon:streamGenerateContent" in request["path"]
+    body = json.loads(request["body"])
+    config = body["generationConfig"]
+    assert config["maxOutputTokens"] == 16_000
+    # Google's own client library writes the fields inside this one with underscores.
+    assert config["thinkingConfig"] == {"thinking_level": "MEDIUM"}
+    for name in ("thinkingBudget", "thinking_budget", "temperature", "topP", "topK", "seed"):
+        assert name not in json.dumps(body), name
+    assert config.get("candidateCount", 1) == 1
+    assert "tools" not in body
+    # Without a level nothing is said of thinking.
+    _, channel = asyncio.run(review(lambda _: google_answer(ANSWER, "STOP"), provider=GOOGLE))
+    assert "thinking" not in json.dumps(json.loads(channel.llm_requests[0]["body"])).lower()
+
+
+@pytest.mark.parametrize(("finish", "blocked"), [
+    ("SAFETY", None), ("PROHIBITED_CONTENT", None), ("RECITATION", None),
+    (None, "PROHIBITED_CONTENT")])
+def test_a_refusal_of_gemini_comes_back_as_one(finish: str | None, blocked: str | None):
+    result, _ = asyncio.run(review(lambda _: google_answer(None, finish, blocked),
+                                   provider=GOOGLE, thinking_level="medium"))
+    assert result.get("finish_reason") == "content_filter", result
+    assert result["text"] == "" and "error" not in result
+
+
 def test_a_provider_error_and_a_refusal_by_the_core_are_errors_sent_once():
     case = PROVIDERS["anthropic"]
     calls: list[int] = []
@@ -173,6 +223,9 @@ def test_cancel_ends_the_review():
     {"images": [{"name": "iso", "png_b64": PNG_B64, "path": "/etc/passwd"}]},
     {"provider": {"kind": "elsewhere", "model": "m", "base_url": "https://x"}},
     {"egress_token": ""},
+    {"thinking_level": "medium"},
+    {"provider": GOOGLE, "thinking_level": "endless"},
+    {"provider": GOOGLE, "thinking_level": 4},
 ])
 def test_unusable_review_params_are_refused_before_anything_is_sent(change: dict[str, Any]):
     async def scenario() -> None:

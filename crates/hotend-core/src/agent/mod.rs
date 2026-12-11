@@ -245,6 +245,8 @@ pub struct ReviewInput {
     pub instructions: String,
     pub text: String,
     pub images: Vec<(String, Vec<u8>)>,
+    /// The thinking level for a model that is told one ([`crate::review::limits_of`]).
+    pub thinking_level: Option<&'static str>,
 }
 
 /// The result of `review.run`: the answer as it came, or why there is none. The core reads it
@@ -682,6 +684,9 @@ async fn run_loop(
                 "max_output_tokens": request.max_output_tokens,
             }
         });
+        if let Some(level) = review.thinking_level {
+            run_message["params"]["thinking_level"] = json!(level);
+        }
     }
     let run_message = run_message.to_string();
     let _ = to_child.send(run_message).await;

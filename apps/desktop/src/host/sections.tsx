@@ -68,9 +68,12 @@ export function EffortRow({
   );
 }
 
-/** The first suggestion of a provider, or nothing for Ollama. */
-export function firstModel(kind: ProviderKind): string {
-  return PROVIDERS[kind].models[0] ?? "";
+const REVIEWER_ONLY = providerData.reviewer_only.models as Partial<Record<ProviderKind, string[]>>;
+
+/** The first suggestion of a provider, or nothing for Ollama. The reviewer is also offered
+ *  models that are for it alone, before the others. */
+export function firstModel(kind: ProviderKind, reviewer = false): string {
+  return (reviewer ? REVIEWER_ONLY[kind]?.[0] : undefined) ?? PROVIDERS[kind].models[0] ?? "";
 }
 
 /** A row of a settings form: a label column of 96 px, then the control. */
@@ -314,6 +317,7 @@ export function AiSection({
   onKeySaved,
   kinds = KINDS,
   testId = "ai-section",
+  reviewer = false,
 }: {
   value: ProviderSettings;
   onChange(next: ProviderSettings): void;
@@ -326,6 +330,8 @@ export function AiSection({
   /** The providers to choose from: all, or those the reviewer can use. */
   kinds?: ProviderKind[];
   testId?: string;
+  /** The choice of the reviewer's model: with the models offered to it alone. */
+  reviewer?: boolean;
 }) {
   // The field follows the stored model until somebody types in it.
   const [model, setModel] = useState(value.model);
@@ -334,7 +340,8 @@ export function AiSection({
     setFollowed(value.model);
     setModel(value.model);
   }
-  const suggestions = PROVIDERS[value.kind].models;
+  const onlyReviewer = (reviewer ? REVIEWER_ONLY[value.kind] : undefined) ?? [];
+  const suggestions = [...onlyReviewer, ...PROVIDERS[value.kind].models];
   const commit = (text: string) => {
     const next = text.trim();
     if (next !== value.model) onChange({ kind: value.kind, model: next });
@@ -347,7 +354,7 @@ export function AiSection({
           label={H.ai.provider}
           value={value.kind}
           onChange={(kind) => {
-            if (kind !== value.kind) onChange({ kind, model: firstModel(kind) });
+            if (kind !== value.kind) onChange({ kind, model: firstModel(kind, reviewer) });
           }}
           segments={kinds.map((kind) => ({ value: kind, label: H.providers[kind] }))}
         />
@@ -400,6 +407,11 @@ export function AiSection({
                   </MenuItem>
                 ))}
                 <p className="t-caption max-w-[300px] px-2 pt-1.5 pb-1 text-app-text-2">{H.ai.listFrom(providerData.taken, providerData.source)}</p>
+                {onlyReviewer.length > 0 ? (
+                  <p className="t-caption max-w-[300px] px-2 pb-1 text-app-text-2" data-testid="reviewer-only-source">
+                    {H.ai.reviewerOnlyFrom(onlyReviewer.join(", "), providerData.reviewer_only.taken, providerData.reviewer_only.source)}
+                  </p>
+                ) : null}
               </MenuContent>
             </Menu>
           ) : null}

@@ -252,6 +252,14 @@ fn the_settings_say_what_a_review_costs_and_the_daily_limits() {
         lines[0].starts_with("Hotend does not know the price of m"),
         "{lines:?}"
     );
+    // Gemini 4 Neon: not tried, no price, and more room for its thinking.
+    let lines = about(&with(json!({"kind": "google", "model": "gemini-4-neon"})));
+    assert_eq!(lines[0], "Hotend has not tried this model yet.");
+    assert!(
+        lines[1].starts_with("Hotend does not know the price of gemini-4-neon")
+            && lines[1].contains("receives at most 16000, paid to Google"),
+        "{lines:?}"
+    );
     assert!(about(&with(json!({"kind": "ollama", "model": "m"}))).is_empty());
     assert!(about(&Settings::default()).is_empty());
     // The first start page has no reviewer to ask about yet: it names the same limits itself.

@@ -439,14 +439,19 @@ pub fn about(settings: &Settings) -> Vec<String> {
     let Some(reviewer) = review::reviewer(settings) else {
         return Vec::new();
     };
-    vec![
-        review::cost_sentence(reviewer.kind, &reviewer.model),
-        format!(
-            "In 24 hours Hotend starts at most {} reviews and {FIX_RUNS_PER_DAY} answers of the \
-             designer to them.",
-            review::REVIEWS_PER_DAY
-        ),
-    ]
+    let untried =
+        reviewer.kind == crate::egress::ProviderKind::Google && reviewer.model == review::NEON;
+    let mut lines: Vec<String> = untried
+        .then(|| review::UNTRIED.to_owned())
+        .into_iter()
+        .collect();
+    lines.push(review::cost_sentence(reviewer.kind, &reviewer.model));
+    lines.push(format!(
+        "In 24 hours Hotend starts at most {} reviews and {FIX_RUNS_PER_DAY} answers of the \
+         designer to them.",
+        review::REVIEWS_PER_DAY
+    ));
+    lines
 }
 
 /// The cycle in progress in a project, for a window that opens it meanwhile.

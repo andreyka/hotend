@@ -8,6 +8,7 @@ Guarantees:
   core reads it.
 - The result is `{"text", "finish_reason", "usage"}`, or `{"error", "usage"}` when the
   request was refused by the core or failed at the provider. It never raises for either.
+- A `thinking_level` goes to a Google model as it is named; without one the model decides.
 - `cancel()` ends it with `{"error": "cancelled", "cancelled": true, "usage": {}}`.
 - Nothing here logs the instructions, the text, a picture or the answer.
 """
@@ -31,6 +32,7 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.settings import ModelSettings
 
 from .channel import Channel, ChannelClosed
 from .providers import (
@@ -86,6 +88,10 @@ def _images(value: Any) -> list[tuple[str, bytes]]:
     return out
 
 
+#: The thinking levels the core may ask of a Google model that takes one.
+THINKING_LEVELS = ("low", "medium", "high")
+
+
 class ReviewSession:
     """One review. Build it from the `review.run` params, then await `run()`."""
 
@@ -101,6 +107,16 @@ class ReviewSession:
         self._images = _images(params.get("images"))
         self._settings = model_settings(params.get("max_output_tokens"))
         provider = params.get("provider")
+        level = params.get("thinking_level")
+        if level is not None:
+            google = isinstance(provider, dict) and provider.get("kind") == "google"
+            if level not in THINKING_LEVELS or not google:
+                raise BadRunParams("`thinking_level` must be one of "
+                                   f"{THINKING_LEVELS}, for a Google model")
+            # The level alone: these models take no thinking budget, and their thinking is
+            # not asked for.
+            self._settings = ModelSettings(**{  # type: ignore[typeddict-item]
+                **self._settings, "google_thinking_config": {"thinking_level": level.upper()}})
         if not isinstance(provider, dict):
             raise BadRunParams("`provider` must be an object")
         kind = provider.get("kind")
