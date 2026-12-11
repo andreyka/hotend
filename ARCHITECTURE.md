@@ -231,11 +231,16 @@ sequenceDiagram
    a chat writes nothing. The core's active chat is the one last made, used or changed: a
    message, an edit, a revert or a restore in a chat makes it the active one. A run's events carry its chat, and the window shows the stream in that chat only.
    The command line acts in the active chat unless `--chat` names another.
-7. **Design review, optional.** On the person's click, after their agreement, the core sends
-   one request with no tools to the person's own model: pictures and sections of the version,
-   the use contract's rows and the person's own messages, nothing else of the project. The
-   answer is read strictly as a short list of doubts; they change no check, row or gate. The
-   core starts at most 20 in 24 hours on one installation.
+7. **The reviewer.** After a message of the person that made a new version, and when Hotend's
+   own checks pass and the exported files match the design, the core runs a cycle
+   (`review_cycle.rs`, `core/cycle_ops.rs`): one request with no tools to the reviewer's model
+   with pictures and sections of the version, the use contract's rows, the measured sizes and
+   the person's own messages; its doubts then go to the designer in a run without web research
+   and without a tool that slices or proposes a print; and the reviewer looks at what came of
+   it, for at most the rounds the person allows. The answer is read strictly as a short list of
+   doubts; they change no check, row or gate. The core, not a model, decides when it ends, and
+   does not keep a version in which a check fails that did not fail before. At most 60 reviews
+   and 45 answers start in 24 hours on one installation.
 
 ## From a part to a print
 

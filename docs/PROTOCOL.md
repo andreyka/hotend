@@ -85,7 +85,9 @@ not ended, the report was taken in at most 120 seconds before (`READING_MAX_AGE_
 session's reports have carried every position that can feed the main nozzle: the AMS list of
 units (`ams.ams`, an empty list included), the nozzle and trays of each regular unit on the
 main nozzle, and the main nozzle's outside holder (`vir_slot` or `vt_tray`). A printer that
-never sends one of these is never read: the stored position, and no warning;
+never sends one of these is never read: the stored position, and no warning. An AMS that is
+unplugged while the session is connected stays listed until the next connection, because the
+printer's later reports may leave it out instead of saying that it is gone;
 otherwise the basis has no `reading` and the plan is the plan of the stored position
 (docs/PRINT_SETTINGS.md, FEED-2). `plan` is the plan as `hotend-settings` writes it (values,
 decisions with their sentences, checklist, data revisions). The record is never read back as
@@ -2533,6 +2535,12 @@ argument, a result or a model's text.
   `stop_reason: "error"`.
 - `stop_reason` `error` always comes with `error` (a text for the user) and the `history` that
   was passed in. `cancelled` returns the conversation as far as it got, with the user's message.
+- A run that is stopped can leave a tool call without its result, which a provider refuses at
+  the next message. Such a call is answered by Hotend, marked as Hotend's own words: the run was
+  stopped, and the call may or may not have been carried out. No result is invented and no
+  argument repeated. The agent does this for the history a stopped run returns and, in memory
+  only, for an older history that was stored without it, so a conversation that was stopped goes
+  on. A history is stored only when a run is kept, as after every run.
 - `usage` is `{requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
   tool_calls}` for the run.
 - `user_message.attachments` are not read yet.
@@ -2629,32 +2637,40 @@ The same process serves one `review.run` instead of an `agent.run`
 (`hotend_agent/review.py`): one streamed model request through the egress, with no tools, no
 tool choice, no output format and no history. Params: `run_id`, `provider {kind, model,
 base_url}`, `egress_token`, `max_output_tokens`, `instructions` (the system prompt, at most
-8 000 characters), `text` (at most 16 000) and `images`, a list of at most 8 `{name,
-png_b64}` (PNG, at most 2 MiB each; a name is letters and spaces, at most 24). The one user
-message is the text, then for each picture `Picture: <name>` and the picture. Anything else
+8 000 characters), `text` (at most 20 000), `images`, a list of at most 8 `{name,
+png_b64}` (PNG, at most 2 MiB each; a name is letters and spaces, at most 24), and optionally
+`thinking_level` (`low`, `medium` or `high`, for a Google model only; it is sent as
+`thinkingConfig` with the level and nothing else). The one user message is the text, then for
+each picture `Picture: <name>` and the picture. Anything else
 is refused (-32602, exit 2), and so is a review in scripted mode. The result is `{text,
 finish_reason, usage}`, or `{error, usage}` when the egress refused the request or the
-provider failed; `agent.cancel` ends it with `{error: "cancelled", cancelled: true}`. The
+provider failed; a prompt or an answer that Google blocks has the finish reason
+`content_filter`. `agent.cancel` ends it with `{error: "cancelled", cancelled: true}`. The
 process judges nothing of the answer and logs none of the instructions, text, pictures or
 answer; a `tool.call` during a review is refused by the core.
 
 The core sends (`review::input_text`, `review::views_for`): the fixed, pinned instructions
 (`crates/hotend-core/src/review_prompt.txt`, whose SHA-256 a test pins), effort `medium`,
-at most 8 000 output tokens, and only the version itself and what the maker asked for: the
+at most 8 000 output tokens (`review::limits_of`: for Google's `gemini-4-neon` 16 000, thinking
+included, with the thinking level `medium`), and only the version itself and what the maker
+asked for: the
 contract's kind, its card, the use contract's rows as `purpose::use_table` states them, then
-under "What the maker asked (their own words, quoted data):" the person's own messages of
+under "The goal, in the maker's own words (quoted data):" the person's own messages of
 the version's chat sent before the version was built, and of each chat on the chain it came
 from those sent up to the creation of the version the next chat started from
 (`Store::asked_entries`, `review::maker_asked`: the first always, then
 the newest that fit, 4 000 characters in all, one quoted plain line each, and how many
-between them were left out), the checks' names and outcomes, the parameters, then the card's
+between them were left out), what was measured in the exported STEP and 3MF files when they
+were read back, the checks' names and outcomes, the parameters, then the card's
 views at 768 x 768 pixels and two sections, `section XZ` (seen from the front, at the middle
 in y) and `section YZ` (seen from the left, at the middle in x). Never the assistant's
-replies, tool results or research notes, the project's name, notes, script or files, a
+replies (but see below), tool results or research notes, the project's name, notes, script or files, a
 message newer than the version (so a version's input stays the same), and nothing kept
-beside the project (a test with a marker in each checks that). The whole text is at most
-14 000 characters. The core reads
-the answer strictly: `{"findings": [{row, kind, doubt, where}]}` (an optional code fence
+beside the project (a test with a marker in each checks that). This text is at most
+14 000 characters. A later round of a cycle adds the earlier doubts, numbered, each round with
+what the designer answered to it, quoted, at most 4 000 characters, the newest rounds that fit.
+The core reads the answer strictly: `{"verdict", "findings": [{row, kind, doubt, why, where,
+again}]}` (an optional code fence
 around it, no other key), at most 8 findings, a doubt at most 200 characters; `row` is a
 characteristic's id, `caveat:<id>` or `general` (an unknown row becomes `general`), `kind`
 one of the card's finding kinds, `where` one of the pictures' names or dropped. The outcome
@@ -3753,7 +3769,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `print_project_deliver` | a `&ConfirmationAuthority`, `project_export_id`, `shown` | `EditableProject` as handed over; refused (`project_stale`) when the plate's print plan changed since the review, and (`delivery_failed`, "review the project again") when the review text said that nothing opens the project and the opener now would, or the other way round |
 | `audit_log` | `project_id: Option`, `limit` | `Vec<AuditEntry {id, at_ms, project_id, run_id, kind, name, args_sha256, outcome, detail}>`, newest first; without a project, every entry |
 | `timeline_get` | `project_id` | `Timeline {project_id, rows: [{seq, run_id, version, kind, name, auto, ok, start_ms, duration_ms, at_ms}], dropped}`, oldest first. The core records, per project (store migration 7, `store/timeline.rs`): each agent run (`run`, from where the person's wait begins, at the top of `message_send`, to its end) and the model's own first text (`first_text`, a point; a notice of the job runner, such as a restarted worker, is not it); every tool call (`tool`, `auto` for the look review's views), named by the core's own registry, and `other` for a name that is not in it, so no string an agent wrote is kept; each engine worker job (`job`, by its operation) and the phases the worker timed (`phase`: `import`, `model`, `build`, `checks`, `tessellation`, `render`, `export`, `prepare`, `references`); `prepare`, `plan`, `slice`, the slicer's `proof`, the review's `gcode_check` and a queued `proposal`. Durations come from a monotonic clock; `at_ms` is a wall-clock label only; `start_ms` is the offset from the start of the step's run (a phase gets its job's start; `null` outside a run). A tool call abandoned when its run is stopped leaves no tool step; a proof step exists only for a slice that succeeded. A run's clock is kept only while the run lasts (at most 32 at once, the oldest dropped first) and is forgotten when its start fails. A row holds identifiers, those closed-list words, two flags and numbers: no message text, code, path, argument or key. At most 5,000 rows per project are kept; older ones are deleted and counted in `dropped`. A write that fails is counted and never fails its caller. Not shown in the window |
-| `settings_get` | | `Settings {provider: Option<{kind, model}>, printer_id, material: {id, family, density_g_cm3}, max_turns, slicer_executables: {kind: path}, plate_type: Option<id>, effort, handoff_folder: Option<path>, previews, previews_chosen, camera: {enabled, ai_check, ai_checks_per_print, offer_dismissed}}`. `camera` is the printer's camera: `enabled` is false until the person sets the camera up, `ai_check` (whether stills taken during a print go to the person's model for a look) is true by default, `ai_checks_per_print` is 3, 5 or 10 (5 by default; any other number is refused), and `offer_dismissed` says the person closed the offer to set the camera up. Settings saved by an older build have no `camera` and read as these defaults. `previews` is where a sliced file's plate previews come from once the person chose (`previews_chosen`, set only by the setting command, `hotend settings set --previews`; the window's `settings_set` keeps the core's `previews` and `previews_chosen` whatever it sends; settings are stored whole, so a stored `slicer` alone cannot tell a choice from the old default): `slicer` (only what the slicer drew; the Linux Bambu Studio draws none headless, its GLFW being built for Wayland only) or `hotend_made`. Until the person chooses, `hotend_made` is used whatever `previews` says (`Settings::previews_effective`). With `hotend_made`, when the slicer drew no `Metadata/plate_<n>.png`, the plate's thumbnails from the layout (section 3.5, "Plate thumbnails"; `prepare/plates/<n>/thumbnails/`) are put into the sliced file as they are, before it is hashed, checked and proven; a layout made before the thumbnails has only `prepare/plates/<n>/views/iso.png` and `top.png`, which are then scaled to Bambu Studio's sizes instead. A picture the slicer drew is never replaced. The slice carries the warning `hotend_made_previews`, and a slice made so has a profile hash of its own (and another for each thumbnail colour). Every slice record's job carries the `previews` it was made with, so that the window can mark a slice made without Hotend-made previews while they are on as outdated ("Sliced before Hotend drew plate previews."); a record without the field counts as made with them only when it carries that warning. `plate_type` is the build plate on the printer (`cool`, `textured-pei`, `high-temp`, `engineering`); `null` until the person chooses one, and there is no default. `handoff_folder` is the folder a Bambu Connect hand-off places the checked file in (an absolute path; under WSL a folder on a Windows drive, required for a hand-off; elsewhere `null` means `<data-dir>/handoff`). Under WSL and on Windows its Windows path must hold no comma: Windows explorer, which opens a handed-off project, reads a comma in its argument as the end of the path, so such a folder is refused (`HandOffPathError::Comma`, `handoff_folder`). `effort` (`low`, `medium`, `high`, `xhigh`, `max`; `high` when the saved settings name none) is how much the model may think and spend on one answer. The egress writes it as `output_config.effort` into each generating request of an Anthropic run whose model Anthropic documents as accepting that level (the table in `crates/hotend-core/src/egress/effort.rs`, which the window's `providers.json` repeats and a test compares). For any other model name, for token counting and for every other provider the request carries no effort field and the provider's default applies; the agent cannot choose the level: an `output_config.effort` the agent wrote is removed from every request before anything is written (the rest of `output_config` stays; an `output_config` that held nothing else is removed whole rather than sent empty) |
+| `settings_get` | | `Settings {provider: Option<{kind, model}>, printer_id, material: {id, family, density_g_cm3}, max_turns, slicer_executables: {kind: path}, plate_type: Option<id>, effort, handoff_folder: Option<path>, previews, previews_chosen, camera: {enabled, ai_check, ai_checks_per_print, offer_dismissed}}`. `camera` is the printer's camera: `enabled` is false until the person sets the camera up, `ai_check` (whether stills taken during a print go to the person's model for a look) is true by default, `ai_checks_per_print` is 3, 5 or 10 (5 by default; any other number is refused), and `offer_dismissed` says the person closed the offer to set the camera up. Settings saved by an older build have no `camera` and read as these defaults. `review {provider: Option<{kind, model}>, automatic: Option<bool>, fix_rounds, withdrawn, about}` is the design reviewer ("The design review" below): `provider` is `null` for the designer's own model; `automatic` is `null` until the person says, which means on, unless they had turned design reviews off in an earlier build (`withdrawn`); `fix_rounds` is 0 to 5 (3 by default). `withdrawn` and `about` (what one review costs and the limits of a day, one sentence each) are filled in by the core when the settings are read, never stored, and dropped when sent; so are the `acknowledged_...` fields of an earlier build. The window writes the rest like the designer's provider: to whom the reviewer sends is a setting the window can change, without a dialog. `previews` is where a sliced file's plate previews come from once the person chose (`previews_chosen`, set only by the setting command, `hotend settings set --previews`; the window's `settings_set` keeps the core's `previews` and `previews_chosen` whatever it sends; settings are stored whole, so a stored `slicer` alone cannot tell a choice from the old default): `slicer` (only what the slicer drew; the Linux Bambu Studio draws none headless, its GLFW being built for Wayland only) or `hotend_made`. Until the person chooses, `hotend_made` is used whatever `previews` says (`Settings::previews_effective`). With `hotend_made`, when the slicer drew no `Metadata/plate_<n>.png`, the plate's thumbnails from the layout (section 3.5, "Plate thumbnails"; `prepare/plates/<n>/thumbnails/`) are put into the sliced file as they are, before it is hashed, checked and proven; a layout made before the thumbnails has only `prepare/plates/<n>/views/iso.png` and `top.png`, which are then scaled to Bambu Studio's sizes instead. A picture the slicer drew is never replaced. The slice carries the warning `hotend_made_previews`, and a slice made so has a profile hash of its own (and another for each thumbnail colour). Every slice record's job carries the `previews` it was made with, so that the window can mark a slice made without Hotend-made previews while they are on as outdated ("Sliced before Hotend drew plate previews."); a record without the field counts as made with them only when it carries that warning. `plate_type` is the build plate on the printer (`cool`, `textured-pei`, `high-temp`, `engineering`); `null` until the person chooses one, and there is no default. `handoff_folder` is the folder a Bambu Connect hand-off places the checked file in (an absolute path; under WSL a folder on a Windows drive, required for a hand-off; elsewhere `null` means `<data-dir>/handoff`). Under WSL and on Windows its Windows path must hold no comma: Windows explorer, which opens a handed-off project, reads a comma in its argument as the end of the path, so such a folder is refused (`HandOffPathError::Comma`, `handoff_folder`). `effort` (`low`, `medium`, `high`, `xhigh`, `max`; `high` when the saved settings name none) is how much the model may think and spend on one answer. The egress writes it as `output_config.effort` into each generating request of an Anthropic run whose model Anthropic documents as accepting that level (the table in `crates/hotend-core/src/egress/effort.rs`, which the window's `providers.json` repeats and a test compares). For any other model name, for token counting and for every other provider the request carries no effort field and the provider's default applies; the agent cannot choose the level: an `output_config.effort` the agent wrote is removed from every request before anything is written (the rest of `output_config` stays; an `output_config` that held nothing else is removed whole rather than sent empty) |
 | `settings_set` | `Settings` | nothing; refused (`invalid_input`) for an unknown printer, a limit out of range, a slicer path that is not absolute or a `plate_type` that is not a short lower-case id. `Settings.research` (`ResearchSettings`, docs/WEB_RESEARCH.md section 4) holds, besides the limits, `source` (`built_in` default, `keenable`, `tavily`, `off`), `acknowledged_at_ms` and `acknowledged_source` (the source the agreement was given for; `null` with an agreement from before sources existed means `built_in`; `off` is refused). `settings_set` never writes the agreement: the stored `acknowledged_at_ms` and `acknowledged_source` are kept whatever is sent (only `research_consent` / `research_consent_for` change them); a `source` changed here is therefore `needs_consent`. The desktop shell keeps the core's research settings whatever the window sends. The window sends whole settings, but never its own older copy: before each save it reads them with `settings_get` and changes only the fields the person changed, so a value set elsewhere meanwhile (the command line) is kept |
 | `handoff_folder_check` | `folder` | nothing; refused (`handoff_folder`, with the reason) when the folder could not be used as the hand-off folder on the host set with `set_handoff_host`, as `handoff_status` would report it once the settings named it. Nothing is saved: a caller checks a candidate before it writes the settings |
 | `provider_key_set` | `ProviderKind`, the key | nothing; write-only |
@@ -3980,8 +3996,10 @@ streams; the job runner's notices inside a run are among them), and `{"channel":
 "job": PrintJob}`, `{"type": "phase", "phase", "headline"}`, `{"type": "progress", "percent",
 "remaining_minutes"}`, `{"type": "problem", "problem": {message, raw_code, meaning, blocking,
 help_url}}`, `{"type": "camera_look", "sha256", "look"}` (a look of the camera's AI check that
-is not `fine`; `look` as in `print_camera_pictures`), and `{"channel": "version_files",
-"project_id", "version"}` when the exported files of a version were read back. A receiver that falls behind loses old events; `print_status` always has the
+is not `fine`; `look` as in `print_camera_pictures`), `{"channel": "version_files",
+"project_id", "version"}` when the exported files of a version were read back, and
+`{"channel": "review_cycle", "project_id", "chat_id", "cycle_id", "step"}` for each step of the
+builder and reviewer cycle (section 8.2). A receiver that falls behind loses old events; `print_status` always has the
 current state.
 
 **Exported files read back.** The long-lived cores (the window, `hotend chat`;
@@ -3992,6 +4010,8 @@ seconds. It is stopped when the person builds or sends a message, and taken up a
 that. It never delays a version, makes no model request and uses no network. The row is kept
 as `readback.json`, `version_get` gives it as the last of the result's `checks`, and the window
 shows it in the Proof list. A read-back that could not run says nothing about the files: no row.
+The row is what the Hotend that wrote it found. A version that has one is not read again, also
+not by a later Hotend.
 A command that does one thing and ends starts none by itself; `Core::files_read_back` asks for
 one.
 
@@ -4577,33 +4597,31 @@ facade methods, none reachable from a tool; the window's part is in section 8.3:
 
 #### The design review
 
-A second look at a version by the person's own model, on their click, each time
+A second look at a version by the reviewer's model: the designer's own model in a conversation
+of its own, or another one the person chose (`settings.review.provider`). It runs in the cycle
+below, and on the person's click in the Print review
 (`crates/hotend-core/src/review.rs`, `core/review_ops.rs`; the request is section 5.3).
 Its doubts are another model's words: they mark nothing as checked, change no row, check or
 gate, and stop no print.
 
-- Offered for a provider whose models take pictures (not Ollama). Off until the person
-  agrees in the native dialog (`review_consent(true)`), which names the pictures and views,
-  their own messages in the version's chat and in the chats it came from (not the
-  assistant's replies), the contract's kind and
-  card, the use contract with the state of each row (a state can come from the person's own
-  report of a print), the number of checks and parameters, the provider and model, the cost, that a review
-  runs only when they click Review the design and at most 20 start in 24 hours, that it never
-  marks anything as checked, and that reviews are turned off again in Settings. The agreement is
-  `settings.review {acknowledged_at_ms, acknowledged_provider, acknowledged_model}` and
-  covers that provider and model only; `review_consent(false)` clears it. Both are audited
-  (kind `review_consent`).
-- The cost sentence: for Anthropic's models, from the list prices of December 2026 (per
+- Offered for a provider whose models take pictures (not Ollama). On until the person turns it
+  off in Settings (`settings.review.automatic`); nothing asks before the first review. The
+  first-start page and the chat of the first cycle say once that the reviewer is on, what it
+  sends and that it spends on the person's key. Who turned design reviews off in an earlier
+  build finds the reviewer off.
+- The window offers `gemini-4-neon` for the reviewer only, with the day its name was read in
+  Google's public documentation, and says "Hotend has not tried this model yet."
+- The cost sentence (`settings.review.about`): for Anthropic's models, from the list prices of December 2026 (per
   million tokens in and out: `claude-fable-5-2` 8 and 40 dollars, `claude-opus-5-5` 4 and 20,
   `claude-sonnet-5-5` 2 and 10, `claude-haiku-5-5` 0.10 and 0.50) for 8 000 to 10 000 tokens
-  in and 2 000 to 5 000 out, at most 8 000 out: "One review costs about <low> to <high>, at
+  in and 2 000 to 5 000 out, at most 8 000 out: "One review costs about <low> to <high> cents, at
   most <max>, at Anthropic's list prices of December 2026 for <model>, paid to Anthropic on
   your key." For any other model: "Hotend does not know the price of <model>: one review
-  sends about 10000 tokens and receives at most 8000, paid to <provider> on your key."
-- `review_run(project_id, version, run_id)` refuses without agreement for the provider and
-  model chosen now, and when 20 reviews started on this installation in the last 24 hours
+  sends about 10000 tokens and receives at most <its limit>, paid to <provider> on your key."
+- `review_run(project_id, version, run_id)` refuses while reviews are off, without a key for the
+  reviewer's provider, and when 60 reviews started on this installation in the last 24 hours
   (audit entries of kind `review_start`, of any project and outcome; `review::ceiling`):
-  "Hotend starts at most 20 design reviews in 24 hours on this computer, and <n> started in
+  "Hotend starts at most 60 design reviews in 24 hours on this computer, and <n> started in
   the last 24 hours. The next one is possible in <wait>." `run_id` must be a new UUID. It
   holds the project's run reservation, renders the pictures, records the start (kind
   `review_start`), makes the one request and keeps the result as an audit entry (kind
@@ -4617,18 +4635,71 @@ gate, and stop no print.
   stopped, or took too long.
 - `print_review` carries `design_review` (`DesignReview {outcome, model, at_ms, findings,
   lines, message}`) while the newest stored review's `input_sha256` equals the hash of the
-  version's input as built now, and `review_offer {consented, model}` when a review can be
+  version's input as built now, and `review_offer {consented, model}` (`consented`: reviews are
+  on) when a review can be
   asked for. `lines` are the core's: "Reviewer's doubts (<model>):", then one line per
-  finding (`- <row in words>: "<doubt>" (<kind>[, in <picture>])`, rows first, general last)
+  finding (`- <row in words>: "<doubt>" (<kind>[, in <picture>]) Why: "<why>"`, rows first,
+  general last; a question about the goal as `- a question for you: "<doubt>"`)
   and then "Another model's doubts, not checks: they mark nothing as checked and stop no print.";
   or "The reviewer raised no doubt. That is not a check.", or the outcome's sentence alone.
   `message` (when there are findings) is the text the window shows before the person sends
   it to the assistant themselves; nothing sends it for them.
-- The window shows the lines below the use table, the Review the design button (the consent
-  dialog first while reviews are off) and Ask the assistant about these doubts; Settings, AI
-  model, says whether reviews are on and turns them off. The CLI's review prints the stored
+- The window shows the lines below the use table, the Review the design button while reviews are
+  on, and Ask the assistant about these doubts. The CLI's review prints the stored
   lines only and never runs a review. The native confirmation shows the count only (section
   4.1).
+
+#### The builder and reviewer cycle
+
+After a message of the person that ended normally with a new version, the core lets the
+reviewer look at it, gives its doubts to the designer, and lets it look again at what the
+designer made (`crates/hotend-core/src/review_cycle.rs`, `core/cycle_ops.rs`). The window's core
+does this (`CoreConfig::review_cycle`); the command line starts no cycle.
+
+- **Start.** Never after a slider, an edit, a revert or the cycle's own messages. It needs the
+  reviewer on, a model that can review and its key, no failed check, and no difference between
+  the exported files and the design (they are read back first; a read-back that could not run
+  does not hold it up). Otherwise nothing is sent and the step `waiting
+  {why, line}` says why in one sentence (`failed_checks`, `failed_files`, `no_reviewer`,
+  `no_key`), which the window shows as one quiet line; for `off` it shows nothing.
+- **Steps**, as events of the channel `review_cycle` and, for a window that opens the project
+  meanwhile, in the project's `cycle`: `preparing {version}`, `reviewing {version, round,
+  rounds}`, `fixing {version, round, rounds, doubts, run_id}`, `ended {summary}`. A cycle holds
+  the project as a run does: a message, a new chat or a change of chat is answered `busy` until
+  it ends. A window sends a message typed meanwhile once the cycle has ended.
+- **A round.** The reviewer's doubts go to the designer as a message written by Hotend
+  (`fix_message`), each one a numbered, quoted line, with the words that they are another
+  model's and not the maker's wishes. It is kept under the transcript role `reviewer`, never as
+  the maker's own words. That run has no web research and only the tools of
+  `gateway::tools::FIX_TOOLS`: none that slices, proposes a print or uses the network. A
+  question about what the maker wants (kind `goal`) is never in it: it goes to the maker. A
+  doubt raised again after the designer answered it goes to the maker too.
+- **End**, with a code and one sentence: `nothing_more`, `ask_maker`, `report_only` (no rounds
+  allowed), `explained` (the designer changed nothing and said why), `same_shape`, `same_doubt`,
+  `round_limit`, `worse`, `stopped`, `closed`, `changed` (the maker changed the design
+  meanwhile), `review_failed`, `fix_failed`, `time_limit` (45 minutes), `day_limit` (60 reviews,
+  45 answers of the designer). The chat keeps the summary under the role `review_note`, which no
+  model is sent: the sentence, how many reviews, doubts and answers, what is still in doubt, the
+  questions for the maker and the tokens in and out, with an estimated cost when Anthropic's
+  price of both models is known. Nothing in it says that a part is good, safe, will print or
+  will fit.
+- **Worse.** A version of the designer in which a check fails that did not fail before is not
+  kept, at every end of the cycle itself, a stop and a time-out included: the chat goes back to
+  the version before, the sentence names both and the failed check, and the version stays in the
+  list. What the maker changed meanwhile is theirs: the cycle ends and nothing is taken back.
+- **Stop.** `run_cancel` with the cycle's id stops the review or the designer's run in progress
+  and keeps the chat's version, unless it is worse. The cycle waits at most 20 seconds for that
+  run to end (`STOP_WAIT`) and at most 20 seconds for the files of its version to be read back.
+  A run that does not end in that time is let go: its agent and jobs are ended, the project is
+  free, and the audit has the run with the outcome `let_go`. The window asks the core again
+  when a stop fails, and every 45 seconds while it waits for the end.
+- **After it.** The conversation goes on after a stop (section 5.2, `history`). When the last
+  answer was stopped after it made a version, or its version was not kept, the next message
+  tells the designer which version is the current one. After a change the maker makes by hand,
+  such as a slider or a step back, it is not told.
+- The start and the end are in the audit (kind `review_cycle`), and so is each start of an
+  answer (`review_fix_start`). Nothing resumes a cycle: one that was open when Hotend closed is
+  marked `closed` at the next start, with a line in its chat.
 
 #### Reports of a print
 
@@ -4810,9 +4881,9 @@ section 8 with these differences:
 | `research_source_options`, `research_source_set` | -> `SearchSourceOption[]`; `source` (`built_in`, `keenable`, `tavily`, `off`) -> `Settings`. An agreement given for another source does not cover the new one |
 | `research_consent_ask` | `source` -> `{agreed: bool, options: SearchSourceOption[]}`. Refused with `invalid_input` before any dialog when `source` is not the source chosen in the settings, or is `off`. Otherwise the shell shows the native dialog (title "Agree to web research through <Keenable, Tavily or your AI provider>?", button "Agree", Cancel the default and focused button, the confirming button inert for the first second) whose body is the core's agreement text for that source as written (`research::consent_request`, which names who receives the queries and their host), and calls `research_consent_for(source, true)` only on the confirming button; the core refuses it again if the chosen source changed meanwhile. Cancel, closing the dialog and a dialog that could not be shown record nothing. `research_consent`, `research_consent_for` and `research_set` are no commands of the window; `settings_set` keeps the core's research settings whatever the window sends. `busy` and `not_configured` as for `printer_certificate_check` |
 | `research_consent_withdraw` | -> nothing; `research_consent_for(<chosen source>, false)`, which ends any agreement |
-| `review_consent_ask` | `projectId`, `version` -> `{agreed: bool}`. Refused before any dialog with `not_configured` when no provider is chosen or the shell cannot draw dialogs, and with `invalid_input` for a provider reviews are not offered for. Otherwise the shell shows the native dialog (title "Turn on design reviews?", button "Turn on reviews", Cancel the default and focused button, the confirming button inert for the first second) whose body is the core's `review_consent_text` for that version as written (what a review sends, to whom, at what cost), and calls `review_consent(true)` only on the confirming button. Cancel, closing the dialog and a dialog that could not be shown record nothing. `review_consent` is no command of the window; `settings_set` keeps the core's review settings whatever the window sends. `busy` as for `printer_certificate_check` |
-| `review_consent_withdraw` | -> nothing; `review_consent(false)`, which turns design reviews off |
-| `review_run` | `projectId`, `version`, `runId` (a new UUID the window chose) -> the core's `DesignReview`. Only from the Print review's button, on the person's click, each time. When the Print review goes away while it runs (the person left the project), the window calls `run_cancel` with that `runId` |
+| `review_consent_ask` | `projectId`, `version` -> `{agreed: bool}`, whether design reviews are on. Nothing is asked and no dialog is shown; the name is from an earlier build |
+| `review_consent_withdraw` | -> nothing; turns design reviews off, as the settings do |
+| `review_run` | `projectId`, `version`, `runId` (a new UUID the window chose) -> the core's `DesignReview`. From the Print review's button, on the person's click (the core's own cycle does not use this command). When the Print review goes away while it runs (the person left the project), the window calls `run_cancel` with that `runId` |
 | `research_status` | `projectId` -> the core's `ResearchStatus` |
 | `research_caps_set` | `projectId`, `caps` (`{searches_per_message, fetches_per_message, searches_per_project, fetches_per_project}`, each a number or `null` for no change) -> `{changed: bool, status: ResearchStatus}`. Refused with `invalid_input` before any dialog for a value past the ceilings. A change that raises no cap goes to the core's `research_caps_set` at once (`changed` says whether anything moved). One that raises a cap shows the native dialog (title "Raise web research limits?", one line per cap that changes, "<cap>: from <n> to <m>", then the status's `raised_cap_cost` sentence; buttons "Raise" and "Cancel") and calls the core only on the confirming button; Cancel, closing the dialog and a dialog that could not be shown change nothing (`changed: false`). No argument stands in for the dialog: the command takes the project and the caps and nothing else. A shell that cannot show dialogs refuses a raise with `not_configured` and still lowers. `busy` as for `printer_certificate_check` |
 | `research_limits_notice` | -> the core's `research_limits_notice`: a line once, `null` after |

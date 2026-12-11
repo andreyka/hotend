@@ -107,12 +107,17 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   solid print, including a light tap on the thing's face. Every threshold is a guess with its reason and is said as one. These are
   shape and statics checks only: grip force, strength, friction, a soft material bending,
   wear and fusing are not computed, and no message promises that a part holds.
-- A second look by your own model (the design review): on your click, the model you chose
-  gets pictures and two sections of the version, your own messages in the project and the
-  use contract's rows, and returns doubts. They are another model's words: they mark nothing
-  as checked and stop no print. Off until you agree in a dialog that says what is sent and
-  what one review costs on your key; at most 20 reviews start in 24 hours on one computer;
-  turned off again in Settings. Not offered with Ollama.
+- A reviewer (a second AI that looks at each new design): after a message of yours that made a
+  new version, the reviewer gets pictures and two sections of it, your own messages, the use
+  contract's rows and the sizes Hotend measured in the exported files, and returns doubts. The
+  designer answers them, by a correction or by a reason, and the reviewer looks again, for at
+  most 3 rounds (0 to 5 in Settings). What is still in doubt, and what only you can decide, is
+  told to you in the chat. It waits until Hotend's own checks pass. A version of the designer in
+  which a check fails that did not fail before is not kept. These are another model's words:
+  they mark nothing as checked and stop no print. The reviewer is on until you turn it off in
+  Settings, where you can also choose another model for it; a local model (Ollama) cannot
+  review. It spends on your key: at most 60 reviews and 45 answers start in 24 hours on one
+  computer. Stop ends it at any time.
 - The printer's camera (Bambu Lab, over your own network; off until you switch it on in
   Settings, Printer). During a print that Hotend follows, it takes a still after the first layer,
   now and then while it prints, at the last layer and at the end, decodes it in the sandbox
@@ -445,13 +450,17 @@ command could not run.
 - Setup for Windows downloads Ubuntu 24.04 through WSL, Ubuntu's packages from Ubuntu's
   archive and, if you choose it, Bambu Studio from Bambu Lab's release page
   (`docs/INSTALL.md`).
-- A design review, only when you click Review the design after agreeing to it, sends to the
-  provider you chose, with your key: pictures and two sections of the version, your own
-  messages in the project sent before the version was built (not the assistant's replies),
-  the kind of thing, its card, the use contract's rows with their states (a state can come
-  from your own report of a print, such as "your print of that day agrees"), and the names
-  and outcomes of the checks and the parameters. Never the project's name, notes, script or files, research notes
-  or tool results. The dialog says what one review costs.
+- The reviewer, while it is on, sends to its AI provider, with your key for that provider:
+  pictures and two sections of the version, your own messages sent before the version was built
+  (not the assistant's replies), the kind of thing, its card, the use contract's rows with their
+  states (a state can come from your own report of a print, such as "your print of that day
+  agrees"), the names and outcomes of the checks, the sizes measured in the exported STEP and
+  3MF files and the parameters; in a later round also its earlier doubts and what the designer
+  answered. Never the project's name, notes, script or files, research notes or tool results. It
+  does so after each message of yours that made a new version, and when you click Review the
+  design. Its provider is the designer's unless you choose another one in Settings. Settings say
+  what one review costs, or that Hotend does not know the price. Off in Settings, nothing is
+  sent to a reviewer.
 - The printer status listener talks to one printer on your own network, at the private
   address you set.
 - `hotend printer discover` opens UDP 2021 on all IPv4 interfaces (0.0.0.0) for at most 30 seconds when you run it and only receives: it never sends anything, and nothing listens otherwise.
