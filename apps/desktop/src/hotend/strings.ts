@@ -639,6 +639,23 @@ export const S = {
     noRun: "Add an AI key to ask Hotend.",
     whileRun: "Hotend is working on this",
   },
+  // The builder and reviewer cycle in a conversation.
+  review: {
+    speaker: "Reviewer",
+    toDesigner: "Reviewer, to the designer",
+    whole: "Show the whole message",
+    preparing: "Reviewer: waiting for the exported files to be read back",
+    looking: (n: number) => `Reviewer: looking at version ${n}`,
+    lookingRound: (n: number, round: number, rounds: number) => `Reviewer: looking at version ${n} (round ${round} of ${rounds})`,
+    lastLook: (n: number) => `Reviewer: last look at version ${n}`,
+    fixing: (n: number) => `Designer: working on ${n} ${n === 1 ? "doubt" : "doubts"}`,
+    stopping: "Stopping the reviewer…",
+    stop: "Stop the reviewer",
+    stopShort: "Stop",
+    ask: "The reviewer is still working. Stop it and send?",
+    stopAndSend: "Stop and send",
+    wait: "Keep waiting",
+  },
   chats: {
     label: "Chats",
     fold: "Hide the chats",

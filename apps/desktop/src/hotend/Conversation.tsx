@@ -17,8 +17,9 @@ import { cn } from "@/lib/utils";
 
 import { ErrorCard, StatusIcon } from "./bits";
 import { ChatList } from "./ChatList";
-import { chatLock, currentOf } from "./chats";
+import { chatLock, currentOf, cycleOf } from "./chats";
 import { useHotend } from "./context";
+import { cycleLine, doubtLines, isAnswer, isMessage, NOTE, REVIEWER } from "./cycle";
 import { plainLine, sentence } from "./format";
 import { refusalText } from "./inspector/PrintReport";
 import { Markdown } from "./markdown";
@@ -62,7 +63,7 @@ export function storedItems(
   liveVersions: ReadonlySet<number>,
   remember: (runId: string) => (Pick<RunMemory, "status" | "marks"> & Partial<RunMemory>) | null = rememberedRun,
 ): Item[] {
-  const entries = detail.transcript.filter((entry) => !(entry.role !== "user" && entry.run_id === liveRunId));
+  const entries = detail.transcript.filter((entry) => !(isAnswer(entry) && entry.run_id === liveRunId));
   const versions = detail.versions.filter((version) => !liveVersions.has(version.number));
   const items: Item[] = [];
   let next = 0;
@@ -77,7 +78,7 @@ export function storedItems(
   entries.forEach((entry, index) => {
     const made = takeVersionsBefore(entry.at_ms);
     const memory = remember(entry.run_id);
-    if (entry.role === "user") {
+    if (!isAnswer(entry)) {
       for (const version of made) items.push({ type: "version", version });
       items.push({ type: "entry", entry, segments: null, steps: [] });
     } else {
@@ -112,6 +113,39 @@ export function storedItems(
 
 function Speaker({ children }: { children: ReactNode }) {
   return <p className="t-caption mb-1 text-app-text-3">{children}</p>;
+}
+
+/** The reviewer's message to the designer: its doubts, and on demand all that was sent. */
+function ToDesigner({ text }: { text: string }) {
+  const doubts = doubtLines(text);
+  return (
+    <div data-testid="review-message">
+      <Speaker>{S.review.toDesigner}</Speaker>
+      <div className="t-ui space-y-1 rounded-card border border-app-line px-3 py-2 break-words text-app-text">
+        {doubts.length > 0 ? (
+          <ol className="list-decimal space-y-1 pl-5">
+            {doubts.map((doubt, index) => (
+              <li key={index}>{doubt}</li>
+            ))}
+          </ol>
+        ) : null}
+        <details>
+          <summary className="t-caption app-ring w-fit cursor-pointer rounded-tag text-app-text-2">{S.review.whole}</summary>
+          <p className="t-caption pt-1 whitespace-pre-wrap text-app-text-2">{text}</p>
+        </details>
+      </div>
+    </div>
+  );
+}
+
+/** What Hotend says of a cycle. Plain text: it quotes another model. */
+function ReviewNote({ text }: { text: string }) {
+  return (
+    <div data-testid="review-note">
+      <Speaker>{S.review.speaker}</Speaker>
+      <p className="t-ui rounded-card border border-app-line px-3 py-2 break-words whitespace-pre-wrap text-app-text">{text}</p>
+    </div>
+  );
 }
 
 function VersionMarker({
@@ -441,6 +475,18 @@ function RunError({
 function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: ReactNode }) {
   const sendMessage = useHotend((state) => state.sendMessage);
   const cancelRun = useHotend((state) => state.cancelRun);
+  const stopCycle = useHotend((state) => state.stopCycle);
+  // The reviewer's cycle in the shown chat: the box stays open for typing, and sending asks
+  // first whether to stop it.
+  const cycle = useHotend((state) => {
+    const going = cycleOf(state);
+    return going !== null && going.chatId === state.project?.chat.id ? going : null;
+  });
+  const [asks, setAsks] = useState(false);
+  const noReview = useHotend((state) => {
+    const said = state.project ? state.noReview[state.project.project.id] : undefined;
+    return said !== undefined && said.chatId === state.project?.chat.id ? said.line : null;
+  });
   // The run of the shown chat: another chat's run is stopped in its own chat.
   const run = useHotend((state) => (state.run?.chatId === state.project?.chat.id ? state.run : null));
   const look = useHotend((state) => state.look);
@@ -451,8 +497,9 @@ function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: R
   const draft = useStudioUi((state) => state.draft);
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
-  const running = run?.status === "running";
+  const running = run?.status === "running" && cycle === null;
   const disabled = disabledReason !== null;
+  if (asks && cycle === null) setAsks(false);
 
   // The pictures waiting for the next message of the shown chat, added from the system's
   // picker (the page never names a file) or with Use in chat on a report's picture.
@@ -528,6 +575,13 @@ function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: R
   const send = () => {
     const message = text.trim();
     if (message === "" || running || disabled || pictureBusy) return;
+    if (cycle !== null) {
+      setAsks(true);
+      return;
+    }
+    sendNow(message);
+  };
+  const sendNow = (message: string) => {
     // Pictures go to a provider only after the person agreed to it in Hotend's own dialog,
     // asked before the first one; without agreement the message stays in the box.
     const provider = settings?.provider?.kind;
@@ -593,6 +647,61 @@ function Composer({ empty, disabledReason }: { empty: boolean; disabledReason: R
             </li>
           ))}
         </ul>
+      ) : null}
+      {noReview !== null && cycle === null ? (
+        <p className="t-caption mb-2 text-app-text-2" role="status" data-testid="no-review">
+          {noReview}
+        </p>
+      ) : null}
+      {cycle !== null ? (
+        <div className="mb-2 space-y-2" data-testid="review-cycle" data-step={cycle.step?.step}>
+          <div className="flex items-center gap-2">
+            <Spinner className="size-3.5 shrink-0 text-app-text-2" />
+            <p className="t-caption min-w-0 flex-1 text-app-text-2" role="status" data-testid="review-line">
+              {cycleLine(cycle)}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={S.review.stop}
+              disabled={cycle.stopping}
+              data-testid="review-stop"
+              onClick={() => void stopCycle()}
+            >
+              {S.review.stopShort}
+            </Button>
+          </div>
+          {asks ? (
+            <div role="alert" className="flex flex-wrap items-center gap-2" data-testid="review-ask">
+              <p className="t-ui w-full">{S.review.ask}</p>
+              <Button
+                size="sm"
+                disabled={cycle.stopping}
+                data-testid="review-stop-send"
+                onClick={() => {
+                  const message = text.trim();
+                  void stopCycle().then((ended) => {
+                    if (ended && message !== "") sendNow(message);
+                  });
+                }}
+              >
+                {S.review.stopAndSend}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={cycle.stopping}
+                data-testid="review-wait"
+                onClick={() => {
+                  setAsks(false);
+                  field.current?.focus();
+                }}
+              >
+                {S.review.wait}
+              </Button>
+            </div>
+          ) : null}
+        </div>
       ) : null}
       <div className="relative">
         <textarea
@@ -719,6 +828,8 @@ export function Conversation({
   const run = elsewhere ? null : projectRun;
   const sentHere = useHotend((state) => state.sent);
   const locked = useHotend(chatLock);
+  const cycle = useHotend(cycleOf);
+  const working = projectRun?.status === "running" ? projectRun.chatId : (cycle?.chatId ?? null);
   const sent = elsewhere ? null : sentHere;
   const sendError = useHotend((state) => state.sendError);
   const lastMessage = useHotend((state) => state.lastMessage);
@@ -745,7 +856,7 @@ export function Conversation({
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
   });
 
-  const userShown = run !== null && detail?.transcript.some((entry) => entry.run_id === run.runId && entry.role === "user");
+  const userShown = run !== null && detail?.transcript.some((entry) => entry.run_id === run.runId && isMessage(entry));
   const proposal = run ? proposedPrint(run) : null;
   const currentVersion = currentOf(detail);
 
@@ -771,7 +882,7 @@ export function Conversation({
         <ChatList
           chats={detail.chats}
           shownId={detail.chat.id}
-          workingId={projectRun?.status === "running" ? projectRun.chatId : null}
+          workingId={working}
           unread={unread ?? []}
           onShow={(chatId) => void showChat(chatId)}
           newChat={
@@ -779,7 +890,7 @@ export function Conversation({
               ? {
                   versions: detail.versions.map((version) => version.number),
                   preselect: stage,
-                  busy: projectRun?.status === "running" ? S.chats.busy : null,
+                  busy: working === null ? null : S.chats.busy,
                   onCreate: chatActions.onCreate,
                 }
               : undefined
@@ -823,6 +934,10 @@ export function Conversation({
             <p key={`s${item.key}`} className="t-ui text-app-text-2" data-testid="stopped-stored">
               {item.at === null ? S.talk.stoppedNothing : S.talk.stoppedAt(item.at)}
             </p>
+          ) : item.entry.role === REVIEWER ? (
+            <ToDesigner key={`e${item.entry.id}`} text={item.entry.text} />
+          ) : item.entry.role === NOTE ? (
+            <ReviewNote key={`e${item.entry.id}`} text={item.entry.text} />
           ) : item.entry.role === "user" ? (
             <div key={`e${item.entry.id}`}>
               <Speaker>{S.talk.you}</Speaker>

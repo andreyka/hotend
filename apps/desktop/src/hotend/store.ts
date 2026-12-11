@@ -10,6 +10,7 @@ import {
   type Attachment,
   type ChosenPicture,
   type CoreClient,
+  type CycleStep,
   type DeliveryChoice,
   type EngineResult,
   type FixRequest,
@@ -35,6 +36,7 @@ import { pendingCommands } from "@/lib/core/pending";
 
 import { calibrationState, type CalibrationState } from "./calibration";
 import { currentOf, rememberChat, rememberedChat } from "./chats";
+import { isMessage, type CycleState } from "./cycle";
 import type { PrinterLanView } from "./printerLan";
 import { duration, sized, weight } from "./format";
 import { proofOf, statusLine, type VerdictKind } from "./proof";
@@ -125,6 +127,11 @@ export type HotendState = {
    * shown: each is marked in the chat list until it is shown. Nothing switches by itself.
    */
   unread: Record<string, string[]>;
+  /** The reviewer's cycle in progress of each project, by project id (cycle.ts). */
+  cycles: Record<string, CycleState>;
+  /** Why no review started after the last message of a project, or how it ended before the
+   *  first one, in the core's words. */
+  noReview: Record<string, { chatId: string; line: string }>;
   /** The message that was sent and is not in the stored conversation yet. */
   sent: string | null;
   /** The maker's last message, for "Try again". */
@@ -229,7 +236,10 @@ export type HotendState = {
    * sent, with the core's refusal.
    */
   askFix(fix: FixRequest): Promise<void>;
+  /** Stops the run in progress; during the reviewer's cycle, the cycle. */
   cancelRun(): Promise<void>;
+  /** Stops the reviewer's cycle of the open project; true once it has ended. */
+  stopCycle(): Promise<boolean>;
   lookAt(version: number | null): Promise<void>;
   useVersion(version: number): Promise<void>;
   /** Reads the open project again: after something outside the store changed it (a snapshot gone back to). */
@@ -292,6 +302,10 @@ export type HotendState = {
 };
 
 export type HotendStore = StoreApi<HotendState>;
+
+/** How often the core is asked whether a stopped cycle still goes on, when no word of its end
+ *  came: longer than the core itself waits for one (STOP_WAIT in review_cycle.rs, twice). */
+export const STOP_RECHECK_MS = 45_000;
 
 const EMPTY_PROJECT = {
   project: null,
@@ -432,6 +446,44 @@ export function createHotendStore(client: CoreClient): HotendStore {
       });
     };
 
+    // The cycles that ended, so that an answer read before the end does not bring one back,
+    // and who waits for an end (stopCycle).
+    const endedCycles = new Set<string>();
+    let cycleWaiters: { id: string; resolve: () => void }[] = [];
+    const without = <T>(record: Record<string, T>, key: string): Record<string, T> =>
+      Object.fromEntries(Object.entries(record).filter(([id]) => id !== key));
+    const endCycle = (projectId: string, id: string) => {
+      endedCycles.add(id);
+      set((state) => (state.cycles[projectId]?.id === id ? { cycles: without(state.cycles, projectId) } : {}));
+      const done = cycleWaiters.filter((waiter) => waiter.id === id);
+      cycleWaiters = cycleWaiters.filter((waiter) => waiter.id !== id);
+      for (const waiter of done) waiter.resolve();
+    };
+    const putCycle = (projectId: string, id: string, chatId: string, step: CycleStep | null) => {
+      if (endedCycles.has(id)) return;
+      set((state) => {
+        const known = state.cycles[projectId];
+        const stopping = known?.id === id && known.stopping;
+        return { cycles: { ...state.cycles, [projectId]: { id, chatId, step, stopping } }, noReview: without(state.noReview, projectId) };
+      });
+    };
+    // The core's own word on a project's cycle: after the project was opened, and after
+    // events were missed.
+    const takeCycle = (projectId: string, detail: ProjectDetail) => {
+      const going = detail.cycle ?? null;
+      const known = get().cycles[projectId];
+      if (known && known.id !== going?.cycle_id) endCycle(projectId, known.id);
+      if (going) putCycle(projectId, going.cycle_id, going.chat_id, going.step ?? null);
+    };
+
+    // Reads whether a project's cycle still goes on, for a stop that gets no word of its end.
+    const recheckCycle = async (projectId: string) => {
+      const known = get().cycles[projectId];
+      if (known === undefined) return;
+      takeCycle(projectId, await client.project_get(projectId, known.chatId));
+      if (get().cycles[projectId] === undefined && isOpen(projectId)) await refresh(projectId);
+    };
+
     // One way to send a message, for the composer and for a report's fix proposal
     // (`answers`: the report's id). Answers the refusal when it was not sent. A fix proposal
     // is not the maker's typing: until it is sent it touches neither the message the composer
@@ -441,7 +493,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       if (projectId === undefined) return null;
       const typed = answers === null;
       measuring = measured ? { ...measured, versions: get().project?.versions.length ?? 0 } : null;
-      const cleared = { error: null, look: null, refused: null, rebuildError: null, notApplied: null };
+      const cleared = { error: null, look: null, refused: null, rebuildError: null, notApplied: null, noReview: without(get().noReview, projectId) };
       set(typed ? { sent: text, lastMessage: text, sendError: null, ...cleared } : { sent: text, ...cleared });
       const chatId = chatFor(projectId);
       // The pictures waiting in the chat go with a typed message, each in its own form; a
@@ -510,8 +562,8 @@ export function createHotendStore(client: CoreClient): HotendStore {
       const memory = rememberedRun(runId);
       const going =
         last?.run_id === runId &&
-        last.role === "user" &&
-        !detail.transcript.some((entry) => entry.run_id === runId && entry.role !== "user") &&
+        isMessage(last) &&
+        !detail.transcript.some((entry) => entry.run_id === runId && !isMessage(entry)) &&
         (memory === null || memory.status === "running");
       if (!going) {
         noteLiveRun(projectId, null);
@@ -894,6 +946,8 @@ export function createHotendStore(client: CoreClient): HotendStore {
       live: {},
       cameraLooks: {},
       runs: {},
+      cycles: {},
+      noReview: {},
       calibration: undefined,
       jobPlates: {},
       jobSpools: {},
@@ -976,6 +1030,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
               ? kept
               : await client.project_get(projectId, kept?.project.active_chat ?? get().projects?.find((project) => project.id === projectId)?.active_chat ?? projectId);
           showing.set(projectId, detail.chat.id);
+          takeCycle(projectId, detail);
           if (detail.chat.id !== remembered) rememberChat(projectId, detail.chat.id);
           markRead(projectId, detail.chat.id);
           const taken = get().run ?? (await resumed(projectId, detail));
@@ -1073,6 +1128,11 @@ export function createHotendStore(client: CoreClient): HotendStore {
 
       async cancelRun() {
         const run = get().run;
+        const open = openId();
+        if (open !== undefined && get().cycles[open]) {
+          await get().stopCycle();
+          return;
+        }
         if (run?.status !== "running") return;
         putRun(run.projectId, { ...run, stopping: true });
         try {
@@ -1090,6 +1150,42 @@ export function createHotendStore(client: CoreClient): HotendStore {
         } catch (thrown) {
           fail(thrown);
         }
+      },
+
+      async stopCycle() {
+        const projectId = openId();
+        const cycle = projectId === undefined ? undefined : get().cycles[projectId];
+        if (projectId === undefined || cycle === undefined) return true;
+        const mark = (stopping: boolean) => {
+          set((state) => {
+            const now = state.cycles[projectId];
+            return now?.id === cycle.id ? { cycles: { ...state.cycles, [projectId]: { ...now, stopping } } } : {};
+          });
+        };
+        mark(true);
+        const ended = new Promise<void>((resolve) => cycleWaiters.push({ id: cycle.id, resolve }));
+        try {
+          // Not known to the core any more: it ended while nobody listened.
+          if (!(await client.run_cancel(cycle.id))) {
+            endCycle(projectId, cycle.id);
+            if (isOpen(projectId)) await refresh(projectId);
+          }
+        } catch (thrown) {
+          // It may have ended all the same.
+          await recheckCycle(projectId).catch(() => undefined);
+          if (!endedCycles.has(cycle.id)) {
+            cycleWaiters = cycleWaiters.filter((waiter) => waiter.id !== cycle.id);
+            mark(false);
+            fail(thrown);
+            return false;
+          }
+        }
+        // The core ends a stopped cycle within STOP_RECHECK_MS. When no word of it came by
+        // then, it is asked: the word may have been lost.
+        const asking = setInterval(() => void recheckCycle(projectId).catch(() => undefined), STOP_RECHECK_MS);
+        await ended;
+        clearInterval(asking);
+        return true;
       },
 
       async lookAt(version) {
@@ -1423,7 +1519,10 @@ export function createHotendStore(client: CoreClient): HotendStore {
         const projectId = openId();
         if (event.channel === "lagged") {
           if (projectId !== undefined) {
-            void refresh(projectId);
+            void refresh(projectId).then(() => {
+              const detail = get().project;
+              if (detail?.project.id === projectId) takeCycle(projectId, detail);
+            });
             void readJobs(projectId).catch(fail);
           }
           return;
@@ -1506,8 +1605,25 @@ export function createHotendStore(client: CoreClient): HotendStore {
           if (event.project_id === projectId && get().results[event.version] !== undefined) void rereadResult(event.project_id, event.version);
           return;
         }
-        // The reviewer's progress is not drawn yet: its lines are in the stored conversation.
-        if (event.channel === "review_cycle") return;
+        // The reviewer's cycle. What it says for good is in the stored conversation, which is
+        // read again with every step: its first line, its message to the designer, its end.
+        if (event.channel === "review_cycle") {
+          const { project_id: of, chat_id, cycle_id, step } = event;
+          if (step.step === "waiting") {
+            endCycle(of, cycle_id);
+            // Turned off is the person's own choice: nothing is said about it.
+            if (step.why !== "off") set((state) => ({ noReview: { ...state.noReview, [of]: { chatId: chat_id, line: step.line } } }));
+            return;
+          }
+          const before = get().cycles[of]?.step?.step;
+          if (step.step === "ended") {
+            endCycle(of, cycle_id);
+            // Ended before the first review: the conversation has no line of it.
+            if (before === "preparing") set((state) => ({ noReview: { ...state.noReview, [of]: { chatId: chat_id, line: step.summary.sentence } } }));
+          } else putCycle(of, cycle_id, chat_id, step);
+          if (of === projectId && step.step !== "preparing") void refresh(of);
+          return;
+        }
         // A run event, of the open project or of one the maker has left.
         const of = event.project_id;
         const known = get().runs[of];

@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -173,8 +173,9 @@ fn the_summary_says_what_was_done_and_what_is_left() {
         found: 4,
         open: vec!["general: \"Thin\" (risk)".to_owned()],
         questions: vec!["\"Is it for outside?\"".to_owned()],
-        input_tokens: 1,
+        input_tokens: 1_204_001,
         output_tokens: 1,
+        cents: Some(412),
     };
     assert_eq!(
         summary.text(),
@@ -184,7 +185,9 @@ fn the_summary_says_what_was_done_and_what_is_left() {
          Still in doubt, for you to decide:\n\
          - general: \"Thin\" (risk)\n\
          The reviewer asks you:\n\
-         - \"Is it for outside?\""
+         - \"Is it for outside?\"\n\
+         1,204,001 tokens in and 1 out. Estimated cost: $4.12, at Anthropic's list prices of \
+         December 2026 and without its cache prices."
     );
     let stopped = Summary {
         sentence: End::Stopped.sentence(),
@@ -193,6 +196,90 @@ fn the_summary_says_what_was_done_and_what_is_left() {
         ..Summary::default()
     };
     assert_eq!(stopped.text(), "You stopped the reviewer.");
+}
+
+/// Dollars are told only when both sides have a list price; a side that used nothing needs
+/// none.
+#[test]
+fn a_cycle_is_priced_only_with_anthropics_listed_models() {
+    let settings = |designer: Value, reviewer: Value| -> Settings {
+        serde_json::from_value(json!({"provider": designer, "review": {"provider": reviewer}}))
+            .unwrap()
+    };
+    let opus = || json!({"kind": "anthropic", "model": "claude-opus-5-5"});
+    let google = || json!({"kind": "google", "model": "m"});
+    let (reviews, answers) = ([10_000, 1_000], [100_000, 10_000]);
+    let same = settings(opus(), Value::Null);
+    // 110,000 in at 4 dollars and 11,000 out at 20 dollars a million.
+    assert_eq!(cents(&same, reviews, answers), Some(66));
+    let mixed = settings(opus(), google());
+    assert_eq!(cents(&mixed, reviews, answers), None);
+    assert_eq!(cents(&mixed, [0, 0], answers), Some(60));
+    let unknown = settings(json!({"kind": "anthropic", "model": "m"}), Value::Null);
+    assert_eq!(cents(&unknown, reviews, answers), None);
+    // A model of the same name elsewhere has no price here.
+    let elsewhere = settings(
+        json!({"kind": "openrouter", "model": "claude-opus-5-5"}),
+        Value::Null,
+    );
+    assert_eq!(cents(&elsewhere, reviews, answers), None);
+    let text = Summary {
+        sentence: "S.".to_owned(),
+        input_tokens: 10,
+        ..Summary::default()
+    }
+    .text();
+    assert_eq!(text, "S.\n10 tokens in and 0 out.");
+}
+
+/// What the settings say of the reviewer names its cost and both limits of a day, and nothing
+/// without a model that can review.
+#[test]
+fn the_settings_say_what_a_review_costs_and_the_daily_limits() {
+    let with = |provider: Value| -> Settings {
+        serde_json::from_value(json!({"provider": provider})).unwrap()
+    };
+    let lines = about(&with(
+        json!({"kind": "anthropic", "model": "claude-opus-5-5"}),
+    ));
+    assert!(lines[0].starts_with("One review costs about"), "{lines:?}");
+    assert_eq!(
+        lines[1],
+        "In 24 hours Hotend starts at most 60 reviews and 45 answers of the designer to them."
+    );
+    let lines = about(&with(json!({"kind": "google", "model": "m"})));
+    assert!(
+        lines[0].starts_with("Hotend does not know the price of m"),
+        "{lines:?}"
+    );
+    assert!(about(&with(json!({"kind": "ollama", "model": "m"}))).is_empty());
+    assert!(about(&Settings::default()).is_empty());
+    // The first start page has no reviewer to ask about yet: it names the same limits itself.
+    let words = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../apps/desktop/src/host/strings.ts"),
+    )
+    .unwrap();
+    assert!(words.contains(&format!(
+        "at most {} reviews and {FIX_RUNS_PER_DAY} answers in 24 hours",
+        review::REVIEWS_PER_DAY
+    )));
+}
+
+/// A stop says that it was one, and what was taken back with it.
+#[test]
+fn a_stop_names_the_version_it_did_not_keep() {
+    let end = End::StoppedWorse {
+        says: "\"Too thin\"".to_owned(),
+        dropped: 4,
+        back_to: 3,
+    };
+    assert_eq!(end.code(), "stopped");
+    assert_eq!(
+        end.sentence(),
+        "You stopped the reviewer. In version 4 a check failed that had not failed before: \
+         \"Too thin\". Hotend went back to version 3."
+    );
 }
 
 #[test]

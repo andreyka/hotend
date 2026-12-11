@@ -303,6 +303,9 @@ pub struct ProjectDetail {
     pub chat: Chat,
     /// The versions on the shown chat's line, in order.
     pub line: Vec<u32>,
+    /// The builder and reviewer cycle in progress in the project, in whichever of its chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<crate::review_cycle::Active>,
 }
 
 /// The events of one `message_send`, ending with [`RunEvent::Finished`] or
@@ -408,6 +411,11 @@ struct Inner {
     /// A cycle's time limit in milliseconds ([`crate::review_cycle::CYCLE_WALL`]; tests
     /// shorten it).
     cycle_wall_ms: std::sync::atomic::AtomicU64,
+    /// [`crate::review_cycle::STOP_WAIT`] in milliseconds (tests shorten it).
+    stop_wait_ms: std::sync::atomic::AtomicU64,
+    /// Whether a run of the reviewer's message never ends, for a test.
+    #[cfg(test)]
+    hold_run_end: std::sync::atomic::AtomicBool,
     /// A review's time limit in milliseconds (`review_ops::REVIEW_WALL`; tests shorten it).
     review_wall_ms: std::sync::atomic::AtomicU64,
     /// The read-back in progress of each project ([`files_ops`]); dropping the core stops it.
@@ -446,6 +454,12 @@ impl Inner {
         std::time::Duration::from_millis(
             self.cycle_wall_ms
                 .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    fn stop_wait(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            self.stop_wait_ms.load(std::sync::atomic::Ordering::Relaxed),
         )
     }
 
@@ -727,6 +741,11 @@ impl Core {
                 cycle_wall_ms: std::sync::atomic::AtomicU64::new(
                     u64::try_from(crate::review_cycle::CYCLE_WALL.as_millis()).unwrap_or(u64::MAX),
                 ),
+                stop_wait_ms: std::sync::atomic::AtomicU64::new(
+                    u64::try_from(crate::review_cycle::STOP_WAIT.as_millis()).unwrap_or(u64::MAX),
+                ),
+                #[cfg(test)]
+                hold_run_end: std::sync::atomic::AtomicBool::new(false),
                 review_wall_ms: std::sync::atomic::AtomicU64::new(
                     u64::try_from(review_ops::REVIEW_WALL.as_millis()).unwrap_or(u64::MAX),
                 ),
@@ -1009,6 +1028,29 @@ impl Core {
         );
     }
 
+    /// Shortens [`crate::review_cycle::STOP_WAIT`].
+    #[cfg(test)]
+    pub(crate) fn set_stop_wait_for_tests(&self, wait: std::time::Duration) {
+        self.inner.stop_wait_ms.store(
+            u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    /// Makes the runs of the reviewer's messages never end, or end again.
+    #[cfg(test)]
+    pub(crate) fn hold_run_end_for_tests(&self, hold: bool) {
+        self.inner
+            .hold_run_end
+            .store(hold, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Takes every place of the job runner, so no job starts.
+    #[cfg(test)]
+    pub(crate) fn hold_jobs_for_tests(&self) -> tokio::sync::SemaphorePermit<'_> {
+        self.inner.modeler.jobs().hold_slots_for_tests()
+    }
+
     /// Marks the cycles left open, as opening the core does.
     #[cfg(test)]
     pub(crate) fn close_open_cycles_for_tests(&self) {
@@ -1100,6 +1142,7 @@ impl Core {
             transcript: store.chat_transcript(project_id, &chat.id)?,
             chats: store.chats(project_id)?,
             line: store.chat_line(project_id, &chat.id)?,
+            cycle: self.review_cycle_of(project_id),
             chat,
             project,
         })
@@ -3106,6 +3149,7 @@ impl Core {
         settings.validate().map_err(CoreError::InvalidInput)?;
         let mut stored = settings.clone();
         stored.review.withdrawn = false;
+        stored.review.about.clear();
         Ok(self.inner.store.set_setting(SETTINGS_KEY, &json!(stored))?)
     }
 
@@ -4010,7 +4054,11 @@ impl Core {
         // (an error, a crash, a timeout): the model is told on this message what they left
         // behind, so it goes on from the chat as it is. The note travels in the maker's new
         // message, so nothing sent before changes.
-        let user_text = match failed_runs_note(&inner.store, &chat)? {
+        let note = match failed_runs_note(&inner.store, &chat)? {
+            Some(note) => Some(note),
+            None => stopped_run_note(&inner.store, &chat)?,
+        };
+        let user_text = match note {
             Some(note) => format!("{user_text}\n\n{note}"),
             None => user_text,
         };
@@ -4247,6 +4295,16 @@ impl Core {
             }
             while let Ok(event) = own_events.try_recv() {
                 note(&event);
+            }
+            #[cfg(test)]
+            if voice == Voice::Reviewer
+                && weak.upgrade().is_some_and(|inner| {
+                    inner
+                        .hold_run_end
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                })
+            {
+                std::future::pending::<()>().await;
             }
             let totals = egress.end_run(&id);
             let mut web = totals.research;
@@ -4548,6 +4606,45 @@ fn failed_runs_note(store: &Store, chat: &Chat) -> Result<Option<String>, CoreEr
         &named,
         omitted,
         chat.current_version,
+    )))
+}
+
+/// The note for the agent about the last run of a chat, when its conversation was kept and
+/// does not tell which version is the current one: the run was stopped after it made one (its
+/// result may be missing), or Hotend took back what an answer to the reviewer had made.
+fn stopped_run_note(store: &Store, chat: &Chat) -> Result<Option<String>, CoreError> {
+    let transcript = store.chat_transcript(&chat.project_id, &chat.id)?;
+    let Some(last) = transcript
+        .iter()
+        .rfind(|entry| entry.role != crate::review_cycle::ROLE_NOTE)
+    else {
+        return Ok(None);
+    };
+    let versions = store.versions_made_in_run(&chat.project_id, &last.run_id)?;
+    let (Some(made), Some(current)) = (versions.last(), chat.current_version) else {
+        return Ok(None);
+    };
+    let stopped = store.run_was_cancelled(&chat.project_id, &last.run_id)?;
+    let answered_reviewer = transcript.iter().any(|entry| {
+        entry.run_id == last.run_id && entry.role == crate::review_cycle::ROLE_REVIEWER
+    });
+    let dropped = answered_reviewer && *made != current;
+    if !stopped && !dropped {
+        return Ok(None);
+    }
+    let what = if stopped {
+        "the last answer was stopped before it ended"
+    } else {
+        "what the last answer made was not kept"
+    };
+    let unused = if *made == current {
+        String::new()
+    } else {
+        format!(" Version {made}, made in it, is not the one in use.")
+    };
+    Ok(Some(format!(
+        "[Hotend note: {what}.{unused} The current version is {current}. Look at it before you \
+         change it.]"
     )))
 }
 

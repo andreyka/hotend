@@ -312,6 +312,15 @@ export const commands = {
 /**  Where the printer's access code would come from. Never the code. */
 export type AccessCodeSource = "environment" | "secret_store" | "missing" | "unreadable";
 
+/**  A cycle in progress (`hotend_core::review_cycle::Active`). */
+export type ActiveCycle = {
+	/**  `run_cancel` with it stops the cycle. */
+	cycle_id: string,
+	chat_id: string,
+	/**  Where it is; absent before its first step. */
+	step?: CycleStep | null,
+};
+
 export type AmsInfo = {
 	id: number,
 	high_temperature: boolean,
@@ -663,7 +672,9 @@ export type CycleStep =
  *  No cycle started: `failed_checks`, `off`, `no_reviewer` or `no_key`, and the line that
  *  says so.
  */
-{ step: "waiting"; why: string; line: string } | { step: "reviewing"; version: number; 
+{ step: "waiting"; why: string; line: string } | 
+/**  The files of the version are read back, before the first review. */
+{ step: "preparing"; version: number } | { step: "reviewing"; version: number; 
 /**  From 1; one more than `rounds` in the last look, after the last answer. */
 round: number; rounds: number } | { step: "fixing"; version: number; round: number; rounds: number; doubts: number; run_id: string } | { step: "ended"; summary: CycleSummary };
 
@@ -683,6 +694,8 @@ export type CycleSummary = {
 	questions: string[],
 	input_tokens: number | null,
 	output_tokens: number | null,
+	/**  What the tokens cost at Anthropic's list prices, when both models have one. */
+	cents?: number | null,
 };
 
 /**  Where the camera's video decoder stands. */
@@ -1732,6 +1745,8 @@ export type ProjectDetail = {
 	chat: Chat,
 	/**  The versions on the shown chat's line, in order. */
 	line: number[],
+	/**  The builder and reviewer cycle in progress in the project, in whichever of its chats. */
+	cycle?: ActiveCycle | null,
 };
 
 /**  The keys an editable project lists as changed from the system presets, per preset. */
@@ -2089,8 +2104,8 @@ export type Settings = {
 	/**
 	 *  The design reviewer (`hotend_core::settings::ReviewSettings`): `provider` (`null` for
 	 *  the designer's own model), `automatic` (`null` until the person says; on unless
-	 *  `withdrawn`) and `fix_rounds`, 0 to 5. `withdrawn` is filled in by the core, and it
-	 *  keeps its own `acknowledged_` fields of earlier builds, whatever is sent here.
+	 *  `withdrawn`) and `fix_rounds`, 0 to 5. `withdrawn` and `about` (sentences to show:
+	 *  the cost of a review, the daily limits) are filled in by the core, and it keeps its own `acknowledged_` fields of earlier builds, whatever is sent here.
 	 */
 	review?: Value,
 	/**

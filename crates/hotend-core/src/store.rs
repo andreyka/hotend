@@ -938,6 +938,16 @@ impl Store {
         Ok(())
     }
 
+    /// Whether a run of the agent ended because it was stopped.
+    pub fn run_was_cancelled(&self, project_id: &str, run_id: &str) -> Result<bool, StoreError> {
+        Ok(self.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM audit WHERE project_id = ?1 AND run_id = ?2 \
+             AND kind = 'agent' AND outcome = 'cancelled')",
+            params![project_id, run_id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// The numbers of the versions a run made, in order, from its `version` audit entries.
     pub fn versions_made_in_run(
         &self,

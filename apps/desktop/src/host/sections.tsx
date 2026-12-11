@@ -21,6 +21,8 @@ import { healthRows, keysInFile, noKeychain, type HealthStatus } from "./health"
 import { H } from "./strings";
 
 const KINDS: ProviderKind[] = ["anthropic", "openai", "google", "openrouter", "ollama"];
+/** The providers whose models can review: a review needs a model that takes pictures. */
+export const REVIEWER_KINDS: ProviderKind[] = KINDS.filter((kind) => kind !== "ollama");
 const PROVIDERS = providerData.providers as Record<ProviderKind, { models: string[]; link: string }>;
 const EFFORT_MODELS = providerData.anthropic_effort as Record<string, string[]>;
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
@@ -310,6 +312,8 @@ export function AiSection({
   scripted,
   onStored,
   onKeySaved,
+  kinds = KINDS,
+  testId = "ai-section",
 }: {
   value: ProviderSettings;
   onChange(next: ProviderSettings): void;
@@ -319,6 +323,9 @@ export function AiSection({
   onKeySaved?: () => void;
   /** The bridge's written conversation stands in for a model. */
   scripted: boolean;
+  /** The providers to choose from: all, or those the reviewer can use. */
+  kinds?: ProviderKind[];
+  testId?: string;
 }) {
   // The field follows the stored model until somebody types in it.
   const [model, setModel] = useState(value.model);
@@ -334,7 +341,7 @@ export function AiSection({
   };
 
   return (
-    <div className="space-y-3" data-testid="ai-section">
+    <div className="space-y-3" data-testid={testId}>
       <Row label={H.ai.provider}>
         <Segmented<ProviderKind>
           label={H.ai.provider}
@@ -342,7 +349,7 @@ export function AiSection({
           onChange={(kind) => {
             if (kind !== value.kind) onChange({ kind, model: firstModel(kind) });
           }}
-          segments={KINDS.map((kind) => ({ value: kind, label: H.providers[kind] }))}
+          segments={kinds.map((kind) => ({ value: kind, label: H.providers[kind] }))}
         />
       </Row>
       <Row label={H.ai.model}>

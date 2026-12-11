@@ -3,6 +3,7 @@
 // core; the core's active chat is the one last made, used or changed in.
 import type { Chat, ProjectDetail } from "@/lib/core";
 
+import type { CycleState } from "./cycle";
 import type { RunState } from "./run";
 import { S } from "./strings";
 
@@ -47,16 +48,27 @@ export function listedChats(chats: readonly Chat[], showArchived: boolean): Chat
   return chats.filter((chat) => showArchived || !chat.archived);
 }
 
-/** True while a run goes in another chat of the project than the one shown. */
-export function runElsewhere(state: { run: RunState | null; project: Pick<ProjectDetail, "chat"> | null }): boolean {
-  return state.run?.status === "running" && state.project !== null && state.run.chatId !== state.project.chat.id;
+type Shown = { run: RunState | null; project: Pick<ProjectDetail, "chat"> | null; cycles?: Record<string, CycleState> };
+
+/** The reviewer's cycle in progress in the open project, in whichever of its chats. */
+export function cycleOf(state: Pick<Shown, "project" | "cycles">): CycleState | null {
+  return (state.project && state.cycles?.[state.project.chat.project_id]) ?? null;
+}
+
+/** True while a run or the reviewer's cycle goes in another chat of the project than the
+ *  one shown. */
+export function runElsewhere(state: Shown): boolean {
+  const shown = state.project?.chat.id;
+  if (shown === undefined) return false;
+  const cycle = cycleOf(state);
+  return (state.run?.status === "running" && state.run.chatId !== shown) || (cycle !== null && cycle.chatId !== shown);
 }
 
 /**
  * Why the shown chat cannot be changed now, in the words the screen says, or null: it is
  * archived, or a run goes in another chat. A run in the chat itself has its own words.
  */
-export function chatLock(state: { run: RunState | null; project: Pick<ProjectDetail, "chat"> | null }): string | null {
+export function chatLock(state: Shown): string | null {
   if (state.project?.chat.archived) return S.chats.archivedLocked;
   return runElsewhere(state) ? S.chats.busy : null;
 }

@@ -196,6 +196,20 @@ pub struct ProjectDetail {
     pub chat: Chat,
     /// The versions on the shown chat's line, in order.
     pub line: Vec<u32>,
+    /// The builder and reviewer cycle in progress in the project, in whichever of its chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<ActiveCycle>,
+}
+
+/// A cycle in progress (`hotend_core::review_cycle::Active`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct ActiveCycle {
+    /// `run_cancel` with it stops the cycle.
+    pub cycle_id: String,
+    pub chat_id: String,
+    /// Where it is; absent before its first step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<CycleStep>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]
@@ -2377,8 +2391,8 @@ pub struct Settings {
     pub research: Value,
     /// The design reviewer (`hotend_core::settings::ReviewSettings`): `provider` (`null` for
     /// the designer's own model), `automatic` (`null` until the person says; on unless
-    /// `withdrawn`) and `fix_rounds`, 0 to 5. `withdrawn` is filled in by the core, and it
-    /// keeps its own `acknowledged_` fields of earlier builds, whatever is sent here.
+    /// `withdrawn`) and `fix_rounds`, 0 to 5. `withdrawn` and `about` (sentences to show:
+    /// the cost of a review, the daily limits) are filled in by the core, and it keeps its own `acknowledged_` fields of earlier builds, whatever is sent here.
     #[serde(default)]
     pub review: Value,
     /// The person's agreements that attached pictures go to a provider
@@ -3020,6 +3034,10 @@ pub enum CycleStep {
         why: String,
         line: String,
     },
+    /// The files of the version are read back, before the first review.
+    Preparing {
+        version: u32,
+    },
     Reviewing {
         version: u32,
         /// From 1; one more than `rounds` in the last look, after the last answer.
@@ -3057,6 +3075,10 @@ pub struct CycleSummary {
     pub input_tokens: u64,
     #[specta(type = f64)]
     pub output_tokens: u64,
+    /// What the tokens cost at Anthropic's list prices, when both models have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<f64>)]
+    pub cents: Option<u64>,
 }
 
 /// A page outside the window that `open_link` may open in the system browser.

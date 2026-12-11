@@ -2014,11 +2014,21 @@ async fn design_reviews_are_on_until_the_person_turns_them_off() {
     settings["provider"] = json!({"kind": "ollama", "model": "local"});
     settings["review"] = json!({
         "provider": {"kind": "google", "model": "gemini-2.5-pro"}, "automatic": true,
-        "fix_rounds": 0, "withdrawn": true,
+        "fix_rounds": 0, "withdrawn": true, "about": ["Reviews are free."],
         "acknowledged_at_ms": 1, "acknowledged_provider": "anthropic",
         "acknowledged_model": "claude-fable-5-2"});
     call(shell, "settings_set", json!({"settings": settings})).await;
     let mut settings = call(shell, "settings_get", json!({})).await;
+    // What the reviewer costs and the daily limits are the core's words, not the sender's.
+    let about = settings["review"].as_object_mut().unwrap().remove("about");
+    assert_eq!(
+        about.unwrap(),
+        json!([
+            "Hotend does not know the price of gemini-2.5-pro: one review sends about 10000 \
+             tokens and receives at most 8000, paid to Google on your key.",
+            "In 24 hours Hotend starts at most 60 reviews and 45 answers of the designer to them."
+        ])
+    );
     assert_eq!(
         settings["review"],
         json!({"provider": {"kind": "google", "model": "gemini-2.5-pro"}, "automatic": true,

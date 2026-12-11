@@ -16,6 +16,7 @@ import { BrandMark } from "./BrandMark";
 import { useCore, useHost, useHostStore } from "./core-context";
 import { failedRequired } from "./health";
 import { PrinterLanFields, ResearchChoice } from "./pending-sections";
+import { reviewerOf } from "./reviewer";
 import { AiSection, Card, firstModel, healthCounts, HealthRows, MaterialSelect, PlateSelect, PrinterIntro, Row } from "./sections";
 import { H } from "./strings";
 
@@ -85,6 +86,11 @@ export function Setup() {
         <Card title={H.setup.ai}>
           <p className="t-ui text-app-text-2">{H.ai.intro}</p>
           <AiSection value={chosen} onChange={setProvider} onStored={setStored} onKeySaved={keySaved} scripted={client.transport === "bridge"} />
+          {settings !== null && reviewerOf(settings).on && reviewerOf(settings).provider === null && chosen.kind !== "ollama" ? (
+            <p className="t-caption max-w-[68ch] text-app-text-2" data-testid="setup-reviewer">
+              {H.reviews.firstStart}
+            </p>
+          ) : null}
         </Card>
 
         <Card title={H.setup.research}>

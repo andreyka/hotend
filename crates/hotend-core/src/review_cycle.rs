@@ -9,7 +9,12 @@
 //!   they are another model's words. A question about what the maker wants is never in it.
 //! - A doubt that comes again after the designer answered it goes to the maker, not to the
 //!   designer a second time ([`split`]).
-//! - A version in which a check fails that did not fail before is never kept ([`worse`]).
+//! - On every path on which a cycle itself ends, the maker's stop included, a version of the
+//!   designer in which a check fails that did not fail before is not kept ([`worse`]): the chat
+//!   goes back, and the version stays in the list. A change the maker makes meanwhile ends the
+//!   cycle and nothing is taken back.
+//! - A stopped cycle ends within a short time, also when the run or the read-back it waits for
+//!   does not ([`STOP_WAIT`]).
 //! - Nothing here, and nothing a cycle ends with, says that a part is good, safe, will print or
 //!   will fit.
 
@@ -19,9 +24,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{CheckResult, CheckStatus, UseBrief};
 use crate::review::{self, EarlierRound, Finding};
+use crate::settings::Settings;
 
 /// The longest a cycle may take before it ends with what there is.
 pub const CYCLE_WALL: Duration = Duration::from_secs(45 * 60);
+/// How long a stopped cycle waits for the designer's run to end and for the files of its version
+/// to be read back. A run gets 5 seconds to stop by itself before its agent is ended, so a run
+/// that takes longer hangs, and the cycle goes on without it.
+pub const STOP_WAIT: Duration = Duration::from_secs(20);
 /// The most answers of the designer to a reviewer that may start on one installation in 24
 /// hours; a review counts against [`review::REVIEWS_PER_DAY`].
 pub const FIX_RUNS_PER_DAY: usize = 45;
@@ -106,6 +116,13 @@ pub enum End {
     },
     /// The maker stopped it.
     Stopped,
+    /// The maker stopped it, and the version the designer had made by then was worse: Hotend
+    /// went back, as for [`End::Worse`].
+    StoppedWorse {
+        says: String,
+        dropped: u32,
+        back_to: u32,
+    },
     /// Hotend was closed while it ran.
     Closed,
     /// The maker changed the design meanwhile.
@@ -132,7 +149,7 @@ impl End {
             Self::SameDoubt => "same_doubt",
             Self::RoundLimit(_) => "round_limit",
             Self::Worse { .. } => "worse",
-            Self::Stopped => "stopped",
+            Self::Stopped | Self::StoppedWorse { .. } => "stopped",
             Self::Closed => "closed",
             Self::Changed => "changed",
             Self::ReviewFailed(_) => "review_failed",
@@ -169,11 +186,16 @@ impl End {
                 says,
                 dropped,
                 back_to,
-            } => format!(
-                "In version {dropped} a check failed that had not failed before: {says}. Hotend \
-                 went back to version {back_to}."
-            ),
+            } => went_back(says, *dropped, *back_to),
             Self::Stopped => "You stopped the reviewer.".to_owned(),
+            Self::StoppedWorse {
+                says,
+                dropped,
+                back_to,
+            } => format!(
+                "You stopped the reviewer. {}",
+                went_back(says, *dropped, *back_to)
+            ),
             Self::Closed => "Hotend was closed while the reviewer worked.".to_owned(),
             Self::Changed => {
                 "You changed the design while the reviewer worked, so it stopped.".to_owned()
@@ -189,6 +211,13 @@ impl End {
             Self::DayLimit(why) => why.clone(),
         }
     }
+}
+
+fn went_back(says: &str, dropped: u32, back_to: u32) -> String {
+    format!(
+        "In version {dropped} a check failed that had not failed before: {says}. Hotend went \
+         back to version {back_to}."
+    )
 }
 
 /// The message for the designer: the doubts as numbered quoted lines, and what to do with them.
@@ -307,6 +336,9 @@ pub struct Summary {
     /// The tokens of all requests of the cycle, as the providers reported them.
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// What those cost at [`review::PRICES`], in cents, when both models are in that table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cents: Option<u64>,
 }
 
 impl Summary {
@@ -343,8 +375,88 @@ impl Summary {
             lines.push("The reviewer asks you:".to_owned());
             lines.extend(self.questions.iter().map(|line| format!("- {line}")));
         }
+        if self.input_tokens + self.output_tokens > 0 {
+            let mut line = format!(
+                "{} tokens in and {} out.",
+                grouped(self.input_tokens),
+                grouped(self.output_tokens)
+            );
+            if let Some(cents) = self.cents {
+                let cost = if cents == 0 {
+                    "less than 1 cent".to_owned()
+                } else {
+                    format!("${}.{:02}", cents / 100, cents % 100)
+                };
+                line.push_str(&format!(
+                    " Estimated cost: {cost}, at Anthropic's list prices of {} and without its \
+                     cache prices.",
+                    review::PRICES_MONTH
+                ));
+            }
+            lines.push(line);
+        }
         lines.join("\n")
     }
+}
+
+/// A count with a comma before every three digits.
+fn grouped(count: u64) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// What the tokens in and out of both sides cost in cents, rounded to the nearest, at
+/// [`review::PRICES`] without cache prices; `None` when either model is not in that table. A
+/// side without tokens needs no price.
+pub fn cents(settings: &Settings, reviewer: [u64; 2], designer: [u64; 2]) -> Option<u64> {
+    let mut dollars = 0.0;
+    for (provider, [tokens_in, tokens_out]) in [
+        (review::reviewer(settings), reviewer),
+        (settings.provider.as_ref(), designer),
+    ] {
+        if tokens_in + tokens_out == 0 {
+            continue;
+        }
+        let provider = provider.filter(|one| one.kind == crate::egress::ProviderKind::Anthropic)?;
+        let (_, input, output) = review::PRICES
+            .iter()
+            .find(|(name, _, _)| *name == provider.model)?;
+        dollars += (tokens_in as f64 * input + tokens_out as f64 * output) / 1_000_000.0;
+    }
+    Some((dollars * 100.0).round() as u64)
+}
+
+/// What the settings say of the reviewer as it is set up: the cost of one review and the
+/// limits of a day. Nothing without a model that can review.
+pub fn about(settings: &Settings) -> Vec<String> {
+    let Some(reviewer) = review::reviewer(settings) else {
+        return Vec::new();
+    };
+    vec![
+        review::cost_sentence(reviewer.kind, &reviewer.model),
+        format!(
+            "In 24 hours Hotend starts at most {} reviews and {FIX_RUNS_PER_DAY} answers of the \
+             designer to them.",
+            review::REVIEWS_PER_DAY
+        ),
+    ]
+}
+
+/// The cycle in progress in a project, for a window that opens it meanwhile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Active {
+    pub cycle_id: String,
+    pub chat_id: String,
+    /// Where it is; absent before its first step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<Step>,
 }
 
 /// A question for the maker as one quoted plain line.
@@ -358,6 +470,8 @@ pub fn question_line(finding: &Finding) -> String {
 pub enum Step {
     /// No cycle started; `line` says why in one sentence.
     Waiting { why: Waits, line: String },
+    /// The files of `version` are read back, before the first review.
+    Preparing { version: u32 },
     /// The reviewer looks at `version`. `round` runs from 1; after the last of `rounds`
     /// answers comes one more look.
     Reviewing {

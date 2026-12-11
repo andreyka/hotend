@@ -9,7 +9,12 @@ export interface Reviewer {
   /** Off because the person turned design reviews off before this setting existed. */
   withdrawn: boolean;
   fixRounds: number;
+  /** What the core says of the reviewer as it is set up: the cost, the daily limits. */
+  about: string[];
 }
+
+/** The most rounds (`hotend_core::settings::MAX_FIX_ROUNDS`). */
+export const MAX_ROUNDS = 5;
 
 function fields(settings: Settings): { [key: string]: Value } {
   const review = settings.review ?? null;
@@ -25,7 +30,18 @@ export function reviewerOf(settings: Settings): Reviewer {
     on: said ?? !withdrawn,
     withdrawn,
     fixRounds: typeof review.fix_rounds === "number" ? review.fix_rounds : 3,
+    about: Array.isArray(review.about) ? review.about.filter((line) => typeof line === "string") : [],
   };
+}
+
+/** The stored reviewer settings with another reviewer: null for the designer's own model. */
+export function withReviewer(settings: Settings, provider: ProviderSettings | null): Value {
+  return { ...fields(settings), provider: provider === null ? null : { kind: provider.kind, model: provider.model } };
+}
+
+/** The stored reviewer settings with another number of rounds. */
+export function withRounds(settings: Settings, rounds: number): Value {
+  return { ...fields(settings), fix_rounds: Math.min(MAX_ROUNDS, Math.max(0, Math.round(rounds))) };
 }
 
 /** The stored reviewer settings with reviews turned on or off. */

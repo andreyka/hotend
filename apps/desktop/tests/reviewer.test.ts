@@ -1,7 +1,7 @@
 // The reviewer's settings as the window reads and writes them.
 import { describe, expect, it } from "vitest";
 
-import { reviewerOf, withReviews } from "@/host/reviewer";
+import { reviewerOf, withReviewer, withReviews, withRounds } from "@/host/reviewer";
 import type { Settings, Value } from "@/lib/core";
 
 const settings = (review: Value) => ({ review }) as unknown as Settings;
@@ -10,7 +10,7 @@ describe("the reviewer's settings", () => {
   it("are on with three rounds and the designer's model until the person says otherwise", () => {
     const same: Value[] = [null, {}, { automatic: null, withdrawn: false }];
     for (const review of same) {
-      expect(reviewerOf(settings(review))).toEqual({ provider: null, on: true, withdrawn: false, fixRounds: 3 });
+      expect(reviewerOf(settings(review))).toEqual({ provider: null, on: true, withdrawn: false, fixRounds: 3, about: [] });
     }
   });
 
@@ -23,5 +23,13 @@ describe("the reviewer's settings", () => {
   it("are switched without losing the rest", () => {
     const stored = { provider: { kind: "google", model: "g" }, automatic: null, fix_rounds: 0, withdrawn: true };
     expect(withReviews(settings(stored), true)).toEqual({ ...stored, automatic: true });
+  });
+
+  it("take another reviewer and between no and five rounds, and only sentences to show", () => {
+    const stored = settings({ provider: null, automatic: null, fix_rounds: 3, about: ["One review costs a little.", 4, null] });
+    expect(reviewerOf(stored).about).toEqual(["One review costs a little."]);
+    expect(withReviewer(stored, { kind: "google", model: "g" })).toMatchObject({ provider: { kind: "google", model: "g" }, fix_rounds: 3 });
+    expect(withReviewer(settings({ provider: { kind: "google", model: "g" } }), null)).toEqual({ provider: null });
+    expect([-1, 0, 2, 9].map((rounds) => (withRounds(stored, rounds) as { fix_rounds: number }).fix_rounds)).toEqual([0, 0, 2, 5]);
   });
 });

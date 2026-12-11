@@ -474,6 +474,7 @@ impl Modeler {
         };
         settings.review.withdrawn =
             settings.review.automatic.is_none() && crate::review::withdrawn(&self.store)?;
+        settings.review.about = crate::review_cycle::about(&settings);
         Ok(settings)
     }
 

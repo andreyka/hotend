@@ -10,7 +10,11 @@
 //!   [`crate::gateway::tools::FIX_TOOLS`]; their message is kept under the transcript role
 //!   `reviewer`, never as the maker's words.
 //! - Stopping it (`run_cancel` with its id) stops the review or the designer's run in progress
-//!   and keeps the chat's current version. A version made by anyone else meanwhile ends it.
+//!   and keeps the chat's current version, unless a check fails in it that did not fail before
+//!   the designer's answer: the chat then goes back, as at every other end. A change the maker
+//!   makes meanwhile ends the cycle, and nothing is taken back.
+//! - Nothing in Hotend deletes a project, a chat or a version. Making, choosing and archiving a
+//!   chat is refused while a cycle runs in the project, as during a run.
 //! - Its start and its end are in the audit. Nothing resumes it: a cycle that was open when
 //!   Hotend closed is marked as closed at the next start.
 
@@ -31,6 +35,9 @@ use crate::review_cycle::{
 };
 use crate::store::NewAudit;
 use crate::util::{new_id, now_ms};
+
+/// What is said when a review could not even be asked for.
+const COULD_NOT: &str = "The review could not be made, so the reviewer stopped.";
 
 /// A cycle in progress.
 pub(super) struct ActiveCycle {
@@ -71,6 +78,9 @@ struct State {
     earlier: Vec<EarlierRound>,
     questions: Vec<Finding>,
     open: Vec<Finding>,
+    /// The tokens in and out of each side, as the providers counted them.
+    reviewer: [u64; 2],
+    designer: [u64; 2],
     summary: Summary,
 }
 
@@ -110,6 +120,36 @@ impl Inner {
             cycle.stop.send_replace(true);
             true
         })
+    }
+
+    /// Lets go of a run that did not end after it was cancelled: its task is dropped, which
+    /// ends its agent and its jobs, and the project is free again. Nothing when it ended after all.
+    fn let_go(&self, project_id: &str, chat_id: &str, run_id: &str) {
+        let Some(run) = self.runs().remove(run_id) else {
+            return;
+        };
+        run.task.abort();
+        let _ = self.egress.end_run(run_id);
+        let _ = self.store.mark_run_not_remembered(project_id, run_id);
+        self.store.timeline_run_ended(project_id, run_id, false);
+        let _ = self.store.audit(NewAudit {
+            kind: "agent",
+            name: "run".to_owned(),
+            project_id: Some(project_id.to_owned()),
+            run_id: Some(run_id.to_owned()),
+            outcome: "let_go".to_owned(),
+            detail: json!({"chat": chat_id}),
+            ..NewAudit::default()
+        });
+        let _ = self.events.send(CoreEvent::Run {
+            run_id: run_id.to_owned(),
+            project_id: project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+            event: RunEvent::Finished {
+                stop_reason: StopReason::Cancelled,
+                error: None,
+            },
+        });
     }
 
     /// After a message of the maker that ended normally: lists a cycle for the chat's version
@@ -181,6 +221,25 @@ impl Inner {
         });
     }
 
+    /// Tells the end of a cycle that ended before its first review: nothing was sent, so
+    /// neither the chat nor the audit has a line of it.
+    fn never_started(&self, new: &NewCycle, listed: Listed<'_>, end: &End) {
+        drop(listed);
+        let summary = Summary {
+            end: end.code().to_owned(),
+            sentence: end.sentence(),
+            from: new.version,
+            to: new.version,
+            ..Summary::default()
+        };
+        self.cycle_step(
+            &new.project_id,
+            &new.chat_id,
+            &new.id,
+            Step::Ended { summary },
+        );
+    }
+
     /// Marks the cycles that were open when Hotend closed, with a line in their chats.
     pub(super) fn close_open_cycles(&self) {
         for entry in self.store.open_runs_of(CYCLE_KIND).unwrap_or_default() {
@@ -225,13 +284,17 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 }
 
 impl Core {
-    /// The cycle in progress in a project: its id, its chat and where it is.
-    pub fn review_cycle_of(&self, project_id: &str) -> Option<(String, String, Option<Step>)> {
+    /// The cycle in progress in a project.
+    pub fn review_cycle_of(&self, project_id: &str) -> Option<cycle::Active> {
         self.inner
             .cycles()
             .iter()
             .find(|(_, cycle)| cycle.project_id == project_id)
-            .map(|(id, cycle)| (id.clone(), cycle.chat_id.clone(), cycle.step.clone()))
+            .map(|(id, cycle)| cycle::Active {
+                cycle_id: id.clone(),
+                chat_id: cycle.chat_id.clone(),
+                step: cycle.step.clone(),
+            })
     }
 
     /// Runs a listed cycle to its end. Boxed, because a step of it sends a message, whose run
@@ -246,18 +309,27 @@ impl Core {
             inner,
             id: new.id.clone(),
         };
-        let Ok(detail) = inner.modeler.version_detail(&new.project_id, new.version) else {
-            return;
+        let version = new.version;
+        inner.cycle_step(
+            &new.project_id,
+            &new.chat_id,
+            &new.id,
+            Step::Preparing { version },
+        );
+        let Ok(detail) = inner.modeler.version_detail(&new.project_id, version) else {
+            let end = End::ReviewFailed(COULD_NOT.to_owned());
+            return inner.never_started(&new, listed, &end);
         };
         let mut checks = detail.result.checks;
         let files = tokio::select! {
             biased;
-            () = stopped(&mut new.stop) => return,
+            () = stopped(&mut new.stop) => return inner.never_started(&new, listed, &End::Stopped),
             files = self.files_row(&new.project_id, new.version) => files,
         };
         checks.extend(files);
         if cycle::fails(&checks) {
             let step = waiting(Waits::FailedFiles);
+            drop(listed);
             inner.cycle_step(&new.project_id, &new.chat_id, &new.id, step);
             return;
         }
@@ -271,6 +343,7 @@ impl Core {
             Err(error) => Err(error.into()),
         };
         if !matches!(key, Ok(true)) {
+            drop(listed);
             inner.cycle_step(
                 &new.project_id,
                 &new.chat_id,
@@ -287,6 +360,8 @@ impl Core {
             earlier: Vec::new(),
             questions: Vec::new(),
             open: Vec::new(),
+            reviewer: [0; 2],
+            designer: [0; 2],
             summary: Summary {
                 from: new.version,
                 ..Summary::default()
@@ -312,6 +387,11 @@ impl Core {
             .map(|finding| review::finding_line(finding, brief.as_deref()))
             .collect();
         summary.questions = state.questions.iter().map(cycle::question_line).collect();
+        summary.cents = inner
+            .modeler
+            .settings()
+            .ok()
+            .and_then(|settings| cycle::cents(&settings, state.reviewer, state.designer));
         self.cycle_audit(&new, end.code(), json!(summary));
         let _ = inner.store.append_chat_transcript(
             &new.project_id,
@@ -343,6 +423,30 @@ impl Core {
             version,
         });
         Some(row)
+    }
+
+    /// [`Self::files_row`], waited for until the cycle's time is over and no longer than a short
+    /// time after the maker stopped the cycle. Without the row the version's own checks decide.
+    async fn files_row_in_time(
+        &self,
+        new: &NewCycle,
+        version: u32,
+        deadline: tokio::time::Instant,
+    ) -> Option<CheckResult> {
+        let wait = self.inner.stop_wait();
+        let mut stop = new.stop.clone();
+        let late = async {
+            let until = deadline.max(tokio::time::Instant::now() + wait);
+            tokio::select! {
+                () = async { stopped(&mut stop).await; tokio::time::sleep(wait).await } => {}
+                () = tokio::time::sleep_until(until) => {}
+            }
+        };
+        tokio::select! {
+            biased;
+            row = self.files_row(&new.project_id, version) => row,
+            () = late => None,
+        }
     }
 
     /// The line that says the reviewer is on, in the chat of the first cycle of this
@@ -428,12 +532,10 @@ impl Core {
             let (record, brief) = match reviewed {
                 Ok(reviewed) => reviewed,
                 Err(_) => {
-                    return End::ReviewFailed(
-                        "The review could not be made, so the reviewer stopped.".to_owned(),
-                    );
+                    return End::ReviewFailed(COULD_NOT.to_owned());
                 }
             };
-            count_tokens(&mut state.summary, &record.usage);
+            count_tokens(&mut state.summary, &mut state.reviewer, &record.usage);
             if let Some(sentence) = review::outcome_sentence(&record.outcome) {
                 return End::ReviewFailed(sentence.to_owned());
             }
@@ -483,10 +585,28 @@ impl Core {
             }
             let said = match fixed {
                 Fixed::Done { said } => said,
-                // The chat stays where the maker stopped it.
-                Fixed::Stopped => return End::Stopped,
+                // The chat stays where the maker stopped it, unless what is there is worse.
+                Fixed::Stopped => {
+                    let left = if self.touched(new) {
+                        None
+                    } else {
+                        self.keep_or_drop(new, state, current, deadline).await
+                    };
+                    return match left {
+                        Some(End::Worse {
+                            says,
+                            dropped,
+                            back_to,
+                        }) => End::StoppedWorse {
+                            says,
+                            dropped,
+                            back_to,
+                        },
+                        _ => End::Stopped,
+                    };
+                }
                 Fixed::Failed => {
-                    let left = self.keep_or_drop(new, state, current).await;
+                    let left = self.keep_or_drop(new, state, current, deadline).await;
                     return left.unwrap_or(if tokio::time::Instant::now() >= deadline {
                         End::TimeLimit
                     } else {
@@ -499,7 +619,7 @@ impl Core {
                 return End::Explained;
             }
             let before = state.version;
-            if let Some(end) = self.keep_or_drop(new, state, current).await {
+            if let Some(end) = self.keep_or_drop(new, state, current, deadline).await {
                 return end;
             }
             if inner.modeler.same_shape(&new.project_id, before, current) {
@@ -536,7 +656,13 @@ impl Core {
 
     /// Takes the designer's version `current` as the one to go on from, or, when a check fails
     /// in it that did not fail before, puts the chat back and says so.
-    async fn keep_or_drop(&self, new: &NewCycle, state: &mut State, current: u32) -> Option<End> {
+    async fn keep_or_drop(
+        &self,
+        new: &NewCycle,
+        state: &mut State,
+        current: u32,
+        deadline: tokio::time::Instant,
+    ) -> Option<End> {
         if current == state.version {
             return None;
         }
@@ -545,7 +671,7 @@ impl Core {
             Ok(detail) => detail.result.checks,
             Err(_) => return Some(End::FixFailed),
         };
-        checks.extend(self.files_row(&new.project_id, current).await);
+        checks.extend(self.files_row_in_time(new, current, deadline).await);
         let failed = cycle::worse(&state.checks, &checks)
             .map(|check| (check.id.clone(), crate::purpose::quoted(&check.message)));
         let Some((check, says)) = failed else {
@@ -553,6 +679,11 @@ impl Core {
             state.checks = checks;
             return None;
         };
+        // Reading the files back took a moment: what the maker changed since is theirs.
+        let now = modeler.current_version(&new.project_id, &new.chat_id);
+        if self.touched(new) || now.is_ok_and(|version| version.number != current) {
+            return Some(End::Changed);
+        }
         let back_to = state.version;
         if self
             .inner
@@ -640,16 +771,24 @@ impl Core {
         let mut usage = Value::Null;
         let mut asked_to_stop = false;
         let mut out_of_time = false;
+        // When to go on without the run, once it was cancelled.
+        let mut last_wait = deadline;
         let last = loop {
             tokio::select! {
                 biased;
                 () = stopped(&mut new.stop), if !asked_to_stop => {
                     asked_to_stop = true;
+                    last_wait = tokio::time::Instant::now() + inner.stop_wait();
                     self.run_cancel(&id).await;
                 }
                 () = tokio::time::sleep_until(deadline), if !out_of_time && !asked_to_stop => {
                     out_of_time = true;
+                    last_wait = tokio::time::Instant::now() + inner.stop_wait();
                     self.run_cancel(&id).await;
+                }
+                () = tokio::time::sleep_until(last_wait), if asked_to_stop || out_of_time => {
+                    inner.let_go(&new.project_id, &new.chat_id, &id);
+                    break None;
                 }
                 event = run.next() => match event {
                     Some(RunEvent::Agent { event }) => match event["type"].as_str() {
@@ -673,7 +812,7 @@ impl Core {
                 },
             }
         };
-        count_tokens(&mut state.summary, &usage);
+        count_tokens(&mut state.summary, &mut state.designer, &usage);
         match last {
             _ if asked_to_stop => Fixed::Stopped,
             _ if out_of_time => Fixed::Failed,
@@ -690,8 +829,12 @@ impl Core {
     }
 }
 
-/// Adds a request's tokens, as the provider counted them, to the cycle's.
-fn count_tokens(summary: &mut Summary, usage: &Value) {
-    summary.input_tokens += usage["input_tokens"].as_u64().unwrap_or(0);
-    summary.output_tokens += usage["output_tokens"].as_u64().unwrap_or(0);
+/// Adds the tokens of a review or a run, as the provider counted them, to its side's and to
+/// the cycle's.
+fn count_tokens(summary: &mut Summary, side: &mut [u64; 2], usage: &Value) {
+    let used = ["input_tokens", "output_tokens"].map(|key| usage[key].as_u64().unwrap_or(0));
+    side[0] += used[0];
+    side[1] += used[1];
+    summary.input_tokens += used[0];
+    summary.output_tokens += used[1];
 }

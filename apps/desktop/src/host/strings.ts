@@ -233,8 +233,21 @@ export const H = {
   // The design reviewer (Settings, AI model): on until the person turns it off here.
   reviews: {
     title: "Design reviewer",
-    on: "On. It takes a second look at your design and raises doubts.",
+    on: "On. After a message that made a new version it looks at the design and raises doubts; the designer answers them, and it looks again.",
     off: "Off.",
+    who: "Model",
+    same: "Same model as the designer",
+    another: "Another model",
+    receives: (provider: string) =>
+      `The reviewer's provider, ${provider}, receives your own messages, the measured numbers and pictures of the model.`,
+    localDesigner: "A local model cannot review. Choose another model for the reviewer.",
+    rounds: "Rounds",
+    roundsNote: (rounds: number) =>
+      `One round is one review and one more answer of the designer, like a message of yours. A message of yours then takes at most ${rounds + 1} reviews.`,
+    roundsNone: "0 is report only: the reviewer looks once and tells you its doubts. Nothing is changed.",
+    spends: "It runs by itself and spends on your key.",
+    firstStart:
+      "The reviewer is on: a second AI looks at each new design and the designer answers its doubts. It sends your messages, the measured numbers and pictures of the model to the same AI provider. It runs by itself and spends on your key, at most 60 reviews and 45 answers in 24 hours. You can change it or turn it off in Settings.",
     withdrawn: "Off, because you turned design reviews off earlier.",
     turnOn: "Turn on the reviewer",
     turnOff: "Turn off the reviewer",

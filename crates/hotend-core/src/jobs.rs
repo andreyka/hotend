@@ -578,6 +578,14 @@ pub struct JobRunner {
 }
 
 impl JobRunner {
+    /// Takes every place, so no job starts while the permit lives.
+    #[cfg(test)]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    pub(crate) fn hold_slots_for_tests(&self) -> tokio::sync::SemaphorePermit<'_> {
+        let all = u32::try_from(self.config.max_concurrent.max(1)).unwrap();
+        self.slots.try_acquire_many(all).expect("a job runs")
+    }
+
     /// A runner that keeps job folders under `data` and audits to `store`.
     pub fn new(
         data: DataDir,

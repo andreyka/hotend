@@ -57,6 +57,10 @@ pub struct ReviewSettings {
     /// them off. Filled in by the core when it reads the settings; never stored, and whatever
     /// is sent here is dropped.
     pub withdrawn: bool,
+    /// What a person should know of the reviewer as it is set up now, one sentence each: what
+    /// a review costs and the daily limits. Like [`ReviewSettings::withdrawn`] filled in by
+    /// the core when it reads the settings, never stored and dropped when sent.
+    pub about: Vec<String>,
     /// Kept by builds that asked for an agreement before the first review. Read so that
     /// their settings load; nothing is decided by them.
     pub acknowledged_at_ms: Option<i64>,
@@ -74,6 +78,7 @@ impl Default for ReviewSettings {
             automatic: None,
             fix_rounds: 3,
             withdrawn: false,
+            about: Vec::new(),
             acknowledged_at_ms: None,
             acknowledged_provider: None,
             acknowledged_model: None,

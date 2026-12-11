@@ -87,7 +87,7 @@ function Picture({ project }: { project: Project }) {
 function Card({ project, card, now }: { project: Project; card: CardInfo | undefined; now: number }) {
   // A print that runs, as the print events say it; the card's own reading is from when Home opened.
   const live = useHotend((state) => Object.values(state.live).find((job) => job.project_id === project.id) ?? null);
-  const working = useHotend((state) => state.runs[project.id]?.status === "running");
+  const working = useHotend((state) => state.runs[project.id]?.status === "running" || state.cycles[project.id] !== undefined);
   const printing = live ?? card?.printing ?? null;
   const asks = !working && printing === null && (card?.asks.length ?? 0) > 0;
   const to = `/hotend/p/${project.id}/${(printing || asks) && !working ? "print" : "design"}`;
