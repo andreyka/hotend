@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreContext, HostProvider } from "@/host/core-context";
 import { Printer as SettingsPrinter } from "@/host/Settings";
 import { H } from "@/host/strings";
-import type { CoreClient, LanPrinterStatus, PrintReview, SliceOutcome } from "@/lib/core";
+import type { AmsInfo, CoreClient, LanPrinterStatus, PrintJob, PrintReview, SliceOutcome, TrayInfo } from "@/lib/core";
 import { HotendProvider, useHotend, useHotendStore } from "@/hotend/context";
 import { PrintPanel } from "@/hotend/inspector/PrintPanel";
 import { liveState, type PrinterLanView } from "@/hotend/printerLan";
@@ -80,9 +80,48 @@ const printer = {
   deliveries,
 } as unknown as NonNullable<HotendState["printers"]>[number];
 
+// The simulated printer with a spool of its own, which a linked printer must never show.
+const invented = {
+  ...printer,
+  state: {
+    ...printer.state,
+    ams: [{ id: 0, high_temperature: false, nozzle_id: 1, drying_minutes_left: null, trays: [tray(0, { material: "PLA", product: "Invented PLA", colour: "#D03030FF", remaining_percent: 30 })] }],
+  },
+} as unknown as NonNullable<HotendState["printers"]>[number];
+
+function tray(id: number, change: Partial<TrayInfo> = {}): TrayInfo {
+  return { id, material: null, product: null, colour: null, remaining_percent: null, ...change };
+}
+
+// What a printer reports: a regular unit with an empty slot and a spool it knows little of,
+// a high-temperature unit, and a unit whose nozzle it does not say.
+const reported: AmsInfo[] = [
+  {
+    id: 0,
+    high_temperature: false,
+    nozzle_id: 1,
+    drying_minutes_left: null,
+    trays: [
+      tray(0, { material: "PLA", product: "PLA\nBasic", colour: "#112233FF", remaining_percent: 64 }),
+      tray(1, { colour: "#00000000" }),
+      tray(2, { material: "PETG" }),
+    ],
+  },
+  { id: 128, high_temperature: true, nozzle_id: 0, drying_minutes_left: null, trays: [tray(0, { material: "PA-CF", colour: "#445566FF" })] },
+  { id: 1, high_temperature: false, nozzle_id: null, drying_minutes_left: null, trays: [tray(0, { material: "ABS" })] },
+];
+
+const withAms = (ams: AmsInfo[]): LanPrinterStatus => {
+  const latest = status("idle");
+  return { ...latest, state: { ...latest.state, ams } };
+};
+
+const trayLines = () => [...screen.getByTestId("ams").querySelectorAll("li")].map((row) => row.textContent);
+const swatches = () => screen.getAllByTestId("swatch").map((swatch) => swatch.getAttribute("aria-label"));
+
 const status = (phase: string, problems: { message: string; meaning: string | null }[] = []): LanPrinterStatus =>
   ({
-    state: { phase, headline: "", progress_percent: phase === "printing" ? 42 : null, remaining_minutes: phase === "printing" ? 30 : null, problems },
+    state: { phase, headline: "", progress_percent: phase === "printing" ? 42 : null, remaining_minutes: phase === "printing" ? 30 : null, problems, ams: [] },
     nozzles: [],
     bed: {},
     chamber: {},
@@ -183,6 +222,85 @@ describe("the printer chip", () => {
     expect(chip.textContent).toContain(S.printerTag);
     expect(chip.getAttribute("aria-label")).toContain(S.printerTag);
     expect(screen.queryByTestId("chip-real")).toBeNull();
+  });
+});
+
+describe("the spools of a linked printer", () => {
+  const connected = { state: "connected", reason: null, retry_in_s: null } as const;
+
+  async function openChip(printerLan: PrinterLanView) {
+    await open({}, <PrinterChip />, { printers: [invented], printerLan });
+    await act(async () => {
+      screen.getByTestId("printer-chip").click();
+      await settled();
+    });
+  }
+
+  it("are what the printer reports, in the chip and in Settings, with nothing made up", async () => {
+    for (const show of [
+      () => openChip(lan({ link: connected, latest: withAms(reported) })),
+      () => open({}, <SettingsPrinter />, { printers: [invented], printerLan: lan({ link: connected, latest: withAms(reported) }) }),
+    ]) {
+      await show();
+      // No percent, colour or nozzle where the printer states none.
+      expect(trayLines()).toEqual([`1PLA Basic${S.print.spoolLeft(64)}`, `2${S.print.empty}`, "3PETG", "1PA-CF", "1ABS"]);
+      const none = S.print.spoolNoColour;
+      expect(swatches()).toEqual([S.print.spoolColour("#112233"), none, none, S.print.spoolColour("#445566"), none]);
+      const units = [...screen.getByTestId("ams").querySelectorAll("p")].map((unit) => unit.textContent);
+      expect(units).toEqual(["AMS 1 · main nozzle", "AMS HT · auxiliary nozzle", "AMS 2"]);
+      expect(document.body.textContent).not.toContain("Invented PLA");
+      cleanup();
+    }
+  });
+
+  it("are never the simulated printer's while it has reported none", async () => {
+    const ended = { ...withAms(reported), connected: false };
+    for (const [view, line] of [
+      [lan(), false],
+      [lan({ link: connected, latest: withAms([]) }), true],
+      // Reports of a connection that ended are not what the printer holds now.
+      [lan({ latest: ended }), false],
+      [lan({ link: { state: "not_connected", reason: null, retry_in_s: 20 }, latest: withAms(reported) }), false],
+    ] as const) {
+      for (const show of [() => openChip(view), () => open({}, <SettingsPrinter />, { printers: [invented], printerLan: view })]) {
+        await show();
+        expect(screen.queryByTestId("ams")).toBeNull();
+        expect(screen.queryByTestId("ams-none")?.textContent ?? null).toBe(line ? S.chip.noAms : null);
+        expect(document.body.textContent).not.toContain("Invented PLA");
+        cleanup();
+      }
+    }
+  });
+
+  it("leave the simulated printer's where no printer is linked", async () => {
+    await openChip(lan({ linked: false }));
+    expect(trayLines()).toEqual([`1Invented PLA${S.print.spoolLeft(30)}`]);
+    cleanup();
+    await open({}, <SettingsPrinter />, { printers: [invented], printerLan: null });
+    expect(trayLines()).toEqual([`1Invented PLA${S.print.spoolLeft(30)}`]);
+  });
+
+  it("are not replaced by the simulated ones beside a practice run", async () => {
+    const running = {
+      id: "job-9", project_id: PROJECT, version: 2, slice_sha256: "sha-of-the-slice", note: "", status: "printing", delivery: "simulated_printer",
+      created_at_ms: 1, updated_at_ms: 2, detail: { simulated: true, phase: "printing", headline: null, progress_percent: 10, remaining_minutes: 5, problems: [], findings: [] },
+    } as unknown as PrintJob;
+    for (const linked of [true, false]) {
+      await open({ print_jobs: vi.fn(() => Promise.resolve([running])) }, <PrintPanel />, { printers: [invented], printerLan: lan({ linked }) });
+      expect(screen.getByTestId("running")).toBeTruthy();
+      expect(screen.queryByTestId("ams") === null).toBe(linked);
+      cleanup();
+    }
+    const review = {
+      ...sliced.review,
+      summary: { ...sliced.review.summary, filaments: [{ slot: 1, material: "PLA", grams: 10, nozzle_id: 1 }] },
+      spools: [{ slot: 1, material: "PLA", nozzle_id: 1, ams_unit: 0, tray: 0, loaded: "Invented PLA #D03030FF" }],
+    } as unknown as PrintReview;
+    for (const linked of [true, false]) {
+      await open({ print_jobs: vi.fn(() => Promise.resolve([])) }, <PrintPanel />, { ...sliced, review, printers: [invented], printerLan: lan({ linked }) });
+      expect(screen.getByTestId("review-facts").textContent.includes("Invented PLA")).toBe(!linked);
+      cleanup();
+    }
   });
 });
 

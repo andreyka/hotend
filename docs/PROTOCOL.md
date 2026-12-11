@@ -5688,7 +5688,10 @@ mapping is not yet confirmed on a real printer). Only positions, materials, fami
 colours are kept: no serial, tray serial or tag. Settings, Printer, Spool position shows the
 report beside each choice (`AMS slot 1 · printer: "PLA Basic"`, `· printer: empty`), the
 sentence that the holders' mapping is not confirmed while the data say so, and the units left
-out. The settings' `spool.seen_when_chosen` (`{material, colour}`) is kept by the core, never
+out. The menu under the printer's name and the card in Settings, Printer draw the units of
+`state.ams` of the latest report while the connection stands, with no colour, percent or
+nozzle where the printer states none; the simulated printer's spools are shown only while no
+printer is linked. The settings' `spool.seen_when_chosen` (`{material, colour}`) is kept by the core, never
 by the window: when a save changes `spool.slot` it is what the report a plan could read
 (connected, the settings' printer, at most 120 s old) shows at the new position, else `null`;
 a save that keeps the position keeps the stored value. While the printer reports the same at

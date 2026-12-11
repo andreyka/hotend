@@ -13,7 +13,7 @@ import { useCore } from "@/host/core-context";
 import { toApiError, type ApiError, type ExportedFile, type ExportFormat, type Project } from "@/lib/core";
 import { cn } from "@/lib/utils";
 
-import { AmsList } from "./Ams";
+import { AmsList, LinkedAms } from "./Ams";
 import { ApiErrorCard, IconButton, PathText, SimTag } from "./bits";
 import { currentOf } from "./chats";
 import { liveState } from "./printerLan";
@@ -247,7 +247,7 @@ export function PrinterChip() {
       <PopoverContent align="end" className="w-[300px] space-y-2">
         <PopoverTitle className="t-ui-strong">{real ? S.chip.name : printer.name}</PopoverTitle>
         {job || !simulated ? null : <p className="t-ui text-app-text-2">{S.chip.nothing}</p>}
-        {real ? (
+        {real && lan ? (
           <div className="space-y-1" data-testid="chip-real">
             <p className="t-ui num">{real.line}</p>
             {real.problems.map((problem) => (
@@ -256,6 +256,7 @@ export function PrinterChip() {
               </p>
             ))}
             <p className="t-caption text-app-text-2">{S.chip.fromPrinter}</p>
+            <LinkedAms lan={lan} />
           </div>
         ) : null}
         {job ? (
@@ -281,7 +282,8 @@ export function PrinterChip() {
         ) : real ? null : (
           <p className="t-ui">{S.chip.idle}</p>
         )}
-        {printer.state.ams.length > 0 ? (
+        {/* The simulated printer's spools: never beside a linked printer. */}
+        {real === null && printer.state.ams.length > 0 ? (
           <>
             <hr className="border-app-line" />
             <AmsList units={printer.state.ams} />

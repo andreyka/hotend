@@ -1135,7 +1135,8 @@ export const S = {
     connectNotOpened: "Bambu Connect was not opened. Import this file in Bambu Connect, choose the printer and press Print:",
     finishedNote: "The simulated print finished. Nothing was made.",
     ams: (unit: number, high: boolean, nozzle: number | null) =>
-      `${high ? "AMS HT" : `AMS ${unit}`} · ${nozzle === 0 ? "auxiliary nozzle" : "main nozzle"}`,
+      // A printer may not say which nozzle a unit feeds: then no nozzle is named.
+      `${high ? "AMS HT" : `AMS ${unit}`}${nozzle === null ? "" : ` · ${nozzle === 0 ? "auxiliary nozzle" : "main nozzle"}`}`,
     progress: "Progress of the print",
     empty: "Empty",
     spoolLeft: (percent: number) => `${percent} % left`,
@@ -1161,5 +1162,6 @@ export const S = {
     failed: "Connected. The printer says its last print did not finish.",
     problem: (text: string) => `The printer reports: \u201c${text}\u201d`,
     fromPrinter: "From the printer\u2019s own reports. Hotend sends it nothing.",
+    noAms: "The printer has not reported an AMS yet.",
   },
 } as const;

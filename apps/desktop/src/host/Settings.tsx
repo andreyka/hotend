@@ -23,7 +23,7 @@ import {
   type SlicerInstallation,
 } from "@/lib/core";
 import { cn } from "@/lib/utils";
-import { AmsList } from "@/hotend/Ams";
+import { AmsList, LinkedAms } from "@/hotend/Ams";
 import { ApiErrorCard, ErrorCard, PathText, SimTag, StatusIcon } from "@/hotend/bits";
 import { useHotend } from "@/hotend/context";
 import { liveState } from "@/hotend/printerLan";
@@ -406,7 +406,7 @@ export function Printer() {
           {real ? null : <SimTag>{H.printer.tag}</SimTag>}
         </div>
         <p className="t-ui text-app-text-2">{real ? H.printer.realLinked : H.printer.real}</p>
-        {real ? (
+        {real && lan ? (
           <div className="space-y-1" data-testid="settings-printer-real">
             <p className="t-ui num">{real.line}</p>
             {real.problems.map((problem) => (
@@ -414,6 +414,7 @@ export function Printer() {
                 {problem}
               </p>
             ))}
+            <LinkedAms lan={lan} />
           </div>
         ) : printer ? (
           <>

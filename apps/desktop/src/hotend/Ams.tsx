@@ -1,16 +1,21 @@
-// The printer's AMS units and trays (DESIGN_SPEC 4.7), in the printer chip and beside a
-// running print. The core counts units and trays from 0; people count from 1.
+// The printer's AMS units and trays (DESIGN_SPEC 4.7), in the printer chip, on the Settings
+// card and beside a simulated print. With a linked printer they come from its own reports
+// alone; the simulated printer's spools are shown only while no printer is linked. The core
+// counts units and trays from 0; people count from 1.
 import { Badge } from "@/components/ui/badge";
 import { useTheme } from "@/host/theme";
 import type { AmsInfo } from "@/lib/core";
 
+import { plainLine } from "./format";
+import { reportedAms, type PrinterLanView } from "./printerLan";
 import { S } from "./strings";
 
-/** "#FFFFFFFF" of the printer as a CSS colour, or null when it states none. */
+/** "#FFFFFFFF" of the printer as a CSS colour, or null when it states none, which a tray
+ *  also says with a fully transparent one. */
 export function swatchColour(colour: string | null | undefined): string | null {
   if (!colour) return null;
   const hex = colour.replace(/^#/, "");
-  return /^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(hex) ? `#${hex}` : null;
+  return /^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(hex) && !/^.{6}00$/.test(hex) ? `#${hex}` : null;
 }
 
 /** Relative luminance of "#RRGGBB" (WCAG). */
@@ -75,7 +80,7 @@ export function AmsList({
                 <li key={tray.id} className="t-ui num flex min-h-6 items-center gap-2">
                   <span className="w-3 text-app-text-2">{tray.id + 1}</span>
                   <Swatch colour={tray.colour} />
-                  <span className="min-w-0 flex-1 truncate">{tray.product ?? tray.material ?? S.print.empty}</span>
+                  <span className="min-w-0 flex-1 truncate">{plainLine(tray.product ?? tray.material ?? S.print.empty, 60)}</span>
                   {inUse?.some((spool) => spool.unit === unit.id && spool.tray === tray.id) ? (
                     <span className="shrink-0" data-testid="spool-in-use">
                       <Badge tone="accent">{S.print.inUse}</Badge>
@@ -92,4 +97,18 @@ export function AmsList({
       })}
     </div>
   );
+}
+
+/** The AMS of a linked printer as it reports it, or one line that it has reported none. */
+export function LinkedAms({ lan }: { lan: PrinterLanView }) {
+  const units = reportedAms(lan);
+  if (units === null) return null;
+  if (units.length === 0) {
+    return (
+      <p className="t-caption text-app-text-2" data-testid="ams-none">
+        {S.chip.noAms}
+      </p>
+    );
+  }
+  return <AmsList units={units} />;
 }

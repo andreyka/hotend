@@ -162,6 +162,7 @@ function ReviewFacts({ review, standIn }: { review: PrintReview; standIn: boolea
   // The plate of the layout, as the confirmation dialog names it: `summary.plate` is the
   // plate inside the sliced file, which is 1 in every file.
   const line = usePlateLine(review.job.version, review.plate);
+  const linked = useHotend((state) => state.printerLan?.linked ?? false);
   // A stand-in file has nothing to print in it, and says so in the slicer's words; the
   // window says what that means instead.
   const warnings = standIn ? review.warnings.filter((warning) => !PLACEHOLDER_CODES.has(warning.code)) : review.warnings;
@@ -180,7 +181,8 @@ function ReviewFacts({ review, standIn }: { review: PrintReview; standIn: boolea
       <dl className={cn(FACTS, "pt-3")}>
         <Fact label={S.print.facts.layers}>{summary.layers === null ? S.print.notStated : String(summary.layers)}</Fact>
         {summary.filaments.map((filament) => {
-          const spool = review.spools.find((choice) => choice.slot === filament.slot);
+          // Only a simulated print names spools, and they are the simulated printer's.
+          const spool = linked ? undefined : review.spools.find((choice) => choice.slot === filament.slot);
           const loaded = spool ? spoolParts(spool.loaded) : null;
           return (
             <Fragment key={filament.slot}>
@@ -1012,6 +1014,8 @@ function StopButton({ jobId }: { jobId: string }) {
 function Running({ job }: { job: PrintJob }) {
   const printer = useHotend((state) => state.printers?.[0] ?? null);
   const spools = useHotend((state) => state.jobSpools[job.id]);
+  // Only a simulated print runs here: its invented spools are never shown beside a linked printer.
+  const linked = useHotend((state) => state.printerLan?.linked ?? false);
   const state = printer?.state;
   const percent = job.detail.progress_percent;
   const offline = job.detail.phase === "offline";
@@ -1046,7 +1050,7 @@ function Running({ job }: { job: PrintJob }) {
           <StopButton jobId={job.id} />
         </div>
       </section>
-      {state && state.ams.length > 0 ? (
+      {state && !linked && state.ams.length > 0 ? (
         <>
           <hr className="border-app-line" />
           <AmsList units={state.ams} inUse={spools} />
