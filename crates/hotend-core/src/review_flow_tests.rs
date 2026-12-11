@@ -175,11 +175,11 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
     core.settings_set(settings).await.unwrap();
     assert!(core.settings_get().await.unwrap().review.on());
 
-    let findings = json!({"findings": [
+    let findings = json!({"verdict": "fix", "findings": [
         {"row": "grips", "kind": "unproven", "doubt": "The lip looks short at the corners.",
-         "where": "section XZ"},
+         "why": "The section shows no lip there.", "where": "section XZ", "again": null},
         {"row": "nothing_like_it", "kind": "risk", "doubt": "The thin back may warp.",
-         "where": "elsewhere"},
+         "why": "It is wide and 1 mm thick.", "where": "elsewhere", "again": 1},
     ]});
     upstream.queue(answer(Some(&findings.to_string()), "end_turn"));
     let design = core
@@ -191,6 +191,11 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
     assert_eq!(design.findings[0].place.as_deref(), Some("section XZ"));
     assert_eq!(design.findings[1].row, "general");
     assert_eq!(design.findings[1].place, None);
+    assert_eq!(
+        design.findings[1].again, None,
+        "a first review has no earlier doubt"
+    );
+    assert_eq!(design.verdict, "fix");
     assert!(
         design
             .message
@@ -232,7 +237,17 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
         &texts[1..],
         names.iter().map(String::as_str).collect::<Vec<_>>()
     );
-    assert!(texts[0].starts_with("Kind: case."), "{}", texts[0]);
+    // The goal first, then the part; the numbers of its files are there.
+    assert!(texts[0].starts_with(review::ASKED_HEADING), "{}", texts[0]);
+    assert!(texts[0].contains("\nKind: case."), "{}", texts[0]);
+    assert!(
+        texts[0].contains(&format!(
+            "{}\nThe STEP and 3MF files were read back and match the design",
+            review::FILES_HEADING
+        )),
+        "{}",
+        texts[0]
+    );
     assert!(texts[0].contains("What it must do"), "{}", texts[0]);
     assert!(
         texts[0].contains(&format!("{}\n- \"{ASKED}\"\n", review::ASKED_HEADING)),
@@ -484,4 +499,98 @@ async fn a_review_stops_at_the_ceiling_its_time_limit_and_when_its_caller_goes()
         .unwrap();
     assert_eq!(started.len(), 4);
     assert!(review::stored(store, &project, version).unwrap().is_none());
+}
+
+/// A reviewer with a provider of its own: without its key nothing is drawn or sent; with it the
+/// one request goes to that provider on its own key, and the designer's is not used.
+#[tokio::test]
+async fn a_reviewer_of_another_provider_uses_that_provider_and_its_key_alone() {
+    let test = "a_reviewer_of_another_provider_uses_that_provider_and_its_key_alone";
+    let Some(runtime) = sandboxed_python(test).await else {
+        return;
+    };
+    const REVIEWER_KEY: &str = "sk-reviewer-key-for-tests";
+    let tmp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecretStore::default());
+    secrets
+        .set(
+            &provider_key_name(ProviderKind::Anthropic),
+            Secret::new(KEY),
+        )
+        .unwrap();
+    let upstream = spawn_upstream().await;
+    let config = CoreConfig {
+        data_dir: Some(tmp.path().to_path_buf()),
+        agent: Some(AgentCommand::python_module(&runtime)),
+        runtime: Some(runtime),
+        agent_limits: AgentLimits::default(),
+        ..CoreConfig::default()
+    };
+    let store: Arc<dyn SecretStore> = Arc::clone(&secrets) as Arc<dyn SecretStore>;
+    let core = Core::open_with_upstream_for_tests(config, store, &upstream.origin)
+        .await
+        .unwrap();
+    let mut settings = Settings {
+        provider: Some(ProviderSettings {
+            kind: ProviderKind::Anthropic,
+            model: "claude-fable-5-2".into(),
+        }),
+        ..Settings::default()
+    };
+    settings.review.provider = Some(ProviderSettings {
+        kind: ProviderKind::Openai,
+        model: "gpt-reviewer".into(),
+    });
+    core.settings_set(settings).await.unwrap();
+    let project = core.project_create("phone case").await.unwrap().id;
+    core.model_build(&project, None, CASE, BTreeMap::new(), "")
+        .await
+        .unwrap();
+
+    let refused = core
+        .review_run(&project, 1, &crate::util::new_id())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(refused, CoreError::NotConfigured(_)),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        "there is no key for OpenAI, the reviewer's AI provider: add it in the settings first"
+    );
+    assert!(upstream.seen().is_empty());
+    let begun = core
+        .store_for_tests()
+        .audit_times(review::START_KIND, 0)
+        .unwrap();
+    assert!(begun.is_empty(), "a refused review does not count");
+
+    secrets
+        .set(
+            &provider_key_name(ProviderKind::Openai),
+            Secret::new(REVIEWER_KEY),
+        )
+        .unwrap();
+    upstream.queue(Reply {
+        status: 400,
+        content_type: "application/json",
+        chunks: vec![br#"{"error": {"message": "no", "type": "invalid_request_error"}}"#.to_vec()],
+    });
+    let shown = core
+        .review_run(&project, 1, &crate::util::new_id())
+        .await
+        .unwrap();
+    assert_eq!(shown.outcome, "provider_error");
+    assert_eq!(shown.model, "gpt-reviewer");
+    let seen = upstream.seen();
+    assert!(!seen.is_empty());
+    for request in &seen {
+        assert_eq!(
+            request.headers.get("authorization").map(String::as_str),
+            Some(format!("Bearer {REVIEWER_KEY}").as_str())
+        );
+        assert!(request.headers.values().all(|value| !value.contains(KEY)));
+        assert!(!request.headers.contains_key("x-api-key"));
+    }
 }

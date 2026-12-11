@@ -59,6 +59,11 @@ fn keep(dir: &Path, row: &CheckResult) -> std::io::Result<()> {
 }
 
 impl Modeler {
+    /// The row kept with version `number`, if its files were read back already.
+    pub(crate) fn files_of(&self, project_id: &str, number: u32) -> Option<CheckResult> {
+        stored(&self.data.version_dir(project_id, number).ok()?)
+    }
+
     /// What the STEP and 3MF files of version `number` hold against its design: the row kept
     /// with it, or, the first time, the engine's answer, which is then kept. An error says
     /// nothing about the files: nothing is kept and the next call tries again.
@@ -75,7 +80,7 @@ impl Modeler {
         let files = self.geometry_files(project_id, number)?;
         let request = EngineRequest::ReadBack(ReadBackRequest::default());
         let job = self.jobs.run(scope, &request, files).await?;
-        let row = match job.result.checks.as_slice() {
+        let mut row = match job.result.checks.as_slice() {
             [row] if acceptable(row) => row.clone(),
             _ => {
                 return Err(JobError::MalformedResult {
@@ -84,6 +89,11 @@ impl Modeler {
                 .into());
             }
         };
+        // The row stays for good: a later Hotend that writes its files better does not read
+        // them again, so the row says which one wrote these.
+        if let Some(data) = row.data.as_object_mut() {
+            data.insert("hotend".to_owned(), env!("CARGO_PKG_VERSION").into());
+        }
         keep(&dir, &row).map_err(|source| ModelingError::Io {
             path: dir.join(FILE),
             source,

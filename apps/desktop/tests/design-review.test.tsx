@@ -12,9 +12,10 @@ afterEach(cleanup);
 
 const design: DesignReview = {
   outcome: "ok",
+  verdict: "fix",
   model: "claude-fable-5-2",
   at_ms: 1,
-  findings: [{ row: "grips", kind: "unproven", doubt: "The lip ends short", where: "section XZ" }],
+  findings: [{ row: "grips", kind: "unproven", doubt: "The lip ends short", why: "", again: null, where: "section XZ" }],
   lines: [
     "Reviewer's doubts (claude-fable-5-2):",
     '- grips "The lip keeps the phone in": "The lip ends short" (unproven, in section XZ)',

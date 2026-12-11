@@ -693,6 +693,11 @@ export type DeliveryInfo = {
 export type DesignReview = {
 	/**  `ok`, `refused`, `cut`, `unreadable` or `provider_error`; only `ok` has findings. */
 	outcome: string,
+	/**
+	 *  `fix`, `nothing_more` or `ask_maker` for `ok`; empty otherwise and for reviews of
+	 *  earlier builds.
+	 */
+	verdict: string,
 	model: string,
 	at_ms: number,
 	findings: ReviewFinding[],
@@ -1904,9 +1909,13 @@ export type ReviewConsentAnswer = {
 export type ReviewFinding = {
 	/**  A characteristic id, `caveat:<id>`, or `general`. */
 	row: string,
-	/**  `unproven`, `contradiction`, `missing` or `risk`. */
+	/**  `unproven`, `contradiction`, `missing`, `risk` or `goal`, a question for the maker. */
 	kind: string,
 	doubt: string,
+	/**  What shows it, in the reviewer's words; may be empty. */
+	why: string,
+	/**  The number of the earlier doubt of the same cycle it raises again. */
+	again: number | null,
 	/**  The view or section it points to. */
 	where: string | null,
 };

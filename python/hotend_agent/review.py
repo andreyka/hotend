@@ -47,7 +47,7 @@ log = logging.getLogger("hotend_agent.review")
 
 #: The most characters of the instructions and of the text the core may send.
 MAX_INSTRUCTIONS_CHARS = 8_000
-MAX_TEXT_CHARS = 16_000
+MAX_TEXT_CHARS = 20_000
 #: The most pictures, and the most bytes of one.
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 2 * 1024 * 1024

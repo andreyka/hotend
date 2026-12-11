@@ -69,6 +69,8 @@ describe("the Proof list", () => {
 
     const bad = proofOf(row("fail", "The exported files do not match the design. 3MF: the part 'lid' is missing."));
     expect(bad.problems).toBe(1);
+    // A slice writes its own file: the version can still be prepared and printed.
+    expect(bad.blocking).toBe(0);
     expect(bad.firstProblem).toMatchObject({
       key: "exported_files",
       title: "The exported files differ from the design",

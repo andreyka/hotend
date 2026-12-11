@@ -922,6 +922,9 @@ pub struct UseTableRow {
 pub struct DesignReview {
     /// `ok`, `refused`, `cut`, `unreadable` or `provider_error`; only `ok` has findings.
     pub outcome: String,
+    /// `fix`, `nothing_more` or `ask_maker` for `ok`; empty otherwise and for reviews of
+    /// earlier builds.
+    pub verdict: String,
     pub model: String,
     pub at_ms: i64,
     pub findings: Vec<ReviewFinding>,
@@ -938,9 +941,13 @@ pub struct DesignReview {
 pub struct ReviewFinding {
     /// A characteristic id, `caveat:<id>`, or `general`.
     pub row: String,
-    /// `unproven`, `contradiction`, `missing` or `risk`.
+    /// `unproven`, `contradiction`, `missing`, `risk` or `goal`, a question for the maker.
     pub kind: String,
     pub doubt: String,
+    /// What shows it, in the reviewer's words; may be empty.
+    pub why: String,
+    /// The number of the earlier doubt of the same cycle it raises again.
+    pub again: Option<u32>,
     /// The view or section it points to.
     #[serde(rename = "where")]
     pub place: Option<String>,

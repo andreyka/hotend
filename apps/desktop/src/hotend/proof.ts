@@ -110,7 +110,8 @@ export type Proof = {
   counts: ProofCounts;
   /** What the maker has to get fixed: the engine's failures and the requirements that are not met. */
   problems: number;
-  /** The engine's failures alone: these keep a version out of Prepare. */
+  /** The engine's failures alone: these keep a version out of Prepare. Exported files that
+   *  differ are not among them: a slice writes and checks a file of its own. */
   blocking: number;
   /** How many guesses there are to measure: `guesses.length`, each guess once. */
   toMeasure: number;
@@ -771,7 +772,7 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
     shown: groups.reduce((sum, entry) => sum + entry.shown, 0),
     counts: { ...countsOf(lines), measure: guesses.length },
     problems: problems.length,
-    blocking: failing.length,
+    blocking: failing.filter((line) => line.key !== "exported_files").length,
     toMeasure: guesses.length,
     notes: notes.length,
     guessedLabels: guesses.filter((guess) => guess.param !== null).map((guess) => guess.label),

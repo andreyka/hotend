@@ -34,7 +34,7 @@ mod baseline;
 mod plan;
 mod plates;
 mod printability;
-mod readback;
+pub(crate) mod readback;
 pub mod summary_text;
 pub mod test_pieces;
 pub mod verdict_text;

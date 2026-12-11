@@ -111,7 +111,8 @@ impl Core {
         let entries = self.inner.store.asked_entries(project_id, version).ok()?;
         let asked = review::maker_asked(&entries, built.created_at_ms);
         let printed = self.inner.modeler.printed_of(project_id, version, result);
-        let text = review::input_text(result, proven, &printed, &asked);
+        let files = self.inner.modeler.files_of(project_id, version);
+        let text = review::input_text(result, proven, &printed, &asked, files.as_ref());
         review::shown(
             &stored,
             &review::input_hash(project_id, version, result, &text),
@@ -137,6 +138,22 @@ impl Core {
         version: u32,
         run_id: &str,
     ) -> Result<DesignReview, CoreError> {
+        let (record, brief) = self
+            .review_version(project_id, version, run_id, &[])
+            .await?;
+        Ok(DesignReview::of(&record, brief.as_deref()))
+    }
+
+    /// One review of a version as [`Core::review_run`] describes it, with the earlier rounds
+    /// of the same cycle (`earlier`, none for a review on a click) after the version's own
+    /// input; what was kept, and the version's brief.
+    pub(crate) async fn review_version(
+        &self,
+        project_id: &str,
+        version: u32,
+        run_id: &str,
+        earlier: &[review::EarlierRound],
+    ) -> Result<(ReviewRecord, Option<Box<crate::engine::UseBrief>>), CoreError> {
         let inner = &self.inner;
         if !is_valid_id(run_id)
             || inner.runs().contains_key(run_id)
@@ -172,6 +189,14 @@ impl Core {
             .store
             .audit_times(review::START_KIND, now - review::DAY_MS)?;
         review::ceiling(&started, now).map_err(CoreError::InvalidInput)?;
+        // The reviewer may have a provider of its own, whose key is another one than the
+        // designer's: asked for before anything is drawn or sent.
+        if !self.provider_key_status(provider.kind).await? {
+            return Err(CoreError::NotConfigured(format!(
+                "there is no key for {}, the reviewer's AI provider: add it in the settings first",
+                review::provider_name(provider.kind)
+            )));
+        }
         let project_id = inner.store.project(project_id)?.id;
         let detail = inner.modeler.version_detail(&project_id, version)?;
         let result = detail.result;
@@ -179,8 +204,17 @@ impl Core {
         let entries = inner.store.asked_entries(&project_id, version)?;
         let asked = review::maker_asked(&entries, detail.version.created_at_ms);
         let printed = inner.modeler.printed_of(&project_id, version, &result);
-        let text = review::input_text(&result, &proven, &printed, &asked);
+        // The files are read back first, so that what the reviewer is told of them is what is
+        // kept; without an answer the review goes on and says nothing of them.
+        let files = inner
+            .modeler
+            .read_back(&Self::scope(&project_id), &project_id, version)
+            .await
+            .ok();
+        let mut text = review::input_text(&result, &proven, &printed, &asked, files.as_ref());
+        // The hash is of the version's own input: the review belongs to the version.
         let hash = review::input_hash(&project_id, version, &result, &text);
+        text.push_str(&review::earlier_text(earlier, result.use_brief.as_deref()));
         let (views, _) = review::views_for(&result);
 
         // Held for the whole review, in the reviewed version's chat: no message runs in this
@@ -301,7 +335,8 @@ impl Core {
             }
         };
         let brief = result.use_brief.as_deref();
-        let (outcome, findings, dropped) = review::outcome_of(&answer, brief, &views);
+        let (outcome, read) =
+            review::outcome_of(&answer, brief, &views, review::earlier_count(earlier));
         let mut usage = match &answer.usage {
             Value::Object(map) => Value::Object(map.clone()),
             _ => json!({}),
@@ -315,14 +350,15 @@ impl Core {
             views,
             input_sha256: hash,
             outcome,
-            findings,
-            dropped,
+            verdict: read.verdict.to_owned(),
+            findings: read.findings,
+            dropped: read.dropped,
             usage,
             at_ms: now_ms(),
         };
         inner
             .store
             .audit(review::audit_entry(&project_id, &run_id, &record))?;
-        Ok(DesignReview::of(&record, brief))
+        Ok((record, result.use_brief))
     }
 }

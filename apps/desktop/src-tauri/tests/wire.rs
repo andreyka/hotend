@@ -1126,9 +1126,10 @@ fn the_design_review_mirrors_describe_what_the_core_sends() {
     for outcome in ["ok", "refused", "cut", "unreadable", "provider_error"] {
         let record: ReviewRecord = serde_json::from_value(json!({
             "version": 2, "provider": "anthropic", "model": "claude-fable-5-2",
-            "views": ["iso"], "input_sha256": "h", "outcome": outcome, "at_ms": 5,
+            "views": ["iso"], "input_sha256": "h", "outcome": outcome, "at_ms": 5, "verdict": "fix",
             "findings": [
-                {"row": "grips", "kind": "unproven", "doubt": "Short lip", "where": "section XZ"},
+                {"row": "grips", "kind": "unproven", "doubt": "Short lip", "where": "section XZ",
+                 "why": "The section shows it", "again": 1},
                 {"row": "general", "kind": "missing", "doubt": "No vent", "where": null}
             ]
         }))

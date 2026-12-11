@@ -14,7 +14,7 @@ import { toApiError, type ApiError, type ExportedFile, type ExportFormat, type P
 import { cn } from "@/lib/utils";
 
 import { AmsList, LinkedAms } from "./Ams";
-import { ApiErrorCard, IconButton, PathText, SimTag } from "./bits";
+import { ApiErrorCard, IconButton, PathText, SimTag, StatusIcon } from "./bits";
 import { currentOf } from "./chats";
 import { liveState } from "./printerLan";
 import { useHotend, useVerdictInput } from "./context";
@@ -87,6 +87,12 @@ export function ExportPopover({
   align?: "start" | "end";
 }) {
   const client = useCore();
+  // Only the open project's checks are here (Home has none of the others').
+  const differs = useHotend((state) =>
+    state.project?.project.id === project.id
+      ? state.results[version]?.checks?.find((check) => check.id === "exported_files" && check.status === "fail")
+      : undefined,
+  );
   const [open, setOpen] = useState(false);
   const [formats, setFormats] = useState<ExportFormat[]>(["step", "3mf"]);
   const [busy, setBusy] = useState(false);
@@ -140,6 +146,12 @@ export function ExportPopover({
             </label>
           ))}
         </div>
+        {differs ? (
+          <p className="t-ui flex items-start gap-2" role="note" data-testid="export-differs">
+            <StatusIcon kind="problem" className="mt-px" />
+            <span className="min-w-0 break-words">{differs.message}</span>
+          </p>
+        ) : null}
         <Button variant="outline" size="sm" disabled={busy || formats.length === 0} onClick={() => void run()} data-testid="export-go">
           {busy ? <Spinner /> : <FileDown strokeWidth={1.5} />}
           {busy ? S.project.exporting : S.project.exportGo}
