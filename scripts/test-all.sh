@@ -30,7 +30,7 @@
 # reported as skipped, with their names, when it is not.
 #
 # Rust tests marked `ignore` are not run by `cargo test`; the script counts them, names
-# them, and says in the summary which of them it ran afterwards. There are 40 today:
+# them, and says in the summary which of them it ran afterwards. There are 46 today:
 #   4   an installed PrusaSlicer (hotend-slicer real_prusaslicer; Hotend never installs a
 #       slicer): with `prusa-slicer` on PATH they are run for real, in the sandbox; without
 #       it that step is reported as skipped
@@ -42,13 +42,17 @@
 #       HOTEND_BAMBU_STUDIO set, where a test that cannot run fails; without it that step is
 #       reported as skipped
 #   17  an installed Bambu Studio (hotend-slicer real_bambu_studio); never run here
-#   3   Cisco's decoder library (hotend-decode real_library) with HOTEND_TEST_OPENH264 and
-#       HOTEND_SANDBOX_BIN; never run here
+#   7   Cisco's decoder library (hotend-decode real_library (6), hotend-core
+#       camera_video_tests (1)) with HOTEND_TEST_OPENH264 and HOTEND_SANDBOX_BIN; never run
+#       here
+#   1   the times of the camera's moving picture (hotend-core camera_video_tests); never run
+#       here
 #   1   the time a spare engine saves (hotend-desktop spare); never run here
 #   10  local slice files, which are not in the repository: hotend-printer real_slice (5) and
 #       hotend-slicer real_proof (2) with HOTEND_REAL_SLICE_DIR, hotend-slicer real_reference
 #       (3) with HOTEND_REAL_SLICE_REF; never run here
-#   2   paid requests to a provider (hotend-core real_research); run by a person only
+#   3   paid requests to a provider (hotend-core real_research (2) and
+#       review_cycle_paid_tests (1)); run by a person only
 # The five of hotend-printer are counted twice in the summary: its tests run a second time
 # with the `lan` feature.
 #

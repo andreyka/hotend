@@ -1,7 +1,7 @@
 //! The builder and reviewer cycle end to end: the real engine builds, the real agent process
 //! makes the designer's and the reviewer's requests through the real egress, and a stand-in
-//! provider on loopback answers them with scripted Anthropic answers. No test reaches a
-//! provider.
+//! provider on loopback answers them with scripted Anthropic answers. No test here reaches a
+//! provider; the one that does is `ignore`d, in `review_cycle_paid_tests.rs`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -24,6 +24,9 @@ use crate::secrets::{MemorySecretStore, Secret, SecretStore, provider_key_name};
 use crate::settings::{ProviderSettings, Settings};
 use crate::store::{Store, TranscriptEntry};
 use crate::testutil::sandboxed_python;
+
+#[path = "review_cycle_paid_tests.rs"]
+mod paid;
 
 /// A plate of round numbers; `HEIGHT` is replaced.
 const PLATE: &str = r#"

@@ -1,7 +1,8 @@
 //! Web research against the real provider, through the real agent process, the real egress
 //! and the provider's own web search.
 //!
-//! These are the only tests that make model requests, and they are paid: they are `ignore`d
+//! With `one_cycle_with_the_real_provider` (`src/review_cycle_paid_tests.rs`) these are the
+//! only tests that make model requests, and they are paid: they are `ignore`d
 //! by a plain `cargo test`, and run only with `-- --ignored`, a key in `ANTHROPIC_API_KEY` and
 //! `HOTEND_REAL_PAID=1`; without all three they fail before anything is sent, so they can
 //! not pass without running. The model is the one in `HOTEND_REAL_MODEL` (default below).
