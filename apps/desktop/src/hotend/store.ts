@@ -1506,6 +1506,8 @@ export function createHotendStore(client: CoreClient): HotendStore {
           if (event.project_id === projectId && get().results[event.version] !== undefined) void rereadResult(event.project_id, event.version);
           return;
         }
+        // The reviewer's progress is not drawn yet: its lines are in the stored conversation.
+        if (event.channel === "review_cycle") return;
         // A run event, of the open project or of one the maker has left.
         const of = event.project_id;
         const known = get().runs[of];

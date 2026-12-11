@@ -220,6 +220,8 @@ pub struct RunSession {
     /// The run's web research through a search service: it is offered `web_search` (and
     /// `web_fetch` when the grant has page reads), and the core makes the calls.
     web: Option<Arc<ServiceGrant>>,
+    /// The run answers the reviewer: it is offered [`tools::FIX_TOOLS`] alone.
+    fix: bool,
     /// The lines about web numbers last given to the model in this run. They are given
     /// again only when they changed.
     web_given: Mutex<String>,
@@ -241,6 +243,7 @@ impl RunSession {
             exhausted: watch::channel(false).0,
             research: false,
             web: None,
+            fix: false,
             web_given: Mutex::new(String::new()),
         }
     }
@@ -259,6 +262,13 @@ impl RunSession {
             self.research = true;
         }
         self.web = web;
+        self
+    }
+
+    /// Says whether the run answers the reviewer: the gateway then knows
+    /// [`tools::FIX_TOOLS`] and no other tool, whatever else the run was given.
+    pub fn with_fix(mut self, fix: bool) -> Self {
+        self.fix = fix;
         self
     }
 
@@ -424,11 +434,15 @@ impl Gateway {
     /// through a search service.
     pub fn tool_specs_for_session(&self, session: &RunSession) -> Vec<&ToolSpec> {
         let web = session.web.as_ref();
-        self.offered(
+        let mut offered = self.offered(
             session.research,
             web.is_some(),
             web.is_some_and(|web| web.offers_fetch()),
-        )
+        );
+        if session.fix {
+            offered.retain(|spec| tools::FIX_TOOLS.contains(&spec.name));
+        }
+        offered
     }
 
     fn offered(&self, research: bool, search: bool, fetch: bool) -> Vec<&ToolSpec> {

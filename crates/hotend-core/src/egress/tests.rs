@@ -41,6 +41,7 @@ struct Shared {
     seen: Arc<Mutex<Vec<Seen>>>,
     replies: Arc<Mutex<std::collections::VecDeque<Reply>>>,
     stalls: Arc<Mutex<std::collections::VecDeque<Stall>>>,
+    late_stalls: Arc<Mutex<std::collections::VecDeque<Stall>>>,
 }
 
 pub(crate) struct Upstream {
@@ -48,6 +49,7 @@ pub(crate) struct Upstream {
     pub seen: Arc<Mutex<Vec<Seen>>>,
     replies: Arc<Mutex<std::collections::VecDeque<Reply>>>,
     stalls: Arc<Mutex<std::collections::VecDeque<Stall>>>,
+    late_stalls: Arc<Mutex<std::collections::VecDeque<Stall>>>,
 }
 
 impl Upstream {
@@ -69,6 +71,15 @@ impl Upstream {
             .unwrap()
             .push_back((chunks, Arc::clone(&hung_up)));
         hung_up
+    }
+
+    /// Like [`Upstream::queue_stall`] without any text, but for the first request that comes
+    /// when no queued reply is left.
+    pub(crate) fn queue_stall_after_replies(&self) {
+        self.late_stalls
+            .lock()
+            .unwrap()
+            .push_back((Vec::new(), Arc::default()));
     }
 }
 
@@ -145,6 +156,13 @@ async fn respond(
             .body(streamed(reply.chunks))
             .unwrap();
     }
+    let stall = shared.late_stalls.lock().unwrap().pop_front();
+    if let Some((chunks, hung_up)) = stall {
+        return response
+            .header("content-type", "text/event-stream")
+            .body(stalled(chunks, hung_up))
+            .unwrap();
+    }
     match uri.path() {
         "/v1/messages" => response
             .header("content-type", "text/event-stream")
@@ -192,6 +210,7 @@ pub(crate) async fn spawn_upstream() -> Upstream {
         seen: shared.seen,
         replies: shared.replies,
         stalls: shared.stalls,
+        late_stalls: shared.late_stalls,
     }
 }
 

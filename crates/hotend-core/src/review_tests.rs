@@ -592,35 +592,35 @@ fn the_cost_is_said_from_the_dated_table_only() {
     assert!(offered(ProviderKind::Anthropic));
 }
 
-/// At most 20 reviews start in any 24 hours; the refusal says when the next is possible.
+/// At most 60 reviews start in any 24 hours; the refusal says when the next is possible.
 /// The clock is moved by hand, never waited for.
 #[test]
-fn at_most_twenty_reviews_start_in_a_day() {
+fn at_most_sixty_reviews_start_in_a_day() {
     let hour = 3_600_000;
     let now = 100 * DAY_MS;
     assert_eq!(ceiling(&[], now), Ok(()));
-    let nineteen: Vec<i64> = (0..19).map(|i| now - i * hour).collect();
-    assert_eq!(ceiling(&nineteen, now), Ok(()));
-    // Twenty, the oldest 23 hours ago: the next one in an hour.
-    let twenty: Vec<i64> = (0..20).map(|i| now - 23 * hour + i * 60_000).collect();
-    let refused = ceiling(&twenty, now).unwrap_err();
+    let one_less: Vec<i64> = (0..59).map(|i| now - i * 60_000).collect();
+    assert_eq!(ceiling(&one_less, now), Ok(()));
+    // Sixty, the oldest 23 hours ago: the next one in an hour.
+    let sixty: Vec<i64> = (0..60).map(|i| now - 23 * hour + i * 60_000).collect();
+    let refused = ceiling(&sixty, now).unwrap_err();
     assert_eq!(
         refused,
-        "Hotend starts at most 20 design reviews in 24 hours on this computer, and 20 \
+        "Hotend starts at most 60 design reviews in 24 hours on this computer, and 60 \
          started in the last 24 hours. The next one is possible in 1 hour."
     );
     // The clock moves on 59 minutes and 30 seconds: still refused, in 1 minute.
     let later = now + 59 * 60_000 + 30_000;
     assert!(
-        ceiling(&twenty, later)
+        ceiling(&sixty, later)
             .unwrap_err()
             .ends_with("possible in 1 minute.")
     );
     // And past the hour: the oldest no longer counts.
-    assert_eq!(ceiling(&twenty, now + hour + 1), Ok(()));
+    assert_eq!(ceiling(&sixty, now + hour + 1), Ok(()));
     // Starts older than a day do not count.
-    let mut mixed: Vec<i64> = (0..20).map(|i| now - DAY_MS - i).collect();
-    mixed.extend((0..19).map(|i| now - i));
+    let mut mixed: Vec<i64> = (0..60).map(|i| now - DAY_MS - i).collect();
+    mixed.extend((0..59).map(|i| now - i));
     assert_eq!(ceiling(&mixed, now), Ok(()));
     mixed.push(now - 2 * hour - 5 * 60_000);
     let refused = ceiling(&mixed, now).unwrap_err();

@@ -222,6 +222,19 @@ pub struct CoreConfig {
     pub config_dir: Option<PathBuf>,
     /// How the print verdict of a build is worked out (not a person's setting).
     pub verdict: crate::modeling::VerdictOptions,
+    /// Whether a message that made a version starts the builder and reviewer cycle
+    /// ([`crate::review_cycle`]), while the person has the reviewer on. Off in this default,
+    /// which the command line uses; on for the window.
+    pub review_cycle: bool,
+}
+
+/// Who a message to the designer is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Voice {
+    /// The maker, by their own Send.
+    Maker,
+    /// Hotend, with the reviewer's doubts, in the cycle in progress.
+    Reviewer,
 }
 
 /// Why a facade call failed. Messages say what the user can do next and never hold a secret.
@@ -385,8 +398,16 @@ struct Inner {
     /// active chat. Taken under the `runs` lock, so two messages to one project can never
     /// both start a run: they would plan their web research from the same counters.
     starting: Mutex<HashMap<String, Option<String>>>,
-    /// Design reviews in progress: run id -> (project id, how to stop it).
-    reviews: Mutex<HashMap<String, (String, CancelHandle)>>,
+    /// Design reviews in progress: run id -> (the project whose closing stops it, if any, how
+    /// to stop it).
+    reviews: Mutex<HashMap<String, (Option<String>, CancelHandle)>>,
+    /// Builder and reviewer cycles in progress, by id ([`cycle_ops`]).
+    cycles: Mutex<HashMap<String, cycle_ops::ActiveCycle>>,
+    /// Whether messages start cycles ([`CoreConfig::review_cycle`]).
+    review_cycle: bool,
+    /// A cycle's time limit in milliseconds ([`crate::review_cycle::CYCLE_WALL`]; tests
+    /// shorten it).
+    cycle_wall_ms: std::sync::atomic::AtomicU64,
     /// A review's time limit in milliseconds (`review_ops::REVIEW_WALL`; tests shorten it).
     review_wall_ms: std::sync::atomic::AtomicU64,
     /// The read-back in progress of each project ([`files_ops`]); dropping the core stops it.
@@ -415,8 +436,17 @@ impl Inner {
         self.results_shown.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn reviews(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, CancelHandle)>> {
+    fn reviews(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, (Option<String>, CancelHandle)>> {
         self.reviews.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn cycle_wall(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            self.cycle_wall_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
     }
 
     fn review_wall(&self) -> std::time::Duration {
@@ -445,11 +475,14 @@ impl Inner {
             .map(|run| Some(run.chat_id.clone()))
     }
 
-    /// The chat of the run in progress or being started in a project, if any.
+    /// The chat of the run in progress or being started in a project, if any, or of its
+    /// cycle: between two steps of one no run is listed, and it holds its chat all the same.
     fn running_chat(&self, project_id: &str) -> Option<String> {
         let runs = self.runs();
         let starting = self.starting();
-        Self::going(&runs, &starting, project_id).flatten()
+        Self::going(&runs, &starting, project_id)
+            .flatten()
+            .or_else(|| self.cycling(project_id))
     }
 
     /// Refuses a call in chat `chat_id` (any chat when `None`) that would make it the active
@@ -461,7 +494,10 @@ impl Inner {
         match Self::going(&runs, &starting, project_id) {
             Some(Some(running)) if Some(running.as_str()) == chat_id => Ok(()),
             Some(_) => Err(CoreError::ChatBusy),
-            None => Ok(()),
+            None => match self.cycling(project_id) {
+                Some(cycling) if Some(cycling.as_str()) != chat_id => Err(CoreError::ChatBusy),
+                _ => Ok(()),
+            },
         }
     }
 
@@ -469,10 +505,12 @@ impl Inner {
     /// busy: a run of it is in progress or being started (`Busy` in the same chat,
     /// `ChatBusy` in another), or the active chat is being changed. The reservation ends
     /// when the guard is dropped, on every path; by then a started run is listed in `runs`.
+    /// A cycle in progress holds the project too, for everyone but itself (`voice`).
     fn reserve_run(
         &self,
         project_id: &str,
         chat_id: &str,
+        voice: Voice,
     ) -> Result<RunReservation<'_>, CoreError> {
         let runs = self.runs();
         let mut starting = self.starting();
@@ -480,6 +518,15 @@ impl Inner {
             Some(Some(running)) if running == chat_id => return Err(CoreError::Busy),
             Some(_) => return Err(CoreError::ChatBusy),
             None => {}
+        }
+        if voice == Voice::Maker
+            && let Some(cycling) = self.cycling(project_id)
+        {
+            return Err(if cycling == chat_id {
+                CoreError::Busy
+            } else {
+                CoreError::ChatBusy
+            });
         }
         starting.insert(project_id.to_owned(), Some(chat_id.to_owned()));
         Ok(RunReservation {
@@ -494,7 +541,8 @@ impl Inner {
     fn reserve_chat_change(&self, project_id: &str) -> Result<RunReservation<'_>, CoreError> {
         let runs = self.runs();
         let mut starting = self.starting();
-        if Self::going(&runs, &starting, project_id).is_some() {
+        if Self::going(&runs, &starting, project_id).is_some() || self.cycling(project_id).is_some()
+        {
             return Err(CoreError::ChatBusy);
         }
         starting.insert(project_id.to_owned(), None);
@@ -620,6 +668,7 @@ impl Core {
             .agent
             .unwrap_or_else(|| AgentCommand::python_module(&runtime));
         let read_back = config.jobs.read_back;
+        let review_cycle = config.review_cycle;
         let jobs = JobRunner::new(data.clone(), runtime, Arc::clone(&store), config.jobs);
         let job_notices = jobs.notices();
         let modeler = Arc::new(
@@ -673,6 +722,11 @@ impl Core {
                 runs: Mutex::new(HashMap::new()),
                 starting: Mutex::new(HashMap::new()),
                 reviews: Mutex::new(HashMap::new()),
+                cycles: Mutex::new(HashMap::new()),
+                review_cycle,
+                cycle_wall_ms: std::sync::atomic::AtomicU64::new(
+                    u64::try_from(crate::review_cycle::CYCLE_WALL.as_millis()).unwrap_or(u64::MAX),
+                ),
                 review_wall_ms: std::sync::atomic::AtomicU64::new(
                     u64::try_from(review_ops::REVIEW_WALL.as_millis()).unwrap_or(u64::MAX),
                 ),
@@ -685,6 +739,11 @@ impl Core {
             }),
         };
         core.move_research_defaults();
+        // Only the core that starts cycles may say that an open one is over: a command in a
+        // terminal opens the same data folder while the window's cycle runs.
+        if review_cycle {
+            core.inner.close_open_cycles();
+        }
         Ok(core)
     }
 
@@ -934,11 +993,26 @@ impl Core {
     /// recorded, and the next build starts a new one.
     pub fn project_closed(&self, project_id: &str) {
         for (project, cancel) in self.inner.reviews().values() {
-            if project == project_id {
+            if project.as_deref() == Some(project_id) {
                 cancel.cancel();
             }
         }
         self.inner.modeler.jobs().discard_spare();
+    }
+
+    /// Shortens a cycle's time limit, so a test need not wait 45 minutes.
+    #[cfg(test)]
+    pub(crate) fn set_cycle_wall_for_tests(&self, wall: std::time::Duration) {
+        self.inner.cycle_wall_ms.store(
+            u64::try_from(wall.as_millis()).unwrap_or(u64::MAX),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    /// Marks the cycles left open, as opening the core does.
+    #[cfg(test)]
+    pub(crate) fn close_open_cycles_for_tests(&self) {
+        self.inner.close_open_cycles();
     }
 
     /// Shortens a review's time limit, so a test need not wait ten minutes.
@@ -1329,6 +1403,7 @@ impl Core {
         number: u32,
     ) -> Result<Version, CoreError> {
         let chat = self.chat_to_write(project_id, chat_id)?;
+        self.inner.touch_cycle(project_id);
         self.inner
             .store
             .set_chat_current_version(project_id, &chat.id, number)
@@ -1398,6 +1473,7 @@ impl Core {
         note: &str,
     ) -> Result<BuildReport, CoreError> {
         let chat = self.chat_to_write(project_id, chat_id)?;
+        self.inner.touch_cycle(project_id);
         self.inner.stop_read_back(project_id);
         let report = self
             .inner
@@ -1456,6 +1532,7 @@ impl Core {
         value: f64,
     ) -> Result<BuildReport, CoreError> {
         let chat = self.chat_to_write(project_id, chat_id)?;
+        self.inner.touch_cycle(project_id);
         self.inner.stop_read_back(project_id);
         let built = self
             .inner
@@ -3783,6 +3860,30 @@ impl Core {
         answers: Option<&str>,
         attachments: &[crate::chat_pictures::Chosen],
     ) -> Result<MessageRun, CoreError> {
+        self.send(
+            project_id,
+            chat_id,
+            text,
+            answers,
+            attachments,
+            Voice::Maker,
+        )
+        .await
+    }
+
+    /// [`Core::message_send_with`] for a message of the maker, or of Hotend for the reviewer
+    /// ([`Voice::Reviewer`], from the cycle in progress alone): such a run has no web research
+    /// and only [`crate::gateway::tools::FIX_TOOLS`], its message is the reviewer's line in the
+    /// transcript, it names no chat and starts no cycle.
+    async fn send(
+        &self,
+        project_id: &str,
+        chat_id: Option<&str>,
+        text: &str,
+        answers: Option<&str>,
+        attachments: &[crate::chat_pictures::Chosen],
+        voice: Voice,
+    ) -> Result<MessageRun, CoreError> {
         // The person's wait starts here: settings, the grant, the history and starting the
         // agent are part of the run's time.
         let wait_started = std::time::Instant::now();
@@ -3807,7 +3908,11 @@ impl Core {
                 }
             }
         };
-        let settings = inner.modeler.settings()?;
+        let mut settings = inner.modeler.settings()?;
+        if voice == Voice::Reviewer {
+            // An answer to the reviewer reaches no website.
+            settings.research.source = SearchSource::Off;
+        }
         let provider = settings.provider.clone().ok_or_else(|| {
             CoreError::NotConfigured(
                 "choose an AI provider and a model in the settings first".to_owned(),
@@ -3846,8 +3951,10 @@ impl Core {
         let notes = std::mem::take(&mut pictures.notes);
         // Held until the run is listed in `runs` (or the start failed): a second message to
         // this project meanwhile is answered `Busy` (`ChatBusy` in another chat).
-        let reservation = inner.reserve_run(&project.id, &chat.id)?;
+        let reservation = inner.reserve_run(&project.id, &chat.id, voice)?;
         inner.stop_read_back(&project.id);
+        // The version a message of the maker starts from: one made after it starts a cycle.
+        let version_before = chat.current_version;
 
         let run_id = new_id();
         // Whether this run may search the web, and what it is told about earlier finds. A
@@ -3951,6 +4058,7 @@ impl Core {
             max_output_tokens: grant.max_output_tokens,
             brief: brief.filter(|_| brief_fresh),
             review: None,
+            fix: voice == Voice::Reviewer,
             pictures: crate::agent::RunPictures {
                 attachments: std::mem::take(&mut pictures.attachments),
                 carry: std::mem::take(&mut pictures.carry),
@@ -4027,19 +4135,25 @@ impl Core {
             }
         };
         inner.store.timeline_run_started(&run_id, wait_started);
+        let role = match voice {
+            Voice::Maker => "user",
+            Voice::Reviewer => crate::review_cycle::ROLE_REVIEWER,
+        };
         if let Err(error) =
             inner
                 .store
-                .append_chat_transcript(&project.id, &chat.id, &run_id, "user", text)
+                .append_chat_transcript(&project.id, &chat.id, &run_id, role, text)
         {
             inner.store.timeline_run_forget(&run_id);
             not_started();
             return Err(error.into());
         }
         // A chat Hotend still names is named after its first message, once.
-        let _ = inner
-            .store
-            .chat_name_from_message(&project.id, &chat.id, text);
+        if voice == Voice::Maker {
+            let _ = inner
+                .store
+                .chat_name_from_message(&project.id, &chat.id, text);
+        }
         let cancel = run.cancel_handle();
 
         let research_sink = research.sink;
@@ -4288,12 +4402,29 @@ impl Core {
                 outcome: code,
                 detail: usage,
             });
+            // A cycle is listed before the run leaves its list: nothing starts in between.
+            let done = matches!(
+                &event,
+                RunEvent::Finished {
+                    stop_reason: StopReason::Done,
+                    error: None
+                }
+            );
+            let cycle = weak
+                .upgrade()
+                .filter(|_| done && voice == Voice::Maker)
+                .and_then(|inner| inner.cycle_after(&project_id, &chat_id, version_before));
             if let Some(inner) = weak.upgrade() {
                 inner.runs().remove(&id);
             }
             let _ = sender.send(event);
             if let Some(inner) = weak.upgrade() {
-                inner.read_back_chat(&project_id, &chat_id);
+                match cycle {
+                    // The first thing a review does is to read the files back.
+                    Some(cycle) => drop(tokio::spawn(Core { inner }.run_cycle(cycle))),
+                    None if voice == Voice::Maker => inner.read_back_chat(&project_id, &chat_id),
+                    None => {}
+                }
             }
         });
         runs.insert(
@@ -4316,9 +4447,9 @@ impl Core {
         })
     }
 
-    /// `run_cancel`: asks a run or a design review to stop. Returns false when no such run
-    /// is in progress. A run's stream still ends with its final event; a review's call
-    /// answers that it was stopped.
+    /// `run_cancel`: asks a run, a design review or a builder and reviewer cycle to stop.
+    /// Returns false when no such run is in progress. A run's stream still ends with its final
+    /// event; a review's call answers that it was stopped; a cycle ends with what there is.
     pub async fn run_cancel(&self, run_id: &str) -> bool {
         if let Some(run) = self.inner.runs().get(run_id) {
             run.cancel.cancel();
@@ -4329,7 +4460,7 @@ impl Core {
                 cancel.cancel();
                 true
             }
-            None => false,
+            None => self.inner.stop_cycle(run_id),
         }
     }
 }
@@ -4378,7 +4509,9 @@ fn opening_note(start: u32, use_line: Option<&str>) -> String {
 /// marked as not remembered), but the versions it built are real and the current version
 /// may be one of them; without this the model would go on from a version it never saw.
 fn failed_runs_note(store: &Store, chat: &Chat) -> Result<Option<String>, CoreError> {
-    let transcript = store.chat_transcript(&chat.project_id, &chat.id)?;
+    let mut transcript = store.chat_transcript(&chat.project_id, &chat.id)?;
+    // What Hotend told the maker about a cycle belongs to no run of the model.
+    transcript.retain(|entry| entry.role != crate::review_cycle::ROLE_NOTE);
     // The runs at the end of the transcript none of whose lines were remembered, oldest
     // first.
     let mut runs: Vec<(String, String)> = Vec::new();
@@ -4395,7 +4528,7 @@ fn failed_runs_note(store: &Store, chat: &Chat) -> Result<Option<String>, CoreEr
         }
         let asked = lines
             .iter()
-            .find(|entry| entry.role == "user")
+            .find(|entry| entry.role == "user" || entry.role == crate::review_cycle::ROLE_REVIEWER)
             .map(|entry| entry.text.clone())
             .unwrap_or_default();
         runs.insert(0, (run_id, asked));
@@ -4552,6 +4685,7 @@ fn history_key<'a>(
 }
 
 mod camera_ops;
+mod cycle_ops;
 mod files_ops;
 mod review_ops;
 

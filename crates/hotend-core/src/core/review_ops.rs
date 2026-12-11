@@ -28,10 +28,11 @@ struct ListedReview<'a> {
 }
 
 impl<'a> ListedReview<'a> {
-    fn new(inner: &'a Inner, run_id: &str, project_id: &str, cancel: CancelHandle) -> Self {
+    /// `project_id` is the project whose closing stops it; `None` for one that goes on.
+    fn new(inner: &'a Inner, run_id: &str, project_id: Option<&str>, cancel: CancelHandle) -> Self {
         inner
             .reviews()
-            .insert(run_id.to_owned(), (project_id.to_owned(), cancel));
+            .insert(run_id.to_owned(), (project_id.map(str::to_owned), cancel));
         Self {
             inner,
             run_id: run_id.to_owned(),
@@ -139,20 +140,22 @@ impl Core {
         run_id: &str,
     ) -> Result<DesignReview, CoreError> {
         let (record, brief) = self
-            .review_version(project_id, version, run_id, &[])
+            .review_version(project_id, version, run_id, &[], false)
             .await?;
         Ok(DesignReview::of(&record, brief.as_deref()))
     }
 
     /// One review of a version as [`Core::review_run`] describes it, with the earlier rounds
     /// of the same cycle (`earlier`, none for a review on a click) after the version's own
-    /// input; what was kept, and the version's brief.
+    /// input; what was kept, and the version's brief. A review of a cycle (`in_cycle`) goes
+    /// on when the person leaves the project.
     pub(crate) async fn review_version(
         &self,
         project_id: &str,
         version: u32,
         run_id: &str,
         earlier: &[review::EarlierRound],
+        in_cycle: bool,
     ) -> Result<(ReviewRecord, Option<Box<crate::engine::UseBrief>>), CoreError> {
         let inner = &self.inner;
         if !is_valid_id(run_id)
@@ -220,7 +223,12 @@ impl Core {
         // Held for the whole review, in the reviewed version's chat: no message runs in this
         // project meanwhile, and the active chat does not change.
         let chat_id = inner.store.version_chat(&project_id, version)?;
-        let reservation = inner.reserve_run(&project_id, &chat_id)?;
+        let voice = if in_cycle {
+            super::Voice::Reviewer
+        } else {
+            super::Voice::Maker
+        };
+        let reservation = inner.reserve_run(&project_id, &chat_id, voice)?;
         let scope = Self::scope(&project_id);
         let size = [REVIEW_VIEW_PX, REVIEW_VIEW_PX];
         let mut images: Vec<(String, Vec<u8>)> = inner
@@ -284,6 +292,7 @@ impl Core {
                 images,
             }),
             pictures: crate::agent::RunPictures::default(),
+            fix: false,
         };
         let run = match inner.supervisor.start_review(request) {
             Ok(run) => run,
@@ -303,7 +312,8 @@ impl Core {
             ..NewAudit::default()
         });
         let cancel = run.cancel_handle();
-        let listed = ListedReview::new(inner, &run_id, &project_id, cancel.clone());
+        let closes_with = (!in_cycle).then_some(project_id.as_str());
+        let listed = ListedReview::new(inner, &run_id, closes_with, cancel.clone());
         let wall = inner.review_wall();
         // Dropping this future (the caller went away) drops the run, which stops the agent
         // and its request.

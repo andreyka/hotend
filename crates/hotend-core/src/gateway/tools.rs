@@ -172,6 +172,25 @@ pub fn web_tool_specs() -> [ToolSpec; 2] {
     ]
 }
 
+/// The tools of a run that answers the reviewer ([`crate::review_cycle`]), in the order of
+/// [`tool_specs`]: they build, measure and look at the model and read Hotend's own lists. Not
+/// among them: what reaches the network (`web_search`, `web_fetch`, with `record_source`), what
+/// leads to a print or makes a file for one (`list_print_profiles`, `print_plan`, `slice`,
+/// `propose_print`), and what only follows a maker's wish (`snapshot_model`). No tool of a
+/// designer reaches the printer or its camera or asks for a confirmation.
+pub const FIX_TOOLS: [&str; 10] = [
+    "write_model_code",
+    "set_parameter",
+    SWEEP_PARAMETERS,
+    "run_checks",
+    "render_views",
+    "measure",
+    "read_docs",
+    "list_cards",
+    LIST_COMPONENTS,
+    LIST_KINDS,
+];
+
 /// Every tool, in the order of the protocol table.
 pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
@@ -565,6 +584,29 @@ mod tests {
                 assert!(spec.description.contains("Read-only"), "{}", spec.name);
             }
         }
+    }
+
+    /// Every tool a designer can be offered is either one for answering the reviewer or left
+    /// out of it for a reason told here; a new tool must be added to one of the two on purpose.
+    #[test]
+    fn a_run_that_answers_the_reviewer_has_no_tool_that_reaches_out() {
+        let left_out = [
+            "list_print_profiles", // for a print
+            "print_plan",          // for a print
+            "slice",               // makes the file of a print
+            "propose_print",       // asks the person for a confirmation
+            "snapshot_model",      // only on the maker's wish
+            "record_source",       // web research
+            "web_search",          // the network
+            "web_fetch",           // the network
+        ];
+        for (name, _) in ALL_TOOLS {
+            assert!(
+                FIX_TOOLS.contains(&name) != left_out.contains(&name),
+                "{name}"
+            );
+        }
+        assert_eq!(FIX_TOOLS.len() + left_out.len(), ALL_TOOLS.len());
     }
 
     /// Providers refuse a tool whose input schema has `anyOf`, `oneOf` or `allOf` at the top

@@ -1006,6 +1006,33 @@ impl Store {
             .optional()?)
     }
 
+    /// The audit entries of `kind` with the outcome `started` whose run has no later entry of
+    /// that kind: what was begun and never ended.
+    pub fn open_runs_of(&self, kind: &str) -> Result<Vec<AuditEntry>, StoreError> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT id, at_ms, project_id, run_id, kind, name, args_sha256, outcome, detail_json \
+             FROM audit AS begun WHERE kind = ?1 AND outcome = 'started' AND NOT EXISTS \
+             (SELECT 1 FROM audit WHERE kind = ?1 AND run_id = begun.run_id AND id > begun.id) \
+             ORDER BY id",
+        )?;
+        let rows = statement.query_map(params![kind], |row| {
+            let detail: String = row.get(8)?;
+            Ok(AuditEntry {
+                id: row.get(0)?,
+                at_ms: row.get(1)?,
+                project_id: row.get(2)?,
+                run_id: row.get(3)?,
+                kind: row.get(4)?,
+                name: row.get(5)?,
+                args_sha256: row.get(6)?,
+                outcome: row.get(7)?,
+                detail: serde_json::from_str(&detail).unwrap_or(Value::Null),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The newest audit entry of a project with this kind and name, if any.
     pub fn latest_audit(
         &self,

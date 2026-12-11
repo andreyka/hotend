@@ -218,6 +218,9 @@ pub struct RunRequest {
     pub review: Option<ReviewInput>,
     /// The pictures the core puts into the run ([`crate::chat_pictures`]).
     pub pictures: RunPictures,
+    /// The run answers the design reviewer ([`crate::review_cycle`]): it is offered
+    /// [`crate::gateway::tools::FIX_TOOLS`] alone.
+    pub fix: bool,
 }
 
 /// `user_message.attachments` and `carry` of `agent.run`, as the core decided them.
@@ -435,7 +438,8 @@ impl AgentSupervisor {
             session: Arc::new(
                 RunSession::new(&request.run_id, &request.project_id, &request.chat_id)
                     .with_research(request.research_tools)
-                    .with_web(request.web.clone()),
+                    .with_web(request.web.clone())
+                    .with_fix(request.fix),
             ),
             gateway: Arc::clone(&self.gateway),
             egress: Arc::clone(&self.egress),

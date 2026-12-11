@@ -165,10 +165,11 @@ pub async fn project(command: ProjectCommand, data_dir: Option<PathBuf>) -> Resu
             if !detail.transcript.is_empty() {
                 println!("\nconversation:");
                 for entry in &detail.transcript {
-                    let who = if entry.role == "user" {
-                        "You:   "
-                    } else {
-                        "Agent: "
+                    let who = match entry.role.as_str() {
+                        "user" => "You:   ",
+                        hotend_core::review_cycle::ROLE_REVIEWER
+                        | hotend_core::review_cycle::ROLE_NOTE => "Review:",
+                        _ => "Agent: ",
                     };
                     println!(
                         "{}",

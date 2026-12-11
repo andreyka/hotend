@@ -74,6 +74,9 @@ pub mod research;
 #[cfg(test)]
 mod research_flow_tests;
 pub mod review;
+pub mod review_cycle;
+#[cfg(test)]
+mod review_cycle_flow_tests;
 #[cfg(test)]
 mod review_flow_tests;
 pub mod runtime;

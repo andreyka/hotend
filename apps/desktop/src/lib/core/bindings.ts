@@ -657,6 +657,34 @@ export type CpuLeases = {
 	reason: string | null,
 };
 
+/**  A step of the builder and reviewer cycle (`hotend_core::review_cycle::Step`). */
+export type CycleStep = 
+/**
+ *  No cycle started: `failed_checks`, `off`, `no_reviewer` or `no_key`, and the line that
+ *  says so.
+ */
+{ step: "waiting"; why: string; line: string } | { step: "reviewing"; version: number; 
+/**  From 1; one more than `rounds` in the last look, after the last answer. */
+round: number; rounds: number } | { step: "fixing"; version: number; round: number; rounds: number; doubts: number; run_id: string } | { step: "ended"; summary: CycleSummary };
+
+/**  What a cycle did (`hotend_core::review_cycle::Summary`). */
+export type CycleSummary = {
+	/**  Why it ended, as a code and as the sentence to show. */
+	end: string,
+	sentence: string,
+	/**  The version it started with and the one the chat has at its end. */
+	from: number,
+	to: number,
+	reviews: number,
+	fixes: number,
+	found: number,
+	/**  Doubts left, and questions for the maker: the reviewer's words, quoted. */
+	open: string[],
+	questions: string[],
+	input_tokens: number | null,
+	output_tokens: number | null,
+};
+
 /**  Where the camera's video decoder stands. */
 export type DecoderStatus = 
 /**  Not fetched yet. */
@@ -2116,7 +2144,11 @@ chat_id: string; event: RunEvent } | { channel: "print"; job_id: string; project
 /**  A change of the supervised connection to the printer. */
 { channel: "printer_link"; link: PrinterLink } | 
 /**  The exported files of a version were read back: `version_get` now has the row. */
-{ channel: "version_files"; project_id: string; version: number } | { channel: "lagged"; missed: number };
+{ channel: "version_files"; project_id: string; version: number } | 
+/**  Where the builder and reviewer cycle of a chat is. */
+{ channel: "review_cycle"; project_id: string; chat_id: string; 
+/**  `run_cancel` with it stops the cycle. */
+cycle_id: string; step: CycleStep } | { channel: "lagged"; missed: number };
 
 /**  The build plate a file was sliced for. */
 export type SliceBed = {

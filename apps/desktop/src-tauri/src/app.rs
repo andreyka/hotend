@@ -266,6 +266,7 @@ async fn open_core(python: Option<PathBuf>) -> Result<Core, ApiError> {
         runtime,
         verdict,
         jobs: window_jobs(),
+        review_cycle: true,
         ..CoreConfig::default()
     })
     .await?;

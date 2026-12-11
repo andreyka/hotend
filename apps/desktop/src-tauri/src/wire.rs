@@ -2997,9 +2997,66 @@ pub enum ShellEvent {
         project_id: String,
         version: u32,
     },
+    /// Where the builder and reviewer cycle of a chat is.
+    ReviewCycle {
+        project_id: String,
+        chat_id: String,
+        /// `run_cancel` with it stops the cycle.
+        cycle_id: String,
+        step: CycleStep,
+    },
     Lagged {
         missed: u64,
     },
+}
+
+/// A step of the builder and reviewer cycle (`hotend_core::review_cycle::Step`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum CycleStep {
+    /// No cycle started: `failed_checks`, `off`, `no_reviewer` or `no_key`, and the line that
+    /// says so.
+    Waiting {
+        why: String,
+        line: String,
+    },
+    Reviewing {
+        version: u32,
+        /// From 1; one more than `rounds` in the last look, after the last answer.
+        round: u32,
+        rounds: u32,
+    },
+    Fixing {
+        version: u32,
+        round: u32,
+        rounds: u32,
+        doubts: u32,
+        run_id: String,
+    },
+    Ended {
+        summary: CycleSummary,
+    },
+}
+
+/// What a cycle did (`hotend_core::review_cycle::Summary`).
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct CycleSummary {
+    /// Why it ended, as a code and as the sentence to show.
+    pub end: String,
+    pub sentence: String,
+    /// The version it started with and the one the chat has at its end.
+    pub from: u32,
+    pub to: u32,
+    pub reviews: u32,
+    pub fixes: u32,
+    pub found: u32,
+    /// Doubts left, and questions for the maker: the reviewer's words, quoted.
+    pub open: Vec<String>,
+    pub questions: Vec<String>,
+    #[specta(type = f64)]
+    pub input_tokens: u64,
+    #[specta(type = f64)]
+    pub output_tokens: u64,
 }
 
 /// A page outside the window that `open_link` may open in the system browser.

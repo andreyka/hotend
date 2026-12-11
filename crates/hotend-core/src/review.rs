@@ -997,7 +997,7 @@ pub fn provider_name(provider: ProviderKind) -> &'static str {
 
 /// The most reviews that may start on one installation in 24 hours: a ceiling against a
 /// caller that asks again and again, since each review costs money.
-pub const REVIEWS_PER_DAY: usize = 20;
+pub const REVIEWS_PER_DAY: usize = 60;
 /// 24 hours in milliseconds.
 pub const DAY_MS: i64 = 24 * 3600 * 1000;
 /// The audit kind of a review's start, written when its request is about to go out and
@@ -1020,19 +1020,29 @@ fn wait_words(ms: i64) -> String {
 /// (`started_ms`, any order; those older than 24 hours do not count). Refused with a plain
 /// sentence that says how many started and when the next one is possible.
 pub fn ceiling(started_ms: &[i64], now_ms: i64) -> Result<(), String> {
+    day_ceiling(started_ms, now_ms, REVIEWS_PER_DAY, "design reviews")
+}
+
+/// As [`ceiling`], for `most` starts of `what` in 24 hours.
+pub(crate) fn day_ceiling(
+    started_ms: &[i64],
+    now_ms: i64,
+    most: usize,
+    what: &str,
+) -> Result<(), String> {
     let mut recent: Vec<i64> = started_ms
         .iter()
         .copied()
         .filter(|at| *at > now_ms - DAY_MS && *at <= now_ms)
         .collect();
-    if recent.len() < REVIEWS_PER_DAY {
+    if recent.len() < most {
         return Ok(());
     }
     recent.sort_unstable();
     // One more fits once this one is older than 24 hours.
-    let leaving = recent[recent.len() - REVIEWS_PER_DAY];
+    let leaving = recent[recent.len() - most];
     Err(format!(
-        "Hotend starts at most {REVIEWS_PER_DAY} design reviews in 24 hours on this computer, \
+        "Hotend starts at most {most} {what} in 24 hours on this computer, \
          and {} started in the last 24 hours. The next one is possible in {}.",
         recent.len(),
         wait_words(leaving + DAY_MS - now_ms)

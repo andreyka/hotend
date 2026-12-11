@@ -388,7 +388,7 @@ async fn a_review_stops_at_the_ceiling_its_time_limit_and_when_its_caller_goes()
         .unwrap_err();
     assert!(matches!(bad, CoreError::InvalidInput(_)), "{bad:?}");
 
-    // Twenty started in the last minutes (of any project and outcome): the next is refused
+    // The most started in the last minutes (of any project and outcome): the next is refused
     // before anything is rendered or sent, and the refusal says when.
     for _ in 0..review::REVIEWS_PER_DAY {
         store
@@ -408,7 +408,7 @@ async fn a_review_stops_at_the_ceiling_its_time_limit_and_when_its_caller_goes()
         panic!("{refused:?}");
     };
     assert!(
-        sentence.starts_with("Hotend starts at most 20 design reviews"),
+        sentence.starts_with("Hotend starts at most 60 design reviews"),
         "{sentence}"
     );
     assert!(sentence.ends_with("possible in 24 hours."), "{sentence}");

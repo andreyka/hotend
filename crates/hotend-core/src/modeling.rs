@@ -1246,6 +1246,18 @@ impl Modeler {
             .collect())
     }
 
+    /// Whether two versions hold the same geometry: the same stored bodies, byte for byte,
+    /// under the same part names. What cannot be read counts as another shape.
+    pub(crate) fn same_shape(&self, project_id: &str, one: u32, other: u32) -> bool {
+        let read = |number: u32, name: &str| {
+            let dir = self.data.version_dir(project_id, number).ok()?;
+            std::fs::read(dir.join(name)).ok()
+        };
+        ["model.brep", "model.parts.json"].iter().all(
+            |name| matches!((read(one, name), read(other, name)), (Some(a), Some(b)) if a == b),
+        )
+    }
+
     /// Renders views of the current version of chat `chat_id`, optionally cut open by a
     /// section plane.
     pub async fn render_views(

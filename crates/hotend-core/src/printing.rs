@@ -708,6 +708,14 @@ pub enum CoreEvent {
     /// The exported files of a version were read back: `version_get` now has the row
     /// (`exported_files`).
     VersionFiles { project_id: String, version: u32 },
+    /// Where the builder and reviewer cycle of a chat is ([`crate::review_cycle`]).
+    ReviewCycle {
+        project_id: String,
+        chat_id: String,
+        /// The id to pass to `run_cancel`.
+        cycle_id: String,
+        step: crate::review_cycle::Step,
+    },
 }
 
 /// Why a print command failed.
