@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helper_programs import helpers  # noqa: E402
+from helper_programs import helpers
 
 # File names that hold a licence or a notice. Matched against the start of the name, any case.
 LICENCE_NAME = re.compile(
