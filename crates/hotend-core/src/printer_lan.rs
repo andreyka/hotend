@@ -2115,7 +2115,9 @@ mod tests {
             match event {
                 CoreEvent::Printer { status } => assert_eq!(status.job_id, None),
                 CoreEvent::Print { .. } => panic!("no job event for a print that is not ours"),
-                CoreEvent::Run { .. } | CoreEvent::PrinterLink { .. } => {}
+                CoreEvent::Run { .. }
+                | CoreEvent::PrinterLink { .. }
+                | CoreEvent::VersionFiles { .. } => {}
             }
         }
         assert_eq!(core.print_status(&job_id).await.unwrap(), before);
@@ -2135,7 +2137,9 @@ mod tests {
                 match event {
                     CoreEvent::Printer { status } => assert_eq!(status.job_id, None),
                     CoreEvent::Print { .. } => panic!("no job event for another name"),
-                    CoreEvent::Run { .. } | CoreEvent::PrinterLink { .. } => {}
+                    CoreEvent::Run { .. }
+                    | CoreEvent::PrinterLink { .. }
+                    | CoreEvent::VersionFiles { .. } => {}
                 }
             }
             assert_eq!(core.print_status(&job_id).await.unwrap(), before);

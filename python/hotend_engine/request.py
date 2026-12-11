@@ -198,6 +198,14 @@ class ExportRequest(_Request):
     limits: Limits = Limits()
 
 
+class ReadBackRequest(_Request):
+    """Write the STEP and 3MF files of a finished build, read them back and compare them
+    with it (`readback.py`)."""
+
+    op: Literal["readback"]
+    limits: Limits = Limits()
+
+
 class ViewsRequest(_Request):
     op: Literal["views"]
     views: tuple[ViewName, ...] = Field(min_length=1)
@@ -482,7 +490,7 @@ class SweepRequest(_Request):
 Request = Annotated[
     BuildRequest | MeasureRequest | ExportRequest | ViewsRequest | DocsRequest
     | PrepareRequest | GaugeRequest | CalibrateRequest | ReferencesRequest | SweepRequest
-    | PictureRequest,
+    | PictureRequest | ReadBackRequest,
     Field(discriminator="op"),
 ]
 

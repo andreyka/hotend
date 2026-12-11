@@ -16,8 +16,8 @@ pub use request::{
     DocsRequest, EngineContext, EngineLimits, EngineRequest, ExportFormat, ExportRequest,
     GaugeFeature, GaugeReading, GaugeRequest, Keepout, MAX_KEEPOUTS, MAX_SWEEP_SETTINGS,
     MaterialContext, MeasureRequest, NozzleContext, Outputs, PrepareRequest, PrepareStage,
-    PrinterContext, Reach, Section, SectionPlane, SweepRequest, THUMBNAIL_NAMES, UpHint,
-    VIEW_NAMES, ViewsRequest,
+    PrinterContext, Reach, ReadBackRequest, Section, SectionPlane, SweepRequest, THUMBNAIL_NAMES,
+    UpHint, VIEW_NAMES, ViewsRequest,
 };
 pub use result::{
     Artifacts, BBox, CalibrationChange, CheckResult, CheckSeverity, CheckStatus, ComponentUse,

@@ -34,6 +34,7 @@ mod baseline;
 mod plan;
 mod plates;
 mod printability;
+mod readback;
 pub mod summary_text;
 pub mod test_pieces;
 pub mod verdict_text;
@@ -298,6 +299,10 @@ pub struct VersionDetail {
     /// guesses leaves them out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proven: Vec<crate::outcomes::ProvenGuess>,
+    /// What reading the version's STEP and 3MF files back found (`readback.json`): one row of
+    /// the check table, kept apart from the checks of the build. `None` until it was done.
+    #[serde(skip)]
+    pub files: Option<crate::engine::CheckResult>,
     /// The version folder; artefact paths in `result.artifacts` are relative to it.
     pub dir: PathBuf,
 }
@@ -591,6 +596,7 @@ impl Modeler {
             verdict_rows,
             print_rows: None,
             proven,
+            files: readback::stored(&dir),
             dir,
         })
     }

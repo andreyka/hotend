@@ -56,6 +56,37 @@ describe("the Proof list", () => {
     expect(proof.groups.map((group) => group.id)).toEqual(["must", "fit", "prints"]);
   });
 
+  it("shows the exported files as one line, and a difference as a problem", () => {
+    const row = (status: "pass" | "fail", message: string): EngineResult => ({
+      ...v2.result,
+      checks: [...(v2.result.checks ?? []), { id: "exported_files", status, severity: "error", message, part: null, data: {} }],
+    });
+    const before = proofOf(v2.result);
+    const good = proofOf(row("pass", "The STEP and 3MF files were read back and match the design: all 2 parts, sizes, volume and holes."));
+    const line = good.groups.find((group) => group.id === "prints")?.lines.find((entry) => entry.key === "exported_files");
+    expect(line).toMatchObject({ status: "pass", title: "STEP and 3MF files match the design" });
+    expect(good.counts).toEqual({ ...before.counts, pass: before.counts.pass + 1 });
+
+    const bad = proofOf(row("fail", "The exported files do not match the design. 3MF: the part 'lid' is missing."));
+    expect(bad.problems).toBe(1);
+    expect(bad.firstProblem).toMatchObject({
+      key: "exported_files",
+      title: "The exported files differ from the design",
+      summary: "The exported files do not match the design.",
+    });
+    expect(bad.firstProblem?.entries[0]?.message).toContain("the part 'lid' is missing");
+  });
+
+  it("is no change between versions that one has the row of its files and the other not yet", () => {
+    const withRow: EngineResult = {
+      ...v2.result,
+      checks: [...(v2.result.checks ?? []), { id: "exported_files", status: "pass", severity: "error", message: "ok", part: null, data: {} }],
+    };
+    const diff = (after: EngineResult) => diffVersions({ version: v1.version, result: v1.result }, { version: v2.version, result: after });
+    expect(JSON.stringify(diff(withRow))).not.toContain("STEP and 3MF");
+    expect(diff(withRow)).toEqual(diff(v2.result));
+  });
+
   it("calls the example's room inside a guess to measure: it is met as built", () => {
     const proof = proofOf(v2.result);
     const room = proof.groups[0]?.lines.find((entry) => entry.key === "contract:holds_power_strip");

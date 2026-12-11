@@ -389,6 +389,10 @@ struct Inner {
     reviews: Mutex<HashMap<String, (String, CancelHandle)>>,
     /// A review's time limit in milliseconds (`review_ops::REVIEW_WALL`; tests shorten it).
     review_wall_ms: std::sync::atomic::AtomicU64,
+    /// The read-back in progress of each project ([`files_ops`]); dropping the core stops it.
+    read_backs: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
+    /// Whether new versions are read back ([`JobConfig::read_back`]).
+    read_back: bool,
     /// The printer and material brief each (chat, provider kind) history has seen.
     brief_shown: Mutex<crate::brief::ShownBriefs>,
     /// The print results blocks each chat's history with each provider has seen.
@@ -555,6 +559,9 @@ impl Drop for Inner {
             // Aborting the bookkeeping task drops its agent handle, which stops the child.
             run.task.abort();
         }
+        for (_, read_back) in self.read_backs().drain() {
+            read_back.abort();
+        }
     }
 }
 
@@ -612,6 +619,7 @@ impl Core {
         let agent = config
             .agent
             .unwrap_or_else(|| AgentCommand::python_module(&runtime));
+        let read_back = config.jobs.read_back;
         let jobs = JobRunner::new(data.clone(), runtime, Arc::clone(&store), config.jobs);
         let job_notices = jobs.notices();
         let modeler = Arc::new(
@@ -668,6 +676,8 @@ impl Core {
                 review_wall_ms: std::sync::atomic::AtomicU64::new(
                     u64::try_from(review_ops::REVIEW_WALL.as_millis()).unwrap_or(u64::MAX),
                 ),
+                read_backs: Mutex::new(HashMap::new()),
+                read_back,
                 brief_shown: Mutex::new(crate::brief::ShownBriefs::default()),
                 results_shown: Mutex::new(crate::brief::ShownBriefs::default()),
                 #[cfg(test)]
@@ -1270,7 +1280,8 @@ impl Core {
     /// `version_get`: a version with its parameters, parts, checks and artefact paths, its
     /// print verdict, and what the core shows of it (`print_rows`): its print summary while a
     /// slice of it is current, otherwise its verdict's rows and one row about the slice (none
-    /// current, or made for other settings).
+    /// current, or made for other settings). Once its exported files were read back, that row
+    /// (`exported_files`) is the last of its checks.
     pub async fn version_get(
         &self,
         project_id: &str,
@@ -1281,6 +1292,8 @@ impl Core {
             .inner
             .gateway
             .print_rows(project_id, number, &detail.verdict_rows);
+        // The row of the files read back goes with the checks of the build.
+        detail.result.checks.extend(detail.files.take());
         Ok(detail)
     }
 
@@ -1385,7 +1398,8 @@ impl Core {
         note: &str,
     ) -> Result<BuildReport, CoreError> {
         let chat = self.chat_to_write(project_id, chat_id)?;
-        Ok(self
+        self.inner.stop_read_back(project_id);
+        let report = self
             .inner
             .modeler
             .build_version(
@@ -1397,7 +1411,9 @@ impl Core {
                 "write_model_code",
                 note,
             )
-            .await?)
+            .await;
+        self.inner.read_back_chat(project_id, &chat.id);
+        Ok(report?)
     }
 
     /// Renders PNG views of the current version of chat `chat_id` (the active chat when
@@ -1440,11 +1456,14 @@ impl Core {
         value: f64,
     ) -> Result<BuildReport, CoreError> {
         let chat = self.chat_to_write(project_id, chat_id)?;
-        let mut report = self
+        self.inner.stop_read_back(project_id);
+        let built = self
             .inner
             .modeler
             .set_parameter(&Self::scope(project_id), project_id, &chat.id, name, value)
-            .await?;
+            .await;
+        self.inner.read_back_chat(project_id, &chat.id);
+        let mut report = built?;
         if report.version.is_none() {
             let refusal = crate::guesses::range_refusal(&report.result, name, value);
             if let (Some(error), Some(refusal)) = (report.result.error.as_mut(), refusal)
@@ -3824,6 +3843,7 @@ impl Core {
         // Held until the run is listed in `runs` (or the start failed): a second message to
         // this project meanwhile is answered `Busy` (`ChatBusy` in another chat).
         let reservation = inner.reserve_run(&project.id, &chat.id)?;
+        inner.stop_read_back(&project.id);
 
         let run_id = new_id();
         // Whether this run may search the web, and what it is told about earlier finds. A
@@ -4268,6 +4288,9 @@ impl Core {
                 inner.runs().remove(&id);
             }
             let _ = sender.send(event);
+            if let Some(inner) = weak.upgrade() {
+                inner.read_back_chat(&project_id, &chat_id);
+            }
         });
         runs.insert(
             run_id.clone(),
@@ -4525,6 +4548,7 @@ fn history_key<'a>(
 }
 
 mod camera_ops;
+mod files_ops;
 mod review_ops;
 
 #[cfg(test)]

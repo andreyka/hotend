@@ -569,6 +569,7 @@ export const S = {
     overhangs: { pass: "Prints without support", other: "Needs support" },
     bed: { pass: "Sits flat on the bed", other: "Little contact with the bed" },
     small: { pass: "No detail too fine", other: "Detail too fine to print" },
+    files: { pass: "STEP and 3MF files match the design", other: "The exported files differ from the design" },
     collide: { pass: "Parts do not collide", other: "Parts collide" },
     card: {
       pass: (card: string) => `${card}: goes together, gaps as drawn`,

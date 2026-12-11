@@ -315,6 +315,7 @@ const PRINT_LINES: { key: string; ids: string[]; pass: string; other: string }[]
   { key: "min_wall", ids: ["min_wall"], pass: S.proof.wall.pass, other: S.proof.wall.other },
   { key: "overhangs", ids: ["overhangs"], pass: S.proof.overhangs.pass, other: S.proof.overhangs.other },
   { key: "bed_contact", ids: ["bed_contact"], pass: S.proof.bed.pass, other: S.proof.bed.other },
+  { key: "exported_files", ids: ["exported_files"], pass: S.proof.files.pass, other: S.proof.files.other },
   { key: "small_features", ids: ["small_features"], pass: S.proof.small.pass, other: S.proof.small.other },
 ];
 

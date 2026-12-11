@@ -56,6 +56,34 @@ describe("the Hotend store", () => {
     expect(state.meshes[2]).toBeNull();
   });
 
+  it("reads a version again when its exported files were read back, and no other", async () => {
+    const client = cableBoxClient();
+    const real = client.version_get;
+    let read = false;
+    client.version_get = vi.fn(async (project: string, number: number) => {
+      const detail = await real(project, number);
+      if (!read) return detail;
+      const row = { id: "exported_files", status: "pass" as const, severity: "error" as const, message: "They match.", part: null, data: {} };
+      return { ...detail, result: { ...detail.result, checks: [...(detail.result.checks ?? []), row] } };
+    });
+    const store = createHotendStore(client);
+    await store.getState().openProject(PROJECT);
+    await settled();
+    read = true;
+    const ids = (number: number) => (store.getState().results[number]?.checks ?? []).map((check) => check.id);
+    const asked = vi.mocked(client.version_get);
+    asked.mockClear();
+    store.getState().receive({ channel: "version_files", project_id: "another", version: 2 });
+    store.getState().receive({ channel: "version_files", project_id: PROJECT, version: 9 });
+    await settled();
+    expect(asked).not.toHaveBeenCalled();
+    store.getState().receive({ channel: "version_files", project_id: PROJECT, version: 2 });
+    await settled();
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(ids(2)).toContain("exported_files");
+    expect(ids(1)).not.toContain("exported_files");
+  });
+
   it("opens versions with and without a stored picture, and rebuilds into one without", async () => {
     // v1 as built before builds stopped rendering pictures, v2 and every new one without.
     const withoutViews = { ...v2.result.artifacts };

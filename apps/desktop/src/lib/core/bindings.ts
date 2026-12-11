@@ -2107,7 +2107,9 @@ chat_id: string; event: RunEvent } | { channel: "print"; job_id: string; project
 /**  What a printer followed over the local network reported (read-only). */
 { channel: "printer"; status: LanPrinterStatus } | 
 /**  A change of the supervised connection to the printer. */
-{ channel: "printer_link"; link: PrinterLink } | { channel: "lagged"; missed: number };
+{ channel: "printer_link"; link: PrinterLink } | 
+/**  The exported files of a version were read back: `version_get` now has the row. */
+{ channel: "version_files"; project_id: string; version: number } | { channel: "lagged"; missed: number };
 
 /**  The build plate a file was sliced for. */
 export type SliceBed = {

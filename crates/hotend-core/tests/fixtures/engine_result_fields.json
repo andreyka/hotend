@@ -15,7 +15,7 @@
     "core cuts it. JSON inside `any` and `object` is bounded by its field's max_json_bytes, or",
     "by the whole file alone (checks[].data, results, candidates, gauge args)."
   ],
-  "ops": ["build", "measure", "export", "views", "docs", "prepare", "gauge", "calibrate", "sweep", "picture"],
+  "ops": ["build", "measure", "export", "views", "docs", "prepare", "gauge", "calibrate", "sweep", "picture", "readback"],
   "ops_the_core_never_requests": ["references"],
   "objects": {
     "result": {

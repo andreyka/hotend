@@ -705,6 +705,9 @@ pub enum CoreEvent {
     PrinterLink {
         link: crate::printer_lan::PrinterLink,
     },
+    /// The exported files of a version were read back: `version_get` now has the row
+    /// (`exported_files`).
+    VersionFiles { project_id: String, version: u32 },
 }
 
 /// Why a print command failed.

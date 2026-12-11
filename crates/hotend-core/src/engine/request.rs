@@ -24,6 +24,7 @@ pub enum EngineRequest {
     Build(BuildRequest),
     Measure(MeasureRequest),
     Export(ExportRequest),
+    ReadBack(ReadBackRequest),
     Views(ViewsRequest),
     Docs(DocsRequest),
     Prepare(PrepareRequest),
@@ -40,6 +41,7 @@ impl EngineRequest {
             Self::Build(_) => "build",
             Self::Measure(_) => "measure",
             Self::Export(_) => "export",
+            Self::ReadBack(_) => "readback",
             Self::Views(_) => "views",
             Self::Docs(_) => "docs",
             Self::Prepare(_) => "prepare",
@@ -56,6 +58,7 @@ impl EngineRequest {
             Self::Build(r) => r.limits.wall_seconds,
             Self::Measure(r) => r.limits.wall_seconds,
             Self::Export(r) => r.limits.wall_seconds,
+            Self::ReadBack(r) => r.limits.wall_seconds,
             Self::Views(r) => r.limits.wall_seconds,
             Self::Docs(r) => r.limits.wall_seconds,
             Self::Prepare(r) => r.limits.wall_seconds,
@@ -330,6 +333,12 @@ pub struct ExportRequest {
     /// Part names; `None` exports every part.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parts: Option<Vec<String>>,
+    pub limits: EngineLimits,
+}
+
+/// Write the STEP and 3MF files of a finished build, read them back and compare them with it.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct ReadBackRequest {
     pub limits: EngineLimits,
 }
 

@@ -11,10 +11,12 @@ mod common;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use hotend_core::engine::CheckResult;
 use hotend_core::gateway::{FilamentUse, RunSession, SlicerInfo};
 use hotend_core::{
-    ContentItem, CoreConfig, CoreError, EngineStatus, ExportFormat, GatewayPolicy, ProviderKind,
-    RunEvent, SliceBackend, SliceError, SliceRequest, SliceSummary, StopReason, VersionStatus,
+    ContentItem, Core, CoreConfig, CoreError, CoreEvent, EngineStatus, ExportFormat, GatewayPolicy,
+    JobConfig, ProviderKind, RunEvent, SliceBackend, SliceError, SliceRequest, SliceSummary,
+    StopReason, VersionStatus,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -2536,4 +2538,130 @@ async fn the_nozzle_in_the_settings_reaches_the_model_its_gauge_and_its_review()
         "{:?}",
         current.warnings
     );
+}
+
+/// Waits for the event that a version's files were read back, and returns the version.
+async fn files_read(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) -> u32 {
+    tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        loop {
+            if let CoreEvent::VersionFiles { version, .. } = events.recv().await.unwrap() {
+                return version;
+            }
+        }
+    })
+    .await
+    .expect("the files were read back")
+}
+
+/// The row of a version's exported files, as `version_get` gives it.
+async fn files_row(core: &Core, project: &str, number: u32) -> Option<CheckResult> {
+    let detail = core.version_get(project, number).await.unwrap();
+    let mut rows: Vec<CheckResult> = detail
+        .result
+        .checks
+        .into_iter()
+        .filter(|check| check.id == "exported_files")
+        .collect();
+    assert!(rows.len() <= 1, "{rows:?}");
+    rows.pop()
+}
+
+/// A long-lived core reads the files of the version a chat ends up with back, after the
+/// version is there; a version a slider passed through is not read, and what the build
+/// stored does not change.
+#[tokio::test]
+async fn the_exported_files_of_the_last_version_are_read_back() {
+    let test = "the_exported_files_of_the_last_version_are_read_back";
+    let config = CoreConfig {
+        jobs: JobConfig {
+            read_back: true,
+            ..JobConfig::default()
+        },
+        ..CoreConfig::default()
+    };
+    let Some(t) = common::open_core(test, config).await else {
+        return;
+    };
+    let core = &t.core;
+    let mut events = core.events();
+    let project = core.project_create("Cable box").await.unwrap().id;
+    let code = common::with_use(&common::model("lidded_box.py"));
+    let first = core
+        .model_build(&project, None, &code, std::collections::BTreeMap::new(), "")
+        .await
+        .unwrap();
+    assert_eq!(first.version.unwrap().number, 1);
+    let second = core
+        .parameter_set(&project, None, "width", 100.0)
+        .await
+        .unwrap();
+    assert_eq!(second.version.unwrap().number, 2);
+    assert_eq!(files_row(core, &project, 2).await, None, "not waited for");
+    let stored = || {
+        let dir = t.tmp.path().join("projects").join(&project);
+        let mut files = Vec::new();
+        let mut open = vec![dir];
+        while let Some(dir) = open.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    open.push(path);
+                } else if path.file_name().unwrap() != "readback.json" {
+                    let bytes = std::fs::read(&path).unwrap();
+                    files.push((path, bytes));
+                }
+            }
+        }
+        files.sort();
+        files
+    };
+    let before = stored();
+
+    assert_eq!(files_read(&mut events).await, 2);
+    let row = files_row(core, &project, 2)
+        .await
+        .expect("the row is there");
+    assert_eq!(
+        row.status,
+        hotend_core::engine::CheckStatus::Pass,
+        "{row:?}"
+    );
+    assert_eq!(row.data["step"][1]["name"], "lid");
+    assert_eq!(files_row(core, &project, 1).await, None, "passed through");
+    assert_eq!(before, stored(), "what the build stored is unchanged");
+
+    // Asked for by name, an older version is read too, and once only.
+    let asked = core.files_read_back(&project, 1).await.unwrap();
+    assert_eq!(files_row(core, &project, 1).await, Some(asked.clone()));
+    assert_eq!(core.files_read_back(&project, 1).await.unwrap(), asked);
+    let jobs = core.audit_log(Some(&project), 100).await.unwrap();
+    let read: Vec<_> = jobs
+        .iter()
+        .filter(|entry| entry.kind == "job" && entry.name == "readback")
+        .collect();
+    assert_eq!(read.len(), 2, "one job for each version");
+}
+
+/// A core that does one thing and ends (the command line) reads nothing back by itself.
+#[tokio::test]
+async fn a_short_lived_core_reads_no_files_back_by_itself() {
+    let test = "a_short_lived_core_reads_no_files_back_by_itself";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let project = t.core.project_create("Box").await.unwrap().id;
+    t.core
+        .model_build(
+            &project,
+            None,
+            &common::with_use(&common::model("box.py")),
+            std::collections::BTreeMap::new(),
+            "",
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let audit = t.core.audit_log(Some(&project), 100).await.unwrap();
+    assert!(audit.iter().all(|entry| entry.name != "readback"));
+    assert_eq!(files_row(&t.core, &project, 1).await, None);
 }

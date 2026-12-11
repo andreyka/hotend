@@ -529,6 +529,7 @@ fn op(request: &EngineRequest) -> &'static str {
         EngineRequest::Calibrate(_) => "calibrate",
         EngineRequest::Sweep(_) => "sweep",
         EngineRequest::Picture(_) => "picture",
+        EngineRequest::ReadBack(_) => "readback",
     }
 }
 
@@ -548,7 +549,8 @@ fn the_listed_ops_are_the_ones_the_core_requests() {
             "gauge",
             "calibrate",
             "sweep",
-            "picture"
+            "picture",
+            "readback"
         ]
     );
     let build = EngineRequest::Build(Default::default());

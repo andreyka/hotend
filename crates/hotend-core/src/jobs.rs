@@ -462,6 +462,10 @@ pub struct JobConfig {
     pub max_log_bytes: usize,
     /// Engine jobs allowed to run at the same time.
     pub max_concurrent: usize,
+    /// Read the exported files of a new version back in the background
+    /// (`Core::read_back_soon`). Off in this default, which one-shot commands use; on for
+    /// the long-lived cores of the window and of `hotend chat`.
+    pub read_back: bool,
     /// Keep a spare engine for the next build ([`crate::spare`]). Off in this default, which
     /// one-shot commands use; on for the long-lived cores of the window and of `hotend chat`
     /// ([`JobConfig::long_lived`]) unless `HOTEND_SPARE_ENGINE=off`. A debug build also turns
@@ -480,6 +484,7 @@ impl Default for JobConfig {
             grace_seconds: 10,
             max_log_bytes: 32 * 1024,
             max_concurrent: 2,
+            read_back: false,
             warm_engine: cfg!(debug_assertions)
                 && std::env::var_os(WARM_ENGINE_TEST_ENV).is_some_and(|value| value == "1"),
             spare_idle_seconds: hotend_sandbox::warm::MAX_IDLE_SECONDS,
@@ -502,6 +507,7 @@ impl JobConfig {
     /// chat`): the defaults, with the spare engine on unless [`SPARE_ENGINE_ENV`] says `off`.
     pub fn long_lived() -> Self {
         Self {
+            read_back: true,
             warm_engine: spare_engine_wanted(std::env::var_os(SPARE_ENGINE_ENV).as_deref()),
             ..Self::default()
         }
@@ -1397,7 +1403,7 @@ pub(crate) async fn stop(child: &mut Child) {
 
 /// The worker's phase timings the timeline keeps, by the worker's key, with the name each is
 /// recorded under. Any other key is not recorded.
-pub const PHASES: [(&str, &str); 10] = [
+pub const PHASES: [(&str, &str); 11] = [
     ("import_s", "import"),
     ("model_process_s", "model"),
     ("build_s", "build"),
@@ -1405,6 +1411,7 @@ pub const PHASES: [(&str, &str); 10] = [
     ("tessellate_s", "tessellation"),
     ("views_s", "render"),
     ("export_s", "export"),
+    ("readback_s", "read back"),
     ("prepare_s", "prepare"),
     ("references_s", "references"),
     // The orient stage a build runs for its print verdict.

@@ -561,7 +561,8 @@ export function createHotendStore(client: CoreClient): HotendStore {
       }, wait);
     };
 
-    // A version's result never changes; what the core shows of it (its print rows and the
+    // A version's result changes once at most, when the row of its exported files comes (the
+    // `version_files` event); what the core shows of it (its print rows and the
     // guesses a report of a print proves) can change for every version at once. Those views
     // are read with the result, and read again once a failed read dropped them (`forgetViews`).
     const readResult = async (projectId: string, number: number) => {
@@ -573,6 +574,10 @@ export function createHotendStore(client: CoreClient): HotendStore {
           printRows: { ...state.printRows, [number]: detail.print_rows ?? null },
           proven: { ...state.proven, [number]: detail.proven ?? [] },
         }));
+    };
+    const rereadResult = async (projectId: string, number: number) => {
+      const detail = await client.version_get(projectId, number).catch(() => null);
+      if (detail && isOpen(projectId)) set((state) => ({ results: { ...state.results, [number]: detail.result } }));
     };
     // The rows the core gives for a version now: after a slice or a new layout, what it shows
     // may have changed. A failure leaves the rows as they were.
@@ -1493,6 +1498,12 @@ export function createHotendStore(client: CoreClient): HotendStore {
         if (event.channel === "printer_link") {
           const link = event.link;
           set((state) => ({ printerLan: { linked: state.printerLan?.linked ?? false, latest: state.printerLan?.latest ?? null, link } }));
+          return;
+        }
+        // The files of a version were read back: its result has one more row. Read again
+        // only where it is held; any other version is read when it is looked at.
+        if (event.channel === "version_files") {
+          if (event.project_id === projectId && get().results[event.version] !== undefined) void rereadResult(event.project_id, event.version);
           return;
         }
         // A run event, of the open project or of one the maker has left.

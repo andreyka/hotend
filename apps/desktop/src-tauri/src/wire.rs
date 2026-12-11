@@ -2985,6 +2985,11 @@ pub enum ShellEvent {
     PrinterLink {
         link: PrinterLink,
     },
+    /// The exported files of a version were read back: `version_get` now has the row.
+    VersionFiles {
+        project_id: String,
+        version: u32,
+    },
     Lagged {
         missed: u64,
     },

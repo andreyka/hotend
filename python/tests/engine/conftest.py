@@ -194,6 +194,7 @@ def ops(tmp_path_factory, builds) -> dict[str, Job]:
         "export_all": {"op": "export", "formats": ["3mf", "stl", "step"]},
         "export_lid": {"op": "export", "formats": ["stl"], "parts": ["lid"]},
         "export_unknown_part": {"op": "export", "formats": ["stl"], "parts": ["handle"]},
+        "readback": {"op": "readback"},
         "views": {"op": "views", "views": ["iso", "top"], "size": [320, 240]},
         "views_section": {"op": "views", "views": ["iso"], "size": [320, 240],
                           "section": {"plane": "XZ", "offset": 0}},

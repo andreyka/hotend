@@ -14,7 +14,7 @@ use std::sync::Arc;
 use hotend_core::engine::{
     BuildRequest, CheckOptions, CheckStatus, DocsRequest, EngineContext, EngineLimits,
     EngineRequest, EngineStatus, ExportFormat, ExportRequest, MaterialContext, MeasureRequest,
-    Outputs, Section, SectionPlane, ViewsRequest,
+    Outputs, ReadBackRequest, Section, SectionPlane, ViewsRequest,
 };
 use hotend_core::jobs::{FinishedJob, JobConfig, JobError, JobFile, JobRunner, JobScope};
 // Only the Unix-only stand-in for a taken-over engine drives the modeler here.
@@ -346,6 +346,22 @@ async fn every_request_type_round_trips_through_the_real_worker() {
     assert_nothing_lost(&job);
     assert_eq!(job.result.artifacts.views["front"], "views/front.png");
 
+    // the files read back
+    let read_back = EngineRequest::ReadBack(ReadBackRequest::default());
+    let job = bench
+        .runner
+        .run(&scope, &read_back, geometry())
+        .await
+        .unwrap();
+    assert_nothing_lost(&job);
+    assert_eq!(job.result.checks.len(), 1);
+    assert_eq!(job.result.checks[0].id, "exported_files");
+    assert_eq!(job.result.checks[0].status, CheckStatus::Pass);
+    assert_eq!(
+        job.result.checks[0].data["step"][1]["size"],
+        json!([100.0, 60.0, 4.0])
+    );
+
     // docs
     let docs = EngineRequest::Docs(DocsRequest {
         query: "fillet edges".into(),
@@ -363,7 +379,10 @@ async fn every_request_type_round_trips_through_the_real_worker() {
     // Every job left one audit entry with its op and outcome.
     let audit = bench.store.list_audit(None, 20).unwrap();
     let ops: Vec<&str> = audit.iter().rev().map(|a| a.name.as_str()).collect();
-    assert_eq!(ops, ["build", "measure", "export", "views", "docs"]);
+    assert_eq!(
+        ops,
+        ["build", "measure", "export", "views", "readback", "docs"]
+    );
     assert!(
         audit
             .iter()

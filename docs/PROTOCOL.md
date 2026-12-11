@@ -31,6 +31,9 @@ Every file path a child reports is relative to its job folder; the core rejects 
                                     pictures; kept and tolerated, never needed. A new version
                                     has no views/: pictures are rendered on request from
                                     model.brep (`views_render`, the assistant's look)
+      readback.json                 what reading the exported STEP and 3MF files back found: the
+                                    one row of the `readback` op (section 3.2), written once,
+                                    after the version; absent until it was done
       test_pieces.brep, .json       the test pieces the build offers (section 4.1, "Test
                                     pieces"), in the form of model.brep and model.parts.json;
                                     absent when it offers none
@@ -64,8 +67,8 @@ Every file path a child reports is relative to its job folder; the core rejects 
                                     recorded
 ```
 
-`prepare/`, `prepare-test/`, `slice/` and `slicer-project/` are the only folders added to a
-version after it was written.
+`prepare/`, `prepare-test/`, `slice/` and `slicer-project/` are the only folders, and
+`readback.json` is the only file, added to a version after it was written.
 
 The print plan of a plate, `prepare/plan/<plate>.json`, is `PlanRecord {schema: 1, project_id,
 version, plate, sha256, basis, plan, created_at_ms}`. `basis` is everything the plan was
@@ -531,6 +534,18 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
 - `export`: `{"op": "export", "formats": ["3mf", "stl", "step"], "parts": ["lid"]}` (`parts`
   optional, default all). Result `artifacts`: `step` = `export/model.step` (one assembly, parts
   named), `threemf` = `export/model.3mf` (one object per part), `stl` = `{part: "export/<part>.stl"}`.
+- `readback`: `{"op": "readback"}` writes the STEP and 3MF files of the build in the job folder,
+  as an export does, reads both back with the readers for files Hotend does not trust, and
+  compares what they hold with the build's solids. Result: `checks` with exactly one row, id
+  `exported_files`, severity `error`, `pass` or `fail`. Per part it compares, in the STEP file,
+  the name, the number of solids, the box (0.01 mm), the volume (0.01 %) and the round holes
+  (diameter, axis, place, length, open at both ends or not); in the 3MF file the name, the
+  unit, the box and the volume within what the mesh tolerance allows, and whether the surface
+  is closed. `data`: `step` and `threemf` (one entry per part with what the file holds),
+  `differences` (at most 16 plain sentences) and `more_differences`. Where the kernel's volume
+  of a solid is wrong (`valid_solid`, section 3.3), the bodies are compared as meshes. Wall
+  thickness, fits and clashes are not measured again: the build's checks measure the same
+  solids. No file leaves the job folder.
 - `views`: `{"op": "views", "views": [...], "size": [768, 768]}`, optionally with
   `"section": {"plane": "XY"|"XZ"|"YZ", "offset": 0}` to cut the model open first. Result
   `artifacts.views` as for a build.
@@ -3965,8 +3980,20 @@ streams; the job runner's notices inside a run are among them), and `{"channel":
 "job": PrintJob}`, `{"type": "phase", "phase", "headline"}`, `{"type": "progress", "percent",
 "remaining_minutes"}`, `{"type": "problem", "problem": {message, raw_code, meaning, blocking,
 help_url}}`, `{"type": "camera_look", "sha256", "look"}` (a look of the camera's AI check that
-is not `fine`; `look` as in `print_camera_pictures`). A receiver that falls behind loses old events; `print_status` always has the
+is not `fine`; `look` as in `print_camera_pictures`), and `{"channel": "version_files",
+"project_id", "version"}` when the exported files of a version were read back. A receiver that falls behind loses old events; `print_status` always has the
 current state.
+
+**Exported files read back.** The long-lived cores (the window, `hotend chat`;
+`JobConfig::read_back`) read the STEP and 3MF files of a new version back in the background
+(the engine's `readback` op): after a message's run ended, a parameter change or a build by
+the person, for the version the chat ends up with, once it has stayed the current one for 1.5
+seconds. It is stopped when the person builds or sends a message, and taken up again after
+that. It never delays a version, makes no model request and uses no network. The row is kept
+as `readback.json`, `version_get` gives it as the last of the result's `checks`, and the window
+shows it in the Proof list. A read-back that could not run says nothing about the files: no row.
+A command that does one thing and ends starts none by itself; `Core::files_read_back` asks for
+one.
 
 `Core::downgrade()` gives a `WeakCore` (`upgrade() -> Option<Core>`). `Core::tool_specs()` is
 the agent's tool list and `Core::simulated_printer_wire_log()` what the simulated printer
