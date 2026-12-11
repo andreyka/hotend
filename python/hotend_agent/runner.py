@@ -24,6 +24,10 @@ Guarantees:
   tools return is replayed unchanged and never interpreted here. A run that stops while a
   web call is still unanswered leaves that last message out of the history, so the next
   message is not refused for it.
+- A run stopped between a tool's end and the next model request has no result of that call in
+  its conversation. The call then gets an answer that says so (`with_stopped_calls_answered`),
+  in what is returned and in a conversation that was stored without one: the next message of a
+  stopped conversation always goes on.
 - Research the run does not have: when an answer of a run without web research has a line
   beginning `web research is off:` (prompt, step 1), the run ends with a `text_delta` event
   without text that carries `research_needed: {"lookup", "state", "source"}` (the core's
@@ -447,6 +451,28 @@ def without_unanswered_web_call(messages: list[ModelMessage]) -> list[ModelMessa
     return messages[:-1] if waiting else messages
 
 
+#: The answer of a tool call the run was stopped at, in Hotend's words. The tool may have
+#: ended: its result is what got lost.
+STOPPED_CALL = ("[Hotend note: the run was stopped before the result of this call came back. The "
+                "call may or may not have been carried out.]")
+
+
+def with_stopped_calls_answered(messages: list[ModelMessage]) -> list[ModelMessage]:
+    """The messages, with an answer to each tool call of a last response that has none.
+
+    The model library takes no new message after such a response. It closes the calls of a
+    response it knows was interrupted by itself, but not when the stop came after it.
+    """
+    if not messages or not isinstance(messages[-1], ModelResponse):
+        return messages
+    calls = messages[-1].tool_calls
+    if not calls:
+        return messages
+    return [*messages, ModelRequest(parts=[
+        ToolReturnPart(tool_name=call.tool_name, content=STOPPED_CALL,
+                       tool_call_id=call.tool_call_id) for call in calls])]
+
+
 # Pictures in the conversation (docs/WEB_RESEARCH.md, section 15). A picture a tool showed the model stays
 # in the conversation exactly as it was sent, also in what is stored, so the conversation is
 # only ever appended to and the provider's prompt cache holds from one message to the next.
@@ -837,7 +863,7 @@ class Session:
                 "cannot read, so it cannot be continued. Start a new project for this design."
             )
         # Markers of pictures sent earlier become the picture or the line the core says.
-        history = self._attachments.expand(history)
+        history = with_stopped_calls_answered(self._attachments.expand(history))
         shape = request_shape(self._instructions, self._tool_specs, self._research,
                               self._model_label)
         if history and self._research.stored_shape not in (None, shape):
@@ -917,7 +943,7 @@ class Session:
             # request is not kept, however the run ended (cancelled, out of turns, done).
             messages = without_any_thinking(messages)
         if stop_reason != "done":
-            messages = without_unanswered_web_call(messages)
+            messages = with_stopped_calls_answered(without_unanswered_web_call(messages))
         if self._research.search:
             # The last answer may hold one too, with no request after it.
             messages = self._kept_web_results(messages)
