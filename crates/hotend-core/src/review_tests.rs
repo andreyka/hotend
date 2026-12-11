@@ -453,39 +453,6 @@ fn the_cost_is_said_from_the_dated_table_only() {
     assert!(offered(ProviderKind::Anthropic));
 }
 
-/// The consent dialog names what this version's input holds, to whom it goes, what it
-/// costs, that it runs on a click only and can be turned off, and that it cannot approve.
-#[test]
-fn the_consent_says_what_is_sent() {
-    let body = consent_body(ProviderKind::Anthropic, "claude-fable-5-2", &result());
-    for words in [
-        "sends this version to Anthropic for a second look by claude-fable-5-2",
-        "4 pictures of the model (iso, top, front, left), two cross-sections through its centre",
-        "its use contract with the state of each row, its caveats and assumptions; a state can \
-         come from your own report of a print",
-        "what its kind's card says to look for",
-        "the results of Hotend's checks (1)",
-        "its parameters (2) with their names and values",
-        "in a new conversation that does not continue your chat",
-        "your own messages in the version's chat and in the chats it came from (what you asked \
-         for), not the assistant's replies",
-        "No file of yours, no project name and none of the assistant's replies",
-        "about 15 to 30 cents, at most 40 cents, at Anthropic's list prices of December 2026",
-        "only when you click Review the design, each time",
-        "turn reviews off again in Settings",
-        "never marks anything as checked",
-    ] {
-        assert!(body.contains(words), "{words}\n{body}");
-    }
-    assert!(!body.contains("retain") && !body.contains("kept for"));
-    let mut bare = result();
-    bare.use_brief = None;
-    let body = consent_body(ProviderKind::Openai, "gpt-x", &bare);
-    assert!(body.contains("3 pictures of the model (iso, front, top)"));
-    assert!(!body.contains("card says"));
-    assert!(body.contains("Hotend does not know the price of gpt-x"));
-}
-
 /// At most 20 reviews start in any 24 hours; the refusal says when the next is possible.
 /// The clock is moved by hand, never waited for.
 #[test]
@@ -521,12 +488,6 @@ fn at_most_twenty_reviews_start_in_a_day() {
     assert!(
         refused.ends_with("possible in 21 hours and 55 minutes."),
         "{refused}"
-    );
-    // The dialog says the number.
-    let body = consent_body(ProviderKind::Anthropic, "claude-fable-5-2", &result());
-    assert!(
-        body.contains("at most 20 start in 24 hours on this computer"),
-        "{body}"
     );
 }
 
@@ -587,27 +548,65 @@ fn the_maker_is_heard_in_their_own_words() {
     assert!(huge[0].chars().count() <= ASKED_CHARS);
 }
 
-/// Consent covers the provider and model it was given for.
+/// The reviewer is the designer's own model until the person chooses another; a local model
+/// cannot be one, and a cloud reviewer may look at a local designer's work.
 #[test]
-fn consent_covers_its_provider_and_model() {
-    let mut settings = Settings::default();
-    assert!(!consented(&settings));
-    settings.provider = Some(ProviderSettings {
-        kind: ProviderKind::Anthropic,
-        model: "claude-fable-5-2".to_owned(),
-    });
-    assert!(!consented(&settings));
-    settings.review = ReviewSettings {
-        acknowledged_at_ms: Some(1),
-        acknowledged_provider: Some(ProviderKind::Anthropic),
-        acknowledged_model: Some("claude-fable-5-2".to_owned()),
+fn the_reviewer_is_the_designer_until_another_is_chosen() {
+    let model = |kind, model: &str| {
+        Some(ProviderSettings {
+            kind,
+            model: model.to_owned(),
+        })
     };
-    assert!(consented(&settings));
-    settings.provider.as_mut().unwrap().model = "claude-opus-5-5".to_owned();
-    assert!(!consented(&settings));
-    // A stored settings row without the field reads as no consent.
+    let mut settings = Settings::default();
+    assert_eq!(reviewer(&settings), None);
+    settings.provider = model(ProviderKind::Anthropic, "claude-fable-5-2");
+    assert_eq!(reviewer(&settings), settings.provider.as_ref());
+    settings.review.provider = model(ProviderKind::Openai, "gpt-x");
+    assert_eq!(reviewer(&settings).unwrap().model, "gpt-x");
+    assert!(settings.validate().is_ok());
+    // A local designer: no reviewer, or the cloud one the person chose.
+    settings.provider = model(ProviderKind::Ollama, "local");
+    assert_eq!(reviewer(&settings).unwrap().model, "gpt-x");
+    settings.review.provider = None;
+    assert_eq!(reviewer(&settings), None);
+    assert!(settings.validate().is_ok());
+    // A local reviewer is refused, and so is a model's name that is none.
+    settings.review.provider = model(ProviderKind::Ollama, "local");
+    let refused = settings.validate().unwrap_err();
+    assert!(refused.contains("takes pictures"), "{refused}");
+    settings.review.provider = model(ProviderKind::Google, "");
+    let refused = settings.validate().unwrap_err();
+    assert!(refused.starts_with("review.provider.model"), "{refused}");
+}
+
+/// Reviews are on until the person says otherwise, with at most three rounds; stored settings
+/// of any earlier build load, and their agreement decides nothing.
+#[test]
+fn reviews_are_on_until_the_person_turns_them_off() {
+    let fresh = ReviewSettings::default();
+    assert!(fresh.on());
+    assert_eq!(fresh.fix_rounds, 3);
+    let review = |value: Value| -> ReviewSettings { serde_json::from_value(value).unwrap() };
+    assert!(review(json!({"acknowledged_at_ms": null})).on());
+    assert!(
+        review(
+            json!({"acknowledged_at_ms": 1, "acknowledged_provider": "anthropic",
+                      "acknowledged_model": "claude-fable-5-2"})
+        )
+        .on()
+    );
+    assert!(!review(json!({"withdrawn": true})).on());
+    assert!(!review(json!({"automatic": false})).on());
+    // What the person says now counts over what they said once.
+    assert!(review(json!({"automatic": true, "withdrawn": true})).on());
     let old: Settings = serde_json::from_value(json!({"max_turns": 5})).unwrap();
     assert_eq!(old.review, ReviewSettings::default());
+    for (rounds, fits) in [(0, true), (5, true), (6, false)] {
+        let mut settings = Settings::default();
+        settings.review.fix_rounds = rounds;
+        assert_eq!(settings.validate().is_ok(), fits, "{rounds}");
+    }
 }
 
 /// A review is kept in the audit and read back as the newest of its version; one of another

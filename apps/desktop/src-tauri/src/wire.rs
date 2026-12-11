@@ -949,7 +949,7 @@ pub struct ReviewFinding {
 /// Whether the Print review offers a design review (`hotend_core::review::ReviewOffer`).
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct ReviewOffer {
-    /// Whether the person turned reviews on for the chosen provider and model.
+    /// Whether design reviews are on.
     pub consented: bool,
     pub model: String,
 }
@@ -1012,8 +1012,7 @@ pub struct ChosenPicture {
     pub detail: Detail,
 }
 
-/// What `review_consent_ask` answers: whether the person turned design reviews on in the
-/// native dialog.
+/// What `review_consent_ask` answers: whether design reviews are on.
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct ReviewConsentAnswer {
     pub agreed: bool,
@@ -2369,9 +2368,10 @@ pub struct Settings {
     /// the window: `settings_set` keeps the core's, whatever is sent here.
     #[serde(default)]
     pub research: Value,
-    /// The person's agreement to design reviews (`hotend_core::settings::ReviewSettings`):
-    /// `acknowledged_at_ms`, `acknowledged_provider`, `acknowledged_model`. Read only for the
-    /// window: `settings_set` keeps the core's, whatever is sent here.
+    /// The design reviewer (`hotend_core::settings::ReviewSettings`): `provider` (`null` for
+    /// the designer's own model), `automatic` (`null` until the person says; on unless
+    /// `withdrawn`) and `fix_rounds`, 0 to 5. `withdrawn` is filled in by the core, and it
+    /// keeps its own `acknowledged_` fields of earlier builds, whatever is sent here.
     #[serde(default)]
     pub review: Value,
     /// The person's agreements that attached pictures go to a provider

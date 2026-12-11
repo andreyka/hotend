@@ -992,6 +992,20 @@ impl Store {
         Ok(())
     }
 
+    /// How the newest audit entry with this kind and name that belongs to no project came
+    /// out, if there is one.
+    pub fn latest_outcome(&self, kind: &str, name: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT outcome FROM audit WHERE project_id IS NULL AND kind = ?1 AND name = ?2 \
+                 ORDER BY id DESC LIMIT 1",
+                params![kind, name],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// The newest audit entry of a project with this kind and name, if any.
     pub fn latest_audit(
         &self,

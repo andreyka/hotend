@@ -178,6 +178,37 @@ pub async fn questions(
     Ok(())
 }
 
+/// The design reviewer, for `hotend settings get`: whether it is on, its model, its rounds and
+/// what one review costs.
+fn reviewer_line(settings: &hotend_core::Settings) -> String {
+    use hotend_core::review;
+    let Some(provider) = review::reviewer(settings) else {
+        return "none: it needs a model that takes pictures (`hotend settings set \
+                --reviewer-provider ... --reviewer-model ...`)"
+            .to_owned();
+    };
+    if !settings.review.on() {
+        return if settings.review.withdrawn {
+            "off: you turned design reviews off earlier (`hotend settings set --reviews on`)"
+                .to_owned()
+        } else {
+            "off (`hotend settings set --reviews on`)".to_owned()
+        };
+    }
+    format!(
+        "on, {} / {}{}; at most {} rounds of answers. {}",
+        provider.kind.as_str(),
+        render::clean(&provider.model),
+        if settings.review.provider.is_none() {
+            " (the designer's own model)"
+        } else {
+            ""
+        },
+        settings.review.fix_rounds,
+        review::cost_sentence(provider.kind, &provider.model)
+    )
+}
+
 pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Result<(), CliError> {
     let core = open(data_dir).await?;
     match command {
@@ -257,6 +288,7 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
                 }
             );
             println!("turns per message:  {}", settings.max_turns);
+            println!("design reviewer:    {}", reviewer_line(&settings));
             let web = &settings.research;
             println!(
                 "web research:       {}; {} searches and {} pages per message, {} and {} per \
@@ -299,6 +331,11 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
                 model,
                 effort,
                 max_turns,
+                reviewer_provider,
+                reviewer_model,
+                reviewer_same,
+                reviews,
+                review_rounds,
                 slicer,
                 handoff_folder,
                 clear_handoff_folder,
@@ -397,6 +434,21 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
             }
             if let Some(max_turns) = max_turns {
                 settings.max_turns = max_turns;
+            }
+            if let (Some(provider), Some(model)) = (reviewer_provider, reviewer_model) {
+                settings.review.provider = Some(ProviderSettings {
+                    kind: ProviderKind::from(provider),
+                    model,
+                });
+            }
+            if reviewer_same {
+                settings.review.provider = None;
+            }
+            if let Some(reviews) = reviews {
+                settings.review.automatic = Some(reviews == crate::OnOff::On);
+            }
+            if let Some(rounds) = review_rounds {
+                settings.review.fix_rounds = rounds;
             }
             if clear_handoff_folder {
                 settings.handoff_folder = None;

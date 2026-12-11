@@ -619,6 +619,23 @@ struct SettingsSet {
     /// Most model turns one message may use.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=200))]
     max_turns: Option<u32>,
+    /// The design reviewer, when it is not the designer's own model: its provider. The
+    /// reviewer's provider receives your own messages, the measured numbers and pictures of
+    /// the model.
+    #[arg(long, value_enum, requires = "reviewer_model")]
+    reviewer_provider: Option<ProviderArg>,
+    /// The design reviewer's model.
+    #[arg(long, requires = "reviewer_provider", value_name = "MODEL")]
+    reviewer_model: Option<String>,
+    /// Review with the designer's own model again, in a conversation of its own.
+    #[arg(long, conflicts_with = "reviewer_provider")]
+    reviewer_same: bool,
+    /// Turn design reviews on or off.
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    reviews: Option<OnOff>,
+    /// Most rounds in which the designer answers the reviewer's doubts; 0 only reports them.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(0..=5), value_name = "ROUNDS")]
+    review_rounds: Option<u32>,
     /// The slicer to use, optionally with its program: bambu-studio or prusa-slicer,
     /// for example --slicer prusa-slicer=/usr/bin/prusa-slicer. Choosing a slicer
     /// switches to a printer that slicer has a profile for.
@@ -659,6 +676,13 @@ struct SettingsSet {
     clear_printer_lan: bool,
     #[arg(long)]
     json: bool,
+}
+
+/// A switch of `hotend settings set`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum OnOff {
+    On,
+    Off,
 }
 
 /// The choices of `hotend settings set --previews`.

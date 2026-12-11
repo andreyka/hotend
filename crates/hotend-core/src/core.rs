@@ -2960,6 +2960,10 @@ impl Core {
         let current = self.inner.modeler.settings()?;
         settings.research.acknowledged_at_ms = current.research.acknowledged_at_ms;
         settings.research.acknowledged_source = current.research.acknowledged_source;
+        // What an earlier build recorded about design reviews stays as it was.
+        settings.review.acknowledged_at_ms = current.review.acknowledged_at_ms;
+        settings.review.acknowledged_provider = current.review.acknowledged_provider;
+        settings.review.acknowledged_model = current.review.acknowledged_model.clone();
         // What the printer reported at the spool's position when the person chose it is the
         // core's to keep (FEED-2): set when the position changes, kept while it stays.
         settings.spool.seen_when_chosen = crate::modeling::seen_when_chosen(
@@ -3019,13 +3023,13 @@ impl Core {
             .and_then(|backend| backend.catalogue(printer_id))
     }
 
-    /// Validates and saves the settings as they are, the agreement included.
+    /// Validates and saves the settings as they are, the agreement included; what the core
+    /// fills in when it reads them is left out.
     fn save_settings(&self, settings: &Settings) -> Result<(), CoreError> {
         settings.validate().map_err(CoreError::InvalidInput)?;
-        Ok(self
-            .inner
-            .store
-            .set_setting(SETTINGS_KEY, &json!(settings))?)
+        let mut stored = settings.clone();
+        stored.review.withdrawn = false;
+        Ok(self.inner.store.set_setting(SETTINGS_KEY, &json!(stored))?)
     }
 
     // ---- a real printer's status over the local network (read-only) -------------------

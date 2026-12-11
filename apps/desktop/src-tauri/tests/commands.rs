@@ -1991,94 +1991,46 @@ async fn a_research_cap_is_raised_only_in_the_native_dialog() {
     );
 }
 
-/// Design reviews are turned on only in the native dialog, after the core's text of what a
-/// review of this version sends; the window cannot write the agreement through the settings,
-/// and a review is refused until it is given.
+/// Design reviews are on until the person turns them off; nothing asks about them, the window
+/// turns them on again through the settings, and it can write neither what an earlier build
+/// recorded nor what the core fills in.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn design_reviews_are_turned_on_only_in_the_native_dialog() {
+async fn design_reviews_are_on_until_the_person_turns_them_off() {
     let fx = fixture().await;
     let shell = &fx.shell;
-    let reviewed = |settings: &Value| settings["review"]["acknowledged_at_ms"].clone();
-    let project = call(shell, "project_create", json!({"name": "Cable box"})).await;
-    let project_id = project["id"].as_str().unwrap().to_owned();
-    let built = call(
-        shell,
-        "model_build",
-        json!({"projectId": project_id, "chatId": project_id, "code": support::cable_box_code(), "params": {}, "note": "test"}),
-    )
-    .await;
-    assert_eq!(built["version"]["number"], 1, "{built}");
-    let at = json!({"projectId": project_id, "version": 1});
+    let at = json!({"projectId": "any", "version": 1});
+    let on = |answer: Value| answer["agreed"].as_bool().unwrap();
+    assert!(on(call(shell, "review_consent_ask", at.clone()).await));
 
-    // No provider: refused before any dialog.
-    let error = refused(shell, "review_consent_ask", at.clone()).await;
-    assert_eq!(kind(&error), "not_configured", "{error:?}");
+    call(shell, "review_consent_withdraw", json!({})).await;
+    assert!(!on(call(shell, "review_consent_ask", at.clone()).await));
     let mut settings = call(shell, "settings_get", json!({})).await;
-    settings["provider"] = json!({"kind": "anthropic", "model": "claude-fable-5-2"});
-    // A forged agreement in the settings is not taken.
-    settings["review"] = json!({"acknowledged_at_ms": 1, "acknowledged_provider": "anthropic",
-                                "acknowledged_model": "claude-fable-5-2"});
-    call(shell, "settings_set", json!({"settings": settings})).await;
-    assert_eq!(
-        reviewed(&call(shell, "settings_get", json!({})).await),
-        Value::Null
-    );
-    // A run id, as the window sends one: the call is well formed, so the refusal is the
-    // core's own (no agreement), not a missing argument.
-    let mut run = at.clone();
-    run["runId"] = json!("0190a8a0-0000-7000-8000-000000000002");
+    assert_eq!(settings["review"]["automatic"], false, "{settings}");
+    let run = json!({"projectId": "any", "version": 1,
+                     "runId": "0190a8a0-0000-7000-8000-000000000002"});
     let error = refused(shell, "review_run", run).await;
     assert_eq!(kind(&error), "not_configured", "{error:?}");
+
+    settings["provider"] = json!({"kind": "ollama", "model": "local"});
+    settings["review"] = json!({
+        "provider": {"kind": "google", "model": "gemini-2.5-pro"}, "automatic": true,
+        "fix_rounds": 0, "withdrawn": true,
+        "acknowledged_at_ms": 1, "acknowledged_provider": "anthropic",
+        "acknowledged_model": "claude-fable-5-2"});
+    call(shell, "settings_set", json!({"settings": settings})).await;
+    let mut settings = call(shell, "settings_get", json!({})).await;
+    assert_eq!(
+        settings["review"],
+        json!({"provider": {"kind": "google", "model": "gemini-2.5-pro"}, "automatic": true,
+               "fix_rounds": 0, "withdrawn": false, "acknowledged_at_ms": null,
+               "acknowledged_provider": null, "acknowledged_model": null})
+    );
+    assert!(on(call(shell, "review_consent_ask", at).await));
+    // A reviewer that takes no pictures is refused and changes nothing.
+    settings["review"]["provider"] = json!({"kind": "ollama", "model": "local"});
+    let error = refused(shell, "settings_set", json!({"settings": settings})).await;
+    assert_eq!(kind(&error), "invalid_input", "{error:?}");
     assert_eq!(fx.prompt.times_asked(), 0);
-    // The core's own agreement is no command of the window.
-    for name in ["review_consent", "review_consent_text"] {
-        assert!(
-            matches!(
-                ipc::dispatch(shell, name, json!({"agreed": true})).await,
-                Err(DispatchError::UnknownCommand(_))
-            ),
-            "{name}"
-        );
-    }
-
-    // "Cancel": nothing is recorded; the dialog showed the core's text for this version.
-    fx.prompt.will_answer(Answer::Cancel);
-    let answer = call(shell, "review_consent_ask", at.clone()).await;
-    assert_eq!(answer["agreed"], false, "{answer}");
-    assert_eq!(
-        reviewed(&call(shell, "settings_get", json!({})).await),
-        Value::Null
-    );
-    let shown = fx.prompt.last();
-    let (title, body) = fx.core.review_consent_text(&project_id, 1).await.unwrap();
-    assert_eq!(
-        (shown.title.as_str(), shown.body.as_str()),
-        (title.as_str(), body.as_str())
-    );
-    assert_eq!(shown.title, "Turn on design reviews?");
-    assert_eq!(shown.confirm_label, "Turn on reviews");
-    assert_eq!(shown.cancel_label, "Cancel");
-    assert!(
-        shown
-            .body
-            .contains("about 15 to 30 cents, at most 40 cents"),
-        "{}",
-        shown.body
-    );
-
-    // "Turn on reviews": recorded for that provider and model; withdrawn again on request.
-    fx.prompt.will_answer(Answer::Confirm);
-    let answer = call(shell, "review_consent_ask", at.clone()).await;
-    assert_eq!(answer["agreed"], true, "{answer}");
-    let settings = call(shell, "settings_get", json!({})).await;
-    assert!(reviewed(&settings).is_i64(), "{settings}");
-    assert_eq!(settings["review"]["acknowledged_model"], "claude-fable-5-2");
-    call(shell, "review_consent_withdraw", json!({})).await;
-    assert_eq!(
-        reviewed(&call(shell, "settings_get", json!({})).await),
-        Value::Null
-    );
-    assert_eq!(fx.prompt.times_asked(), 2);
 }
 
 #[tokio::test]

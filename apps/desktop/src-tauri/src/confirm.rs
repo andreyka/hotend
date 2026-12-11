@@ -557,75 +557,12 @@ pub fn research_text(source: SearchSource, key_present: bool) -> ConfirmationTex
     }
 }
 
-// ---- turning design reviews on -----------------------------------------------------------
+// ---- design reviews ----------------------------------------------------------------------
 
-/// What `review_consent_ask` answers: whether the person turned design reviews on in the
-/// native dialog.
+/// What `review_consent_ask` answers: whether design reviews are on.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ReviewConsentAnswer {
     pub agreed: bool,
-}
-
-/// Turns design reviews on (`Core::review_consent`) only when the person agrees in the native
-/// dialog, after the core's own text for the version at hand was shown there: what a review
-/// of it sends, to whom and at what cost (`Core::review_consent_text`). Cancel is the
-/// default button and the confirming one does nothing for its first second
-/// ([`crate::dialog`]). Refused before any dialog without a provider that takes pictures.
-pub(crate) async fn confirm_review(
-    core: &Core,
-    prompt: &Arc<dyn ConfirmationPrompt>,
-    can_ask: bool,
-    lock: &ReviewLock,
-    project_id: &str,
-    version: u32,
-) -> Result<ReviewConsentAnswer, ApiError> {
-    if !can_ask {
-        return Err(ApiError::NotConfigured {
-            message: "this Hotend has no window to ask in, so it cannot turn design reviews on"
-                .to_owned(),
-            next_step: "Turn them on in the Hotend application.".to_owned(),
-        });
-    }
-    let _open = lock.try_hold()?;
-    let settings = core.settings_get().await?;
-    match &settings.provider {
-        Some(provider) if hotend_core::review::offered(provider.kind) => {}
-        Some(_) => {
-            return Err(ApiError::InvalidInput {
-                message: "design reviews need a model that takes pictures; the chosen provider is not offered"
-                    .to_owned(),
-                next_step: "Choose another provider in the settings.".to_owned(),
-            });
-        }
-        None => {
-            return Err(ApiError::NotConfigured {
-                message: "choose an AI provider and a model in the settings first".to_owned(),
-                next_step: "Open the settings.".to_owned(),
-            });
-        }
-    }
-    let (title, body) = core.review_consent_text(project_id, version).await?;
-    let text = Arc::new(review_text(title, body));
-    let (asker, asked) = (Arc::clone(prompt), Arc::clone(&text));
-    let answer = tokio::task::spawn_blocking(move || asker.ask(&asked))
-        .await
-        .unwrap_or(Answer::Cancel);
-    if answer == Answer::Confirm {
-        core.review_consent(true).await?;
-    }
-    Ok(ReviewConsentAnswer {
-        agreed: answer == Answer::Confirm,
-    })
-}
-
-/// The dialog for turning design reviews on: the core's title and text as they are.
-pub fn review_text(title: String, body: String) -> ConfirmationText {
-    ConfirmationText {
-        title,
-        body,
-        confirm_label: "Turn on reviews".to_owned(),
-        cancel_label: "Cancel".to_owned(),
-    }
 }
 
 // ---- pictures in a chat -------------------------------------------------------------------

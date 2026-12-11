@@ -1,5 +1,7 @@
-//! The independent design review: a second look at one version by the person's own model, in
-//! a new request that sees only what the version is, run on the person's click each time.
+//! The independent design review: a second look at one version by the reviewer's model (the
+//! designer's own, or another the person chose: [`reviewer`]), in a new request that sees only
+//! what the version is. Reviews are on until the person turns them off
+//! ([`crate::settings::ReviewSettings::on`]).
 //!
 //! Guarantees:
 //! - The input is built from the stored version alone ([`input_text`], [`views_for`]): the
@@ -28,7 +30,7 @@ use crate::engine::{EngineResult, UseBrief};
 use crate::outcomes::ProvenGuess;
 use crate::purpose::{UseTable, quoted, use_line_with, use_table};
 use crate::research::plain;
-use crate::settings::Settings;
+use crate::settings::{ProviderSettings, Settings};
 use crate::store::{NewAudit, Store, StoreError, TranscriptEntry};
 
 /// The reviewer's fixed instructions.
@@ -440,8 +442,7 @@ pub fn parse_answer(
     Some((kept, dropped))
 }
 
-/// What the print review offers of reviews: whether the person turned them on for the
-/// provider and model chosen now, and that model.
+/// What the print review offers of reviews: whether they are on, and the reviewer's model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewOffer {
     pub consented: bool,
@@ -527,17 +528,24 @@ pub fn shown(review: &ReviewRecord, hash_now: &str) -> bool {
     review.input_sha256 == hash_now
 }
 
-/// Whether the person turned reviews on for the provider and model chosen now.
-pub fn consented(settings: &Settings) -> bool {
-    let review = &settings.review;
-    match &settings.provider {
-        Some(provider) => {
-            review.acknowledged_at_ms.is_some()
-                && review.acknowledged_provider == Some(provider.kind)
-                && review.acknowledged_model.as_deref() == Some(provider.model.as_str())
-        }
-        None => false,
-    }
+/// The provider and model that review: the reviewer's own choice in the settings, or else the
+/// designer's. `None` without one, or when its models take no pictures.
+pub fn reviewer(settings: &Settings) -> Option<&ProviderSettings> {
+    settings
+        .review
+        .provider
+        .as_ref()
+        .or(settings.provider.as_ref())
+        .filter(|provider| offered(provider.kind))
+}
+
+/// The audit kind and name of the person's answers about design reviews as a whole.
+pub const SWITCH_AUDIT: (&str, &str) = ("review_consent", "consent");
+
+/// Whether the person's last answer about design reviews was to turn them off.
+pub(crate) fn withdrawn(store: &Store) -> Result<bool, StoreError> {
+    let last = store.latest_outcome(SWITCH_AUDIT.0, SWITCH_AUDIT.1)?;
+    Ok(last.as_deref() == Some("withdrawn"))
 }
 
 /// A review of the version a print job is bound to, for the print review.
@@ -703,7 +711,7 @@ fn five_cents(dollars: f64, up: bool) -> u64 {
     (steps as u64) * 5
 }
 
-/// What one review costs, as the consent dialog says it: about a range and at most a cap, at
+/// What one review costs, in words: about a range and at most a cap, at
 /// Anthropic's list prices of [`PRICES_MONTH`], for an Anthropic model of [`PRICES`]; tokens
 /// only for every other model and provider.
 pub fn cost_sentence(provider: ProviderKind, model: &str) -> String {
@@ -739,7 +747,7 @@ pub fn cost_sentence(provider: ProviderKind, model: &str) -> String {
     )
 }
 
-/// A provider as the dialog names it.
+/// A provider as the person reads it.
 pub fn provider_name(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::Anthropic => "Anthropic",
@@ -749,9 +757,6 @@ pub fn provider_name(provider: ProviderKind) -> &'static str {
         ProviderKind::Ollama => "Ollama",
     }
 }
-
-/// The title of the consent dialog.
-pub const CONSENT_TITLE: &str = "Turn on design reviews?";
 
 /// The most reviews that may start on one installation in 24 hours: a ceiling against a
 /// caller that asks again and again, since each review costs money.
@@ -795,49 +800,6 @@ pub fn ceiling(started_ms: &[i64], now_ms: i64) -> Result<(), String> {
         recent.len(),
         wait_words(leaving + DAY_MS - now_ms)
     ))
-}
-
-/// The body of the consent dialog for the version at hand: what is sent, worded from its
-/// input as it is built ([`views_for`]), to whom, what it costs, that it runs only on a
-/// click, and that it can be turned off.
-pub fn consent_body(provider: ProviderKind, model: &str, result: &EngineResult) -> String {
-    let (views, look_for) = views_for(result);
-    let contract = match result.use_brief.as_deref() {
-        Some(brief) if !brief.characteristics.is_empty() => {
-            "what the part must do (its use contract with the state of each row, its caveats and \
-             assumptions; a state can come from your own report of a print)"
-        }
-        Some(_) => "what the part is for (its use line)",
-        None => "its kind (none declared)",
-    };
-    let card = if look_for.is_empty() {
-        ""
-    } else {
-        ", what its kind's card says to look for"
-    };
-    format!(
-        "A design review sends this version to {name} for a second look by {model}, in a new \
-         conversation that does not continue your chat.\n\n\
-         It sends: {count} pictures of the model ({views}), two cross-sections through its \
-         centre, your own messages in the version's chat and in the chats it came from (what \
-         you asked for), not the assistant's replies, {contract}{card}, the results of \
-         Hotend's checks ({checks}), and its parameters ({params}) with their names and values. No file of yours, no \
-         project name and none of the assistant's replies go with it.\n\n\
-         {cost}\n\n\
-         A review starts only when you click Review the design, each time, and at most \
-         {per_day} start in 24 hours on this computer. You can turn reviews off again in \
-         Settings.\n\n\
-         The reviewer can only raise doubts. It never marks anything as checked and never \
-         stops or allows a print.",
-        name = provider_name(provider),
-        model = plain(model, 64),
-        count = views.len(),
-        views = views.join(", "),
-        checks = result.checks.len(),
-        params = result.param_specs.len(),
-        cost = cost_sentence(provider, model),
-        per_day = REVIEWS_PER_DAY,
-    )
 }
 
 #[cfg(test)]

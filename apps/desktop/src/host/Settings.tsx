@@ -23,6 +23,7 @@ import {
   type SlicerInstallation,
 } from "@/lib/core";
 import { cn } from "@/lib/utils";
+import { reviewerOf, withReviews } from "@/host/reviewer";
 import { AmsList, LinkedAms } from "@/hotend/Ams";
 import { ApiErrorCard, ErrorCard, PathText, SimTag, StatusIcon } from "@/hotend/bits";
 import { useHotend } from "@/hotend/context";
@@ -143,42 +144,31 @@ function Ai() {
   );
 }
 
-/**
- * Design reviews in Settings, AI model: on for one provider and model only after the shell's
- * own dialog, which the Print review opens before the first review; turned off here.
- */
+/** The design reviewer in Settings, AI model: whether it is on, and why it is off. */
 function DesignReviews() {
   const settings = useHost((state) => state.settings);
-  const refresh = useHost((state) => state.refresh);
-  const pending = usePending();
+  const change = useHost((state) => state.change);
   const [busy, setBusy] = useState(false);
-  const review = settings?.review;
-  const agreement = review !== null && typeof review === "object" && !Array.isArray(review) ? review : null;
-  const on = typeof agreement?.acknowledged_at_ms === "number";
-  const model = typeof agreement?.acknowledged_model === "string" ? agreement.acknowledged_model : "";
+  if (settings === null) return null;
+  const { on, withdrawn } = reviewerOf(settings);
   return (
     <div className={cn(CARD, "mt-6 space-y-2")} data-testid="design-reviews">
       <p className="t-ui-strong">{H.reviews.title}</p>
       <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="design-reviews-state">
-        {on ? H.reviews.on(model) : H.reviews.off}
+        {on ? H.reviews.on : withdrawn ? H.reviews.withdrawn : H.reviews.off}
       </p>
-      {on ? (
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || !pending.available}
-          data-testid="design-reviews-off"
-          onClick={() => {
-            setBusy(true);
-            void pending
-              .review_consent_withdraw()
-              .then(() => refresh())
-              .finally(() => setBusy(false));
-          }}
-        >
-          {H.reviews.turnOff}
-        </Button>
-      ) : null}
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy}
+        data-testid="design-reviews-switch"
+        onClick={() => {
+          setBusy(true);
+          void change((stored) => ({ review: withReviews(stored, !on) })).finally(() => setBusy(false));
+        }}
+      >
+        {on ? H.reviews.turnOff : H.reviews.turnOn}
+      </Button>
     </div>
   );
 }

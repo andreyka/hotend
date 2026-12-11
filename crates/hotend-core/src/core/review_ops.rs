@@ -1,4 +1,4 @@
-//! The design review's operations on the core ([`crate::review`]): agreeing to reviews, running
+//! The design review's operations on the core ([`crate::review`]): turning reviews off, running
 //! one on a person's click, and what the print review shows of it.
 
 use std::time::Duration;
@@ -55,64 +55,20 @@ enum Waited {
 }
 
 impl Core {
-    /// `review_consent`: records that the person turns design reviews on for the provider and
-    /// model chosen now (`agreed`), or off. Turning them on for a provider without pictures,
-    /// or with no provider chosen, is refused. Only a person's own action in the native
-    /// dialog may call this.
-    pub async fn review_consent(&self, agreed: bool) -> Result<Settings, CoreError> {
+    /// `reviews_off`: turns design reviews off, by hand and automatic alike, and records that
+    /// the person did.
+    pub async fn reviews_off(&self) -> Result<Settings, CoreError> {
         let mut settings = self.inner.modeler.settings()?;
-        let provider = settings.provider.clone();
-        if agreed {
-            let Some(provider) = &provider else {
-                return Err(CoreError::NotConfigured(
-                    "choose an AI provider and a model in the settings first".to_owned(),
-                ));
-            };
-            if !review::offered(provider.kind) {
-                return Err(CoreError::InvalidInput(format!(
-                    "design reviews need a model that takes pictures; {} is not offered",
-                    review::provider_name(provider.kind)
-                )));
-            }
-            settings.review.acknowledged_at_ms = Some(now_ms());
-            settings.review.acknowledged_provider = Some(provider.kind);
-            settings.review.acknowledged_model = Some(provider.model.clone());
-        } else {
-            settings.review = crate::settings::ReviewSettings::default();
-        }
+        settings.review.automatic = Some(false);
         self.save_settings(&settings)?;
+        let (kind, name) = review::SWITCH_AUDIT;
         let _ = self.inner.store.audit(NewAudit {
-            kind: "review_consent",
-            name: "consent".to_owned(),
-            outcome: if agreed { "agreed" } else { "withdrawn" }.to_owned(),
-            detail: json!({
-                "provider": provider.as_ref().map(|p| p.kind.as_str()),
-                "model": provider.as_ref().map(|p| p.model.clone()),
-            }),
+            kind,
+            name: name.to_owned(),
+            outcome: "withdrawn".to_owned(),
             ..NewAudit::default()
         });
         Ok(settings)
-    }
-
-    /// The consent dialog's title and body for version `version` of a project (the one the
-    /// print job at hand is bound to): what its review would send, to whom and at what cost
-    /// ([`review::consent_body`]).
-    pub async fn review_consent_text(
-        &self,
-        project_id: &str,
-        version: u32,
-    ) -> Result<(String, String), CoreError> {
-        let settings = self.inner.modeler.settings()?;
-        let provider = settings.provider.clone().ok_or_else(|| {
-            CoreError::NotConfigured(
-                "choose an AI provider and a model in the settings first".to_owned(),
-            )
-        })?;
-        let detail = self.inner.modeler.version_detail(project_id, version)?;
-        Ok((
-            review::CONSENT_TITLE.to_owned(),
-            review::consent_body(provider.kind, &provider.model, &detail.result),
-        ))
     }
 
     /// The use table of version `version` of a project, with the guesses a person's own
@@ -130,12 +86,12 @@ impl Core {
         crate::purpose::use_table(brief, proven, &printed)
     }
 
-    /// What the print review offers: whether a review can run for the provider chosen now,
-    /// and whether the person turned reviews on for it.
+    /// What the print review offers: whether there is a reviewer, whether reviews are on, and
+    /// the reviewer's model.
     pub(crate) fn review_offer(settings: &Settings) -> Option<ReviewOffer> {
-        let provider = settings.provider.as_ref()?;
-        review::offered(provider.kind).then(|| ReviewOffer {
-            consented: review::consented(settings),
+        let provider = review::reviewer(settings)?;
+        Some(ReviewOffer {
+            consented: settings.review.on(),
             model: crate::research::plain(&provider.model, 64),
         })
     }
@@ -164,14 +120,14 @@ impl Core {
     }
 
     /// `review_run`: a design review of version `version` of a project (the one the print job
-    /// at hand is bound to), by the model chosen now, on the person's click. `run_id` is a
-    /// new UUID the caller chose, so that it can stop the review with `run_cancel`. It needs
-    /// their agreement for that provider and model ([`review::consented`]), and at most
+    /// at hand is bound to), by the reviewer's model ([`review::reviewer`]), on the person's
+    /// click. `run_id` is a new UUID the caller chose, so that it can stop the review with
+    /// `run_cancel`. It is refused while reviews are off, and at most
     /// [`review::REVIEWS_PER_DAY`] reviews may have started on this installation in the last
     /// 24 hours ([`review::ceiling`]). One request: the version's pictures and text as
     /// [`review::input_text`] builds them, the fixed instructions, effort medium, at most
     /// [`REVIEW_MAX_TOKENS`] tokens out. The answer is read strictly and kept as an audit
-    /// entry; a review that could not run (no agreement, no pictures, the agent failed) or
+    /// entry; a review that could not run (reviews off, no pictures, the agent failed) or
     /// was stopped (its time limit, `run_cancel`, its project closed) keeps nothing but the
     /// record that it started. Nothing of it changes the job, its checks or the
     /// confirmation's gate.
@@ -191,22 +147,25 @@ impl Core {
             ));
         }
         let settings = inner.modeler.settings()?;
-        let provider = settings.provider.clone().ok_or_else(|| {
-            CoreError::NotConfigured(
-                "choose an AI provider and a model in the settings first".to_owned(),
-            )
-        })?;
-        if !review::offered(provider.kind) {
-            return Err(CoreError::InvalidInput(format!(
-                "design reviews need a model that takes pictures; {} is not offered",
-                review::provider_name(provider.kind)
-            )));
-        }
-        if !review::consented(&settings) {
-            return Err(CoreError::NotConfigured(format!(
-                "design reviews are off for {}: turn them on first",
-                crate::research::plain(&provider.model, 64)
-            )));
+        let provider = match (review::reviewer(&settings), &settings.provider) {
+            (Some(reviewer), _) => reviewer.clone(),
+            (None, None) => {
+                return Err(CoreError::NotConfigured(
+                    "choose an AI provider and a model in the settings first".to_owned(),
+                ));
+            }
+            (None, Some(provider)) => {
+                return Err(CoreError::InvalidInput(format!(
+                    "design reviews need a model that takes pictures; {} is not offered: choose \
+                     another model for the reviewer in the settings",
+                    review::provider_name(provider.kind)
+                )));
+            }
+        };
+        if !settings.review.on() {
+            return Err(CoreError::NotConfigured(
+                "design reviews are off: turn them on in the settings first".to_owned(),
+            ));
         }
         let now = now_ms();
         let started = inner

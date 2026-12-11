@@ -23,18 +23,88 @@ pub struct ProviderSettings {
     pub model: String,
 }
 
-/// The person's agreement to design reviews ([`crate::review`]): a review runs only on their
-/// click, and only while the agreement names the provider and model chosen now
-/// ([`crate::review::consented`]). Set by `review_consent` only.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+impl ProviderSettings {
+    /// Checks the model's name; `what` names the setting in the refusal.
+    fn validate(&self, what: &str) -> Result<(), String> {
+        let ok = !self.model.is_empty()
+            && self.model.len() <= 200
+            && self.model.chars().all(|c| c.is_ascii_graphic());
+        if ok {
+            Ok(())
+        } else {
+            Err(format!(
+                "{what}.model must be 1 to 200 printable characters"
+            ))
+        }
+    }
+}
+
+/// The design reviewer ([`crate::review`]): who reviews, whether reviews are on, and how many
+/// rounds of review and correction one message may take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ReviewSettings {
-    /// When the person turned reviews on; `None` while they are off.
+    /// The reviewer's own provider and model; `None` for the same model as the designer's
+    /// ([`Settings::provider`]), in a conversation of its own.
+    pub provider: Option<ProviderSettings>,
+    /// Whether reviews are on. `None` until the person says: on, unless they had turned design
+    /// reviews off before this setting existed ([`ReviewSettings::withdrawn`]).
+    pub automatic: Option<bool>,
+    /// The most rounds in which the designer answers the reviewer's doubts, 0 to
+    /// [`MAX_FIX_ROUNDS`]; 0 reviews and reports only.
+    pub fix_rounds: u32,
+    /// Whether the person's last answer about design reviews, kept in the audit, was to turn
+    /// them off. Filled in by the core when it reads the settings; never stored, and whatever
+    /// is sent here is dropped.
+    pub withdrawn: bool,
+    /// Kept by builds that asked for an agreement before the first review. Read so that
+    /// their settings load; nothing is decided by them.
     pub acknowledged_at_ms: Option<i64>,
-    /// The provider the agreement was given for.
     pub acknowledged_provider: Option<ProviderKind>,
-    /// The model the agreement was given for.
     pub acknowledged_model: Option<String>,
+}
+
+/// The most rounds of [`ReviewSettings::fix_rounds`].
+pub const MAX_FIX_ROUNDS: u32 = 5;
+
+impl Default for ReviewSettings {
+    fn default() -> Self {
+        Self {
+            provider: None,
+            automatic: None,
+            fix_rounds: 3,
+            withdrawn: false,
+            acknowledged_at_ms: None,
+            acknowledged_provider: None,
+            acknowledged_model: None,
+        }
+    }
+}
+
+impl ReviewSettings {
+    /// Whether reviews are on.
+    pub fn on(&self) -> bool {
+        self.automatic.unwrap_or(!self.withdrawn)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.fix_rounds > MAX_FIX_ROUNDS {
+            return Err(format!(
+                "review.fix_rounds must be between 0 and {MAX_FIX_ROUNDS}"
+            ));
+        }
+        let Some(provider) = &self.provider else {
+            return Ok(());
+        };
+        provider.validate("review.provider")?;
+        if !crate::review::offered(provider.kind) {
+            return Err(format!(
+                "the reviewer needs a model that takes pictures; {} is not offered",
+                crate::review::provider_name(provider.kind)
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The person's agreement that pictures they attach to a message go to an AI provider, given
@@ -442,7 +512,7 @@ pub struct Settings {
     pub slicer_executables: BTreeMap<String, PathBuf>,
     /// Web research through the provider.
     pub research: ResearchSettings,
-    /// The design review by the person's model ([`crate::review`]).
+    /// The design reviewer ([`crate::review`]).
     pub review: ReviewSettings,
     /// The agreements that attached pictures go to a provider ([`PictureSettings`]).
     pub pictures: PictureSettings,
@@ -732,12 +802,7 @@ impl Settings {
             return Err("material density and overhang limit must be positive numbers".into());
         }
         if let Some(provider) = &self.provider {
-            let model_ok = !provider.model.is_empty()
-                && provider.model.len() <= 200
-                && provider.model.chars().all(|c| c.is_ascii_graphic());
-            if !model_ok {
-                return Err("provider.model must be 1 to 200 printable characters".into());
-            }
+            provider.validate("provider")?;
         }
         if !(1..=200).contains(&self.max_turns) {
             return Err("max_turns must be between 1 and 200".into());
@@ -757,6 +822,7 @@ impl Settings {
         {
             return Err("handoff_folder must be an absolute path to a folder".into());
         }
+        self.review.validate()?;
         self.research.validate()
     }
 }

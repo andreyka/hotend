@@ -849,9 +849,6 @@ impl Shell {
         // (`research_consent_ask`); a page that could write it would switch research on by
         // itself. The core's current research settings are kept whatever the window sends.
         settings.research = current.research.clone();
-        // The same holds for design reviews: the agreement that a version goes to the provider
-        // for a review is given only in the shell's own dialog (`review_consent_ask`).
-        settings.review = current.review.clone();
         // Where the plate previews come from is chosen only with the setting command
         // (`hotend settings set --previews`); the window has no such choice. A window save
         // keeps the core's choice and whether one was made, whatever it sends.
@@ -951,34 +948,27 @@ impl Shell {
 
     // ---- the design review ---------------------------------------------------------------
 
-    /// Shows the core's text of what a design review of this version sends, to whom and at
-    /// what cost, in the native dialog, and turns reviews on only when the person agrees
-    /// there. See [`crate::confirm`].
+    /// Whether design reviews are on. Nothing is asked: they are on until the person turns
+    /// them off, here or in the settings.
     pub async fn review_consent_ask(
         &self,
-        project_id: String,
-        version: u32,
+        _project_id: String,
+        _version: u32,
     ) -> Outcome<ReviewConsentAnswer> {
-        let core = self.core()?;
-        crate::confirm::confirm_review(
-            core,
-            &self.desktop.prompt,
-            self.desktop.can_confirm,
-            &self.reviews,
-            &project_id,
-            version,
-        )
-        .await
+        let settings = self.core()?.settings_get().await?;
+        Ok(ReviewConsentAnswer {
+            agreed: settings.review.on(),
+        })
     }
 
     /// Turns design reviews off.
     pub async fn review_consent_withdraw(&self) -> Outcome<()> {
-        self.core()?.review_consent(false).await?;
+        self.core()?.reviews_off().await?;
         Ok(())
     }
 
-    /// A design review of a version by the chosen model, on the person's click; it needs
-    /// their agreement, given in the native dialog. Its doubts never block anything.
+    /// A design review of a version by the reviewer's model, on the person's click; refused
+    /// while reviews are off. Its doubts never block anything.
     /// `run_id` is a new UUID the window chose, so that `run_cancel` can stop the review
     /// when the person leaves the project.
     pub async fn review_run(

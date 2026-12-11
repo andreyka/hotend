@@ -462,16 +462,19 @@ impl Modeler {
 
     /// The user's settings, or the defaults when none were saved.
     pub fn settings(&self) -> Result<Settings, StoreError> {
-        match self.store.setting(SETTINGS_KEY)? {
+        let mut settings = match self.store.setting(SETTINGS_KEY)? {
             // Lenient: stored by an earlier run, perhaps of a newer build (crate::stored).
             Some(value) => {
                 crate::settings::from_stored(value).map_err(|source| StoreError::Corrupt {
                     what: "the settings",
                     source,
-                })
+                })?
             }
-            None => Ok(Settings::default()),
-        }
+            None => Settings::default(),
+        };
+        settings.review.withdrawn =
+            settings.review.automatic.is_none() && crate::review::withdrawn(&self.store)?;
+        Ok(settings)
     }
 
     fn project_lock(&self, project_id: &str) -> Arc<tokio::sync::Mutex<()>> {

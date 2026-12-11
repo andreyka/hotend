@@ -634,11 +634,9 @@ function UseAndFits({ review }: { review: PrintReview }) {
   );
 }
 
-/** What the design review's actions do: ask the shell (its dialog first, when reviews are
- *  off), and send the doubts to the assistant on the person's click. */
+/** What the design review's actions do: run a review, stop it, and send the doubts to the
+ *  assistant, each on the person's click. */
 export interface DesignReviewActions {
-  /** Turns reviews on in the shell's own dialog; true when the person agreed there. */
-  consent(): Promise<boolean>;
   run(): Promise<DesignReview>;
   /** Stops a review still running: the person left the project before it ended. */
   stop(): void;
@@ -652,10 +650,9 @@ function failureOf(thrown: unknown): string {
 
 /**
  * The design reviewer's doubts about the job's version, as the core wrote them (another
- * model's words, quoted, one line each), and the button that asks for a review. A review runs
- * only on the click, each time; the first one is asked for in the shell's own dialog. The
- * doubts never change a row, a check or the confirmation; the person may send them to the
- * assistant, shown first as they would go.
+ * model's words, quoted, one line each), and the button that asks for a review while reviews
+ * are on. The doubts never change a row, a check or the confirmation; the person may send them
+ * to the assistant, shown first as they would go.
  */
 export function DesignReviewView({
   design,
@@ -669,9 +666,9 @@ export function DesignReviewView({
   // A review run here is shown until the panel is shown for another version (its key).
   const [ran, setRan] = useState<DesignReview | null>(null);
   const shown = ran ?? design;
-  const [state, setState] = useState<"idle" | "running" | "declined" | "preview" | "sending" | "sent">("idle");
+  const [state, setState] = useState<"idle" | "running" | "preview" | "sending" | "sent">("idle");
   const [failure, setFailure] = useState<string | null>(null);
-  const [consented, setConsented] = useState(offer?.consented ?? false);
+  const on = offer?.consented ?? false;
   // A review still running when the panel goes away (the project was left) is stopped.
   const running = useRef(false);
   const stop = useRef(actions.stop);
@@ -688,13 +685,6 @@ export function DesignReviewView({
   const review = async () => {
     setFailure(null);
     try {
-      if (!consented) {
-        if (!(await actions.consent())) {
-          setState("declined");
-          return;
-        }
-        setConsented(true);
-      }
       setState("running");
       running.current = true;
       setRan(await actions.run());
@@ -759,18 +749,13 @@ export function DesignReviewView({
           <Spinner /> {S.designReview.running}
         </p>
       ) : null}
-      {state === "declined" ? (
-        <p className="t-ui text-app-text-2" role="status" data-testid="design-review-declined">
-          {S.designReview.declined}
-        </p>
-      ) : null}
       {failure !== null ? (
         <p className="t-ui text-app-text" role="alert" data-testid="design-review-failure">
           {failure}
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        {offer !== null ? (
+        {on ? (
           <Button
             size="sm"
             variant="outline"
@@ -783,7 +768,7 @@ export function DesignReviewView({
             {shown ? S.designReview.again : S.designReview.run}
           </Button>
         ) : null}
-        {message !== null && (state === "idle" || state === "declined") ? (
+        {message !== null && state === "idle" ? (
           <Button size="sm" variant="outline" data-testid="design-review-ask" onClick={() => setState("preview")}>
             {S.designReview.ask}
           </Button>
@@ -791,7 +776,7 @@ export function DesignReviewView({
       </div>
       {offer !== null && !shown ? (
         <p className="t-caption text-app-text-2">
-          {consented ? S.designReview.offered(offer.model) : S.designReview.asksFirst(offer.model)}
+          {on ? S.designReview.offered(offer.model) : S.designReview.off}
         </p>
       ) : null}
     </section>
@@ -811,7 +796,6 @@ function DesignReviewSection({ review }: { review: PrintReview }) {
       design={review.design_review ?? null}
       offer={pending.available ? (review.review_offer ?? null) : null}
       actions={{
-        consent: async () => (await pending.review_consent_ask(projectId, version)).agreed,
         run: () => {
           const id = crypto.randomUUID();
           runId.current = id;

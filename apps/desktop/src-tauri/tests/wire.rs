@@ -1098,8 +1098,8 @@ fn the_snapshot_mirrors_describe_what_the_core_sends() {
     same_through::<w::SnapshotExport>("snapshot_export", &serde_json::to_value(&export).unwrap());
 }
 
-/// The design review's commands: the agreement through the native dialog's yes, and a review
-/// that the scripted agent refuses before any model request.
+/// The design review's commands: whether reviews are on, and a review that the scripted agent
+/// refuses before any model request.
 async fn review_commands(c: &Checker<'_>, id: &str) {
     // A provider that takes pictures; the settings as they were afterwards.
     let before = c_plain(c.shell, "settings_get", json!({})).await;

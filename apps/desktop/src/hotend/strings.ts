@@ -532,10 +532,8 @@ export const S = {
     run: "Review the design",
     again: "Review again",
     running: "Reviewing the design… this can take a minute or two.",
-    asksFirst: (model: string) =>
-      `A second look by ${model} at this version's pictures, use contract, checks and parameters. Hotend asks before the first one.`,
+    off: "The reviewer is off. You can turn it on in Settings, AI model.",
     offered: (model: string) => `A second look by ${model}. It costs a few cents on your key each time.`,
-    declined: "Design reviews stay off.",
     ask: "Ask the assistant about these doubts",
     preview: "This message goes to the assistant when you send it:",
     send: "Send",

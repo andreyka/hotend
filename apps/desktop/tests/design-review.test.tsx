@@ -1,6 +1,6 @@
-// The design review of the Print review: a review only on the click, the shell's dialog
-// before the first one, the core's lines as they are, and the doubts sent to the assistant
-// only on a second click, shown first as they go.
+// The design review of the Print review: a review only on the click and only while reviews are
+// on, the core's lines as they are, and the doubts sent to the assistant only on a second
+// click, shown first as they go.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -25,7 +25,6 @@ const design: DesignReview = {
 
 function actions(overrides: Partial<DesignReviewActions> = {}): DesignReviewActions {
   return {
-    consent: vi.fn(() => Promise.resolve(true)),
     run: vi.fn(() => Promise.resolve(design)),
     stop: vi.fn(),
     send: vi.fn(() => Promise.resolve()),
@@ -34,28 +33,23 @@ function actions(overrides: Partial<DesignReviewActions> = {}): DesignReviewActi
 }
 
 describe("the design review of the Print review", () => {
-  it("asks in the shell's dialog before the first review, then shows the core's lines", async () => {
+  it("asks nothing before a review, then shows the core's lines", async () => {
     const act = actions();
-    render(<DesignReviewView design={null} offer={{ consented: false, model: "claude-fable-5-2" }} actions={act} />);
+    render(<DesignReviewView design={null} offer={{ consented: true, model: "claude-fable-5-2" }} actions={act} />);
     expect(act.run).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("design-review-run"));
     await waitFor(() => expect(screen.getByTestId("design-review-lines")).toBeTruthy());
-    expect(act.consent).toHaveBeenCalledTimes(1);
     expect(act.run).toHaveBeenCalledTimes(1);
     const lines = screen.getAllByRole("listitem").map((item) => item.textContent);
     expect(lines).toEqual(design.lines);
-    // Turned on: the next review asks no more.
     fireEvent.click(screen.getByTestId("design-review-run"));
     await waitFor(() => expect(act.run).toHaveBeenCalledTimes(2));
-    expect(act.consent).toHaveBeenCalledTimes(1);
   });
 
-  it("runs nothing when the person declines in the dialog", async () => {
-    const act = actions({ consent: vi.fn(() => Promise.resolve(false)) });
-    render(<DesignReviewView design={null} offer={{ consented: false, model: "m" }} actions={act} />);
-    fireEvent.click(screen.getByTestId("design-review-run"));
-    await waitFor(() => expect(screen.getByTestId("design-review-declined")).toBeTruthy());
-    expect(act.run).not.toHaveBeenCalled();
+  it("offers no button while reviews are off and says where to turn them on", () => {
+    render(<DesignReviewView design={null} offer={{ consented: false, model: "m" }} actions={actions()} />);
+    expect(screen.queryByTestId("design-review-run")).toBeNull();
+    expect(screen.getByText(S.designReview.off)).toBeTruthy();
   });
 
   it("sends the doubts only on the second click, as they were shown", async () => {

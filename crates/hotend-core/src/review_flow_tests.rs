@@ -147,7 +147,8 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
     )
     .unwrap();
 
-    // Off until the person turns it on: nothing is sent.
+    // Turned off: nothing is sent, the settings say so, and why.
+    core.reviews_off().await.unwrap();
     let refused = core
         .review_run(&project, version, &crate::util::new_id())
         .await
@@ -157,18 +158,22 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
         "{refused:?}"
     );
     assert!(upstream.seen().is_empty());
-    let (title, body) = core.review_consent_text(&project, version).await.unwrap();
-    assert_eq!(title, review::CONSENT_TITLE);
+    // Settings of a build without the switch: the last answer in the audit still counts.
+    let mut settings = core.settings_get().await.unwrap();
+    assert!(!settings.review.withdrawn);
+    settings.review.automatic = None;
+    core.settings_set(settings).await.unwrap();
+    let mut settings = core.settings_get().await.unwrap();
+    assert!(settings.review.withdrawn && !settings.review.on());
     assert!(
-        body.contains("4 pictures of the model (iso, top, front, left)"),
-        "{body}"
+        !core.store_for_tests().setting("app").unwrap().unwrap()["review"]["withdrawn"]
+            .as_bool()
+            .unwrap()
     );
-    assert!(
-        body.contains("about 15 to 30 cents, at most 40 cents"),
-        "{body}"
-    );
-    let agreed = core.review_consent(true).await.unwrap();
-    assert!(review::consented(&agreed));
+    // Turned on again in the settings.
+    settings.review.automatic = Some(true);
+    core.settings_set(settings).await.unwrap();
+    assert!(core.settings_get().await.unwrap().review.on());
 
     let findings = json!({"findings": [
         {"row": "grips", "kind": "unproven", "doubt": "The lip looks short at the corners.",
@@ -265,7 +270,7 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
     assert_eq!(shown.outcome, "cut");
 
     // Turned off again: nothing more is sent.
-    core.review_consent(false).await.unwrap();
+    core.reviews_off().await.unwrap();
     assert!(
         core.review_run(&project, version, &crate::util::new_id())
             .await
@@ -359,7 +364,6 @@ async fn a_review_stops_at_the_ceiling_its_time_limit_and_when_its_caller_goes()
         .await
         .unwrap();
     let version = report.version.expect("the case built").number;
-    core.review_consent(true).await.unwrap();
     let store = core.store_for_tests();
 
     // A run id must be a new UUID.

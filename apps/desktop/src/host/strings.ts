@@ -230,13 +230,14 @@ export const H = {
     stopListening: "Stop listening",
     stopNote: "Hotend listens again the next time the window opens, or when you press Follow the printer.",
   },
-  // The design review (Settings, AI model): turned on from the Print review in the shell's
-  // own dialog, turned off here.
+  // The design reviewer (Settings, AI model): on until the person turns it off here.
   reviews: {
-    title: "Design reviews",
-    on: (model: string) => `On for ${model}. A review runs only when you click Review the design in the Print review.`,
-    off: "Off. The Print review asks you before the first one.",
-    turnOff: "Turn off design reviews",
+    title: "Design reviewer",
+    on: "On. It takes a second look at your design and raises doubts.",
+    off: "Off.",
+    withdrawn: "Off, because you turned design reviews off earlier.",
+    turnOn: "Turn on the reviewer",
+    turnOff: "Turn off the reviewer",
   },
   // Pictures attached to messages (Settings, AI model).
   pictures: {
