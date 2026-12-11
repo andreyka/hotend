@@ -499,6 +499,16 @@ async fn rounds_words_and_the_same_shape_end_a_cycle() {
     fx.maker_says("7 mm").await;
     let summary = fx.end().await;
     assert_eq!(summary.end, "same_shape", "{summary:?}");
+    // Answered in a version of the same shape, which nobody looked at again.
+    assert!(
+        summary.open.is_empty() && summary.before_change.is_none(),
+        "{summary:?}"
+    );
+    assert!(summary.answered[0].contains("Fourth"), "{summary:?}");
+    assert!(summary.text().contains(&format!(
+        "The designer answered these in version {}; nobody has looked at them again:",
+        summary.to
+    )));
 
     // No rounds: a report, and the designer is not asked.
     let mut settings = fx.core.settings_get().await.unwrap();
@@ -565,11 +575,23 @@ async fn the_maker_stops_a_cycle_and_changes_end_it() {
     fx.maker_says("7 mm").await;
     assert!(matches!(fx.step().await, Step::Reviewing { .. }));
     assert!(matches!(fx.step().await, Step::Fixing { .. }));
+    let reviewed = fx.current();
     fx.core
         .parameter_set(&fx.project, None, "height", 7.5)
         .await
         .unwrap();
-    assert_eq!(fx.end().await.end, "changed");
+    let summary = fx.end().await;
+    assert_eq!(summary.end, "changed");
+    // The chat has the maker's version: the doubt is told as raised before that change.
+    assert_eq!(summary.before_change, Some(reviewed), "{summary:?}");
+    assert!(summary.open.is_empty() && summary.answered[0].contains("Third"));
+    assert!(
+        summary.text().contains(&format!(
+            "Raised about version {reviewed}, before your change:"
+        )),
+        "{}",
+        summary.text()
+    );
 
     // And then a message goes.
     says(&fx.upstream, "Yes.");

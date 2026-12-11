@@ -398,10 +398,14 @@ impl Core {
             .map(|finding| review::finding_line(finding, brief.as_deref()))
             .collect();
         // Doubts about the version the chat has are still open; those the designer answered in
-        // a version nobody looked at since are told apart.
+        // a version nobody looked at since are told apart, and so are those about a version the
+        // maker changed since.
         if summary.to == state.reviewed {
             summary.open = lines;
         } else {
+            if matches!(end, End::Changed) || self.touched(&new) {
+                summary.before_change = Some(state.reviewed);
+            }
             summary.answered = lines;
         }
         summary.questions = state.questions.iter().map(cycle::question_line).collect();

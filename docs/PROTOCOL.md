@@ -4687,7 +4687,9 @@ does this (`CoreConfig::review_cycle`); the command line starts no cycle.
   45 answers of the designer). The chat keeps the summary under the role `review_note`, which no
   model is sent: the sentence, how many reviews, doubts and answers, what is still in doubt about
   the version the chat has, the doubts the designer answered in a version no review looked at
-  again (`answered`, whatever the end; a worse version that was dropped leaves them in doubt), the
+  again (`answered`, whatever the end; a worse version that was dropped leaves them in doubt;
+  when the maker changed the design meanwhile they are told as raised about the reviewed version
+  before that change, `before_change`), the
   questions for the maker and the tokens in and out as the providers reported them, with an
   estimated cost when Anthropic's
   price of both models is known and does not depend on the size of a request (it does for

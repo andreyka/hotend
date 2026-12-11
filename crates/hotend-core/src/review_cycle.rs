@@ -343,6 +343,10 @@ pub struct Summary {
     /// looked at again: the reviewer's words, one quoted plain line each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answered: Vec<String>,
+    /// When the maker changed the design meanwhile: the version the doubts in `answered` were
+    /// raised about. They are then told as raised before that change, whoever answered them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_change: Option<u32>,
     /// The tokens of all requests of the cycle, as the providers reported them.
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -382,10 +386,13 @@ impl Summary {
             lines.extend(self.open.iter().map(|line| format!("- {line}")));
         }
         if !self.answered.is_empty() {
-            lines.push(format!(
-                "The designer answered these in version {}; nobody has looked at them again:",
-                self.to
-            ));
+            lines.push(match self.before_change {
+                Some(version) => format!("Raised about version {version}, before your change:"),
+                None => format!(
+                    "The designer answered these in version {}; nobody has looked at them again:",
+                    self.to
+                ),
+            });
             lines.extend(self.answered.iter().map(|line| format!("- {line}")));
         }
         if !self.questions.is_empty() {

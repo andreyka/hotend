@@ -175,6 +175,7 @@ fn the_summary_says_what_was_done_and_what_is_left() {
         open: vec!["general: \"Thin\" (risk)".to_owned()],
         questions: vec!["\"Is it for outside?\"".to_owned()],
         answered: Vec::new(),
+        before_change: None,
         input_tokens: 1_204_001,
         output_tokens: 1,
         cents: Some(412),
@@ -212,6 +213,19 @@ fn the_summary_says_what_was_done_and_what_is_left() {
         "You stopped the reviewer.\n\
          1 review: 1 doubt found. The design went from version 1 to version 2.\n\
          The designer answered these in version 2; nobody has looked at them again:\n\
+         - general: \"Thin\" (risk)"
+    );
+    let changed = Summary {
+        sentence: End::Changed.sentence(),
+        to: 3,
+        before_change: Some(2),
+        ..answered
+    };
+    assert_eq!(
+        changed.text(),
+        "You changed the design while the reviewer worked, so it stopped.\n\
+         1 review: 1 doubt found. The design went from version 1 to version 3.\n\
+         Raised about version 2, before your change:\n\
          - general: \"Thin\" (risk)"
     );
 }
