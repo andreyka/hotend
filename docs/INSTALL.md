@@ -8,11 +8,10 @@ the first release.
 What has been tried, so far on one PC with Windows 11 only: a first installation, with and
 without the download of Bambu Studio; Setup run again over an installed Hotend, with a later
 build of the same version; the window from the Start menu; and slicing a small part inside
-the distribution, in PLA and in TPU. On that PC the watch view has also shown pictures of one
-real X2D over the one connection it holds open, about one a second, with no timing measured.
-Not yet tried: the watch view's moving picture, which is newer,
-updating from one release to the next, uninstalling, and Windows 10. Where this page speaks of
-those it says what Setup is built to do.
+the distribution, in PLA and in TPU. On that PC the watch view has also shown the moving
+picture of one real X2D during a print; its rate was not measured.
+Not yet tried: updating from one release to the next, uninstalling, and Windows 10. Where this
+page speaks of those it says what Setup is built to do.
 
 ## What you need
 

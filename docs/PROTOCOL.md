@@ -3624,11 +3624,11 @@ resting. The view stops when it is closed, when the window has been in the backg
 seconds and when the print ends. Its pictures are shown only: kept nowhere, never sent to the
 model, and they make no AI request; when watching ends for any reason the window drops the
 last picture too. This is a moving picture of up to about 12 pictures a second, not the camera's
-own rate, and it has no sound. It has been tried with a stand-in camera and made-up video, not
-yet on a real printer. Pictures now that come in a row
-(closer than 30 seconds) are audited as one line at once for the first, then at most one line a minute per
-outcome (`ok`, `failed`) that says how many there were since that outcome's last line
-(`pictures_in_a_row`); what is pending is written when its minute is up, without waiting for
+own rate, and it has no sound. It has been seen on one real X2D, during a print; its rate there
+was not measured, and its times and failures are tested with a stand-in camera and made-up
+video. Pictures now that come in a row (closer than 30 seconds) are audited as one line at once
+for the first, then at most one line a minute per outcome (`ok`, `failed`) that says how many
+there were since that outcome's last line (`pictures_in_a_row`); what is pending is written when its minute is up, without waiting for
 another picture, and no line is changed afterwards. A watch picture is hashed only for a line
 that is written. A count still pending when Hotend closes
 is not written. A picture alone, such as one taken from

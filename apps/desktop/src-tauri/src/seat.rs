@@ -351,35 +351,49 @@ enum Event {
 
 /// Takes the first whole message out of `bytes`.
 fn next_event(bytes: &mut Vec<u8>) -> Event {
-    let word = |at: usize| -> Option<u32> {
-        let four = bytes.get(at..at.checked_add(4)?)?;
-        Some(u32::from_ne_bytes(four.try_into().ok()?))
-    };
-    let (Some(object), Some(head)) = (word(0), word(4)) else {
+    let (Some(object), Some(head)) = (word(bytes, 0), word(bytes, 4)) else {
         return Event::Incomplete;
     };
     let (size, number) = ((head >> 16) as usize, head & 0xffff);
     if size < 8 || size % 4 != 0 {
         return Event::Unknown;
     }
-    if bytes.len() < size {
+    // Only this message is read, whatever follows it.
+    let Some(message) = bytes.get(..size) else {
         return Event::Incomplete;
-    }
+    };
     let event = match (object, number) {
-        // wl_registry.global(name, interface, version): the interface is its length with
-        // the closing zero byte, then the text.
-        (REGISTRY, 0) => {
-            let seat = word(12) == Some(8) && bytes.get(16..24) == Some(b"wl_seat\0".as_slice());
-            word(8).filter(|_| seat).map_or(Event::Other, Event::Seat)
-        }
+        (REGISTRY, 0) => offered(message).unwrap_or(Event::Unknown),
         // wl_registry.global_remove(name)
-        (REGISTRY, 1) => word(8).map_or(Event::Unknown, Event::Withdrawn),
+        (REGISTRY, 1) if size == 12 => word(message, 8).map_or(Event::Unknown, Event::Withdrawn),
+        (REGISTRY, _) => Event::Unknown,
         (LISTED, 0) => Event::Listed,
         (DISPLAY, 0) => Event::Unknown,
         _ => Event::Other,
     };
     bytes.drain(..size);
     event
+}
+
+fn word(bytes: &[u8], at: usize) -> Option<u32> {
+    let four = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_ne_bytes(four.try_into().ok()?))
+}
+
+/// wl_registry.global(name, interface, version): the interface is its length with the closing
+/// zero byte, then the text, filled up to whole words. None when the message is not as long
+/// as that says.
+fn offered(message: &[u8]) -> Option<Event> {
+    let (name, length) = (word(message, 8)?, word(message, 12)? as usize);
+    let version = length.checked_next_multiple_of(4)?.checked_add(16)?;
+    if version.checked_add(4)? != message.len() {
+        return None;
+    }
+    Some(if message.get(16..16 + length)? == b"wl_seat\0" {
+        Event::Seat(name)
+    } else {
+        Event::Other
+    })
 }
 
 #[cfg(test)]
@@ -563,6 +577,36 @@ mod tests {
             vec![(0, b"HTTP/1.1 400 Bad Request\r\n\r\n".to_vec())],
             true
         ));
+    }
+
+    #[test]
+    fn a_message_is_never_completed_from_the_one_after_it() {
+        // Each is too short or too long for what it says, and the bytes of the next message
+        // would fill it up.
+        let seat = global(2, "wl_seat");
+        let cut = |size: usize| message(REGISTRY, 0, &seat[8..size]);
+        for malformed in [
+            message(REGISTRY, 1, &[]),
+            message(REGISTRY, 1, &[0; 8]),
+            cut(8),
+            cut(12),
+            cut(16),
+            cut(20),
+            cut(24),
+            message(REGISTRY, 0, &[&seat[8..], &[0; 4]].concat()),
+            // A text longer than any message.
+            message(REGISTRY, 0, &[[0; 4], [0xff; 4], [0; 4]].concat()),
+        ] {
+            let mut bytes = [malformed.clone(), seat.clone()].concat();
+            assert!(
+                matches!(next_event(&mut bytes), Event::Unknown),
+                "{malformed:?}"
+            );
+        }
+        let mut bytes = [withdrawn(7), seat].concat();
+        assert!(matches!(next_event(&mut bytes), Event::Withdrawn(7)));
+        assert!(matches!(next_event(&mut bytes), Event::Seat(2)));
+        assert!(matches!(next_event(&mut bytes), Event::Incomplete) && bytes.is_empty());
     }
 
     #[test]

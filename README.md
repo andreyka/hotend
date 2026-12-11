@@ -119,9 +119,8 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   with Cisco's OpenH264 decoder and draws it again, so nothing of the camera's file but its
   pixels is kept. The print panel plays a print's stills and can watch the print over
   one connection: a moving picture, several pictures a second while the view is open (shown
-  only, kept nowhere). The
-  printer's live view for the local network must be switched on at the printer, and the
-  printer stays connected to Bambu's cloud as before. An AI check,
+  only, kept nowhere). The printer's live view for the local network must be switched on at
+  the printer, and the printer stays connected to Bambu's cloud as before. An AI check,
   on by default once the camera is on and switched off in the same place, sends a few of the
   stills (3, 5 or 10 a print; the card says what one look costs) to your own model, which says
   whether the print looks fine; its words are a note for you, and Hotend never pauses, stops
@@ -152,14 +151,15 @@ run on one PC so far. Updating to a later release and uninstalling have not been
 - The camera has shown pictures of one real X2D in the watch view of an installed Hotend, with
   the decoder fetched by the card's button: first with one new connection for each picture,
   then over the one connection the watch view now holds open, both in the person's own Watch,
-  with the camera's key pictures only (about one a second) and no timing measured. The moving
-  picture is newer and has not been tried on a real printer: it, its times and its failures
-  are tested with a stand-in camera and made-up video. The pictures Hotend takes by itself during a print and the AI check have not been
-  tried on a real printer; their tests use a stand-in model and
-  stand-in stills. The camera card's Fetch button downloads Cisco's video decoder and Cisco's
-  licence from Cisco's own addresses; the fetch is tested against a local stand-in
-  server, and Hotend uses the file only when its SHA-256 is the one Cisco publishes. Decoders
-  are pinned for Linux x86-64 only. The printer's own timelapse file is not fetched.
+  with the camera's key pictures only (about one a second). The moving picture has since been
+  seen there on the same printer, during a print; its rate on a real printer has not been
+  measured, and its times and its failures are tested with a stand-in camera and made-up
+  video. The pictures Hotend takes by itself during a print and the AI check have not been
+  tried on a real printer; their tests use a stand-in model and stand-in stills. The camera
+  card's Fetch button downloads Cisco's video decoder and Cisco's licence from Cisco's own
+  addresses; the fetch is tested against a local stand-in server, and Hotend uses the file
+  only when its SHA-256 is the one Cisco publishes. Decoders are pinned for Linux x86-64 only.
+  The printer's own timelapse file is not fetched.
 - TPU: Generic TPU from the outside holder of the main nozzle, on the Textured PEI Plate only
   (the other plates are refused until a TPU slice there is measured). Its outer wall is held to
   30 mm/s, leaning walls included. Three printer lines of its own (two in the start routine, the
