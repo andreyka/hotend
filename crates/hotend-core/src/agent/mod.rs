@@ -42,7 +42,15 @@ use crate::runtime::PythonRuntime;
 use crate::util::truncate;
 
 /// Event types the agent may emit.
-pub const EVENT_TYPES: [&str; 5] = ["text_delta", "tool_start", "tool_end", "thinking", "usage"];
+/// `answer_cut` says that the run's last answer ended at the provider's output limit.
+pub const EVENT_TYPES: [&str; 6] = [
+    "text_delta",
+    "tool_start",
+    "tool_end",
+    "thinking",
+    "usage",
+    "answer_cut",
+];
 const MAX_EVENT_BYTES: usize = 64 * 1024;
 const JSONRPC_INVALID_REQUEST: i64 = -32600;
 const JSONRPC_METHOD_NOT_FOUND: i64 = -32601;
@@ -264,6 +272,9 @@ pub struct ReviewAnswer {
     /// Why there is no answer: the core refused the request or the provider failed.
     #[serde(default)]
     pub error: Option<String>,
+    /// The HTTP status with which the provider refused the request.
+    #[serde(default)]
+    pub status: Option<u16>,
     #[serde(default)]
     pub cancelled: bool,
 }

@@ -34,7 +34,7 @@ const MESSAGE: &str = "A flat rectangular plate to screw a small sign on a wall:
     30 mm deep and 4 mm thick, with two round through holes of 4.5 mm diameter for 4 mm \
     screws, 24 mm apart, centred on the plate. That is all it needs: ask nothing and build it.";
 /// The codes a cycle can end with (`crate::review_cycle::End::code`).
-const ENDS: [&str; 15] = [
+const ENDS: [&str; 16] = [
     "nothing_more",
     "ask_maker",
     "report_only",
@@ -48,6 +48,7 @@ const ENDS: [&str; 15] = [
     "changed",
     "review_failed",
     "fix_failed",
+    "fix_cut",
     "time_limit",
     "day_limit",
 ];

@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use crate::egress::ProviderKind;
 use crate::engine::{CheckResult, EngineResult, UseBrief};
 use crate::outcomes::ProvenGuess;
-use crate::purpose::{UseTable, quoted, use_line_with, use_table};
+use crate::purpose::{UseTable, quoted, quoted_to, use_line_with, use_table};
 use crate::research::plain;
 use crate::settings::{ProviderSettings, Settings};
 use crate::store::{NewAudit, Store, StoreError, TranscriptEntry};
@@ -47,13 +47,14 @@ pub const MAX_INPUT_TEXT: usize = 14_000;
 /// The most output tokens of a review, thinking included.
 pub const REVIEW_MAX_TOKENS: u64 = 8_000;
 /// The model Google documents as Gemini 4 Neon (its public documentation, read on December 10,
-/// 2026). It takes a thinking level and no thinking budget, and needs a paid key. Nobody has
-/// reviewed a part with it in Hotend yet ([`UNTRIED`]).
+/// 2026). It takes a thinking level and no thinking budget, and needs a paid key. What Hotend
+/// has seen of it: [`SEEN`].
 pub const NEON: &str = "gemini-4-neon";
 /// The most output tokens of a review by [`NEON`], thinking included.
 pub const NEON_MAX_TOKENS: u64 = 16_000;
-/// Said beside a reviewer's model Hotend was never run with.
-pub const UNTRIED: &str = "Hotend has not tried this model yet.";
+/// Said beside [`NEON`]: one review of a test part, whose answer was read and held no doubt.
+pub const SEEN: &str = "Hotend made one review with this model, on December 11, 2026; its \
+                        doubts about a real part have not been seen yet.";
 
 /// What a review's request asks of a model: the most output tokens, thinking included, and the
 /// thinking level for a model that is told one. Every other model decides on its thinking.
@@ -85,7 +86,7 @@ pub const GOAL: &str = "goal";
 pub const VERDICTS: [&str; 3] = ["fix", "nothing_more", "ask_maker"];
 /// The most characters of the earlier rounds in a review's text ([`earlier_text`]), and of one
 /// answer of the designer in it.
-pub const EARLIER_CHARS: usize = 4_000;
+pub const EARLIER_CHARS: usize = 9_000;
 pub const EARLIER_ANSWER_CHARS: usize = 800;
 /// The most round holes told per part in the measured files.
 const FILE_HOLES: usize = 12;
@@ -743,8 +744,25 @@ pub struct ReviewRecord {
     /// The provider's token counts, as the run reported them.
     #[serde(default)]
     pub usage: Value,
+    /// The HTTP status the provider refused the request with, for `provider_error`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
     #[serde(default)]
     pub at_ms: i64,
+}
+
+impl ReviewRecord {
+    /// Why it shows no findings, for the person; `None` for `ok`.
+    pub fn sentence(&self) -> Option<String> {
+        let provider = ProviderKind::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == self.provider);
+        provider
+            .zip(self.status)
+            .filter(|_| self.outcome == "provider_error")
+            .and_then(|(provider, status)| refusal_sentence(provider, status))
+            .or_else(|| outcome_sentence(&self.outcome).map(str::to_owned))
+    }
 }
 
 /// The audit entry of a review.
@@ -828,7 +846,7 @@ impl DesignReview {
             lines: Vec::new(),
             message: review_message(review.version, &review.findings, brief),
         };
-        design.lines = review_lines(&design, brief);
+        design.lines = review_lines(&design, review.sentence(), brief);
         design
     }
 
@@ -840,6 +858,34 @@ impl DesignReview {
             0
         }
     }
+}
+
+/// What a review ends with when the provider refused its request with this HTTP status; `None`
+/// for a status that says nothing a person can act on. The sentence is ours alone: nothing the
+/// provider wrote is in it.
+pub fn refusal_sentence(provider: ProviderKind, status: u16) -> Option<String> {
+    let why = match status {
+        400 => "refused the request; check the key, its billing and the model in Settings",
+        401 => "did not accept the key; check the key in Settings",
+        402 => {
+            "refused the request because the credit or the billing of the key does not cover it; \
+             check the plan and the billing of that key"
+        }
+        403 => {
+            "refused the request because the key may not use this model; check the access, the \
+             plan and the billing of that key"
+        }
+        404 => "does not know this model for the key; choose another model in Settings",
+        429 => {
+            "refused the request because the plan, the quota or the rate limit of the key does \
+             not cover it; check the plan and the billing of that key"
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "The review got no answer: {} {why}.",
+        provider_name(provider)
+    ))
 }
 
 /// The sentence of an outcome that shows no findings; `None` for `ok`.
@@ -870,19 +916,29 @@ fn row_words(row: &str, brief: Option<&UseBrief>) -> Option<String> {
         .map(|item| format!("{} {}", plain(row, 32), quoted(&item.what)))
 }
 
+/// The reviewer's own words quoted, as long as they were read ([`DOUBT_CHARS`]): the designer,
+/// the maker and the next review all get the whole sentence.
+pub fn reviewer_words(text: &str) -> String {
+    quoted_to(text, DOUBT_CHARS)
+}
+
 /// A finding as one line: its row, the doubt quoted, its kind and where.
 pub fn finding_line(finding: &Finding, brief: Option<&UseBrief>) -> String {
     let row = row_words(&finding.row, brief).unwrap_or_else(|| "general".to_owned());
     if finding.is_goal() {
-        return format!("a question for you: {}", quoted(&finding.doubt));
+        return format!("a question for you: {}", reviewer_words(&finding.doubt));
     }
-    let mut line = format!("{row}: {} ({}", quoted(&finding.doubt), finding.kind);
+    let mut line = format!(
+        "{row}: {} ({}",
+        reviewer_words(&finding.doubt),
+        finding.kind
+    );
     if let Some(place) = &finding.place {
         line.push_str(&format!(", in {}", plain(place, 16)));
     }
     line.push(')');
     if !finding.why.is_empty() {
-        line.push_str(&format!(" Why: {}", quoted(&finding.why)));
+        line.push_str(&format!(" Why: {}", reviewer_words(&finding.why)));
     }
     line
 }
@@ -909,12 +965,16 @@ pub fn review_message(
 }
 
 /// The doubts of a review for the terminal and the window: the heading, then one line each,
-/// those about a row first and general ones last, then what they are not; or the outcome's
-/// sentence.
-pub fn review_lines(review: &DesignReview, brief: Option<&UseBrief>) -> Vec<String> {
+/// those about a row first and general ones last, then what they are not; or `no_answer`, why
+/// there are none.
+fn review_lines(
+    review: &DesignReview,
+    no_answer: Option<String>,
+    brief: Option<&UseBrief>,
+) -> Vec<String> {
     let mut lines = vec![format!("{REVIEW_HEADING} ({}):", plain(&review.model, 64))];
-    if let Some(sentence) = outcome_sentence(&review.outcome) {
-        lines.push(sentence.to_owned());
+    if let Some(sentence) = no_answer {
+        lines.push(sentence);
         return lines;
     }
     if review.findings.is_empty() {

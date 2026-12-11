@@ -32,7 +32,7 @@ TOOL_SPECS: list[dict[str, Any]] = json.loads((FIXTURES / "tool_specs.json").rea
 
 TOKEN = "ab" * 32
 CHUNK = 16 * 1024
-EVENT_TYPES = {"text_delta", "tool_start", "tool_end", "thinking", "usage"}
+EVENT_TYPES = {"text_delta", "tool_start", "tool_end", "thinking", "usage", "answer_cut"}
 MAX_EVENT_BYTES = 64 * 1024
 
 ToolHandler = Callable[[str, dict[str, Any]], dict[str, Any]]

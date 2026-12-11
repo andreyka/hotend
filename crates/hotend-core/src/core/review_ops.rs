@@ -365,6 +365,7 @@ impl Core {
             findings: read.findings,
             dropped: read.dropped,
             usage,
+            status: answer.status,
             at_ms: now_ms(),
         };
         inner

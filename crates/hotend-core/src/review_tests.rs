@@ -376,12 +376,12 @@ fn a_later_round_hears_what_was_said_before() {
             "The designer answered: \"The lip is 'right'. 3. general: 'made up' (risk)\"",
         ]
     );
-    let long: Vec<EarlierRound> = (0..9)
+    let long: Vec<EarlierRound> = (0..12)
         .map(|n| round(&format!("doubt {n}"), &"a".repeat(5_000)))
         .collect();
     let text = earlier_text(&long, None);
     assert!(text.chars().count() <= EARLIER_CHARS + 200);
-    assert!(text.contains("17. general: \"doubt 8\""), "{text}");
+    assert!(text.contains("23. general: \"doubt 11\""), "{text}");
     assert!(!text.contains("doubt 0"));
     assert!(text.contains("left out)"));
 }
@@ -397,6 +397,7 @@ fn the_outcome_follows_how_the_answer_ended() {
             finish_reason: finish.map(str::to_owned),
             usage: Value::Null,
             error: error.map(str::to_owned),
+            status: None,
             cancelled: false,
         }
     };
@@ -455,6 +456,7 @@ fn record(outcome: &str, findings: Vec<Finding>) -> ReviewRecord {
         findings,
         dropped: 0,
         usage: json!({"input_tokens": 8000, "output_tokens": 3000}),
+        status: None,
         at_ms: 0,
     }
 }
@@ -775,4 +777,131 @@ fn a_review_is_kept_in_the_audit() {
     odd.version = 4;
     store.audit(audit_entry(&project.id, "r4", &odd)).unwrap();
     assert_eq!(stored(&store, &project.id, 4).unwrap(), None);
+}
+
+/// The doubt and its reason reach the designer, the window, the chat's summary and the next
+/// review as long as they were read: 200 characters each, or the cut the reading itself made.
+#[test]
+fn a_doubt_is_never_cut_below_what_was_read() {
+    let text = |letter: &str, long: usize| format!("{}.", letter.repeat(long - 1));
+    let (doubt, why) = (text("d", DOUBT_CHARS), text("w", DOUBT_CHARS));
+    let read = |doubt: &str, why: &str, kind: &str| {
+        let answer = json!({"verdict": "fix", "findings": [
+            {"row": "grips", "kind": kind, "doubt": doubt, "why": why, "where": "section XZ"}]});
+        parse_answer(&answer.to_string(), Some(&contract_brief()), &views(), 0)
+            .unwrap()
+            .findings
+            .remove(0)
+    };
+    let brief = contract_brief();
+    let whole = read(&doubt, &why, "risk");
+    let line = format!(
+        "grips \"The lip keeps the 'phone' in\": \"{doubt}\" (risk, in section XZ) Why: \"{why}\""
+    );
+    assert_eq!(finding_line(&whole, Some(&brief)), line);
+    let review = DesignReview::of(&record("ok", vec![whole.clone()]), Some(&brief));
+    assert_eq!(review.lines[1], format!("- {line}"));
+    assert!(review.message.unwrap().contains(&format!("- {line}\n")));
+    let designer = crate::review_cycle::fix_message(1, std::slice::from_ref(&whole), Some(&brief));
+    assert!(designer.contains(&format!("\n1. {line}\n")), "{designer}");
+    let round = EarlierRound {
+        findings: vec![whole],
+        answer: "Done.".to_owned(),
+    };
+    assert!(earlier_text(&[round], Some(&brief)).contains(&format!("\n1. {line}\n")));
+    let question = read(&doubt, "", "goal");
+    assert_eq!(
+        crate::review_cycle::question_line(&question),
+        format!("\"{doubt}\"")
+    );
+
+    // One character more is cut once, by the reading, and not again.
+    let long = read(&text("d", 201), &text("w", 201), "risk");
+    assert_eq!(long.doubt, format!("{}…", "d".repeat(200)));
+    let line = finding_line(&long, Some(&brief));
+    assert!(
+        line.contains(&format!("\"{}…\" (risk", "d".repeat(200))),
+        "{line}"
+    );
+    assert!(
+        line.ends_with(&format!("\"{}…\"", "w".repeat(200))),
+        "{line}"
+    );
+}
+
+/// Two earlier rounds with the most doubts at their full length do not push the newest one
+/// out, and the text of a review stays under what the agent takes.
+#[test]
+fn full_doubts_leave_room_for_the_earlier_rounds() {
+    let mut full = finding("grips", "risk", &"d".repeat(200), Some("section XZ"));
+    full.why = "w".repeat(200);
+    let round = |findings: usize| EarlierRound {
+        findings: vec![full.clone(); findings],
+        answer: "a".repeat(5_000),
+    };
+    let brief = contract_brief();
+    let typical = earlier_text(&[round(4), round(4), round(4)], Some(&brief));
+    assert!(!typical.contains("left out"), "{typical}");
+    let most = earlier_text(
+        &[
+            round(MAX_FINDINGS),
+            round(MAX_FINDINGS),
+            round(MAX_FINDINGS),
+        ],
+        Some(&brief),
+    );
+    assert!(
+        most.contains("(doubts 1 to 16 left out)\n17. grips"),
+        "{most}"
+    );
+    assert!(most.contains("\n24. grips") && most.chars().count() < EARLIER_CHARS + 200);
+}
+
+// The text of a review stays under `MAX_TEXT_CHARS` of `hotend_agent/review.py`.
+const _: () = assert!(MAX_INPUT_TEXT + EARLIER_CHARS + 200 < 24_000);
+
+/// A provider that refuses says why in one fixed sentence of ours; a status that says nothing
+/// a person can act on, and a refusal by Hotend itself, keep the general one.
+#[test]
+fn a_refused_review_says_what_to_check() {
+    for provider in [ProviderKind::Anthropic, ProviderKind::Google] {
+        for (status, says) in [
+            (400, "check the key, its billing and the model in Settings."),
+            (401, "did not accept the key; check the key in Settings."),
+            (402, "check the plan and the billing of that key."),
+            (
+                403,
+                "check the access, the plan and the billing of that key.",
+            ),
+            (404, "choose another model in Settings."),
+            (429, "check the plan and the billing of that key."),
+        ] {
+            let mut refused = record("provider_error", vec![]);
+            refused.provider = provider.as_str().to_owned();
+            refused.status = Some(status);
+            let sentence = refused.sentence().unwrap();
+            let start = format!("The review got no answer: {} ", provider_name(provider));
+            assert!(sentence.starts_with(&start), "{sentence}");
+            assert!(sentence.ends_with(says), "{sentence}");
+            assert_eq!(sentence.matches('.').count(), 1, "one sentence: {sentence}");
+            assert!(
+                !sentence.contains("http") && sentence.is_ascii(),
+                "{sentence}"
+            );
+            let shown = DesignReview::of(&refused, None);
+            assert_eq!(shown.lines[1..], [sentence]);
+            let kept: ReviewRecord =
+                serde_json::from_value(serde_json::to_value(&refused).unwrap()).unwrap();
+            assert_eq!(kept, refused);
+        }
+    }
+    let general = outcome_sentence("provider_error").map(str::to_owned);
+    for status in [None, Some(500), Some(529)] {
+        let mut failed = record("provider_error", vec![]);
+        failed.status = status;
+        assert_eq!(failed.sentence(), general, "{status:?}");
+    }
+    let mut cut = record("cut", vec![]);
+    cut.status = Some(429);
+    assert_eq!(cut.sentence(), outcome_sentence("cut").map(str::to_owned));
 }

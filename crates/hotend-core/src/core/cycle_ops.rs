@@ -86,9 +86,13 @@ struct State {
 
 /// How a designer's run of a cycle ended.
 enum Fixed {
-    Done { said: String },
+    Done {
+        said: String,
+    },
     Stopped,
     Failed,
+    /// It ended at the provider's output limit: half a script, or half of its last words.
+    Cut,
 }
 
 impl Inner {
@@ -536,8 +540,8 @@ impl Core {
                 }
             };
             count_tokens(&mut state.summary, &mut state.reviewer, &record.usage);
-            if let Some(sentence) = review::outcome_sentence(&record.outcome) {
-                return End::ReviewFailed(sentence.to_owned());
+            if let Some(sentence) = record.sentence() {
+                return End::ReviewFailed(sentence);
             }
             state.summary.reviews += 1;
             let Split { fix, again, goals } = cycle::split(&record.findings, &state.earlier);
@@ -583,8 +587,8 @@ impl Core {
             if self.touched(new) && !matches!(fixed, Fixed::Stopped) {
                 return End::Changed;
             }
-            let said = match fixed {
-                Fixed::Done { said } => said,
+            let said = match &fixed {
+                Fixed::Done { said } => said.clone(),
                 // The chat stays where the maker stopped it, unless what is there is worse.
                 Fixed::Stopped => {
                     let left = if self.touched(new) {
@@ -605,10 +609,12 @@ impl Core {
                         _ => End::Stopped,
                     };
                 }
-                Fixed::Failed => {
+                Fixed::Failed | Fixed::Cut => {
                     let left = self.keep_or_drop(new, state, current, deadline).await;
                     return left.unwrap_or(if tokio::time::Instant::now() >= deadline {
                         End::TimeLimit
+                    } else if matches!(fixed, Fixed::Cut) {
+                        End::FixCut
                     } else {
                         End::FixFailed
                     });
@@ -768,6 +774,7 @@ impl Core {
         );
         let id = run.run_id.clone();
         let mut said = String::new();
+        let mut cut = false;
         let mut usage = Value::Null;
         let mut asked_to_stop = false;
         let mut out_of_time = false;
@@ -806,6 +813,7 @@ impl Core {
                         }
                         // What it says last, after its last tool, is its answer.
                         Some("tool_start") => said.clear(),
+                        Some("answer_cut") => cut = true,
                         _ => {}
                     },
                     other => break other,
@@ -820,6 +828,7 @@ impl Core {
                 stop_reason: StopReason::Cancelled,
                 ..
             }) => Fixed::Stopped,
+            Some(RunEvent::Finished { .. }) if cut => Fixed::Cut,
             Some(RunEvent::Finished {
                 stop_reason: StopReason::Done | StopReason::Budget,
                 ..

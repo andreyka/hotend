@@ -43,6 +43,7 @@ import hashlib
 import json
 import logging
 import re
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -187,6 +188,20 @@ def model_error_text(error: ModelAPIError, transport: CoreTransport | None) -> s
         return f"The AI provider answered with an error (HTTP {error.status_code}){detail}"
     return ("The AI provider could not be reached or the answer was cut off. "
             "Check the connection and try again.")
+
+
+def refused_status(error: ModelAPIError, transport: CoreTransport | None) -> int | None:
+    """The HTTP status the provider answered a failed request with; `None` when the core
+    refused the request or no answer came."""
+    if (transport and transport.refusal) or not isinstance(error, ModelHTTPError):
+        return None
+    return error.status_code
+
+
+def ended_cut(messages: Sequence[ModelMessage]) -> bool:
+    """Whether the last answer in `messages` ended at the provider's output limit."""
+    answers = [message for message in messages if isinstance(message, ModelResponse)]
+    return bool(answers) and answers[-1].finish_reason == "length"
 
 
 def _string(params: dict[str, Any], key: str) -> str:
@@ -898,6 +913,7 @@ class Session:
                 )
                 messages = result.all_messages()
                 usage = result.usage
+                cut = ended_cut(messages[len(history):])
                 if self.missing_look_line(messages) and usage.requests < self._max_turns:
                     # Asked once, appended as a new message: nothing sent before changes,
                     # except thinking when the web tool entries may differ (see
@@ -915,6 +931,9 @@ class Session:
                     )
                     messages = result.all_messages()
                     usage = result.usage
+                    cut = cut or ended_cut(messages)
+                if cut:
+                    self._emit({"type": "answer_cut"})
             except RunCancelled as error:
                 stop_reason = "cancelled"
                 messages = error.all_messages() or history
@@ -929,6 +948,8 @@ class Session:
             except ScriptError as error:
                 return self._error(str(error))
             except (AgentRunError, UserError) as error:
+                if ended_cut(captured[len(history):]):
+                    self._emit({"type": "answer_cut"})
                 return self._error(f"The AI model's answer could not be used: {error}")
         if self._last_usage is not None and stop_reason != "done":
             usage_out = self._last_usage

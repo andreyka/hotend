@@ -118,6 +118,7 @@ fn a_refused_cut_or_failed_answer_gives_no_reading() {
         finish_reason: finish.map(str::to_owned),
         usage: serde_json::Value::Null,
         error: error.map(str::to_owned),
+        status: None,
         cancelled: false,
     };
     let good = r#"{"reading": "fine", "kind": "nothing_wrong", "sentence": "Even layers."}"#;

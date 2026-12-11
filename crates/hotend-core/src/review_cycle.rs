@@ -131,6 +131,8 @@ pub enum End {
     ReviewFailed(String),
     /// The designer's answer ended with an error.
     FixFailed,
+    /// The designer's answer ended at the provider's output limit.
+    FixCut,
     /// [`CYCLE_WALL`] passed.
     TimeLimit,
     /// The daily limit of reviews or answers was reached; the sentence names it.
@@ -154,6 +156,7 @@ impl End {
             Self::Changed => "changed",
             Self::ReviewFailed(_) => "review_failed",
             Self::FixFailed => "fix_failed",
+            Self::FixCut => "fix_cut",
             Self::TimeLimit => "time_limit",
             Self::DayLimit(_) => "day_limit",
         }
@@ -204,6 +207,9 @@ impl End {
             Self::FixFailed => {
                 "The designer's answer ended with an error, so the reviewer stopped.".to_owned()
             }
+            Self::FixCut => "The designer's answer was cut off at its length limit, so the \
+                             reviewer stopped."
+                .to_owned(),
             Self::TimeLimit => format!(
                 "The reviewer stopped after {} minutes, the most a review may take.",
                 CYCLE_WALL.as_secs() / 60
@@ -440,12 +446,9 @@ pub fn about(settings: &Settings) -> Vec<String> {
     let Some(reviewer) = review::reviewer(settings) else {
         return Vec::new();
     };
-    let untried =
+    let neon =
         reviewer.kind == crate::egress::ProviderKind::Google && reviewer.model == review::NEON;
-    let mut lines: Vec<String> = untried
-        .then(|| review::UNTRIED.to_owned())
-        .into_iter()
-        .collect();
+    let mut lines: Vec<String> = neon.then(|| review::SEEN.to_owned()).into_iter().collect();
     lines.push(review::cost_sentence(reviewer.kind, &reviewer.model));
     lines.push(format!(
         "In 24 hours Hotend starts at most {} reviews and {FIX_RUNS_PER_DAY} answers of the \
@@ -467,7 +470,7 @@ pub struct Active {
 
 /// A question for the maker as one quoted plain line.
 pub fn question_line(finding: &Finding) -> String {
-    crate::purpose::quoted(&finding.doubt)
+    review::reviewer_words(&finding.doubt)
 }
 
 /// Where a cycle is, for the window ([`crate::printing::CoreEvent::ReviewCycle`]).

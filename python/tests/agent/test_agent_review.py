@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 from agent_canned import PROVIDERS, check_egress, error_reply
-from agent_fake_core import TOKEN, AgentProcess, LlmReply, in_process, sse
+from agent_fake_core import TOKEN, AgentProcess, LlmReply, in_process, run_params, sse
 
 from hotend_agent.review import MAX_IMAGES, ReviewSession
-from hotend_agent.runner import BadRunParams
+from hotend_agent.runner import BadRunParams, Session
 
 pytestmark = pytest.mark.timeout(120)
 
@@ -189,6 +189,31 @@ def test_a_provider_error_and_a_refusal_by_the_core_are_errors_sent_once():
     result, _ = asyncio.run(review(lambda _: LlmReply(refuse=("denied", "not allowed now"))))
     assert result == {"error": "Hotend did not send the request to the AI provider: "
                                "not allowed now", "usage": {}}
+
+
+@pytest.mark.parametrize("status", [401, 402, 403, 404, 429])
+@pytest.mark.parametrize("kind", ["anthropic", "google"])
+def test_a_refusal_of_the_provider_comes_back_with_its_status(
+        kind: str, status: int):
+    case = PROVIDERS[kind]
+    overrides = {"provider": GOOGLE, "thinking_level": "medium"} if kind == "google" else {}
+    result, core = asyncio.run(review(lambda _: error_reply(case, status, "no"), **overrides))
+    assert result["status"] == status and "error" in result and "text" not in result
+    # Anthropic's library asks again twice after a 429, a limit that may pass.
+    assert len(core.llm_requests) == (3 if (kind, status) == ("anthropic", 429) else 1)
+
+
+@pytest.mark.parametrize(("stop", "told"), [("max_tokens", True), ("end_turn", False)])
+def test_a_run_says_when_its_last_answer_was_cut_at_its_length(stop: str, told: bool):
+    async def scenario() -> tuple[dict[str, Any], Any]:
+        async with in_process(llm=lambda _: answer("The rim is", stop)) as (core, channel):
+            return await Session(channel, run_params(core, "thicker")).run(), core
+
+    result, core = asyncio.run(scenario())
+    assert result["stop_reason"] == "done"
+    cut = [event for event in core.events if event.get("type") == "answer_cut"]
+    assert cut == ([{"type": "answer_cut"}] if told else [])
+    assert core.violations == []
 
 
 def test_cancel_ends_the_review():

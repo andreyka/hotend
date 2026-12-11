@@ -888,3 +888,221 @@ async fn an_open_cycle_is_closed_at_the_next_start() {
     );
     assert!(fx.upstream.seen().is_empty());
 }
+
+/// An answer of the designer that ends at the output limit: the pieces as they came.
+fn cut(block: Value, delta: Value) -> Reply {
+    let mut events = vec![json!({"type": "message_start", "message": {
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-fable-5-2",
+        "content": [], "stop_reason": null, "stop_sequence": null,
+        "usage": {"input_tokens": 1000, "output_tokens": 1}}})];
+    events.push(json!({"type": "content_block_start", "index": 0, "content_block": block}));
+    events.push(json!({"type": "content_block_delta", "index": 0, "delta": delta}));
+    events.push(json!({"type": "content_block_stop", "index": 0}));
+    events.push(
+        json!({"type": "message_delta", "usage": {"output_tokens": 32000},
+                       "delta": {"stop_reason": "max_tokens", "stop_sequence": null}}),
+    );
+    events.push(json!({"type": "message_stop"}));
+    Reply {
+        status: 200,
+        content_type: "text/event-stream",
+        chunks: events
+            .iter()
+            .map(|event| {
+                format!(
+                    "event: {}\ndata: {event}\n\n",
+                    event["type"].as_str().unwrap()
+                )
+                .into_bytes()
+            })
+            .collect(),
+    }
+}
+
+/// Half a tool call: the script breaks off in the middle of its text.
+fn cut_call(call: &str) -> Reply {
+    let whole = json!({"code": plate("9"), "note": "n"}).to_string();
+    cut(
+        json!({"type": "tool_use", "id": call, "name": "write_model_code", "input": {}}),
+        json!({"type": "input_json_delta", "partial_json": whole[..whole.len() / 2]}),
+    )
+}
+
+/// Nothing but thinking, up to the limit.
+fn cut_thoughts() -> Reply {
+    cut(
+        json!({"type": "thinking", "thinking": "", "signature": "s"}),
+        json!({"type": "thinking_delta", "thinking": "hmm"}),
+    )
+}
+
+/// Half a last answer.
+fn cut_words(said: &str) -> Reply {
+    cut(
+        json!({"type": "text", "text": ""}),
+        json!({"type": "text_delta", "text": said}),
+    )
+}
+
+/// An answer of the designer that ends at the output limit ends the cycle with its own words:
+/// half a script is never a version, half of the last words is not taken for an answer, and a
+/// version made before it is kept or dropped as at every end.
+#[tokio::test]
+async fn an_answer_cut_at_its_length_ends_the_cycle_and_says_so() {
+    let half = format!("1. I made it 5 mm thick. {LOOKED} 2. The rim is");
+    // (what happens, the answers, the height of a version made first, requests in all)
+    let cases: [(&str, Vec<Reply>, Option<&str>, usize); 5] = [
+        // Sent back to the designer twice, then given up.
+        (
+            "a script",
+            vec![cut_call("c1"), cut_call("c2"), cut_call("c3")],
+            None,
+            6,
+        ),
+        ("words", vec![cut_words(&half)], None, 4),
+        ("thoughts", vec![cut_thoughts()], None, 4),
+        (
+            "words after a version",
+            vec![cut_words(&half)],
+            Some("5"),
+            6,
+        ),
+        (
+            "words after a worse one",
+            vec![cut_words(&half)],
+            Some("0.1"),
+            6,
+        ),
+    ];
+    for (case, answers, built, requests) in cases {
+        let Some(mut fx) = fixture(
+            "an_answer_cut_at_its_length_ends_the_cycle_and_says_so",
+            |_| {},
+        )
+        .await
+        else {
+            return;
+        };
+        designs(&fx.upstream, "toolu_1", &plate("4"), "A plate.");
+        reviews(&fx.upstream, &[("risk", "Too thin", None)]);
+        if let Some(height) = built {
+            fx.upstream.queue(builds("toolu_2", height));
+        }
+        for answer in answers {
+            fx.upstream.queue(answer);
+        }
+        fx.maker_says("a plate").await;
+        let summary = fx.end().await;
+        let sent = fx.requests().len();
+        let versions = fx.store().list_versions(&fx.project).unwrap().len();
+        match built {
+            Some("0.1") => {
+                assert_eq!(summary.end, "worse", "{case}: {summary:?}");
+                assert_eq!((fx.current(), versions), (1, 2), "{case}");
+            }
+            _ => {
+                assert_eq!(summary.end, "fix_cut", "{case}: {summary:?}");
+                assert_eq!(
+                    summary.sentence,
+                    "The designer's answer was cut off at its length limit, so the reviewer \
+                     stopped."
+                );
+                let kept = if built.is_some() { 2 } else { 1 };
+                assert_eq!((fx.current() as usize, versions), (kept, kept), "{case}");
+            }
+        }
+        assert_eq!(summary.open.len(), 1, "{case}: the doubt is still told");
+        assert!(sent <= requests, "{case}: {sent} requests");
+        assert!(fx.core.review_cycle_of(&fx.project).is_none(), "{case}");
+    }
+}
+
+/// A provider that refuses the review says why in the cycle's end and in the window, in our
+/// words alone: nothing it wrote, no link and nothing like a key.
+#[tokio::test]
+async fn a_refused_review_is_told_in_one_plain_sentence() {
+    const THEIRS: &str = "See https://example.com/billing for sk-ant-invented-0000";
+    for (provider, model, name) in [
+        (ProviderKind::Anthropic, "claude-fable-5-2", "Anthropic"),
+        (ProviderKind::Google, "gemini-4-neon", "Google"),
+    ] {
+        let Some(mut fx) = fixture(
+            "a_refused_review_is_told_in_one_plain_sentence",
+            |settings| {
+                settings.review.provider = Some(ProviderSettings {
+                    kind: provider,
+                    model: model.into(),
+                });
+            },
+        )
+        .await
+        else {
+            return;
+        };
+        fx.core
+            .provider_key_set(provider, KEY.to_owned())
+            .await
+            .unwrap();
+        for (index, (status, says)) in [
+            (401, "did not accept the key"),
+            (
+                402,
+                "the credit or the billing of the key does not cover it",
+            ),
+            (403, "the key may not use this model"),
+            (404, "does not know this model for the key"),
+            (
+                429,
+                "the plan, the quota or the rate limit of the key does not cover it",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let height = format!("{}", 4 + index);
+            designs(
+                &fx.upstream,
+                &format!("t{index}"),
+                &plate(&height),
+                "A plate.",
+            );
+            // Anthropic's library asks again twice after a 429, a limit that may pass.
+            let asked = if (provider, status) == (ProviderKind::Anthropic, 429) {
+                3
+            } else {
+                1
+            };
+            for _ in 0..asked {
+                fx.upstream.queue(Reply {
+                    status,
+                    content_type: "application/json",
+                    chunks: vec![
+                        json!({"type": "error", "error": {"type": "e", "code": status,
+                           "status": "E", "message": THEIRS}})
+                        .to_string()
+                        .into_bytes(),
+                    ],
+                });
+            }
+            let before = fx.requests().len();
+            fx.maker_says("a plate").await;
+            let summary = fx.end().await;
+            assert_eq!(summary.end, "review_failed", "{summary:?}");
+            let start = format!("The review got no answer: {name} ");
+            assert!(summary.sentence.starts_with(&start), "{summary:?}");
+            assert!(summary.sentence.contains(says), "{status}: {summary:?}");
+            assert_eq!(fx.requests().len(), before + 2 + asked, "{status}");
+            let told: String = fx.transcript().iter().map(|e| e.text.clone()).collect();
+            let stored = crate::review::stored(&fx.store(), &fx.project, fx.current())
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.status, Some(status));
+            let kept = serde_json::to_string(&stored).unwrap();
+            let lines = crate::review::DesignReview::of(&stored, None).lines;
+            assert_eq!(lines[1], summary.sentence);
+            for theirs in ["example.com", "sk-ant-"] {
+                assert!(!told.contains(theirs) && !kept.contains(theirs), "{status}");
+            }
+        }
+    }
+}

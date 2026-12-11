@@ -42,14 +42,14 @@ from .providers import (
     http_client,
     model_settings,
 )
-from .runner import BadRunParams, model_error_text
+from .runner import BadRunParams, model_error_text, refused_status
 from .transport import CoreTransport
 
 log = logging.getLogger("hotend_agent.review")
 
 #: The most characters of the instructions and of the text the core may send.
 MAX_INSTRUCTIONS_CHARS = 8_000
-MAX_TEXT_CHARS = 20_000
+MAX_TEXT_CHARS = 24_000
 #: The most pictures, and the most bytes of one.
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
@@ -171,7 +171,12 @@ class ReviewSession:
         except ChannelClosed:
             raise
         except ModelAPIError as error:
-            return {"error": model_error_text(error, self._transport), "usage": {}}
+            result: dict[str, Any] = {"error": model_error_text(error, self._transport),
+                                      "usage": {}}
+            status = refused_status(error, self._transport)
+            if status is not None:
+                result["status"] = status
+            return result
         except (AgentRunError, UserError) as error:
             log.warning("review %s: the answer could not be read (%s)", self.run_id,
                         type(error).__name__)

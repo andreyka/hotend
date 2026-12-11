@@ -129,7 +129,12 @@ pub const UNRECORDED: &str = "the class was not recorded for this version";
 /// Outside text as quoted data: one plain line, cut, inside double quotes, with every double
 /// quote in it turned into a single one.
 pub fn quoted(text: &str) -> String {
-    format!("\"{}\"", plain(text, USE_TEXT_CHARS).replace('"', "'"))
+    quoted_to(text, USE_TEXT_CHARS)
+}
+
+/// As [`quoted`], cut at `max` characters: for a text that has a limit of its own.
+pub fn quoted_to(text: &str, max: usize) -> String {
+    format!("\"{}\"", plain(text, max).replace('"', "'"))
 }
 
 /// What follows a need: how far its check read it. `day` is the day of a person's own report

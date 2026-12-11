@@ -119,6 +119,7 @@ fn no_end_approves_the_part() {
         End::Changed,
         End::ReviewFailed("The review got no answer: the provider failed.".to_owned()),
         End::FixFailed,
+        End::FixCut,
         End::TimeLimit,
         End::DayLimit("At most.".to_owned()),
     ];
@@ -266,9 +267,13 @@ fn the_settings_say_what_a_review_costs_and_the_daily_limits() {
         lines[0].starts_with("Hotend does not know the price of m"),
         "{lines:?}"
     );
-    // Gemini 4 Neon: not tried, no price, and more room for its thinking.
+    // Gemini 4 Neon: what was seen of it, no price, and more room for its thinking.
     let lines = about(&with(json!({"kind": "google", "model": "gemini-4-neon"})));
-    assert_eq!(lines[0], "Hotend has not tried this model yet.");
+    assert_eq!(
+        lines[0],
+        "Hotend made one review with this model, on December 11, 2026; its doubts about a real \
+         part have not been seen yet."
+    );
     assert!(
         lines[1].starts_with("Hotend does not know the price of gemini-4-neon")
             && lines[1].contains("receives at most 16000, paid to Google"),

@@ -2317,7 +2317,9 @@ Agent -> core
   standard views (iso, front, top at 512 x 512) of the current version, once per such build, and
   `not_offered` at any other time. Such a call counts against no cap of the model and is never a
   refusal; it is audited as `render_views` with `auto: true`.
-- notification `agent.event` `{"run_id", "event": {"type": "text_delta|tool_start|tool_end|thinking|usage", ...}}`.
+- notification `agent.event` `{"run_id", "event": {"type": "text_delta|tool_start|tool_end|thinking|usage|answer_cut", ...}}`.
+  `answer_cut` has no other field; it is the last event of a run whose last answer ended at the
+  provider's output limit.
   `text_delta` and `thinking` carry `text`; the core builds the stored assistant transcript from
   the `text_delta` texts. Other fields are passed to the UI as they are. An event with another
   `type`, or over 64 kB, is dropped.
@@ -2637,15 +2639,15 @@ The same process serves one `review.run` instead of an `agent.run`
 (`hotend_agent/review.py`): one streamed model request through the egress, with no tools, no
 tool choice, no output format and no history. Params: `run_id`, `provider {kind, model,
 base_url}`, `egress_token`, `max_output_tokens`, `instructions` (the system prompt, at most
-8 000 characters), `text` (at most 20 000), `images`, a list of at most 8 `{name,
+8 000 characters), `text` (at most 24 000), `images`, a list of at most 8 `{name,
 png_b64}` (PNG, at most 2 MiB each; a name is letters and spaces, at most 24), and optionally
 `thinking_level` (`low`, `medium` or `high`, for a Google model only; it is sent as
 `thinkingConfig` with the level and nothing else). The one user message is the text, then for
 each picture `Picture: <name>` and the picture. Anything else
 is refused (-32602, exit 2), and so is a review in scripted mode. The result is `{text,
 finish_reason, usage}`, or `{error, usage}` when the egress refused the request or the
-provider failed; a prompt or an answer that Google blocks has the finish reason
-`content_filter`. `agent.cancel` ends it with `{error: "cancelled", cancelled: true}`. The
+provider failed, with `status` when the provider answered with an HTTP error; a prompt or an
+answer that Google blocks has the finish reason `content_filter`. `agent.cancel` ends it with `{error: "cancelled", cancelled: true}`. The
 process judges nothing of the answer and logs none of the instructions, text, pictures or
 answer; a `tool.call` during a review is refused by the core.
 
@@ -2668,7 +2670,7 @@ replies (but see below), tool results or research notes, the project's name, not
 message newer than the version (so a version's input stays the same), and nothing kept
 beside the project (a test with a marker in each checks that). This text is at most
 14 000 characters. A later round of a cycle adds the earlier doubts, numbered, each round with
-what the designer answered to it, quoted, at most 4 000 characters, the newest rounds that fit.
+what the designer answered to it, quoted, at most 9 000 characters, the newest rounds that fit.
 The core reads the answer strictly: `{"verdict", "findings": [{row, kind, doubt, why, where,
 again}]}` (an optional code fence
 around it, no other key), at most 8 findings, a doubt at most 200 characters; `row` is a
@@ -2676,7 +2678,9 @@ characteristic's id, `caveat:<id>` or `general` (an unknown row becomes `general
 one of the card's finding kinds, `where` one of the pictures' names or dropped. The outcome
 is `ok`, `refused` (the provider's content filter or refusal), `cut` (the output limit),
 `unreadable` (anything the strict reading refuses) or `provider_error`; only `ok` keeps
-findings.
+findings. A provider that refused the request with 400, 401, 402, 403, 404 or 429 is told in one
+fixed sentence for that status (`review::refusal_sentence`: the key, its plan and billing, or
+the model), in the window and as the cycle's end; nothing the provider wrote is shown or kept.
 
 ## 6. Slicer
 
@@ -4610,7 +4614,7 @@ gate, and stop no print.
   sends and that it spends on the person's key. Who turned design reviews off in an earlier
   build finds the reviewer off.
 - The window offers `gemini-4-neon` for the reviewer only, with the day its name was read in
-  Google's public documentation, and says "Hotend has not tried this model yet."
+  Google's public documentation, and says what Hotend has seen of it (`review::SEEN`).
 - The cost sentence (`settings.review.about`): for Anthropic's models, from the list prices of December 2026 (per
   million tokens in and out: `claude-fable-5-2` 8 and 40 dollars, `claude-opus-5-5` 4 and 20,
   `claude-sonnet-5-5` 2 and 10, `claude-haiku-5-5` 0.10 and 0.50) for 8 000 to 10 000 tokens
@@ -4668,8 +4672,8 @@ does this (`CoreConfig::review_cycle`); the command line starts no cycle.
   the project as a run does: a message, a new chat or a change of chat is answered `busy` until
   it ends. A window sends a message typed meanwhile once the cycle has ended.
 - **A round.** The reviewer's doubts go to the designer as a message written by Hotend
-  (`fix_message`), each one a numbered, quoted line, with the words that they are another
-  model's and not the maker's wishes. It is kept under the transcript role `reviewer`, never as
+  (`fix_message`), each one a numbered, quoted line at its full length, with the words that
+  they are another model's and not the maker's wishes. It is kept under the transcript role `reviewer`, never as
   the maker's own words. That run has no web research and only the tools of
   `gateway::tools::FIX_TOOLS`: none that slices, proposes a print or uses the network. A
   question about what the maker wants (kind `goal`) is never in it: it goes to the maker. A
@@ -4677,7 +4681,9 @@ does this (`CoreConfig::review_cycle`); the command line starts no cycle.
 - **End**, with a code and one sentence: `nothing_more`, `ask_maker`, `report_only` (no rounds
   allowed), `explained` (the designer changed nothing and said why), `same_shape`, `same_doubt`,
   `round_limit`, `worse`, `stopped`, `closed`, `changed` (the maker changed the design
-  meanwhile), `review_failed`, `fix_failed`, `time_limit` (45 minutes), `day_limit` (60 reviews,
+  meanwhile), `review_failed`, `fix_failed`, `fix_cut` (the designer's answer ended at its
+  length limit, in a script or in its last words; half a script is never a version),
+  `time_limit` (45 minutes), `day_limit` (60 reviews,
   45 answers of the designer). The chat keeps the summary under the role `review_note`, which no
   model is sent: the sentence, how many reviews, doubts and answers, what is still in doubt, the
   questions for the maker and the tokens in and out, with an estimated cost when Anthropic's
