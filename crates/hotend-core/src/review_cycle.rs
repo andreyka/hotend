@@ -336,7 +336,7 @@ pub struct Summary {
     /// The tokens of all requests of the cycle, as the providers reported them.
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// What those cost at [`review::PRICES`], in cents, when both models are in that table.
+    /// What those cost in cents ([`cents`]), when both models have one known price.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cents: Option<u64>,
 }
@@ -413,8 +413,9 @@ fn grouped(count: u64) -> String {
 }
 
 /// What the tokens in and out of both sides cost in cents, rounded to the nearest, at
-/// [`review::PRICES`] without cache prices; `None` when either model is not in that table. A
-/// side without tokens needs no price.
+/// [`review::PRICES`] without cache prices; `None` when either model is not in that table or has
+/// a price that depends on the size of each request ([`review::PRICE_BY_SIZE`]). A side without
+/// tokens needs no price.
 pub fn cents(settings: &Settings, reviewer: [u64; 2], designer: [u64; 2]) -> Option<u64> {
     let mut dollars = 0.0;
     for (provider, [tokens_in, tokens_out]) in [
@@ -425,9 +426,9 @@ pub fn cents(settings: &Settings, reviewer: [u64; 2], designer: [u64; 2]) -> Opt
             continue;
         }
         let provider = provider.filter(|one| one.kind == crate::egress::ProviderKind::Anthropic)?;
-        let (_, input, output) = review::PRICES
-            .iter()
-            .find(|(name, _, _)| *name == provider.model)?;
+        let (_, input, output) = review::PRICES.iter().find(|(name, _, _)| {
+            *name == provider.model && !review::PRICE_BY_SIZE.contains(name)
+        })?;
         dollars += (tokens_in as f64 * input + tokens_out as f64 * output) / 1_000_000.0;
     }
     Some((dollars * 100.0).round() as u64)

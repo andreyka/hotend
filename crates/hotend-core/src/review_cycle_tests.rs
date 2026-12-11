@@ -223,6 +223,20 @@ fn a_cycle_is_priced_only_with_anthropics_listed_models() {
         Value::Null,
     );
     assert_eq!(cents(&elsewhere, reviews, answers), None);
+    // Haiku's price depends on the size of each request, which a sum does not tell.
+    let haiku = || json!({"kind": "anthropic", "model": "claude-haiku-5-5"});
+    assert_eq!(
+        cents(&settings(haiku(), Value::Null), reviews, answers),
+        None
+    );
+    assert_eq!(cents(&settings(opus(), haiku()), reviews, answers), None);
+    assert_eq!(cents(&settings(haiku(), opus()), reviews, answers), None);
+    assert_eq!(cents(&settings(haiku(), opus()), reviews, [0, 0]), Some(6));
+    // One review is far below the size at which it changes: its sentence stays.
+    assert!(
+        review::cost_sentence(crate::egress::ProviderKind::Anthropic, "claude-haiku-5-5")
+            .starts_with("One review costs less than 1 cent")
+    );
     let text = Summary {
         sentence: "S.".to_owned(),
         input_tokens: 10,

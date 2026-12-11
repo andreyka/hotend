@@ -4681,7 +4681,8 @@ does this (`CoreConfig::review_cycle`); the command line starts no cycle.
   45 answers of the designer). The chat keeps the summary under the role `review_note`, which no
   model is sent: the sentence, how many reviews, doubts and answers, what is still in doubt, the
   questions for the maker and the tokens in and out, with an estimated cost when Anthropic's
-  price of both models is known. Nothing in it says that a part is good, safe, will print or
+  price of both models is known and does not depend on the size of a request (it does for
+  `claude-haiku-5-5`). Nothing in it says that a part is good, safe, will print or
   will fit.
 - **Worse.** A version of the designer in which a check fails that did not fail before is not
   kept, at every end of the cycle itself, a stop and a time-out included: the chat goes back to

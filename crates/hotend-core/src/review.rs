@@ -97,14 +97,18 @@ pub const SECTIONS: [&str; 2] = ["section XZ", "section YZ"];
 /// The day the price table was read from Anthropic's own price list, and its month.
 pub const PRICES_DATE: &str = "2026-12-05";
 pub const PRICES_MONTH: &str = "December 2026";
-/// Anthropic list prices in dollars per million tokens, in and out (Haiku: for a prompt up to
-/// 100,000 tokens, which a review never passes).
+/// Anthropic list prices in dollars per million tokens, in and out. Haiku's are those of a
+/// request of up to 100,000 input tokens; a longer one costs five times as much. A review is far
+/// below that limit. A run of the designer can be above it ([`PRICE_BY_SIZE`]).
 pub const PRICES: [(&str, f64, f64); 4] = [
     ("claude-fable-5-2", 8.0, 40.0),
     ("claude-opus-5-5", 4.0, 20.0),
     ("claude-sonnet-5-5", 2.0, 10.0),
     ("claude-haiku-5-5", 0.10, 0.50),
 ];
+/// The models of [`PRICES`] whose price depends on the size of each request. A whole run is not
+/// priced with them: its sum of tokens does not say how large each request was.
+pub const PRICE_BY_SIZE: [&str; 1] = ["claude-haiku-5-5"];
 /// How a review ended. `ok` has findings (maybe none); the others show none.
 pub const OUTCOMES: [&str; 5] = ["ok", "refused", "cut", "unreadable", "provider_error"];
 /// The heading of the reviewer's doubts.
