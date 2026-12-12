@@ -127,7 +127,7 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   one connection: a moving picture, several pictures a second while the view is open (shown
   only, kept nowhere). The printer's live view for the local network must be switched on at
   the printer, and the printer stays connected to Bambu's cloud as before. An AI check,
-  enabled separately in this development build, sends a few of the
+  enabled separately in v0.1.1, sends a few of the
   stills (3, 5 or 10 a print; the card says what one look costs) to your own model, which says
   whether the print looks fine; its words are a note for you, and Hotend never pauses, stops
   or changes a print because of them. Camera pictures can show part of the room around the
@@ -229,7 +229,7 @@ downgrades and uninstall still need testing on Windows.
 | Build | Data and settings |
 | --- | --- |
 | v0.1.0 pre-release | Database schema 9 adds chats. Builds supporting only older schemas refuse it. Older settings readers may discard fields on save. |
-| Development after v0.1.0 | Same database schema. Existing camera sharing needs a fresh opt-in. The message budget is capped at 100 requests. New export comparisons ignore old cache entries and recompute on demand. |
+| v0.1.1 pre-release | Same database schema. Existing camera sharing needs a fresh opt-in. The message budget is capped at 100 requests. New export comparisons ignore old cache entries and recompute on demand. |
 | Earlier projects | Saved scripts and reports remain in history. Older fit records with a different identity hash may reopen a question. Verify the fit again before relying on it. |
 
 ## Install on Windows
@@ -244,12 +244,12 @@ You need:
   `wsl --install --no-distribution` installs it and `wsl --update` updates it;
 - about 8 GB free on the drive of your user folder, and an internet connection.
 
-Download the [v0.1.0 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.0).
-That installer predates the reliability changes on this branch. It is unsigned. Before
+Download the [v0.1.1 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.1).
+The installer is unsigned. Before
 running it, compare the following result with the SHA-256 shown on the release page.
 
 ```powershell
-Get-FileHash .\Hotend-Setup-0.1.0.exe -Algorithm SHA256
+Get-FileHash .\Hotend-Setup-0.1.1.exe -Algorithm SHA256
 ```
 
 What Setup does step by step, how to update and uninstall, where your key is kept, what to do
