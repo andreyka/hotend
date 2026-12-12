@@ -13,7 +13,7 @@ import pytest
 from agent_canned import PROVIDERS, check_egress, error_reply
 from agent_fake_core import TOKEN, AgentProcess, LlmReply, in_process, run_params, sse
 
-from hotend_agent.review import MAX_IMAGES, ReviewSession
+from hotend_agent.review import MAX_IMAGES, MAX_TEXT_CHARS, ReviewSession
 from hotend_agent.runner import BadRunParams, Session
 
 pytestmark = pytest.mark.timeout(120)
@@ -240,6 +240,7 @@ def test_cancel_ends_the_review():
     {"instructions": ""},
     {"instructions": "x" * 8001},
     {"text": None},
+    {"text": "x" * (MAX_TEXT_CHARS + 1)},
     {"images": []},
     {"images": [{"name": "iso", "png_b64": PNG_B64}] * (MAX_IMAGES + 1)},
     {"images": [{"name": "iso", "png_b64": base64.b64encode(b"GIF89a").decode()}]},
@@ -257,6 +258,17 @@ def test_unusable_review_params_are_refused_before_anything_is_sent(change: dict
         async with in_process() as (core, channel):
             with pytest.raises(BadRunParams):
                 ReviewSession(channel, params(**change))
+            assert core.llm_requests == []
+
+    asyncio.run(scenario())
+
+
+def test_a_review_text_at_its_limit_is_taken():
+    assert MAX_TEXT_CHARS == 25_000
+
+    async def scenario() -> None:
+        async with in_process() as (core, channel):
+            ReviewSession(channel, params(text="x" * MAX_TEXT_CHARS))
             assert core.llm_requests == []
 
     asyncio.run(scenario())

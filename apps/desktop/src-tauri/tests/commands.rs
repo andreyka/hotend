@@ -2024,7 +2024,7 @@ async fn design_reviews_are_on_until_the_person_turns_them_off() {
     assert_eq!(
         about.unwrap(),
         json!([
-            "Hotend does not know the price of gemini-2.5-pro: one review sends about 10000 \
+            "Hotend does not know the price of gemini-2.5-pro: one review sends about 12000 \
              tokens and receives at most 8000, paid to Google on your key.",
             "In 24 hours Hotend starts at most 60 reviews and 45 answers of the designer to them."
         ])

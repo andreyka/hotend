@@ -68,8 +68,10 @@ pub fn limits_of(provider: ProviderKind, model: &str) -> (u64, Option<&'static s
 
 /// The input tokens a review is priced at: at most six pictures of [`REVIEW_VIEW_PX`] px
 /// (about 790 tokens each by the provider's own count) and the bounded text with the
-/// instructions; typical and most.
-pub const INPUT_TOKENS: [u64; 2] = [8_000, 10_000];
+/// instructions; typical and most. The most rests on a measured second review of a cycle,
+/// 9,690 tokens in with three earlier doubts and an answer cut at 800 characters, plus the
+/// newest answer's 2,200 more characters and fuller earlier rounds.
+pub const INPUT_TOKENS: [u64; 2] = [8_000, 12_000];
 /// The output tokens of a typical review, thinking included: low and high.
 pub const OUTPUT_TOKENS: [u64; 2] = [2_000, 5_000];
 /// The side of a picture, in pixels.
@@ -85,9 +87,14 @@ pub const GOAL: &str = "goal";
 /// maker's answer.
 pub const VERDICTS: [&str; 3] = ["fix", "nothing_more", "ask_maker"];
 /// The most characters of the earlier rounds in a review's text ([`earlier_text`]), and of one
-/// answer of the designer in it.
-pub const EARLIER_CHARS: usize = 9_000;
+/// answer of the designer in an older round of it.
+pub const EARLIER_CHARS: usize = 10_600;
 pub const EARLIER_ANSWER_CHARS: usize = 800;
+/// The most characters of the designer's answer in the newest earlier round: whole when it
+/// fits, otherwise its first [`NEWEST_HEAD_CHARS`] and its last characters, because its end
+/// holds the reply to each doubt and what the maker should know.
+pub const NEWEST_ANSWER_CHARS: usize = 3_000;
+pub const NEWEST_HEAD_CHARS: usize = 1_000;
 /// The most round holes told per part in the measured files.
 const FILE_HOLES: usize = 12;
 /// The most parts told in the measured files.
@@ -494,9 +501,14 @@ pub fn earlier_text(rounds: &[EarlierRound], brief: Option<&UseBrief>) -> String
                 number += 1;
                 block.push_str(&format!("{number}. {}\n", finding_line(finding, brief)));
             }
+            let answer = if before + round.findings.len() == earlier_count(rounds) {
+                newest_answer(&round.answer)
+            } else {
+                plain(&round.answer, EARLIER_ANSWER_CHARS)
+            };
             block.push_str(&format!(
                 "The designer answered: \"{}\"\n",
-                plain(&round.answer, EARLIER_ANSWER_CHARS).replace('"', "'")
+                answer.replace('"', "'")
             ));
             (before, block)
         })
@@ -522,6 +534,21 @@ pub fn earlier_text(rounds: &[EarlierRound], brief: Option<&UseBrief>) -> String
         out.push_str(block);
     }
     out
+}
+
+/// The designer's answer of the newest round as one plain line: whole up to
+/// [`NEWEST_ANSWER_CHARS`], otherwise its start and its end with a mark between them that says
+/// how many characters were left out.
+fn newest_answer(text: &str) -> String {
+    let whole: Vec<char> = plain(text, usize::MAX).chars().collect();
+    if whole.len() <= NEWEST_ANSWER_CHARS {
+        return whole.into_iter().collect();
+    }
+    let tail = NEWEST_ANSWER_CHARS - NEWEST_HEAD_CHARS;
+    let head: String = whole[..NEWEST_HEAD_CHARS].iter().collect();
+    let end: String = whole[whole.len() - tail..].iter().collect();
+    let left_out = whole.len() - NEWEST_ANSWER_CHARS;
+    format!("{head} [Hotend left out {left_out} characters here] {end}")
 }
 
 /// The hash a review is kept and shown under: the instructions, the version, the pictures it

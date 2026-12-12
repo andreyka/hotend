@@ -2639,7 +2639,7 @@ The same process serves one `review.run` instead of an `agent.run`
 (`hotend_agent/review.py`): one streamed model request through the egress, with no tools, no
 tool choice, no output format and no history. Params: `run_id`, `provider {kind, model,
 base_url}`, `egress_token`, `max_output_tokens`, `instructions` (the system prompt, at most
-8 000 characters), `text` (at most 24 000), `images`, a list of at most 8 `{name,
+8 000 characters), `text` (at most 25 000), `images`, a list of at most 8 `{name,
 png_b64}` (PNG, at most 2 MiB each; a name is letters and spaces, at most 24), and optionally
 `thinking_level` (`low`, `medium` or `high`, for a Google model only; it is sent as
 `thinkingConfig` with the level and nothing else). The one user message is the text, then for
@@ -2670,7 +2670,10 @@ replies (but see below), tool results or research notes, the project's name, not
 message newer than the version (so a version's input stays the same), and nothing kept
 beside the project (a test with a marker in each checks that). This text is at most
 14 000 characters. A later round of a cycle adds the earlier doubts, numbered, each round with
-what the designer answered to it, quoted, at most 9 000 characters, the newest rounds that fit.
+what the designer answered to it, quoted, at most 10 600 characters, the newest rounds that fit.
+The answer of the newest round goes whole up to 3 000 characters; a longer one goes as its first
+1 000 and its last 2 000 characters with "[Hotend left out <n> characters here]" between them,
+since its end holds the reply to each doubt. An older round's answer goes at most 800 characters.
 The core reads the answer strictly: `{"verdict", "findings": [{row, kind, doubt, why, where,
 again}]}` (an optional code fence
 around it, no other key), at most 8 findings, a doubt at most 200 characters; `row` is a
@@ -4617,11 +4620,11 @@ gate, and stop no print.
   Google's public documentation, and says what Hotend has seen of it (`review::SEEN`).
 - The cost sentence (`settings.review.about`): for Anthropic's models, from the list prices of December 2026 (per
   million tokens in and out: `claude-fable-5-2` 8 and 40 dollars, `claude-opus-5-5` 4 and 20,
-  `claude-sonnet-5-5` 2 and 10, `claude-haiku-5-5` 0.10 and 0.50) for 8 000 to 10 000 tokens
+  `claude-sonnet-5-5` 2 and 10, `claude-haiku-5-5` 0.10 and 0.50) for 8 000 to 12 000 tokens
   in and 2 000 to 5 000 out, at most 8 000 out: "One review costs about <low> to <high> cents, at
   most <max>, at Anthropic's list prices of December 2026 for <model>, paid to Anthropic on
   your key." For any other model: "Hotend does not know the price of <model>: one review
-  sends about 10000 tokens and receives at most <its limit>, paid to <provider> on your key."
+  sends about 12000 tokens and receives at most <its limit>, paid to <provider> on your key."
 - `review_run(project_id, version, run_id)` refuses while reviews are off, without a key for the
   reviewer's provider, and when 60 reviews started on this installation in the last 24 hours
   (audit entries of kind `review_start`, of any project and outcome; `review::ceiling`):
