@@ -23,6 +23,26 @@ from hotend_engine.model import (
 GOOD = {"default": 10.0, "min": 1.0, "max": 20.0, "provenance": "style"}
 
 
+def test_rewrites_carry_only_compatible_slider_values():
+    from hotend_engine.model import build_params
+    from hotend_engine.request import BuildRequest
+
+    saved = {"width": {"default": 10, "unit": "mm", "value": 17,
+                       "provenance": "style", "label": "width"}}
+    request = BuildRequest(op="build", saved_parameters=saved)
+    specs = validate_param_specs({"width": GOOD})
+    assert build_params(specs, request)["width"] == 17
+    assert build_params({}, request) == {}
+    explicit = BuildRequest(op="build", saved_parameters=saved, params={"width": 13})
+    assert build_params(specs, explicit)["width"] == 13
+    for changes in ({"unit": "deg"}, {"default": 9}, {"provenance": "measured"},
+                    {"label": "another size"}):
+        revised = validate_param_specs({"width": {**GOOD, **changes}})
+        assert build_params(revised, request)["width"] == revised["width"]["default"]
+    with pytest.raises(ValueError, match="outside"):
+        build_params(validate_param_specs({"width": {**GOOD, "max": 12}}), request)
+
+
 def test_valid_specs_get_unit_and_label_defaults():
     specs = validate_param_specs({"width": GOOD, "count": {
         "default": 2, "min": 1, "max": 4, "unit": "count", "label": "How many",

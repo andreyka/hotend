@@ -33,7 +33,7 @@ import { currentOf } from "../chats";
 import { useHotend, useVerdictInput } from "../context";
 import { duration, plainLine, sentence, weightExact } from "../format";
 import { handoffDetail, handoffOf } from "../handoff";
-import { proofOf } from "../proof";
+import { proofOf, reviewChecks } from "../proof";
 import { ACTIVE_JOB, currentSlice, slicedPlate, type DeliveryKind } from "../store";
 import { S } from "../strings";
 import { shownJob, standInSlice } from "../verdict";
@@ -826,7 +826,8 @@ function ReviewPanel() {
   const proven = useHotend((state) => (current === null ? undefined : state.proven[current]));
   const standIn = slice?.summary.warnings.some((warning) => warning.code === "fake_slicer") ?? false;
   const proof = proofOf(result, proven ?? []);
-  const plates = useHotend((state) => state.preparation?.plates.length ?? 1);
+  const preparation = useHotend((state) => state.preparation);
+  const plates = preparation?.plates.length ?? 1;
 
   if (reviewError) return <Blocked />;
   if (!review) {
@@ -880,6 +881,12 @@ function ReviewPanel() {
         <p key={line.key} className="t-ui flex gap-2 text-app-text" data-testid="review-unmet">
           <StatusIcon kind="problem" label={S.proof.status.problem} className="mt-px" />
           <span className="min-w-0 flex-1">{sentence(line.verdict ?? line.summary ?? line.title)}</span>
+        </p>
+      ))}
+      {reviewChecks(proof, preparation?.checks).map((title) => (
+        <p key={title} className="t-ui flex gap-2 text-app-text" data-testid="review-incomplete">
+          <StatusIcon kind="note" label={S.proof.status.note} className="mt-px" />
+          <span className="min-w-0 flex-1">{sentence(title)}</span>
         </p>
       ))}
       <Guesses review={review} />

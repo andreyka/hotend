@@ -267,12 +267,15 @@ def test_the_cavity_is_the_free_space_a_cuboid_goes_into():
         return result
 
     # Drawn exactly to size it holds the cuboid; a tenth more does not go in.
-    assert met(cup, [40.0, 30.0, 18.0]).status == "pass"
-    assert met(cup, [40.1, 30.0, 18.0]).status == "fail"
+    original = met(cup, [40.0, 30.0, 18.0])
+    changed = met(cup, [40.1, 30.0, 18.0])
+    assert original.status == "pass" and changed.status == "fail"
+    assert original.data["target_sha256"] != changed.data["target_sha256"]
     assert met(cup, [40.0, 30.0, 18.1]).status == "fail"
     # The boss takes the corner: the full size no longer fits, a narrower one does.
     blocked = met(cup + post, [40.0, 30.0, 18.0])
     assert blocked.status == "fail"
+    assert original.data["target_sha256"] == blocked.data["target_sha256"]
     assert blocked.data["fits_at_most"] == {"x": 32.0, "y": 22.0, "z": 0.0}
     assert "at most about 32.0 mm along X, 22.0 mm along Y fits" in blocked.message
     assert met(cup + post, [32.0, 30.0, 18.0]).status == "pass"

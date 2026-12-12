@@ -2,8 +2,9 @@
 
 Hotend's Setup for Windows installs Hotend for one person, without administrator rights. The
 file is about 340 MB. It is built from this repository (`scripts/installer/hotend-setup.iss`,
-after `scripts/installer/build-payload.sh`) and will be on the repository's releases page with
-the first release.
+after `scripts/installer/build-payload.sh`) and is available on the
+[v0.1.0 pre-release page](https://github.com/andreyka/hotend/releases/tag/v0.1.0).
+The installer contains the tagged code. Later development changes require a source build.
 
 What has been tried, so far on one PC with Windows 11 only: a first installation, with and
 without the download of Bambu Studio; Setup run again over an installed Hotend, with a later

@@ -153,6 +153,13 @@ impl StreamPrinter {
                 let _ = writeln!(out, "  [{line}]");
                 self.after_tool = true;
             }
+            Some("answer_cut") => {
+                self.break_line(out);
+                let _ = writeln!(
+                    out,
+                    "  [The provider cut off this answer. Check the last change before continuing.]"
+                );
+            }
             Some("usage") => self.usage = Some(event.clone()),
             Some("research") => self.research = Some(event.clone()),
             // Thinking text is not shown.

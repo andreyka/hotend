@@ -7,6 +7,6 @@ you used.
 
 There is no bug bounty.
 
-Hotend has no releases yet; fixes go to the main branch. What the program promises and where
+Hotend v0.1.0 is a pre-release. Fixes go to the main branch. What the program promises and where
 its edges are is in the "Security model" of [README.md](README.md) and in
 [ARCHITECTURE.md](ARCHITECTURE.md).

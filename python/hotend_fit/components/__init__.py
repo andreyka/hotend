@@ -1369,6 +1369,17 @@ class Component:
                 asked.append({"requirement": requirement,
                               "text": f"{self.name}: {feature.question}",
                               "guessed_params": []})
+        # A clearance around a camera says nothing about the glass touching a table.
+        # Until the assembled rear support plane is checked, keep that decision visible.
+        if "rear_camera" in used and "min_glass_standoff" in self.rules:
+            asked.append({
+                "requirement": f"{self.id[:18]}_lens_guard",
+                "text": ("Will the case protect the rear camera lens on a flat surface? "
+                         "Check the clearance from the glass to the table against the "
+                         "device's minimum glass standoff. If the lens projects past the "
+                         "case, add a raised guard or choose to leave it exposed."),
+                "guessed_params": [],
+            })
         return asked
 
     # ---- the body --------------------------------------------------------------------

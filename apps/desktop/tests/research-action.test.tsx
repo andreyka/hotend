@@ -313,6 +313,28 @@ describe("the conversation", () => {
     return store;
   }
 
+  it("marks a truncated answer only on the agent's structured event, including after reopening", async () => {
+    const store = await open(standInPending({}));
+    const text = "answer_cut";
+    const partial = reduceRun(startRun("r-cut", PROJECT), agent({ type: "text_delta", text }));
+    act(() => store.setState({ run: partial }));
+    expect(screen.queryByTestId("answer-cut")).toBeNull();
+    const cut = reduceRun(partial, agent({ type: "answer_cut" }));
+    const finished = reduceRun(cut, { kind: "finished", stop_reason: "done", error: null });
+    act(() => store.setState({ run: finished }));
+    expect(screen.getByTestId("answer-cut").textContent).toBe(S.talk.answerCut);
+    expect(screen.queryByTestId("run-caption")).toBeNull();
+    expect(screen.getByTestId("live-run").textContent).toContain(text);
+
+    rememberRun(finished);
+    const project = store.getState().project;
+    if (!project) throw new Error("Expected the project to be open");
+    const entry = { id: 77, at_ms: 100, text, role: "assistant", remembered: true, run_id: finished.runId };
+    act(() => store.setState({ run: null, project: { ...project, transcript: [entry] } }));
+    expect(screen.getByTestId("stored-answer").textContent).toContain(text);
+    expect(screen.getByTestId("answer-cut").textContent).toBe(S.talk.answerCut);
+  });
+
   it("shows the action next to the answer that carries the marker, and only there", async () => {
     const options = [option("keenable", { chosen: true })];
     const ask = vi.fn(() => Promise.resolve({ agreed: true, options }));

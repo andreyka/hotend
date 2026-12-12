@@ -1,7 +1,7 @@
 //! The exported files of a version, read back (the engine's `readback` op).
 //!
 //! Guarantees: the row is worked out from the version's own stored geometry, in the sandbox,
-//! without a model request and without the network. It is written once, as `readback.json`
+//! without a model request and without the network. It is written once, as `readback-v2.json`
 //! beside the version, and changes nothing the build stored. Only a row of exactly this op
 //! (id [`CHECK_ID`], passed or failed, of bounded size) is kept or shown.
 
@@ -14,7 +14,9 @@ use crate::jobs::{JobError, JobScope};
 /// The check id of the row.
 pub(crate) const CHECK_ID: &str = "exported_files";
 /// The file of a version that keeps the row.
-const FILE: &str = "readback.json";
+const FILE: &str = "readback-v2.json";
+/// First diagnostic only. Never satisfies a new request. A completed comparison wins.
+const INCOMPLETE: &str = "readback-v2-incomplete.json";
 /// The largest row that is kept or read.
 const MAX_BYTES: u64 = 256 * 1024;
 
@@ -28,7 +30,19 @@ fn acceptable(row: &CheckResult) -> bool {
 
 /// The row kept with the version in `dir`, when there is a plain file that holds one.
 pub(super) fn stored(dir: &Path) -> Option<CheckResult> {
-    let path = dir.join(FILE);
+    read_row(dir, FILE).filter(|row| row.data["could_not_run"] != true)
+}
+
+/// Only the display may fall back to an incomplete comparison.
+pub(super) fn displayed(dir: &Path) -> Option<CheckResult> {
+    stored(dir).or_else(|| {
+        read_row(dir, INCOMPLETE)
+            .filter(|row| row.status == CheckStatus::Fail && row.data["could_not_run"] == true)
+    })
+}
+
+fn read_row(dir: &Path, name: &str) -> Option<CheckResult> {
+    let path = dir.join(name);
     let metadata = std::fs::symlink_metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_BYTES {
         return None;
@@ -51,7 +65,12 @@ fn keep(dir: &Path, row: &CheckResult) -> std::io::Result<()> {
     let mut permissions = file.as_file().metadata()?.permissions();
     permissions.set_readonly(true);
     file.as_file().set_permissions(permissions)?;
-    match file.persist_noclobber(dir.join(FILE)) {
+    let destination = if row.data["could_not_run"] == true {
+        INCOMPLETE
+    } else {
+        FILE
+    };
+    match file.persist_noclobber(dir.join(destination)) {
         Ok(_) => Ok(()),
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error.error),
@@ -94,6 +113,8 @@ impl Modeler {
         if let Some(data) = row.data.as_object_mut() {
             data.insert("hotend".to_owned(), env!("CARGO_PKG_VERSION").into());
         }
+        // A temporary kernel failure is a failed verification for this run, but a
+        // later explicit retry must be able to recover without changing the design.
         keep(&dir, &row).map_err(|source| ModelingError::Io {
             path: dir.join(FILE),
             source,
@@ -133,6 +154,25 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, [FILE], "no temporary file is left");
+    }
+
+    #[test]
+    fn an_incomplete_row_is_visible_but_never_accepted_as_a_completed_comparison() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = row(CHECK_ID, CheckStatus::Pass);
+        std::fs::write(
+            dir.path().join("readback.json"),
+            serde_json::to_vec(&old).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(displayed(dir.path()), None);
+        let mut failure = row(CHECK_ID, CheckStatus::Fail);
+        failure.data["could_not_run"] = json!(true);
+        keep(dir.path(), &failure).unwrap();
+        assert_eq!(displayed(dir.path()), Some(failure));
+        assert_eq!(stored(dir.path()), None);
+        keep(dir.path(), &old).unwrap();
+        assert_eq!(displayed(dir.path()), Some(old));
     }
 
     #[test]

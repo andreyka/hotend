@@ -46,7 +46,16 @@ import { markerLines, versionLabel } from "./versions";
 type Item =
   | { type: "entry"; entry: TranscriptEntry; segments: RunSegment[] | null; steps: string[]; research?: ResearchNeeded }
   | { type: "version"; version: Version }
-  | { type: "stopped"; key: string; at: number | null };
+  | { type: "stopped"; key: string; at: number | null }
+  | { type: "answer-cut"; key: string };
+
+function AnswerCut() {
+  return (
+    <p className="t-ui mt-2 text-app-text" role="status" data-testid="answer-cut">
+      {S.talk.answerCut}
+    </p>
+  );
+}
 
 /**
  * The stored conversation in the order it was lived. A version the maker made (a changed
@@ -97,6 +106,9 @@ export function storedItems(
       });
     }
     const last = entries[index + 1]?.run_id !== entry.run_id;
+    if (last && memory?.answerCut && entry.run_id !== liveRunId) {
+      items.push({ type: "answer-cut", key: entry.run_id });
+    }
     if (last && memory?.status === "cancelled" && entry.run_id !== liveRunId) {
       for (const version of takeVersionsBefore(entries[index + 1]?.at_ms ?? Number.POSITIVE_INFINITY).filter(
         (version) => version.origin !== "set_parameter" && memory.marks.some((mark) => mark.version === version.number),
@@ -930,6 +942,8 @@ export function Conversation({
         {items.map((item) =>
           item.type === "version" ? (
             marker(item.version)
+          ) : item.type === "answer-cut" ? (
+            <AnswerCut key={`cut-${item.key}`} />
           ) : item.type === "stopped" ? (
             <p key={`s${item.key}`} className="t-ui text-app-text-2" data-testid="stopped-stored">
               {item.at === null ? S.talk.stoppedNothing : S.talk.stoppedAt(item.at)}
@@ -996,6 +1010,7 @@ export function Conversation({
               )}
             </div>
             {run.research !== null && run.status !== "running" && !storedOnly ? <ResearchAction need={run.research} /> : null}
+            {run.answerCut && !storedOnly ? <AnswerCut /> : null}
             <WorkLine run={run} />
             {run.status === "cancelled" ? (
               <p className="t-ui text-app-text-2" data-testid="stopped">

@@ -176,7 +176,7 @@ async fn fixture(test: &str, change: impl FnOnce(&mut Settings)) -> Option<Fixtu
 
 impl Fixture {
     /// The maker sends `text`; returns when the designer's run ended.
-    async fn maker_says(&self, text: &str) {
+    async fn maker_says(&self, text: &str) -> crate::core::MessageRun {
         let mut run = self
             .core
             .message_send(&self.project, None, text)
@@ -201,6 +201,7 @@ impl Fixture {
         })
         .await
         .expect("the run did not end");
+        run
     }
 
     /// The next step of the cycle after the files were read back.
@@ -294,7 +295,7 @@ async fn a_doubt_is_corrected_and_looked_at_again() {
     ));
     says(&fx.upstream, &format!("I made it 6 mm high. {LOOKED}"));
     reviews(&fx.upstream, &[]);
-    fx.maker_says("MAKER-ASKED a plate 40 by 30 mm").await;
+    let maker = fx.maker_says("MAKER-ASKED a plate 40 by 30 mm").await;
 
     assert_eq!(
         fx.step().await,
@@ -327,6 +328,9 @@ async fn a_doubt_is_corrected_and_looked_at_again() {
         }
     );
     let summary = fx.end().await;
+    assert!(
+        matches!(maker.review_result().await.unwrap(), Some(Step::Ended {summary: kept}) if *kept == summary)
+    );
     assert_eq!(summary.end, "ask_maker", "{summary:?}");
     assert_eq!((summary.from, summary.to), (1, 2));
     assert_eq!((summary.reviews, summary.fixes, summary.found), (2, 1, 1));
@@ -599,6 +603,99 @@ async fn the_maker_stops_a_cycle_and_changes_end_it() {
 }
 
 #[tokio::test]
+async fn a_rewrite_retains_an_active_slider_across_a_new_script() {
+    let Some(fx) = fixture(
+        "a_rewrite_retains_an_active_slider_across_a_new_script",
+        |settings| {
+            settings.review.automatic = Some(false);
+        },
+    )
+    .await
+    else {
+        return;
+    };
+    designs(&fx.upstream, "toolu_a", &plate("4"), "A plate.");
+    fx.maker_says("make a plate").await;
+    fx.core
+        .parameter_set(&fx.project, None, "height", 7.0)
+        .await
+        .unwrap();
+    let wider = plate("4").replace("Box(40,", "Box(50,");
+    designs(&fx.upstream, "toolu_b", &wider, "Made it wider.");
+    fx.maker_says("widen to 50, keep my height").await;
+    assert_eq!(fx.current(), 3);
+    let revised = fx.core.version_get(&fx.project, 3).await.unwrap();
+    assert_eq!(revised.result.params["height"], 7.0);
+    assert_eq!(revised.result.parts[0].bbox.max[2], 7.0);
+    assert!(
+        fx.requests()
+            .iter()
+            .any(|body| body.to_string().contains("height=7 mm"))
+    );
+    assert!(
+        !fx.transcript()
+            .iter()
+            .any(|row| row.role == "user" && row.text.contains("height=7 mm"))
+    );
+}
+
+#[tokio::test]
+async fn changing_a_measured_size_rolls_back_even_when_both_versions_pass() {
+    let Some(mut fx) = fixture(
+        "changing_a_measured_size_rolls_back_even_when_both_versions_pass",
+        |_| {},
+    )
+    .await
+    else {
+        return;
+    };
+    let measured = |size| plate(size).replace("\"style\"", "\"measured\"");
+    designs(
+        &fx.upstream,
+        "toolu_first",
+        &measured("4"),
+        "Measured plate.",
+    );
+    reviews(&fx.upstream, &[("risk", "Too heavy", None)]);
+    designs(
+        &fx.upstream,
+        "toolu_fix",
+        &measured("3"),
+        "Made it thinner.",
+    );
+    fx.maker_says("a plate").await;
+    let summary = fx.end().await;
+    assert_eq!(summary.end, "worse", "{summary:?}");
+    assert_eq!((summary.to, fx.current()), (1, 1));
+    assert!(summary.sentence.contains("height"));
+    let candidate = fx.core.version_get(&fx.project, 2).await.unwrap();
+    assert!(!crate::review_cycle::fails(&candidate.result.checks));
+}
+
+#[tokio::test]
+async fn a_turn_budget_is_not_an_explanation() {
+    let Some(mut fx) = fixture("a_turn_budget_is_not_an_explanation", |settings| {
+        settings.max_turns = 2
+    })
+    .await
+    else {
+        return;
+    };
+    designs(&fx.upstream, "toolu_first", &plate("4"), "Plate.");
+    reviews(&fx.upstream, &[("risk", "Too heavy", None)]);
+    for id in ["toolu_1", "toolu_2"] {
+        fx.upstream.queue(answer(
+            &[json!({"type":"tool_use","id":id,"name":"list_cards","input":{}})],
+            "tool_use",
+        ));
+    }
+    fx.maker_says("a plate").await;
+    let summary = fx.end().await;
+    assert_eq!(summary.end, "fix_budget", "{summary:?}");
+    assert_eq!(summary.open.len(), 1);
+}
+
+#[tokio::test]
 async fn no_cycle_starts_where_none_can_help() {
     let Some(mut fx) = fixture("no_cycle_starts_where_none_can_help", |settings| {
         settings.review.automatic = Some(false);
@@ -615,8 +712,9 @@ async fn no_cycle_starts_where_none_can_help() {
         other => panic!("{other:?}"),
     };
     designs(&fx.upstream, "toolu_1", &plate("4"), "A plate.");
-    fx.maker_says("a plate").await;
+    let run = fx.maker_says("a plate").await;
     assert_eq!(why(fx.step().await), Waits::Off);
+    assert_eq!(why(run.review_result().await.unwrap().unwrap()), Waits::Off);
     // A reviewer whose key is missing.
     let mut settings = fx.core.settings_get().await.unwrap();
     settings.review.automatic = None;
@@ -637,7 +735,8 @@ async fn no_cycle_starts_where_none_can_help() {
     assert_eq!(why(fx.step().await), Waits::FailedChecks);
     // A message that makes no version says nothing at all.
     says(&fx.upstream, "Hello.");
-    fx.maker_says("hello").await;
+    let run = fx.maker_says("hello").await;
+    assert!(run.review_result().await.unwrap().is_none());
     assert!(fx.events.try_recv().is_err() || fx.core.review_cycle_of(&fx.project).is_none());
     assert_eq!(fx.requests().len(), 7, "no review was asked for");
 }
@@ -717,7 +816,7 @@ async fn a_stop_keeps_a_good_version_and_not_a_worse_one() {
         assert!(summary.sentence.starts_with("You stopped the reviewer."));
         assert_eq!(
             summary.sentence.contains(&format!(
-                "In version {made} a check failed that had not failed before"
+                "Hotend rejected the correction in version {made}. The reason was"
             )),
             left != made,
             "{summary:?}"

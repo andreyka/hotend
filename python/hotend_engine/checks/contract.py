@@ -41,6 +41,8 @@ requirement's note (what to measure, when the model says so).
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
 
 import numpy as np
 
@@ -886,7 +888,13 @@ def contract(env: CheckEnv) -> list[CheckResult]:
             crashed = exc
         question = questions.get(requirement.id)
         parts = requirement.parts_named()
+        # Preserve the target separately from its measured outcome. Changing a limit or
+        # which reference it applies to must not silently pass a later correction.
+        target = requirement.model_dump(mode="json", exclude={"note", "provenance"})
+        target["params"] = sorted(target["params"])
+        canonical = json.dumps(target, sort_keys=True, separators=(",", ":"))
         data = round_floats({
+            "target_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
             "kind": "requirement", "requirement": requirement.id,
             "requirement_kind": requirement.kind, "provenance": requirement.provenance,
             "params": list(requirement.params), "parts": list(parts), "met": met,

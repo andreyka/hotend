@@ -456,13 +456,13 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
     from .context import make_context, resolve_inside
     from .model import (
         STDOUT_LIMIT,
+        build_params,
         check_declared_parts,
         check_use_grips,
         check_use_holds,
         check_use_parts,
         check_use_required,
         load_model,
-        merge_params,
         rule_error,
     )
 
@@ -484,7 +484,7 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         model = load_model(resolve_inside(job_dir, request.model_path, "model_path"))
         result["param_specs"] = model.param_specs
         try:
-            params = merge_params(model.param_specs, request.params)
+            params = build_params(model.param_specs, request)
         except ValueError as exc:
             raise rule_error(model, "ParameterError", str(exc), model.params_line) from None
         result["params"] = dict(params)

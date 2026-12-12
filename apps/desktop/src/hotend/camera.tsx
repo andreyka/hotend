@@ -1,7 +1,7 @@
 // The printer's camera (PROTOCOL, "camera"): the card in Settings, Printer; the one offer to
 // set it up; and the pictures of a followed print in the print panel, which play one after
-// another like a timelapse. Off until the person switches it on; the AI check of the
-// pictures on by default once it is on. Every view here takes its data and actions as
+// another like a timelapse. Capture and sending pictures to an AI provider require
+// separate choices. Every view here takes its data and actions as
 // props, and the wired components below pass the core's commands.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
@@ -32,7 +32,7 @@ const COUNTS = ["3", "5", "10"] as const;
 
 /** The settings' camera, or its defaults for settings saved before it existed. */
 export function cameraOf(settings: Settings | null): CameraSettings {
-  return settings?.camera ?? { enabled: false, ai_check: true, ai_checks_per_print: 5, offer_dismissed: false };
+  return settings?.camera ?? { enabled: false, ai_check: false, ai_checks_per_print: 5, offer_dismissed: false };
 }
 
 function time(ms: number): string {
@@ -92,6 +92,14 @@ export function CameraCardView({
     }
   };
   const providerName = provider ? (H.providers[provider.kind] ?? provider.kind) : null;
+  const canCheck = !!providerName && !!shown?.look_cost;
+  const disclosure = !provider || !providerName
+    ? H.camera.aiNoModel
+    : !shown
+      ? H.camera.aiUnknown
+      : !canCheck
+        ? H.camera.aiNoPictures
+        : H.camera.aiSharing(providerName, provider.model, camera.ai_checks_per_print);
   return (
     <div className={`${CARD} space-y-3`} data-testid="camera-card">
       <p className="t-ui max-w-[68ch] text-app-text-2">{H.camera.why}</p>
@@ -100,7 +108,7 @@ export function CameraCardView({
           checked={camera.enabled}
           disabled={busy}
           data-testid="camera-switch"
-          onCheckedChange={(enabled: boolean) => void run(async () => void (await actions.change({ ...camera, enabled })))}
+          onCheckedChange={(enabled: boolean) => void run(async () => void (await actions.change({ ...camera, enabled, ai_check: false })))}
         />
         {H.camera.use}
       </label>
@@ -116,33 +124,27 @@ export function CameraCardView({
       {camera.enabled ? (
         // Shown the moment the camera is switched on: where its pictures would go.
         <div className="space-y-2 border-t border-app-line pt-3" data-testid="camera-ai">
+          <p className="t-ui max-w-[68ch] text-app-text-2" id="camera-ai-sharing" data-testid="camera-ai-sharing">
+            {disclosure}
+          </p>
           <label className="t-ui-strong flex items-center gap-3">
             <Switch
               checked={camera.ai_check}
-              disabled={busy}
+              disabled={busy || (!camera.ai_check && !canCheck)}
+              aria-describedby="camera-ai-sharing"
               data-testid="camera-ai-switch"
               onCheckedChange={(ai_check: boolean) => void run(async () => void (await actions.change({ ...camera, ai_check })))}
             />
             {H.camera.aiCheck}
           </label>
-          <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="camera-ai-state">
-            {!camera.ai_check
-              ? H.camera.aiOff
-              : provider && providerName
-                ? H.camera.aiOn(providerName, provider.model, camera.ai_checks_per_print)
-                : H.camera.aiNoModel}
-          </p>
-          {camera.ai_check && provider && shown ? (
-            shown.look_cost ? (
-              <div className="space-y-1" data-testid="camera-ai-cost">
-                <p className="t-ui max-w-[68ch] text-app-text-2">{shown.look_cost}</p>
-                <p className="t-caption max-w-[68ch] text-app-text-2">{H.camera.aiSees}</p>
-              </div>
-            ) : (
-              <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="camera-ai-no-pictures">
-                {H.camera.aiNoPictures}
+          {canCheck ? (
+            <>
+              <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="camera-ai-state">
+                {camera.ai_check ? H.camera.aiOn : H.camera.aiOff}
               </p>
-            )
+              <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="camera-ai-cost">{shown.look_cost}</p>
+              <p className="t-caption max-w-[68ch] text-app-text-2">{H.camera.aiSize}</p>
+            </>
           ) : null}
           {camera.ai_check ? (
             <div className="flex items-center gap-3">

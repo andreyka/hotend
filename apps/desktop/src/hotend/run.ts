@@ -79,6 +79,8 @@ export type RunState = {
    * structured `research_needed` marker, never read from its text. Null when it has none.
    */
   research: ResearchNeeded | null;
+  /** The provider reached its output limit while writing the final answer. */
+  answerCut: boolean;
 };
 
 /** `chatId` is the project's first chat unless named: its id is the project's own. */
@@ -99,6 +101,7 @@ export function startRun(runId: string, projectId: string, chatId: string = proj
     earlier: [],
     resumed: false,
     research: null,
+    answerCut: false,
   };
 }
 
@@ -113,6 +116,7 @@ export function resumeRun(runId: string, projectId: string, memory: RunMemory | 
     offset: memory?.chars ?? 0,
     earlier: memory?.steps ?? [],
     resumed: true,
+    answerCut: memory?.answerCut === true,
   };
 }
 
@@ -163,6 +167,8 @@ export function reduceRun(run: RunState, event: RunEvent): RunState {
             thinking: false,
             research: agent.researchNeeded ?? run.research,
           };
+        case "answer_cut":
+          return { ...run, answerCut: true, thinking: false };
         case "thinking":
           return { ...run, thinking: true };
         case "tool_start":
@@ -346,7 +352,7 @@ function liveSteps(run: RunState): { id: string; text: string }[] {
  * the lines the disclosure shows, so that the two can never disagree.
  */
 export function runCaption(run: RunState): string | null {
-  return finishedSteps(run).length > 0 ? null : S.talk.noSteps;
+  return run.answerCut || finishedSteps(run).length > 0 ? null : S.talk.noSteps;
 }
 
 /** "38k tokens used", for the caption's tooltip; null when the run counted none. */
@@ -409,6 +415,7 @@ export type RunMemory = {
   chars: number;
   /** What the run would have looked up and why it had no research (its `research_needed` marker). */
   research?: ResearchNeeded | null;
+  answerCut?: boolean;
 };
 
 const RUNS_KEY = "hotend.runs";
@@ -431,6 +438,7 @@ export function rememberRun(run: RunState): void {
       steps: finishedSteps(run).map((step) => step.text),
       chars: run.offset + run.text.length,
       research: run.research,
+      answerCut: run.answerCut,
     };
     const all = { ...readRuns(), [run.runId]: memory };
     const runs = Object.fromEntries(Object.entries(all).slice(-RUNS_KEPT));
@@ -457,6 +465,7 @@ export function rememberedRun(runId: string): RunMemory | null {
     steps: Array.isArray(found.steps) ? found.steps.filter((step): step is string => typeof step === "string") : [],
     chars: Number.isInteger(found.chars) ? found.chars : 0,
     research: researchOf(found.research),
+    answerCut: found.answerCut === true,
   };
 }
 

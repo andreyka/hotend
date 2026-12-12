@@ -29,6 +29,8 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
         data_dir,
         verdict: app::verdict_options()?,
         jobs: hotend_core::JobConfig::long_lived(),
+        review_cycle: args.review_rounds.is_some(),
+        review_fix_rounds: args.review_rounds,
         ..CoreConfig::default()
     };
     if let Some(script) = &args.script {
@@ -106,7 +108,19 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
     let before = chat
         .as_ref()
         .map_or(project.current_version, |chat| chat.current_version);
-    let outcome = stream(&core, &project.id, chat_id.as_deref(), &args.text).await;
+    if let Some(rounds) = args.review_rounds {
+        eprintln!(
+            "Desktop review requested, up to {rounds} corrections. Your configured reviewer may receive design context and charge for requests."
+        );
+    }
+    let outcome = stream(
+        &core,
+        &project.id,
+        chat_id.as_deref(),
+        &args.text,
+        args.review_rounds.is_some(),
+    )
+    .await;
     if args.script.is_some() {
         // The placeholder provider of a scripted run is not the user's choice.
         core.settings_set(saved).await?;
@@ -134,6 +148,12 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
             );
         }
         None => eprintln!("the project has no version yet"),
+    }
+    if outcome.answer_cut {
+        eprintln!("HOTEND_ANSWER_CUT=1");
+    }
+    if let Some(summary) = &outcome.review {
+        eprintln!("HOTEND_REVIEW_JSON={summary}");
     }
     match outcome.end {
         RunEvent::Finished {
@@ -215,6 +235,8 @@ pub struct Streamed {
     pub usage: Option<serde_json::Value>,
     /// What the run looked up on the web, when it did (the core's `research` event).
     pub research: Option<serde_json::Value>,
+    pub review: Option<serde_json::Value>,
+    pub answer_cut: bool,
 }
 
 /// Sends the message and prints the agent's text and tool activity as it happens. Ctrl-C
@@ -224,14 +246,19 @@ async fn stream(
     project_id: &str,
     chat_id: Option<&str>,
     text: &str,
+    review: bool,
 ) -> Result<Streamed, CliError> {
     let mut run = core.message_send(project_id, chat_id, text).await?;
     let mut printer = StreamPrinter::default();
     let mut cancelled = false;
+    let mut answer_cut = false;
     let end = loop {
         tokio::select! {
             event = run.next() => match event {
-                Some(RunEvent::Agent { event }) => printer.event(&event),
+                Some(RunEvent::Agent { event }) => {
+                    answer_cut |= event["type"] == "answer_cut";
+                    printer.event(&event);
+                },
                 Some(end) => break end,
                 None => break RunEvent::Failed {
                     code: "closed".to_owned(),
@@ -249,9 +276,98 @@ async fn stream(
         }
     };
     printer.finish();
+    let review = if review {
+        let wait = run.review_result();
+        tokio::pin!(wait);
+        let result = loop {
+            tokio::select! {
+                result = &mut wait => break result.map_err(|_| CliError::failed("review ended without a result"))?,
+                signal = tokio::signal::ctrl_c(), if !cancelled => {
+                    cancelled = true;
+                    if signal.is_ok() && let Some(cycle) = core.review_cycle_of(project_id) {
+                        eprintln!("stopping review...");
+                        core.run_cancel(&cycle.cycle_id).await;
+                    }
+                }
+            }
+        };
+        Some(review_json(result.as_ref())?)
+    } else {
+        None
+    };
     Ok(Streamed {
+        answer_cut,
+        review,
         end,
         usage: printer.usage,
         research: printer.research,
     })
+}
+
+/// Emit counts only. The maker can read the actual doubts in their project.
+fn review_json(
+    step: Option<&hotend_core::review_cycle::Step>,
+) -> Result<serde_json::Value, CliError> {
+    use hotend_core::review_cycle::Step;
+    use serde_json::json;
+    Ok(match step {
+        None => json!({"end":"not_started"}),
+        Some(Step::Waiting { why, .. }) => json!({"end":"waiting","why":why}),
+        Some(Step::Ended { summary }) => {
+            let mut value = json!({
+                "end":summary.end, "from":summary.from, "to":summary.to,
+                "reviews":summary.reviews,"fixes":summary.fixes, "found":summary.found,
+                "input_tokens":summary.input_tokens,"output_tokens":summary.output_tokens,
+                "open": summary.open.len(), "questions":summary.questions.len()
+            });
+            if let Some(cents) = summary.cents {
+                value["cents"] = json!(cents);
+            }
+            value
+        }
+        Some(_) => return Err(CliError::failed("review did not reach a terminal state")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use hotend_core::review_cycle::{Step, Summary, Waits};
+    use serde_json::json;
+
+    #[test]
+    fn the_review_record_reports_usage_without_the_makers_or_reviewers_words() {
+        assert_eq!(review_json(None).unwrap(), json!({"end":"not_started"}));
+        let waiting = Step::Waiting {
+            why: Waits::FailedFiles,
+            line: "private".into(),
+        };
+        assert_eq!(
+            review_json(Some(&waiting)).unwrap(),
+            json!({"end":"waiting","why":"failed_files"})
+        );
+        let step = Step::Ended {
+            summary: Box::new(Summary {
+                end: "report_only".into(),
+                sentence: "private".into(),
+                from: 1,
+                to: 1,
+                reviews: 1,
+                found: 1,
+                open: vec!["private".into()],
+                input_tokens: 890,
+                output_tokens: 130,
+                ..Summary::default()
+            }),
+        };
+        assert_eq!(
+            review_json(Some(&step)).unwrap(),
+            json!({
+                "end":"report_only","from":1,"to":1,"reviews":1,"found":1,
+                "fixes":0,"open":1,"questions":0,"input_tokens":890,"output_tokens":130
+            })
+        );
+        assert!(review_json(Some(&Step::Preparing { version: 1 })).is_err());
+    }
 }

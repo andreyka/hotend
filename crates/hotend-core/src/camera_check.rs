@@ -2,8 +2,8 @@
 //! pictures go to the person's model, what is sent with them, and how the answer is read.
 //!
 //! Guarantees:
-//! - Nothing is sent unless the camera is on, its AI check is on (it is by default once the
-//!   camera is on), a provider and model are chosen and the provider takes pictures (the
+//! - Nothing is sent unless the camera is on, its separate AI check is on (off by
+//!   default), a provider and model are chosen and the provider takes pictures (the
 //!   providers [`crate::review::offered`] names). The switch in Settings is the only standing
 //!   agreement; the card says where the pictures go and what a look costs ([`cost_sentence`]).
 //! - A print gets at most `ai_checks_per_print` looks (3, 5 or 10). The last of them is kept

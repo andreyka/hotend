@@ -170,8 +170,18 @@ class _Request(_Strict):
     protocol: Literal[0] = PROTOCOL_VERSION
 
 
+class SavedParameter(_Strict):
+    value: float
+    default: float
+    unit: str
+    provenance: str
+    source: str | None = None
+    label: str
+
+
 class BuildRequest(_Request):
     op: Literal["build"]
+    saved_parameters: dict[str, SavedParameter] = {}
     model_path: str = "model.py"
     params: dict[str, Any] = {}
     context: Context = Context()

@@ -79,6 +79,17 @@ impl EngineRequest {
     }
 }
 
+/// An active slider override, bound to the declaration it was made against.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SavedParameter {
+    pub value: f64,
+    pub default: f64,
+    pub unit: String,
+    pub provenance: String,
+    pub source: Option<String>,
+    pub label: String,
+}
+
 /// Run a model script and produce geometry, checks and views.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct BuildRequest {
@@ -86,6 +97,8 @@ pub struct BuildRequest {
     pub model_path: String,
     /// Values that override the script's defaults.
     pub params: BTreeMap<String, f64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub saved_parameters: BTreeMap<String, SavedParameter>,
     pub context: EngineContext,
     pub outputs: Outputs,
     pub checks: CheckOptions,

@@ -277,7 +277,7 @@ describe("the stored conversation (after a reload it changed order and lost 'Sto
   const assistant = detail.transcript.find((entry) => entry.role !== "user");
   const runId = assistant?.run_id ?? "";
   const kinds = (items: ReturnType<typeof storedItems>) =>
-    items.map((item) => (item.type === "version" ? `v${item.version.number}` : item.type === "stopped" ? "stopped" : item.entry.role));
+    items.map((item) => (item.type === "version" ? `v${item.version.number}` : item.type === "entry" ? item.entry.role : item.type));
 
   it("puts each version where it arrived in Hotend's text, as the live run did", () => {
     const text = assistant?.text ?? "";

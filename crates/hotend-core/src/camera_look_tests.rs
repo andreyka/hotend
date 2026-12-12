@@ -192,7 +192,11 @@ async fn looks_go_to_the_chosen_model_when_due_and_are_kept_with_their_stills() 
         ..Settings::default()
     };
     settings.camera.enabled = true;
-    assert!(settings.camera.ai_check, "on by default");
+    assert!(
+        !settings.camera.ai_check,
+        "local view alone does not share stills"
+    );
+    settings.camera.ai_check = true;
     assert_eq!(settings.camera.ai_checks_per_print, 5);
     core.settings_set(settings.clone()).await.unwrap();
     let job = handed_off_job(&core);
@@ -345,6 +349,7 @@ async fn a_still_is_kept_while_a_slow_look_is_out_and_the_looks_go_one_at_a_time
         ..Settings::default()
     };
     settings.camera.enabled = true;
+    settings.camera.ai_check = true;
     core.settings_set(settings).await.unwrap();
     let job = handed_off_job(&core);
 

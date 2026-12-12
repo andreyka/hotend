@@ -6,11 +6,10 @@ the readers it uses for files it does not trust (`reference_io`, and the CAD ker
 STEP reader), measures what they hold and compares that with the built solids.
 
 What is compared, per part:
-- STEP: its name, the number of solids, the box and the volume (both exact), and its round
-  holes: diameter, where the axis lies, how long the wall is, and whether it is open at both
-  ends.
-- 3MF: its name, the box and the volume within what the mesh tolerance allows, and whether
-  the surface is closed. The file's unit must be millimetres.
+- STEP: its name, the number of solids, the box, volume and round holes, then whether either
+  body has material outside the other. A through bore must clear its diameter across the part.
+- 3MF: its name, the box and volume within the mesh tolerance, a closed, consistently oriented
+  surface, and the vertices and facets of the design's print mesh. The unit must be mm.
 
 Guarantees: `differences` is empty only when every one of these agrees and nothing is left
 over in either file; each difference is one plain sentence. Wall thickness, fits and clashes
@@ -20,6 +19,7 @@ are not measured again here: the checks of the build measure them on the same so
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +29,7 @@ from .checks.base import ERROR, FAIL, PASS, CheckResult
 from .export import linear_deflection_for, print_mesh, write_3mf, write_step
 from .parts import NamedPart, bbox_json
 from .plate3mf import closed_and_oriented
-from .reference_io import ReferenceFileError, read_reference_file
+from .reference_io import MeshPart, ReferenceFileError, read_reference_file
 
 FOLDER = "readback"
 #: The id of the one row this op reports.
@@ -41,6 +41,8 @@ EXACT_MM = 0.01
 EXACT_VOLUME = 1e-4
 #: Added to the mesher's own tolerance for the box of a meshed part.
 MESH_SLACK_MM = 0.01
+#: Allow the CAD kernel to find the bore wall itself at slightly less than its radius.
+CLEARANCE_EPS_MM = 1e-6
 #: A hole is named when its wall goes round at least this share of a full turn.
 FULL_TURN = 0.98
 MAX_HOLES = 64
@@ -69,15 +71,40 @@ def _covered(spans: list[tuple[float, float]]) -> float:
     return total
 
 
+def _clear_bore(shape: Any, wall: dict, low: float, high: float) -> bool:
+    """Require the entire bore radius from a continuous axis segment to the nearest material.
+    Checking a few points would miss a web or a narrower step anywhere between them."""
+    from build123d import Edge
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+
+    axis = Edge.make_line(tuple(wall["foot"] + wall["direction"] * low),
+                          tuple(wall["foot"] + wall["direction"] * high))
+    query = BRepExtrema_DistShapeShape(shape.wrapped, axis.wrapped)
+    if not query.IsDone() or not math.isfinite(query.Value()):
+        raise ReferenceFileError("could not measure bore clearance")
+    return query.Value() + CLEARANCE_EPS_MM >= wall["diameter"] / 2
+
+
+def _bore_runs(shape: Any, wall: dict, through: bool) -> list[tuple[float, float]]:
+    """Coaxial walls separated by a wider cavity still describe a single bore. Split them
+    where material intervenes, e.g. two blind pockets drilled from opposite sides."""
+    spans = sorted(wall["spans"])
+    runs = [spans[0]]
+    for low, high in spans[1:]:
+        start, end = runs[-1]
+        if through or low <= end + CLEARANCE_EPS_MM or _clear_bore(shape, wall, end, low):
+            runs[-1] = (start, max(end, high))
+        else:
+            runs.append((low, high))
+    return runs
+
+
 def holes(shape: Any) -> list[dict]:
     """The round holes of a solid: concave cylinder walls on one axis that go all the way
-    round. Walls on the same axis with the same diameter are one hole, also where a groove, a
-    slot or the inside of a box lies between them."""
+    round. Report the length of each continuous bore at its nominal diameter."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface
-    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
     from OCP.GeomAbs import GeomAbs_Cylinder
-    from OCP.gp import gp_Pnt
-    from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED
+    from OCP.TopAbs import TopAbs_REVERSED
 
     walls: dict[tuple, dict] = {}
     for solid in shape.solids():
@@ -115,39 +142,46 @@ def holes(shape: Any) -> list[dict]:
                                           "diameter": 2 * cylinder.Radius()})
             wall["turn"] += turn * length
             wall["spans"].append((min(corners), max(corners)))
+    if not walls:
+        return []
+    low, high = _box(shape)
+    center, reach = (low + high) / 2, float(np.linalg.norm(high - low))
     found = []
     for wall in walls.values():
-        low, high = min(s[0] for s in wall["spans"]), max(s[1] for s in wall["spans"])
         walled = _covered(wall["spans"])
         if walled <= 1e-6 or wall["turn"] / walled < FULL_TURN:
             continue
-
-        def open_at(along: float, wall: dict = wall) -> bool:
-            point = wall["foot"] + wall["direction"] * along
-            return not any(
-                BRepClass3d_SolidClassifier(
-                    solid.wrapped, gp_Pnt(*(float(c) for c in point)), 1e-6
-                ).State() == TopAbs_IN
-                for solid in shape.solids()
-            )
-
-        found.append({
-            "diameter": round(float(wall["diameter"]), 3),
-            "axis": [round(float(c), 4) + 0.0 for c in wall["direction"]],
-            "at": [round(float(c), 3) + 0.0 for c in wall["foot"]],
-            "length": round(float(high - low), 3),
-            "through": open_at(low - 0.05) and open_at(high + 0.05),
-        })
-    found.sort(key=lambda h: (h["diameter"], h["axis"], h["at"], h["length"]))
+        # Project the box center onto the axis. A diagonal in either direction takes the
+        # probe clear of the entire part, including material beyond the ends of this wall.
+        mid = float(center @ wall["direction"])
+        through = _clear_bore(shape, wall, mid - reach, mid + reach)
+        for start, end in _bore_runs(shape, wall, through):
+            # The axis foot alone cannot distinguish opposite blind pockets.
+            midpoint = wall["foot"] + wall["direction"] * ((start + end) / 2)
+            found.append({
+                "diameter": round(float(wall["diameter"]), 3),
+                "axis": [round(float(c), 4) + 0.0 for c in wall["direction"]],
+                "at": [round(float(c), 3) + 0.0 for c in wall["foot"]],
+                "center": [round(float(c), 3) + 0.0 for c in midpoint],
+                "length": round(float(end - start), 3),
+                "through": through,
+            })
+    found.sort(key=lambda h: (h["diameter"], h["axis"], h["at"], h["center"], h["length"]))
     return found
 
 
 def _same_hole(a: dict, b: dict) -> bool:
     def numbers(hole: dict) -> list[float]:
-        return [hole["diameter"], *hole["axis"], *hole["at"], hole["length"]]
+        return [hole["diameter"], *hole["axis"], *hole["at"], *hole["center"], hole["length"]]
 
     return a["through"] == b["through"] and all(
         abs(p - q) <= EXACT_MM for p, q in zip(numbers(a), numbers(b), strict=True))
+
+
+def _hole_description(hole: dict) -> str:
+    center = ", ".join(_mm(c) for c in hole["center"])
+    kind = "through hole" if hole["through"] else f"bore {_mm(hole['length'])} mm deep"
+    return f"{_mm(hole['diameter'])} mm {kind} centered at ({center}) mm"
 
 
 def _compare_holes(design: list[dict], read: list[dict], name: str) -> list[str]:
@@ -156,12 +190,10 @@ def _compare_holes(design: list[dict], read: list[dict], name: str) -> list[str]
     for hole in design:
         match = next((other for other in left if _same_hole(hole, other)), None)
         if match is None:
-            said.append(f"STEP: '{name}' has no {_mm(hole['diameter'])} mm hole where the design "
-                        "has one")
+            said.append(f"STEP: '{name}' is missing a {_hole_description(hole)}")
         else:
             left.remove(match)
-    said += [f"STEP: '{name}' has a {_mm(hole['diameter'])} mm hole the design does not have"
-             for hole in left]
+    said += [f"STEP: '{name}' has an unexpected {_hole_description(hole)}" for hole in left]
     return said
 
 
@@ -233,6 +265,28 @@ def _mesh_volume(vertices: np.ndarray, triangles: np.ndarray) -> float:
     return float(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum()) / 6.0
 
 
+def _has_extra_material(body: Any, other: Any) -> bool:
+    """A shifted slot can preserve the box, volume and every round hole. Subtract the
+    other solid without allowing OCCT to modify the inputs. An unsuccessful cut supplies
+    no evidence of equality."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.collections import List_TopoDS_Shape
+    from OCP.TopAbs import TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+
+    left, right = List_TopoDS_Shape(), List_TopoDS_Shape()
+    left.Append(body.wrapped)
+    right.Append(other.wrapped)
+    cut = BRepAlgoAPI_Cut()
+    cut.SetNonDestructive(True)
+    cut.SetArguments(left)
+    cut.SetTools(right)
+    cut.Build()
+    if not cut.IsDone() or cut.Shape().IsNull():
+        raise ReferenceFileError("could not subtract solids")
+    return TopExp_Explorer(cut.Shape(), TopAbs_SOLID).More()
+
+
 def check_step(parts: list[NamedPart], path: Path) -> dict:
     """The STEP file against the design: what it holds and how it differs."""
     try:
@@ -246,6 +300,7 @@ def check_step(parts: list[NamedPart], path: Path) -> dict:
         if shape is None:
             continue
         what = f"STEP: '{part.name}'"
+        before = len(said)
         box, volume = _box(shape), float(shape.volume)
         mine, theirs = holes(part.shape), holes(shape)
         solids = len(shape.solids())
@@ -259,7 +314,24 @@ def check_step(parts: list[NamedPart], path: Path) -> dict:
             part, volume, max(0.01, volume * EXACT_VOLUME),
             lambda shape=shape: _mesh_volume(*print_mesh(shape)), what)
         said += _compare_holes(mine, theirs, part.name)
+        if len(said) != before:
+            continue
+        if not shape.is_valid:
+            said.append(f"{what} is not a valid solid model")
+        elif _has_extra_material(part.shape, shape) or _has_extra_material(shape, part.shape):
+            said.append(f"{what} has material in different places than the design")
     return {"parts": rows, "differences": said}
+
+
+def _same_mesh(shape: Any, mesh: MeshPart) -> bool:
+    """Hotend writes one indexed mesh per part. Check it against an independent tessellation
+    at the print settings. lib3mf stores single-precision coordinates, rounded again in XML.
+    A translated hole can preserve topology, so compare vertex positions as well as indices."""
+    vertices, triangles = print_mesh(shape)
+    if vertices.shape != mesh.vertices.shape or not np.array_equal(triangles, mesh.triangles):
+        return False
+    tolerance = np.minimum(EXACT_MM, 2e-6 + np.abs(vertices) * np.finfo(np.float32).eps)
+    return bool(np.all(np.abs(vertices - mesh.vertices) <= tolerance))
 
 
 def check_3mf(parts: list[NamedPart], path: Path) -> dict:
@@ -273,24 +345,30 @@ def check_3mf(parts: list[NamedPart], path: Path) -> dict:
         said.append(f"3MF: the file is in the unit {read.unit}, not in millimetres")
     said += _names([part.name for part in parts], [item.name for item in read.objects], "3MF")
     by_name = {item.name: item for item in read.objects}
+    if len(by_name) != len(read.objects):
+        said.append("3MF: two parts have the same name")
+    # The reader discards flat facets. Even if the remainder is closed, this export lost data.
+    if any("zero area" in note for note in read.notes):
+        said.append("3MF: the file contains triangles of zero area")
     rows = []
     for part in parts:
         item = by_name.get(part.name)
-        meshes = item.geometry() if item is not None else []
-        if not meshes:
+        if item is None:
             continue
         what = f"3MF: '{part.name}'"
+        meshes = item.geometry()
         box = item.bbox()
-        volume = sum(_mesh_volume(mesh.vertices, mesh.triangles) for mesh in meshes)
-        # The reader leaves out triangles of zero area; without them the edges no longer pair
-        # up, so closedness is then not judged.
-        closed = all(closed_and_oriented(mesh.triangles) for mesh in meshes)
-        if not closed and any("zero area" in note for note in read.notes):
-            closed = None
+        if len(meshes) != 1 or len(item.parts) != 1 or box is None:
+            said.append(f"{what} does not hold exactly one mesh")
+            continue
+        before = len(said)
+        mesh = meshes[0]
+        volume = _mesh_volume(mesh.vertices, mesh.triangles)
+        closed = closed_and_oriented(mesh.triangles)
         rows.append({"name": part.name, "size": _size(box), "volume": round(volume, 3),
-                     "triangles": int(sum(len(mesh.triangles) for mesh in meshes)),
+                     "triangles": len(mesh.triangles),
                      "closed": closed})
-        if closed is False:
+        if not closed:
             said.append(f"{what} is not a closed surface")
         # A flat facet stays within the mesher's tolerance of the curved face it stands for,
         # and a flat face is met exactly, so the two bodies differ by at most that depth over
@@ -299,15 +377,28 @@ def check_3mf(parts: list[NamedPart], path: Path) -> dict:
         said += _compare_box(_box(part.shape), box, depth + MESH_SLACK_MM, what)
         said += _compare_volume(part, volume, depth * _curved_area(part.shape) + 0.01,
                                 lambda volume=volume: volume, what)
+        if len(said) == before and not _same_mesh(part.shape, mesh):
+            said.append(f"{what} differs from the design's print mesh")
     return {"parts": rows, "differences": said}
 
 
-def _sentence(parts: list[NamedPart], said: list[str]) -> str:
+def _checked_file(check: Callable, kind: str, parts: list[NamedPart], path: Path) -> dict:
+    """A kernel failure leaves this file unverified. Still check the other file."""
+    try:
+        return check(parts, path)
+    except Exception as exc:  # noqa: BLE001 - OCCT failures have no common exception type
+        return {"parts": [], "differences": [f"{kind}: geometry could not be checked"],
+                "exception": f"{kind}: {type(exc).__name__}: {str(exc)[:200]}"}
+
+
+def _sentence(parts: list[NamedPart], said: list[str], incomplete: bool) -> str:
     if not said:
         what = "the part" if len(parts) == 1 else f"all {len(parts)} parts"
         return (f"The STEP and 3MF files were read back and match the design: {what}, sizes, "
                 "volume and holes.")
     more = f" ({len(said) - 1} more)" if len(said) > 1 else ""
+    if incomplete:
+        return f"Hotend could not finish checking the exported files. {said[0]}{more}."
     return f"The exported files do not match the design. {said[0]}{more}."
 
 
@@ -323,11 +414,17 @@ def read_back(parts: list[NamedPart], job_dir: Path) -> CheckResult:
 
 def judge(parts: list[NamedPart], step: Path, mesh: Path) -> CheckResult:
     """The row for a STEP and a 3MF file that claim to hold `parts`."""
-    files = {"step": check_step(parts, step), "threemf": check_3mf(parts, mesh)}
+    files = {"step": _checked_file(check_step, "STEP", parts, step),
+             "threemf": _checked_file(check_3mf, "3MF", parts, mesh)}
     said = [line for file in files.values() for line in file["differences"]]
-    return CheckResult(CHECK_ID, FAIL if said else PASS, ERROR, _sentence(parts, said), None, {
+    errors = [file["exception"] for file in files.values() if "exception" in file]
+    data = {
         "step": files["step"]["parts"],
         "threemf": files["threemf"]["parts"],
         "differences": said[:MAX_DIFFERENCES],
         "more_differences": max(0, len(said) - MAX_DIFFERENCES),
-    })
+    }
+    if errors:
+        data.update(could_not_run=True, exception="\n".join(errors))
+    return CheckResult(CHECK_ID, FAIL if said else PASS, ERROR,
+                       _sentence(parts, said, bool(errors)), None, data)

@@ -47,6 +47,12 @@ def _off_axis(point, origin, direction) -> float:
     return math.sqrt(max(_dot(v, v) - along * along, 0.0))
 
 
+def _inward(face, origin, direction) -> bool:
+    offset = _sub(tuple(face.position_at(0.5, 0.5)), origin)
+    normal = tuple(face.normal_at(0.5, 0.5))
+    return _dot(offset, normal) - _dot(offset, direction) * _dot(normal, direction) < 0
+
+
 def holes_in(path: Path) -> list[dict[str, Any]]:
     """Every cylinder-and-cone pair on one axis in the STEP file: `{d_mm, head_mm,
     half_angle_deg, axis (toward the wide end), at (a point of the wide end)}`."""
@@ -59,13 +65,16 @@ def holes_in(path: Path) -> list[dict[str, Any]]:
         kind = surface.GetType()
         if kind == GeomAbs_Cylinder:
             origin, direction = _axis(surface.Cylinder().Axis())
-            cylinders.append((surface.Cylinder().Radius(), origin, direction))
+            # Exterior bosses have the opposite normal to a bore.
+            if _inward(face, origin, direction):
+                cylinders.append((surface.Cylinder().Radius(), origin, direction,
+                                  [tuple(v) for v in face.vertices()]))
         elif kind == GeomAbs_Cone:
             cone = surface.Cone()
             origin, direction = _axis(cone.Axis())
             apex = cone.Apex()
             points = [(v.X, v.Y, v.Z) for v in face.vertices()]
-            if not points:
+            if not points or not _inward(face, origin, direction):
                 continue
             radii = [_off_axis(point, origin, direction) for point in points]
             wide = points[radii.index(max(radii))]
@@ -73,13 +82,21 @@ def holes_in(path: Path) -> list[dict[str, Any]]:
             toward = _sub(wide, (apex.X(), apex.Y(), apex.Z()))
             if _dot(toward, direction) < 0:
                 direction = (-direction[0], -direction[1], -direction[2])
-            cones.append((max(radii), math.degrees(cone.SemiAngle()), origin, direction, wide))
+            # Store the centre of each end, so split faces cannot count twice.
+            narrow = points[radii.index(min(radii))]
+            along = _dot(_sub(wide, origin), direction)
+            center = tuple(a + along * b for a, b in zip(origin, direction, strict=True))
+            cones.append((max(radii), math.degrees(cone.SemiAngle()), origin,
+                          direction, center, narrow, min(radii)))
     found = []
-    for head, half, origin, direction, wide in cones:
-        for radius, c_origin, c_direction in cylinders:
+    for head, half, origin, direction, wide, narrow, throat in cones:
+        for radius, c_origin, c_direction, ends in cylinders:
             if abs(abs(_dot(direction, c_direction)) - 1.0) > 1e-6:
                 continue
             if _off_axis(c_origin, origin, direction) > AXIS_MM:
+                continue
+            if abs(radius - throat) > AXIS_MM or not any(
+                    abs(_dot(_sub(point, narrow), direction)) <= AXIS_MM for point in ends):
                 continue
             found.append({"d_mm": 2 * radius, "head_mm": 2 * head,
                           "half_angle_deg": abs(half), "axis": list(direction),
@@ -102,8 +119,11 @@ def on_one_face(holes: list[dict[str, Any]]) -> int:
     best = 0
     for first in holes:
         axis = first["axis"]
-        same = [hole for hole in holes
-                if _dot(hole["axis"], axis) > 1 - 1e-6
-                and abs(_dot(_sub(hole["at"], first["at"]), axis)) <= PLANE_MM]
+        same = []
+        for hole in holes:
+            if (_dot(hole["axis"], axis) > 1 - 1e-6
+                    and abs(_dot(_sub(hole["at"], first["at"]), axis)) <= PLANE_MM
+                    and all(_off_axis(hole["at"], seen, axis) > AXIS_MM for seen in same)):
+                same.append(hole["at"])
         best = max(best, len(same))
     return best

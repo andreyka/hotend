@@ -190,6 +190,22 @@ def validate_param_specs(raw: Any) -> dict[str, dict]:
     return specs
 
 
+def build_params(specs: dict[str, dict], request: Any) -> Params:
+    """Carry an active size into a compatible rewrite. An explicit edit takes priority.
+
+    Keep this decision identical in the worker and the isolated script process. If a
+    tighter range now excludes an inherited value, report the conflict instead of clamping.
+    """
+    inherited = {
+        name: old.value for name, old in request.saved_parameters.items()
+        if (spec := specs.get(name)) is not None
+        and spec["unit"] == old.unit and spec["default"] == old.default
+        and spec["provenance"] == old.provenance and spec["label"] == old.label
+        and spec.get("source") == old.source
+    }
+    return merge_params(specs, {**inherited, **request.params})
+
+
 def merge_params(specs: dict[str, dict], given: dict[str, Any]) -> Params:
     """Defaults overlaid with the request's values. Raises ValueError naming a bad parameter."""
     values = Params()

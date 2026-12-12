@@ -21,6 +21,7 @@ export type AgentEvent =
   | { type: "tool_start"; name: string; toolCallId: string; note: string | null }
   | { type: "tool_end"; name: string; toolCallId: string; ok: boolean; summary: string }
   | { type: "usage"; toolCalls: number; inputTokens: number; outputTokens: number }
+  | { type: "answer_cut" }
   | { type: "unknown" };
 
 function text(value: Value | undefined): string {
@@ -44,6 +45,8 @@ export function agentEvent(event: Value): AgentEvent {
           : null;
       return { type: "text_delta", text: text(event.text), researchNeeded };
     }
+    case "answer_cut":
+      return { type: "answer_cut" };
     case "thinking":
       return { type: "thinking", text: text(event.text) };
     case "tool_start":

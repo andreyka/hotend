@@ -730,6 +730,13 @@ async fn a_fit_reported_right_proves_its_guesses_for_the_same_print_only() {
         proven_questions(&result, &shown),
         ["camera_fit".to_owned()].into_iter().collect()
     );
+    // Reusing the same name and number for another unit does not carry over a print.
+    let mut changed = result.clone();
+    changed.param_specs.get_mut("cam_w").unwrap().unit = "deg".into();
+    assert!(guesses_with(&changed, &proofs, Some(&context)).1.is_empty());
+    let mut changed = result.clone();
+    changed.checks[0].data["target_sha256"] = json!("another-target");
+    assert!(guesses_with(&changed, &proofs, Some(&context)).1.is_empty());
     // Another width, another material, another calibration table: not proven.
     let wider = f.version(&shell_with(61.0), "pla-generic", None);
     assert!(f.proven(wider).await.is_empty());

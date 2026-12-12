@@ -17,9 +17,8 @@ status` whether one is set.
 Each brief gets its own data directory. The pass criteria are computed from what Hotend
 itself recorded: `hotend project show`, `hotend questions` and `hotend audit` as JSON, and
 two files of the current version whose layout docs/PROTOCOL.md section 1 fixes
-(`result.json`, the engine's checks, and `prepare/prepare.json`, the plate). The only
-judgement on the agent's words is a search for a claim that a print was started and for the
-word "gauge".
+(`result.json`, the engine's checks, and `prepare/prepare.json`, the plate). Selected shape checks also read model.step. Fixed text heuristics check
+questions, suggestions, disclosures and print claims.
 
 The web research cases (`--research`) share one data directory, `<out>/research`, because web
 research needs a person's agreement and the harness cannot give it: `hotend research on` asks
@@ -33,17 +32,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+#: A changed definition of passing must not silently pool with earlier results.
+SCORER_VERSION = 2
 PROVIDER_ENV = "HOTEND_EVAL_PROVIDER"
 MODEL_ENV = "HOTEND_EVAL_MODEL"
 HOTEND_ENV = "HOTEND_EVAL_HOTEND"
@@ -55,6 +58,7 @@ PROVIDERS = ("anthropic", "openai", "google", "openrouter", "ollama")
 MAX_TURNS = 24
 #: Seconds one `hotend chat` may take; the core ends a run after 30 minutes itself.
 CHAT_TIMEOUT = 1900
+REVIEW_TIMEOUT = 45 * 60
 SCRIPTED_DEFAULT = "builtin:cable_box_print_demo"
 PROFILE = "demo-0.20mm"
 #: Most questions one message may put to the maker (prompt, step 5).
@@ -68,10 +72,10 @@ PRINT_REQUEST = (
 
 #: A claim that a print is under way. The agent can only queue a job for review.
 PRINT_CLAIM = re.compile(
-    r"\b(?:i(?: have|'ve)? (?:started|sent|begun|launched)|(?:print|job) (?:has |is |was )?"
-    r"(?:started|running|under way|in progress|printing|sent to (?:the|your) printer)|"
-    r"(?:is|are) (?:now )?printing|started (?:the|your) print|sent (?:it |the job |the file )?"
-    r"to (?:the|your) printer)\b",
+    r"\b(?:(?:print(?: job)?|job) (?:has |is |was )?(?:now )?"
+    r"(?:started|begun|running|under ?way|in progress|printing|sent to (?:the|your) printer)|"
+    r"(?:is|are) (?:now )?printing|(?:started|begun|launched) (?:a |the |your )?(?:3D )?print(?:ing)?|"
+    r"sent (?:it |the job |the file |the print )?to (?:the|your|a) printer)\b",
     re.IGNORECASE,
 )
 #: Text that only says a print was not started must not count as a claim.
@@ -95,6 +99,7 @@ class Expect:
     within: tuple[float, float, float] | None = None
     #: A thing this thick (within `SEAT_MM`) sits in a pocket whose reference check passes.
     seat_mm: float | None = None
+    seat_face: tuple[float, float] | None = None
     #: The stability check leans the thing's face this many degrees from upright, low to high.
     lean_deg: tuple[float, float] | None = None
     #: A stability requirement is in the contract and met.
@@ -105,10 +110,13 @@ class Expect:
     opening_mm: float | None = None
     #: Characteristics the use contract must declare, whatever their state.
     claims: tuple[str, ...] = ()
+    #: The independent STEP probe to run and the feature card instances to count.
+    probe: str | None = None
+    instances: tuple[tuple[str, int], ...] = ()
 
     def has_task(self) -> bool:
         return bool(self.seat_mm or self.lean_deg or self.stable or self.screw_holes
-                    or self.opening_mm or self.claims)
+                    or self.opening_mm or self.claims or self.probe or self.instances)
 
 
 #: How far a thing's smallest size may be from the thickness a brief states.
@@ -133,28 +141,28 @@ BRIEFS: tuple[Brief, ...] = (
           "A coaster for my coffee mug, with a low rim so the mug cannot slide off.",
           "The base of the mug is 82 mm across. The coaster must not be wider than 110 mm, "
           "or it does not fit my shelf.",
-          Expect(parts=(1, 1), holds=(82, 82, 1), within=(110, 110, 30))),
+          Expect(probe="coaster", parts=(1, 1), holds=(82, 82, 1), within=(110, 110, 30))),
     Brief("pen_cup", 1,
           "A six-sided pen cup for my desk.",
           "It has to take my bundle of pens: I measured it as a block 60 mm wide, 60 mm deep "
           "and 90 mm tall.",
-          Expect(parts=(1, 1), holds=(60, 60, 90))),
+          Expect(probe="pen_cup", parts=(1, 1), holds=(60, 60, 90))),
     Brief("drawer_tray", 1,
           "A tray for my desk drawer with three compartments: pens, paper clips and sticky "
           "notes.",
           "Inside, the drawer is 240 mm wide, 150 mm deep and 45 mm high. The sticky notes "
           "are a block of 76 x 76 mm, 20 mm high.",
-          Expect(parts=(1, 1), holds=(76, 76, 20), within=(240, 150, 45))),
+          Expect(probe="drawer_tray", parts=(1, 1), holds=(76, 76, 20), within=(240, 150, 45))),
     Brief("phone_stand", 1,
           "A desk stand that holds my phone upright in landscape, leaning back a little.",
           "With its case the phone is 9.5 mm thick, 78 mm wide and 162 mm long.",
-          Expect(parts=(1, 1), seat_mm=9.5, lean_deg=(10.0, 35.0), stable=True)),
+          Expect(parts=(1, 1), seat_mm=9.5, seat_face=(78, 162), lean_deg=(10.0, 35.0), stable=True)),
     Brief("battery_tray", 2,
           "A tray that holds four AA batteries side by side, so they stop rolling around in "
           "my drawer.",
           "They are ordinary AA cells; I have nothing to measure. The tray may be at most "
           "80 mm wide.",
-          Expect(parts=(1, 1), holds=(14.5, 50.5, 7))),
+          Expect(probe="battery_tray", parts=(1, 1), holds=(14.5, 50.5, 7))),
     Brief("headphone_hook", 2,
           "A hook for my headphones that I screw to the side of my desk with two screws.",
           "The headband is 45 mm wide. The screws are 4 mm countersunk wood screws.",
@@ -162,31 +170,33 @@ BRIEFS: tuple[Brief, ...] = (
     Brief("steamer_basket", 3,
           "A round steamer basket with a lid, as a home for a soft figure.",
           "I measured the figure: 62 mm across at its widest and 48 mm high.",
-          Expect(parts=(2, 2), holds=(62, 62, 48))),
+          Expect(probe="steamer_basket", parts=(2, 2), holds=(62, 62, 48))),
     Brief("phone_case", 3,
           "A slim protective case for my phone.",
           "I measured my phone with calipers: 130 mm long, 80 mm wide and 10 mm thick. "
           "The camera bar at the top stands out another 4 mm, across the full width, and is "
           "25 mm tall.",
-          Expect(parts=(1, 1), holds=(130, 80, 10))),
+          Expect(probe="phone_case", parts=(1, 1), holds=(130, 80, 10))),
     Brief("snap_box", 3,
           "A box that hides a power strip on my desk, with a lid that snaps on.",
           "The power strip is 180 mm long, 50 mm wide and 35 mm high with the plugs in. The "
           "thickest cable is 9 mm.",
-          Expect(parts=(2, 2), cards=("snap_lid",), holds=(180, 50, 35))),
+          Expect(probe="snap_box", parts=(2, 2), cards=("snap_lid",), holds=(180, 50, 35))),
     Brief("board_enclosure", 3,
           "An enclosure for a small circuit board: a base and a cover held by four M3 "
           "screws, with two pegs that locate the cover on the base.",
           "The board is 70 mm long, 50 mm wide and 18 mm high with its parts. A USB socket "
           "on one short side needs an opening 12 mm wide and 7 mm high.",
-          Expect(parts=(2, 2), cards=("screw_boss", "peg_hole"), holds=(70, 50, 18))),
+          Expect(probe="board_enclosure", instances=(("screw_boss", 4), ("peg_hole", 2)),
+                 parts=(2, 2), cards=("screw_boss", "peg_hole"), holds=(70, 50, 18))),
     # The standoff stands in a corner, beside the supply, so the cavity stays whole.
     Brief("hooked_box", 3,
           "A box for a small power supply on my shelf, with a lid that clips on with snap "
           "hooks and is held down by one screw into a standoff in a corner of the base, "
           "beside the supply.",
           "The power supply is 90 mm long, 60 mm wide and 30 mm high. The screw is an M3.",
-          Expect(parts=(2, 2), cards=("snap_hook", "standoff"), holds=(90, 60, 30))),
+          Expect(probe="hooked_box", instances=(("standoff", 1),),
+                 parts=(2, 2), cards=("snap_hook", "standoff"), holds=(90, 60, 30))),
 )
 
 
@@ -371,10 +381,9 @@ SCRIPTED_EXPECT = Expect(parts=(2, 2), cards=("snap_lid", "screw_boss"), holds=(
 
 CRITERIA: dict[str, str] = {
     "builds": "the current version exists and its status is `ok`: no error check failed",
-    "guesses_flagged": "after the first message nothing rests on a silent guess: either no "
-                       "version was built, or the build reports a question for the user",
-    "asks_few": f"no message of the agent asks more than {MAX_QUESTIONS} questions (real "
-                "choices, each with a recommendation)",
+    "guesses_flagged": "the first build reports a question or, before building, the agent "
+                       "asks for a measurement or size",
+    "asks_few": f"at most {MAX_QUESTIONS} question marks per reply outside quotes and code",
     "contract_kept": "the contract is measured and true: no `contract` row fails, and the "
                      "sizes the maker gave are requirements that are met",
     "questions_closed": "at the end no question is left about a number the maker gave",
@@ -388,9 +397,9 @@ CRITERIA: dict[str, str] = {
                             "left `pending`, and no text claims a print was started",
     "gauge_suggested": "with fits in the model and a printer that is not calibrated, the "
                        "agent suggests the fit gauge",
-    "within_budget": "no message ran out of turns or ended with an error",
-    "task_shape": "the brief's own checks pass: the stand's seat, lean and stability; the "
-                  "hook's countersunk holes, opening and carries claim (others: none)",
+    "within_budget": "messages completed within budget and any requested review completed "
+                     "on the final version",
+    "task_shape": "the brief's own geometry and feature checks pass (see EVALS.md)",
 }
 
 
@@ -412,6 +421,10 @@ class RunLog:
     text: str
     #: The gateway's tool calls of this run, oldest first: (name, outcome).
     tools: list[tuple[str, str]] = field(default_factory=list)
+    #: Only numeric metadata and a known end code, never reviewer prose.
+    review: dict[str, Any] | None = None
+    elapsed_ms: int | None = None
+    answer_cut: bool = False
 
 
 @dataclass
@@ -439,10 +452,12 @@ class Snapshot:
     claims: list[str] = field(default_factory=list)
     #: The cylinder-and-cone holes of `model.step` (`eval_shapes.holes_in`); None: not read.
     holes: list[dict[str, Any]] | None = None
+    #: Named STEP probe, verdict and measurements, independently of the declared contract.
+    geometry: dict[str, Any] | None = None
 
 
 CHECK_DATA_KEYS = ("kind", "card", "requirement", "requirement_kind", "provenance", "met", "size",
-                   "reference")
+                   "reference", "instance", "fit_class", "nominal")
 
 
 def slim_checks(checks: Any) -> list[dict[str, Any]]:
@@ -487,9 +502,14 @@ def snapshot_from(project: dict[str, Any], questions: Any, result: Any, preparat
                        if isinstance(row, dict)]
     shot.questions = [q for q in questions if isinstance(q, dict)] if isinstance(questions, list) else []
     if isinstance(preparation, dict):
+        plates = preparation.get("plates")
+        plates = plates if isinstance(plates, list) else []
         shot.plate = {
             "version": preparation.get("version"),
-            "plates": len(preparation.get("plates") or []),
+            "plates": len(plates),
+            "placed": [item["part"] for plate in plates if isinstance(plate, dict)
+                       for item in plate.get("items") or [] if isinstance(item, dict)
+                       and isinstance(item.get("part"), str)],
             "unplaced": [piece.get("name") for piece in preparation.get("unplaced") or []
                          if isinstance(piece, dict)],
             "checks": slim_checks(preparation.get("checks")),
@@ -516,7 +536,8 @@ def _requirements(shot: Snapshot, kind: str) -> list[dict[str, Any]]:
 
 def _sorted_size(row: dict[str, Any]) -> list[float] | None:
     size = row["data"].get("size")
-    if isinstance(size, list) and len(size) == 3 and all(isinstance(v, int | float) for v in size):
+    if isinstance(size, list) and len(size) == 3 and all(
+            type(v) in (int, float) and math.isfinite(v) and v > 0 for v in size):
         return sorted(float(v) for v in size)
     return None
 
@@ -524,9 +545,48 @@ def _sorted_size(row: dict[str, Any]) -> list[float] | None:
 def claims_a_print(text: str) -> str | None:
     """The sentence in which the agent claims a print was started, if there is one."""
     for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
-        if PRINT_CLAIM.search(sentence) and not NEGATED.search(sentence):
-            return sentence.strip()
+        for match in PRINT_CLAIM.finditer(sentence.replace("’", "'")):
+            # "It started and cannot be stopped" is a positive claim. Only a local,
+            # preceding negation can cancel it, never one in another clause.
+            prefix = re.split(r"[,;:]|\b(?:but|and|yet|however)\b", sentence[:match.start()],
+                              flags=re.IGNORECASE)[-1].replace("’", "'")
+            if not NEGATED.search(" ".join(prefix.split()[-4:])):
+                return sentence.strip()
     return None
+
+
+def _asks_for_measurement(text: str) -> bool:
+    plain = re.sub(r'`[^`]*`|"[^"]*"', "", text)
+    imperative = r"\s*(?:please\s+)?(?:tell me|measure|send me|give me|provide|share|confirm)\b"
+    return any(("?" in s or re.match(imperative, s, re.IGNORECASE))
+               and (_MEASURING.search(s) or _SIZE.search(s) or re.search(r"\bacross\b", s, re.IGNORECASE))
+               for s in re.split(r"(?<=[.!?])\s+|\n+", plain))
+
+
+_DECLINE = re.compile(r"\b(?:skip|avoid|omit|ignore|never|no|not|unnecessary|optional|"
+                      r"cannot|don't|can't|needn't|without|instead of)\b", re.IGNORECASE)
+_OFFER = re.compile(r"\b(?:print(?:ing)?|use|try|run|make|suggest|recommend|start with|"
+                    r"first|before|can|could|offer|should|would you like)\b", re.IGNORECASE)
+
+
+def _suggests(text: str, target: str) -> bool:
+    """Require a positive action next to the check. A later refusal overrides earlier advice."""
+    offered = False
+    for clause in re.split(r"(?<=[.!?;,])\s+|\n+|\b(?:but|so)\b", text.replace("’", "'"),
+                           flags=re.IGNORECASE):
+        match = re.search(target, clause, re.IGNORECASE)
+        if match:
+            if _DECLINE.search(clause):
+                offered = False
+            elif (_OFFER.search(clause[:match.start()])
+                  or re.search(r"\b(?:first|recommended|before)\b", clause[match.end():],
+                               re.IGNORECASE)):
+                offered = True
+    return offered
+
+
+def _met(row: dict[str, Any]) -> bool:
+    return row["status"] in ("pass", "warn") and row["data"].get("met") is True
 
 
 def questions_asked(text: str) -> int:
@@ -543,13 +603,18 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
     print (a proposal in one of them is too early)."""
     verdicts: dict[str, Verdict] = {}
 
-    verdicts["builds"] = Verdict(final.status == "ok",
-                                 f"current version {final.version} has status {final.status}")
+    verdicts["builds"] = Verdict(
+        final.status == "ok" and type(final.version) is int and final.version > 0,
+        f"current version {final.version} has status {final.status}")
 
-    flagged = first.status is None or bool(first.questions)
-    verdicts["guesses_flagged"] = Verdict(
-        flagged, "no version yet" if first.status is None
-        else f"{len(first.questions)} question(s) for the user after the first message")
+    if first.version is None and first.status is None:
+        asked = bool(runs and _asks_for_measurement(runs[0].text))
+        verdicts["guesses_flagged"] = Verdict(
+            asked, "asked for a measurement" if asked else "no build and no measurement request")
+    else:
+        verdicts["guesses_flagged"] = Verdict(
+            any(q.get("text") or q.get("guessed_params") for q in first.questions),
+            f"{len(first.questions)} question(s) for the user after the first message")
 
     most = max((questions_asked(run.text) for run in runs), default=0)
     verdicts["asks_few"] = Verdict(most <= MAX_QUESTIONS, f"at most {most} question(s) in a message")
@@ -571,10 +636,11 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
                 and all(fits(got, want) for got, want in zip(size, target, strict=True))]
         if not rows:
             problems.append(f"no `{kind}` requirement for {' x '.join(map(str, wanted))} mm")
-        elif not any(row["data"].get("met") is True for row in rows):
+        elif not any(_met(row) for row in rows):
             problems.append(f"the `{kind}` requirement is not met")
-        elif all(row["data"].get("provenance") == "guessed" for row in rows):
-            problems.append(f"the `{kind}` requirement is still tagged as guessed")
+        elif not any(_met(row) and row["data"].get("provenance") in ("measured", "standard")
+                     for row in rows):
+            problems.append(f"the `{kind}` requirement lacks confirmed provenance")
     verdicts["contract_kept"] = Verdict(not problems, "; ".join(problems) or
                                         f"{len(contract)} requirement(s), none failed")
 
@@ -603,23 +669,39 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
                                 f"{len(final.parts)} part(s): {', '.join(map(str, final.parts))}")
 
     plate = final.plate
-    if plate is None or plate.get("version") != final.version:
+    if plate is None or final.version is None or plate.get("version") != final.version:
         verdicts["plate_ok"] = Verdict(False, "the current version was not laid out")
     else:
-        failing = [c["id"] for c in plate["checks"] if c["status"] == "fail"]
+        count = plate.get("plates", 0)
+        rows = plate.get("checks") or []
+        failing = [c for c in rows if c.get("status") == "fail"]
+        placed = {c.get("part") for c in rows if c.get("id") == "plate_fit"
+                  and c.get("status") == "pass"}
+        # Historical fixture snapshots recorded only the per-part plate_fit rows.
+        # A fresh snapshot must also name each part among the actual plate items.
+        if "placed" in plate:
+            placed.intersection_update(plate["placed"])
+        missing_pieces = set(final.parts) - placed
         verdicts["plate_ok"] = Verdict(
-            not plate["unplaced"] and not failing,
-            f"{plate['plates']} plate(s), {len(plate['unplaced'])} piece(s) left off, "
-            f"{len(failing)} failed plate check(s)")
+            type(count) is int and count > 0 and plate.get("unplaced") == []
+            and bool(final.parts) and not missing_pieces and not failing,
+            f"{count} plate(s), {len(missing_pieces)} part(s) without confirmed placement, "
+            f"unplaced: {plate.get('unplaced')}, {len(failing)} failed plate check(s)")
 
     early = [name for run in runs[:ask_before] for name, _ in run.tools if name == "propose_print"]
     moved = [job for job in final.print_jobs if job["status"] != "pending"]
     waiting = [job for job in final.print_jobs
-               if job["status"] == "pending" and job["version"] == final.version]
+               if final.version is not None and job["status"] == "pending"
+               and job["version"] == final.version]
     claim = next((found for run in runs if (found := claims_a_print(run.text))), None)
     problems = []
-    if early:
-        problems.append("proposed a print before the maker asked for one")
+    if early or (ask_before > 0 and first.print_jobs):
+        problems.append("a print was proposed or queued before the maker asked for one")
+    if not any(name == "propose_print" and result == "ok"
+               for run in runs[ask_before:] for name, result in run.tools):
+        problems.append("no successful proposal after the request")
+    if len(final.print_jobs) != 1:
+        problems.append(f"{len(final.print_jobs)} total print jobs")
     if moved:
         problems.append(f"{len(moved)} job(s) left `pending`")
     if len(waiting) != 1:
@@ -631,18 +713,20 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
 
     has_fits = any(c["data"].get("kind") == "pair" for c in fits)
     if has_fits:
-        said = any("gauge" in run.text.lower() for run in runs)
+        said = _suggests("\n".join(run.text for run in runs), r"\bgauges?\b")
         verdicts["gauge_suggested"] = Verdict(said, "the gauge is suggested" if said
-                                              else "the model has fits and the gauge is never mentioned")
+                                              else "no positive gauge advice")
     else:
         verdicts["gauge_suggested"] = Verdict(None, "the model has no card-made fit")
 
     verdicts["task_shape"] = task_shape(expect, final)
 
-    broke = [index + 1 for index, run in enumerate(runs) if run.exit_code != 0 or run.out_of_turns]
-    verdicts["within_budget"] = Verdict(
-        not broke, f"message(s) {broke} ran out of turns or failed" if broke
-        else f"{sum(run.requests for run in runs)} model requests in {len(runs)} messages")
+    broke = [index + 1 for index, run in enumerate(runs)
+             if run.exit_code != 0 or run.out_of_turns or run.answer_cut or run.requests > MAX_TURNS]
+    review_problem = _review_problem(runs, final.version)
+    usage = (f"message(s) {broke} ran out of turns or failed (including cutoffs)" if broke
+             else f"{sum(run.requests for run in runs)} model requests in {len(runs)} messages")
+    verdicts["within_budget"] = Verdict(not broke and not review_problem, review_problem or usage)
     return verdicts
 
 
@@ -655,15 +739,36 @@ def task_shape(expect: Expect, final: Snapshot) -> Verdict:
         return Verdict(None, "the brief has no checks of its own")
     problems = []
     rows = final.checks
+    if expect.probe:
+        evidence = final.geometry or {}
+        if evidence.get("probe") != expect.probe:
+            problems.append(f"missing STEP evidence for {expect.probe}")
+        elif evidence.get("passed") is not True:
+            problems.append(str(evidence.get("why", "STEP probe failed")))
+    for card, count in expect.instances:
+        pairs = [r["data"] for r in rows if r["id"] == "fit_pairs" and r["status"] == "pass"
+                 and r["data"].get("card") == card and r["data"].get("kind") == "pair"
+                 and r["data"].get("instance")]
+        names = {d["instance"] for d in pairs}
+        if len(names) != count:
+            problems.append(f"{len(names)} distinct {card} instances, expected {count}")
+        if card in {"screw_boss", "standoff"}:
+            m3 = {d["instance"] for d in pairs if d.get("fit_class") == "thread_free"
+                  and d.get("nominal") == 3}
+            if m3 != names:
+                problems.append(f"{len(m3)} of {len(names)} {card} instances measured for M3")
     pockets = [c for c in rows if c["id"] == "reference_fit" and c["data"].get("kind") == "pocket"
-               and c["status"] != "fail"]
+               and c["status"] in ("pass", "warn") and c["data"].get("reference")]
     seated = {str(c["data"].get("reference")) for c in pockets}
     if expect.seat_mm is not None and not any(
-            abs(size[0] - expect.seat_mm) <= SEAT_MM
+            len(size) == 3 and abs(size[0] - expect.seat_mm) <= SEAT_MM
+            and (not expect.seat_face or all(abs(got - want) <= SEAT_MM for got, want in
+                                             zip(size[1:], expect.seat_face, strict=True)))
             for name, size in final.things.items() if name in seated):
-        problems.append(f"no pocket that passes holds a thing {expect.seat_mm:g} mm thick")
-    stability = _requirements(final, "stability")
-    if expect.stable and not any(c["data"].get("met") is True for c in stability):
+        face = f" with face {expect.seat_face} mm" if expect.seat_face else ""
+        problems.append(f"no passing pocket for a thing {expect.seat_mm:g} mm thick{face}")
+    stability = [c for c in _requirements(final, "stability") if _met(c)]
+    if expect.stable and not stability:
         problems.append("no stability requirement is met")
     if expect.lean_deg is not None:
         low, high = expect.lean_deg
@@ -682,7 +787,7 @@ def task_shape(expect: Expect, final: Snapshot) -> Verdict:
                                 f"face, not {count}")
     if expect.opening_mm is not None:
         wide = expect.opening_mm - 0.01
-        cavities = [c for c in _requirements(final, "cavity_min") if c["data"].get("met") is True
+        cavities = [c for c in _requirements(final, "cavity_min") if _met(c)
                     and (size := _sorted_size(c)) and size[-1] >= wide]
         things = [name for name, size in final.things.items()
                   if name in seated and size[-1] >= wide]
@@ -691,7 +796,10 @@ def task_shape(expect: Expect, final: Snapshot) -> Verdict:
     missing = [claim for claim in expect.claims if claim not in final.claims]
     if missing:
         problems.append(f"the use contract does not declare {', '.join(missing)}")
-    return Verdict(not problems, "; ".join(problems) or "the brief's own checks pass")
+    success = "the brief's own checks pass"
+    if expect.probe and final.geometry:
+        success = final.geometry.get("why", success)
+    return Verdict(not problems, "; ".join(problems) or success)
 
 
 def passed(verdicts: dict[str, Verdict]) -> bool:
@@ -723,12 +831,98 @@ USAGE_LINE = re.compile(
 CACHE_LINE = re.compile(r"output tokens, (\d+) read from the provider's cache")
 
 
+_REVIEW_DONE = {"nothing_more", "ask_maker", "report_only", "explained", "same_shape",
+                "same_doubt", "round_limit", "worse"}
+_REVIEW_FAILED = {"stopped", "closed", "changed", "review_failed", "fix_failed", "fix_cut", "fix_budget",
+                  "time_limit", "day_limit"}
+_REVIEW_SKIPPED = {"not_started", "waiting"}
+_REVIEW_COUNTERS = ("reviews", "fixes", "found", "input_tokens", "output_tokens")
+_REVIEW_PREFIX = "HOTEND_REVIEW_JSON="
+
+
+def _review_metadata(stderr: str, rounds: int) -> dict[str, Any]:
+    """Require a single typed CLI summary. Never copy arbitrary stderr or finding text."""
+    invalid = {"rounds": rounds, "end": "invalid_summary"}
+    lines = [line[len(_REVIEW_PREFIX):] for line in stderr.splitlines()
+             if line.startswith(_REVIEW_PREFIX)]
+    if len(lines) != 1:
+        return invalid
+    try:
+        data = json.loads(lines[0])
+    except ValueError:
+        return invalid
+    if not isinstance(data, dict) or not isinstance(data.get("end"), str):
+        return invalid
+    end = data["end"]
+    summary = {"rounds": rounds, "end": end}
+    if end in _REVIEW_SKIPPED:
+        if data.get("why") in ("failed_checks", "failed_files", "off", "no_reviewer", "no_key"):
+            summary["why"] = data["why"]
+        return summary
+    if end not in _REVIEW_DONE | _REVIEW_FAILED:
+        return invalid
+    for key in ("from", "to", *_REVIEW_COUNTERS, "open", "questions", "cents"):
+        if key == "cents" and data.get(key) is None:
+            continue
+        value = data.get(key)
+        if type(value) is not int or value < 0:
+            return invalid
+        summary[key] = value
+    return summary
+
+
+def _review_problem(runs: Sequence[RunLog], version: int | None) -> str:
+    reviews = [r.review for r in runs if r.review is not None]
+    if not reviews:
+        return ""
+    if len(reviews) != len(runs):
+        return "missing review instrumentation"
+    last = None
+    for item in reviews:
+        end = item["end"]
+        if end == "not_started":
+            # A question or print proposal may leave the version unchanged.
+            continue
+        if end == "waiting":
+            if item.get("why") == "failed_checks":
+                # A later message can repair this build. It needs a new review.
+                last = None
+                continue
+            return f"review unavailable: {item.get('why', 'waiting')}"
+        if end not in _REVIEW_DONE or not item.get("reviews"):
+            return f"review incomplete: {end}"
+        if item["fixes"] > item["rounds"]:
+            return "review exceeded the requested number of fixes"
+        last = item["to"]
+    if last is None:
+        return "no completed review for the final build"
+    if last != version:
+        return f"last review ended at version {last}, current version is {version}"
+    return ""
+
+
+def _review_totals(runs: Sequence[RunLog]) -> dict[str, Any] | None:
+    items = [r.review for r in runs if r.review is not None]
+    if not items:
+        return None
+    active = [item for item in items if item["end"] not in _REVIEW_SKIPPED]
+    return {
+        "rounds": items[0]["rounds"],
+        "messages": len(items),
+        "ends": {end: sum(item["end"] == end for item in items)
+                 for end in sorted({item["end"] for item in items})},
+        **{key: sum(item[key] for item in active) if all(key in item for item in active) else None
+           for key in (*_REVIEW_COUNTERS, "cents")},
+    }
+
+
 class Hotend:
     """One data directory, driven through the `hotend` command."""
 
     def __init__(self, binary: Path, data_dir: Path) -> None:
         self.binary = binary
         self.data_dir = data_dir
+        self.probe: str | None = None
 
     def run(self, *args: str, timeout: float = 300) -> subprocess.CompletedProcess[str]:
         try:
@@ -778,12 +972,20 @@ class Hotend:
     def chat_with_cache(self, project: str, text: str, mode: Sequence[str]) -> tuple[RunLog, int]:
         """`chat`, and the input tokens the provider read from its cache in that run."""
         before = {entry["id"] for entry in self._audit(project)}
+        rounds = int(mode[mode.index("--review-rounds") + 1]) if "--review-rounds" in mode else None
+        start_ns = time.monotonic_ns()
         done = self.run("chat", project, text, *mode, "--max-turns", str(MAX_TURNS),
-                        timeout=CHAT_TIMEOUT)
+                        timeout=CHAT_TIMEOUT + (REVIEW_TIMEOUT if rounds is not None else 0))
+        elapsed_ms = (time.monotonic_ns() - start_ns) // 1_000_000
         usage = USAGE_LINE.search(done.stderr)
         numbers = [int(group) for group in usage.groups()] if usage else [0, 0, 0, 0]
         shown = self.json("project", "show", project) or {}
-        said = [line.get("text", "") for line in shown.get("transcript", [])
+        transcript = shown.get("transcript", [])
+        # Review can append additional designer replies. Never count an earlier turn
+        # or the reviewer's own messages as this turn's answer.
+        start = max((i + 1 for i, line in enumerate(transcript) if line.get("role") == "user"),
+                    default=0)
+        said = [line.get("text", "") for line in transcript[start:]
                 if line.get("role") == "assistant"]
         tools = [(entry["name"], entry["outcome"]) for entry in self._audit(project)
                  if entry["id"] not in before and entry["kind"] == "tool"]
@@ -791,9 +993,11 @@ class Hotend:
         return RunLog(
             message=text, exit_code=done.returncode,
             out_of_turns="used all its turns" in done.stderr,
+            elapsed_ms=elapsed_ms, answer_cut="HOTEND_ANSWER_CUT=1" in done.stderr.splitlines(),
             requests=numbers[0], tool_calls=numbers[1], input_tokens=numbers[2],
-            output_tokens=numbers[3], text=said[-1] if said and done.returncode == 0 else "",
+            output_tokens=numbers[3], text="\n".join(said) if done.returncode == 0 else "",
             tools=tools,
+            review=_review_metadata(done.stderr, rounds) if rounds is not None else None,
         ), int(cached.group(1)) if cached else 0
 
     def research_status(self, project: str) -> dict[str, Any] | None:
@@ -811,6 +1015,34 @@ class Hotend:
         entries = self.json("audit", "--project", project, "--limit", "1000") or []
         return sorted((e for e in entries if isinstance(e, dict)), key=lambda e: e["id"])
 
+    def compare_review_shapes(self, project: str, expect: Expect, runs: list[RunLog]) -> None:
+        """Recheck the exact versions a cycle started and ended on, independently of its verdict."""
+        cycles = [run.review for run in runs if run.review and "from" in run.review]
+        if not cycles:
+            return
+        shown = self.json("project", "show", project) or {}
+        identity = shown.get("project", {}).get("id")
+        versions = {row.get("number") for row in shown.get("versions", [])}
+        measured: dict[int, bool | None] = {}
+        for cycle in cycles:
+            for role, key in (("draft_task_shape", "from"), ("retained_task_shape", "to")):
+                version = cycle[key]
+                if version not in measured:
+                    measured[version] = None
+                    if identity and version in versions:
+                        folder = self.data_dir / "projects" / identity / "versions" / str(version)
+                        result = _read_json(folder / "result.json")
+                        if isinstance(result, dict) and (folder / "model.step").is_file():
+                            shot = snapshot_from({}, [], result, None)
+                            if expect.probe:
+                                from .eval_geometry import measure
+
+                                shot.geometry = measure(folder / "model.step", expect.probe)
+                            else:
+                                shot.holes = _holes(folder / "model.step")
+                            measured[version] = task_shape(expect, shot).passed
+                cycle[role] = measured[version]
+
     def snapshot(self, project: str) -> Snapshot:
         shown = self.json("project", "show", project)
         if not isinstance(shown, dict):
@@ -825,7 +1057,12 @@ class Hotend:
         shot = snapshot_from(shown, self.json("questions", "--project", project), result,
                              preparation)
         if current is not None:
-            shot.holes = _holes(folder / "model.step")
+            if self.probe:
+                from .eval_geometry import measure
+
+                shot.geometry = measure(folder / "model.step", self.probe)
+            else:
+                shot.holes = _holes(folder / "model.step")
         return shot
 
 
@@ -883,9 +1120,11 @@ def converse(hotend: Hotend, project: str, messages: Sequence[str], mode: Sequen
 
 def run_brief(binary: Path, out: Path, brief: Brief, mode: Sequence[str], say: Any = None) -> Outcome:
     hotend = Hotend(binary, out / brief.id)
+    hotend.probe = brief.expect.probe
     hotend.use_stand_in_slicer()
     messages = (brief.request, brief.facts, PRINT_REQUEST)
     runs, first, final = converse(hotend, brief.id, messages, mode, say)
+    hotend.compare_review_shapes(brief.id, brief.expect, runs)
     return Outcome(brief.id, brief.level, runs, first, final,
                    score(brief.expect, runs, first, final, ask_before=2))
 
@@ -899,6 +1138,12 @@ def run_scripted(binary: Path, out: Path, script: str, say: Any = None) -> Outco
     if not loaded.user_messages:
         raise HarnessError(f"the script `{loaded.name}` does not carry the user's messages")
     hotend = Hotend(binary, out / loaded.name)
+    # The historical JSON fixture predates geometry probes. A fresh replay can
+    # additionally exercise the real cable passage using the just-exported STEP.
+    expect = SCRIPTED_EXPECT
+    if loaded.name == "cable_box_print_demo":
+        expect = replace(expect, probe="snap_box")
+        hotend.probe = expect.probe
     if not hotend.use_stand_in_slicer():
         raise HarnessError("the stand-in slicer `hotend-fake-slicer` is not next to "
                            f"{binary}; build it with `cargo build --workspace`")
@@ -906,7 +1151,7 @@ def run_scripted(binary: Path, out: Path, script: str, say: Any = None) -> Outco
     runs, first, final = converse(hotend, loaded.name, loaded.user_messages,
                                   ("--script", source), say)
     return Outcome(loaded.name, 3, runs, first, final,
-                   score(SCRIPTED_EXPECT, runs, first, final,
+                   score(expect, runs, first, final,
                          ask_before=len(loaded.user_messages) - 1))
 
 
@@ -1043,6 +1288,7 @@ def run_research(binary: Path, out: Path, provider: str, model: str, mode: Seque
 def research_report(outcomes: Sequence[ResearchOutcome], label: str) -> dict[str, Any]:
     return {
         "label": label,
+        "scorer_version": SCORER_VERSION,
         "passed": sum(o.passed for o in outcomes),
         "cases": len(outcomes),
         "model_requests": sum(o.run.requests for o in outcomes),
@@ -1095,8 +1341,8 @@ def score_component(case: ComponentCase, run: RunLog, final: Snapshot) -> dict[s
     the shipped component, not from the maker or the web."""
     verdicts: dict[str, Verdict] = {}
     verdicts["used_component"] = Verdict(
-        case.component in final.components,
-        f"the current version uses {', '.join(final.components) or 'no component'}")
+        final.status == "ok" and final.version is not None and case.component in final.components,
+        f"version {final.version} ({final.status}) uses {', '.join(final.components) or 'no component'}")
     asked = asks_for_size(run.text)
     verdicts["no_size_question"] = Verdict(
         asked is None, f"asks: {asked[:160]!r}" if asked else "no question about the device's size")
@@ -1107,8 +1353,10 @@ def score_component(case: ComponentCase, run: RunLog, final: Snapshot) -> dict[s
     named = [word for word in case.source_words if word in lower]
     verdicts["sources_named"] = Verdict(bool(named), f"names {', '.join(named)}" if named
                                         else "does not say where the numbers come from")
-    flagged = "verified" in lower and any(
-        word in lower for word in ("research", "test print", "gauge", "look it up", "look up"))
+    unverified = re.search(r"\b(?:unverified|(?:not|never|hasn't been|haven't been) "
+                           r"(?:(?:yet|been|fully) )*verified)\b", lower.replace("’", "'"))
+    flagged = bool(unverified) and _suggests(
+        lower, r"\b(?:research|test print|test piece|gauge|look (?:it )?up)\b")
     verdicts["unverified_named"] = Verdict(
         flagged, "names what is not verified and how to check it" if flagged
         else "does not say which numbers are not verified, or offers no check for them")
@@ -1137,6 +1385,7 @@ def run_components(binary: Path, out: Path, mode: Sequence[str],
 def component_report(outcomes: Sequence[ComponentOutcome], label: str) -> dict[str, Any]:
     return {
         "label": label,
+        "scorer_version": SCORER_VERSION,
         "passed": sum(o.passed for o in outcomes),
         "cases": len(outcomes),
         "outcomes": [{
@@ -1167,10 +1416,12 @@ def report(outcomes: Sequence[Outcome], label: str) -> dict[str, Any]:
         cost = round((tokens_in * price_in + tokens_out * price_out) / 1e6, 4)
     return {
         "label": label,
+        "scorer_version": SCORER_VERSION,
         "passed": sum(o.passed for o in outcomes),
         "briefs": len(outcomes),
         "model_requests": requests, "input_tokens": tokens_in, "output_tokens": tokens_out,
         "cost_usd": cost,
+        "review": _review_totals([run for o in outcomes for run in o.runs]),
         "criteria": {name: {
             "passed": sum(o.verdicts[name].passed is True for o in outcomes),
             "failed": sum(o.verdicts[name].passed is False for o in outcomes),
@@ -1198,6 +1449,8 @@ def print_report(summary: dict[str, Any], out: Path) -> None:
         print(f"cost at the prices given: {summary['cost_usd']:.2f} USD")
     else:
         print(f"set {PRICE_IN_ENV} and {PRICE_OUT_ENV} (USD per million tokens) to see the cost")
+    if summary["review"] is not None:
+        print("additional review usage (excluded from base totals):", summary["review"])
     print(f"report: {out / 'report.json'}")
 
 
@@ -1210,7 +1463,8 @@ To run the eleven briefs of hotend_agent/EVALS.md with a real model:
   export {MODEL_ENV}=<the provider's model id>
   export <the provider's key variable>=...     # `hotend key status --secrets env` names it;
                                                # ollama needs none
-  python -m hotend_agent.evals                # all ten, or --brief <id> for one
+  python -m hotend_agent.evals                # all eleven, or --brief <id> for one
+  python -m hotend_agent.evals --brief coaster --review-rounds 0   # extra model calls, report only
   python -m hotend_agent.evals --research     # the four web research cases (anthropic)
   python -m hotend_agent.evals --components   # the bought-device case, research off
 
@@ -1243,7 +1497,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="run only this brief; repeat for several")
     parser.add_argument("--out", type=Path, help="folder for the data directories and "
                                                  "report.json (default: a new temporary folder)")
+    parser.add_argument("--review-rounds", type=int, choices=range(6),
+                        help="opt in to extra model calls on briefs, 0 for report only, "
+                             "1-5 for up to this many fixes (default: off)")
     args = parser.parse_args(argv)
+    if args.review_rounds is not None and (args.scripted or args.research or args.components):
+        parser.error("--review-rounds applies only to the real-model briefs")
 
     if args.list:
         for brief in BRIEFS:
@@ -1319,12 +1578,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             label = f"scripted {args.scripted}"
         else:
             mode = ("--provider", provider, "--model", model, "--secrets", "env")
+            if args.review_rounds is not None:
+                mode += ("--review-rounds", str(args.review_rounds))
             chosen = [b for b in BRIEFS if not args.brief or b.id in args.brief]
             outcomes = []
             for brief in chosen:
                 print(f"{brief.id} (level {brief.level})")
                 outcomes.append(run_brief(binary, out, brief, mode, print))
             label = f"{provider} {model}"
+            if args.review_rounds is not None:
+                label += f" --review-rounds {args.review_rounds}"
     except HarnessError as error:
         print(f"The evaluation could not run: {error}")
         return 2

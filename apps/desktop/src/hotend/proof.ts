@@ -22,6 +22,8 @@ export type ProofLine = {
   title: string;
   status: CheckStatus;
   icon: ProofIcon;
+  /** At least one applicable check could not give an answer. */
+  incomplete?: boolean;
   /** The window's fixed sentence for a requirement that rests on a guess. */
   fixed: string | null;
   /** What the line found, in the window's words and the result's numbers; null when the title says it all. */
@@ -116,6 +118,8 @@ export type Proof = {
   /** How many guesses there are to measure: `guesses.length`, each guess once. */
   toMeasure: number;
   notes: number;
+  /** Inconclusive checks that need review even though the engine allows preparation. */
+  incomplete: ProofLine[];
   /** Labels of the guessed sizes, in the order of `guesses`. */
   guessedLabels: string[];
   /**
@@ -135,13 +139,15 @@ export type Proof = {
 
 const RANK: Record<CheckStatus, number> = { fail: 0, warn: 1, pass: 2, skipped: 3 };
 
+/** Inapplicable rows are filtered before grouping. Keep the raw status in Details. */
+function incomplete(check: CheckResult): boolean {
+  return check.status === "skipped" || record(check.data).could_not_run === true;
+}
+
 function worst(results: readonly CheckResult[]): CheckStatus {
-  const counted = results.filter((result) => result.status !== "skipped");
-  if (counted.length === 0) return "skipped";
-  return counted.reduce<CheckStatus>(
-    (status, result) => (RANK[result.status] < RANK[status] ? result.status : status),
-    "pass",
-  );
+  if (results.some((result) => result.status === "fail")) return "fail";
+  if (results.some((result) => result.status === "warn" || incomplete(result))) return "warn";
+  return "pass";
 }
 
 function record(value: Value | undefined): Record<string, Value> {
@@ -252,15 +258,14 @@ function firstSentence(message: string, limit = 60): string {
 }
 
 function entriesOf(results: readonly CheckResult[], status: CheckStatus): ProofEntry[] {
-  // What explains the status: the results that are as bad as the line. A passing line
-  // shows everything behind it.
-  const explaining = status === "pass" ? results : results.filter((r) => r.status === status);
+  // Preserve inconclusive results even when another part has a known failure.
+  const explaining = results.filter((r) => status === "pass" || r.status === status || incomplete(r));
   return explaining.map((r) => ({ part: r.part, message: r.message, status: r.status }));
 }
 
 function partsOf(results: readonly CheckResult[], status: CheckStatus): string[] {
   const named = results
-    .filter((r) => status === "pass" || r.status === status)
+    .filter((r) => status === "pass" || r.status === status || incomplete(r))
     .flatMap((r) => (r.part === null ? strings(record(r.data).parts) : [r.part]));
   return [...new Set(named)];
 }
@@ -271,21 +276,20 @@ function iconOf(status: CheckStatus): ProofIcon {
   return status === "pass" ? "ok" : "skipped";
 }
 
-function plainLine(
-  key: string,
-  group: ProofGroupId,
-  results: readonly CheckResult[],
-  passTitle: string,
-  otherTitle: string,
-): ProofLine {
+type LineTitles = { pass: string; other: string; incomplete: string };
+
+function plainLine(key: string, group: ProofGroupId, results: readonly CheckResult[], titles: LineTitles): ProofLine {
   const status = worst(results);
   const failing = status === "fail" ? results.filter((r) => r.status === "fail") : [];
-  const first = failing[0];
+  const measuredFailure = failing.find((r) => !incomplete(r));
+  const first = measuredFailure ?? failing[0];
+  const unchecked = results.some(incomplete);
   const wall = first && first.id === "min_wall" && first.part !== null ? wallSummary(record(first.data), partWords(first.part)) : null;
   return {
     key,
     group,
-    title: status === "pass" || status === "skipped" ? passTitle : otherTitle,
+    title: status === "pass" ? titles.pass : unchecked && !measuredFailure ? titles.incomplete : titles.other,
+    incomplete: unchecked,
     status,
     icon: iconOf(status),
     fixed: null,
@@ -294,30 +298,22 @@ function plainLine(
     unmet: false,
     verdict: null,
     spot: spotOf(first, first?.part ?? null),
-    entries:
-      status === "skipped"
-        ? results.slice(0, 1).map((r) => ({ part: null, message: r.message, status: r.status }))
-        : entriesOf(results, status),
+    entries: entriesOf(results, status),
     guessed: [],
     asksMeasurement: false,
     uncalibrated: false,
-    parts: status === "skipped" ? [] : partsOf(results, status),
+    parts: partsOf(results, status),
   };
 }
 
-const PRINT_LINES: { key: string; ids: string[]; pass: string; other: string }[] = [
-  {
-    key: "solid",
-    ids: ["valid_solid", "manifold", "single_solid_per_part"],
-    pass: S.proof.solid.pass,
-    other: S.proof.solid.other,
-  },
-  { key: "fits_build_volume", ids: ["fits_build_volume"], pass: S.proof.fits.pass, other: S.proof.fits.other },
-  { key: "min_wall", ids: ["min_wall"], pass: S.proof.wall.pass, other: S.proof.wall.other },
-  { key: "overhangs", ids: ["overhangs"], pass: S.proof.overhangs.pass, other: S.proof.overhangs.other },
-  { key: "bed_contact", ids: ["bed_contact"], pass: S.proof.bed.pass, other: S.proof.bed.other },
-  { key: "exported_files", ids: ["exported_files"], pass: S.proof.files.pass, other: S.proof.files.other },
-  { key: "small_features", ids: ["small_features"], pass: S.proof.small.pass, other: S.proof.small.other },
+const PRINT_LINES = [
+  { key: "solid", ids: ["valid_solid", "manifold", "single_solid_per_part"], titles: S.proof.solid },
+  { key: "fits_build_volume", ids: ["fits_build_volume"], titles: S.proof.fits },
+  { key: "min_wall", ids: ["min_wall"], titles: S.proof.wall },
+  { key: "overhangs", ids: ["overhangs"], titles: S.proof.overhangs },
+  { key: "bed_contact", ids: ["bed_contact"], titles: S.proof.bed },
+  { key: "exported_files", ids: ["exported_files"], titles: S.proof.files },
+  { key: "small_features", ids: ["small_features"], titles: S.proof.small },
 ];
 
 const KNOWN = new Set([
@@ -355,7 +351,9 @@ function contractLine(result: CheckResult, specs: Record<string, ParamSpec>): Pr
             : kind === "fit"
               ? S.proof.contract.fit(first, second, card ? cardWords(card).toLowerCase() : null)
               : firstSentence(readable(result.message));
-  let icon = iconOf(result.status);
+  const status = worst([result]);
+  const unchecked = incomplete(result);
+  let icon = iconOf(status);
   let fixed: string | null = null;
   let asksMeasurement = false;
   // Not met is not met, whoever the number came from: measuring the thing will not
@@ -388,13 +386,14 @@ function contractLine(result: CheckResult, specs: Record<string, ParamSpec>): Pr
   return {
     key: `contract:${requirement}`,
     group: "must",
-    title,
-    status: result.status,
+    title: unchecked ? S.proof.incompleteTitle(title) : title,
+    incomplete: unchecked,
+    status,
     icon,
     fixed,
-    summary:
-      contractSummary(kind, data, first) ??
-      (result.status === "fail" || unmet ? engineSentence(result.message) : null),
+    summary: unchecked
+      ? engineSentence(result.message)
+      : contractSummary(kind, data, first) ?? (result.status === "fail" || unmet ? engineSentence(result.message) : null),
     entries: [{ part: null, message: result.message, status: result.status }],
     guessed,
     asksMeasurement,
@@ -422,33 +421,17 @@ function fitLines(results: readonly CheckResult[]): ProofLine[] {
     else others.push(result);
   }
   for (const [instance, group] of instances) {
-    const status = worst(group);
     const name = instanceWords(instance, text(record(group[0]?.data).card));
     const joints = group.filter((r) => record(r.data).kind === "joint");
-    const jointFails = joints.some((r) => r.status === "fail");
-    lines.push({
-      key: `fit:${instance}`,
-      group: "fit",
-      title:
-        status === "pass" || status === "skipped"
-          ? S.proof.card.pass(name)
-          : jointFails
-            ? S.proof.card.joint(name)
-            : S.proof.card.off(name),
-      status,
-      icon: iconOf(status),
-      fixed: null,
-      summary: status === "fail" ? engineSentence(group.find((r) => r.status === "fail")?.message ?? "") : null,
-      unmet: false,
-      verdict: null,
-      spot: null,
-      // A passing card shows how it goes together; its clearances are summed up in the title.
-      entries: status === "pass" ? entriesOf(joints.length > 0 ? joints : group.slice(0, 1), "pass") : entriesOf(group, status),
-      guessed: [],
-      asksMeasurement: false,
-      uncalibrated: false,
-      parts: partsOf(group, status),
+    const jointFails = joints.some((r) => r.status === "fail" && !incomplete(r));
+    const line = plainLine(`fit:${instance}`, "fit", group, {
+      pass: S.proof.card.pass(name),
+      other: jointFails ? S.proof.card.joint(name) : S.proof.card.off(name),
+      incomplete: S.proof.incompleteTitle(name),
     });
+    // A passing card shows how it goes together. Its title sums up the clearances.
+    if (line.status === "pass") line.entries = entriesOf(joints.length > 0 ? joints : group.slice(0, 1), "pass");
+    lines.push(line);
   }
   others.forEach((result, index) => {
     const kind = text(record(result.data).kind);
@@ -465,7 +448,7 @@ function fitLines(results: readonly CheckResult[]): ProofLine[] {
                 ? S.proof.fitFinding.undeclared
                 : firstSentence(readable(result.message));
     lines.push({
-      ...plainLine(`fit:${kind || "other"}:${index}`, "fit", [result], title, title),
+      ...plainLine(`fit:${kind || "other"}:${index}`, "fit", [result], { pass: title, other: title, incomplete: S.proof.fitIncomplete }),
       uncalibrated: kind === "robustness" && result.status !== "pass",
       ...(kind === "robustness" && Array.isArray(record(result.data).unproven)
         ? { unsure: (record(result.data).unproven as unknown[]).length }
@@ -710,12 +693,17 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
   );
   const must = contract.map((check) => provenLine(contractLine(check, specs), proven));
 
-  const collide = byId(["parts_do_not_intersect"]);
+  // No second part, no declared fits. The engine emits empty skipped placeholders
+  // in those cases. Unmeasured fits carry data.declared, data.kind or an instance.
+  const collide = byId(["parts_do_not_intersect"]).filter(
+    (check) => check.status !== "skipped" || (result?.parts?.length ?? 0) > 1,
+  );
+  const pairs = byId(["fit_pairs"]).filter(
+    (check) => check.status !== "skipped" || check.part !== null || Object.keys(record(check.data)).length > 0,
+  );
   const fit = [
-    ...(collide.length > 0
-      ? [plainLine("parts_do_not_intersect", "fit", collide, S.proof.collide.pass, S.proof.collide.other)]
-      : []),
-    ...fitLines(byId(["fit_pairs"])),
+    ...(collide.length > 0 ? [plainLine("parts_do_not_intersect", "fit", collide, S.proof.collide)] : []),
+    ...fitLines(pairs),
   ];
 
   // A wall the model promised and the printer needs is one measurement: where a
@@ -735,8 +723,8 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
     const results = all.filter((check) => !repeats(check));
     if (results.length === 0) return [];
     // Folded away entirely when nothing but the repeated failure is wrong.
-    if (results.length < all.length && worst(results) !== "fail") return [];
-    return [plainLine(line.key, "prints", results, line.pass, line.other)];
+    if (results.length < all.length && worst(results) === "pass") return [];
+    return [plainLine(line.key, "prints", results, line.titles)];
   });
   checks
     .filter((check) => !KNOWN.has(check.id))
@@ -747,7 +735,9 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
         return;
       }
       const title = firstSentence(readable(check.message));
-      prints.push(plainLine(`other:${check.id}:${index}`, "prints", [check], title, title));
+      prints.push(plainLine(`other:${check.id}:${index}`, "prints", [check], {
+        pass: title, other: title, incomplete: S.proof.incompleteTitle(cardWords(check.id)),
+      }));
     });
 
   // What the product is for heads "Must do" for every version that was built.
@@ -775,6 +765,7 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
     blocking: failing.filter((line) => line.key !== "exported_files").length,
     toMeasure: guesses.length,
     notes: notes.length,
+    incomplete: lines.filter((line) => line.incomplete && line.status !== "fail"),
     guessedLabels: guesses.filter((guess) => guess.param !== null).map((guess) => guess.label),
     guesses,
     firstProblem: problems[0] ?? null,
@@ -784,6 +775,17 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
   };
 }
 
+/** An orientation chosen in Prepare can have its own inconclusive check. */
+export function reviewChecks(proof: Proof, layout: readonly CheckResult[] = []): string[] {
+  const notes = new Set(proof.incomplete.map((line) => line.title));
+  if (proof.shown === 0) notes.add(S.proof.noChecks);
+  for (const check of layout.filter(incomplete)) {
+    const what = PRINT_LINES.find((line) => line.ids.includes(check.id))?.titles.incomplete ?? S.proof.incompleteTitle(cardWords(check.id));
+    notes.add(what);
+  }
+  return [...notes];
+}
+
 export type VerdictKind = "none" | "problems" | "measure" | "notes" | "ready";
 
 /** Worst first: problems, then numbers to measure, then notes, then ready (5.1). */
@@ -791,7 +793,7 @@ export function verdictKind(proof: Proof, hasVersion: boolean): VerdictKind {
   if (!hasVersion) return "none";
   if (proof.problems > 0) return "problems";
   if (proof.toMeasure > 0) return "measure";
-  return proof.notes > 0 ? "notes" : "ready";
+  return proof.shown === 0 || proof.notes > 0 ? "notes" : "ready";
 }
 
 /** The status line of a project card and of a first version's marker (4.2). */
@@ -803,6 +805,8 @@ export function statusLine(proof: Proof): { kind: VerdictKind; text: string } {
     case "measure":
       return { kind, text: S.card.toMeasure(proof.toMeasure) };
     case "notes":
+      if (proof.shown === 0) return { kind, text: S.proof.noChecks };
+      if (proof.incomplete.length > 0) return { kind, text: S.proof.incomplete };
       return { kind, text: S.card.notes(proof.notes) };
     default:
       return { kind, text: S.card.ready };

@@ -113,7 +113,7 @@ function Ai() {
               label={H.ai.effort}
               stepper
               min={1}
-              max={200}
+              max={100}
               step={1}
               value={settings.max_turns}
               onValueCommitted={(turns) => {

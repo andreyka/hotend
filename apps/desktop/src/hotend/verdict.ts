@@ -6,7 +6,7 @@ import type { PreviewsMode, PrintJob } from "@/lib/core";
 import { currentOf } from "./chats";
 import { clock, duration, sized, weight } from "./format";
 import { handoffDetail } from "./handoff";
-import { proofOf, verdictKind, type Proof } from "./proof";
+import { proofOf, reviewChecks, verdictKind, type Proof } from "./proof";
 import { workLine } from "./run";
 import { ACTIVE_JOB, currentSlice, newestJob, slicedBeforePreviews, slicedPlate, versionOf, type HotendState } from "./store";
 import { S } from "./strings";
@@ -201,6 +201,17 @@ export function designVerdict(input: VerdictInput): Verdict | null {
     };
   }
   if (kind === "notes") {
+    if (proof.shown === 0) return { icon: "note", sentence: S.proof.noChecks, about: "note" };
+    const incomplete = proof.incomplete[0];
+    if (incomplete) {
+      return {
+        icon: "note",
+        sentence: proof.incomplete.length === 1 ? incomplete.title : S.proof.incomplete,
+        primary: { label: S.verdict.reviewChecks, action: { do: "read-note" } },
+        quiet: { label: S.verdict.prepareAnyway, action: { do: "go", stage: "prepare" } },
+        about: "note",
+      };
+    }
     return {
       icon: "note",
       sentence: S.verdict.readyNotes(proof.notes),
@@ -282,11 +293,12 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
   if (input.slice && !sliceNow && input.slice.record.version === number) {
     return { icon: "note", sentence: S.verdict.changed, primary: { label: S.verdict.sliceAgain, action: { do: "slice" } } };
   }
+  const checks = reviewChecks(proof, input.preparation?.checks);
   if (!sliceNow) {
     const plates = input.preparation?.plates.length ?? 1;
     return {
-      icon: "ok",
-      sentence: plates <= 1 ? S.verdict.fitsOne : S.verdict.fitsMany(plates, input.plate),
+      icon: checks.length > 0 ? "note" : "ok",
+      sentence: checks[0] ?? (plates <= 1 ? S.verdict.fitsOne : S.verdict.fitsMany(plates, input.plate)),
       primary: { label: S.verdict.slice, action: { do: "slice" } },
     };
   }
@@ -302,12 +314,13 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
   }
   const totals = sliceTotals(input);
   const rough = standInSlice(sliceNow);
+  const icon = rough ? "sim" : checks.length > 0 ? "note" : "ok";
   const piece = sliceNow.record.job.test_piece;
   if (piece) {
     // A test piece is in view: its review, and the way back to the whole part: its current
     // slice when the core holds one (shown, not sliced again), else a slice of it.
     return {
-      icon: rough ? "sim" : "ok",
+      icon,
       sentence: S.verdict.slicedTestPiece(piece.label, totals?.time ?? "", totals?.grams ?? "", rough),
       primary: { label: S.verdict.review, action: { do: "go", stage: "print" } },
       quiet: input.wholeSlice
@@ -319,7 +332,7 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
   // offers one (much cheaper than the whole print); ignoring it prints as always.
   const offer = sliceNow.test_piece_offer;
   return {
-    icon: rough ? "sim" : "ok",
+    icon,
     sentence:
       plates.count > 1
         ? S.verdict.slicedPlate(plates.sliced, plates.count, totals?.time ?? "", totals?.grams ?? "", rough)
@@ -448,7 +461,7 @@ export function stageMarks(input: VerdictInput): Record<Stage, Mark> {
   else if ((input.preparation?.unplaced.length ?? 0) > 0 || (input.sliceError && !noSlicer(input))) prepare = "problem";
   else if (input.slice && !sliceNow && input.slice.record.version === number) prepare = "attention";
   // With several plates one slice is one plate of them: the others are still to do.
-  else if (sliceNow) prepare = platesOf(input).count > 1 ? "attention" : "done";
+  else if (sliceNow) prepare = platesOf(input).count > 1 || reviewChecks(proof, input.preparation?.checks).length > 0 ? "attention" : "done";
 
   let print: Mark = "none";
   const newest = newestJob(input.jobs);

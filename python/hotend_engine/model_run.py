@@ -84,7 +84,7 @@ def run(job_dir: Path) -> int:
         raise BadRequest("the model process only serves the build and sweep ops")
 
     from .context import make_context, resolve_inside
-    from .model import StdoutCapture, load_model, merge_params, rule_error, run_build
+    from .model import StdoutCapture, build_params, load_model, rule_error, run_build
 
     timings: dict[str, float] = {}
     record: dict = {
@@ -95,7 +95,7 @@ def run(job_dir: Path) -> int:
     try:
         model = load_model(resolve_inside(job_dir, request.model_path, "model_path"))
         try:
-            params = merge_params(model.param_specs, request.params)
+            params = build_params(model.param_specs, request)
         except ValueError as exc:
             raise rule_error(model, "ParameterError", str(exc), model.params_line) from None
 

@@ -412,7 +412,10 @@ exchange is through open formats. The rules are section 9 of `docs/IMPLEMENTATIO
 
 Not built yet, in rough order: the calibration wizard and the print ledger; colour; control of a real
 printer over the LAN; in-app hand editing and STEP import; mesh import and the Blender worker;
-hand-editing connectors; PrusaLink; installers for Windows, macOS and Linux.
+hand-editing connectors, PrusaLink, and installers for macOS and Linux.
+
+The v0.1.0 Windows x64 pre-release installs a WSL2 distribution and uses the Linux sandbox.
+A native Windows sandbox, upgrade testing and a signed installer remain future work.
 
 ## Risks
 

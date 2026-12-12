@@ -201,6 +201,15 @@ def test_unverified_numbers_become_questions_only_for_what_the_model_relies_on()
         {"id": "sample_phone", "features": ["camera_plateau", "side_button", "volume_down", "volume_up"]}]
 
 
+def test_rear_camera_clearance_does_not_establish_lens_protection():
+    phone = use_component(fit.resolver_for(context(material=TPU)), "sample_phone")
+    assert phone.questions() == []
+    phone.feature("rear_camera")
+    guards = [q for q in phone.questions() if q["requirement"] == "sample_phone_lens_guard"]
+    assert len(guards) == 1 and "protect" in guards[0]["text"]
+    assert "glass" in guards[0]["text"] and "table" in guards[0]["text"]
+
+
 BEFORE_ZONES = json.loads(
     (Path(__file__).parent / "openings_before_clear_zone.json").read_text(encoding="utf-8"))["openings"]
 

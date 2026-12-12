@@ -47,7 +47,11 @@ impl Inner {
         let (project, number) = (project_id.to_owned(), version.number);
         let task = tokio::spawn(async move {
             match modeler.version_detail(&project, number) {
-                Ok(detail) if detail.files.is_none() => {}
+                Ok(detail)
+                    if detail
+                        .files
+                        .as_ref()
+                        .is_none_or(|row| row.data["could_not_run"] == true) => {}
                 _ => return,
             }
             tokio::time::sleep(SETTLE).await;

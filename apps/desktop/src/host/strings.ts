@@ -89,8 +89,9 @@ export const H = {
     thinkingLevelNotForModel: "This model does not take this level, so it is not sent and the provider's default applies.",
     thinkingNotForProvider: "Not sent: Hotend sends effort only to Anthropic models. This provider uses its own default.",
     effort: "Work limit",
-    effortUnit: "steps per message",
-    effortNote: (steps: number) => `Hotend stops after ${steps} steps per message. A step is one thing Hotend does: writing the model, checking it, looking at it. More steps cost more.`,
+    effortUnit: "AI requests per message",
+    effortNote: (requests: number) =>
+      `Hotend can make up to ${requests} AI ${requests === 1 ? "request" : "requests"} per message. One request can lead to several tool steps. More requests can cost more.`,
     sends: (provider: string) =>
       `Hotend sends your messages, the model's code, what Hotend's tools answer (checks, measurements, print settings, slices, what the code prints) and pictures of the part to ${provider}, using your key. With web research on, search words and page addresses also go to the search service you chose. If you set up a printer, its status is read over your network.`,
     sendsOllama:
@@ -267,18 +268,19 @@ export const H = {
     use: "Use the printer's camera",
     liveView:
       "The printer must offer its camera's live view to your local network: that is a setting on the printer itself. When it is off, a picture fails with a line saying the camera did not answer.",
-    room: "The pictures can show part of the room around the printer. They stay on this computer, in Hotend's data folder under camera, one folder per print; delete them below a print, or remove that folder.",
+    room: "Pictures can show the room around the printer. Hotend stores a local copy for each print in its camera folder. You can delete local copies below the print.",
     off: "Off. Hotend takes no pictures.",
-    on: "On. During a print Hotend followed, it takes a picture after the first layer, now and then while it prints, at the last layer and at the end, and keeps them with the print on this computer.",
-    aiCheck: "AI check of the pictures",
-    aiOn: (provider: string, model: string, count: number) =>
-      `On: during a print, up to ${count} of the pictures go to ${provider} (${model}) for a look. Its reading is a note for you; Hotend never acts on it.`,
-    aiNoModel: "On, but no AI model is chosen: nothing is sent until you choose one in Settings, AI model.",
-    aiOff: "Off: the pictures stay on this computer and go to no one.",
-    aiNoPictures: "The chosen AI model's provider takes no pictures in Hotend: nothing is sent.",
-    aiSees:
-      "A look sends one picture, drawn again at most 1024 pixels on its long side (smaller when it would be over 2 MB); the look at the end adds one more of up to nine earlier pictures, three by three.",
-    checks: "Looks per print",
+    on: "On. Hotend saves pictures on this computer after the first layer, during the print, at the last layer and at the end. Sending pictures for AI checks is optional.",
+    aiCheck: "Send pictures to the AI provider for checks",
+    aiSharing: (provider: string, model: string, count: number) =>
+      `When enabled, Hotend sends one picture per check to the selected provider, currently ${provider} (${model}). Each print gets up to ${count} checks. The last check can also send a grid of up to nine earlier pictures. Deleting local copies cannot recall pictures already sent.`,
+    aiSize: "Hotend resizes each picture to at most 1024 pixels on its long side and reduces it further if it exceeds 2 MB.",
+    aiUnknown: "Picture support and cost are unavailable for this model.",
+    aiOn: "On. The AI can flag problems for you to review. It never controls the print.",
+    aiNoModel: "Choose an AI model in Settings before enabling picture checks. No pictures are being sent.",
+    aiOff: "Off. Hotend keeps camera pictures on this computer.",
+    aiNoPictures: "This provider cannot check pictures in Hotend. No pictures are being sent.",
+    checks: "Checks per print",
     decoder: "Video decoder",
     notFetched:
       "Not fetched yet. The camera sends video, and Hotend reads one picture of it with Cisco's OpenH264 decoder, which each person fetches from Cisco.",
@@ -299,7 +301,7 @@ export const H = {
     taken: (time: string) => `Taken at ${time}. Shown here only; kept nowhere and sent nowhere.`,
     needsDecoder: "A picture needs the video decoder.",
     needsPrinter: "Link the printer above first: Hotend uses the camera only while it reads the printer's status.",
-    offer: "Hotend can look at your prints through the printer's camera and tell you when something looks wrong.",
+    offer: "Watch prints through the printer's camera. You can also choose to send pictures to your AI provider for checks.",
     setUp: "Set up the camera",
     notNow: "Not now",
     pictures: "Camera pictures",

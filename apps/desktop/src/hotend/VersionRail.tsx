@@ -135,6 +135,7 @@ function Card({
           {diff.nowFails.length > 0 ? (
             <p className="t-ui text-app-fail">{S.marker.nowFails(diff.nowFails.join(", "))}</p>
           ) : null}
+          {diff.incomplete.length > 0 ? <p className="t-ui text-app-text">{diff.incomplete.join(", ")}</p> : null}
           {diff.nowPasses.length > 0 ? (
             <p className="t-ui text-app-text">{S.marker.nowPasses(diff.nowPasses.join(", "))}</p>
           ) : null}

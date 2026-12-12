@@ -87,7 +87,7 @@ function Line({
       data-key={line.key}
       data-status={line.status}
       data-standing={line.unmet ? "problem" : undefined}
-      data-scroll={failing ? "problem" : line.icon === "note" && !skipped ? "note" : undefined}
+      data-scroll={failing ? "problem" : line.incomplete ? "incomplete" : line.icon === "note" && !skipped ? "note" : undefined}
     >
       <button
         type="button"

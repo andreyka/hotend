@@ -250,6 +250,27 @@ describe("Set up Hotend", () => {
     expect(screen.getByTestId("home")).toBeTruthy();
   });
 
+  it("limits the number of AI requests per message to the core's maximum of 100", async () => {
+    const { client, calls } = await firstStart();
+    await open(client);
+    await saveAiKey();
+    await act(async () => {
+      window.location.hash = "#/settings/ai";
+      await settled();
+      await settled();
+    });
+    const field = screen.getByLabelText<HTMLInputElement>(H.ai.effort);
+    await act(async () => {
+      fireEvent.focus(field);
+      fireEvent.change(field, { target: { value: "150" } });
+      fireEvent.blur(field);
+      await settled();
+    });
+    expect(calls.settings_set.mock.calls.at(-1)?.[0].max_turns).toBe(100);
+    expect(field.value).toBe("100");
+    expect(screen.getByTestId("work-limit-note").textContent).toContain("100 AI requests per message");
+  });
+
   it("opens again from Settings, and that changes no setting", async () => {
     const { client, calls } = await firstStart();
     await open(client);

@@ -617,7 +617,7 @@ struct SettingsSet {
     #[arg(long, value_enum)]
     effort: Option<EffortArg>,
     /// Most model turns one message may use.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=200))]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
     max_turns: Option<u32>,
     /// The design reviewer, when it is not the designer's own model: its provider. The
     /// reviewer's provider receives your own messages, the measured numbers and pictures of
@@ -848,8 +848,12 @@ struct ChatArgs {
     #[command(flatten)]
     secrets: SecretsOpt,
     /// Most model turns this message may use.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=200))]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
     max_turns: Option<u32>,
+    /// Run desktop review after a new design. 0 reports only, 1–5 allow fixes.
+    /// Sends design context to the configured reviewer and may incur charges.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(0..=5), conflicts_with = "script")]
+    review_rounds: Option<u32>,
     /// Development only: replay a written conversation (`builtin:<name>` or a file) instead
     /// of asking a model. No key is used and nothing is sent.
     #[arg(long, hide = true, value_name = "SCRIPT", conflicts_with_all = ["provider", "model"])]
@@ -1120,6 +1124,24 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
     use clap::CommandFactory;
+
+    #[test]
+    fn chat_limits_and_review_are_explicit() {
+        let parse = |extra: &[&str]| {
+            Cli::try_parse_from(
+                ["hotend", "chat", "p", "hi"]
+                    .into_iter()
+                    .chain(extra.iter().copied()),
+            )
+        };
+        for count in ["0", "3", "5"] {
+            assert!(parse(&["--review-rounds", count]).is_ok());
+        }
+        assert!(parse(&["--review-rounds", "6"]).is_err());
+        assert!(parse(&["--max-turns", "101"]).is_err());
+        assert!(parse(&["--max-turns", "100"]).is_ok());
+        assert!(parse(&["--script", "builtin:test", "--review-rounds", "1"]).is_err());
+    }
 
     #[test]
     fn the_command_line_definition_is_consistent() {

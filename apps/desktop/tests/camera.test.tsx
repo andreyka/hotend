@@ -51,33 +51,58 @@ function actions(overrides: Partial<CameraCardActions> = {}): CameraCardActions 
 const PROVIDER = { kind: "anthropic" as const, model: "claude-opus-5-5" };
 
 describe("the camera card", () => {
-  it("is off by default with the AI check on, and shows where pictures go once switched on", () => {
-    expect(OFF).toEqual({ enabled: false, ai_check: true, ai_checks_per_print: 5, offer_dismissed: false });
+  it("keeps capture local until a separate opt-in that names the destination, scope and cost", async () => {
+    expect(OFF).toEqual({ enabled: false, ai_check: false, ai_checks_per_print: 5, offer_dismissed: false });
     const act = actions();
-    const { rerender } = render(<CameraCardView camera={OFF} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />);
+    const view = (camera: CameraSettings) => (
+      <CameraCardView camera={camera} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />
+    );
+    // Older settings could leave the AI flag on when the camera was off.
+    const { rerender } = render(view({ ...OFF, ai_check: true }));
     expect(screen.getByTestId("camera-state").textContent).toBe(H.camera.off);
     expect(screen.queryByTestId("camera-ai")).toBeNull();
     expect(screen.queryByTestId("camera-notes")).toBeNull();
     expect(screen.queryByTestId("camera-take")).toBeNull();
     fireEvent.click(screen.getByTestId("camera-switch"));
-    expect(act.change).toHaveBeenCalledWith({ ...OFF, enabled: true });
-    rerender(<CameraCardView camera={{ ...OFF, enabled: true }} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />);
-    expect(screen.getByTestId("camera-ai-state").textContent).toBe(H.camera.aiOn("Anthropic", "claude-opus-5-5", 5));
-    // What a look costs and what it sees, from the core; a provider without pictures sends none.
-    expect(screen.getByTestId("camera-ai-cost").textContent).toBe(decoder("not_fetched").look_cost + H.camera.aiSees);
-    rerender(
-      <CameraCardView camera={{ ...OFF, enabled: true }} decoder={{ ...decoder("not_fetched"), look_cost: null }} provider={PROVIDER} linked actions={act} />,
-    );
-    expect(screen.getByTestId("camera-ai-no-pictures").textContent).toBe(H.camera.aiNoPictures);
-    expect(screen.queryByTestId("camera-ai-cost")).toBeNull();
-    // Switched on: the printer must offer its live view, and the pictures may show the room.
+    const local = { ...OFF, enabled: true };
+    await waitFor(() => expect(act.change).toHaveBeenCalledWith(local));
+    rerender(view(local));
     expect(screen.getByTestId("camera-notes").textContent).toBe(H.camera.liveView + H.camera.room);
-    rerender(<CameraCardView camera={{ ...OFF, enabled: true }} decoder={decoder("not_fetched")} provider={null} linked actions={act} />);
-    expect(screen.getByTestId("camera-ai-state").textContent).toBe(H.camera.aiNoModel);
-    rerender(
-      <CameraCardView camera={{ ...OFF, enabled: true, ai_check: false }} decoder={decoder("not_fetched")} provider={PROVIDER} linked actions={act} />,
-    );
     expect(screen.getByTestId("camera-ai-state").textContent).toBe(H.camera.aiOff);
+    expect(screen.getByTestId("camera-ai-sharing").textContent).toBe(H.camera.aiSharing("Anthropic", "claude-opus-5-5", 5));
+    expect(screen.getByTestId("camera-ai-sharing").textContent).toContain("up to nine earlier pictures");
+    expect(screen.getByTestId("camera-ai-cost").textContent).toBe(decoder("not_fetched").look_cost);
+    expect(screen.getByTestId("camera-ai-switch").getAttribute("aria-describedby")).toBe("camera-ai-sharing");
+
+    fireEvent.click(screen.getByTestId("camera-ai-switch"));
+    const sharing = { ...local, ai_check: true };
+    await waitFor(() => expect(act.change).toHaveBeenLastCalledWith(sharing));
+    rerender(view(sharing));
+    expect(screen.getByTestId("camera-ai-state").textContent).toBe(H.camera.aiOn);
+    fireEvent.click(screen.getByTestId("camera-ai-switch"));
+    await waitFor(() => expect(act.change).toHaveBeenLastCalledWith(local));
+    fireEvent.click(screen.getByTestId("camera-switch"));
+    await waitFor(() => expect(act.change).toHaveBeenLastCalledWith(OFF));
+  });
+
+  it("does not offer to enable sharing without a provider that can take pictures", async () => {
+    const act = actions();
+    const local = { ...OFF, enabled: true };
+    const { rerender } = render(
+      <CameraCardView camera={local} decoder={{ ...decoder("ready"), look_cost: null }} provider={PROVIDER} linked actions={act} />,
+    );
+    expect(screen.getByTestId("camera-ai-sharing").textContent).toBe(H.camera.aiNoPictures);
+    expect(screen.queryByTestId("camera-ai-cost")).toBeNull();
+    fireEvent.click(screen.getByTestId("camera-ai-switch"));
+    rerender(<CameraCardView camera={local} decoder={decoder("ready")} provider={null} linked actions={act} />);
+    expect(screen.getByTestId("camera-ai-sharing").textContent).toBe(H.camera.aiNoModel);
+    fireEvent.click(screen.getByTestId("camera-ai-switch"));
+    expect(act.change).not.toHaveBeenCalled();
+    // Revocation stays available even if the current provider or cost is unavailable.
+    rerender(<CameraCardView camera={{ ...local, ai_check: true }} decoder={null} provider={PROVIDER} linked actions={act} />);
+    expect(screen.getByTestId("camera-ai-sharing").textContent).toBe(H.camera.aiUnknown);
+    fireEvent.click(screen.getByTestId("camera-ai-switch"));
+    await waitFor(() => expect(act.change).toHaveBeenCalledWith(local));
   });
 
   it("shows Cisco's sentence, the licence page and what Fetch downloads, and fetches only on a click", async () => {

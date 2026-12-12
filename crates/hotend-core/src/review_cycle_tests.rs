@@ -97,6 +97,80 @@ fn a_version_is_worse_when_a_check_fails_that_did_not() {
     assert!(!fails(&before[1..]));
 }
 
+#[test]
+fn corrections_keep_targets_passes_and_saved_dimensions() {
+    let mut baseline: EngineResult = serde_json::from_value(json!({
+        "protocol":0, "op":"build", "status":"ok",
+        "params":{"gap":0.4}, "param_specs":{"gap":{"default":0.2,"unit":"mm","label":"Gap","provenance":"style"}}
+    })).unwrap();
+    let mut wall = check("contract", Some("lid"), "pass");
+    wall.data = json!({"kind":"requirement","requirement":"wall","target_sha256":"a","met":true});
+    baseline.checks = vec![
+        wall,
+        check("exported_files", None, "pass"),
+        check("fit_pairs", None, "pass"),
+        check("fit_pairs", None, "pass"),
+    ];
+    assert_eq!(regression(&baseline, &baseline), None);
+    for i in 0..baseline.checks.len() {
+        let mut changed = baseline.clone();
+        changed.checks.remove(i);
+        assert!(regression(&baseline, &changed).is_some());
+        for status in [CheckStatus::Warn, CheckStatus::Skipped] {
+            let mut changed = baseline.clone();
+            changed.checks[i].status = status;
+            assert!(regression(&baseline, &changed).is_some());
+        }
+    }
+    for key in ["target_sha256", "requirement"] {
+        let mut changed = baseline.clone();
+        changed.checks[0].data[key] = json!("another");
+        assert!(regression(&baseline, &changed).is_some());
+    }
+    let mut changed = baseline.clone();
+    changed.params.clear();
+    assert!(regression(&baseline, &changed).is_some());
+    let mut baked = baseline.clone();
+    baked.param_specs.get_mut("gap").unwrap().default = 0.4;
+    assert!(regression(&baseline, &baked).is_some());
+    let mut reference = check("reference_fit", None, "pass");
+    reference.data =
+        json!({"kind":"component","component":"phone","used_features":["usb","camera"]});
+    baseline.checks.insert(0, reference);
+    let mut changed = baseline.clone();
+    changed.checks[0].data["component"] = json!("another");
+    assert!(regression(&baseline, &changed).is_some());
+    let mut changed = baseline.clone();
+    changed.checks[0].data["used_features"] = json!(["usb"]);
+    assert!(regression(&baseline, &changed).is_some());
+    changed.checks[0].data["used_features"] = json!(["camera", "usb", "button"]);
+    assert!(regression(&baseline, &changed).is_none());
+    let mut measured = baseline.clone();
+    measured.param_specs.get_mut("gap").unwrap().provenance = "measured".into();
+    assert!(regression(&measured, &baseline).is_some());
+    assert!(regression(&baseline, &measured).is_some());
+    let mut guessed = baseline.clone();
+    guessed.params.clear();
+    guessed.param_specs.get_mut("gap").unwrap().provenance = "guessed".into();
+    assert!(regression(&guessed, &baseline).is_some());
+    for id in [
+        "manifold",
+        "valid_solid",
+        "single_solid_per_part",
+        "fits_build_volume",
+        "parts_do_not_intersect",
+    ] {
+        let mut checked = baseline.clone();
+        checked.checks.push(check(id, Some("lid"), "pass"));
+        let mut skipped = baseline.clone();
+        skipped.checks.push(check(id, Some("lid"), "warn"));
+        assert!(regression(&checked, &skipped).is_some());
+    }
+    let mut asserted = baseline.clone();
+    asserted.checks[1].data["provenance"] = json!("measured");
+    assert!(regression(&baseline, &asserted).is_some());
+}
+
 /// Every way a cycle ends has its own code and a sentence, and neither they nor the lines about
 /// a review that does not start say that the part is good.
 #[test]
@@ -120,6 +194,7 @@ fn no_end_approves_the_part() {
         End::ReviewFailed("The review got no answer: the provider failed.".to_owned()),
         End::FixFailed,
         End::FixCut,
+        End::FixBudget,
         End::TimeLimit,
         End::DayLimit("At most.".to_owned()),
     ];
@@ -335,7 +410,7 @@ fn a_stop_names_the_version_it_did_not_keep() {
     assert_eq!(end.code(), "stopped");
     assert_eq!(
         end.sentence(),
-        "You stopped the reviewer. In version 4 a check failed that had not failed before: \
+        "You stopped the reviewer. Hotend rejected the correction in version 4. The reason was \
          \"Too thin\". Hotend went back to version 3."
     );
 }

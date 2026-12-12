@@ -24,6 +24,7 @@ from build123d import (
     fillet,
 )
 
+from hotend_engine import readback
 from hotend_engine.export import write_3mf, write_step
 from hotend_engine.parts import NamedPart, load_parts
 from hotend_engine.readback import CHECK_ID, holes, judge, read_back
@@ -129,13 +130,75 @@ def test_a_part_too_many_is_said_without_its_name(tmp_path, design):
 
 def test_a_moved_hole_is_found_though_size_and_volume_agree(tmp_path, design):
     said = wrong(design, [plate(hole_at=(17, 5)), lid()], tmp_path)
-    assert said == ["STEP: 'plate' has no 3.40 mm hole where the design has one",
-                    "STEP: 'plate' has a 3.40 mm hole the design does not have"]
+    assert said == [
+        "STEP: 'plate' is missing a 3.40 mm through hole centered at (15.00, 5.00, 5.00) mm",
+        "STEP: 'plate' has an unexpected 3.40 mm through hole centered at (17.00, 5.00, 5.00) mm",
+        "3MF: 'plate' differs from the design's print mesh",
+    ]
+
+
+def test_a_moved_hole_only_in_the_viewing_mesh_is_found(tmp_path, design):
+    step, mesh = files(tmp_path, design)
+    write_3mf([plate(hole_at=(17, 5)), lid()], mesh)
+    result = row(design, step, mesh)
+    assert result.data["differences"] == ["3MF: 'plate' differs from the design's print mesh"]
+    assert result.data["threemf"][0]["closed"] is True
+
+
+@pytest.mark.parametrize("changed", ["step", "3mf", "both"])
+def test_equal_volume_shifted_slot_is_found_in_each_file(tmp_path, changed):
+    def slotted(x):
+        return [part("plate", Box(60, 40, 10) - Pos(x, 0, 0) * Box(12, 7, 14))]
+
+    left, right = slotted(-10), slotted(10)
+    step, mesh = files(tmp_path, left)
+    expected = []
+    if changed in ("step", "both"):
+        write_step(right, step)
+        expected.append("STEP: 'plate' has material in different places than the design")
+    if changed in ("3mf", "both"):
+        write_3mf(right, mesh)
+        expected.append("3MF: 'plate' differs from the design's print mesh")
+    assert row(left, step, mesh).data["differences"] == expected
+
+
+def test_blind_and_through_bores_cannot_trade_places(tmp_path):
+    def drilled(x):
+        plate = Box(20, 20, 10) - Pos(x, 0, 0) * Cylinder(2, 10)
+        return [part("plate", plate - Pos(-x, 0, 3) * Cylinder(2, 4)
+                     - Pos(-x, 0, -3) * Cylinder(2, 4))]
+
+    left, right = drilled(-5), drilled(5)
+    assert read_back(left, tmp_path).status == "pass"
+    said = wrong(left, right, tmp_path)
+    assert "STEP: 'plate' is missing a 4.00 mm through hole centered at (-5.00, 0.00, 0.00) mm" in said
+    assert len(set(said)) == len(said)
+    assert "3MF: 'plate' differs from the design's print mesh" in said
+
+
+@pytest.mark.parametrize(("method", "file"), [
+    ("_has_extra_material", "STEP"), ("_clear_bore", "STEP"), ("print_mesh", "3MF"),
+])
+def test_an_incomplete_geometric_comparison_cannot_pass(tmp_path, design, monkeypatch,
+                                                       method, file):
+    def unavailable(*args):
+        raise RuntimeError("kernel could not finish")
+
+    step, mesh = files(tmp_path, design)
+    monkeypatch.setattr(readback, method, unavailable)
+    result = row(design, step, mesh)
+    assert result.status == "fail"
+    assert result.data["differences"] == [f"{file}: geometry could not be checked"]
+    assert result.data["could_not_run"] is True
+    assert "kernel could not finish" in result.data["exception"]
+    assert "kernel could not finish" not in result.message
+    assert "could not finish checking" in result.message
+    assert result.data["threemf" if file == "STEP" else "step"]
 
 
 def test_a_smaller_hole_is_found(tmp_path, design):
     said = wrong(design, [plate(hole=3.0), lid()], tmp_path)
-    assert "STEP: 'plate' has no 3.40 mm hole where the design has one" in said
+    assert "STEP: 'plate' is missing a 3.40 mm through hole centered at (15.00, 5.00, 5.00) mm" in said
     assert any(line.startswith("3MF: 'plate' holds ") for line in said)
 
 
@@ -179,6 +242,26 @@ def test_an_open_surface_is_named(tmp_path, design):
     edited(mesh, lambda text: re.sub(r"<triangle\b[^>]*/>", "", text, count=1))
     said = row(design, step, mesh).data["differences"]
     assert "3MF: 'plate' is not a closed surface" in said
+
+
+@pytest.mark.parametrize("replace", [True, False])
+def test_zero_area_triangles_are_reported_even_if_the_rest_is_closed(tmp_path, design, replace):
+    step, mesh = files(tmp_path, design)
+    flat = '<triangle v1="0" v2="0" v3="0"/>'
+    edited(mesh, lambda text: re.sub(r"<triangle\b[^>]*/>",
+                                     lambda m: flat if replace else flat + m.group(),
+                                     text, count=1))
+    result = row(design, step, mesh)
+    assert "3MF: the file contains triangles of zero area" in result.data["differences"]
+    assert result.data["threemf"][0]["closed"] is (not replace)
+    assert result.data["threemf"][1]["closed"] is True
+
+
+def test_a_duplicate_3mf_part_cannot_hide_behind_the_same_name(tmp_path, design):
+    step, mesh = files(tmp_path, design)
+    edited(mesh, lambda text: re.sub(r"<item\b[^>]*/>", lambda m: m.group() * 2,
+                                     text, count=1))
+    assert "3MF: two parts have the same name" in row(design, step, mesh).data["differences"]
 
 
 @pytest.mark.parametrize("which", ["step", "3mf"])
@@ -233,6 +316,32 @@ def test_a_hole_cut_by_a_slot_is_one_hole():
         0, 0, 0) * (Cylinder(10, 4) - Cylinder(6, 4))
     (hole,) = [h for h in holes(tube) if h["diameter"] == 10.0]
     assert hole["length"] == 40.0 and hole["through"] is True
+
+
+@pytest.mark.parametrize("web", [2.0, 0.02])
+def test_opposing_blind_pockets_measure_separately_even_with_a_thin_web(web):
+    depth = (10 - web) / 2
+    offset = (10 - depth) / 2
+    pocket = Cylinder(2, depth)
+    shape = Box(20, 20, 10) - Pos(0, 0, offset) * pocket - Pos(0, 0, -offset) * pocket
+    found = holes(Pos(100, 300, -50) * Rot(20, 35, 50) * shape)
+    assert [(h["through"], h["length"]) for h in found] == [(False, depth)] * 2
+
+
+def test_opposing_bores_of_the_same_depth_have_distinct_locations(tmp_path):
+    def bored(z):
+        return [part("plate", Box(20, 20, 10) - Pos(0, 0, z) * Cylinder(2, 4))]
+
+    said = wrong(bored(3), bored(-3), tmp_path)
+    assert "4.00 mm deep centered at (0.00, 0.00, 3.00) mm" in said[0]
+    assert "4.00 mm deep centered at (0.00, 0.00, -3.00) mm" in said[1]
+
+
+def test_an_open_axis_does_not_mean_the_full_diameter_is_clear():
+    shape = (Box(20, 20, 10) - Pos(0, 0, 3) * Cylinder(2, 4)
+             - Pos(0, 0, -3) * Cylinder(2, 4) - Cylinder(1, 10))
+    assert [(h["diameter"], h["through"]) for h in holes(shape)] == [
+        (2.0, True), (4.0, False), (4.0, False)]
 
 
 def test_holes_do_not_depend_on_how_the_axis_points():

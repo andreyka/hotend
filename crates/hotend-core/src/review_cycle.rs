@@ -10,7 +10,7 @@
 //! - A doubt that comes again after the designer answered it goes to the maker, not to the
 //!   designer a second time ([`split`]).
 //! - On every path on which a cycle itself ends, the maker's stop included, a version of the
-//!   designer in which a check fails that did not fail before is not kept ([`worse`]): the chat
+//!   designer which fails a new check or loses protected evidence is rejected: the chat
 //!   goes back, and the version stays in the list. A change the maker makes meanwhile ends the
 //!   cycle and nothing is taken back.
 //! - A stopped cycle ends within a short time, also when the run or the read-back it waits for
@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::{CheckResult, CheckStatus, UseBrief};
+use crate::engine::{CheckResult, CheckStatus, EngineResult, UseBrief};
 use crate::review::{self, EarlierRound, Finding};
 use crate::settings::Settings;
 
@@ -75,8 +75,7 @@ impl Waits {
                 "The reviewer waits until Hotend's own checks pass on this version."
             }
             Self::FailedFiles => {
-                "The reviewer waits until the exported STEP and 3MF files match the design; \
-                 reading them back found a difference."
+                "The reviewer waits until Hotend can verify the exported STEP and 3MF files. Check the file comparison and try again."
             }
             Self::Off => "The reviewer is off. You can turn it on in Settings.",
             Self::NoReviewer => {
@@ -107,7 +106,7 @@ pub enum End {
     SameDoubt,
     /// All rounds the maker allows were used.
     RoundLimit(u32),
-    /// A check failed in the designer's version that had not failed before: Hotend went back.
+    /// The correction failed a check or weakened existing evidence. Hotend went back.
     Worse {
         /// What the check says, as one quoted plain line.
         says: String,
@@ -133,6 +132,8 @@ pub enum End {
     FixFailed,
     /// The designer's answer ended at the provider's output limit.
     FixCut,
+    /// The designer ran out of model turns during a correction.
+    FixBudget,
     /// [`CYCLE_WALL`] passed.
     TimeLimit,
     /// The daily limit of reviews or answers was reached; the sentence names it.
@@ -157,6 +158,7 @@ impl End {
             Self::ReviewFailed(_) => "review_failed",
             Self::FixFailed => "fix_failed",
             Self::FixCut => "fix_cut",
+            Self::FixBudget => "fix_budget",
             Self::TimeLimit => "time_limit",
             Self::DayLimit(_) => "day_limit",
         }
@@ -210,6 +212,7 @@ impl End {
             Self::FixCut => "The designer's answer was cut off at its length limit, so the \
                              reviewer stopped."
                 .to_owned(),
+            Self::FixBudget => "The designer ran out of turns during a correction. Check the remaining doubts before continuing.".to_owned(),
             Self::TimeLimit => format!(
                 "The reviewer stopped after {} minutes, the most a review may take.",
                 CYCLE_WALL.as_secs() / 60
@@ -221,7 +224,7 @@ impl End {
 
 fn went_back(says: &str, dropped: u32, back_to: u32) -> String {
     format!(
-        "In version {dropped} a check failed that had not failed before: {says}. Hotend went \
+        "Hotend rejected the correction in version {dropped}. The reason was {says}. Hotend went \
          back to version {back_to}."
     )
 }
@@ -313,6 +316,150 @@ pub fn worse<'a>(before: &[CheckResult], after: &'a [CheckResult]) -> Option<&'a
     after
         .iter()
         .find(|check| check.status == CheckStatus::Fail && !failed_before(check))
+}
+
+/// A correction cannot silently lower the target, drop a requirement, or trade a
+/// successful check for an inconclusive one. Count duplicate pairs independently.
+/// Only automatic corrections use this rule. A maker may intentionally change goals.
+pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<(String, String)> {
+    let lost = |id: &str, message: &str| Some((id.to_owned(), crate::purpose::quoted(message)));
+    if let Some(check) = worse(&before.checks, &after.checks) {
+        return lost(&check.id, &check.message);
+    }
+    let mut used = vec![false; after.checks.len()];
+    for old in &before.checks {
+        let required = (old.id == "contract" && old.data["kind"] == "requirement")
+            || (old.id == "reference_fit"
+                && matches!(old.data["kind"].as_str(), Some("pocket" | "component")))
+            || (old.id == "fit_pairs"
+                && matches!(old.data["kind"].as_str(), Some("pair" | "joint")));
+        let important = matches!(
+            old.id.as_str(),
+            "fit_pairs"
+                | "min_wall"
+                | "exported_files"
+                | "reference_fit"
+                | "valid_solid"
+                | "manifold"
+                | "single_solid_per_part"
+                | "fits_build_volume"
+                | "parts_do_not_intersect"
+        );
+        if !(required || important && old.status == CheckStatus::Pass) {
+            continue;
+        }
+        let matched = after.checks.iter().enumerate().position(|(i, new)| {
+            !used[i]
+                && old.id == new.id
+                && old.part == new.part
+                && (old.id != "contract" || old.data["provenance"] == new.data["provenance"])
+                && (old.status != CheckStatus::Pass || new.status == CheckStatus::Pass)
+                && (old.data["met"] != true || new.data["met"] == true)
+                && !(old.data["met"].is_null() && new.data["met"] == false)
+                && (old.status != CheckStatus::Warn || new.status != CheckStatus::Skipped)
+                && [
+                    "kind",
+                    "reference",
+                    "reference_kind",
+                    "component",
+                    "pocket",
+                    "requirement",
+                    "requirement_kind",
+                    "target_sha256",
+                    "parts",
+                    "card",
+                    "instance",
+                    "pair",
+                    "fit_class",
+                ]
+                .iter()
+                .all(|key| old.data[*key] == new.data[*key])
+                && old.data["used_features"].as_array().is_none_or(|features| {
+                    new.data["used_features"]
+                        .as_array()
+                        .is_some_and(|kept| features.iter().all(|feature| kept.contains(feature)))
+                })
+        });
+        let Some(i) = matched else {
+            let name = old.data["requirement"]
+                .as_str()
+                .or(old.part.as_deref())
+                .unwrap_or(&old.id);
+            return lost(
+                &old.id,
+                &format!("The correction removed, changed or weakened the check for {name}."),
+            );
+        };
+        used[i] = true;
+    }
+    if let Some(brief) = &before.use_brief {
+        for previous in &brief.characteristics {
+            let kept = after.use_brief.as_ref().is_some_and(|current| {
+                current.characteristics.iter().any(|next| {
+                    previous.id == next.id
+                        && (previous.state == "not_declared" || next.state != "not_declared")
+                        && (previous.state == "not_met" || next.state != "not_met")
+                        && (!matches!(previous.state.as_str(), "checked" | "measured")
+                            || (previous.state == next.state
+                                && previous.proof == next.proof
+                                && previous.part == next.part))
+                })
+            });
+            if !kept {
+                return lost(
+                    "use",
+                    &format!("The correction lost evidence for {}.", previous.id),
+                );
+            }
+        }
+    }
+    for (name, next) in &after.param_specs {
+        if matches!(next.provenance.as_str(), "measured" | "calibrated" | "web")
+            && !before
+                .param_specs
+                .get(name)
+                .is_some_and(|old| old.provenance == next.provenance && old.source == next.source)
+        {
+            return lost(
+                "parameter",
+                &format!("The correction supplied no new measurement or source for {name}."),
+            );
+        }
+    }
+    for (name, spec) in &before.param_specs {
+        let value = before.params.get(name).copied().unwrap_or(spec.default);
+        let pinned = matches!(
+            spec.provenance.as_str(),
+            "measured" | "calibrated" | "standard" | "web"
+        );
+        if spec.provenance == "guessed"
+            && after
+                .param_specs
+                .get(name)
+                .is_none_or(|new| new.provenance != "guessed")
+        {
+            return lost(
+                "parameter",
+                &format!("The correction dropped or relabelled the unverified size {name}."),
+            );
+        }
+        if (pinned || value != spec.default)
+            && !after.param_specs.get(name).is_some_and(|new| {
+                new.unit == spec.unit
+                    && new.provenance == spec.provenance
+                    && new.source == spec.source
+                    && new.label == spec.label
+                    && new.default == spec.default
+                    && after.params.get(name).copied().unwrap_or(new.default) == value
+            })
+        {
+            return lost(
+                "parameter",
+                &format!("The correction changed or removed the saved size {name}."),
+            );
+        }
+    }
+    None
 }
 
 /// Whether any check fails.

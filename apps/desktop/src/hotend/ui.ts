@@ -95,7 +95,7 @@ export type StudioUi = {
   /** Proof lines the maker opened or closed, by key. */
   openLines: Record<string, boolean>;
   /** What the inspector should scroll to, and a counter that makes each request new. */
-  scroll: { to: "measure" | "problem" | "note"; tick: number } | null;
+  scroll: { to: "measure" | "problem" | "note" | "incomplete"; tick: number } | null;
   /** Text for the composer to take up, and a counter that makes each request new. */
   draft: { text: string; tick: number } | null;
   cut: { on: boolean; axis: CutAxis; at: number };
@@ -122,7 +122,7 @@ export type StudioUi = {
   endShow(): void;
   openSizeRow(name: string | null, focus?: boolean): void;
   toggleLine(key: string, open: boolean): void;
-  scrollTo(to: "measure" | "problem" | "note"): void;
+  scrollTo(to: "measure" | "problem" | "note" | "incomplete"): void;
   fillComposer(text: string): void;
   setCut(change: Partial<StudioUi["cut"]>): void;
   setPicked(picked: Picked | null): void;

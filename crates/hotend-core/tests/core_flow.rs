@@ -2606,7 +2606,7 @@ async fn the_exported_files_of_the_last_version_are_read_back() {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     open.push(path);
-                } else if path.file_name().unwrap() != "readback.json" {
+                } else if path.file_name().unwrap() != "readback-v2.json" {
                     let bytes = std::fs::read(&path).unwrap();
                     files.push((path, bytes));
                 }

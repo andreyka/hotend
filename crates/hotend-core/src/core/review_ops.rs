@@ -207,13 +207,15 @@ impl Core {
         let asked = review::maker_asked(&entries, detail.version.created_at_ms);
         let printed = inner.modeler.printed_of(&project_id, version, &result);
         // The files are read back first, so that what the reviewer is told of them is what is
-        // kept; without an answer the review goes on and says nothing of them.
+        // kept. An incomplete comparison must be retried before sending a paid review.
         let files = inner
             .modeler
             .read_back(&Self::scope(&project_id), &project_id, version)
-            .await
-            .ok();
-        let mut text = review::input_text(&result, &proven, &printed, &asked, files.as_ref());
+            .await?;
+        if files.data["could_not_run"] == true {
+            return Err(CoreError::InvalidInput("The file comparison was incomplete. Retry the check before reviewing this version.".to_owned()));
+        }
+        let mut text = review::input_text(&result, &proven, &printed, &asked, Some(&files));
         // The hash is of the version's own input: the review belongs to the version.
         let hash = review::input_hash(&project_id, version, &result, &text);
         text.push_str(&review::earlier_text(earlier, result.use_brief.as_deref()));

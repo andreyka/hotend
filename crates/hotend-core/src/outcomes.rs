@@ -237,7 +237,7 @@ pub struct DecisionFit {
     /// The sizes it rests on, by name (at most [`MAX_FIT_PARAMS`] listed).
     pub params: Vec<FitParam>,
     /// The first 16 hex digits of the SHA-256 over the kind, the fit class and every size's
-    /// name and value, sorted by name: a fit printed with other sizes or another class has
+    /// name, unit and value, sorted by name: a fit printed with other sizes or another class has
     /// another hash.
     pub params_sha256: String,
 }
@@ -344,13 +344,16 @@ fn hash16(text: &str) -> String {
     sha256_hex(text.as_bytes())[..16].to_owned()
 }
 
-/// The hash of a fit as printed: its kind, its class and every size's name and value.
+/// The hash of a fit as printed: its kind, its class and every size's name, unit and value.
 pub fn fit_hash(kind: &str, fit_class: Option<&str>, params: &[FitParam]) -> String {
     let mut sorted: Vec<&FitParam> = params.iter().collect();
     sorted.sort_by(|a, b| a.name.cmp(&b.name));
     let mut text = format!("{kind}\n{}\n", fit_class.unwrap_or(""));
     for param in sorted {
-        text.push_str(&format!("{}={:.6}\n", param.name, param.value));
+        text.push_str(&format!(
+            "{}={:.6} {}\n",
+            param.name, param.value, param.unit
+        ));
     }
     hash16(&text)
 }
@@ -408,7 +411,11 @@ pub fn fits_of(result: &EngineResult) -> Vec<DecisionFit> {
             .collect();
         params.sort_by(|a, b| a.name.cmp(&b.name));
         params.dedup_by(|a, b| a.name == b.name);
-        let params_sha256 = fit_hash(kind, fit_class.as_deref(), &params);
+        let sizes = fit_hash(kind, fit_class.as_deref(), &params);
+        let params_sha256 = match data["target_sha256"].as_str() {
+            Some(target) => hash16(&format!("{target}\n{sizes}")),
+            None => sizes,
+        };
         params.truncate(MAX_FIT_PARAMS);
         let words = guesses::readable(&requirement.replace('_', " "));
         let label = match fit_class.as_deref() {

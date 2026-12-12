@@ -31,7 +31,8 @@ Every file path a child reports is relative to its job folder; the core rejects 
                                     pictures; kept and tolerated, never needed. A new version
                                     has no views/: pictures are rendered on request from
                                     model.brep (`views_render`, the assistant's look)
-      readback.json                 what reading the exported STEP and 3MF files back found: the
+      readback-v2-incomplete.json   first incomplete comparison, display only
+      readback-v2.json              what reading the exported STEP and 3MF files back found: the
                                     one row of the `readback` op (section 3.2), written once,
                                     after the version; absent until it was done
       test_pieces.brep, .json       the test pieces the build offers (section 4.1, "Test
@@ -68,7 +69,8 @@ Every file path a child reports is relative to its job folder; the core rejects 
 ```
 
 `prepare/`, `prepare-test/`, `slice/` and `slicer-project/` are the only folders, and
-`readback.json` is the only file, added to a version after it was written.
+`readback-v2.json` and `readback-v2-incomplete.json` are the only files added to a version
+after it was written.
 
 The print plan of a plate, `prepare/plan/<plate>.json`, is `PlanRecord {schema: 1, project_id,
 version, plate, sha256, basis, plan, created_at_ms}`. `basis` is everything the plan was
@@ -269,6 +271,10 @@ Rules the engine enforces:
   `style`), and optionally `min`, `max` (numbers, `min <= default <= max`), `unit` (`mm`, `deg`,
   `count` or `ratio`; default `mm`; a `count` is a whole number and reaches `build` as an `int`)
   and `label` (1 to 80 characters; default the name). Unknown keys are rejected.
+- For `write_model_code`, `saved_parameters` can carry nondefault values from the
+  current chat version. Both worker processes apply them only when name, label, unit,
+  provenance, source and declared default still match. Explicit `params` take precedence.
+  A new range excluding a carried size produces a parameter error.
 - Request `params` are merged over the defaults and nothing is clamped: an unknown name, a value
   that is not a number or a value outside `[min, max]` is a `model_error` of type
   `ParameterError` that names the parameter.
@@ -536,18 +542,26 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
 - `export`: `{"op": "export", "formats": ["3mf", "stl", "step"], "parts": ["lid"]}` (`parts`
   optional, default all). Result `artifacts`: `step` = `export/model.step` (one assembly, parts
   named), `threemf` = `export/model.3mf` (one object per part), `stl` = `{part: "export/<part>.stl"}`.
-- `readback`: `{"op": "readback"}` writes the STEP and 3MF files of the build in the job folder,
-  as an export does, reads both back with the readers for files Hotend does not trust, and
-  compares what they hold with the build's solids. Result: `checks` with exactly one row, id
-  `exported_files`, severity `error`, `pass` or `fail`. Per part it compares, in the STEP file,
-  the name, the number of solids, the box (0.01 mm), the volume (0.01 %) and the round holes
-  (diameter, axis, place, length, open at both ends or not); in the 3MF file the name, the
-  unit, the box and the volume within what the mesh tolerance allows, and whether the surface
-  is closed. `data`: `step` and `threemf` (one entry per part with what the file holds),
-  `differences` (at most 16 plain sentences) and `more_differences`. Where the kernel's volume
-  of a solid is wrong (`valid_solid`, section 3.3), the bodies are compared as meshes. Wall
-  thickness, fits and clashes are not measured again: the build's checks measure the same
-  solids. No file leaves the job folder.
+- `readback` (`{"op": "readback"}`) exports a fresh STEP and viewing 3MF from the build's
+  stored solids in the job folder and reads both back. This checks the export process for
+  this version. It does not inspect a separately saved file, a slicer plate, STL or G-code.
+  The result has exactly one `checks` row, id `exported_files`, severity `error`, `pass` or `fail`.
+  - STEP compares each part's name, solid count, box (0.01 mm), volume (0.01 %, minimum
+    0.01 mm³) and round holes by diameter, axis, center, depth and through clearance.
+    A through hole must clear its full radius along its axis across the part. Two coaxial
+    pockets separated by material are measured separately. After these checks
+    pass, the kernel subtracts the solid models in both directions to detect displaced material
+    even when the volumes agree. A pass requires both cuts to leave no solid.
+  - The viewing 3MF must use millimetres and contain one uniquely named mesh per part.
+    It checks the box and volume within meshing tolerances, rejects zero-area facets and
+    checks that every edge occurs once in each direction. The indexed triangles and vertex
+    positions must match a fresh print mesh, allowing coordinate rounding by the 3MF writer.
+  - If a kernel volume disagrees, the check compares mesh volumes as well (`valid_solid`,
+    section 3.3). `data.step` and `data.threemf` report the measurements by part.
+    `data.differences` gives up to 16 findings and `data.more_differences` counts the rest.
+    If a geometry operation cannot finish, the other file is still checked. The row fails
+    with `data.could_not_run` true and diagnostics in `data.exception`. Wall thickness, fits
+    and clashes remain separate build checks. No file leaves the job folder.
 - `views`: `{"op": "views", "views": [...], "size": [768, 768]}`, optionally with
   `"section": {"plane": "XY"|"XZ"|"YZ", "offset": 0}` to cut the model open first. Result
   `artifacts.views` as for a build.
@@ -2319,7 +2333,8 @@ Agent -> core
   refusal; it is audited as `render_views` with `auto: true`.
 - notification `agent.event` `{"run_id", "event": {"type": "text_delta|tool_start|tool_end|thinking|usage|answer_cut", ...}}`.
   `answer_cut` has no other field; it is the last event of a run whose last answer ended at the
-  provider's output limit.
+  provider's output limit. The desktop flags the answer and remembers the warning for recent
+  runs. The CLI prints a warning and `HOTEND_ANSWER_CUT=1` on stderr for the evaluator.
   `text_delta` and `thinking` carry `text`; the core builds the stored assistant transcript from
   the `text_delta` texts. Other fields are passed to the UI as they are. An event with another
   `type`, or over 64 kB, is dropped.
@@ -3586,7 +3601,7 @@ The printer's own timelapse file is not fetched.
 
 **The AI check** (`hotend_core::camera_check`). After a still is kept, it goes to the
 person's own model for a look when the camera and its AI check are on
-(`settings.camera.ai_check`, on by default; the switch in Settings is the only standing
+(`settings.camera.ai_check`, off by default; the switch in Settings is the only standing
 agreement), a provider and model are chosen and the provider takes pictures (those
 `review::offered` names). Nothing else asks: no look without a kept still, and a print gets at
 most `ai_checks_per_print` looks (3, 5 or 10). The last of them is kept for the print's end;
@@ -3776,7 +3791,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | `print_project_deliver` | a `&ConfirmationAuthority`, `project_export_id`, `shown` | `EditableProject` as handed over; refused (`project_stale`) when the plate's print plan changed since the review, and (`delivery_failed`, "review the project again") when the review text said that nothing opens the project and the opener now would, or the other way round |
 | `audit_log` | `project_id: Option`, `limit` | `Vec<AuditEntry {id, at_ms, project_id, run_id, kind, name, args_sha256, outcome, detail}>`, newest first; without a project, every entry |
 | `timeline_get` | `project_id` | `Timeline {project_id, rows: [{seq, run_id, version, kind, name, auto, ok, start_ms, duration_ms, at_ms}], dropped}`, oldest first. The core records, per project (store migration 7, `store/timeline.rs`): each agent run (`run`, from where the person's wait begins, at the top of `message_send`, to its end) and the model's own first text (`first_text`, a point; a notice of the job runner, such as a restarted worker, is not it); every tool call (`tool`, `auto` for the look review's views), named by the core's own registry, and `other` for a name that is not in it, so no string an agent wrote is kept; each engine worker job (`job`, by its operation) and the phases the worker timed (`phase`: `import`, `model`, `build`, `checks`, `tessellation`, `render`, `export`, `prepare`, `references`); `prepare`, `plan`, `slice`, the slicer's `proof`, the review's `gcode_check` and a queued `proposal`. Durations come from a monotonic clock; `at_ms` is a wall-clock label only; `start_ms` is the offset from the start of the step's run (a phase gets its job's start; `null` outside a run). A tool call abandoned when its run is stopped leaves no tool step; a proof step exists only for a slice that succeeded. A run's clock is kept only while the run lasts (at most 32 at once, the oldest dropped first) and is forgotten when its start fails. A row holds identifiers, those closed-list words, two flags and numbers: no message text, code, path, argument or key. At most 5,000 rows per project are kept; older ones are deleted and counted in `dropped`. A write that fails is counted and never fails its caller. Not shown in the window |
-| `settings_get` | | `Settings {provider: Option<{kind, model}>, printer_id, material: {id, family, density_g_cm3}, max_turns, slicer_executables: {kind: path}, plate_type: Option<id>, effort, handoff_folder: Option<path>, previews, previews_chosen, camera: {enabled, ai_check, ai_checks_per_print, offer_dismissed}}`. `camera` is the printer's camera: `enabled` is false until the person sets the camera up, `ai_check` (whether stills taken during a print go to the person's model for a look) is true by default, `ai_checks_per_print` is 3, 5 or 10 (5 by default; any other number is refused), and `offer_dismissed` says the person closed the offer to set the camera up. Settings saved by an older build have no `camera` and read as these defaults. `review {provider: Option<{kind, model}>, automatic: Option<bool>, fix_rounds, withdrawn, about}` is the design reviewer ("The design review" below): `provider` is `null` for the designer's own model; `automatic` is `null` until the person says, which means on, unless they had turned design reviews off in an earlier build (`withdrawn`); `fix_rounds` is 0 to 5 (3 by default). `withdrawn` and `about` (what one review costs and the limits of a day, one sentence each) are filled in by the core when the settings are read, never stored, and dropped when sent; so are the `acknowledged_...` fields of an earlier build. The window writes the rest like the designer's provider: to whom the reviewer sends is a setting the window can change, without a dialog. `previews` is where a sliced file's plate previews come from once the person chose (`previews_chosen`, set only by the setting command, `hotend settings set --previews`; the window's `settings_set` keeps the core's `previews` and `previews_chosen` whatever it sends; settings are stored whole, so a stored `slicer` alone cannot tell a choice from the old default): `slicer` (only what the slicer drew; the Linux Bambu Studio draws none headless, its GLFW being built for Wayland only) or `hotend_made`. Until the person chooses, `hotend_made` is used whatever `previews` says (`Settings::previews_effective`). With `hotend_made`, when the slicer drew no `Metadata/plate_<n>.png`, the plate's thumbnails from the layout (section 3.5, "Plate thumbnails"; `prepare/plates/<n>/thumbnails/`) are put into the sliced file as they are, before it is hashed, checked and proven; a layout made before the thumbnails has only `prepare/plates/<n>/views/iso.png` and `top.png`, which are then scaled to Bambu Studio's sizes instead. A picture the slicer drew is never replaced. The slice carries the warning `hotend_made_previews`, and a slice made so has a profile hash of its own (and another for each thumbnail colour). Every slice record's job carries the `previews` it was made with, so that the window can mark a slice made without Hotend-made previews while they are on as outdated ("Sliced before Hotend drew plate previews."); a record without the field counts as made with them only when it carries that warning. `plate_type` is the build plate on the printer (`cool`, `textured-pei`, `high-temp`, `engineering`); `null` until the person chooses one, and there is no default. `handoff_folder` is the folder a Bambu Connect hand-off places the checked file in (an absolute path; under WSL a folder on a Windows drive, required for a hand-off; elsewhere `null` means `<data-dir>/handoff`). Under WSL and on Windows its Windows path must hold no comma: Windows explorer, which opens a handed-off project, reads a comma in its argument as the end of the path, so such a folder is refused (`HandOffPathError::Comma`, `handoff_folder`). `effort` (`low`, `medium`, `high`, `xhigh`, `max`; `high` when the saved settings name none) is how much the model may think and spend on one answer. The egress writes it as `output_config.effort` into each generating request of an Anthropic run whose model Anthropic documents as accepting that level (the table in `crates/hotend-core/src/egress/effort.rs`, which the window's `providers.json` repeats and a test compares). For any other model name, for token counting and for every other provider the request carries no effort field and the provider's default applies; the agent cannot choose the level: an `output_config.effort` the agent wrote is removed from every request before anything is written (the rest of `output_config` stays; an `output_config` that held nothing else is removed whole rather than sent empty) |
+| `settings_get` | | `Settings {provider: Option<{kind, model}>, printer_id, material: {id, family, density_g_cm3}, max_turns, slicer_executables: {kind: path}, plate_type: Option<id>, effort, handoff_folder: Option<path>, previews, previews_chosen, camera: {enabled, ai_check, ai_checks_per_print, offer_dismissed}}`. `camera` is the printer's camera: `enabled` is false until the person sets the camera up, `ai_check` (whether stills taken during a print go to the person's model for a look) is false by default. A separate stored `stills_opt_in` records consent. Legacy `ai_check` alone never enables sharing. Disabling capture clears that consent. Stored turn limits over 100 read as 100, `ai_checks_per_print` is 3, 5 or 10 (5 by default; any other number is refused), and `offer_dismissed` says the person closed the offer to set the camera up. Settings saved by an older build have no `camera` and read as these defaults. `review {provider: Option<{kind, model}>, automatic: Option<bool>, fix_rounds, withdrawn, about}` is the design reviewer ("The design review" below): `provider` is `null` for the designer's own model; `automatic` is `null` until the person says, which means on, unless they had turned design reviews off in an earlier build (`withdrawn`); `fix_rounds` is 0 to 5 (3 by default). `withdrawn` and `about` (what one review costs and the limits of a day, one sentence each) are filled in by the core when the settings are read, never stored, and dropped when sent; so are the `acknowledged_...` fields of an earlier build. The window writes the rest like the designer's provider: to whom the reviewer sends is a setting the window can change, without a dialog. `previews` is where a sliced file's plate previews come from once the person chose (`previews_chosen`, set only by the setting command, `hotend settings set --previews`; the window's `settings_set` keeps the core's `previews` and `previews_chosen` whatever it sends; settings are stored whole, so a stored `slicer` alone cannot tell a choice from the old default): `slicer` (only what the slicer drew; the Linux Bambu Studio draws none headless, its GLFW being built for Wayland only) or `hotend_made`. Until the person chooses, `hotend_made` is used whatever `previews` says (`Settings::previews_effective`). With `hotend_made`, when the slicer drew no `Metadata/plate_<n>.png`, the plate's thumbnails from the layout (section 3.5, "Plate thumbnails"; `prepare/plates/<n>/thumbnails/`) are put into the sliced file as they are, before it is hashed, checked and proven; a layout made before the thumbnails has only `prepare/plates/<n>/views/iso.png` and `top.png`, which are then scaled to Bambu Studio's sizes instead. A picture the slicer drew is never replaced. The slice carries the warning `hotend_made_previews`, and a slice made so has a profile hash of its own (and another for each thumbnail colour). Every slice record's job carries the `previews` it was made with, so that the window can mark a slice made without Hotend-made previews while they are on as outdated ("Sliced before Hotend drew plate previews."); a record without the field counts as made with them only when it carries that warning. `plate_type` is the build plate on the printer (`cool`, `textured-pei`, `high-temp`, `engineering`); `null` until the person chooses one, and there is no default. `handoff_folder` is the folder a Bambu Connect hand-off places the checked file in (an absolute path; under WSL a folder on a Windows drive, required for a hand-off; elsewhere `null` means `<data-dir>/handoff`). Under WSL and on Windows its Windows path must hold no comma: Windows explorer, which opens a handed-off project, reads a comma in its argument as the end of the path, so such a folder is refused (`HandOffPathError::Comma`, `handoff_folder`). `effort` (`low`, `medium`, `high`, `xhigh`, `max`; `high` when the saved settings name none) is how much the model may think and spend on one answer. The egress writes it as `output_config.effort` into each generating request of an Anthropic run whose model Anthropic documents as accepting that level (the table in `crates/hotend-core/src/egress/effort.rs`, which the window's `providers.json` repeats and a test compares). For any other model name, for token counting and for every other provider the request carries no effort field and the provider's default applies; the agent cannot choose the level: an `output_config.effort` the agent wrote is removed from every request before anything is written (the rest of `output_config` stays; an `output_config` that held nothing else is removed whole rather than sent empty) |
 | `settings_set` | `Settings` | nothing; refused (`invalid_input`) for an unknown printer, a limit out of range, a slicer path that is not absolute or a `plate_type` that is not a short lower-case id. `Settings.research` (`ResearchSettings`, docs/WEB_RESEARCH.md section 4) holds, besides the limits, `source` (`built_in` default, `keenable`, `tavily`, `off`), `acknowledged_at_ms` and `acknowledged_source` (the source the agreement was given for; `null` with an agreement from before sources existed means `built_in`; `off` is refused). `settings_set` never writes the agreement: the stored `acknowledged_at_ms` and `acknowledged_source` are kept whatever is sent (only `research_consent` / `research_consent_for` change them); a `source` changed here is therefore `needs_consent`. The desktop shell keeps the core's research settings whatever the window sends. The window sends whole settings, but never its own older copy: before each save it reads them with `settings_get` and changes only the fields the person changed, so a value set elsewhere meanwhile (the command line) is kept |
 | `handoff_folder_check` | `folder` | nothing; refused (`handoff_folder`, with the reason) when the folder could not be used as the hand-off folder on the host set with `set_handoff_host`, as `handoff_status` would report it once the settings named it. Nothing is saved: a caller checks a candidate before it writes the settings |
 | `provider_key_set` | `ProviderKind`, the key | nothing; write-only |
@@ -4014,11 +4029,14 @@ current state.
 (the engine's `readback` op): after a message's run ended, a parameter change or a build by
 the person, for the version the chat ends up with, once it has stayed the current one for 1.5
 seconds. It is stopped when the person builds or sends a message, and taken up again after
-that. It never delays a version, makes no model request and uses no network. The row is kept
-as `readback.json`, `version_get` gives it as the last of the result's `checks`, and the window
-shows it in the Proof list. A read-back that could not run says nothing about the files: no row.
-The row is what the Hotend that wrote it found. A version that has one is not read again, also
-not by a later Hotend.
+that. It never delays a version, makes no model request and uses no network. The core stores
+a completed check in `readback-v2.json` whether it passes or fails. `version_get` returns
+that row last in `checks` and the window shows it in Proof.
+An upgrade leaves an older `readback.json` in place and ignores it. The next requested
+check of that version uses the new comparisons. A completed v2 row is reused. A worker
+failure produces no row, and an incomplete check (`data.could_not_run`) returns a failure
+and stores the first diagnostic separately in `readback-v2-incomplete.json` for display.
+It never satisfies a verification request. A later complete result takes precedence.
 A command that does one thing and ends starts none by itself; `Core::files_read_back` asks for
 one.
 
@@ -4661,12 +4679,18 @@ gate, and stop no print.
 After a message of the person that ended normally with a new version, the core lets the
 reviewer look at it, gives its doubts to the designer, and lets it look again at what the
 designer made (`crates/hotend-core/src/review_cycle.rs`, `core/cycle_ops.rs`). The window's core
-does this (`CoreConfig::review_cycle`); the command line starts no cycle.
+does this (`CoreConfig::review_cycle`). The CLI opts in with `chat --review-rounds N`,
+where 0 means report only and 1–5 permit that many corrections. This invocation leaves the
+saved review limit unchanged and honours a disabled reviewer. The CLI waits for its own
+message’s review to finish and emits `HOTEND_REVIEW_JSON=` followed by a single JSON object
+on stderr. It reports the end, versions, counts, tokens and known cost in cents, with
+`open` and `questions` as counts. An ineligible cycle returns `waiting` with `why`.
+A message without a cycle returns `not_started`. Scripted chat cannot enable review.
 
 - **Start.** Never after a slider, an edit, a revert or the cycle's own messages. It needs the
-  reviewer on, a model that can review and its key, no failed check, and no difference between
-  the exported files and the design (they are read back first; a read-back that could not run
-  does not hold it up). Otherwise nothing is sent and the step `waiting
+  reviewer on, a model that can review and its key, no failed check, and a passing
+  comparison of the exported files. Missing or incomplete comparisons block automatic
+  review. Manual review also requires a completed comparison. Otherwise nothing is sent and the step `waiting
   {why, line}` says why in one sentence (`failed_checks`, `failed_files`, `no_reviewer`,
   `no_key`), which the window shows as one quiet line; for `off` it shows nothing.
 - **Steps**, as events of the channel `review_cycle` and, for a window that opens the project
@@ -4684,7 +4708,7 @@ does this (`CoreConfig::review_cycle`); the command line starts no cycle.
 - **End**, with a code and one sentence: `nothing_more`, `ask_maker`, `report_only` (no rounds
   allowed), `explained` (the designer changed nothing and said why), `same_shape`, `same_doubt`,
   `round_limit`, `worse`, `stopped`, `closed`, `changed` (the maker changed the design
-  meanwhile), `review_failed`, `fix_failed`, `fix_cut` (the designer's answer ended at its
+  meanwhile), `review_failed`, `fix_failed`, `fix_budget` (turn budget exhausted), `fix_cut` (the designer's answer ended at its
   length limit, in a script or in its last words; half a script is never a version),
   `time_limit` (45 minutes), `day_limit` (60 reviews,
   45 answers of the designer). The chat keeps the summary under the role `review_note`, which no
@@ -4698,10 +4722,13 @@ does this (`CoreConfig::review_cycle`); the command line starts no cycle.
   price of both models is known and does not depend on the size of a request (it does for
   `claude-haiku-5-5`). Nothing in it says that a part is good, safe, will print or
   will fit.
-- **Worse.** A version of the designer in which a check fails that did not fail before is not
-  kept, at every end of the cycle itself, a stop and a time-out included: the chat goes back to
-  the version before, the sentence names both and the failed check, and the version stays in the
-  list. What the maker changed meanwhile is theirs: the cycle ends and nothing is taken back.
+- **Worse.** A new failure, dropped contract row, changed target, loss of protected
+  evidence or change to a protected size restores the previous version. This includes a stop
+  or timeout. Both versions remain in history. A concurrent maker edit wins.
+  `target_sha256` hashes each requirement's canonical JSON with sorted parameter names,
+  excluding note and provenance. The guard compares provenance separately. It preserves
+  reference and fit identity, passed critical checks, use characteristics and compatible
+  slider values. This protects recorded obligations. It cannot recover omitted intent.
 - **Stop.** `run_cancel` with the cycle's id stops the review or the designer's run in progress
   and keeps the chat's version, unless it is worse. The cycle waits at most 20 seconds for that
   run to end (`STOP_WAIT`) and at most 20 seconds for the files of its version to be read back.
@@ -4711,7 +4738,9 @@ does this (`CoreConfig::review_cycle`); the command line starts no cycle.
 - **After it.** The conversation goes on after a stop (section 5.2, `history`). When the last
   answer was stopped after it made a version, or its version was not kept, the next message
   tells the designer which version is the current one. After a change the maker makes by hand,
-  such as a slider or a step back, it is not told.
+  such as a slider or a step back, the next request includes a bounded note of active
+  sizes and requirement identifiers when available. The note quotes data and leaves the
+  maker's original transcript intact.
 - The start and the end are in the audit (kind `review_cycle`), and so is each start of an
   answer (`review_fix_start`). Nothing resumes a cycle: one that was open when Hotend closed is
   marked `closed` at the next start, with a line in its chat.
@@ -4740,7 +4769,9 @@ hint for that report, never the report itself. `hotend_core::outcomes` holds the
   requirements of kind `fit` or `reference_fit` (`{requirement, kind, fit_class, label,
   params: [{name, value, unit, guessed}], params_sha256}`, `guessed` telling whether the size
   was a guess then, `params_sha256` the first 16 hex digits of the SHA-256 over the kind, the
-  fit class and every size's name and value sorted by name; `class_unknown` is true, and
+  fit class and every size's name, unit and value sorted by name. For a declared target,
+  hash `target_sha256`, a newline and that digest together, keeping 16 hex digits.
+  `class_unknown` is true, and
   `fit_class` null, for a fit whose contract row has no `fit_class` key at all, a result from
   before the engine stated it, and for a `reference_fit` no pocket names one either; a stated
   null stays null and is a known class); `sticking` holds the eleven fields
@@ -4781,10 +4812,10 @@ hint for that report, never the report itself. `hotend_core::outcomes` holds the
 - **Proven by a print.** A guess of a version counts as proven when the newest report that
   speaks about it, among the newest report of each print of the same project that went to a
   real printer (never the simulated one), answers `fits` on a print reported `fine` or
-  `defects`, either about the guess itself (a size by its name and the same value within
+  `defects`, either about the guess itself (a size by its name, label, requirement, unit and the same value within
   1e-6, a question by its requirement and its text's hash) or about a fit the guess rests on
   (its own requirement, or a fit that lists its size) printed exactly as the version has it
-  now: the same kind, fit class and sizes by name and value (`params_sha256`), and the guess's
+  now: the same target, kind, fit class and sizes by name, unit and value (`params_sha256`), and the guess's
   own value with them. A fit whose class is unknown (`class_unknown`, on the print's
   decision or on the version now) proves and reopens nothing through its own row; a row about
   the size itself still counts. The report's printer, material and nozzle must be the version's (the

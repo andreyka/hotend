@@ -299,7 +299,7 @@ pub struct VersionDetail {
     /// guesses leaves them out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proven: Vec<crate::outcomes::ProvenGuess>,
-    /// What reading the version's STEP and 3MF files back found (`readback.json`): one row of
+    /// What reading the version's STEP and 3MF files back found (`readback-v2.json`): one row of
     /// the check table, kept apart from the checks of the build. `None` until it was done.
     #[serde(skip)]
     pub files: Option<crate::engine::CheckResult>,
@@ -600,7 +600,7 @@ impl Modeler {
             verdict_rows,
             print_rows: None,
             proven,
-            files: readback::stored(&dir),
+            files: readback::displayed(&dir),
             dir,
         })
     }
@@ -811,9 +811,33 @@ impl Modeler {
         // others; a version keeps no `views/` of its own.
         let outputs = Outputs::default();
         let requested_views = outputs.views.clone();
+        // The worker parses the next script before applying compatible slider values.
+        // The current chat's parent is chosen under the same lock as the build.
+        let mut saved_parameters = BTreeMap::new();
+        if require_use && let Some(number) = parent {
+            let previous = self.version_detail(project_id, number)?.result;
+            for (name, spec) in previous.param_specs {
+                if let Some(&value) = previous.params.get(&name)
+                    && value != spec.default
+                {
+                    saved_parameters.insert(
+                        name,
+                        crate::engine::SavedParameter {
+                            value,
+                            default: spec.default,
+                            unit: spec.unit,
+                            provenance: spec.provenance,
+                            source: spec.source,
+                            label: spec.label,
+                        },
+                    );
+                }
+            }
+        }
         let request = EngineRequest::Build(BuildRequest {
             model_path: "model.py".to_owned(),
             params,
+            saved_parameters,
             context,
             outputs,
             checks: CheckOptions {
@@ -1182,6 +1206,7 @@ impl Modeler {
         let request = EngineRequest::Build(BuildRequest {
             model_path: "model.py".to_owned(),
             params: current.params,
+            saved_parameters: BTreeMap::new(),
             context,
             outputs: Outputs::none(),
             checks: CheckOptions {

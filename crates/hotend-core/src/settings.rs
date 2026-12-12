@@ -142,8 +142,8 @@ pub const AI_CHECKS_PER_PRINT: [u32; 3] = [3, 5, 10];
 /// The printer's camera ([`crate::camera`]). Off until the person sets it up: the video
 /// decoder is fetched on their own press, and live view is switched on at the printer.
 /// `ai_check` is the one standing agreement that stills taken during a print the person
-/// started go to their own model for a look, at most `ai_checks_per_print` times a print; on
-/// by default, and shown with the provider and model where the camera is switched on.
+/// started go to their own model for a look, at most `ai_checks_per_print` times a print.
+/// The local camera and the agreement to share stills are separate opt-ins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct CameraSettings {
@@ -161,7 +161,7 @@ impl Default for CameraSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            ai_check: true,
+            ai_check: false,
             ai_checks_per_print: 5,
             offer_dismissed: false,
         }
@@ -486,8 +486,28 @@ impl SpoolSettings {
 
 /// Reads the stored settings row. Settings written by a newer build read without the fields
 /// this build does not know (crate::stored); a save then writes the known fields only.
-pub(crate) fn from_stored(value: serde_json::Value) -> Result<Settings, serde_json::Error> {
-    crate::stored::from_value("the settings", value)
+pub(crate) fn from_stored(mut value: serde_json::Value) -> Result<Settings, serde_json::Error> {
+    // v0.1 saved ai_check=true even when the person had only enabled live view.
+    // A legacy true cannot establish separate consent. Ask once again on upgrade.
+    if let Some(camera) = value
+        .get_mut("camera")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        let opted_in = camera.remove("stills_opt_in") == Some(serde_json::Value::Bool(true));
+        camera.insert("ai_check".into(), serde_json::Value::Bool(opted_in));
+    }
+    let mut settings: Settings = crate::stored::from_value("the settings", value)?;
+    settings.max_turns = settings.max_turns.min(100);
+    Ok(settings)
+}
+
+/// Keep the settings wire format stable. On downgrade older readers see sharing off.
+pub(crate) fn for_storage(settings: &Settings) -> serde_json::Value {
+    let mut value = serde_json::json!(settings);
+    value["camera"]["stills_opt_in"] =
+        serde_json::json!(settings.camera.enabled && settings.camera.ai_check);
+    value["camera"]["ai_check"] = serde_json::Value::Bool(false);
+    value
 }
 
 /// All user settings.
@@ -809,8 +829,8 @@ impl Settings {
         if let Some(provider) = &self.provider {
             provider.validate("provider")?;
         }
-        if !(1..=200).contains(&self.max_turns) {
-            return Err("max_turns must be between 1 and 200".into());
+        if !(1..=100).contains(&self.max_turns) {
+            return Err("max_turns must be between 1 and 100".into());
         }
         if self.nozzle_diameter_mm.is_some_and(|size| {
             !NOZZLE_DIAMETERS_MM
@@ -868,8 +888,8 @@ mod tests {
         assert!(!read.pictures.consented(ProviderKind::Openai));
     }
 
-    /// Settings stored before the camera existed read with the camera off and the AI check
-    /// on; camera settings written by a later build are read with its keys left out.
+    /// Settings stored before the camera existed read with the camera and AI checks
+    /// off; camera settings written by a later build are read with its keys left out.
     #[test]
     fn camera_settings_are_off_by_default_and_read_from_older_and_later_builds() {
         let mut stored = serde_json::to_value(Settings::default()).unwrap();
@@ -879,7 +899,7 @@ mod tests {
             read.camera,
             CameraSettings {
                 enabled: false,
-                ai_check: true,
+                ai_check: false,
                 ai_checks_per_print: 5,
                 offer_dismissed: false
             }
@@ -887,7 +907,18 @@ mod tests {
         stored["camera"] = serde_json::json!({"enabled": true, "ai_checks_per_print": 10,
             "later": 1});
         let read = from_stored(stored).unwrap();
-        assert!(read.camera.enabled && read.camera.ai_check);
+        assert!(read.camera.enabled && !read.camera.ai_check);
+        let mut legacy = from_stored(serde_json::json!({"max_turns": 200,
+            "camera": {"enabled":true, "ai_check":true}}))
+        .unwrap();
+        assert_eq!(legacy.max_turns, 100);
+        assert!(legacy.camera.enabled && !legacy.camera.ai_check);
+        legacy.camera.ai_check = true;
+        assert!(from_stored(for_storage(&legacy)).unwrap().camera.ai_check);
+        legacy.camera.enabled = false;
+        assert!(!from_stored(for_storage(&legacy)).unwrap().camera.ai_check);
+        legacy.max_turns = 101;
+        assert!(legacy.validate().unwrap_err().contains("max_turns"));
         assert_eq!(read.camera.ai_checks_per_print, 10);
         let mut bad = Settings::default();
         bad.camera.ai_checks_per_print = 4;

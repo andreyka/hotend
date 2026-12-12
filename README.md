@@ -6,7 +6,7 @@
 </p>
 
 <p align="center"><strong>Idea in. Part out.</strong><br>
-A desktop AI agent that takes makers from an idea to a CAD model to a successful 3D print.</p>
+A desktop AI agent for editable solid models, geometry checks and print preparation.</p>
 
 <p align="center">
   <a href="https://hotend.dev">hotend.dev</a> ·
@@ -23,15 +23,15 @@ Checks on the exact geometry decide whether the result is a valid solid that fit
 printer, with fits taken from your printer's calibration. A vendor slicer turns it into a
 print job. You, never the AI, confirm the print.
 
-Hotend is built for people who want a part that fits and prints the first time, without
-becoming CAD or slicer experts.
+Physical fit depends on the measurements, material, printer and orientation. Confirm
+critical dimensions on the object and test a mating feature before printing the whole part.
 
 ## What makes it different
 
-- **CAD, not mesh.** Models are exact solids (STEP and BREP), written as readable parametric
-  code. Every size is a parameter you can change with a slider.
-- **Proven Fit.** Clearances for lids, pegs, holes and screw bosses come from a calibration
-  table, and a check measures every declared fit on the finished geometry.
+- **Editable solids.** Keep the script and slider settings in your project. Export STEP
+  solids for compatible CAD tools. STEP alone does not include Hotend’s feature history.
+- **Fit checks.** Hotend uses calibration when available. Inspect measured clearances for
+  declared mating features, check assumptions and print gauges where needed.
 - **Checked before it is offered.** Valid solid, watertight, inside the build volume and no
   colliding parts are decided on the exact geometry. Wall thickness is sampled. Overhangs,
   bed contact and small features are reported as warnings. A check that cannot decide says
@@ -112,9 +112,10 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   contract's rows and the sizes Hotend measured in the exported files, and returns doubts. The
   designer answers them, by a correction or by a reason, and the reviewer looks again, for at
   most 3 rounds (0 to 5 in Settings). What is still in doubt, and what only you can decide, is
-  told to you in the chat. It waits until Hotend's own checks pass. A version of the designer in
-  which a check fails that did not fail before is not kept. These are another model's words:
-  they mark nothing as checked and stop no print. The reviewer is on until you turn it off in
+  told to you in the chat. Automatic review waits for successful file comparison and no
+  failed checks. Hotend restores the earlier version if a correction fails a new check,
+  drops a declared requirement or changes protected dimensions. Both versions stay in
+  history. Reviewer comments never establish a verified fit or approve a print. The reviewer is on until you turn it off in
   Settings, where you can also choose another model for it; a local model (Ollama) cannot
   review. It spends on your key: at most 60 reviews and 45 answers start in 24 hours on one
   computer. Stop ends it at any time.
@@ -126,11 +127,12 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   one connection: a moving picture, several pictures a second while the view is open (shown
   only, kept nowhere). The printer's live view for the local network must be switched on at
   the printer, and the printer stays connected to Bambu's cloud as before. An AI check,
-  on by default once the camera is on and switched off in the same place, sends a few of the
+  enabled separately in this development build, sends a few of the
   stills (3, 5 or 10 a print; the card says what one look costs) to your own model, which says
   whether the print looks fine; its words are a note for you, and Hotend never pauses, stops
   or changes a print because of them. Camera pictures can show part of the room around the
-  printer. They stay on this computer, in Hotend's data folder under `camera`, one folder per
+  printer. The v0.1.0 installer enabled AI checks by default when you enabled the camera.
+  This build asks you to opt in again. Local copies are kept under `camera`, one folder per
   print: delete a print's pictures below it in the print panel, or remove that folder (or the
   whole `camera` folder) by hand.
 - Test pieces: a region of a part can be printed alone first, to try an opening that rests
@@ -220,19 +222,15 @@ run on one PC so far. Updating to a later release and uninstalling have not been
 
 **Updating and going back**
 
-After this release has been used on a data folder, the previous release cannot read parts of
-it: the settings, versions that carry a use contract, print layouts and print reports written
-since. It shows errors instead of refusing the folder. To go back, restore a copy of the data
-folder made before the update.
+Close Hotend and copy the complete data folder before upgrading. Use a separate copy for
+testing. Restoring the pre-upgrade backup is the supported way back. Cross-release upgrades,
+downgrades and uninstall still need testing on Windows.
 
-This release adds chats to the project database (schema 9). An earlier build refuses a data
-folder this release has opened: it says the database is newer than it understands, and
-changes nothing. To go back, restore a copy of the data folder made before the update.
-
-From this release on, stored data is read across builds: a build reads what it knows of data a
-newer build wrote and leaves the rest out; settings saved by an older build lose what it did
-not know, which comes back as its safe default in the newer build; a version made by a newer
-build may not rebuild in an older one.
+| Build | Data and settings |
+| --- | --- |
+| v0.1.0 pre-release | Database schema 9 adds chats. Builds supporting only older schemas refuse it. Older settings readers may discard fields on save. |
+| Development after v0.1.0 | Same database schema. Existing camera sharing needs a fresh opt-in. The message budget is capped at 100 requests. New export comparisons ignore old cache entries and recompute on demand. |
+| Earlier projects | Saved scripts and reports remain in history. Older fit records with a different identity hash may reopen a question. Verify the fit again before relying on it. |
 
 ## Install on Windows
 
@@ -246,9 +244,9 @@ You need:
   `wsl --install --no-distribution` installs it and `wsl --update` updates it;
 - about 8 GB free on the drive of your user folder, and an internet connection.
 
-Setup will be on this repository's releases page with the first release; until then it can
-be built from a checkout. It is not signed, so Windows may warn when you open it. Before you
-run it, compare its SHA-256 with the one the release states:
+Download the [v0.1.0 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.0).
+That installer predates the reliability changes on this branch. It is unsigned. Before
+running it, compare the following result with the SHA-256 shown on the release page.
 
 ```powershell
 Get-FileHash .\Hotend-Setup-0.1.0.exe -Algorithm SHA256
@@ -381,6 +379,7 @@ data directory: `--data-dir`, else `HOTEND_DATA_DIR`, else the platform's data f
 | `hotend brief [<project>]` | Prints the printer and material brief exactly as a message sends it to the AI provider: built from your settings and Hotend's own data, sent again only after it changed |
 | `hotend timeline [<project>] [--json]` | How long each step took (runs, tool calls, builds and their phases, preparation, plan, slice, proof, G-code check): totals per kind, then the slowest steps. Kept on this computer only |
 | `hotend chat <project> "<text>" --provider <kind> --model <id> [--secrets keyring\|env\|file]` | Sends a message to the real agent with your key and streams its text and tool calls. Ctrl-C stops it |
+| `hotend chat <project> "<text>" --review-rounds 0` | Run the desktop reviewer for this invocation. Use 1–5 to allow corrections. The selected provider can receive design context and charge for each call. Saved reviewer settings still apply. |
 | `hotend chats list [--all]` / `new [--from <n>] [--name <text>]` / `use <chat>` / `rename <chat> <name>` / `archive <chat> [--bring-back]` | A project's chats: each starts from a version and has its own conversation and line of versions. `new` starts one and makes it the active chat; `use` chooses the active chat; an archived chat is hidden and read only |
 | `hotend research status` / `on` / `off` / `source` / ... | Web research: turns it on after a typed `yes`, chooses where it comes from (the AI provider, Keenable, Tavily or off), shows what was found and confirms or rejects its numbers |
 | `hotend key set <provider>` / `hotend key status` | Stores a key (of an AI provider, Keenable or Tavily) in the system keychain (typed at a hidden prompt or piped in, never an argument); shows which keys are set, never the keys |

@@ -687,6 +687,21 @@ fn the_maker_is_heard_in_their_own_words() {
     // One message longer than the bound alone is cut to it.
     let huge = maker_asked(&[entry(0, "user", &"c".repeat(9_000), 1)], 2);
     assert!(huge[0].chars().count() <= ASKED_CHARS);
+    let corrected = maker_asked(
+        &[
+            entry(0, "user", &"絵".repeat(9_000), 1),
+            entry(1, "user", "Use 8 mm instead.", 2),
+        ],
+        3,
+    );
+    assert_eq!(corrected.last().unwrap(), "\"Use 8 mm instead.\"");
+    assert!(
+        corrected
+            .iter()
+            .map(|line| line.chars().count())
+            .sum::<usize>()
+            <= ASKED_CHARS
+    );
 }
 
 /// The reviewer is the designer's own model until the person chooses another; a local model

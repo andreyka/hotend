@@ -74,7 +74,7 @@ impl Drop for Listed<'_> {
 /// What stands between two steps of a cycle.
 struct State {
     version: u32,
-    checks: Vec<CheckResult>,
+    baseline: crate::engine::EngineResult,
     earlier: Vec<EarlierRound>,
     questions: Vec<Finding>,
     /// The doubts of the last review that are not settled: about `reviewed`, or answered in a
@@ -97,6 +97,7 @@ enum Fixed {
     Failed,
     /// It ended at the provider's output limit: half a script, or half of its last words.
     Cut,
+    Budget,
 }
 
 impl Inner {
@@ -169,7 +170,7 @@ impl Inner {
         project_id: &str,
         chat_id: &str,
         before: Option<u32>,
-    ) -> Option<NewCycle> {
+    ) -> Option<Result<NewCycle, Step>> {
         if !self.review_cycle {
             return None;
         }
@@ -193,8 +194,9 @@ impl Inner {
         };
         let id = new_id();
         if let Some(why) = waits {
-            self.cycle_step(project_id, chat_id, &id, waiting(why));
-            return None;
+            let step = waiting(why);
+            self.cycle_step(project_id, chat_id, &id, step.clone());
+            return Some(Err(step));
         }
         let (stop, stopped) = watch::channel(false);
         self.cycles().insert(
@@ -207,13 +209,13 @@ impl Inner {
                 step: None,
             },
         );
-        Some(NewCycle {
+        Some(Ok(NewCycle {
             id,
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
             version: version.number,
             stop: stopped,
-        })
+        }))
     }
 
     /// Says where a cycle is, and keeps it for a window that asks later.
@@ -231,7 +233,7 @@ impl Inner {
 
     /// Tells the end of a cycle that ended before its first review: nothing was sent, so
     /// neither the chat nor the audit has a line of it.
-    fn never_started(&self, new: &NewCycle, listed: Listed<'_>, end: &End) {
+    fn never_started(&self, new: &NewCycle, listed: Listed<'_>, end: &End) -> Step {
         drop(listed);
         let summary = Summary {
             end: end.code().to_owned(),
@@ -240,14 +242,11 @@ impl Inner {
             to: new.version,
             ..Summary::default()
         };
-        self.cycle_step(
-            &new.project_id,
-            &new.chat_id,
-            &new.id,
-            Step::Ended {
-                summary: Box::new(summary),
-            },
-        );
+        let step = Step::Ended {
+            summary: Box::new(summary),
+        };
+        self.cycle_step(&new.project_id, &new.chat_id, &new.id, step.clone());
+        step
     }
 
     /// Marks the cycles that were open when Hotend closed, with a line in their chats.
@@ -309,11 +308,11 @@ impl Core {
 
     /// Runs a listed cycle to its end. Boxed, because a step of it sends a message, whose run
     /// may start a cycle.
-    pub(super) fn run_cycle(self, new: NewCycle) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    pub(super) fn run_cycle(self, new: NewCycle) -> Pin<Box<dyn Future<Output = Step> + Send>> {
         Box::pin(async move { self.cycle(new).await })
     }
 
-    async fn cycle(&self, mut new: NewCycle) {
+    async fn cycle(&self, mut new: NewCycle) -> Step {
         let inner = &self.inner;
         let listed = Listed {
             inner,
@@ -330,19 +329,22 @@ impl Core {
             let end = End::ReviewFailed(COULD_NOT.to_owned());
             return inner.never_started(&new, listed, &end);
         };
-        let mut checks = detail.result.checks;
+        let mut baseline = detail.result;
         let files = tokio::select! {
             biased;
             () = stopped(&mut new.stop) => return inner.never_started(&new, listed, &End::Stopped),
             files = self.files_row(&new.project_id, new.version) => files,
         };
-        checks.extend(files);
-        if cycle::fails(&checks) {
+        if files
+            .as_ref()
+            .is_none_or(|row| row.status != crate::engine::CheckStatus::Pass)
+        {
             let step = waiting(Waits::FailedFiles);
             drop(listed);
-            inner.cycle_step(&new.project_id, &new.chat_id, &new.id, step);
-            return;
+            inner.cycle_step(&new.project_id, &new.chat_id, &new.id, step.clone());
+            return step;
         }
+        baseline.checks.extend(files);
         // The key is asked for here: the key store may take a moment, and the message's run
         // has already ended for the maker.
         let key = match inner.modeler.settings() {
@@ -354,19 +356,15 @@ impl Core {
         };
         if !matches!(key, Ok(true)) {
             drop(listed);
-            inner.cycle_step(
-                &new.project_id,
-                &new.chat_id,
-                &new.id,
-                waiting(Waits::NoKey),
-            );
-            return;
+            let step = waiting(Waits::NoKey);
+            inner.cycle_step(&new.project_id, &new.chat_id, &new.id, step.clone());
+            return step;
         }
         self.cycle_audit(&new, "started", json!({"version": new.version}));
         self.announce(&new);
         let mut state = State {
             version: new.version,
-            checks,
+            baseline,
             earlier: Vec::new(),
             questions: Vec::new(),
             open: Vec::new(),
@@ -424,15 +422,12 @@ impl Core {
         );
         // Off the list before the end is told: a message sent on that news goes.
         drop(listed);
-        inner.cycle_step(
-            &new.project_id,
-            &new.chat_id,
-            &new.id,
-            Step::Ended {
-                summary: Box::new(summary),
-            },
-        );
+        let step = Step::Ended {
+            summary: Box::new(summary),
+        };
+        inner.cycle_step(&new.project_id, &new.chat_id, &new.id, step.clone());
         inner.read_back_chat(&new.project_id, &new.chat_id);
+        step
     }
 
     /// The row of a version's exported files, read back now when it is not there yet; a window
@@ -450,7 +445,7 @@ impl Core {
     }
 
     /// [`Self::files_row`], waited for until the cycle's time is over and no longer than a short
-    /// time after the maker stopped the cycle. Without the row the version's own checks decide.
+    /// time after the maker stopped the cycle. A missing row cannot replace a verified export.
     async fn files_row_in_time(
         &self,
         new: &NewCycle,
@@ -516,7 +511,10 @@ impl Core {
     ) -> End {
         let inner = &self.inner;
         let rounds = match inner.modeler.settings() {
-            Ok(settings) => settings.review.fix_rounds,
+            Ok(settings) => inner
+                .review_fix_rounds
+                .unwrap_or(settings.review.fix_rounds)
+                .min(crate::settings::MAX_FIX_ROUNDS),
             Err(_) => 0,
         };
         let mut round = 1;
@@ -630,12 +628,14 @@ impl Core {
                         _ => End::Stopped,
                     };
                 }
-                Fixed::Failed | Fixed::Cut => {
+                Fixed::Failed | Fixed::Cut | Fixed::Budget => {
                     let left = self.keep_or_drop(new, state, current, deadline).await;
                     return left.unwrap_or(if tokio::time::Instant::now() >= deadline {
                         End::TimeLimit
                     } else if matches!(fixed, Fixed::Cut) {
                         End::FixCut
+                    } else if matches!(fixed, Fixed::Budget) {
+                        End::FixBudget
                     } else {
                         End::FixFailed
                     });
@@ -680,8 +680,8 @@ impl Core {
         (current != state.version).then_some(End::Changed)
     }
 
-    /// Takes the designer's version `current` as the one to go on from, or, when a check fails
-    /// in it that did not fail before, puts the chat back and says so.
+    /// Advance only when the correction retains the previous version's protected
+    /// evidence and introduces no new failure. Keep both versions in the history.
     async fn keep_or_drop(
         &self,
         new: &NewCycle,
@@ -693,21 +693,27 @@ impl Core {
             return None;
         }
         let modeler = &self.inner.modeler;
-        let mut checks = match modeler.version_detail(&new.project_id, current) {
-            Ok(detail) => detail.result.checks,
-            Err(_) => return Some(End::FixFailed),
-        };
-        checks.extend(self.files_row_in_time(new, current, deadline).await);
-        let failed = cycle::worse(&state.checks, &checks)
-            .map(|check| (check.id.clone(), crate::purpose::quoted(&check.message)));
-        let Some((check, says)) = failed else {
-            state.version = current;
-            state.checks = checks;
-            return None;
+        let (check, says) = match modeler.version_detail(&new.project_id, current) {
+            Ok(detail) => {
+                let mut candidate = detail.result;
+                candidate
+                    .checks
+                    .extend(self.files_row_in_time(new, current, deadline).await);
+                let Some(problem) = cycle::regression(&state.baseline, &candidate) else {
+                    state.version = current;
+                    state.baseline = candidate;
+                    return None;
+                };
+                problem
+            }
+            Err(_) => (
+                "version".to_owned(),
+                crate::purpose::quoted("Hotend could not verify the corrected version."),
+            ),
         };
         // Reading the files back took a moment: what the maker changed since is theirs.
         let now = modeler.current_version(&new.project_id, &new.chat_id);
-        if self.touched(new) || now.is_ok_and(|version| version.number != current) {
+        if self.touched(new) || !now.is_ok_and(|version| version.number == current) {
             return Some(End::Changed);
         }
         let back_to = state.version;
@@ -850,7 +856,11 @@ impl Core {
             }) => Fixed::Stopped,
             Some(RunEvent::Finished { .. }) if cut => Fixed::Cut,
             Some(RunEvent::Finished {
-                stop_reason: StopReason::Done | StopReason::Budget,
+                stop_reason: StopReason::Budget,
+                ..
+            }) => Fixed::Budget,
+            Some(RunEvent::Finished {
+                stop_reason: StopReason::Done,
                 ..
             }) => Fixed::Done { said },
             _ => Fixed::Failed,

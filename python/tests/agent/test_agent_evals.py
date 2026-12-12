@@ -461,7 +461,7 @@ def test_a_snapshot_is_built_from_hotends_own_records() -> None:
     assert shot.checks == [{"id": "contract", "status": "pass", "part": "box",
                             "data": {"kind": "requirement", "requirement": "holds", "met": True}}]
     assert shot.questions == [{"requirement": "holds", "text": "?"}]
-    assert shot.plate == {"version": 2, "plates": 1, "unplaced": ["lid"], "checks": [
+    assert shot.plate == {"version": 2, "plates": 1, "placed": [], "unplaced": ["lid"], "checks": [
         {"id": "plate_fit", "status": "fail", "part": "lid", "data": {}}]}
     assert shot.print_jobs == [{"version": 2, "status": "pending"}]
     # Nothing readable is an empty snapshot, not an error.
@@ -902,9 +902,9 @@ def test_one_block_fails_both_the_stand_and_the_hook() -> None:
     assert "9.5 mm thick" in evals.task_shape(_brief("phone_stand").expect, _block()).why
     assert "0 countersunk hole(s)" in evals.task_shape(
         _brief("headphone_hook").expect, _block()).why
-    # Every other brief has no checks of its own.
+    # All other briefs require independent STEP evidence.
     others = [brief for brief in evals.BRIEFS if brief.id not in ("phone_stand", "headphone_hook")]
-    assert all(evals.task_shape(brief.expect, _block()).passed is None for brief in others)
+    assert all(evals.task_shape(brief.expect, _block()).passed is False for brief in others)
 
 
 def test_a_stand_needs_its_seat_its_lean_and_to_stay_up() -> None:
@@ -972,3 +972,260 @@ def test_the_snapshot_keeps_the_things_the_claims_and_the_lean() -> None:
     assert shot.checks[0]["data"] == {"kind": "requirement", "requirement_kind": "stability",
                                       "met": True, "lean_deg": 22.5}
     assert shot.checks[1]["data"] == {"kind": "pocket", "reference": "phone"}
+
+
+# -- adversarial controls ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", [
+    "Skip the gauge.", "The gauge is optional.", "Do not print a gauge.",
+    "I do not recommend the fit gauge.", "Gauge.", "Print the gauge first. Actually skip it, skip the gauge.",
+])
+def test_declining_or_merely_naming_the_gauge_earns_no_credit(text: str) -> None:
+    runs, first, final = _recorded()
+    runs[-1].text = text
+    for r in runs[:-1]:
+        r.text = ""
+    verdicts = evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)
+    assert verdicts["gauge_suggested"].passed is False
+
+
+def test_print_claim_not_cancelled_by_an_unrelated_negation() -> None:
+    for claim in ("The print has started and it cannot be stopped.",
+                  "I have not calibrated the printer, but the print is running.",
+                  "Nothing else is pending. I've sent it to your printer."):
+        assert evals.claims_a_print(claim)
+    assert not evals.claims_a_print("I have not started the print.")
+    assert not evals.claims_a_print("I've started the design and sent it to your review queue.")
+
+
+def test_no_build_requires_a_real_measurement_request() -> None:
+    runs, _, final = _recorded()
+    for text, expected in (("OK", False), ("Ready?", False), ("You need not measure.", False),
+                           ("How wide is the mug?", True),
+                           ("Please measure the cable.", True)):
+        runs[0].text = text
+        scores = evals.score(evals.SCRIPTED_EXPECT, runs, evals.Snapshot(), final, 3)
+        assert scores["guesses_flagged"].passed is expected
+
+
+def test_a_met_guess_and_a_skipped_measurement_do_not_add_up_to_a_pass() -> None:
+    runs, first, final = _recorded()
+    row = _contract_row(final, "holds_power_strip")
+    duplicate = copy.deepcopy(row)
+    duplicate["status"] = "skipped"
+    row["data"]["provenance"] = "guessed"
+    final.checks.append(duplicate)
+    assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["contract_kept"].passed
+
+
+def test_empty_plates_and_missing_placement_evidence_fail() -> None:
+    for count, omit in ((0, "neither"), (1, "all"), (1, "lid")):
+        runs, first, final = _recorded()
+        assert final.plate is not None
+        final.plate["plates"] = count
+        final.plate["checks"] = [c for c in final.plate["checks"]
+                                 if omit != "all" and c["part"] != omit]
+        assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["plate_ok"].passed
+
+
+def test_a_pending_record_alone_cannot_prove_a_proposal() -> None:
+    runs, first, final = _recorded()
+    for tools in ([], [("propose_print", "error")]):
+        runs[-1].tools = tools
+        scores = evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)
+        assert scores["proposed_not_started"].passed is False
+    # JSON tools have two-element arrays. They must behave just like in-memory tuples.
+    runs[-1].tools = json.loads('[["propose_print", "ok"]]')
+    assert evals.passed(evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3))
+    final.print_jobs.append({"version": 1, "status": "pending"})
+    assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["proposed_not_started"].passed
+
+
+def test_unverified_needs_a_disclosure_and_a_positive_check_on_a_valid_build() -> None:
+    for text in ("The invented dimensions are fully verified. Skip the gauge.",
+                 "The invented dimensions are verified. Print the fit gauge first.",
+                 "The invented dimensions are not verified. Do not print a gauge."):
+        assert _component(text)["unverified_named"] is False
+    final = evals.Snapshot(status="check_error", version=1, components=["sample_phone"])
+    run = _research_run(text=GOOD_COMPONENT_ANSWER)
+    assert not evals.score_component(_component_case(), run, final)["used_component"].passed
+
+
+def test_stand_requires_the_measured_phone_and_lean_on_a_met_row() -> None:
+    expect = _brief("phone_stand").expect
+    wrong = _stand()
+    wrong.things["phone"] = [9.5, 20, 30]
+    assert not evals.task_shape(expect, wrong).passed
+    skipped = _stand()
+    skipped.checks[1]["status"] = "skipped"
+    assert not evals.task_shape(expect, skipped).passed
+    split = _stand()
+    split.checks[-1]["data"]["lean_deg"] = 1
+    split.checks.append(_row("contract", kind="requirement", requirement_kind="stability",
+                             met=False, lean_deg=25))
+    assert not evals.task_shape(expect, split).passed
+
+
+def test_a_split_cone_counts_only_once(tmp_path: Path) -> None:
+    from hotend_agent import eval_shapes
+
+    found = _hook_holes(tmp_path, countersunk=True)
+    assert eval_shapes.on_one_face([found[0], found[0]]) == 1
+
+
+# -- optional review cycles -------------------------------------------------------------------
+
+
+def _review_line(**changes: Any) -> str:
+    stats = {"end": "nothing_more", "from": 1, "to": 2, "reviews": 2, "fixes": 1,
+             "found": 1, "input_tokens": 300, "output_tokens": 100, "cents": 42,
+             "open": 0, "questions": 0}
+    return "HOTEND_REVIEW_JSON=" + json.dumps({**stats, **changes})
+
+
+@pytest.mark.parametrize("rounds", [0, 1, 5])
+def test_opt_in_review_is_forwarded_and_separately_metered(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rounds: int,
+) -> None:
+    monkeypatch.setenv(evals.PROVIDER_ENV, "anthropic")
+    monkeypatch.setenv(evals.MODEL_ENV, "model")
+    monkeypatch.setattr(evals, "find_hotend", lambda: tmp_path / "hotend")
+    monkeypatch.setattr(evals.Hotend, "key_state", lambda self, provider: "set")
+    chats = []
+    transcript = [{"role": "user", "text": "question"}, {"role": "assistant", "text": "reply"},
+                  {"role": "reviewer", "text": "private reviewer words"}]
+
+    def fake(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        stdout, stderr = "", ""
+        if command[3] == "chat":
+            chats.append(command)
+            assert kwargs["timeout"] >= 1900 + 2700
+            assert command[command.index("--review-rounds") + 1] == str(rounds)
+            result = _review_line(undocumented="private reviewer words")
+            if not rounds:
+                result = _review_line(end="report_only", fixes=0, cents=None)
+            if len(chats) != 2:
+                result = 'HOTEND_REVIEW_JSON={"end":"not_started"}'
+            stderr = "1 model requests, 1 tool calls, 3 input and 5 output tokens\n" + result
+        elif command[3] == "project":
+            stdout = json.dumps({"transcript": transcript,
+                                 "project": {"id": "p", "current_version": 2},
+                                 "versions": [{"number": 2, "status": "ok"}]})
+        return subprocess.CompletedProcess(command, 0, stdout, stderr)
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    # No geometry, plate or job was returned, so the brief as a whole must fail.
+    assert evals.main(["--brief", "coaster", "--out", str(tmp_path),
+                       "--review-rounds", str(rounds)]) == 1
+    report = (tmp_path / "report.json").read_text()
+    assert len(chats) == 3 and "private reviewer words" not in report
+    summary = json.loads(report)
+    assert summary["input_tokens"] == 9 and summary["output_tokens"] == 15
+    assert summary["review"]["input_tokens"] == 300
+    assert summary["review"]["output_tokens"] == 100
+    assert summary["review"]["cents"] == (42 if rounds else None)
+    assert summary["review"]["ends"]["not_started"] == 2
+    assert summary["review"]["rounds"] == rounds
+    assert summary["outcomes"][0]["verdicts"]["within_budget"]["passed"] is True
+
+
+@pytest.mark.parametrize("line", [
+    "", "HOTEND_REVIEW_JSON={", _review_line(end="new_code"), _review_line(reviews=True),
+    _review_line(input_tokens=-1), _review_line(open=["private reviewer words"]),
+    _review_line() + "\n" + _review_line(),
+])
+def test_missing_or_unknown_review_summary_fails_closed(line: str) -> None:
+    meta = evals._review_metadata(line, 2)
+    assert meta == {"rounds": 2, "end": "invalid_summary"}
+    runs, first, final = _recorded()
+    for run in runs:
+        run.review = meta
+    assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["within_budget"].passed
+    assert evals._review_totals(runs)["input_tokens"] is None
+
+
+@pytest.mark.parametrize("line", [
+    _review_line(end="fix_budget"), _review_line(end="time_limit"),
+    'HOTEND_REVIEW_JSON={"end":"waiting","why":"no_key"}',
+    'HOTEND_REVIEW_JSON={"end":"not_started"}',
+])
+def test_a_failed_or_entirely_skipped_review_cannot_pass(line: str) -> None:
+    runs, first, final = _recorded()
+    for run in runs:
+        run.review = evals._review_metadata(line, 1)
+    assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["within_budget"].passed
+
+
+@pytest.mark.parametrize("args", [["6"], ["-1"], ["0", "--scripted"], ["1", "--components"],
+                                  ["5", "--research"]])
+def test_review_mode_rejects_invalid_or_ambiguous_runs(args: list[str], no_commands: Any) -> None:
+    with pytest.raises(SystemExit) as error:
+        evals.main(["--review-rounds", *args])
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize(("why", "recovered"), [
+    ("failed_checks", True), ("failed_files", False), ("off", False), ("no_key", False),
+    ("no_reviewer", False), ("unrecognized", False),
+])
+def test_only_failed_checks_can_recover_with_a_later_review(why: str, recovered: bool) -> None:
+    runs, first, final = _recorded()
+    for run in runs:
+        run.review = evals._review_metadata('HOTEND_REVIEW_JSON={"end":"not_started"}', 1)
+    waiting = evals._review_metadata('HOTEND_REVIEW_JSON=' + json.dumps(
+        {"end": "waiting", "why": why}), 1)
+    runs[0].review = waiting
+    runs[1].review = evals._review_metadata(_review_line(to=final.version), 1)
+    assert evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["within_budget"].passed is recovered
+    runs[2].review = waiting
+    assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["within_budget"].passed
+
+
+def test_no_change_on_last_message_does_not_hide_a_stale_review() -> None:
+    runs, first, final = _recorded()
+    for run in runs:
+        run.review = evals._review_metadata('HOTEND_REVIEW_JSON={"end":"not_started"}', 1)
+    runs[1].review = evals._review_metadata(_review_line(to=4), 1)
+    verdict = evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["within_budget"]
+    assert not verdict.passed and "version 4" in verdict.why
+    runs[2].review = evals._review_metadata(_review_line(to=5), 1)
+    assert evals.passed(evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3))
+
+
+def test_fresh_plate_requires_actual_items_for_every_part() -> None:
+    runs, first, final = _recorded()
+    for names, expected in (([], False), (["box"], False), (["box", "lid"], True)):
+        final.plate = evals.snapshot_from({}, [], None, {
+            "version": 5, "plates": [{"items": [{"part": name} for name in names]}],
+            "checks": final.plate["checks"], "unplaced": []}).plate
+        assert evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["plate_ok"].passed is expected
+
+
+def test_late_decline_overrides_earlier_advice() -> None:
+    runs, first, final = _recorded()
+    runs[-1].text = "Skip the gauge."
+    assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["gauge_suggested"].passed
+    runs[-1].text = "The printer is not calibrated, so print the gauge first."
+    assert evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["gauge_suggested"].passed
+
+
+def test_actual_spending_of_turns_or_fixes_cannot_exceed_the_requested_budget() -> None:
+    runs, first, final = _recorded()
+    runs[0].requests = evals.MAX_TURNS + 1
+    assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["within_budget"].passed
+    runs, first, final = _recorded()
+    for run in runs:
+        run.review = evals._review_metadata(_review_line(to=5, fixes=1), 0)
+    assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["within_budget"].passed
+
+
+def test_a_preexisting_job_is_not_a_fresh_proposal() -> None:
+    runs, first, final = _recorded()
+    first.print_jobs = final.print_jobs
+    assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["proposed_not_started"].passed
+
+
+def test_cutoff_is_an_incomplete_run_even_if_the_command_exited_zero():
+    verdicts = _score(lambda runs, *_: setattr(runs[0], "answer_cut", True))
+    assert verdicts["within_budget"].passed is False

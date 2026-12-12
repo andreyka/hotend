@@ -7,7 +7,7 @@
 //!   report of each print. Reports of another project never count.
 //! - A guess counts as proven by a report when the report answers `fits` (on a print reported
 //!   `fine` or `with defects`; a failed print proves no fit) about:
-//!   - the guess itself: a guessed size by its name and its value then (within 1e-6), a
+//!   - the guess itself: a size by name, label, requirement, unit and value (within 1e-6), a
 //!     question by its requirement and the hash of its text; or
 //!   - a fit the guess rests on (the guess's own requirement, or a fit that lists its size),
 //!     printed exactly as the version has it now: the fit's kind, its fit class and every size
@@ -251,8 +251,21 @@ fn said_by<'a>(
             decision.guesses.iter().any(|entry| {
                 entry.reference() == row.reference
                     && match (entry, sized) {
-                        (DecisionGuess::Size { name, value, .. }, Some((now, named))) => {
-                            name == named && same(*value, now)
+                        (
+                            DecisionGuess::Size {
+                                name,
+                                value,
+                                label,
+                                unit,
+                                requirement,
+                            },
+                            Some((now, named)),
+                        ) => {
+                            name == named
+                                && same(*value, now)
+                                && *unit == guess.unit
+                                && *requirement == guess.requirement
+                                && *label == guess.label
                         }
                         (
                             DecisionGuess::Question {
@@ -308,13 +321,16 @@ fn fit_covers(decision: &Decision, requirement: &str, guess: &Guess, fits: &[Dec
             let then = printed
                 .params
                 .iter()
-                .find(|param| param.name == name)
+                .find(|param| param.name == name && param.unit == guess.unit)
                 .map(|param| param.value)
                 .or_else(|| {
                     decision.guesses.iter().find_map(|entry| match entry {
                         DecisionGuess::Size {
-                            name: shown, value, ..
-                        } if shown == name => Some(*value),
+                            name: shown,
+                            value,
+                            unit,
+                            ..
+                        } if shown == name && *unit == guess.unit => Some(*value),
                         _ => None,
                     })
                 });

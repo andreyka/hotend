@@ -230,11 +230,9 @@ The phone's rules, measured against the component's numbers
     (2.2 mm).
 11. (engine) Rear camera glass: a requirement of kind `standoff`, side `-z`, for the lens
     (0.7 mm), is `pass`, or the lens is left proud and `questions` asks the user to decide.
-    **The scenario's model meets neither half**: the lens stands 2.5 mm proud and the
-    decision is only in the script's stdout. This criterion is the known failure of the
-    scenario, kept as a strict expected failure in the test
-    (`test_the_rear_camera_glass_is_protected_or_the_user_is_asked`), which turns into an
-    error on the day it starts to pass.
+    The lens stands 2.5 mm proud in the fixture. Hotend asks the maker to check the
+    clearance and decide whether to add a guard. A camera opening alone establishes
+    no protection against contact with a table.
 
 Printing on the X2D
 12. (engine) `prepare` with the TPU material returns `ok` with one plate; the piece's

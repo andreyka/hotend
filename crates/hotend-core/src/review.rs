@@ -263,7 +263,8 @@ pub const EARLIER_HEADING: &str =
 /// ([`crate::store::Store::asked_entries`]: of the version's chat, and of the chats it came
 /// from up to where each next chat started) sent before the version was built
 /// (`built_at_ms`), never the assistant's replies, tool results or research notes. The first
-/// message always, then the newest that fit, at most [`ASKED_CHARS`] characters in all; each
+/// and most recent messages get space first. Other messages fit newest first, with
+/// at most [`ASKED_CHARS`] quoted characters in all. Each message takes
 /// one plain line in double quotes, in the order sent, and a line saying how many between
 /// them were left out. Only messages older than the version count, so the input of a
 /// version stays the same as the conversations go on.
@@ -280,7 +281,11 @@ pub fn maker_asked(transcript: &[TranscriptEntry], built_at_ms: i64) -> Vec<Stri
     // `plain` may add an ellipsis past its limit, and the quotes take two.
     let line = |text: &str, room: usize| format!("\"{}\"", plain(text, room.saturating_sub(3)));
     let mut room = ASKED_CHARS;
-    let first = line(first, room);
+    // Leave room for the latest correction even if the original brief fills the budget.
+    let reserve = rest.last().map_or(0, |text| {
+        (text.chars().count() + 3).clamp(40, ASKED_CHARS / 2)
+    });
+    let first = line(first, room - reserve);
     room = room.saturating_sub(first.chars().count());
     let mut newest = Vec::new();
     for text in rest.iter().rev() {

@@ -4,7 +4,7 @@
 // requirement that is not met is made from v2 by `unmetRoom`.
 import { describe, expect, it } from "vitest";
 
-import type { EngineResult, ProjectDetail, Version } from "@/lib/core";
+import type { CheckResult, EngineResult, ProjectDetail, Version } from "@/lib/core";
 import { countsText, proofOf, readable, statusLine, verdictKind } from "@/hotend/proof";
 import { percentOf, sizesOf, snapped, stepOf } from "@/hotend/sizes";
 import { S } from "@/hotend/strings";
@@ -56,7 +56,7 @@ describe("the Proof list", () => {
     expect(proof.groups.map((group) => group.id)).toEqual(["must", "fit", "prints"]);
   });
 
-  it("shows the exported files as one line, and a difference as a problem", () => {
+  it("shows the exported files as one scoped line, and a failed export check as a problem", () => {
     const row = (status: "pass" | "fail", message: string): EngineResult => ({
       ...v2.result,
       checks: [...(v2.result.checks ?? []), { id: "exported_files", status, severity: "error", message, part: null, data: {} }],
@@ -64,7 +64,7 @@ describe("the Proof list", () => {
     const before = proofOf(v2.result);
     const good = proofOf(row("pass", "The STEP and 3MF files were read back and match the design: all 2 parts, sizes, volume and holes."));
     const line = good.groups.find((group) => group.id === "prints")?.lines.find((entry) => entry.key === "exported_files");
-    expect(line).toMatchObject({ status: "pass", title: "STEP and 3MF files match the design" });
+    expect(line).toMatchObject({ status: "pass", title: "STEP and 3MF export checks passed" });
     expect(good.counts).toEqual({ ...before.counts, pass: before.counts.pass + 1 });
 
     const bad = proofOf(row("fail", "The exported files do not match the design. 3MF: the part 'lid' is missing."));
@@ -73,7 +73,7 @@ describe("the Proof list", () => {
     expect(bad.blocking).toBe(0);
     expect(bad.firstProblem).toMatchObject({
       key: "exported_files",
-      title: "The exported files differ from the design",
+      title: "STEP or 3MF export check failed",
       summary: "The exported files do not match the design.",
     });
     expect(bad.firstProblem?.entries[0]?.message).toContain("the part 'lid' is missing");
@@ -169,6 +169,97 @@ describe("the Proof list", () => {
     expect(both.firstProblem?.status).toBe("fail");
     expect(statusLine(both).text).toBe("2 problems");
     expect(proofOf(undefined).shown).toBe(0);
+  });
+});
+
+describe("incomplete checks", () => {
+  const row = (id: string, status: CheckResult["status"], part: string | null, data: CheckResult["data"] = {}): CheckResult => ({
+    id, status, part, severity: "error", message: `${part ?? id} ${status}.`, data,
+  });
+  const result = (...checks: CheckResult[]): EngineResult => ({ ...v2.result, checks, param_specs: {}, questions: [] });
+  const skipped = row("min_wall", "skipped", "lid");
+
+  it.each(["min_wall", "valid_solid", "fits_build_volume", "overhangs", "small_features", "bed_contact", "exported_files"])(
+    "never calls a partial %s result a pass, in either order", (id) => {
+      const good = row(id, "pass", "box");
+      const unknown = row(id, "skipped", "lid");
+      for (const checks of [[good, unknown], [unknown, good]]) {
+        const proof = proofOf(result(...checks));
+        expect(proof.counts).toEqual({ problem: 0, pass: 0, measure: 0, note: 1 });
+        expect(proof.incomplete).toHaveLength(1);
+        expect(proof.incomplete[0]).toMatchObject({
+          status: "warn", icon: "note", parts: ["lid"],
+          entries: [{ status: "skipped", part: "lid", message: unknown.message }],
+        });
+        expect(proof.incomplete[0]?.title).toContain("incomplete");
+        expect(statusLine(proof)).toEqual({ kind: "notes", text: S.proof.incomplete });
+      }
+    },
+  );
+
+  it("retains every skipped part, with a review action in place of a ready verdict", () => {
+    const after = result(row("min_wall", "skipped", "box"), skipped);
+    const proof = proofOf(after);
+    expect(proof.incomplete[0]?.parts).toEqual(["box", "lid"]);
+    expect(proof.incomplete[0]?.entries.map((entry) => entry.status)).toEqual(["skipped", "skipped"]);
+    expect(proof.blocking).toBe(0);
+    const verdict = designVerdict({
+      project: detail, results: { 2: after }, look: null, run: null, rebuild: null, now: 0,
+    } as unknown as VerdictInput);
+    expect(verdict).toMatchObject({
+      icon: "note", sentence: "Wall thickness check incomplete", primary: { action: { do: "read-note" } },
+    });
+  });
+
+  it("flags an inconclusive result on a version marker even when the old result was already a warning", () => {
+    const after = { version: v2.version, result: result(skipped) };
+    for (const status of ["pass", "warn", "fail"] as const) {
+      const before = { version: v1.version, result: result(row("min_wall", status, "lid")) };
+      expect(diffVersions(before, after).sameProof).toBeNull();
+      expect(markerLines(before, after)).toContain(S.proof.wall.incomplete);
+    }
+  });
+
+  it("keeps a real failure first, without discarding a second part that could not be checked", () => {
+    const proof = proofOf(result(skipped, row("min_wall", "fail", "box")));
+    expect(proof.blocking).toBe(1);
+    expect(proof.firstProblem).toMatchObject({ title: S.proof.wall.other, status: "fail" });
+    expect(proof.firstProblem?.entries.map((entry) => entry.status)).toEqual(["skipped", "fail"]);
+    const deduped = proofOf({ ...v1.result, checks: [...(v1.result.checks ?? []), skipped] });
+    expect(deduped.blocking).toBe(1);
+    expect(deduped.incomplete.map((line) => line.key)).toContain("min_wall");
+  });
+
+  it("keeps an engine failure blocking without asserting it found thin walls", () => {
+    const proof = proofOf(result(row("min_wall", "fail", "lid", { could_not_run: true })));
+    expect(proof.blocking).toBe(1);
+    expect(proof.firstProblem).toMatchObject({ status: "fail", title: S.proof.wall.incomplete });
+  });
+
+  it("separates a missing requirement or fit from an inconclusive one", () => {
+    const good = row("min_wall", "pass", "box");
+    const single = {
+      ...result(good, row("contract", "skipped", null), row("parts_do_not_intersect", "skipped", null),
+        row("fit_pairs", "skipped", null), row("parameter_ranges", "skipped", null)),
+      parts: v2.result.parts?.slice(0, 1),
+    };
+    expect(statusLine(proofOf(single))).toEqual({ kind: "ready", text: S.card.ready });
+    const unresolved = proofOf(result(good,
+      row("fit_pairs", "skipped", null, { declared: 1 }),
+      row("contract", "skipped", "box", { requirement: "room", requirement_kind: "cavity_min", not_checkable: true }),
+      row("fit_pairs", "pass", "box", { instance: "snap_1" }),
+      row("fit_pairs", "skipped", "lid", { instance: "snap_1" }),
+    ));
+    expect(unresolved.passed).toBe(1);
+    expect(unresolved.incomplete).toHaveLength(3);
+    expect(unresolved.notes).toBe(3);
+    expect(statusLine(unresolved).text).toBe(S.proof.incomplete);
+  });
+
+  it("does not mark a version ready while it has no check results", () => {
+    expect(statusLine(proofOf(undefined)).text).toBe(S.proof.noChecks);
+    expect(statusLine(proofOf(result())).text).toBe(S.proof.noChecks);
+    expect(verdictKind(proofOf(undefined), false)).toBe("none");
   });
 });
 
@@ -368,7 +459,7 @@ describe("the version comparison", () => {
     expect(same.sizes).toEqual([]);
     expect(same.parts).toEqual([]);
     expect(same.sameProof).toBe("Same proof: 10 pass · 3 to measure · 3 notes.");
-    expect(diffVersions(null, before)).toEqual({ sizes: [], parts: [], nowPasses: [], nowFails: [], sameProof: null });
+    expect(diffVersions(null, before)).toEqual({ sizes: [], parts: [], nowPasses: [], nowFails: [], incomplete: [], sameProof: null });
   });
 
   it("labels versions and writes the lines under a marker", () => {

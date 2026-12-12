@@ -246,6 +246,36 @@ describe("the Print review of a test piece", () => {
     expect(screen.getByTestId("start-print").textContent).toBe("Start simulated print…");
   });
 
+  it("repeats an incomplete wall check before confirming a print", async () => {
+    const store = await open(<PrintPanel />, { slice: slice(), preparation: plates(), review: review(false), wantReview: true });
+    const result = store.getState().results[2];
+    if (!result) throw new Error("Missing the cable box");
+    const checks = [...(result.checks ?? []), {
+      id: "min_wall", part: "lid", status: "skipped" as const, severity: "error" as const, data: {}, message: "No opposing surfaces.",
+    }];
+    act(() => store.setState({ results: { 2: { ...result, checks } } }));
+    expect(screen.getByTestId("review-incomplete").textContent).toContain(S.proof.wall.incomplete);
+    expect(screen.getByTestId("start-print")).toBeTruthy();
+  });
+
+  it("keeps a skipped orientation check visible through slicing and print review", async () => {
+    const base = plates();
+    if (!base) throw new Error("Missing plates");
+    const preparation = {
+      ...base,
+      checks: [{
+        id: "overhangs", part: "case", status: "skipped" as const, severity: "warning" as const,
+        data: { overhang_area: 3, faces: [1] }, message: "Could not measure a curved face.",
+      }],
+    };
+    const before = await input({ preparation, slice: null });
+    expect(prepareVerdict(before)).toMatchObject({ icon: "note", sentence: S.proof.overhangs.incomplete });
+    expect(prepareVerdict({ ...before, slice: slice() })?.icon).toBe("note");
+    await open(<><PreparePanel /><PrintPanel /></>, { slice: slice(), preparation, review: review(false), wantReview: true });
+    expect(screen.getByTestId("plate-section").textContent).toContain("Could not measure a curved face.");
+    expect(screen.getByTestId("review-incomplete").textContent).toContain(S.proof.overhangs.incomplete);
+  });
+
   it("says nothing of a test piece for the whole part", async () => {
     await open(<PrintPanel />, { slice: slice(), preparation: plates(), review: review(false), wantReview: true });
     expect(screen.queryByTestId("review-test-piece")).toBeNull();

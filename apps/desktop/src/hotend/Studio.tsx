@@ -293,9 +293,16 @@ export function Studio() {
           ui.scrollTo("measure");
           break;
         }
-        case "read-note":
-          ui.scrollTo("note");
+        case "read-note": {
+          const line = proof.incomplete[0] ?? proof.firstNote;
+          if (line) {
+            ui.toggleLine(`group:${line.group}`, true);
+            ui.toggleLine(line.key, true);
+            if (line.incomplete) ui.toggleLine(`details:${line.key}`, true);
+          }
+          ui.scrollTo(line?.incomplete ? "incomplete" : "note");
           break;
+        }
         case "go":
           void navigate(`/hotend/p/${projectId}/${action.stage}`);
           break;

@@ -526,10 +526,6 @@ def test_every_opening_is_as_large_as_the_phones_data_asks_measured_in_the_wall(
                 assert not rays.filled((cx + x, cy + y, z), slant)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "The known failure of this scenario: the lens stands 2.5 mm proud of the case's back, "
-    "against the phone's rule for exposed glass, and the build says so only in the script's "
-    "stdout. It passes once the lens is protected or the result asks the user to decide."))
 def test_the_rear_camera_glass_is_protected_or_the_user_is_asked(jobs, rays):
     lens = stated("rear_camera")["body"]
     x, y, _ = centre(lens)

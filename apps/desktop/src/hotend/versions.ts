@@ -3,7 +3,7 @@
 import type { EngineResult, PartSummary, ProvenGuess, Version } from "@/lib/core";
 
 import { dimensions, sized, weight } from "./format";
-import { countsText, proofOf, standing, statusLine, type Proof } from "./proof";
+import { countsText, proofOf, reviewChecks, standing, statusLine, type Proof } from "./proof";
 import { S } from "./strings";
 
 export type SizeChange = { name: string; label: string; unit: string; from: number; to: number };
@@ -14,6 +14,7 @@ export type VersionDiff = {
   parts: PartChange[];
   nowPasses: string[];
   nowFails: string[];
+  incomplete: string[];
   /** "Same proof: 10 pass · 3 notes." when no proof line changed state. */
   sameProof: string | null;
 };
@@ -78,14 +79,17 @@ export function diffVersions(
 ): VersionDiff {
   const afterProof = proofOf(after.result);
   if (!before) {
-    return { sizes: [], parts: [], nowPasses: [], nowFails: [], sameProof: null };
+    return { sizes: [], parts: [], nowPasses: [], nowFails: [], incomplete: [], sameProof: null };
   }
   const changes = proofChanges(proofOf(before.result), afterProof);
-  const same = changes.nowPasses.length === 0 && changes.nowFails.length === 0;
+  // An incomplete check can follow a pass or another note. Never call it unchanged.
+  const incomplete = after.result ? reviewChecks(afterProof) : [];
+  const same = changes.nowPasses.length === 0 && changes.nowFails.length === 0 && incomplete.length === 0;
   return {
     sizes: sizeChanges(before.version, after.version, after.result, before.result),
     parts: partChanges(before.result?.parts ?? [], after.result?.parts ?? []),
     ...changes,
+    incomplete,
     sameProof: same && after.result ? S.rail.sameProof(countsText(afterProof.counts)) : null,
   };
 }
@@ -124,12 +128,14 @@ export function markerLines(
   if (!before) return [statusLine(proofOf(after.result, after.proven ?? [])).text];
   const diff = diffVersions(before, after);
   const lines: string[] = [];
+  // Keep problems and incomplete checks visible even when many sizes changed.
+  if (diff.nowFails.length > 0) lines.push(S.marker.nowFails(diff.nowFails.join(", ")));
+  if (diff.incomplete.length > 0) lines.push(diff.incomplete.join(", "));
   if (after.version.origin !== "set_parameter") {
     for (const size of diff.sizes) {
       lines.push(S.marker.sizeChange(size.label, sized(size.from, size.unit).replace(/ mm$/, ""), sized(size.to, size.unit)));
     }
   }
-  if (diff.nowFails.length > 0) lines.push(S.marker.nowFails(diff.nowFails.join(", ")));
   if (diff.nowPasses.length > 0) lines.push(S.marker.nowPasses(diff.nowPasses.join(", ")));
   if (lines.length === 0) return [diff.sameProof ?? S.marker.same];
   return lines.slice(0, 3);

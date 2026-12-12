@@ -51,7 +51,7 @@ export const S = {
     nothing: "Nothing built yet",
     problems: (n: number) => problems(n),
     toMeasure: (n: number) => `${n} to measure`,
-    notes: (n: number) => `Ready, ${notes(n)}`,
+    notes: (n: number) => `${notes(n)} to review`,
     ready: "Ready",
     printing: (percent: number | null) => (percent === null ? "Printing" : `Printing ${percent}\u00a0%`),
     simulatedPrint: (percent: number | null) => (percent === null ? "Simulated print" : `Simulated print · ${percent}\u00a0%`),
@@ -195,9 +195,10 @@ export const S = {
       n === 1 ? `${label} ${value} is a guess` : `${label} ${value} and ${n - 1} more are guesses`,
     measure: (n: number) => (n === 1 ? "Measure it" : "Measure them"),
     prepareAnyway: "Prepare anyway",
-    readyNotes: (n: number) => `Ready to print, with ${notes(n)}`,
+    readyNotes: (n: number) => `${notes(n)} to review before printing`,
     readIt: "Read it",
-    ready: "Ready to print",
+    reviewChecks: "Review checks",
+    ready: "Ready to prepare",
     prepare: "Prepare",
     // Prepare
     nothingToPrepare: "Nothing to prepare yet.",
@@ -282,6 +283,7 @@ export const S = {
     notRemembered: "Hotend will not remember this part of the conversation.",
     stoppedAt: (n: number) => `Stopped. v${n} is still here.`,
     stoppedNothing: "Stopped. Nothing was made.",
+    answerCut: "The AI reached its output limit. This answer is incomplete. Ask it to continue.",
     // An answer in words alone took no steps and says so.
     noSteps: "Answered without changing the part",
     tokens: (tokens: string) => `${tokens} tokens used`,
@@ -388,10 +390,8 @@ export const S = {
       `There is no AI key for ${provider}. Add one, then send the message again. Nothing was lost.`,
     busy: "Hotend is still working on the last message.",
     stopIt: "Stop it",
-    budget: (steps: number, version: number | null) =>
-      version === null
-        ? `Hotend used all ${steps} steps for this message and stopped.`
-        : `Hotend used all ${steps} steps for this message and stopped at v${version}.`,
+    budget: (requests: number, version: number | null) =>
+      `Hotend reached the limit of ${count(requests, "AI request", "AI requests")} for this message and stopped${version === null ? "" : ` at v${version}`}.`,
     continue: "Continue",
     continueText: "Continue.",
     limit: (version: number | null) =>
@@ -561,14 +561,22 @@ export const S = {
         .join(" · "),
     busy: "…",
     groups: { must: "What it must do", fit: "How parts fit", prints: "How it prints" },
-    solid: { pass: "Solid, in one piece", other: "Not a printable solid" },
-    fits: { pass: "Fits the printer", other: "Too big for the printer" },
-    wall: { pass: "Walls thick enough", other: "Wall too thin" },
-    overhangs: { pass: "Prints without support", other: "Needs support" },
-    bed: { pass: "Sits flat on the bed", other: "Little contact with the bed" },
-    small: { pass: "No detail too fine", other: "Detail too fine to print" },
-    files: { pass: "STEP and 3MF files match the design", other: "The exported files differ from the design" },
-    collide: { pass: "Parts do not collide", other: "Parts collide" },
+    noChecks: "No check results available",
+    incomplete: "Checks incomplete",
+    incompleteTitle: (name: string) => `Incomplete check · ${name}`,
+    solid: { pass: "Solid, in one piece", other: "Not a printable solid", incomplete: "Solid check incomplete" },
+    fits: { pass: "Fits the printer", other: "Too big for the printer", incomplete: "Printer size check incomplete" },
+    wall: { pass: "Sampled walls meet the minimum", other: "Wall too thin", incomplete: "Wall thickness check incomplete" },
+    overhangs: { pass: "Prints without support", other: "Needs support", incomplete: "Overhang check incomplete" },
+    bed: { pass: "Sits flat on the bed", other: "Little contact with the bed", incomplete: "Bed contact check incomplete" },
+    small: { pass: "No detail too fine", other: "Detail too fine to print", incomplete: "Small feature check incomplete" },
+    files: {
+      pass: "STEP and 3MF export checks passed",
+      other: "STEP or 3MF export check failed",
+      incomplete: "Export checks incomplete",
+    },
+    collide: { pass: "Parts do not collide", other: "Parts collide", incomplete: "Part collision check incomplete" },
+    fitIncomplete: "Part fit check incomplete",
     card: {
       pass: (card: string) => `${card}: goes together, gaps as drawn`,
       off: (card: string) => `${card}: a gap is off`,

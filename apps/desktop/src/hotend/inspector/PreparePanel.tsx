@@ -21,10 +21,9 @@ import { ApiErrorCard, ErrorDetails, SectionLabel, StatusIcon } from "../bits";
 import { currentOf } from "../chats";
 import { useHotend } from "../context";
 import { area, duration, partWords, plain, sentence, weight } from "../format";
-import { proofOf } from "../proof";
+import { proofOf, readable, reviewChecks } from "../proof";
 import { currentSlice, previewsEffective, slicedBeforePreviews, slicedPlate } from "../store";
 import { S } from "../strings";
-import { readable } from "../proof";
 import { useStudioUi } from "../ui";
 import { sliceFailure } from "../verdict";
 
@@ -134,7 +133,8 @@ function Turn({ orientation, busy }: { orientation: Orientation; busy: boolean }
 /** The area a check says hangs in the air, in mm²; 0 for any other check. */
 function hangingArea(check: CheckResult): number {
   const data = check.data;
-  if (check.id !== "overhangs" || check.status === "pass" || data === null || typeof data !== "object" || Array.isArray(data)) return 0;
+  if (check.id !== "overhangs" || check.status === "pass" || check.status === "skipped") return 0;
+  if (data === null || typeof data !== "object" || Array.isArray(data)) return 0;
   return typeof data.overhang_area === "number" ? data.overhang_area : 0;
 }
 
@@ -166,7 +166,7 @@ function PlateSection() {
   const setPiece = useStudioUi((state) => state.setPiece);
   if (!preparation) return null;
   const plates = Math.max(1, preparation.plates.length);
-  const warnings = preparation.checks.filter((check) => check.status === "warn" || check.status === "fail");
+  const warnings = preparation.checks.filter((check) => check.status !== "pass");
   const named = new Set(preparation.orientations.map((orientation) => orientation.part));
   const loose = warnings.filter((check) => check.part === null || !named.has(check.part));
   return (
@@ -467,12 +467,14 @@ export function PreparePanel() {
   const pieces = useHotend((state) => state.preparation?.plates.reduce((sum, plate) => sum + plate.items.length, 0) ?? 0);
 
   if (current === null) return <p className="t-ui pt-1 text-app-text-2">{S.prepare.nothing}</p>;
-  if (proofOf(result).blocking > 0) return <p className="t-ui pt-1 text-app-text-2">{S.prepare.opens}</p>;
+  const proof = proofOf(result);
+  if (proof.blocking > 0) return <p className="t-ui pt-1 text-app-text-2">{S.prepare.opens}</p>;
   const label = H.materials.find((entry) => entry.id === material?.id)?.label ?? material?.id ?? "";
 
   return (
     <div className="space-y-4" data-testid="prepare-panel" data-pieces={pieces}>
       {prepareError ? <ApiErrorCard error={prepareError} /> : null}
+      {reviewChecks(proof).map((title) => <WarnLine key={title}>{sentence(title)}</WarnLine>)}
       {preparation ? <PlateSection /> : preparing ? <p className="t-ui text-app-text-2">{S.prepare.layingOut}</p> : null}
       <hr className="border-app-line" />
       <section aria-labelledby="material-title">
