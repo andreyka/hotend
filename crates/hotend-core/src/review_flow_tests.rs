@@ -427,22 +427,41 @@ async fn a_review_stops_at_the_ceiling_its_time_limit_and_when_its_caller_goes()
 
     // Past its time limit (shortened here) the review is cancelled: its request to the
     // provider ends and the agent process exits, well before the provider would answer.
-    core.set_review_wall_for_tests(std::time::Duration::from_secs(3));
+    // Cold Python startup is part of the reviewer budget. Leave enough time
+    // to actually open the stalled response even on a busy CI runner.
+    core.set_review_wall_for_tests(std::time::Duration::from_secs(15));
     let hung_up = upstream.queue_stall(begun());
     let run_id = crate::util::new_id();
-    let began = std::time::Instant::now();
-    let late = core
-        .review_run(&project, version, &run_id)
-        .await
-        .unwrap_err();
+    // Readback and rendering run before the core starts the reviewer clock. Bound
+    // the whole call separately and measure cancellation from the recorded start.
+    let late = tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        core.review_run(&project, version, &run_id),
+    )
+    .await
+    .expect("review setup or cancellation stalled")
+    .unwrap_err();
+    let ended = crate::util::now_ms();
     assert!(
         late.to_string()
-            .contains("took longer than 3 seconds and was stopped"),
+            .contains("took longer than 15 seconds and was stopped"),
         "{late:?}"
     );
-    assert!(began.elapsed() < std::time::Duration::from_secs(60));
+    let starts = store
+        .audit_times(review::START_KIND, ended - review::DAY_MS)
+        .unwrap();
+    assert_eq!(starts.len(), 1);
+    let elapsed_ms = ended - starts[0];
+    assert!(
+        (15_000..60_000).contains(&elapsed_ms),
+        "the 15-second reviewer timeout returned after {elapsed_ms} ms"
+    );
+    assert_eq!(
+        upstream.seen().len(),
+        1,
+        "reviewer timed out before sending"
+    );
     stopped(&hung_up, &jobs, &run_id).await;
-    assert_eq!(upstream.seen().len(), 1);
     core.set_review_wall_for_tests(std::time::Duration::from_secs(600));
 
     // The person leaves the project (the window's run_cancel, then the core's own call).

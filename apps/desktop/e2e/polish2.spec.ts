@@ -362,6 +362,13 @@ test("a theme change is drawn at once, and a spool near the surface's colour kee
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page, bridge, "/settings/printer");
   await expect(page.getByTestId("settings-printer").getByTestId("swatch").first()).toBeVisible();
+  // A collapsed details subtree can keep its old computed styles until opened.
+  // Render the licence button before the switch and verify it actually changes.
+  await page.getByTestId("camera-licence").locator("summary").click();
+  const licence = page.getByTestId("camera-licence-page");
+  await expect(licence).toBeVisible();
+  const licenceInk = () => licence.evaluate((button) => getComputedStyle(button).color);
+  const darkInk = await licenceInk();
   const colours = () =>
     page.evaluate(() =>
       [...document.querySelectorAll("button, a, [role=combobox], input")].map((element) => {
@@ -381,6 +388,7 @@ test("a theme change is drawn at once, and a spool near the surface's colour kee
   // Two frames on: every control is in the new theme's colours, as it will be half a second later.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))));
   const early = await colours();
+  expect(await licenceInk()).not.toEqual(darkInk);
   await page.waitForTimeout(600);
   expect(early).toEqual(await colours());
   expect(await near()).toEqual([true, false, false, false, false]);

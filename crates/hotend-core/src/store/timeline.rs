@@ -409,12 +409,13 @@ mod tests {
     #[test]
     fn steps_are_placed_in_their_run_and_bounded_per_project() {
         let (_dir, store) = store();
-        store.timeline_run_started("r1", Instant::now());
+        // The synthetic two-millisecond tool call has already finished when
+        // we record it, even if the store writes take less than a millisecond.
+        let measured = Duration::from_millis(2);
+        store.timeline_run_started("r1", Instant::now().checked_sub(measured).unwrap());
         store.timeline_first_text("p", "r1");
         store.timeline_first_text("p", "r1");
-        store.timeline_record(
-            Step::new("p", StepKind::Tool, "measure", Duration::from_millis(2)).run(Some("r1")),
-        );
+        store.timeline_record(Step::new("p", StepKind::Tool, "measure", measured).run(Some("r1")));
         store.timeline_record(Step::new("p", StepKind::Prepare, "prepare", Duration::ZERO));
         store.timeline_run_ended("p", "r1", true);
         let timeline = store.timeline("p").unwrap();
