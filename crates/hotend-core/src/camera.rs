@@ -7,9 +7,11 @@
 //!
 //! A still (the parameter sets and one key picture from `hotend_printer::lan::still`) is
 //! decoded by the helper `hotend-decode`, a small program of its own beside the sandbox
-//! launcher, run in the sandbox's `decoder` profile: no network, no other process, it reads
-//! its job folder and the library file only, and writes its job folder only. It writes one
-//! PNG. The core reads that file under a byte cap and checks its header, then hands it to
+//! launcher, run in the sandbox's `decoder` profile. The helper has no network. Its
+//! three-task limit counts the helper and, where available, the namespace reaper.
+//! Without the reaper one additional task can run before the job reaches the limit.
+//! The helper reads its job folder and the library file and writes only to its job
+//! folder. The core reads its PNG under a byte cap and checks the header, then hands it to
 //! the redraw (`crate::redraw`) as if a person had picked it: the engine draws it again in
 //! its own sandbox and the core checks that result as it checks any picked picture. So a
 //! camera still leaves through the same redraw and checks as a person's picture.
@@ -697,17 +699,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_helper_that_starts_another_program_is_stopped() {
-        if !sandbox_usable("a_helper_that_starts_another_program_is_stopped") {
+    async fn a_helper_that_reaches_the_decoder_task_limit_is_stopped() {
+        if !sandbox_usable("a_helper_that_reaches_the_decoder_task_limit_is_stopped") {
             return;
         }
         let setup = setup();
-        // `cat` and `sleep` are programs of their own: starting them is a second process.
-        let result = decode(
-            &setup,
-            "/bin/cat input.h264 > frame.png; /bin/sleep 2; exit 0",
-        )
-        .await;
+        // Reach exactly three concurrent tasks, counting the helper shell and
+        // the namespace reaper when present. Sequential children never overlap.
+        let body = if hotend_sandbox::probe().unwrap().namespaces {
+            "/bin/sleep 2 & wait"
+        } else {
+            "/bin/sleep 2 & /bin/sleep 2 & wait"
+        };
+        let result = decode(&setup, body).await;
         assert!(
             matches!(result, Err(DecodeError::Limits | DecodeError::Failed)),
             "{result:?}"

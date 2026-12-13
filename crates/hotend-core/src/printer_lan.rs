@@ -2077,6 +2077,9 @@ mod tests {
             "the hand-off detail stays"
         );
         assert!(job.detail.link.is_some());
+        // observe broadcasts the final event before run_session stores it as the latest
+        // status. Join the scripted watcher before reading the stored status.
+        core.printer_watch_stop().await;
         assert!(core.printer_watch_latest().unwrap().ended.is_some());
         // The end is kept once, with how the job was matched; nothing is suggested for a
         // finished job, and a Status event said the job changed.
