@@ -1525,26 +1525,36 @@ async fn the_phone_case_in_tpu_is_planned_for_the_outside_holder_and_its_review_
     // row of its own, the first of each among them.
     use hotend_core::guesses::{GUESS_LINES, lines};
     use hotend_core::modeling::verdict_text::RowKind;
-    let device: Vec<usize> = review
-        .guesses
-        .iter()
-        .enumerate()
-        .filter(|(_, g)| {
-            g.requirement
-                .as_deref()
-                .is_some_and(|r| r.starts_with("sample_phone_"))
-        })
-        .map(|(index, _)| index)
-        .collect();
-    assert!(!device.is_empty(), "{:?}", review.guesses);
-    for &index in &device {
-        let guess = &review.guesses[index];
+    // Hotend generates the lens question from the standoff rule, independently
+    // of the sample device's own feature questions. Both must survive review.
+    let mut lens_questions = 0;
+    let mut device_questions = 0;
+    for guess in &review.guesses {
+        let Some(requirement) = guess.requirement.as_deref() else {
+            continue;
+        };
+        if !requirement.starts_with("sample_phone_") {
+            continue;
+        }
         assert!(guess.value.is_none(), "{guess:?}");
-        assert!(
-            guess.label.starts_with("Sample phone (invented): "),
-            "{guess:?}"
-        );
+        if requirement == "sample_phone_lens_guard" {
+            lens_questions += 1;
+            assert!(
+                guess.label.contains("protect the rear camera lens")
+                    && guess.label.contains("glass to the table")
+                    && guess.label.contains("raised guard"),
+                "{guess:?}"
+            );
+        } else {
+            device_questions += 1;
+            assert!(
+                guess.label.starts_with("Sample phone (invented): "),
+                "{guess:?}"
+            );
+        }
     }
+    assert_eq!(lens_questions, 1, "{:?}", review.guesses);
+    assert!(device_questions > 0, "{:?}", review.guesses);
     let shown = lines(&review.guesses);
     let detail = core.version_get(&case.project, job.version).await.unwrap();
     let questions: Vec<&str> = detail
