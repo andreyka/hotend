@@ -185,7 +185,7 @@ fn modeling(error: &ModelingError, message: String) -> ApiError {
                         first version."
                 .to_owned(),
         },
-        ModelingError::Invalid(_) => ApiError::InvalidInput {
+        ModelingError::Invalid(_) | ModelingError::DesignConflict(_) => ApiError::InvalidInput {
             message,
             next_step: "Correct the value and try again.".to_owned(),
         },

@@ -43,6 +43,21 @@ def test_rewrites_carry_only_compatible_slider_values():
         build_params(validate_param_specs({"width": {**GOOD, "max": 12}}), request)
 
 
+def test_fractional_gram_values_survive_build_and_rewrite():
+    from hotend_engine.model import build_params
+    from hotend_engine.request import BuildRequest
+
+    specs = validate_param_specs({"load": {**GOOD, "unit": "g", "provenance": "measured"}})
+    assert merge_params(specs, {"load": 13.125})["load"] == 13.125
+    saved = {"load": {"default": 10, "unit": "g", "value": 13.125,
+                      "label": "load", "provenance": "measured"}}
+    request = BuildRequest(op="build", saved_parameters=saved)
+    assert build_params(specs, request)["load"] == 13.125
+    # A number saved as mass cannot silently become a length.
+    length = validate_param_specs({"load": {**GOOD, "provenance": "measured"}})
+    assert build_params(length, request)["load"] == 10
+
+
 def test_valid_specs_get_unit_and_label_defaults():
     specs = validate_param_specs({"width": GOOD, "count": {
         "default": 2, "min": 1, "max": 4, "unit": "count", "label": "How many",

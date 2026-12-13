@@ -408,6 +408,15 @@ describe("guesses", () => {
 });
 
 describe("Sizes", () => {
+  it("keeps a load out of dimension overlays even if it matches a side numerically", () => {
+    const result = guessed(
+      [{ id: "contract", data: { requirement: "seat", requirement_kind: "cavity_min", size: [60, 40, 20] } }],
+      [{ requirement: "seat", guessed_params: ["load"] }],
+      { param_specs: { load: { default: 60, unit: "g", label: "Load", provenance: "guessed" } }, params: { load: 60 } },
+    );
+    expect(sizesOf(result)[0]).toMatchObject({ value: 60, unit: "g", ask: { kind: "other", axis: null } });
+  });
+
   it("groups what to measure, what to choose and what is fixed, with ranges and units", () => {
     const sizes = sizesOf(v2.result);
     const named = (group: string) => sizes.filter((size) => size.group === group).map((size) => size.name);

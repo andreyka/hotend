@@ -38,7 +38,7 @@ NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}\Z")
 # the spec names the note in `source`. Hotend shows such a number with its page and asks
 # the maker to confirm it (docs/WEB_RESEARCH.md).
 PROVENANCES = ("measured", "standard", "calibrated", "guessed", "style", "web")
-UNITS = ("mm", "deg", "count", "ratio")
+UNITS = ("mm", "deg", "count", "ratio", "g")
 SPEC_KEYS = ("default", "min", "max", "unit", "label", "provenance", "source")
 NOTE_ID_RE = re.compile(r"r[0-9]{1,6}\Z")
 MAX_PARAMS = 64

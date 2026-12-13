@@ -79,7 +79,7 @@
       "default": "number",
       "min": "number|null?",
       "max": "number|null?",
-      "unit": "one_of:mm,deg,count,ratio",
+      "unit": "one_of:mm,deg,count,ratio,g",
       "label": "text",
       "provenance": "one_of:measured,standard,calibrated,guessed,style,web",
       "source": "text|null?"
@@ -305,6 +305,7 @@
       "samples": "[@sweep_sample]"
     },
     "sweep_sample": {
+      "geometry_sha256": "text|null?",
       "params": "{name:number}",
       "status": "one_of:ok,check_error,model_error,not_run",
       "failed": "[@sweep_failure]?",
@@ -422,6 +423,7 @@
     "piece_facts.fit_at_bed": "the size of all facts"
   },
   "examples": {
+    "sweep_sample.geometry_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "picture.normal": "normal.jpg",
     "picture.fine": "fine.jpg",
     "picture.preview": "preview.png",

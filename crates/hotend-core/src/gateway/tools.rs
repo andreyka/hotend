@@ -230,11 +230,13 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: SWEEP_PARAMETERS,
-            description: "Try a few values of one to three parameters of the current version \
+            description: "Try a few values of one to six parameters of the current version \
                 in one call, without creating a version: each setting is built from scratch \
                 with the other parameters as they are and judged by the error checks and the \
                 contract. Returns, per setting, whether it builds and passes, the failed checks, \
-                every contract requirement and the size of each part. Give each parameter \
+                every contract requirement and the size of each part. A name alone tests the \
+                current setting once and both declared endpoints (corners only with combine). \
+                Or give each parameter \
                 `values` (up to 9) or `from`, `to` and `steps`; `combine` tries every \
                 combination instead of one parameter at a time. At most 16 settings; values \
                 must be inside the declared ranges. Read-only: change the version afterwards \
@@ -242,7 +244,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             input_schema: object(
                 json!({
                     "params": {
-                        "type": "array", "minItems": 1, "maxItems": 3,
+                        "type": "array", "minItems": 1, "maxItems": 6,
                         "items": {
                             "type": "object",
                             "properties": {

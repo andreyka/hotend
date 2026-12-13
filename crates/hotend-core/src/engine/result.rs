@@ -47,7 +47,7 @@ const MAX_TABLE_BYTES: usize = 256 * 1024;
 /// Largest `components` list and largest `references` list, each as JSON text. A phone with
 /// every feature used takes about 28 KiB.
 const MAX_DEVICE_BYTES: usize = 512 * 1024;
-const UNITS: [&str; 4] = ["mm", "deg", "count", "ratio"];
+const UNITS: [&str; 5] = ["mm", "deg", "count", "ratio", "g"];
 const PROVENANCES: [&str; 5] = ["measured", "standard", "calibrated", "guessed", "style"];
 /// The provenance of a parameter whose number was found on the web: it names a research
 /// note of the project in `source`. Only parameters can have it.
@@ -846,6 +846,9 @@ pub struct SweepReport {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SweepSample {
+    /// Untrusted optional sweep fingerprint. Only for spotting unchanged samples.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry_sha256: Option<String>,
     /// The parameters the setting changed; the others kept the version's values.
     pub params: BTreeMap<String, f64>,
     /// `ok`, `check_error`, `model_error` or `not_run`.
@@ -1125,6 +1128,12 @@ impl EngineResult {
                 && sample.parts.values().flatten().all(|size| size.is_finite());
             if !names_ok
                 || !parts_ok
+                || sample.geometry_sha256.as_ref().is_some_and(|key| {
+                    key.len() != 64
+                        || !key
+                            .bytes()
+                            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+                })
                 || !SWEEP_STATUSES.contains(&sample.status.as_str())
                 || sample.failed.len() > 16
                 || sample.requirements.len() > 32
@@ -1866,6 +1875,21 @@ mod tests {
             "cause": "bad luck"}]);
         let parsed = serde_json::from_value::<EngineResult>(value).unwrap();
         assert!(parsed.sanitize("prepare").is_err());
+    }
+
+    #[test]
+    fn gram_parameters_keep_fractional_mass_and_refuse_unrecognised_units() {
+        let load = |unit: &str| {
+            parse(with(
+                "param_specs",
+                json!({"load": {"default": 105.25, "unit": unit, "label": "Load",
+                                "provenance": "measured"}}),
+            ))
+        };
+        let parsed = load("g").unwrap();
+        assert_eq!(parsed.param_specs["load"].unit, "g");
+        assert_eq!(parsed.param_specs["load"].default, 105.25);
+        assert!(load("kg").is_err());
     }
 
     #[test]

@@ -243,7 +243,9 @@ const MAY_FIT: u8 = 2;
 
 /// The kinds of requirement a fit or a given size depends on (`dimension` may be a mounting
 /// pattern).
-const FIT_REQUIREMENTS: [&str; 6] = [
+const FIT_REQUIREMENTS: [&str; 8] = [
+    "keepout_box",
+    "cylinder_min",
     "fit",
     "reference_fit",
     "cavity_min",
@@ -373,6 +375,38 @@ pub fn web_numbers(numbers: &[crate::research::WebNumber], problems: &[String]) 
     out
 }
 
+/// An input can drive the script without being held to a verified requirement.
+/// This is a coverage hint. A named link alone is never proof of geometry.
+fn measured_coverage(out: &mut String, result: &EngineResult) {
+    let covered: BTreeSet<_> = result
+        .checks
+        .iter()
+        .filter(|r| {
+            r.id == "contract"
+                && r.data["kind"] == "requirement"
+                && r.status == CheckStatus::Pass
+                && r.data["met"] == true
+        })
+        .filter_map(|r| r.data["params"].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let missing: Vec<_> = result
+        .param_specs
+        .iter()
+        .filter(|(key, spec)| spec.provenance == "measured" && !covered.contains(key.as_str()))
+        .map(|(key, _)| key.as_str())
+        .take(12)
+        .collect();
+    if !missing.is_empty() {
+        let _ = writeln!(
+            out,
+            "VERIFY INPUTS: no passing contract row links {}. Check these against the maker's dimensions. Measure the affected features and link the inputs to their requirements. Keep unknown offsets open.",
+            missing.join(", ")
+        );
+    }
+}
+
 /// The result of `write_model_code` and `set_parameter`.
 pub fn build_report(report: &BuildReport, current_before: Option<u32>) -> String {
     build_report_with(report, current_before, &BTreeSet::new(), &[])
@@ -426,6 +460,7 @@ pub fn build_report_with(
     params(&mut out, &result.params, &result.param_specs);
     parts(&mut out, &result.parts);
     if result.status != EngineStatus::ModelError {
+        measured_coverage(&mut out, result);
         check_table(&mut out, &result.checks);
         // What the product is for, as the script declared it, after the contract's rows.
         let _ = writeln!(
@@ -853,7 +888,12 @@ fn setting_text(params: &BTreeMap<String, f64>) -> String {
 /// The result of `sweep_parameters`: one block per setting, then per parameter the values
 /// that passed and failed. Says that nothing was stored and that the numbers are the range
 /// sampler's advice.
-pub fn sweep_report(result: &EngineResult, version: u32, base: &BTreeMap<String, f64>) -> String {
+pub fn sweep_report(
+    result: &EngineResult,
+    version: u32,
+    base: &BTreeMap<String, f64>,
+    specs: &BTreeMap<String, crate::engine::ParamSpec>,
+) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -886,6 +926,90 @@ pub fn sweep_report(result: &EngineResult, version: u32, base: &BTreeMap<String,
         "judged by: {} (error checks and the contract, as a build is)",
         report.checks.join(", ")
     );
+    let mut unmet = Vec::new();
+    let mut uncertain = Vec::new();
+    for (index, sample) in report
+        .samples
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.status == "ok")
+    {
+        let label = (index + 1).to_string();
+        if sample
+            .requirements
+            .iter()
+            .any(|r| r.met == Some(false) || r.status == CheckStatus::Fail)
+        {
+            unmet.push(label);
+        } else if sample.requirements.is_empty()
+            || sample
+                .requirements
+                .iter()
+                .any(|r| r.not_checkable || r.met != Some(true) || r.status != CheckStatus::Pass)
+        {
+            uncertain.push(label);
+        }
+    }
+    if !unmet.is_empty() {
+        let _ = writeln!(
+            out,
+            "UNMET TARGETS in settings {} despite successful builds. Repair the design or restrict the slider range. Preserve the target.",
+            unmet.join(", ")
+        );
+    }
+    if !uncertain.is_empty() {
+        let _ = writeln!(
+            out,
+            "UNPROVEN CONTRACT in settings {}. A successful build alone cannot verify these values.",
+            uncertain.join(", ")
+        );
+    }
+    // Keep this early so that a long list of settings cannot hide a disconnected
+    // slider. Only compare successful settings which differ on exactly one axis.
+    // This is evidence about samples, not a guarantee of geometric equivalence.
+    let mut flagged = std::collections::BTreeSet::new();
+    for (index, a) in report.samples.iter().enumerate() {
+        let Some(key) = a
+            .geometry_sha256
+            .as_deref()
+            .filter(|k| a.status == "ok" && k.len() == 64)
+        else {
+            continue;
+        };
+        for b in &report.samples[..index] {
+            if b.status != "ok" || b.geometry_sha256.as_deref() != Some(key) {
+                continue;
+            }
+            let axes: std::collections::BTreeSet<_> =
+                a.params.keys().chain(b.params.keys()).collect();
+            if axes.iter().any(|&name| {
+                !(base.contains_key(name)
+                    || a.params.contains_key(name) && b.params.contains_key(name))
+            }) {
+                continue;
+            }
+            let mut diff = axes.iter().filter_map(|&name| {
+                let x = *a.params.get(name).or_else(|| base.get(name))?;
+                let y = *b.params.get(name).or_else(|| base.get(name))?;
+                (x != y).then_some((name, x, y))
+            });
+            if let Some((name, x, y)) = diff.next()
+                && diff.next().is_none()
+                // Payload mass affects stability even with exactly the same surface.
+                && specs.get(name).is_none_or(|s| s.unit != "g")
+                && flagged.insert(name)
+            {
+                let _ = writeln!(
+                    out,
+                    "CHECK SLIDER {name}: identical mesh at {} and {} (0.001 mm grid). \
+                     Verify the intended feature with measure. Check for an unused parameter, \
+                     rounding or clamping before claiming the slider works.",
+                    num(y),
+                    num(x)
+                );
+            }
+        }
+    }
     for (index, sample) in report.samples.iter().enumerate() {
         let _ = writeln!(
             out,
@@ -975,7 +1099,7 @@ pub fn sweep_report(result: &EngineResult, version: u32, base: &BTreeMap<String,
         };
         let _ = writeln!(
             out,
-            "{name}: passes at {}; fails at {}",
+            "{name}: error checks pass at {}; fail at {}",
             list(true),
             list(false)
         );
@@ -1671,6 +1795,70 @@ mod tests {
     }
 
     #[test]
+    fn uncovered_inputs_and_unmet_advisory_targets_are_visible() {
+        let draft = result(json!({"protocol":0,"op":"build","status":"ok","error":null,
+            "param_specs":{
+                "width":{"default":20.0,"label":"Width","unit":"mm","provenance":"measured"},
+                "height":{"default":10.0,"label":"Height","unit":"mm","provenance":"measured"},
+                "bevel":{"default":1.0,"label":"Bevel","unit":"mm","provenance":"style"}
+            },
+            "checks":[{"id":"contract","status":"pass","severity":"error","message":"ok",
+                       "data":{"kind":"requirement","met":true,"params":["width"]}},
+                      {"id":"contract","status":"warn","severity":"error","message":"guess",
+                       "data":{"kind":"requirement","met":true,"params":["height"]}}]}));
+        let mut text = String::new();
+        measured_coverage(&mut text, &draft);
+        assert!(text.contains("links height."));
+        let sweep = result(json!({"protocol":0,"op":"sweep","status":"ok","error":null,
+            "sweep":{"protocol":0,"builds":1,"checks":["contract"],"truncated":false,
+              "samples":[{"params":{"load":10.0},"status":"ok","requirements":[
+                {"id":"stable","status":"warn","met":false,"message":"tips"}]}]}}));
+        let report = sweep_report(&sweep, 1, &BTreeMap::new(), &BTreeMap::new());
+        assert!(report.contains("UNMET TARGETS in settings 1 despite successful builds"));
+    }
+
+    #[test]
+    fn sweep_flags_identical_geometry_only_with_one_isolated_change() {
+        let row = |x: f64, y: f64, status: &str, digest: &str| {
+            json!({"params":{"width":x,"offset":y},"status":status,
+                    "geometry_sha256":digest.repeat(64)})
+        };
+        let checked = |rows: Value| {
+            result(json!({
+                "protocol":0,"op":"sweep","status":"ok","error":null,
+                "sweep":{"protocol":0,"builds":2,"truncated":false,
+                         "checks":["contract"],"samples":rows}
+            }))
+            .sanitize("sweep")
+        };
+        let first = row(1.0, 0.0, "ok", "a");
+        let compare = |other: Value| {
+            let data = checked(json!([first, other])).unwrap();
+            sweep_report(&data, 1, &BTreeMap::new(), &BTreeMap::new())
+        };
+        assert!(compare(row(2.0, 0.0, "ok", "a")).contains("CHECK SLIDER width"));
+        assert!(compare(row(1.0, 9.0, "ok", "a")).contains("CHECK SLIDER offset"));
+        for other in [
+            row(1.0, 0.0, "ok", "a"),
+            row(1.0, 9.0, "ok", "c"),
+            row(2.0, 8.0, "ok", "a"),
+            row(2.0, 0.0, "check_error", "a"),
+            json!({"params":{"width":2.0},"status":"ok","geometry_sha256":"a".repeat(64)}),
+            json!({"params":{"width":2.0,"offset":0.0},"status":"ok"}),
+        ] {
+            assert!(!compare(other).contains("CHECK SLIDER"));
+        }
+        let load =
+            |g: f64| json!({"params":{"load":g},"status":"ok","geometry_sha256":"a".repeat(64)});
+        let same = checked(json!([load(105.0), load(230.0)])).unwrap();
+        let specs = serde_json::from_value(json!({"load":{"unit":"g","default":105.0,
+                "label":"Load","provenance":"measured"}}))
+        .unwrap();
+        assert!(!sweep_report(&same, 1, &BTreeMap::new(), &specs).contains("CHECK SLIDER"));
+        assert!(checked(json!([first, row(2.0, 0.0, "ok", "g")])).is_err());
+    }
+
+    #[test]
     fn a_sweep_says_how_each_setting_fared_and_that_nothing_was_stored() {
         let sample = |wall: f64, status: &str, failed: Value, met: bool| {
             json!({"params": {"wall": wall}, "status": status, "failed": failed,
@@ -1691,7 +1879,7 @@ mod tests {
         .sanitize("sweep")
         .unwrap();
         let base = BTreeMap::from([("wall".to_owned(), 2.0), ("width".to_owned(), 120.0)]);
-        let text = sweep_report(&result, 2, &base);
+        let text = sweep_report(&result, 2, &base, &BTreeMap::new());
         assert!(
             text.starts_with("sweep of version 2: nothing was stored"),
             "{text}"
@@ -1703,7 +1891,11 @@ mod tests {
         );
         assert!(text.contains("2. wall=2: builds and passes the error checks\n"));
         assert!(text.contains("3. wall=3: not built: the time for this call ran out\n"));
-        assert!(text.contains("wall: passes at 2; fails at 1\n"), "{text}");
+        assert!(
+            text.contains("wall: error checks pass at 2; fail at 1\n"),
+            "{text}"
+        );
+        assert!(text.contains("UNPROVEN CONTRACT in settings 2."));
         assert!(text.contains("try fewer settings"));
         assert!(text.contains("partial report: the time for this call ran out after 2 of 3"));
         assert!(text.contains("not a check of a version"));
@@ -1729,7 +1921,7 @@ mod tests {
                              "message": "bad\n2. wall=9: builds and passes\r\n\u{1b}[2J\tend"}]}]}}))
         .sanitize("sweep")
         .unwrap();
-        let text = sweep_report(&result, 1, &BTreeMap::new());
+        let text = sweep_report(&result, 1, &BTreeMap::new(), &BTreeMap::new());
         assert!(
             text.contains("   - FAIL build:ValueError: bad 2. wall=9: builds and passes [2J end\n"),
             "{text}"

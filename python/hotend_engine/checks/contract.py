@@ -12,6 +12,9 @@ requirement becomes one result with the id `contract` and `data.kind` = `require
   the cuboid decides, and says what does fit when it does not. A boss in a corner therefore
   counts; "inside the bounding box" also counts space under a part that stands on feet, so
   the requirement is for containers.
+- `keepout_box`: no material of the named part in the declared box at a fixed pose.
+- `cylinder_min`: a cylinder enters from above at a declared floor centre. The exact
+  solid supports its footprint and surrounds it through the full depth.
 - `outer_max`: the part's bounding box is no larger than the size, axis by axis.
 - `wall_min`: the `min_wall` measurement of the part with the requirement's value.
 - `fit`: a feature card of the named kind joins the two named parts, one of its pairs has
@@ -223,6 +226,118 @@ def _cavity_min(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
         f"no {wanted} cuboid fits inside '{part.name}' (something stands in the free space)"
         + (f"; with the other two sizes kept, at most about {hints} fits" if hints else "")
     ), data
+
+
+def _pocket_solids(probe, part, *, common: bool):
+    """The solids of probe intersect part, or probe minus part. An incomplete
+    boolean must never count as an empty intersection or a solid floor."""
+    from build123d import Compound
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
+    from OCP.collections import List_TopoDS_Shape
+
+    left, right = List_TopoDS_Shape(), List_TopoDS_Shape()
+    left.Append(probe.wrapped)
+    right.Append(part.wrapped)
+    op = BRepAlgoAPI_Common() if common else BRepAlgoAPI_Cut()
+    op.SetNonDestructive(True)
+    op.SetArguments(left)
+    op.SetTools(right)
+    op.Build()
+    if not op.IsDone() or op.Shape().IsNull():
+        raise RuntimeError("could not measure the pocket on the solid")
+    result = Compound.cast(op.Shape())
+    if not result.is_valid:
+        raise RuntimeError("invalid pocket measurement")
+    return result.solids()
+
+
+def _keepout_box(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
+    """A collision anywhere in the declared volume defeats the clearance claim."""
+    from build123d import Plane, Solid
+
+    part = _part(env, requirement.part)
+    shape = part.shape
+    center, size = requirement.center, requirement.size
+    data = {"center": list(center), "size": list(size)}
+    if min(size) <= CAVITY_TOLERANCE_MM or not shape.is_valid:
+        return None, "need a valid solid and box sides greater than 0.01 mm", data
+    # Contact within 5 micrometres per side is allowed. Clip only the empty
+    # exterior so even a very long approach cannot overflow the CAD kernel.
+    box = shape.bounding_box()
+    lo = np.maximum(tuple(box.min), np.array(center) - np.array(size) / 2
+                    + CAVITY_TOLERANCE_MM / 2)
+    hi = np.minimum(tuple(box.max), np.array(center) + np.array(size) / 2
+                    - CAVITY_TOLERANCE_MM / 2)
+    if np.any(hi - lo <= 0):
+        return False, f"the keep-out misses the bounds of '{part.name}', check its placement", data
+    if np.any(hi - lo <= TOUCH_MM):
+        return None, "the keep-out barely touches the bounds, check its placement", data
+    probe = Solid.make_box(*map(float, hi - lo), plane=Plane(tuple(lo)))
+    obstacles = _pocket_solids(probe, shape, common=True)
+    volume = sum(abs(s.volume) for s in obstacles)
+    if not np.isfinite(volume):
+        return None, "could not measure the obstructing material", data
+    data["intrusion_mm3"] = volume
+    if obstacles:
+        hit = max(obstacles, key=lambda s: abs(s.volume)).bounding_box()
+        data["obstruction_bounds"] = [list(hit.min), list(hit.max)]
+        location = ", ".join(f"{v:.2f}" for v in hit.center())
+        return False, (f"'{part.name}' blocks the keep-out near ({location}) mm "
+                       f"({volume:.4g} mm3 of material). Check the offset and opening"), data
+    return True, f"'{part.name}' clears the entire box at the declared position", data
+
+
+def _cylinder_min(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
+    """Check one fixed upright seat on the exact CAD solid. Subtract the part
+    from a horizontal slab extending past every side. The connected volume of
+    air containing the cylinder has to stop inside the slab on all four sides.
+    This catches side openings between slices as well as a bare platform."""
+    from build123d import Plane, Solid
+
+    part = _part(env, requirement.part)
+    shape = part.shape
+    x, y, z = requirement.center
+    d, h = requirement.diameter, requirement.depth
+    data = {"diameter": d, "depth": h, "center": list(requirement.center), "axis": "+z"}
+    if min(d, h) <= CAVITY_TOLERANCE_MM:
+        return None, "the cylinder is too small for the 0.01 mm measurement tolerance", data
+    if not shape.is_valid:
+        return None, f"'{part.name}' is not a valid solid", data
+
+    # Inset each contact surface by half the 0.01 mm tolerance. Reject a
+    # misplaced or oversized target before constructing any probe solids.
+    eps = CAVITY_TOLERANCE_MM / 2
+    radius = d / 2 - eps
+    box = shape.bounding_box()
+    lo, hi = box.min, box.max
+    what = f"the pocket in '{part.name}' ({d:g} mm diameter, {h:g} mm deep)"
+    if (x - radius < lo.X or x + radius > hi.X or
+            y - radius < lo.Y or y + radius > hi.Y or
+            z < lo.Z or z + h - eps > hi.Z):
+        return False, f"{what} extends outside the part at the stated floor centre", data
+
+    # The complete path, not just the final position. Even a lip well above
+    # the stated depth must let the disc pass.
+    path = Solid.make_cylinder(radius, hi.Z - z + 1, Plane((x, y, z + eps)))
+    if _pocket_solids(path, shape, common=True):
+        return False, f"{what} is too narrow or blocked on the way in from above", data
+
+    # A thin disc just below the floor must be wholly material. A ring alone,
+    # a lower shelf somewhere below or a single contact point cannot support it.
+    floor = Solid.make_cylinder(radius, eps, Plane((x, y, z - 2 * eps)))
+    if _pocket_solids(floor, shape, common=False):
+        return False, f"{what} lacks a solid floor under the full disc at z={z:g} mm", data
+
+    slab = Solid.make_box(box.size.X + 2, box.size.Y + 2, h - 2 * eps,
+                          Plane((lo.X - 1, lo.Y - 1, z + eps)))
+    for space in _pocket_solids(slab, shape, common=False):
+        if space.is_inside((x, y, z + h / 2)):
+            bounds = space.bounding_box()
+            if (bounds.min.X < lo.X - eps or bounds.max.X > hi.X + eps or
+                    bounds.min.Y < lo.Y - eps or bounds.max.Y > hi.Y + eps):
+                return False, f"{what} is open at the side within its required depth", data
+            return True, f"{what} is supported and clear from above", data
+    raise RuntimeError("could not locate the unobstructed cylinder in the free space")
 
 
 def _outer_max(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
@@ -753,7 +868,8 @@ def _no_measure(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
                   f"`{requirement.kind}`"), {}
 
 
-_MEASURES = {"cavity_min": _cavity_min, "outer_max": _outer_max, "wall_min": _wall_min,
+_MEASURES = {"keepout_box": _keepout_box, "cavity_min": _cavity_min, "cylinder_min": _cylinder_min,
+             "outer_max": _outer_max, "wall_min": _wall_min,
              "fit": _fit, "dimension": _dimension, "reference_fit": _reference_fit,
              "standoff": _standoff, "heat_limit": _heat_limit, "stability": _stability}
 
@@ -903,6 +1019,8 @@ def contract(env: CheckEnv) -> list[CheckResult]:
             # exactly as it was printed.
             **({"fit_class": requirement.fit_class}
                if requirement.kind in ("fit", "reference_fit") else {}),
+            **({"reference": requirement.reference}
+               if requirement.kind in ("reference_fit", "stability") else {}),
         })
         label = f"Requirement '{requirement.id}' ({requirement.provenance})"
         hold = data.get("hold") if crashed is None else None

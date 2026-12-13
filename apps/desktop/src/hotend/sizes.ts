@@ -61,7 +61,7 @@ function asked(result: EngineResult | null | undefined): Map<string, SizeAsk> {
     for (const name of question.guessed_params) {
       if (found.has(name)) continue;
       const about = kinds.get(question.requirement);
-      if (!about) {
+      if (!about || result?.param_specs?.[name]?.unit === "g") {
         found.set(name, { kind: "other", part: null, axis: null, side: null });
         continue;
       }

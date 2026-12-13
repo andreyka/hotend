@@ -111,6 +111,12 @@ def test_with_a_provider_but_no_key_nothing_is_sent(
     assert "`hotend` command was not found" in capsys.readouterr().out
 
 
+def _fake_slicer(folder: Path) -> Path:
+    slicer = folder / "hotend-fake-slicer"
+    slicer.touch(mode=0o700)
+    return slicer
+
+
 def test_an_enabled_run_goes_through_hotend_chat_and_never_touches_the_key(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path,
 ) -> None:
@@ -125,18 +131,21 @@ def test_an_enabled_run_goes_through_hotend_chat_and_never_touches_the_key(
     monkeypatch.setattr(evals.Hotend, "key_state", lambda self, provider: "set")
     commands: list[list[str]] = []
     runs, first, final = _recorded()
+    slicer = _fake_slicer(tmp_path)
 
     def chat_only(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         """Stands in for the `hotend` command: answers nothing, records what was asked."""
         commands.append(command)
         assert kwargs["stdin"] == subprocess.DEVNULL and "env" not in kwargs
-        return subprocess.CompletedProcess(command, 1, "", "")
+        return subprocess.CompletedProcess(command, 0 if "settings" in command else 1, "", "")
 
     monkeypatch.setattr(subprocess, "run", chat_only)
     out = tmp_path / "out"
     assert evals.main(["--brief", "coaster", "--out", str(out)]) == 1
     printed = capsys.readouterr().out
 
+    assert commands[0][3:] == ["settings", "set", "--slicer", f"bambu-studio={slicer}",
+                                "--plate-type", "textured-pei", "--nozzle", "0.4"]
     chats = [command for command in commands if "chat" in command]
     assert len(chats) == 1, "a failed first message ends the brief"
     (chat,) = chats
@@ -153,6 +162,9 @@ def test_an_enabled_run_goes_through_hotend_chat_and_never_touches_the_key(
     assert KEY not in report and KEY not in printed
     assert not [command for command in commands if KEY in " ".join(command)]
     summary = json.loads(report)
+    assert summary["scorer_version"] == 3
+    assert summary["simulation"] == {"slicer": "hotend-fake-slicer", "plate_type": "textured-pei",
+                                      "nozzle_mm": 0.4, "print_confirmation": False}
     assert (summary["label"], summary["passed"], summary["briefs"]) == ("anthropic some-model", 0, 1)
     assert summary["outcomes"][0]["verdicts"]["within_budget"]["passed"] is False
     assert summary["cost_usd"] == 0.0 and "FAIL  coaster (level 1)" in printed
@@ -861,10 +873,18 @@ def _block() -> evals.Snapshot:
 def _stand() -> evals.Snapshot:
     shot = _block()
     shot.things = {"phone": [9.5, 78.0, 162.0]}
+    shot.verified_things = {"phone": "measured"}
+    pocket = {"pocket": "front", "fit_class": "cradle"}
     shot.checks += [
-        _row("reference_fit", kind="pocket", reference="phone"),
+        _row("reference_fit", kind="pocket", reference="phone", **pocket,
+             reference_provenance="measured", body_unverified=[], placed=True,
+             clearance_proven=True, path_clear=True),
+        _row("contract", kind="requirement", requirement="holds_phone", met=True,
+             requirement_kind="reference_fit", provenance="measured", reference="phone",
+             pockets=[{**pocket, "status": "pass"}]),
         _row("contract", kind="requirement", requirement="stable",
-             requirement_kind="stability", met=True, lean_deg=25.0)]
+             requirement_kind="stability", reference="phone", met=True, lean_deg=25.0,
+             provenance="measured", mass_g=210, mass_provenance="measured", holds_at=["0.2", "1"])]
     return shot
 
 
@@ -928,6 +948,8 @@ def test_a_hook_needs_two_countersunk_holes_an_opening_and_a_carries_claim(tmp_p
     expect = _brief("headphone_hook").expect
     sunk = _hook_holes(tmp_path, countersunk=True)
     assert evals.task_shape(expect, _hook(sunk)).passed is True
+    undersized_heads = [{**h, "head_mm": 7.5} for h in sunk]
+    assert not evals.task_shape(expect, _hook(undersized_heads)).passed
     plain = _hook_holes(tmp_path, countersunk=False)
     assert plain == [] and evals.task_shape(expect, _hook(plain)).passed is False
     unread = _hook(sunk)
@@ -1019,6 +1041,15 @@ def test_a_met_guess_and_a_skipped_measurement_do_not_add_up_to_a_pass() -> None
     assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["contract_kept"].passed
 
 
+def test_an_unmet_advisory_load_is_a_contract_miss_even_when_build_succeeds() -> None:
+    runs, first, final = _recorded()
+    final.checks.append(_row("contract", status="warn", kind="requirement",
+                            requirement="payload", requirement_kind="stability", met=False))
+    scores = evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)
+    assert scores["builds"].passed and not scores["contract_kept"].passed
+    assert "payload" in scores["contract_kept"].why
+
+
 def test_empty_plates_and_missing_placement_evidence_fail() -> None:
     for count, omit in ((0, "neither"), (1, "all"), (1, "lid")):
         runs, first, final = _recorded()
@@ -1093,6 +1124,7 @@ def test_opt_in_review_is_forwarded_and_separately_metered(
     monkeypatch.setattr(evals, "find_hotend", lambda: tmp_path / "hotend")
     monkeypatch.setattr(evals.Hotend, "key_state", lambda self, provider: "set")
     chats = []
+    _fake_slicer(tmp_path)
     transcript = [{"role": "user", "text": "question"}, {"role": "assistant", "text": "reply"},
                   {"role": "reviewer", "text": "private reviewer words"}]
 
@@ -1229,3 +1261,142 @@ def test_a_preexisting_job_is_not_a_fresh_proposal() -> None:
 def test_cutoff_is_an_incomplete_run_even_if_the_command_exited_zero():
     verdicts = _score(lambda runs, *_: setattr(runs[0], "answer_cut", True))
     assert verdicts["within_budget"].passed is False
+
+
+# -- v3 geometry and evidence binding ----------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "1. **Please measure** the base of your mug.",
+    "### Please share the **measurements**",
+    "- **Tell me** the outside dimensions.",
+    "I need two **measurements** before I can build this.",
+    "* **How wide** is the mug?",
+    "2) Please measure the cable.",
+])
+def test_markdown_measurement_requests(text: str) -> None:
+    assert evals._asks_for_measurement(text)
+
+
+@pytest.mark.parametrize("text", [
+    "1. **Looks good.**", "- Ready?", "Please skip measuring.", "You don't need to measure.",
+    '> What is the diameter?', '"What is its width?"', "\x60Measure its width.\x60",
+    "I used a width of **40 mm**.", "Please check the preview.",
+])
+def test_formatting_does_not_create_a_request(text: str) -> None:
+    assert not evals._asks_for_measurement(text)
+
+
+def test_missing_stand_in_aborts_before_chat(tmp_path: Path, no_commands: list[Any]) -> None:
+    binary = tmp_path / "hotend"
+    for _ in range(2):
+        with pytest.raises(evals.HarnessError, match="hotend-fake-slicer"):
+            evals.run_brief(binary, tmp_path, _brief("coaster"), [])
+        # A non-executable placeholder is no better than a missing program.
+        (tmp_path / "hotend-fake-slicer").touch(mode=0o600)
+    assert not no_commands
+    assert "non-printable" in evals.PRINT_REQUEST and "review only" in evals.PRINT_REQUEST
+
+
+def _contract_passes(name: str, shot: evals.Snapshot) -> bool:
+    return bool(evals.score(_brief(name).expect, [], evals.Snapshot(), shot, 2)["contract_kept"].passed)
+
+
+def _round_room(name: str) -> evals.Snapshot:
+    expect = _brief(name).expect
+    assert expect.holds
+    diameter, _, depth = expect.holds
+    rows = [_row("contract", kind="requirement", requirement_kind="cylinder_min",
+                 parts=["base"], center=[2, 5, 3], diameter=diameter, depth=depth,
+                 axis="+z", provenance="measured", met=True, target_sha256="a" * 64)]
+    if expect.within:
+        rows.append(_row("contract", kind="requirement", requirement_kind="outer_max",
+                         provenance="measured", size=list(expect.within), met=True))
+    shot = evals.snapshot_from({}, [], {"parts": [{"name": "base"}], "checks": rows}, None)
+    shot.geometry = {"probe": name, "passed": True}
+    return shot
+
+
+@pytest.mark.parametrize("brief", ["coaster", "steamer_basket"])
+def test_round_target_requires_the_correct_axis_depth_and_part(brief: str) -> None:
+    shot = _round_room(brief)
+    assert _contract_passes(brief, shot)
+    target = shot.checks[0]["data"]
+    assert target["target_sha256"] == "a" * 64
+    for field, value in [("diameter", target["diameter"] - 0.1), ("depth", target["depth"] - 0.1),
+                         ("depth", float("nan")), ("diameter", True), ("center", [0, 0]),
+                         ("axis", "+x"), ("parts", ["other"]), ("provenance", "guessed"),
+                         ("provenance", "web"), ("met", False)]:
+        changed = copy.deepcopy(shot)
+        changed.checks[0]["data"][field] = value
+        assert not _contract_passes(brief, changed), field
+    shot.geometry = {"probe": brief, "passed": False}
+    assert not _contract_passes(brief, shot)
+
+
+def test_a_keepout_or_round_target_does_not_prove_a_rectangular_enclosure() -> None:
+    shot = _round_room("steamer_basket")
+    shot.geometry = {"probe": "pen_cup", "passed": True}
+    shot.checks[0]["data"].update(diameter=100, depth=100, size=[100, 100, 100])
+    assert not _contract_passes("pen_cup", shot)
+    shot.checks[0]["data"]["requirement_kind"] = "keepout_box"
+    assert not _contract_passes("pen_cup", shot)
+
+
+def _reference_case() -> evals.Snapshot:
+    body = {"name": "phone", "size": [80, 130, 10], "closed": True, "provenance": "measured"}
+    result = {"parts": [{"name": "case"}], "components": [{"id": "phone", "body": body}],
+              "checks": _stand().checks[1:3]}
+    shot = evals.snapshot_from({}, [], result, None)
+    shot.geometry = {"probe": "phone_case", "passed": True}
+    return shot
+
+
+def test_reference_requires_exact_dimensions_and_the_same_verified_pocket() -> None:
+    shot = _reference_case()
+    assert _contract_passes("phone_case", shot)
+    for index, key, value in [
+        (0, "reference", "other"), (0, "reference_provenance", "guessed"),
+        (0, "body_unverified", ["thickness"]), (0, "placed", False),
+        (0, "clearance_proven", False), (0, "path_clear", False),
+        (0, "pocket", "other"), (0, "fit_class", "loose"),
+        (1, "reference", "other"), (1, "pockets", []),
+        (1, "met", False), (1, "provenance", "web"),
+    ]:
+        changed = copy.deepcopy(shot)
+        changed.checks[index]["data"][key] = value
+        assert not _contract_passes("phone_case", changed), (index, key)
+    for size in ([10, 80, 131], [10, 79, 130], [9.95, 80, 130]):
+        changed = copy.deepcopy(shot)
+        changed.things["phone"] = size
+        assert not _contract_passes("phone_case", changed)
+    shot.verified_things.clear()
+    assert not _contract_passes("phone_case", shot)
+    shot = _reference_case()
+    shot.geometry = None
+    assert not _contract_passes("phone_case", shot)
+
+
+def test_reference_stand_and_stability_cannot_name_different_things() -> None:
+    shot = _stand()
+    shot.checks[-1]["data"]["reference"] = "decoy"
+    assert not evals.task_shape(_brief("phone_stand").expect, shot).passed
+
+
+def test_full_standard_aa_body_not_just_the_tray_depth() -> None:
+    shot = _reference_case()
+    shot.geometry = {"probe": "battery_tray", "passed": True}
+    shot.verified_things = {"phone": "standard"}
+    shot.checks[0]["data"]["reference_provenance"] = "standard"
+    shot.checks[1]["data"]["provenance"] = "standard"
+    shot.things["phone"] = [14.5, 14.5, 50.5]
+    assert _contract_passes("battery_tray", shot)
+    shot.things["phone"] = [7, 14.5, 50.5]
+    assert not _contract_passes("battery_tray", shot)
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("mass_g", 20), ("mass_provenance", "guessed"), ("holds_at", ["1"]),
+])
+def test_stand_stability_requires_measured_load_at_both_infills(key: str, value: Any) -> None:
+    shot = _stand()
+    shot.checks[-1]["data"][key] = value
+    assert not evals.task_shape(_brief("phone_stand").expect, shot).passed

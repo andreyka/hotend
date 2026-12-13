@@ -162,3 +162,33 @@ def test_the_sweep_request_and_record_are_strict():
         broken["sweep"]["samples"][0].update(change)
         with pytest.raises(ValueError):
             parse_build_record(broken)
+
+
+def test_sweep_distinguishes_wall_thickness_with_the_same_outer_size(sweeps):
+    samples = SweepReport.model_validate(sweeps["walls"].result["sweep"]).samples
+    keys = {s.geometry_sha256 for s in samples}
+    assert None not in keys and len(keys) == 3
+
+
+def test_sweep_tracks_features_and_ignores_vertex_order():
+    from types import SimpleNamespace
+
+    import numpy as np
+    from build123d import Box, Cylinder, Pos
+
+    from hotend_fit.sampler import _geometry_key
+
+    def key(x, reverse=False):
+        # Moving the bore changes neither the overall dimensions nor the volume.
+        body = Box(50, 40, 5) - Pos(x, 0, 0) * Cylinder(3, 10)
+        points, cells = body.tessellate(0.05)
+        vertices = np.array([tuple(v) for v in points])
+        triangles = np.array(cells)
+        if reverse:
+            vertices = vertices[::-1]
+            triangles = len(points) - 1 - triangles[::-1, ::-1]
+        return _geometry_key({"block": SimpleNamespace(vertices=vertices, triangles=triangles)})
+
+    assert key(-6) == key(-6, reverse=True)
+    assert key(-6) != key(6)
+    assert _geometry_key({}) is None

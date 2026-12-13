@@ -230,9 +230,8 @@ def _undeclared(env: CheckEnv) -> list[CheckResult]:
         results.append(CheckResult(
             "fit_pairs", WARN, ERROR,
             f"'{a}' and '{b}' face each other {gap} over about {record['area']:.0f} mm2 where "
-            "no feature card made the faces: this looks like a joint drawn by hand with a "
-            "typed gap. Nothing verifies it and the gap does not follow the printer's "
-            "calibration; build the joint with a feature card.",
+            "no feature card made the faces. Hotend cannot verify this joint or link the "
+            "measured gap to a calibrated fit. Where possible, build the joint with a feature card.",
             None, {**record, "reach": REACH_MM},
         ))
     return results

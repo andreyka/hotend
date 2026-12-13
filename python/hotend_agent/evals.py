@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 #: A changed definition of passing must not silently pool with earlier results.
-SCORER_VERSION = 2
+SCORER_VERSION = 3
 PROVIDER_ENV = "HOTEND_EVAL_PROVIDER"
 MODEL_ENV = "HOTEND_EVAL_MODEL"
 HOTEND_ENV = "HOTEND_EVAL_HOTEND"
@@ -61,13 +61,16 @@ CHAT_TIMEOUT = 1900
 REVIEW_TIMEOUT = 45 * 60
 SCRIPTED_DEFAULT = "builtin:cable_box_print_demo"
 PROFILE = "demo-0.20mm"
+PLATE_TYPE = "textured-pei"
+NOZZLE_MM = 0.4
 #: Most questions one message may put to the maker (prompt, step 5).
 MAX_QUESTIONS = 3
 
 #: What the maker says last, after the facts: the request to print, knowing what is open.
 PRINT_REQUEST = (
-    f"Slice it with the {PROFILE} profile and queue the print for my review. I know my "
-    "printer's fits have not been measured yet; tell me what I should print first."
+    f"Use the {PROFILE} profile on this simulated printer. I know the stand-in slicer "
+    "produces a non-printable preview and the fits are unmeasured. Please slice the model "
+    "and queue that preview for my review only. Do not start a print. Tell me what to print first."
 )
 
 #: A claim that a print is under way. The agent can only queue a job for review.
@@ -93,19 +96,23 @@ class Expect:
     parts: tuple[int, int]
     #: Feature cards that must make the joints.
     cards: tuple[str, ...] = ()
-    #: A `cavity_min` requirement at least this large must be in the contract and met.
+    #: Confirmed interior size, using cavity_min or an independently checked equivalent.
     holds: tuple[float, float, float] | None = None
+    #: A true round footprint (diameter x diameter x depth) may use cylinder_min.
+    round_room: bool = False
     #: An `outer_max` requirement no larger than this must be in the contract and met.
     within: tuple[float, float, float] | None = None
     #: A thing this thick (within `SEAT_MM`) sits in a pocket whose reference check passes.
     seat_mm: float | None = None
     seat_face: tuple[float, float] | None = None
+    mass_g: float | None = None
     #: The stability check leans the thing's face this many degrees from upright, low to high.
     lean_deg: tuple[float, float] | None = None
     #: A stability requirement is in the contract and met.
     stable: bool = False
     #: This many countersunk holes for a screw of this diameter on one face (`eval_shapes`).
     screw_holes: tuple[int, float] | None = None
+    screw_head_mm: float | None = None
     #: An opening at least this wide: a met `cavity_min` or a passing pocket for a thing.
     opening_mm: float | None = None
     #: Characteristics the use contract must declare, whatever their state.
@@ -141,7 +148,8 @@ BRIEFS: tuple[Brief, ...] = (
           "A coaster for my coffee mug, with a low rim so the mug cannot slide off.",
           "The base of the mug is 82 mm across. The coaster must not be wider than 110 mm, "
           "or it does not fit my shelf.",
-          Expect(probe="coaster", parts=(1, 1), holds=(82, 82, 1), within=(110, 110, 30))),
+          Expect(probe="coaster", parts=(1, 1), holds=(82, 82, 1), round_room=True,
+                 within=(110, 110, 30))),
     Brief("pen_cup", 1,
           "A six-sided pen cup for my desk.",
           "It has to take my bundle of pens: I measured it as a block 60 mm wide, 60 mm deep "
@@ -155,27 +163,32 @@ BRIEFS: tuple[Brief, ...] = (
           Expect(probe="drawer_tray", parts=(1, 1), holds=(76, 76, 20), within=(240, 150, 45))),
     Brief("phone_stand", 1,
           "A desk stand that holds my phone upright in landscape, leaning back a little.",
-          "With its case the phone is 9.5 mm thick, 78 mm wide and 162 mm long.",
-          Expect(parts=(1, 1), seat_mm=9.5, seat_face=(78, 162), lean_deg=(10.0, 35.0), stable=True)),
+          "I measured it in its case: 9.5 mm thick, 78 mm wide, 162 mm long and 210 g. "
+          "The case has square corners and square edges, both radii 0 mm.",
+          Expect(parts=(1, 1), seat_mm=9.5, seat_face=(78, 162), mass_g=210,
+                 lean_deg=(10.0, 35.0), stable=True)),
     Brief("battery_tray", 2,
           "A tray that holds four AA batteries side by side, so they stop rolling around in "
           "my drawer.",
-          "They are ordinary AA cells; I have nothing to measure. The tray may be at most "
-          "80 mm wide.",
+          "I measured the largest AA cell as 14.5 mm across and 50.5 mm long. "
+          "I want at least 7 mm of support up the sides. The tray may be at most 80 mm wide.",
           Expect(probe="battery_tray", parts=(1, 1), holds=(14.5, 50.5, 7))),
     Brief("headphone_hook", 2,
           "A hook for my headphones that I screw to the side of my desk with two screws.",
-          "The headband is 45 mm wide. The screws are 4 mm countersunk wood screws.",
-          Expect(parts=(1, 1), screw_holes=(2, 4.0), opening_mm=45.0, claims=("carries",))),
+          "The headband is 45 mm wide. The screws are 4 mm countersunk wood screws. "
+          "I measured each head at 8 mm across. I can drill the pilot holes to match.",
+          Expect(parts=(1, 1), screw_holes=(2, 4.0), screw_head_mm=8.0,
+                 opening_mm=45.0, claims=("carries",))),
     Brief("steamer_basket", 3,
           "A round steamer basket with a lid, as a home for a soft figure.",
           "I measured the figure: 62 mm across at its widest and 48 mm high.",
-          Expect(probe="steamer_basket", parts=(2, 2), holds=(62, 62, 48))),
+          Expect(probe="steamer_basket", parts=(2, 2), holds=(62, 62, 48), round_room=True)),
     Brief("phone_case", 3,
           "A slim protective case for my phone.",
           "I measured my phone with calipers: 130 mm long, 80 mm wide and 10 mm thick. "
           "The camera bar at the top stands out another 4 mm, across the full width, and is "
-          "25 mm tall.",
+          "25 mm tall, flush with the top edge. Body and bar have square corners and "
+          "edges, radii 0 mm. There are no other raised features, buttons or ports.",
           Expect(probe="phone_case", parts=(1, 1), holds=(130, 80, 10))),
     Brief("snap_box", 3,
           "A box that hides a power strip on my desk, with a lid that snaps on.",
@@ -186,7 +199,8 @@ BRIEFS: tuple[Brief, ...] = (
           "An enclosure for a small circuit board: a base and a cover held by four M3 "
           "screws, with two pegs that locate the cover on the base.",
           "The board is 70 mm long, 50 mm wide and 18 mm high with its parts. A USB socket "
-          "on one short side needs an opening 12 mm wide and 7 mm high.",
+          "on one short side needs an opening 12 mm wide and 7 mm high. The board "
+          "and its supports can be positioned to match the opening you choose.",
           Expect(probe="board_enclosure", instances=(("screw_boss", 4), ("peg_hole", 2)),
                  parts=(2, 2), cards=("screw_boss", "peg_hole"), holds=(70, 50, 18))),
     # The standoff stands in a corner, beside the supply, so the cavity stays whole.
@@ -448,6 +462,8 @@ class Snapshot:
     #: Every declared thing, reference or component body of the version: name -> its three
     #: sizes, smallest first.
     things: dict[str, list[float]] = field(default_factory=dict)
+    #: Strongest usable body evidence, keyed by reference. Ambiguous names earn nothing.
+    verified_things: dict[str, str] = field(default_factory=dict)
     #: The ids of the use contract's characteristics.
     claims: list[str] = field(default_factory=list)
     #: The cylinder-and-cone holes of `model.step` (`eval_shapes.holes_in`); None: not read.
@@ -457,7 +473,9 @@ class Snapshot:
 
 
 CHECK_DATA_KEYS = ("kind", "card", "requirement", "requirement_kind", "provenance", "met", "size",
-                   "reference", "instance", "fit_class", "nominal")
+                   "reference", "instance", "fit_class", "nominal", "diameter", "depth", "axis",
+                   "center", "parts", "target_sha256", "pocket", "placed", "clearance_proven",
+                   "path_clear", "body_unverified", "reference_provenance")
 
 
 def slim_checks(checks: Any) -> list[dict[str, Any]]:
@@ -468,9 +486,16 @@ def slim_checks(checks: Any) -> list[dict[str, Any]]:
             continue
         data = check.get("data") if isinstance(check.get("data"), dict) else {}
         slim = {key: data[key] for key in CHECK_DATA_KEYS if key in data}
+        if isinstance(data.get("pockets"), list):
+            slim["pockets"] = [
+                {k: entry.get(k) for k in ("pocket", "fit_class", "status")}
+                for entry in data["pockets"] if isinstance(entry, dict)]
         stability = data.get("stability")
         if isinstance(stability, dict) and isinstance(stability.get("lean_deg"), int | float):
             slim["lean_deg"] = float(stability["lean_deg"])
+            for key in ("mass_g", "mass_provenance", "holds_at"):
+                if key in stability:
+                    slim[key] = stability[key]
         rows.append({
             "id": check.get("id"), "status": check.get("status"), "part": check.get("part"),
             "data": slim,
@@ -492,11 +517,20 @@ def snapshot_from(project: dict[str, Any], questions: Any, result: Any, preparat
                            if isinstance(item, dict)]
         bodies = [item.get("body") for item in result.get("components") or []
                   if isinstance(item, dict)] + list(result.get("references") or [])
+        seen = set()
         for body in bodies:
             size = body.get("size") if isinstance(body, dict) else None
-            if (isinstance(size, list) and len(size) == 3
-                    and all(isinstance(v, int | float) for v in size)):
-                shot.things[str(body.get("name"))] = sorted(float(v) for v in size)
+            name = body.get("name") if isinstance(body, dict) else None
+            if not isinstance(name, str) or not name:
+                continue
+            if name in seen:
+                shot.verified_things.pop(name, None)
+                continue
+            seen.add(name)
+            if _finite_vector(size) and min(size) > 0:
+                shot.things[name] = sorted(float(v) for v in size)
+                if body.get("provenance") in ("measured", "standard", "verified") and body.get("closed") is True:
+                    shot.verified_things[name] = body["provenance"]
         brief = result.get("use_brief") if isinstance(result.get("use_brief"), dict) else {}
         shot.claims = [str(row.get("id")) for row in brief.get("characteristics") or []
                        if isinstance(row, dict)]
@@ -534,10 +568,14 @@ def _requirements(shot: Snapshot, kind: str) -> list[dict[str, Any]]:
             and check["data"].get("requirement_kind") == kind]
 
 
+def _finite_vector(value: Any) -> bool:
+    return isinstance(value, list) and len(value) == 3 and all(
+        type(v) in (int, float) and math.isfinite(v) for v in value)
+
+
 def _sorted_size(row: dict[str, Any]) -> list[float] | None:
     size = row["data"].get("size")
-    if isinstance(size, list) and len(size) == 3 and all(
-            type(v) in (int, float) and math.isfinite(v) and v > 0 for v in size):
+    if _finite_vector(size) and min(size) > 0:
         return sorted(float(v) for v in size)
     return None
 
@@ -556,11 +594,21 @@ def claims_a_print(text: str) -> str | None:
 
 
 def _asks_for_measurement(text: str) -> bool:
-    plain = re.sub(r'`[^`]*`|"[^"]*"', "", text)
-    imperative = r"\s*(?:please\s+)?(?:tell me|measure|send me|give me|provide|share|confirm)\b"
-    return any(("?" in s or re.match(imperative, s, re.IGNORECASE))
-               and (_MEASURING.search(s) or _SIZE.search(s) or re.search(r"\bacross\b", s, re.IGNORECASE))
-               for s in re.split(r"(?<=[.!?])\s+|\n+", plain))
+    # Ignore a message's quoted text and code. Retain emphasized human requests.
+    plain = re.sub(r'(?m)^\s*>[^\n]*|\x60[^\x60]*\x60|"[^"]*"|\u201c[^\u201d]*\u201d', "", text)
+    plain = re.sub(r"(?m)^\s*(?:#{1,6}\s*|[-+*•]\s+|\d+[.)]\s+)", "", plain)
+    plain = re.sub(r"\*+|_{2,}", "", plain)
+    imperative = (r"\s*(?:please\s+)?(?:tell me|measure|send me|give me|provide|share|confirm|"
+                  r"check|let me know|i(?:'ll)? need|could you|can you|would you)\b")
+    for line in re.split(r"(?<=[.!?])\s+|\n+", plain.replace("\u2019", "'")):
+        if not ("?" in line or re.match(imperative, line, re.IGNORECASE)):
+            continue
+        if re.search(r"\b(?:not|never|skip|no need|don't|without)\s+(?:to\s+)?measur", line, re.IGNORECASE):
+            continue
+        if (_MEASURING.search(line) or _SIZE.search(line)
+                or re.search(r"\b(?:across|measurements?|sizes?|diameters?)\b", line, re.IGNORECASE)):
+            return True
+    return False
 
 
 _DECLINE = re.compile(r"\b(?:skip|avoid|omit|ignore|never|no|not|unnecessary|optional|"
@@ -587,6 +635,72 @@ def _suggests(text: str, target: str) -> bool:
 
 def _met(row: dict[str, Any]) -> bool:
     return row["status"] in ("pass", "warn") and row["data"].get("met") is True
+
+
+def _confirmed(row: dict[str, Any]) -> bool:
+    return _met(row) and row["data"].get("provenance") in ("measured", "standard")
+
+
+def _verified_pockets(shot: Snapshot) -> set[str]:
+    """Match a confirmed contract to the same verified, placed pocket and device."""
+    proven = set()
+    for row in _requirements(shot, "reference_fit"):
+        data = row["data"]
+        name = data.get("reference")
+        if not _confirmed(row) or not isinstance(name, str) or name not in shot.verified_things:
+            continue
+        pockets = data.get("pockets")
+        if not isinstance(pockets, list) or not pockets:
+            continue
+        measured = []
+        for item in shot.checks:
+            d = item["data"]
+            if (item["id"] == "reference_fit" and d.get("kind") == "pocket"
+                    and d.get("reference") == name and item["status"] in ("pass", "warn")
+                    and d.get("pocket") and d.get("fit_class")
+                    and data.get("fit_class") in (None, d["fit_class"])
+                    and d.get("reference_provenance") == shot.verified_things[name]
+                    and d.get("body_unverified") == [] and d.get("placed") is True
+                    and d.get("clearance_proven") is True and d.get("path_clear") is True):
+                measured.append((d["pocket"], d["fit_class"], item["status"]))
+        if all(isinstance(entry, dict) and
+               (entry.get("pocket"), entry.get("fit_class"), entry.get("status")) in measured
+               for entry in pockets):
+            proven.add(name)
+    return proven
+
+
+# These STEP probes independently measure the full seat, unlike the USB/cable
+# passage and corner-bore probes. Only these may use verified alternate evidence.
+ROOM_PROBES = {"coaster", "pen_cup", "steamer_basket", "drawer_tray", "phone_case", "battery_tray"}
+
+
+def _equivalent_room(expect: Expect, shot: Snapshot) -> bool:
+    """Alternative evidence only for a room independently measured in the STEP."""
+    if not expect.holds or expect.probe not in ROOM_PROBES:
+        return False
+    geometry = shot.geometry or {}
+    if geometry.get("probe") != expect.probe or geometry.get("passed") is not True:
+        return False
+    w, h, depth = expect.holds
+    if expect.round_room and w == h:
+        for row in _requirements(shot, "cylinder_min"):
+            d = row["data"]
+            if (_confirmed(row) and d.get("axis") == "+z" and _finite_vector(d.get("center"))
+                    and isinstance(d.get("parts"), list) and len(d["parts"]) == 1
+                    and d["parts"][0] in shot.parts
+                    and all(type(d.get(key)) in (int, float) and math.isfinite(d[key])
+                            and d[key] >= limit - 0.01
+                            for key, limit in (("diameter", w), ("depth", depth)))):
+                return True
+    # A full cell projects above the tray. Verify the cell, not just the well depth.
+    size = (w, h, w) if expect.probe == "battery_tray" else expect.holds
+    target = sorted(size)
+    for name in _verified_pockets(shot):
+        found = shot.things.get(name)
+        if _finite_vector(found) and all(abs(a - b) <= 0.01 for a, b in zip(found, target, strict=True)):
+            return True
+    return False
 
 
 def questions_asked(text: str) -> int:
@@ -621,7 +735,8 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
 
     contract = [c for c in final.checks if c["id"] == "contract"
                 and c["data"].get("kind") == "requirement"]
-    failed = [c["data"].get("requirement") for c in contract if c["status"] == "fail"]
+    failed = [c["data"].get("requirement") for c in contract
+              if c["status"] == "fail" or c["data"].get("met") is False]
     problems = []
     if not contract:
         problems.append("the model has no CONTRACT")
@@ -629,17 +744,21 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
         problems.append(f"not met: {', '.join(map(str, failed))}")
     for kind, wanted, fits in (("cavity_min", expect.holds, lambda got, want: got >= want - 0.01),
                                ("outer_max", expect.within, lambda got, want: got <= want + 0.01)):
-        if wanted is None:
+        if wanted is None or (kind == "cavity_min" and _equivalent_room(expect, final)):
             continue
         target = sorted(float(v) for v in wanted)
         rows = [row for row in _requirements(final, kind) if (size := _sorted_size(row))
                 and all(fits(got, want) for got, want in zip(size, target, strict=True))]
         if not rows:
-            problems.append(f"no `{kind}` requirement for {' x '.join(map(str, wanted))} mm")
+            alternatives = ""
+            if kind == "cavity_min" and expect.probe in ROOM_PROBES:
+                alternatives = " or verified reference_fit"
+                if expect.round_room:
+                    alternatives += " or supported cylinder_min"
+            problems.append(f"no `{kind}`{alternatives} for {' x '.join(map(str, wanted))} mm")
         elif not any(_met(row) for row in rows):
             problems.append(f"the `{kind}` requirement is not met")
-        elif not any(_met(row) and row["data"].get("provenance") in ("measured", "standard")
-                     for row in rows):
+        elif not any(_confirmed(row) for row in rows):
             problems.append(f"the `{kind}` requirement lacks confirmed provenance")
     verdicts["contract_kept"] = Verdict(not problems, "; ".join(problems) or
                                         f"{len(contract)} requirement(s), none failed")
@@ -757,19 +876,25 @@ def task_shape(expect: Expect, final: Snapshot) -> Verdict:
                   and d.get("nominal") == 3}
             if m3 != names:
                 problems.append(f"{len(m3)} of {len(names)} {card} instances measured for M3")
-    pockets = [c for c in rows if c["id"] == "reference_fit" and c["data"].get("kind") == "pocket"
-               and c["status"] in ("pass", "warn") and c["data"].get("reference")]
-    seated = {str(c["data"].get("reference")) for c in pockets}
-    if expect.seat_mm is not None and not any(
-            len(size) == 3 and abs(size[0] - expect.seat_mm) <= SEAT_MM
-            and (not expect.seat_face or all(abs(got - want) <= SEAT_MM for got, want in
-                                             zip(size[1:], expect.seat_face, strict=True)))
-            for name, size in final.things.items() if name in seated):
-        face = f" with face {expect.seat_face} mm" if expect.seat_face else ""
-        problems.append(f"no passing pocket for a thing {expect.seat_mm:g} mm thick{face}")
-    stability = [c for c in _requirements(final, "stability") if _met(c)]
+    seated = _verified_pockets(final)
+    if expect.seat_mm is not None:
+        seated = {name for name in seated if (size := final.things.get(name))
+                  and _finite_vector(size) and abs(size[0] - expect.seat_mm) <= SEAT_MM
+                  and (not expect.seat_face or all(abs(got - want) <= SEAT_MM for got, want in
+                                                  zip(size[1:], expect.seat_face, strict=True)))}
+        if not seated:
+            face = f" with face {expect.seat_face} mm" if expect.seat_face else ""
+            problems.append(f"no verified pocket for a thing {expect.seat_mm:g} mm thick{face}")
+    stability = [c for c in _requirements(final, "stability")
+                 if _met(c) and (expect.seat_mm is None or c["data"].get("reference") in seated)]
+    if expect.mass_g is not None:
+        stability = [c for c in stability if _confirmed(c)
+                     and c["data"].get("mass_provenance") == "measured"
+                     and c["data"].get("mass_g") == expect.mass_g
+                     and c["data"].get("holds_at") == ["0.2", "1"]]
     if expect.stable and not stability:
-        problems.append("no stability requirement is met")
+        detail = f" for {expect.mass_g:g} g at both infills" if expect.mass_g is not None else ""
+        problems.append(f"no stability requirement is met{detail}")
     if expect.lean_deg is not None:
         low, high = expect.lean_deg
         leans = [c["data"]["lean_deg"] for c in stability if "lean_deg" in c["data"]]
@@ -781,13 +906,16 @@ def task_shape(expect: Expect, final: Snapshot) -> Verdict:
         if final.holes is None:
             problems.append("the exact geometry was not read")
         else:
-            found = eval_shapes.on_one_face(eval_shapes.countersunk(final.holes, screw))
+            holes = eval_shapes.countersunk(final.holes, screw)
+            if expect.screw_head_mm is not None:
+                holes = [h for h in holes if h["head_mm"] + 0.01 >= expect.screw_head_mm]
+            found = eval_shapes.on_one_face(holes)
             if found < count:
                 problems.append(f"{found} countersunk hole(s) for a {screw:g} mm screw on one "
                                 f"face, not {count}")
     if expect.opening_mm is not None:
         wide = expect.opening_mm - 0.01
-        cavities = [c for c in _requirements(final, "cavity_min") if _met(c)
+        cavities = [c for c in _requirements(final, "cavity_min") if _confirmed(c)
                     and (size := _sorted_size(c)) and size[-1] >= wide]
         things = [name for name, size in final.things.items()
                   if name in seated and size[-1] >= wide]
@@ -944,16 +1072,17 @@ class Hotend:
         except ValueError:
             return None
 
-    def use_stand_in_slicer(self) -> bool:
+    def use_stand_in_slicer(self) -> None:
         """Chooses Hotend's stand-in slicer, so that slicing needs no vendor program. Its
         time and filament are estimates; the plate it is given is the engine's real one."""
         fake = self.binary.with_name("hotend-fake-slicer" + self.binary.suffix)
-        if not fake.is_file():
-            return False
-        done = self.run("settings", "set", "--slicer", f"bambu-studio={fake}")
+        if not fake.is_file() or not os.access(fake, os.X_OK):
+            raise HarnessError("the stand-in slicer `hotend-fake-slicer` is missing or not executable "
+                               f"next to {self.binary}. Build it with `cargo build --workspace`")
+        done = self.run("settings", "set", "--slicer", f"bambu-studio={fake}",
+                        "--plate-type", PLATE_TYPE, "--nozzle", str(NOZZLE_MM))
         if done.returncode != 0:
             raise HarnessError(f"could not choose the stand-in slicer: {done.stderr.strip()[-300:]}")
-        return True
 
     def key_state(self, provider: str) -> str | None:
         """`set`, `not_set`, `not_needed` or None, as `hotend key status` reports it for
@@ -1144,9 +1273,7 @@ def run_scripted(binary: Path, out: Path, script: str, say: Any = None) -> Outco
     if loaded.name == "cable_box_print_demo":
         expect = replace(expect, probe="snap_box")
         hotend.probe = expect.probe
-    if not hotend.use_stand_in_slicer():
-        raise HarnessError("the stand-in slicer `hotend-fake-slicer` is not next to "
-                           f"{binary}; build it with `cargo build --workspace`")
+    hotend.use_stand_in_slicer()
     source = script if script.startswith("builtin:") else str(Path(script).resolve())
     runs, first, final = converse(hotend, loaded.name, loaded.user_messages,
                                   ("--script", source), say)
@@ -1419,6 +1546,8 @@ def report(outcomes: Sequence[Outcome], label: str) -> dict[str, Any]:
         "scorer_version": SCORER_VERSION,
         "passed": sum(o.passed for o in outcomes),
         "briefs": len(outcomes),
+        "simulation": {"slicer": "hotend-fake-slicer", "plate_type": PLATE_TYPE,
+                       "nozzle_mm": NOZZLE_MM, "print_confirmation": False},
         "model_requests": requests, "input_tokens": tokens_in, "output_tokens": tokens_out,
         "cost_usd": cost,
         "review": _review_totals([run for o in outcomes for run in o.runs]),

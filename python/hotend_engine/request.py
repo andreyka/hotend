@@ -454,6 +454,8 @@ class SweepRequirement(_Strict):
 
 
 class SweepSample(_Strict):
+    # Optional advice from the model process, never a trusted build result.
+    geometry_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     params: dict[ModelName, float] = Field(max_length=8)
     status: Literal["ok", "check_error", "model_error", "not_run"]
     failed: tuple[SweepFailure, ...] = Field(default=(), max_length=16)

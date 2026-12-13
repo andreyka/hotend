@@ -37,6 +37,7 @@ mod printability;
 pub(crate) mod readback;
 pub mod summary_text;
 pub mod test_pieces;
+mod turn;
 pub mod verdict_text;
 
 pub use baseline::{
@@ -62,6 +63,7 @@ pub use test_pieces::{
     OFFER_SHARE, REVIEW_SHARE, TEST_PIECES_BREP, TEST_PIECES_INDEX, TestPieceFacts, TestPieceOffer,
     TestPieceRef,
 };
+pub(crate) use turn::{DesignTurn, changed_reference};
 pub use verdict_text::{RowKind, VerdictRow};
 
 /// Largest model script (the engine's own limit).
@@ -118,6 +120,9 @@ pub enum ModelingError {
     /// An argument is out of bounds.
     #[error("{0}")]
     Invalid(String),
+    /// A later draft in one message would lose a size or weaken the design contract.
+    #[error("{0}")]
+    DesignConflict(String),
     /// A file of the core's own could not be read or written.
     #[error("cannot access {path}: {source}")]
     Io {
@@ -135,6 +140,7 @@ impl ModelingError {
             Self::Job(error) => error.code(),
             Self::NoCurrentVersion => "no_current_version",
             Self::Invalid(_) => "invalid_arguments",
+            Self::DesignConflict(_) => "design_conflict",
         }
     }
 }
@@ -744,7 +750,7 @@ impl Modeler {
         note: &str,
     ) -> Result<BuildReport, ModelingError> {
         self.build_version_as(
-            scope, project_id, chat_id, code, params, origin, note, false,
+            scope, project_id, chat_id, code, params, origin, note, false, None,
         )
         .await
     }
@@ -762,6 +768,19 @@ impl Modeler {
         code: &str,
         note: &str,
     ) -> Result<BuildReport, ModelingError> {
+        self.write_in_turn(scope, project_id, chat_id, code, note, None)
+            .await
+    }
+
+    pub(crate) async fn write_in_turn(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        chat_id: &str,
+        code: &str,
+        note: &str,
+        turn: Option<&DesignTurn>,
+    ) -> Result<BuildReport, ModelingError> {
         self.build_version_as(
             scope,
             project_id,
@@ -771,6 +790,10 @@ impl Modeler {
             "write_model_code",
             note,
             true,
+            turn.map(|design| turn::Edit {
+                design,
+                parameter: None,
+            }),
         )
         .await
     }
@@ -786,6 +809,7 @@ impl Modeler {
         origin: &str,
         note: &str,
         require_use: bool,
+        edit: Option<turn::Edit<'_>>,
     ) -> Result<BuildReport, ModelingError> {
         if code.len() > MAX_CODE_BYTES {
             return Err(ModelingError::Invalid(format!(
@@ -861,6 +885,14 @@ impl Modeler {
                 verdict_rows: Vec::new(),
                 print_rows: None,
             });
+        }
+        // Still under the project lock. Check both script and parameter writes before
+        // creating a version, changing the active pointer, or computing a new print plan.
+        if let Some(edit) = edit
+            && let Some(number) = edit.design.baseline()
+        {
+            let baseline = self.version_detail(project_id, number)?;
+            turn::validate(number, &baseline.result, &job.result, edit.parameter)?;
         }
         // The orient stage's fields feed the verdict and are not stored with the version:
         // its result is what it was before the print verdict.
@@ -938,6 +970,11 @@ impl Modeler {
                 return Err(error.into());
             }
         };
+        if version.status == VersionStatus::Ok
+            && let Some(edit) = edit
+        {
+            edit.design.remember(version.number);
+        }
         let _ = self.store.audit(NewAudit {
             project_id: Some(project_id.to_owned()),
             run_id: scope.run_id.clone(),
@@ -1168,6 +1205,19 @@ impl Modeler {
         name: &str,
         value: f64,
     ) -> Result<BuildReport, ModelingError> {
+        self.set_parameter_in_turn(scope, project_id, chat_id, name, value, None)
+            .await
+    }
+
+    pub(crate) async fn set_parameter_in_turn(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        chat_id: &str,
+        name: &str,
+        value: f64,
+        turn: Option<&DesignTurn>,
+    ) -> Result<BuildReport, ModelingError> {
         if !is_model_name(name) || !value.is_finite() {
             return Err(ModelingError::Invalid(
                 "a parameter needs a valid name and a finite number".to_owned(),
@@ -1177,7 +1227,7 @@ impl Modeler {
         let code = self.read_code(&current)?;
         let mut params = current.params.clone();
         params.insert(name.to_owned(), value);
-        self.build_version(
+        self.build_version_as(
             scope,
             project_id,
             chat_id,
@@ -1185,6 +1235,11 @@ impl Modeler {
             params,
             "set_parameter",
             &format!("{name} = {value}"),
+            false,
+            turn.map(|design| turn::Edit {
+                design,
+                parameter: Some(name),
+            }),
         )
         .await
     }

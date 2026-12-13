@@ -63,6 +63,7 @@ Guarantees:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import itertools
 import math
 import random
@@ -108,10 +109,39 @@ class _Outcome:
     requirements: list[dict] = field(default_factory=list)
     # The size (x, y, z) of every part that was built, in mm.
     sizes: dict[str, list[float]] = field(default_factory=dict)
+    geometry_sha256: str | None = None
 
     @property
     def ok(self) -> bool:
         return not self.failed
+
+
+def _geometry_key(meshes: dict[str, Any]) -> str | None:
+    """Fingerprint the assembled surface for sweep feedback, independent of display style.
+
+    Compare at 0.001 mm in world space, including holes and part placement. Canonicalize
+    vertex and face order. A different triangulation may produce a different key, so
+    only report matching samples. Never use this for acceptance or export verification.
+    Bound temporary storage separately from the worker's total memory limit.
+    """
+    import numpy as np
+
+    if not meshes or sum(len(m.triangles) for m in meshes.values()) > 250_000:
+        return None
+    digest = hashlib.sha256()
+    for name, mesh in sorted(meshes.items()):
+        if not len(mesh.triangles) or not np.isfinite(mesh.vertices).all():
+            return None
+        coords = np.rint(mesh.vertices * 1000)
+        if np.max(np.abs(coords)) > 2**52:
+            return None
+        points, remap = np.unique(coords.astype("<i8"), axis=0, return_inverse=True)
+        faces = np.sort(remap.reshape(-1)[mesh.triangles], axis=1)
+        order = np.lexsort(faces.T)
+        digest.update(f"{name}:{len(points)}:{len(faces)}:".encode())
+        digest.update(points.tobytes())
+        digest.update(faces[order].astype("<i8", copy=False).tobytes())
+    return digest.hexdigest()
 
 
 class _Runner:
@@ -187,6 +217,8 @@ class _Runner:
         except Exception as exc:  # noqa: BLE001 - OCCT raises unrelated types
             tessellation_error = f"the model could not be tessellated ({str(exc)[:200]})"
             tessellation_crash = exc
+        if kind == "sweep" and tessellation is not None and self.options.contract:
+            outcome.geometry_sha256 = _geometry_key(tessellation.meshes)
         outcome.sizes = {
             part.name: [round(float(v), 4) for v in tuple(part.shape.bounding_box().size)]
             for part in parts
@@ -195,7 +227,7 @@ class _Runner:
                                      tessellation_crash=tessellation_crash,
                                      contract=self.model.contract,
                                      print_hints=self.model.print_hints,
-                                     param_specs=self.model.param_specs)
+                                     param_specs=self.model.param_specs, params=dict(params))
         for result in engine_checks.run_checks(env):
             if result.id == "contract" and result.data.get("kind") == "requirement":
                 outcome.requirements.append({
@@ -522,6 +554,7 @@ def sweep(
                        for name, message in sorted(outcome.failed.items())],
             "requirements": outcome.requirements,
             "parts": outcome.sizes,
+            "geometry_sha256": outcome.geometry_sha256,
         })
     return {
         "protocol": PROTOCOL_VERSION,

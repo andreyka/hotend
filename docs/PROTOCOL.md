@@ -269,8 +269,10 @@ Rules the engine enforces:
   names match `[a-z][a-z0-9_]{0,31}`, at most 64 of them. A spec has `default` (required, a
   number) and `provenance` (required, one of `measured`, `standard`, `calibrated`, `guessed`,
   `style`), and optionally `min`, `max` (numbers, `min <= default <= max`), `unit` (`mm`, `deg`,
-  `count` or `ratio`; default `mm`; a `count` is a whole number and reaches `build` as an `int`)
-  and `label` (1 to 80 characters; default the name). Unknown keys are rejected.
+  `count`, `ratio` or `g`) and `label` (1 to 80 characters, default the name). The default
+  unit is `mm`. A `count` is a whole number and reaches `build` as an `int`. Use `g` for
+  mass, including fractional grams. Every dimension of a `ctx.thing` must use `mm`.
+  Unknown keys are rejected.
 - For `write_model_code`, `saved_parameters` can carry nondefault values from the
   current chat version. Both worker processes apply them only when name, label, unit,
   provenance, source and declared default still match. Explicit `params` take precedence.
@@ -600,12 +602,16 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
   report says `truncated`, so a slow sweep still returns a partial report. Result: `params`, `param_specs` and
   `sweep` = `{protocol, builds, truncated, checks, samples: [{params, status: ok | check_error
   | model_error | not_run, failed: [{check, message}], requirements: [{id, status, met,
-  not_checkable, message}], parts: {name: [x, y, z]}}]}`, at most 16 failures and 32
+  not_checkable, message}], parts: {name: [x, y, z]}, geometry_sha256?}]}`, at most 16 failures and 32
   requirements per setting, messages at most 300 characters. The worker passes the report on
   only in that shape and the core bounds it again (`EngineResult::sanitize`). It is what the
   process that ran the script claims, so it is advice for the agent (`sweep_parameters`,
   section 5.1), never stored and never the check outcome of a version: a version is always
-  built and judged by `build`.
+  built and judged by `build`. The optional fingerprint is a lowercase SHA-256
+  hex string or null. It covers the assembled triangle coordinates on a 0.001 mm grid
+  and part names. Meshes above 250,000 triangles omit it. Two successful samples
+  differing on just one axis with matching fingerprints prompt the designer to verify
+  that slider. Different fingerprints alone never establish that the right feature moved.
 
 ### 3.3 Result
 
@@ -1103,7 +1109,11 @@ Every number has a provenance (`measured`, `standard`, `calibrated`, `guessed`, 
 requirement whose numbers are `guessed` is shown to the user as a question before the first print.
 
 Requirement kinds (`kind` selects the fields; unknown keys are rejected): `cavity_min` and
-`outer_max` (`part`, `size` [x, y, z]), `wall_min` (`part`, `value`), `dimension` (`part`,
+`outer_max` (`part`, `size` [x, y, z]),
+`cylinder_min` (`part`, `center` [x, y, z] on the supporting floor, positive `diameter`
+and `depth`, all in model coordinates in mm),
+`keepout_box` (`part`, assembled `center` [x, y, z], positive `size` [x, y, z]),
+`wall_min` (`part`, `value`), `dimension` (`part`,
 `name`, `value`, `tolerance` default 0.1), `fit` (`card`, `between` two different parts,
 `fit_class`), `reference_fit` (`reference`: the name of a reference of the request or the id
 of a component; optional `fit_class`: `cradle`, `stretch`, `loose`, `slide`, `snug` or `hold`;
@@ -1117,7 +1127,9 @@ apart, given as the two coordinates other than the side's axis, in the reference
 `car_cabin`, `car_dashboard`, `dishwasher` or `steam`; `place_from`: `said` when the request names where the part is
 used, else `assumed`; names no part and no size, and is never a question to measure),
 `stability` (`reference`: the thing a reference fit placed; `mass`: optional, the PARAMS
-entry with its weight in grams, listed in `params` too, else a component's stated mass;
+entry with its weight in grams, listed in `params` too, else a component's stated mass.
+Use `"unit": "g"` for new mass parameters. In older scripts the named mass value is
+still interpreted as grams regardless of its unit.
 `parts`: optional, the stand's parts, default all; never a question to measure).
 Every requirement has `id` (unique, `[a-z][a-z0-9_]{0,31}`), `provenance`, and
 optionally `params` (names of the model's PARAMS its numbers come from) and `note`. Parts named
@@ -1151,6 +1163,34 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   decide; it alone says what does fit. The answer, its message and its data are the same
   either way: the erosion's cuboid is 0.005 mm smaller again, so where a free placement is
   found it can move 0.0025 mm each way inside it, and the eroded free space is not empty.
+- `cylinder_min` checks an upright disc or cylinder at a fixed seat. For example,
+  `{"id":"seat","kind":"cylinder_min","part":"tray","center":[0,0,2],"diameter":68,"depth":2,"provenance":"measured","params":["cup_d"]}`
+  requires room for a 68 mm round base on the floor at z = 2, surrounded by a rim at
+  least 2 mm high. The declared diameter is the object's diameter. Add any printer
+  clearance to the modelled pocket. See `read_docs "cylinder_min"` for a complete script.
+
+  The engine intersects the exact CAD solid with the cylinder's entire path down from
+  above (+Z) to that seat. It checks for material under the full disc and subtracts the
+  part from a horizontal slab spanning the requested depth and extending beyond every
+  side. The connected volume of air around the cylinder must stay inside the part's XY
+  bounds. A narrow opening, an internal rib, a hole through the floor or a break in the
+  rim fails. A square pocket that holds the cylinder qualifies. Use `cavity_min` for a
+  rectangular object. This check concerns only the named open part. A separate lid,
+  friction and printer accuracy need their own verification.
+
+  The probe is inset 0.005 mm on each side and at the floor. The slab is inset
+  0.005 mm at each end of the depth. The supporting layer extends from 0.005 to
+  0.01 mm below the stated floor. A diameter or depth of 0.01 mm or less cannot be
+  checked. Results report the requested `data.diameter`, `data.depth`, `data.center`
+  and fixed `data.axis` (`+z`). The checker never moves the centre or swaps axes.
+- `keepout_box` evaluates clearance at one specified position. The engine intersects
+  the named assembled solid with an axis-aligned rectangular volume inset by 0.005 mm
+  per face. A box entirely outside the part bounds fails. Any solid intersection fails,
+  including a thin bridge blocking the middle of a channel. Use the whole approach
+  volume for a straight insertion. The result includes the center, size, intrusion in
+  cubic mm and the largest obstruction's bounds on collision. A pass only establishes
+  clearance. Independently check support, retention and fit. Keep assumed positions
+  marked guessed. The worker cannot confirm a feature the maker did not locate.
 - `outer_max`: the bounding box is no larger than the size, axis by axis (`data.actual`).
 - `wall_min`: the `min_wall` measurement with the requirement's value.
 - `fit`: a card of the named kind joins the two parts, one of its pairs has the named fit class,
@@ -1222,7 +1262,8 @@ The engine reads `CONTRACT` from the script and validates it before the script r
 `data` also has `requirement` (the id), `requirement_kind`, `provenance`, `params`, `parts`,
 `met` (true, false, or null when not measured), `question` and `note` (the requirement's), and
 for a `fit` or `reference_fit` its `fit_class` as declared (null for a `reference_fit` that
-names none). Status: `pass` when met, `fail`
+names none). For `reference_fit` and `stability`, `data.reference` names the object
+the check concerns. Status: `pass` when met, `fail`
 when not. A requirement the check cannot evaluate (a `dimension`, a kind it has no measurement
 for, a part without a usable mesh, too many triangles for the free space) is never left out
 and never passed: it is reported as not checkable, status `skipped` with `data.not_checkable`
@@ -2427,7 +2468,7 @@ with `denied`):
 | --- | --- | --- |
 | `write_model_code` | `code`, `note` | Stores the script, runs a build with checks, creates a version if it built. Returns status, errors with line numbers, check results, part summary |
 | `set_parameter` | `name`, `value` | Rebuilds the current version with one parameter changed |
-| `sweep_parameters` | `params` (1 to 3 of `{name, values}` or `{name, from, to, steps?}`), `combine?` | Read-only. Builds the current version at up to 16 settings (one parameter at a time, the others as the version has them, or every combination with `combine`) through the engine's `sweep` op (section 3.2: the range sampler of section 4.5 in the model process) and returns per setting whether it builds and passes the error checks, the failed checks, every contract requirement (met, NOT met, not checkable, resting on a guess) and the part sizes, then per parameter the values that passed and failed. Stores nothing and creates no version. Refused (`invalid_sweep`, not a refusal) for an unknown parameter, one without a range, a value outside the declared range, a count that is not whole, or more than 16 settings |
+| `sweep_parameters` | `params` (1 to 6 of `{name}` (current setting once and both limits of each named slider, corners only with `combine`), `{name, values}` or `{name, from, to, steps?}`), `combine?` | Read-only. Builds the current version at up to 16 settings (one parameter at a time, the others as the version has them, or every combination with `combine`) through the engine's `sweep` op (section 3.2: the range sampler of section 4.5 in the model process) and returns per setting whether it builds and passes the error checks, the failed checks, every contract requirement (met, NOT met, not checkable, resting on a guess) and the part sizes, then per parameter the values that passed and failed. Stores nothing and creates no version. Refused (`invalid_sweep`, not a refusal) for an unknown parameter, one without a range, a value outside the declared range, a count that is not whole, or more than 16 settings |
 | `run_checks` | `checks?` | Runs checks on the current version. It does not run the range sampler (`sweep_parameters` does) |
 | `render_views` | `views`, `section?` | Returns PNGs of the current version |
 | `measure` | `queries` | Exact measurements on the current version |
@@ -2509,7 +2550,8 @@ part will be printed in, and joints drawn without a feature card reported by `fi
 result text ends with `questions for the user (N; ask them, do not answer them yourself):`, N
 being all of them, and one line `- [<requirement>] <text>` per question: first those a fit
 depends on (of a bought device or a reference file, whether the contract's rows are in the
-result or not; of `fit`, `reference_fit`, `cavity_min`, `outer_max`, `standoff` and `dimension`
+result or not; of `fit`, `reference_fit`, `cavity_min`, `cylinder_min`, `keepout_box`,
+`outer_max`, `standoff` and `dimension`
 requirements; and, when the rows are there, every question without one, a pocket's). Without
 the rows (a partial check run, a crashed check) a requirement's kind is not known: then come
 the questions without guessed parameters, a pocket's among them, and then those with one; all of

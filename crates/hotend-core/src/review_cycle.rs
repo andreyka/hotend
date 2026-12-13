@@ -326,6 +326,9 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
     if let Some(check) = worse(&before.checks, &after.checks) {
         return lost(&check.id, &check.message);
     }
+    if let Some(reason) = crate::modeling::changed_reference(before, after) {
+        return lost("reference_fit", &reason);
+    }
     let mut used = vec![false; after.checks.len()];
     for old in &before.checks {
         let required = (old.id == "contract" && old.data["kind"] == "requirement")

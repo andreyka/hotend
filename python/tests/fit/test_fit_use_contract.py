@@ -350,6 +350,7 @@ SPECS = {"bw": {"default": 60.0, "provenance": "measured", "unit": "mm"},
          "bd": {"default": 8.0, "provenance": "web", "source": "r3", "unit": "mm"},
          "br": {"default": 4.0, "provenance": "guessed", "unit": "mm"},
          "be": {"default": 1.5, "provenance": "measured", "unit": "mm"},
+         "load": {"default": 130.5, "provenance": "measured", "unit": "g"},
          "look": {"default": 2.0, "provenance": "style", "unit": "mm"}}
 
 
@@ -387,6 +388,8 @@ def test_an_edge_not_given_is_unknown_and_asked_for():
     ({"width": 60}, "not a number"),
     ({"width": "nope"}, "is not a parameter of PARAMS"),
     ({"width": "look"}, "a style value"),
+    ({"width": "load"}, "which is not in mm"),
+    ({"corner_radius": "load"}, "which is not in mm"),
     ({"corner_radius": "bw"}, "corner_radius is 60 mm"),
     ({"edge_radius": "bw"}, "edge_radius is 60 mm"),
 ])

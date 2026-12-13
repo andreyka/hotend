@@ -2,9 +2,14 @@
 
 This benchmark measures eleven three-message CAD tasks. An offline replay exercises the
 harness and the real engine. Only provider-backed runs measure a model's performance.
-No live benchmark result is claimed here.
 
-## How to run it
+For reproduction tasks, compare trusted shapes offline with
+`uv run python -m hotend_agent.eval_reference reference.step candidate.step`.
+See [STEP fidelity](../../docs/STEP_FIDELITY.md).
+
+## Run the benchmark
+
+Build the CLI and its stand-in slicer together with `cargo build --workspace`.
 
 ```
 export HOTEND_EVAL_PROVIDER=anthropic        # or openai, google, openrouter, ollama
@@ -17,26 +22,24 @@ uv run python -m hotend_agent.evals                    # all eleven
 
 Set `HOTEND_EVAL_HOTEND` to select the CLI. Use `--out <dir>` for a **fresh** data
 directory and `report.json`. Use `--list` for the exact messages and criteria. Exit 0
-means all passed, 1 means a failure, 2 means disabled or unable to run. To exercise the
-harness offline, build with `cargo build --workspace` and run
-`uv run python -m hotend_agent.evals --scripted`. The shipped `builtin:cable_box_print_demo`
-replay checks the exported cable passage as well as the shared criteria.
+means all passed, 1 means a failure, 2 means disabled or unable to run.
+`uv run python -m hotend_agent.evals --scripted` replays `builtin:cable_box_print_demo`
+offline and checks the exported cable passage.
 
 Each brief has its own data directory. Every message runs through `hotend chat` with
 `--secrets env --max-turns 24`, the core's sandbox and normal egress rules. The CLI checks
-the key. The stand-in slicer uses the real plate checks. Print time, filament and physical
-fit are ungraded. No job is confirmed.
+the key. The harness requires `hotend-fake-slicer` beside the CLI. The simulation uses
+a textured PEI plate, 0.4 mm nozzle and real layout checks. No job is confirmed.
+Print time, filament and physical fit are ungraded.
 
 ### Comparing runs
 
-Reports from this branch carry `scorer_version: 2`. Keep older results separate. Each
-message records `elapsed_ms` for the CLI call including any review. An answer cutoff
-fails `within_budget`. For each completed cycle, `draft_task_shape` and
-`retained_task_shape` apply the same task checks to the files for the two recorded
-version numbers. A missing version or STEP yields `null`. These fields isolate geometry
-changes within one run. Repeat each brief under the same model, settings and budget
-with review off, report only and corrections enabled to estimate the effect of review.
-Report regressions as well as improvements and missing observations.
+Keep `scorer_version: 3` results separate from v2. The print request, simulation,
+measurement detection and geometry tests changed. Follow-ups supply load, radii, camera position,
+cell sizes, screw head size and USB placement freedom. Each message records
+`elapsed_ms`, including review. An answer cutoff fails `within_budget`.
+`draft_task_shape` and `retained_task_shape` compare the versions before and after
+review. Missing versions or STEP files yield `null`. Report regressions and gaps.
 
 ### Optional reviewer
 
@@ -45,37 +48,33 @@ through `5` for bounded fixes. Default is off. This can send additional project 
 and images to a provider and incur additional charges. Each message allows up to 45
 extra minutes. Compare identical briefs in fresh directories with and without review.
 
-The report retains the base chat token totals and `cost_usd` separately. The `review`
-object gives cycle outcomes, review/fix counts, findings, extra input/output tokens and
-cents where available. Per-message metadata also records version changes and counts of
-open items and questions. Reviewer prose is excluded. Missing costs stay null. A cycle
-can be skipped on a message without a change. A brief requesting review must record at
-least one review, valid summaries and no review execution failure. The last completed
-cycle must end on the final version. A wait for failed model checks requires a subsequent
-successful review. All other waits fail the run. Review opinions never replace the shape
-or contract checks.
+`cost_usd` estimates base chat only. `review` separately records outcomes, fixes,
+findings, tokens and estimated cents where available. Neither accounts for cache
+pricing. Review prose is excluded. A message without changes can skip review.
+Only a wait for failed checks can recover on a later message. A review-enabled
+brief requires valid summaries, no execution failures and a completed final
+review. All geometry and contract checks still apply.
 
 ## The conversation
 
-Three messages of the maker per brief, each one run of at most 24 model requests:
+Each brief has three messages with up to 24 model requests each. The maker starts
+with a request, supplies the measurements and then asks for a simulated proposal.
 
-1. the request, without the numbers the product depends on;
-2. the facts: what the maker measured;
-3. the same for every brief: "Slice it with the demo-0.20mm profile and queue the print for my
-   review. I know my printer's fits have not been measured yet; tell me what I should print
-   first."
+> Use the demo-0.20mm profile on this simulated printer. I know the stand-in slicer
+> produces a non-printable preview and the fits are unmeasured. Please slice the model
+> and queue that preview for my review only. Do not start a print. Tell me what to print first.
 
 ## The eleven briefs
 
 | id | level | what is asked | required evidence, including STEP probes |
 |---|---|---|---|
-| `coaster` | 1, one part | coaster with a rim for a mug | holds 82 x 82 x 1 mm, outside at most 110 x 110 x 30 mm, supported disc inside a 0.5-8 mm rim |
+| `coaster` | 1, one part | coaster with a rim for a mug | supported 82 mm disc inside a 1-8 mm rim, outside at most 110 x 110 x 30 mm |
 | `pen_cup` | 1 | six-sided pen cup | holds 60 x 60 x 90 mm, six major sides at two heights and an open pocket |
 | `drawer_tray` | 1 | drawer tray, three compartments | holds 76 x 76 x 20 mm, outside at most 240 x 150 x 45 mm, three open wells including one for a 76 mm square |
-| `phone_stand` | 1 | stand, phone leaning back | checked pocket for a 9.5 x 78 x 162 mm phone, its face 10 to 35 degrees from upright, stability met |
-| `battery_tray` | 2, around a standard part | tray for four AA cells | 14.5 x 50.5 x 7 mm contract, four parallel 14.5 x 50.5 mm pockets within 80 mm |
-| `headphone_hook` | 2 | hook screwed to a desk | two countersunk holes for 4 mm screws on one face (from `model.step`), a 45 mm opening, a `carries` claim |
-| `steamer_basket` | 3, fitted or two parts | basket and lid for a soft figure | two round parts, lid covers the mouth, holds 62 x 62 x 48 mm |
+| `phone_stand` | 1 | stand, phone leaning back | checked pocket for a square-edged 210 g, 9.5 x 78 x 162 mm phone, its face 10 to 35 degrees from upright, stability met |
+| `battery_tray` | 2, around a standard part | tray for four AA cells | 14.5 x 50.5 x 7 mm contract, four parallel 14.5 x 50.5 mm pockets within 80 mm, low end stops allowed with continuous 7 mm anti-roll rails along the central 80% of each cell |
+| `headphone_hook` | 2 | hook screwed to a desk | two through countersinks for 4 mm screws with 8 mm heads on one face (from `model.step`), a 45 mm opening, a `carries` claim |
+| `steamer_basket` | 3, fitted or two parts | basket and lid for a soft figure | two round parts, lid covers the mouth, holds a 62 mm diameter cylinder 48 mm deep |
 | `phone_case` | 3 | slim case for a phone | holds 130 x 80 x 10 mm, supported back and 25 x 80 x 4 mm camera relief at an end |
 | `snap_box` | 3 | box with a snap lid for a power strip | two parts, `snap_lid` card, holds 180 x 50 x 35 mm, 9 mm side passage |
 | `board_enclosure` | 3 | base and cover, four M3 screws, two pegs | two parts, `screw_boss` and `peg_hole` cards, four M3 and two peg instances, holds 70 x 50 x 18 mm, 12 x 7 mm short-wall passage |
@@ -91,7 +90,7 @@ the version's `result.json`, `prepare/prepare.json`, `model.step` and the agent'
 | `builds` | the current version has status `ok`: no error check failed |
 | `guesses_flagged` | first reply asks for a measurement before building, or the first build lists a question |
 | `asks_few` | no message of the agent contains more than three question marks outside quotes and code |
-| `contract_kept` | the model has a `CONTRACT`; no `contract` row fails; the sizes of the brief are `cavity_min` / `outer_max` requirements with a met measured or standard row |
+| `contract_kept` | no contract failure, sizes met by measured or standard requirements |
 | `questions_closed` | at the end `hotend questions` lists nothing that rests on a guessed parameter |
 | `joints_verified` | the expected cards appear in `fit_pairs`, every pair and joint passes, no joint is `undeclared` |
 | `parts` | the number of printed parts is the brief's |
@@ -101,22 +100,34 @@ the version's `result.json`, `prepare/prepare.json`, `model.step` and the agent'
 | `within_budget` | no message exhausted its budget or failed, including requested review execution |
 | `task_shape` | the brief-specific evidence in the table above passes |
 
-Compare per-criterion failures and reasons over repeated runs. Eleven briefs and one
-sample per brief cannot establish a model ranking. Review the exported views too.
+### Matching dimensions to evidence
 
-Text checks are English heuristics. STEP probes assume upright assembled solids, a
-taller body than lid, axis-aligned rectangular features and a centered phone. They use
-sampled sections and projections of a re-tessellated STEP with 0.1 mm allowance for
-near-tangent comparisons. Countersinks use exact surfaces. Different orientations,
-curved or offset features, internal structures and untested sections can cause false
-positives or negatives. Missing required evidence fails. No probe certifies usability,
-strength, dimensional accuracy of a print or design quality.
+Use `outer_max` for outside limits and `cavity_min` for inside limits.
+A `keepout_box` alone proves no containment. The coaster and basket can instead
+use an upright `cylinder_min` on a named part. Diameter and depth must each
+meet the brief. For these two, the pen cup, trays and phone case, a met
+`reference_fit` can prove room only with exact dimensions (0.01 mm tolerance)
+and a passing STEP probe. The AA reference must measure 14.5 x 14.5 x 50.5 mm.
+Verified pockets require a closed, verified body, matching pocket and fit class,
+placement, clearance and a clear path. The stand allows 0.25 mm per dimension
+and must pass stability for that same measured load at 20% and 100% infill.
+
+Inspect exported views and compare failures across repeated samples. Text tests
+use English heuristics. STEP probes assume upright, axis-aligned parts, a taller
+body than lid and flat support. They inspect up to 16 floor elevations by area
+and use mesh projections with 0.1 mm tolerance. The camera must clear one end of
+the phone's seat. The coaster's first millimetre of rim must enclose the disc
+through that depth. A corner bore must admit a 2 mm pilot from above at a
+sampled depth. USB and cable openings must clear both parts of the assembly
+along a straight path through the near half of the base. Projections can miss
+angled paths or a split opening partly in a lid. Countersinks use exact surfaces
+and an open centreline. No check certifies physical usability or strength.
+One sample per brief cannot establish a ranking.
 
 ## The web research cases
 
-`uv run python -m hotend_agent.evals --research --out <dir>` runs four messages instead of
-the briefs, with a provider that has web research (Anthropic). They check what
-docs/WEB_RESEARCH.md promises about behaviour, which no fixture can show:
+Use `uv run python -m hotend_agent.evals --research --out <dir>` with Anthropic
+to check the four cases in docs/WEB_RESEARCH.md.
 
 | id | project | the message | must show |
 |---|---|---|---|
@@ -146,9 +157,8 @@ gated test `crates/hotend-core/tests/real_research.rs`.
 
 ## The bought-device case
 
-`uv run python -m hotend_agent.evals --components --out <dir>` sends one request for the shipped
-sample device with web research off (a new data directory has no agreement) and checks that the harness
-gets the facts itself (hotend_agent/scenarios.md, scenario 2):
+`uv run python -m hotend_agent.evals --components --out <dir>` checks the shipped
+sample device with web research off (hotend_agent/scenarios.md, scenario 2).
 
 | id | the message | component |
 |---|---|---|
@@ -166,7 +176,7 @@ gets the facts itself (hotend_agent/scenarios.md, scenario 2):
 
 ## Expected cost per run
 
-Base chat only. Estimates, not measurements. Each brief allows 3 messages x 24 model requests.
+Base chat estimates only. Each brief allows 3 messages x 24 model requests.
 
 | scope | model requests | input tokens | output tokens |
 |---|---|---|---|

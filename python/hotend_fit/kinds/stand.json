@@ -15,6 +15,9 @@
           "requirement": "cavity_min"
         },
         {
+          "requirement": "cylinder_min"
+        },
+        {
           "test_piece": true
         }
       ],

@@ -441,7 +441,7 @@ sentences of `budget_used` and `stopped` name the spent cap and the same ways to
   The section's first sentence asks for what the run needs, one aimed query per fact, and
   says that each search or page costs the maker money (through a service: counts against the
   maker's allowance) and stays in the conversation.
-  `PROMPT_VERSION` is `2026-12-07.1`.
+  `PROMPT_VERSION` is `2026-12-13.1`.
 - The markers are `NativeTool(WebSearchTool)` and `NativeTool(WebFetchTool)` of the agent
   library, with the setting `anthropic_web_tools_allowed_callers=["direct"]`.
 - The three cache settings (tool definitions, instructions, messages) are set for every run

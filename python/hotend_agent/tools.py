@@ -99,7 +99,10 @@ STANDARD_VIEWS = ("iso", "front", "top")
 VIEWS_HEADER = (
     "Hotend's standard views of this version (iso, front, top) follow. Compare them with the "
     "contract: every part there, in place and the right way up, nothing missing, floating or "
-    "merged. Then write one line that begins \"looked at:\" and says what you checked.")
+    "merged. Check each opening against its feature, including the approach path. "
+    "Inspect awkward seams, finger access, sharp contact edges and disconnected slivers. "
+    "A finish detail must preserve functional dimensions and mating faces. "
+    "Then write one line that begins \"looked at:\" and says what you checked.")
 LOOKED_AT = re.compile(r"looked at:", re.IGNORECASE)
 _BUILD_TOOLS = frozenset({"write_model_code", "set_parameter"})
 _STATUS_OK = re.compile(r"status: ok\b")

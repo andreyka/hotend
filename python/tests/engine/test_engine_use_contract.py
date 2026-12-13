@@ -166,6 +166,9 @@ def test_the_characteristics_are_read_from_the_rows_of_the_same_build(jobs):
     pockets = [c for c in result["checks"] if c["id"] == "reference_fit"
                and c["data"].get("kind") == "pocket"]
     assert pockets and pockets[0]["data"]["reference"] == "block"
+    seat = next(c for c in result["checks"] if c["id"] == "contract"
+                and c["data"].get("requirement") == "seat")
+    assert seat["data"]["reference"] == "block"
     # It warns on the guessed height and the assumed fit calibration, and never fails.
     assert pockets[0]["status"] == "warn", pockets[0]["message"]
     assert "the size of 'block' is guessed" in pockets[0]["message"]

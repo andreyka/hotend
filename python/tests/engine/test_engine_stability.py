@@ -91,6 +91,7 @@ def _row(result):
 
 def test_the_worked_example_passes_the_tap_by_the_edge_behind(jobs):
     row = _row(jobs["worked"].result)
+    assert row["data"]["reference"] == "sample_phone"
     found = row["data"]["stability"]
     assert row["status"] == "pass" and row["data"]["met"] is True, row["message"]
     assert found["holds_at"] == ["0.2", "1"] and not found["one_fill"]
@@ -232,3 +233,27 @@ def test_one_fill_only_is_met_on_a_guess_in_the_use_contract():
                                                            "stability": {"cannot": "no weight"}}}],
                                      SimpleNamespace(id="stable", reference="phone"))
     assert cannot.cannot == "no weight"
+
+
+def test_sweep_uses_the_measured_mass_at_each_setting(tmp_path):
+    from conftest import run_worker
+
+    specs = {**BLOCK_PARAMS, "load": {"default": 200.0, "min": 1.0, "max": 500.0,
+                                     "unit": "g", "label": "Mass", "provenance": "measured"}}
+    requirement = {**REQUIREMENT, "reference": "block", "mass": "load", "params": ["load"]}
+    source = STAND % {"params": repr(specs), "thing": BLOCK, "lean": 25.0, "x": 23.8,
+                      "base": 80.0, "width": 70.0, "requirement": json.dumps(requirement)}
+    request = build_request()
+    request["context"]["material"] = {"id": "pla-basic", "family": "PLA"}
+    job = prepare_job(tmp_path / "mass_sweep", {
+        "protocol": 0, "op": "sweep", "model_path": "model.py", "params": {},
+        "context": request["context"], "limits": {"wall_seconds": 240},
+        "settings": [{"load": 1.0}, {"load": 200.0}],
+    })
+    (job / "model.py").write_text(source, encoding="utf-8")
+    result = run_worker(job).result
+    assert result["status"] == "ok", result.get("error")
+    light, loaded = result["sweep"]["samples"]
+    rows = [next(r for r in sample["requirements"] if r["id"] == "stable")
+            for sample in (light, loaded)]
+    assert [r["met"] for r in rows] == [False, True], rows

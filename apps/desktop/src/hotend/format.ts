@@ -38,7 +38,7 @@ export function sized(value: number, unit: string): string {
   }
 }
 
-/** The unit as it is written after a number field: "mm", "°", or nothing. */
+/** Number fields display "mm", "g", "°", or no unit. */
 export function unitLabel(unit: string): string {
   if (unit === "deg" || unit === "°") return "°";
   if (unit === "ratio" || unit === "count") return "";

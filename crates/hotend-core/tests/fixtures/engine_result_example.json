@@ -502,6 +502,7 @@
             "message": "lid"
           }
         ],
+        "geometry_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "params": {
           "lid": 1.5
         },

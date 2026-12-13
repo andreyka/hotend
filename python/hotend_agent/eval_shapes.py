@@ -22,12 +22,6 @@ AXIS_MM = 0.05
 PLANE_MM = 0.5
 
 
-def _faces(path: Path) -> list[Any]:
-    from build123d import import_step
-
-    return list(import_step(str(path)).faces())
-
-
 def _axis(ax: Any) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
     p, d = ax.Location(), ax.Direction()
     return (p.X(), p.Y(), p.Z()), (d.X(), d.Y(), d.Z())
@@ -56,11 +50,18 @@ def _inward(face, origin, direction) -> bool:
 def holes_in(path: Path) -> list[dict[str, Any]]:
     """Every cylinder-and-cone pair on one axis in the STEP file: `{d_mm, head_mm,
     half_angle_deg, axis (toward the wide end), at (a point of the wide end)}`."""
+    from build123d import Axis, import_step
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder
 
+    solids = import_step(str(path)).solids()
+    # This brief specifies one printed part. A separate plate cannot supply
+    # the mounting holes of an otherwise unrelated hook.
+    if len(solids) != 1:
+        return []
+    body = solids[0]
     cylinders, cones = [], []
-    for face in _faces(path):
+    for face in body.faces():
         surface = BRepAdaptor_Surface(face.wrapped)
         kind = surface.GetType()
         if kind == GeomAbs_Cylinder:
@@ -97,6 +98,11 @@ def holes_in(path: Path) -> list[dict[str, Any]]:
                 continue
             if abs(radius - throat) > AXIS_MM or not any(
                     abs(_dot(_sub(point, narrow), direction)) <= AXIS_MM for point in ends):
+                continue
+            # A blind recess cannot take a mounting screw through the part.
+            # Check the centreline through the entire solid, even behind the bore.
+            axis = Axis(wide, direction)
+            if body.find_intersection_points(axis):
                 continue
             found.append({"d_mm": 2 * radius, "head_mm": 2 * head,
                           "half_angle_deg": abs(half), "axis": list(direction),

@@ -87,6 +87,78 @@ class CavityMin(_Requirement):
         return f"the space inside '{self.part}' of at least {x:g} x {y:g} x {z:g} mm"
 
 
+class CylinderMin(_Requirement):
+    """Use `cylinder_min` for a round disc or mug base, `cavity_min` for a block.
+    The cylinder enters from above along -Z. Set `center` to [x, y, z] on the
+    supporting floor in model coordinates. Walls must surround the disc up to
+    `depth`. Check the open part on its own. Keep measured sizes in CONTRACT,
+    add printer clearance to the modelled pocket, and update `center` if the
+    floor moves. A pass proves nominal room only. Example for a round coaster
+    with a measured 68 mm cup base and 2 mm of required rim depth (mm).
+
+        from build123d import Align, Cylinder, Pos
+
+        PARAMS = {"cup_d": {"default": 68, "provenance": "measured", "unit": "mm"}}
+        CONTRACT = {"name": "Coaster", "parts": ["tray"], "requirements": [
+            {"id": "seat", "kind": "cylinder_min", "part": "tray",
+             "center": [0, 0, 2], "diameter": 68, "depth": 2,
+             "provenance": "measured", "params": ["cup_d"]}]}
+        USE = {"kind": "other", "purpose": "protects the desk", "characteristics": [
+            {"id": "room", "what": "The cup sits inside the rim", "feature": "rim",
+             "part": "tray", "proof": {"requirement": "seat"}}]}
+
+        def build(p, ctx):
+            up = (Align.CENTER, Align.CENTER, Align.MIN)
+            gap = ctx.fit.clearance("loose", p.cup_d, printed_peg=False).hole_delta
+            r = p.cup_d / 2 + gap
+            tray = Cylinder(r + 3, 4, align=up)
+            return {"tray": tray - Pos(0, 0, 2) * Cylinder(r, 3, align=up)}
+    """
+
+    kind: Literal["cylinder_min"]
+    part: Name
+    center: tuple[float, float, float]
+    diameter: float = Field(gt=0)
+    depth: float = Field(gt=0)
+
+    def parts_named(self) -> tuple[str, ...]:
+        return (self.part,)
+
+    def subject(self) -> str:
+        return (f"the round pocket in '{self.part}' at least {self.diameter:g} mm across "
+                f"and {self.depth:g} mm deep")
+
+
+class KeepoutBox(_Requirement):
+    """Check the exact location of a rectangular keep-out against a named part.
+
+    Use keepout_box for a device feature, connector plug, button travel, or a
+    straight insertion path. Coordinates are in the model's assembled frame,
+    centre of the box, sides along X, Y, Z in millimetres. The box must overlap
+    the part's bounding box and must contain no part material. For insertion,
+    extend the box along the whole approach. Check each obstructing part.
+
+        {"id": "port_path", "kind": "keepout_box", "part": "housing",
+         "center": [0, -24, 9], "size": [12, 18, 7],
+         "provenance": "measured", "params": ["port_w", "port_z"]}
+
+    Pair with the complete device's cavity_min or reference_fit. An empty
+    passage alone proves neither support nor retention. Mark an unknown offset
+    guessed, and do not claim fit until the maker or a source locates it.
+    """
+
+    kind: Literal["keepout_box"]
+    part: Name
+    center: tuple[float, float, float]
+    size: Size3
+
+    def parts_named(self) -> tuple[str, ...]:
+        return (self.part,)
+
+    def subject(self) -> str:
+        return f"the position and free space for '{self.id}' in '{self.part}'"
+
+
 class OuterMax(_Requirement):
     """The part is no larger than this outside (x, y, z in mm)."""
 
@@ -263,7 +335,7 @@ class Stability(_Requirement):
     """The stand stays up with the thing on it: the combined centre of mass of the parts and
     of the thing where its reference fit placed it, against the footprint the parts stand
     on. `reference` is the thing a pocket placed (a request reference or a component);
-    `mass` names the PARAMS entry with its weight in grams (listed in `params` too), else a
+    `mass` names the PARAMS entry in grams (`unit: "g"`, listed in `params` too), else a
     component's stated mass counts; `parts` are the stand's parts (default: all). Worked out
     at a sparse and a solid print: met at both, on a guess at one, NOT met at neither (a
     warning). A tap is checked against a flat thing whose face leans: it pushes into the
@@ -292,8 +364,8 @@ class Stability(_Requirement):
 
 
 Requirement = Annotated[
-    CavityMin | OuterMax | WallMin | Dimension | Fit | ReferenceFit | Standoff | HeatLimit
-    | Stability,
+    CavityMin | CylinderMin | KeepoutBox | OuterMax | WallMin | Dimension | Fit | ReferenceFit | Standoff
+    | HeatLimit | Stability,
     Field(discriminator="kind")
 ]
 
@@ -680,7 +752,7 @@ def guess_words(name: str, spec: dict, value: Any = None) -> str:
     words = f"{spec.get('label', name)} {shown}"
     if unit == "deg":
         return f"{words}\N{DEGREE SIGN}"
-    return f"{words} {unit}" if unit == "mm" else words
+    return f"{words} {unit}" if unit in ("mm", "g") else words
 
 
 def unlisted_questions(contract: Contract | None, param_specs: dict[str, dict] | None,

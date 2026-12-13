@@ -2308,7 +2308,7 @@ pub struct Guess {
     /// The value the version was built with; `null` for a question with no size behind it.
     #[serde(default)]
     pub value: Option<Num>,
-    /// `mm`, `deg`, `count` or `ratio`; empty without a value.
+    /// `mm`, `deg`, `count`, `ratio` or `g`. Empty without a value.
     #[serde(default)]
     pub unit: String,
     /// The note of the requirement the size rests on, when the model wrote one.

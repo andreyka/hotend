@@ -44,7 +44,8 @@ def test_a_lip_drawn_by_hand_with_a_typed_gap_is_warned_about():
     assert all(not face["contact"] for face in found.data["faces"])
     assert found.message.startswith(
         "'box' and 'lid' face each other about 0.30 mm apart over about ")
-    assert "joint drawn by hand with a typed gap" in found.message
+    assert "cannot verify this joint" in found.message
+    assert "typed gap" not in found.message and "does not follow" not in found.message
     assert "build the joint with a feature card" in found.message
     # A warning, not a failure: the build still stands.
     assert found.severity == "error" and found.status != "fail"

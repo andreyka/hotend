@@ -57,7 +57,7 @@ use crate::search::run::ServiceGrant;
 use crate::engine::Section;
 use crate::import;
 use crate::jobs::JobScope;
-use crate::modeling::{BuildReport, Modeler, ModelingError, Preparation};
+use crate::modeling::{BuildReport, DesignTurn, Modeler, ModelingError, Preparation};
 use crate::settings::PreviewsMode;
 use crate::store::{
     NewAudit, OTHER, PendingAudit, PendingPrintJob, SliceRecord, Step, StepKind, VersionStatus,
@@ -135,7 +135,7 @@ pub enum ContentItem {
 pub struct ToolFailure {
     /// Stable code: `unknown_tool`, `invalid_arguments`, `arguments_too_large`,
     /// `rate_limited`, `no_current_version`, `not_found`, `not_configured`, `no_slice`,
-    /// `timeout`, `crashed`, `sandbox_unavailable`, ... (job and storage codes).
+    /// `design_conflict`, `timeout`, `crashed`, `sandbox_unavailable`, ... (job and storage codes).
     pub code: String,
     /// What happened and what to do next, for the model.
     pub message: String,
@@ -222,6 +222,8 @@ pub struct RunSession {
     web: Option<Arc<ServiceGrant>>,
     /// The run answers the reviewer: it is offered [`tools::FIX_TOOLS`] alone.
     fix: bool,
+    /// Successive drafts in one maker message share their protected design constraints.
+    design: DesignTurn,
     /// The lines about web numbers last given to the model in this run. They are given
     /// again only when they changed.
     web_given: Mutex<String>,
@@ -244,6 +246,7 @@ impl RunSession {
             research: false,
             web: None,
             fix: false,
+            design: DesignTurn::default(),
             web_given: Mutex::new(String::new()),
         }
     }
@@ -755,6 +758,8 @@ impl Gateway {
         let scope = session.scope();
         let project_id = session.project_id.as_str();
         let chat_id = session.chat_id.as_str();
+        // Reviewer corrections already have a stricter whole-cycle rollback policy.
+        let turn = (!session.fix).then_some(&session.design);
         let text = |key: &str| {
             args.get(key)
                 .and_then(Value::as_str)
@@ -770,12 +775,13 @@ impl Gateway {
                 // The assistant's script: its USE must be the use contract.
                 let mut report = self
                     .modeler
-                    .build_version_by_assistant(
+                    .write_in_turn(
                         &scope,
                         project_id,
                         chat_id,
                         &text("code"),
                         &text("note"),
+                        turn,
                     )
                     .await?;
                 detail["status"] = json!(report.result.status.as_str());
@@ -808,7 +814,7 @@ impl Gateway {
                     .unwrap_or(f64::NAN);
                 let mut report = self
                     .modeler
-                    .set_parameter(&scope, project_id, chat_id, &text("name"), value)
+                    .set_parameter_in_turn(&scope, project_id, chat_id, &text("name"), value, turn)
                     .await?;
                 detail["status"] = json!(report.result.status.as_str());
                 detail["version"] = json!(report.version.as_ref().map(|v| v.number));
@@ -974,7 +980,11 @@ impl Gateway {
             tools::SWEEP_PARAMETERS => {
                 let number = current.unwrap_or(0);
                 let version = self.modeler.version_detail(project_id, number)?;
-                let settings = match sweep_settings(&args, &version.result.param_specs) {
+                let settings = match sweep_settings(
+                    &args,
+                    &version.result.param_specs,
+                    &version.result.params,
+                ) {
                     Ok(settings) => settings,
                     Err(message) => return Ok(ToolOutcome::failure("invalid_sweep", message)),
                 };
@@ -988,6 +998,7 @@ impl Gateway {
                     &result,
                     number,
                     &version.result.params,
+                    &version.result.param_specs,
                 )))
             }
             tools::LIST_PRINT_PROFILES => {
@@ -2130,6 +2141,7 @@ pub type ReviewSentence = (&'static str, String);
 pub(crate) fn sweep_settings(
     args: &Value,
     specs: &BTreeMap<String, crate::engine::ParamSpec>,
+    base: &BTreeMap<String, f64>,
 ) -> Result<Vec<BTreeMap<String, f64>>, String> {
     let max = crate::engine::MAX_SWEEP_SETTINGS;
     let items = args
@@ -2138,6 +2150,8 @@ pub(crate) fn sweep_settings(
         .cloned()
         .unwrap_or_default();
     let mut swept: Vec<(String, Vec<f64>)> = Vec::new();
+    let combine = args.get("combine").and_then(Value::as_bool) == Some(true);
+    let mut baseline_added = false;
     for item in &items {
         let name = item.get("name").and_then(Value::as_str).unwrap_or("");
         let Some(spec) = specs.get(name) else {
@@ -2156,6 +2170,27 @@ pub(crate) fn sweep_settings(
                 .as_array()
                 .map(|values| values.iter().filter_map(Value::as_f64).collect())
                 .unwrap_or_default(),
+            // A name alone asks for an endpoint audit. Build the current setting once,
+            // even when several sliders are named. Combined audits test the corners.
+            (None, None, None) if item.get("steps").is_none() => {
+                let (Some(low), Some(high)) = (spec.min, spec.max) else {
+                    return Err(format!(
+                        "`{name}` needs both a min and a max for an endpoint sweep"
+                    ));
+                };
+                let current = base.get(name).copied().unwrap_or(spec.default);
+                let mut samples = Vec::new();
+                if !combine && !baseline_added {
+                    samples.push(current);
+                    baseline_added = true;
+                }
+                for endpoint in [low, high] {
+                    if (combine || endpoint != current) && !samples.contains(&endpoint) {
+                        samples.push(endpoint);
+                    }
+                }
+                samples
+            }
             (None, Some(from), Some(to)) => {
                 let steps = item
                     .get("steps")
@@ -2205,7 +2240,7 @@ pub(crate) fn sweep_settings(
             settings.push(setting);
         }
     };
-    if args.get("combine").and_then(Value::as_bool) == Some(true) {
+    if combine {
         let total: usize = swept.iter().map(|(_, values)| values.len()).product();
         if total > max {
             return Err(format!(
@@ -2463,11 +2498,50 @@ mod tests {
     }
 
     #[test]
+    fn a_name_only_audit_covers_the_current_setting_once_and_each_endpoint() {
+        let base = BTreeMap::from([("wall".into(), 2.4), ("depth".into(), 80.0)]);
+        let mut request = json!({"params":[{"name":"wall"},{"name":"depth"},{"name":"holes"}]});
+        assert_eq!(
+            sweep_settings(&request, &specs(), &base).unwrap(),
+            [
+                one("wall", 2.4),
+                one("wall", 0.8),
+                one("wall", 3.0),
+                one("depth", 30.0),
+                one("holes", 1.0),
+                one("holes", 6.0)
+            ]
+        );
+        request["combine"] = json!(true);
+        let corners = sweep_settings(&request, &specs(), &base).unwrap();
+        assert_eq!(corners.len(), 8);
+        assert!(corners.iter().all(|s| s.len() == 3 && s["wall"] != 2.4));
+        let fixed = json!({"params":[{"name":"cable"}]});
+        assert!(
+            sweep_settings(&fixed, &specs(), &base)
+                .unwrap_err()
+                .contains("min and a max")
+        );
+        let six: BTreeMap<_, _> = (0..6)
+            .map(|i| (format!("p{i}"), specs()["wall"].clone()))
+            .collect();
+        let mut all = json!({"params":six.keys().map(|k| json!({"name":k})).collect::<Vec<_>>()});
+        assert_eq!(sweep_settings(&all, &six, &base).unwrap().len(), 13);
+        all["combine"] = json!(true);
+        assert!(
+            sweep_settings(&all, &six, &base)
+                .unwrap_err()
+                .contains("64 settings")
+        );
+    }
+
+    #[test]
     fn a_sweep_tries_one_parameter_at_a_time_or_every_combination() {
         let settings = sweep_settings(
             &json!({"params": [{"name": "wall", "from": 1.0, "to": 3.0, "steps": 3},
                                {"name": "depth", "values": [30, 60, 60]}]}),
             &specs(),
+            &BTreeMap::new(),
         )
         .unwrap();
         assert_eq!(
@@ -2484,6 +2558,7 @@ mod tests {
             &json!({"combine": true, "params": [{"name": "wall", "values": [1, 2]},
                                                 {"name": "holes", "values": [1, 2, 3]}]}),
             &specs(),
+            &BTreeMap::new(),
         )
         .unwrap();
         assert_eq!(combined.len(), 6);
@@ -2492,7 +2567,7 @@ mod tests {
 
     #[test]
     fn a_sweep_outside_the_declared_ranges_or_too_large_is_refused_with_the_reason() {
-        let refused = |args: Value| sweep_settings(&args, &specs()).unwrap_err();
+        let refused = |args: Value| sweep_settings(&args, &specs(), &BTreeMap::new()).unwrap_err();
         assert!(
             refused(json!({"params": [{"name": "colour", "values": [1]}]}))
                 .contains("no parameter `colour`")

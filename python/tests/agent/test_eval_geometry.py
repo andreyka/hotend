@@ -133,3 +133,118 @@ def test_review_effect_uses_the_recorded_versions(tmp_path: Path, monkeypatch: p
     stats["from"] = 3
     hotend.compare_review_shapes("p", evals.Expect(parts=(1, 1), probe="pen_cup"), [run])
     assert stats["draft_task_shape"] is None
+
+
+@pytest.mark.parametrize("probe", ["coaster", "pen_cup", "steamer_basket", "drawer_tray", "battery_tray"])
+def test_a_wide_shallow_mouth_cannot_hide_a_false_floor(probe: str, tmp_path: Path) -> None:
+    path = tmp_path / "model.step"
+    if probe == "coaster":
+        shape = Cylinder(48, 5) - Pos(0, 0, 4.25) * Cylinder(42, 5)
+    elif probe == "pen_cup":
+        shape = _cup(6) + Pos(0, 0, -43) * Box(75, 75, 9)
+    elif probe == "steamer_basket":
+        basket = Cylinder(36, 54) - Pos(0, 0, 8) * Cylinder(33, 54)
+        shape = Compound(children=[basket, Pos(0, 0, 28.1) * Cylinder(36, 2)])
+    elif probe == "drawer_tray":
+        shape = _tray(3, 77, 100, 21)
+    else:
+        shape = _tray(4, 15, 51, 8)
+    export_step(shape, path)
+    result = eval_geometry.measure(path, probe)
+    assert "probe failed" not in result["why"], result
+    assert not result["passed"], result
+
+
+@pytest.mark.parametrize(("offset", "width", "depth", "obstacle", "passes"), [
+    (52.5, 80.4, 4.2, False, True),
+    (-52.5, 80.4, 4.2, False, True),
+    (50, 80.4, 4.2, False, False),
+    (0, 80.4, 4.2, False, False),
+    (52.5, 79.5, 4.2, False, False),
+    (52.5, 80.4, 3.5, False, False),
+    (52.5, 80.4, 4.2, True, False),
+])
+def test_real_seat_and_camera_prism(offset, width, depth, obstacle, passes, tmp_path: Path) -> None:
+    # Asymmetric walls and a 5.37 mm floor, absent from the old fixed sample list.
+    floor = -8 + 5.37
+    case = Box(140, 87, 16) - Pos(2, 1, floor + 8) * Box(131, 81, 16)
+    case -= Pos(2 + offset, 1, floor - depth + 3) * Box(25.2, width, 6)
+    if obstacle:
+        # A bump well above the seating plane still collides with the phone.
+        case += Pos(2, -39, floor + 5) * Box(5, 4, 1)
+    path = tmp_path / "model.step"
+    export_step(Pos(10, -20, -5) * Rot(0, 0, 90) * case, path)
+    result = eval_geometry.measure(path, "phone_case")
+    assert "probe failed" not in result["why"], result
+    assert result["passed"] is passes, result
+
+
+def test_blind_countersink_cannot_mount_a_hook(tmp_path: Path) -> None:
+    from build123d import BuildPart, CounterSinkHole, Locations
+
+    from hotend_agent import eval_shapes
+
+    with BuildPart() as plate:
+        Box(60, 20, 10)
+        with Locations((-20, 0, 5), (20, 0, 5)):
+            CounterSinkHole(radius=2.25, counter_sink_radius=4.5, counter_sink_angle=90, depth=8)
+    path = tmp_path / "blind.step"
+    export_step(plate.part, path)
+    assert not eval_shapes.holes_in(path)
+
+
+@pytest.mark.parametrize("probe", ["board_enclosure", "snap_box"])
+@pytest.mark.parametrize(("overlap", "passes"), [(2, True), (7, False)])
+@pytest.mark.parametrize("angle", [0, 90])
+def test_passage_must_remain_clear_with_lid_fitted(
+    tmp_path: Path, probe: str, overlap: float, passes: bool, angle: int,
+) -> None:
+    length = 110 if probe == "board_enclosure" else 190
+    base = Box(length, 78, 40) - Pos(0, 0, 2) * Box(length - 4, 74, 40)
+    # A 16 x 13 mm top notch. The lid tongue can fit in the notch while still
+    # reducing its usable height below either requested clearance.
+    base -= Pos(length / 2, 0, 14) * Box(8, 16, 14)
+    lid = Pos(0, 0, 21.1) * Box(length, 78, 2)
+    lid += Pos(length / 2 - 1, 0, 20.5 - overlap / 2) * Box(1.8, 15, overlap + 1)
+    assembly = Pos(67, -23, 11) * Rot(0, 0, angle) * Compound(children=[base, lid])
+    path = tmp_path / "passage.step"
+    export_step(assembly, path)
+    result = eval_geometry.measure(path, probe)
+    assert "probe failed" not in result["why"], result
+    assert result["passed"] is passes, result
+
+
+@pytest.mark.parametrize(("radius", "passes"), [(0, False), (0.5, False), (1.3, True)])
+def test_corner_bore_must_be_accessible_from_lid(tmp_path: Path, radius: float, passes: bool) -> None:
+    base = Box(110, 78, 40) - Pos(0, 0, 2) * Box(106, 74, 40)
+    base += Pos(48, 31, 0) * Cylinder(4, 40)
+    # Same round bore at mid-height. A cap or pinhole still blocks the pilot.
+    base -= Pos(48, 31, 0) * Cylinder(1.3, 6)
+    if radius:
+        base -= Pos(48, 31, 11) * Cylinder(radius, 21)
+    lid = Pos(0, 0, 21.1) * Box(110, 78, 2)
+    lid -= Pos(48, 31, 21) * Cylinder(1.7, 4)
+    path = tmp_path / "corner.step"
+    export_step(Compound(children=[base, lid]), path)
+    result = eval_geometry.measure(path, "hooked_box")
+    assert "probe failed" not in result["why"], result
+    assert result["passed"] is passes, result
+
+
+@pytest.mark.parametrize("round_rim", [True, False])
+@pytest.mark.parametrize(("height", "passes"), [(0.4, False), (1.5, True)])
+def test_a_slot_inside_the_required_rim_depth_breaks_containment(
+    tmp_path: Path, round_rim: bool, height: float, passes: bool,
+) -> None:
+    if round_rim:
+        body = Cylinder(48, 5) - Pos(0, 0, 2) * Cylinder(42, 5)
+    else:
+        body = Box(92, 92, 5) - Pos(0, 0, 2) * Box(86, 86, 5)
+    # Both slots leave a closed contour at 0.9 mm. Only the higher slot
+    # preserves a full millimetre of surrounding rim.
+    body -= Pos(44, 0, -0.5 + height) * Box(16, 25, 0.3)
+    path = tmp_path / "rim.step"
+    export_step(Pos(-10, 24, 4) * body, path)
+    result = eval_geometry.measure(path, "coaster")
+    assert "probe failed" not in result["why"], result
+    assert result["passed"] is passes, result

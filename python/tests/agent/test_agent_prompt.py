@@ -25,8 +25,9 @@ from hotend_fit.components import list_components
 from hotend_fit.fit import FIT_CLASSES
 
 OFFERED = {spec["name"] for spec in TOOL_SPECS}
-REQUIREMENTS = (contract.CavityMin, contract.OuterMax, contract.WallMin, contract.Dimension,
-                contract.Fit)
+REQUIREMENTS = (contract.CavityMin, contract.CylinderMin, contract.KeepoutBox,
+                contract.OuterMax, contract.WallMin, contract.Dimension, contract.Fit,
+                contract.Stability)
 CONTRACT_KINDS = {typing.get_args(model.model_fields["kind"].annotation)[0]
                   for model in REQUIREMENTS}
 
@@ -113,7 +114,8 @@ def test_the_prompt_asks_for_the_use_contract_from_the_card_and_its_docs_are_fou
 
     assert len(USE_SENTENCE) == 312
     assert USE_SENTENCE in SYSTEM_PROMPT
-    assert len(SYSTEM_PROMPT) == 15939, len(SYSTEM_PROMPT)
+    assert "Two smaller overlapping checks cannot prove fit." in SYSTEM_PROMPT
+    assert "Check that changing a slider moves its intended feature." in SYSTEM_PROMPT
     # The kinds the sentence names are exactly the closed list of USE.
     named = re.search(r"kinds ((?:[a-z]+, )+)and other, which has no card", USE_SENTENCE)
     assert named is not None
@@ -204,7 +206,8 @@ def test_the_script_convention_matches_the_engine() -> None:
 
 
 def test_the_contract_and_print_declarations_match_the_fit_library() -> None:
-    assert CONTRACT_KINDS == {"cavity_min", "outer_max", "wall_min", "dimension", "fit"}
+    assert CONTRACT_KINDS == {"cavity_min", "cylinder_min", "keepout_box", "outer_max",
+                              "wall_min", "dimension", "fit", "stability"}
     for kind in CONTRACT_KINDS:
         assert named(kind), kind
     for key in ("id", "kind", "provenance", "params", "note", "part", "size", "value", "card",

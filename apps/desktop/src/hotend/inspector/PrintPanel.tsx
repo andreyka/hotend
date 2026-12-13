@@ -435,7 +435,7 @@ export const GUESS_LINES = 6;
 export function guessWords(guess: Pick<Guess, "label" | "value" | "unit">): string | null {
   if (guess.value === null || guess.value === undefined) return null;
   const value = String(Number(guess.value.toFixed(3)));
-  if (guess.unit === "mm") return `${guess.label} ${value} mm`;
+  if (guess.unit === "mm" || guess.unit === "g") return `${guess.label} ${value} ${guess.unit}`;
   return guess.unit === "deg" || guess.unit === "°" ? `${guess.label} ${value}°` : `${guess.label} ${value}`;
 }
 

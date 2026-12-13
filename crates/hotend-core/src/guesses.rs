@@ -103,7 +103,7 @@ pub struct Guess {
     /// The value the version was built with; `None` for a question with no size behind it.
     #[serde(default)]
     pub value: Option<f64>,
-    /// `mm`, `deg`, `count` or `ratio`; empty without a value.
+    /// `mm`, `deg`, `count`, `ratio` or `g`. Empty without a value.
     #[serde(default)]
     pub unit: String,
     /// The note of the requirement the size rests on, when the model wrote one.
@@ -130,7 +130,7 @@ impl Guess {
         let value = number(self.value?);
         let label = clean(&self.label, LABEL_CHARS);
         Some(match self.unit.as_str() {
-            "mm" => format!("{label} {value} mm"),
+            "mm" | "g" => format!("{label} {value} {}", self.unit),
             "deg" | "°" => format!("{label} {value}°"),
             _ => format!("{label} {value}"),
         })
@@ -707,5 +707,10 @@ mod tests {
         assert_eq!(guess("count", 4.0).words().unwrap(), "Angle 4");
         assert_eq!(guess("ratio", 0.25).words().unwrap(), "Angle 0.25");
         assert_eq!(guess("mm", 1.5).words().unwrap(), "Angle 1.5 mm");
+        let mass = Guess {
+            label: "Load".into(),
+            ..guess("g", 105.25)
+        };
+        assert_eq!(mass.words().unwrap(), "Load 105.25 g");
     }
 }

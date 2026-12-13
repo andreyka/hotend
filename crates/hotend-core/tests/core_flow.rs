@@ -57,7 +57,12 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
     };
     let core = &t.core;
     let project = core.project_create("Cable box").await.unwrap();
-    let box_code = common::with_use(&common::model("lidded_box.py"));
+    // This run deliberately tunes width for style. Depth remains a fixed measurement.
+    let box_code = common::with_use(&common::model("lidded_box.py").replacen(
+        r#""provenance": "measured""#,
+        r#""provenance": "style""#,
+        1,
+    ));
     let steps = json!([
         {"say": "Designing the box. "},
         {"tool": "set_parameter", "args": {"name": "width", "value": 100}},
@@ -2664,4 +2669,147 @@ async fn a_short_lived_core_reads_no_files_back_by_itself() {
     let audit = t.core.audit_log(Some(&project), 100).await.unwrap();
     assert!(audit.iter().all(|entry| entry.name != "readback"));
     assert_eq!(files_row(&t.core, &project, 1).await, None);
+}
+
+/// Two shapes can be identical while one of them quietly drops a promise. Check both
+/// write paths with real engine results and inspect what actually reached the store.
+#[tokio::test]
+async fn a_design_turn_cannot_weaken_a_goal_or_reset_a_measurement() {
+    let test = "a_design_turn_cannot_weaken_a_goal_or_reset_a_measurement";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let core = &t.core;
+    let gateway = core.gateway();
+    let project = core.project_create("Tray").await.unwrap().id;
+    let turn = RunSession::new("run-a", &project, &project);
+    let write = async |session: &RunSession, code: &str| {
+        gateway
+            .call(session, "write_model_code", json!({"code": code}))
+            .await
+    };
+    let tray = common::with_use(&common::model("box.py").replacen(
+        r#""provenance": "style""#,
+        r#""provenance": "measured""#,
+        1,
+    ));
+    let design = |size: [u32; 3]| {
+        let contract = json!({
+            "name":"Tray","parts":["part"],"requirements":[{
+                "id":"slot_room","kind":"cavity_min","part":"part",
+                "size":size,"provenance":"measured"
+            }]
+        });
+        format!("{tray}\nCONTRACT = {contract}\n")
+    };
+
+    // A provisional build that failed checks must not lock out a repair.
+    let bad = write(&turn, &design([100, 100, 100])).await;
+    assert!(
+        bad.text_content().starts_with("status: check_error"),
+        "{bad:?}"
+    );
+    let goal = design([45, 40, 12]);
+    let good = write(&turn, &goal).await;
+    assert!(good.text_content().starts_with("status: ok"), "{good:?}");
+    let weaker = design([45, 30, 8]);
+    for code in [&weaker, &tray] {
+        let rejected = write(&turn, code).await;
+        let error = rejected
+            .error
+            .as_ref()
+            .unwrap_or_else(|| panic!("{rejected:?}"));
+        assert_eq!(error.code, "design_conflict");
+        assert!(error.message.contains("slot_room") && error.message.contains("version 2"));
+    }
+    let change = json!({"name":"width","value":95});
+    let refused = gateway.call(&turn, "set_parameter", change.clone()).await;
+    let error = refused.error.unwrap();
+    assert_eq!(error.code, "design_conflict");
+    assert!(error.message.contains("width") && error.message.contains("80 mm"));
+    let detail = core.project_get(&project, None).await.unwrap();
+    assert_eq!(detail.project.current_version, Some(2));
+    assert_eq!(detail.versions.len(), 2);
+    assert_eq!(
+        common::job_folders(&t.tmp.path().join("jobs"), core.spare_engine()),
+        0
+    );
+
+    // Tightening the goal is valid and the stronger target is then protected.
+    let tighter = write(&turn, &design([45, 40, 13])).await;
+    assert!(
+        tighter.text_content().starts_with("status: ok"),
+        "{tighter:?}"
+    );
+    assert_eq!(
+        write(&turn, &goal).await.error.unwrap().code,
+        "design_conflict"
+    );
+
+    // Another request may change that measurement, as may a direct UI edit.
+    let fresh = RunSession::new("run-b", &project, &project);
+    let resized = gateway.call(&fresh, "set_parameter", change).await;
+    assert!(
+        resized.text_content().starts_with("status: ok"),
+        "{resized:?}"
+    );
+    let maker = core
+        .parameter_set(&project, None, "width", 85.0)
+        .await
+        .unwrap();
+    assert_eq!(maker.version.unwrap().params["width"], 85.0);
+}
+
+/// The same requirement id and digest can still point at a different resolved device.
+#[tokio::test]
+async fn a_design_turn_can_move_a_fitted_device_but_cannot_rebind_its_dimensions() {
+    let test = "a_design_turn_can_move_a_fitted_device_but_cannot_rebind_its_dimensions";
+    let Some(t) = common::open_core(test, CoreConfig::default()).await else {
+        return;
+    };
+    let project = t.core.project_create("Fitted tray").await.unwrap().id;
+    let turn = RunSession::new("run-fit", &project, &project);
+    let gateway = t.core.gateway();
+    let script = common::with_use(
+        r#"
+from build123d import *
+PARAMS = {
+    "bw": {"default": 60, "provenance": "measured"},
+    "bh": {"default": 30, "provenance": "measured"},
+    "bd": {"default": 8, "provenance": "measured"},
+    "short": {"default": 50, "provenance": "measured"},
+}
+CONTRACT = {"name":"Tray","parts":["tray"],"requirements":[
+    {"id":"seat","kind":"reference_fit","reference":"block","fit_class":"slide",
+     "provenance":"measured","params":["bw","bh","bd"]}]}
+def build(p,ctx):
+    block = ctx.thing("block",width="bw",height="bh",depth="bd")
+    pocket = block.reference.pocket("slide",ctx=ctx,name="block")
+    at = Pos(0,0,0)
+    shell = at * Pos(0,0,-2) * pocket.room(offset=pocket.offset+2,top=6)
+    return {"tray":pocket.cut(shell,at=at)}
+"#,
+    );
+    let write = async |code: &str| {
+        gateway
+            .call(&turn, "write_model_code", json!({"code":code}))
+            .await
+    };
+    let moved = script.replace("at = Pos(0,0,0)", "at = Pos(7,0,0)");
+    for code in [&script, &moved] {
+        let built = write(code).await;
+        assert!(built.text_content().starts_with("status: ok"), "{built:?}");
+    }
+    let rebound = moved.replace(r#"width="bw""#, r#"width="short""#);
+    let refused = write(&rebound).await;
+    let error = refused
+        .error
+        .as_ref()
+        .unwrap_or_else(|| panic!("{refused:?}"));
+    assert_eq!(error.code, "design_conflict");
+    assert!(
+        error.message.contains("block") && error.message.contains("60.0"),
+        "{error:?}"
+    );
+    assert_eq!(t.core.versions_list(&project).await.unwrap().len(), 2);
 }

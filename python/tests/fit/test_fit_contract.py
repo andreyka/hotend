@@ -97,6 +97,9 @@ def test_a_note_says_what_to_measure_and_an_unlisted_guess_is_asked_last():
     tilt = {"tilt": {"default": 15, "unit": "deg", "label": "Tilt", "provenance": "guessed"}}
     from hotend_fit.contract import unlisted_questions
 
+    load = {"mass": {"default": 100, "unit": "g", "label": "Load", "provenance": "guessed"}}
+    (mass,) = unlisted_questions(None, load, {"mass": 105.25})
+    assert mass.text.startswith("Load 105.25 g is Hotend's guess.")
     (asked,) = unlisted_questions(None, tilt)
     assert asked.text == ("Tilt 15\N{DEGREE SIGN} is Hotend's guess. Measure the real thing it "
                           "stands for, or change it in Sizes.")

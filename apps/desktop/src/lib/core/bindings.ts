@@ -992,7 +992,7 @@ export type Guess = {
 	label: string,
 	/**  The value the version was built with; `null` for a question with no size behind it. */
 	value?: number | null,
-	/**  `mm`, `deg`, `count` or `ratio`; empty without a value. */
+	/**  `mm`, `deg`, `count`, `ratio` or `g`. Empty without a value. */
 	unit?: string,
 	/**  The note of the requirement the size rests on, when the model wrote one. */
 	note?: string | null,

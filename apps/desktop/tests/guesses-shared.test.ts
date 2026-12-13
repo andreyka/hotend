@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import type { EngineResult, Guess, ProvenGuess, Version } from "@/lib/core";
-import { sized } from "@/hotend/format";
-import { GUESS_LINES, guessLine, shownGuesses } from "@/hotend/inspector/PrintPanel";
+import { sized, unitLabel } from "@/hotend/format";
+import { GUESS_LINES, guessLine, guessWords, shownGuesses } from "@/hotend/inspector/PrintPanel";
 import { countsText, proofOf, statusLine } from "@/hotend/proof";
 import { createHotendStore } from "@/hotend/store";
 import { S } from "@/hotend/strings";
@@ -31,6 +31,12 @@ type Fixture = {
 const fixture = JSON.parse(
   readFileSync(join(import.meta.dirname, "../../../crates/hotend-core/tests/fixtures/guesses.json"), "utf8"),
 ) as Fixture;
+
+it("keeps fractional gram units in Sizes and in the print confirmation", () => {
+  expect(unitLabel("g")).toBe("g");
+  expect(sized(105.25, "g")).toBe("105.25 g");
+  expect(guessWords({ label: "Load", value: 105.25, unit: "g" })).toBe("Load 105.25 g");
+});
 
 describe("the guesses of the shared fixture", () => {
   it("are the core's entries, in the core's order, each size by its name", () => {

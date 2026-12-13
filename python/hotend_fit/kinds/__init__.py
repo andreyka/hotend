@@ -36,8 +36,8 @@ MAX_CARD_BYTES = 64_000
 MAX_CARD_ERROR = 1000
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 Line = Annotated[str, Field(min_length=1, max_length=300)]
-RequirementKind = Literal["cavity_min", "outer_max", "wall_min", "fit", "reference_fit",
-                          "standoff", "heat_limit", "stability"]
+RequirementKind = Literal["cavity_min", "cylinder_min", "keepout_box", "outer_max", "wall_min", "fit",
+                          "reference_fit", "standoff", "heat_limit", "stability"]
 FitClass = Literal["cradle", "stretch", "loose", "slide", "snug", "hold"]
 
 
