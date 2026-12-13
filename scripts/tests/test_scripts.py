@@ -361,6 +361,38 @@ def test_test_all_runs_every_cargo_step_with_the_committed_lock_file(tmp_path):
         assert "--frozen" in call, f"`uv {' '.join(call)}` may change the environment or uv.lock"
 
 
+def test_ci_groups_cover_the_same_steps_as_the_full_run(tmp_path):
+    from collections import Counter
+
+    def steps(name, *arguments):
+        run = _run_script(tmp_path / name, "test-all.sh", PLAIN, desktop=True,
+                          arguments=arguments)
+        assert run.returncode == 0, run.stdout
+        return Counter(re.findall(r"^==> \[\d+/\d+\] (.*)$", run.stdout, re.MULTILINE))
+
+    full = steps("full")
+    assert "cargo test --workspace" in full and "desktop: end-to-end" in full
+    workflow = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    groups = re.search(r"^\s*group: \[([a-z, ]+)\]", workflow, re.MULTILINE)
+    assert groups
+    combined = Counter()
+    shared = {"uv sync --frozen", "build the sandbox launcher"}
+    for group in groups.group(1).split(", "):
+        ran = steps(group, "--group", group)
+        assert all(ran[name] == 1 for name in shared)
+        assert len(ran) > len(shared)
+        combined.update(ran)
+    for name in shared:
+        combined[name] = 1
+    assert combined == full
+
+
+def test_unknown_group_never_reports_success(tmp_path):
+    run = _run_script(tmp_path, "test-all.sh", PLAIN, arguments=("--group", "typo"))
+    assert run.returncode == 2
+    assert not run.calls("cargo")
+
+
 def test_test_all_counts_the_ignored_rust_tests_and_names_them(tmp_path):
     run = _run_script(tmp_path, "test-all.sh", PLAIN)
     assert run.returncode == 0, run.stdout

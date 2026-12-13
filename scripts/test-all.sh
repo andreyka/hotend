@@ -60,7 +60,9 @@
 # matches the Cargo.toml files the step fails and cargo says so; update the lock on purpose
 # (run the cargo command once without --locked) and commit it with the manifest.
 #
-# Usage:   bash scripts/test-all.sh
+# Usage:   bash scripts/test-all.sh [--group python|workspace|warm|printing|desktop]
+# Without arguments every step runs in order. CI selects one group per machine
+# after setup-wsl.sh has built the workspace (including the fake slicer).
 # Options (environment):
 #   HOTEND_CACHE_DIR=<dir>     keep the cargo target directory and the Python environment
 #                               there (recommended when the checkout is on /mnt/<drive>/;
@@ -95,40 +97,74 @@ RESULTS=()    # ok | FAIL | skipped | not run
 SECONDS_TAKEN=()
 FAILED=""
 
-plan() { STEPS+=("$1"); RESULTS+=("not run"); SECONDS_TAKEN+=(""); }
-
-plan "uv sync --frozen"
-plan "scripts and docs tests"
-plan "ruff check"
-plan "build the sandbox launcher"
-plan "pytest"
-plan "pytest on local files"
-plan "cargo fmt --check"
-plan "cargo clippy -D warnings"
-plan "cargo test --workspace"
-plan "cargo test (hotend-core, spare engine on)"
-plan "cargo clippy -D warnings (hotend-printer, lan)"
-plan "cargo test (hotend-printer, lan)"
-plan "real PrusaSlicer tests"
-plan "print verdict equality"
-plan "dry run on Bambu profiles"
-plan "hotend demo"
-plan "agent eval self-check"
-# The desktop interface (apps/desktop), when the checkout has it: its own type check, lint,
-# unit tests and build, then its end-to-end tests in headless Chromium against the
-# development bridge (scripted agent, stand-in slicer, simulated printer; loopback only).
 DESKTOP="$REPO/apps/desktop"
-if [ -f "$DESKTOP/package.json" ]; then
-  plan "desktop: build the bridge"
-  plan "desktop: confirmation dialog"
-  plan "desktop: mouse and keyboard"
-  plan "desktop: pnpm install"
-  plan "desktop: typecheck"
-  plan "desktop: lint"
-  plan "desktop: unit tests"
-  plan "desktop: build"
-  plan "desktop: end-to-end"
+group=all
+if [ "$#" -gt 0 ]; then
+  if [ "$#" -ne 2 ] || [ "$1" != "--group" ]; then
+    say "Usage: bash scripts/test-all.sh [--group python|workspace|warm|printing|desktop]"
+    exit 2
+  fi
+  case "$2" in
+    python|workspace|warm|printing|desktop) group="$2" ;;
+    *) say "Unknown test group: $2"; exit 2 ;;
+  esac
+  if [ "$group" = desktop ] && [ ! -f "$DESKTOP/package.json" ]; then
+    say "The desktop group needs apps/desktop/package.json."
+    exit 2
+  fi
+  say "Test group: $group"
 fi
+
+# Plan and run from the same list, so grouping cannot shift a command onto
+# the wrong result row. Every job needs a synced environment and sandbox.
+check() {
+  if [ "$group" != all ] && [ "$1" != common ] && [ "$1" != "$group" ]; then
+    return 0
+  fi
+  if [ "$phase" = plan ]; then
+    STEPS+=("$2")
+    RESULTS+=("not run")
+    SECONDS_TAKEN+=("")
+  else
+    shift 2
+    step "$@"
+  fi
+}
+
+suite() {
+  check common "uv sync --frozen" py uv sync --frozen
+  check python "scripts and docs tests" run_script_tests
+  check python "ruff check" py uv run --frozen ruff check .
+  check common "build the sandbox launcher" cargo_in_repo build --locked -p hotend-sandbox
+  check python "pytest" run_pytest
+  check python "pytest on local files" run_local_file_tests
+  check workspace "cargo fmt --check" cargo_in_repo fmt --all -- --check
+  check workspace "cargo clippy -D warnings" cargo_in_repo clippy --locked --workspace --all-targets -- -D warnings
+  check workspace "cargo test --workspace" cargo_test --locked --workspace
+  check warm "cargo test (hotend-core, spare engine on)" run_core_tests_warm
+  check printing "cargo clippy -D warnings (hotend-printer, lan)" cargo_in_repo clippy --locked -p hotend-printer --all-targets --features lan -- -D warnings
+  check printing "cargo test (hotend-printer, lan)" cargo_test --locked -p hotend-printer --features lan
+  check printing "real PrusaSlicer tests" run_real_prusaslicer_tests
+  check printing "print verdict equality" run_print_verdict_test
+  check printing "dry run on Bambu profiles" run_real_dry_run_tests
+  check desktop "hotend demo" run_demo
+  check desktop "agent eval self-check" run_agent_eval_selfcheck
+  if [ -f "$DESKTOP/package.json" ]; then
+    check desktop "desktop: build the bridge" cargo_in_repo build --locked -p hotend-desktop --features hotend-desktop/dev-bridge \
+      -p hotend-sandbox -p hotend-slicer
+    check desktop "desktop: confirmation dialog" run_confirm_dialog
+    check desktop "desktop: mouse and keyboard" run_late_seat
+    check desktop "desktop: pnpm install" desktop pnpm install --frozen-lockfile
+    check desktop "desktop: typecheck" desktop pnpm typecheck
+    check desktop "desktop: lint" desktop pnpm lint
+    check desktop "desktop: unit tests" desktop pnpm test
+    check desktop "desktop: build" desktop pnpm build
+    check desktop "desktop: end-to-end" run_desktop_e2e
+  fi
+}
+
+phase=plan
+suite
 
 # A step that returns this did not apply on this machine and said why; it is not a failure.
 SKIP=77
@@ -196,7 +232,7 @@ need uv
 need cargo
 # The desktop steps come last, after half an hour of other steps: what they cannot run
 # without is asked for now.
-if [ -f "$DESKTOP/package.json" ]; then
+if { [ "$group" = all ] || [ "$group" = desktop ]; } && [ -f "$DESKTOP/package.json" ]; then
   need node
   need pnpm
   NODE_VERSION="$(node --version 2>/dev/null)"
@@ -421,35 +457,8 @@ run_script_tests() {
     && py uv run --frozen pytest -q -p no:cacheprovider "$REPO/scripts/tests"
 }
 
-step py uv sync --frozen
-step run_script_tests
-step py uv run --frozen ruff check .
-step cargo_in_repo build --locked -p hotend-sandbox
-step run_pytest
-step run_local_file_tests
-step cargo_in_repo fmt --all -- --check
-step cargo_in_repo clippy --locked --workspace --all-targets -- -D warnings
-step cargo_test --locked --workspace
-step run_core_tests_warm
-step cargo_in_repo clippy --locked -p hotend-printer --all-targets --features lan -- -D warnings
-step cargo_test --locked -p hotend-printer --features lan
-step run_real_prusaslicer_tests
-step run_print_verdict_test
-step run_real_dry_run_tests
-step run_demo
-step run_agent_eval_selfcheck
-if [ -f "$DESKTOP/package.json" ]; then
-  step cargo_in_repo build --locked -p hotend-desktop --features hotend-desktop/dev-bridge \
-    -p hotend-sandbox -p hotend-slicer
-  step run_confirm_dialog
-  step run_late_seat
-  step desktop pnpm install --frozen-lockfile
-  step desktop pnpm typecheck
-  step desktop pnpm lint
-  step desktop pnpm test
-  step desktop pnpm build
-  step run_desktop_e2e
-fi
+phase=run
+suite
 
 summary
 [ -z "$FAILED" ]

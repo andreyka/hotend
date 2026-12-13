@@ -33,7 +33,11 @@ env:
 
 jobs:
   test:
-    name: Linux (Ubuntu 24.04)
+    name: Linux (Ubuntu 24.04) / ${{ matrix.group }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [python, workspace, warm, printing, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -76,8 +80,8 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: All tests, then the offline demo (scripts/test-all.sh)
-        run: bash scripts/test-all.sh
+      - name: Run the ${{ matrix.group }} checks
+        run: bash scripts/test-all.sh --group "${{ matrix.group }}"
 
       - name: Trim the uv cache before it is saved
         if: always()
