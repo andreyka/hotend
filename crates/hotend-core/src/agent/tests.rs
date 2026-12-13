@@ -563,14 +563,12 @@ impl Fixture {
         assert_eq!(self.jobs_left(), 0, "a job folder outlived the run");
         #[cfg(target_os = "linux")]
         {
-            // The spare engine's processes, when the warm engine is on, wait by design.
-            let spare = self
-                .core
-                .spare_engine()
-                .map(|(_, dir)| launchers_for(&dir))
-                .unwrap_or(0);
+            // Inspect each process once. The idle engine can exit between two
+            // scans of /proc, so subtracting separate counts can underflow.
+            let spare = self.core.spare_engine().map(|(_, dir)| dir);
+            let jobs = self.tmp.path().canonicalize().unwrap().join("jobs");
             assert_eq!(
-                launchers_for(&self.tmp.path().canonicalize().unwrap().join("jobs")) - spare,
+                launchers_for(&jobs, spare.as_deref()),
                 0,
                 "a job outlived the run"
             );
@@ -800,16 +798,21 @@ fn the_launchers_wall_clock_exit_is_a_timeout() {
     }
 }
 
-/// Launcher processes whose command line names a job folder below `jobs`.
+/// Launcher processes for this job tree, excluding only the designated idle worker.
 #[cfg(target_os = "linux")]
-fn launchers_for(jobs: &std::path::Path) -> usize {
+fn launchers_for(jobs: &std::path::Path, spare: Option<&std::path::Path>) -> usize {
+    let spare = spare.map(|dir| dir.to_string_lossy());
     let needle = jobs.to_string_lossy().into_owned();
     std::fs::read_dir("/proc")
         .unwrap()
         .flatten()
         .filter(|entry| {
             std::fs::read(entry.path().join("cmdline"))
-                .map(|cmdline| String::from_utf8_lossy(&cmdline).contains(&needle))
+                .map(|cmdline| {
+                    let args = String::from_utf8_lossy(&cmdline);
+                    args.contains(&needle)
+                        && !spare.as_deref().is_some_and(|dir| args.contains(dir))
+                })
                 .unwrap_or(false)
         })
         .count()
@@ -826,14 +829,17 @@ async fn one_run_per_project_and_dropping_the_core_stops_the_agent() {
         .send(json!([{"say": "x"}, {"ignore_cancel": true}, {"sleep": 120}]))
         .await;
     assert!(run.next().await.is_some());
-    assert!(launchers_for(&jobs) >= 1, "the agent should be running");
+    assert!(
+        launchers_for(&jobs, None) >= 1,
+        "the agent should be running"
+    );
     let second = f.core.message_send(&f.project_id, None, "again").await;
     assert!(matches!(second, Err(CoreError::Busy)));
 
     let Fixture { core, tmp, .. } = f;
     drop(core);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while launchers_for(&jobs) > 0 {
+    while launchers_for(&jobs, None) > 0 {
         assert!(Instant::now() < deadline, "the agent outlived the core");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
