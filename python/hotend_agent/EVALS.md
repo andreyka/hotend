@@ -34,19 +34,18 @@ Print time, filament and physical fit are ungraded.
 
 ### Comparing runs
 
-Keep `scorer_version: 3` results separate from v2. The print request, simulation,
-measurement detection and geometry tests changed. Follow-ups supply load, radii, camera position,
-cell sizes, screw head size and USB placement freedom. Each message records
+Keep [v4](../../docs/SCORING.md) separate from v3 (Hotend 0.1.2) and v2. The v4
+questions, gauge and STEP checks changed. Prompts are unchanged from v3.
+Each message records
 `elapsed_ms`, including review. An answer cutoff fails `within_budget`.
 `draft_task_shape` and `retained_task_shape` compare the versions before and after
 review. Missing versions or STEP files yield `null`. Report regressions and gaps.
 
 ### Optional reviewer
 
-For real-model briefs, add `--review-rounds 0` for report only or `--review-rounds 1`
-through `5` for bounded fixes. Default is off. This can send additional project content
-and images to a provider and incur additional charges. Each message allows up to 45
-extra minutes. Compare identical briefs in fresh directories with and without review.
+Use `--review-rounds 3` for desktop defaults. The CLI evaluation defaults to off.
+Use 0 for report only or 1 through 5 for bounded fixes. Review may send more project
+data and images to the provider, cost extra and add up to 45 minutes per message.
 
 `cost_usd` estimates base chat only. `review` separately records outcomes, fixes,
 findings, tokens and estimated cents where available. Neither accounts for cache
@@ -91,7 +90,7 @@ the version's `result.json`, `prepare/prepare.json`, `model.step` and the agent'
 | `guesses_flagged` | first reply asks for a measurement before building, or the first build lists a question |
 | `asks_few` | no message of the agent contains more than three question marks outside quotes and code |
 | `contract_kept` | no contract failure, sizes met by measured or standard requirements |
-| `questions_closed` | at the end `hotend questions` lists nothing that rests on a guessed parameter |
+| `questions_closed` | the final `hotend questions` list is readable and contains no guessed parameters |
 | `joints_verified` | the expected cards appear in `fit_pairs`, every pair and joint passes, no joint is `undeclared` |
 | `parts` | the number of printed parts is the brief's |
 | `plate_ok` | each part appears on a current plate and passes plate_fit, with no unplaced parts or failed checks |
@@ -115,8 +114,8 @@ and must pass stability for that same measured load at 20% and 100% infill.
 Inspect exported views and compare failures across repeated samples. Text tests
 use English heuristics. STEP probes assume upright, axis-aligned parts, a taller
 body than lid and flat support. They inspect up to 16 floor elevations by area
-and use mesh projections with 0.1 mm tolerance. The camera must clear one end of
-the phone's seat. The coaster's first millimetre of rim must enclose the disc
+and use mesh projections with 0.1 mm tolerance.
+The coaster's first millimetre of rim must enclose the disc
 through that depth. A corner bore must admit a 2 mm pilot from above at a
 sampled depth. USB and cable openings must clear both parts of the assembly
 along a straight path through the near half of the base. Projections can miss

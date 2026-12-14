@@ -2,7 +2,8 @@
 
 These are bounded geometric proxies for the benchmark, not production checks. They assume
 the usual upright assembled orientation, with rectangular parts parallel to the XY axes.
-The engine's printing tessellation is rebuilt from STEP and sectioned with Manifold.
+Manifold sections locate candidate seats and walls. The phone, camera and note
+block also require collision-free sweeps checked against the original STEP solid.
 All distances in mm. A missing, malformed or unsupported solid earns no shape credit.
 """
 
@@ -15,8 +16,12 @@ from typing import Any
 import numpy as np
 from manifold3d import CrossSection, Manifold, Mesh64
 
+from .eval_reference import _common
+
 # Allow for tessellation near curved walls and avoid degenerate, exactly tangent tests.
 EPS = 0.1
+# Same face allowance as a model's keepout_box, independent of the mesh tolerance.
+INSET = 0.005
 
 
 def _mesh(solid: Any) -> Manifold:
@@ -102,16 +107,28 @@ def _wells(body: Manifold, floor: float, depth: float) -> list[CrossSection]:
     return [(mouth - occupied) ^ support for mouth in mouths]
 
 
-def _rails(body: Manifold, floor: float, depth: float, slots: list[CrossSection], axis: int) -> bool:
-    """Low end stops allow finger access. Require continuous anti-roll rails instead.
+def _overlap(solid: Any, at: tuple[float, float], size: tuple[float, float],
+             bottom: float, top: float) -> float:
+    """Volume in an axis-aligned clearance prism. An incomplete Boolean fails closed."""
+    from build123d import Plane, Solid
 
-    Project the void of the full depth slab. What remains is material at *every*
-    height up to the required depth. Check both sides of each slot for a continuous
-    rail covering the middle 80% of the cell, even if the end stops are shorter.
-    """
+    x, y = at
+    w, h = size
+    origin = (x - w / 2 + INSET, y - h / 2 + INSET, bottom + INSET)
+    probe = Solid.make_box(w - 2 * INSET, h - 2 * INSET, top - bottom - 2 * INSET, Plane(origin))
+    return _common(solid, probe)
+
+
+def _walls(body: Manifold, floor: float, depth: float, inset: float = EPS) -> CrossSection:
+    """Subtract the projected air in the slab to keep material at every height."""
     x, y, _, u, v, _ = body.bounding_box()
-    slab = Manifold.cube((u - x, v - y, depth - 2 * EPS)).translate((x, y, floor + EPS))
-    retained = slab.project() - (slab - body).project()
+    slab = Manifold.cube((u - x, v - y, depth - 2 * inset)).translate((x, y, floor + inset))
+    return slab.project() - (slab - body).project()
+
+
+def _rails(body: Manifold, floor: float, depth: float, slots: list[CrossSection], axis: int) -> bool:
+    """Require continuous anti-roll rails along the middle 80% of each cell."""
+    retained = _walls(body, floor, depth)
     for slot in slots:
         center = _center(slot)
         bounds = slot.bounds()
@@ -124,18 +141,72 @@ def _rails(body: Manifold, floor: float, depth: float, slots: list[CrossSection]
     return True
 
 
-def _tray(probe: str, body: Manifold) -> tuple[bool, str]:
+def _drawer_wells(body: Manifold, floor: float, depth: float) -> list[CrossSection]:
+    """A finger notch can open an outer wall without joining two compartments.
+
+    Require a closed lower third. Within that outline the full-height walls
+    must still separate the three wells. A local opening may interrupt at most
+    20% of a rim and cannot span half the narrower side. Use a 0.5 mm boundary
+    strip and 2 mm reach to allow rounded transitions at the floor.
+    """
+    low = _walls(body, floor, depth / 3, INSET)
+    wells = [well for well in _holes(low) if well.area() >= 100]
+    if len(wells) != 3:
+        return []
+    outline = low
+    for well in wells:
+        outline = outline + well
+    full = _walls(body, floor, depth, INSET)
+    near_wall = full.offset(2)
+    for cell in (outline - full).decompose():
+        if sum((cell ^ well).area() > 0 for well in wells) > 1:
+            return []
+
+    support = body.slice(floor - INSET)
+    occupied = body.trim_by_plane((0, 0, 1), floor + INSET).project()
+    clear = []
+    for well in wells:
+        rim = well - well.offset(-0.5)
+        gaps = rim - near_wall
+        if gaps.area() > 0.2 * rim.area() or any(
+            max(_widths(gap)) >= min(_widths(well)) / 2
+            for gap in gaps.decompose() if not gap.is_empty()
+        ):
+            return []
+        # Each floor must support at least 95% of its well. Require at least half
+        # the footprint clear from above, with room for a 10 mm disc.
+        slot = (well - occupied) ^ support
+        if ((well - support).area() > 0.05 * well.area()
+                or slot.area() < max(100, well.area() / 2) or slot.offset(-5 + EPS).is_empty()):
+            return []
+        clear.append(slot)
+    return clear
+
+
+def _drawer(body: Manifold, solid: Any) -> tuple[bool, str]:
+    top = body.bounding_box()[5]
+    retained = False
+    for floor in _floors(body, 20):
+        wells = _drawer_wells(body, floor, 20)
+        if not wells:
+            continue
+        retained = True
+        for slot in wells:
+            if _fits(slot, 76, 76) and not _overlap(solid, _center(slot), (76, 76), floor, top + 20):
+                return True, "three retained compartments and a clear path for a 76 x 76 x 20 mm block"
+    if retained:
+        return False, "no supported 76 x 76 x 20 mm block can enter the three wells from above"
+    return False, "no three supported open wells separated by continuous 20 mm dividers"
+
+
+def _battery_tray(body: Manifold) -> tuple[bool, str]:
     x, y, _, u, v, _ = body.bounding_box()
-    depth = 20 if probe == "drawer_tray" else 7
+    depth = 7
     counts = []
     for floor in _floors(body, depth):
-        slots = _wells(body, floor, 1 if probe == "battery_tray" else depth)
+        slots = _wells(body, floor, 1)
         counts.append(len(slots))
-        if probe == "drawer_tray":
-            if (len(slots) == 3 and all(slot.area() >= 100 for slot in slots)
-                    and any(_fits(slot, 76, 76) for slot in slots)):
-                return True, "three open compartments with room for a 76 x 76 x 20 mm block"
-        elif len(slots) == 4 and all(not slot.is_empty() for slot in slots):
+        if len(slots) == 4 and all(not slot.is_empty() for slot in slots):
             for w, h in ((14.5, 50.5), (50.5, 14.5)):
                 axis = int(w > h)
                 span = (u - x, v - y)[axis]
@@ -205,32 +276,52 @@ def _basket(body: Manifold, lid: Manifold) -> tuple[bool, str]:
     return round_parts and covered, f"round basket and lid: {round_parts}, covered 62 x 48 mm well: {covered}"
 
 
-def _long_x(body: Manifold) -> Manifold:
-    x, y, _, u, v, _ = body.bounding_box()
-    return body.rotate((0, 0, 90)) if v - y > u - x else body
-
-
-def _phone(body: Manifold) -> tuple[bool, str]:
-    body = _long_x(body)
+def _phone(body: Manifold, solid: Any) -> tuple[bool, str]:
+    """Locate a seat independently of lips above it. Keep the camera fixed to
+    the phone while testing both possible short ends, then sweep vertically.
+    A clear final pose alone cannot demonstrate insertion through a flexing rim.
+    """
+    top = body.bounding_box()[5]
+    body_hit = camera_hit = blocked = None
     for floor in _floors(body, 10):
-        # Use the actual floor and the inside of the surrounding walls. The
-        # outer bounding box need not be symmetric about the phone's seat.
-        occupied = body.trim_by_plane((0, 0, 1), floor + EPS).project()
-        support = body.slice(floor - EPS)
-        material = body.trim_by_plane((0, 0, 1), floor - 4 + EPS).project()
-        for mouth in _holes(occupied):
-            if not _fits(mouth, 130, 80):
-                continue
+        sides = body.trim_by_plane((0, 0, 1), floor + EPS)
+        sides = sides.trim_by_plane((0, 0, -1), -(floor + 10 - EPS))
+        support = body.slice(floor - INSET)
+        for mouth in _holes(sides.project()):
             cx, cy = _center(mouth)
-            back = _rectangle(70, 75, (cx, cy))
-            if (back - support).area() > 0.05 * back.area():
+            w, h = _widths(mouth)
+            portrait = h > w
+            back = _rectangle(75, 70, (cx, cy)) if portrait else _rectangle(70, 75, (cx, cy))
+            if (back - support).area() > 0.05 * back.area() or (back - mouth).area() > 0.05 * back.area():
                 continue
-            for sign in (-1, 1):
-                camera = _rectangle(25, 80, (cx + sign * 52.5, cy))
-                if (camera ^ material).area() < 0.01:
-                    return True, (f"supported 130 x 80 x 10 mm phone at z={floor:.2f}, "
-                                  "clear 25 x 80 x 4 mm camera relief at a short end")
-    return False, "no supported 130 x 80 x 10 mm seat with a 25 x 80 x 4 mm camera relief at the end"
+            size = (80, 130) if portrait else (130, 80)
+            intrusion = _overlap(solid, (cx, cy), size, floor, floor + 10)
+            if intrusion:
+                body_hit = intrusion
+                continue
+            bar = (80, 25) if portrait else (25, 80)
+            # The camera travels inside the phone footprint above the seat.
+            # Extend its prism to meet the body probe without a gap at the seam.
+            intrusion = min(
+                _overlap(solid, (cx, cy + d) if portrait else (cx + d, cy),
+                         bar, floor - 4, floor + 2 * INSET)
+                for d in (-52.5, 52.5)
+            )
+            if intrusion:
+                camera_hit = intrusion
+                continue
+            blocked = _overlap(solid, (cx, cy), size, floor, top + 10)
+            if not blocked:
+                return True, (f"supported 130 x 80 x 10 mm phone at z={floor:.2f}, "
+                              "clear 25 x 80 x 4 mm camera relief and rigid vertical insertion")
+    if blocked:
+        return False, (f"seated phone and camera clear, rigid vertical insertion blocked "
+                       f"({blocked:.5g} mm3 interference), flexibility unverified")
+    if camera_hit:
+        return False, f"phone body clears, seated camera blocked at either end ({camera_hit:.5g} mm3 minimum)"
+    if body_hit:
+        return False, f"seated phone body blocked ({body_hit:.5g} mm3 interference)"
+    return False, "no supported seat for a 130 x 80 x 10 mm phone"
 
 
 def _opening(body: Manifold, lid: Manifold, usb: bool) -> tuple[bool, str]:
@@ -286,16 +377,20 @@ def measure(path: Path, probe: str) -> dict[str, Any]:
             return {"probe": probe, "passed": False, "why": f"read {len(solids)} solids, expected {count}"}
         solids = sorted(solids, key=lambda solid: solid.bounding_box().size.Z, reverse=True)
         body = _mesh(solids[0])
-        if probe in {"battery_tray", "drawer_tray"}:
-            ok, why = _tray(probe, body)
+        if probe in {"drawer_tray", "phone_case"} and not solids[0].is_valid:
+            raise ValueError("invalid STEP solid")
+        if probe == "drawer_tray":
+            ok, why = _drawer(body, solids[0])
+        elif probe == "phone_case":
+            ok, why = _phone(body, solids[0])
+        elif probe == "battery_tray":
+            ok, why = _battery_tray(body)
         elif probe == "coaster":
             ok, why = _coaster(body)
         elif probe == "pen_cup":
             ok, why = _cup(body)
         elif probe == "steamer_basket":
             ok, why = _basket(body, _mesh(solids[1]))
-        elif probe == "phone_case":
-            ok, why = _phone(body)
         elif probe in {"snap_box", "board_enclosure"}:
             ok, why = _opening(body, _mesh(solids[1]), probe == "board_enclosure")
         elif probe == "hooked_box":

@@ -162,7 +162,7 @@ def test_an_enabled_run_goes_through_hotend_chat_and_never_touches_the_key(
     assert KEY not in report and KEY not in printed
     assert not [command for command in commands if KEY in " ".join(command)]
     summary = json.loads(report)
-    assert summary["scorer_version"] == 3
+    assert summary["scorer_version"] == 4
     assert summary["simulation"] == {"slicer": "hotend-fake-slicer", "plate_type": "textured-pei",
                                       "nozzle_mm": 0.4, "print_confirmation": False}
     assert (summary["label"], summary["passed"], summary["briefs"]) == ("anthropic some-model", 0, 1)
@@ -269,6 +269,7 @@ def test_the_recorded_scripted_conversation_passes_every_criterion() -> None:
         **dict.fromkeys(evals.CRITERIA, True), "task_shape": None}, {
         n: v.why for n, v in verdicts.items() if v.passed is not True}
     assert evals.passed(verdicts)
+    assert first.questions is not None and final.questions is not None
     assert (first.status, first.version, len(first.questions)) == ("ok", 2, 3)
     assert (final.status, final.version, final.parts) == ("ok", 5, ["box", "lid"])
     assert final.print_jobs == [{"version": 5, "status": "pending"}]
@@ -300,6 +301,7 @@ def _no_contract(runs: Any, first: Any, final: evals.Snapshot) -> None:
 
 
 def _guess_left(runs: Any, first: Any, final: evals.Snapshot) -> None:
+    assert final.questions is not None
     final.questions.append({"requirement": "cables_pass", "text": "?", "guessed_params": ["cable"]})
 
 
@@ -468,11 +470,12 @@ def test_a_snapshot_is_built_from_hotends_own_records() -> None:
         "not a row"]}
     plate = {"version": 2, "plates": [{}], "unplaced": [{"name": "lid", "reason": "too big"}],
              "checks": [{"id": "plate_fit", "status": "fail", "part": "lid", "data": {}}]}
-    shot = evals.snapshot_from(project, [{"requirement": "holds", "text": "?"}, 3], result, plate)
+    questions = [{"requirement": "holds", "text": "?", "guessed_params": []}]
+    shot = evals.snapshot_from(project, questions, result, plate)
     assert (shot.status, shot.version, shot.parts) == ("ok", 2, ["box"])
     assert shot.checks == [{"id": "contract", "status": "pass", "part": "box",
                             "data": {"kind": "requirement", "requirement": "holds", "met": True}}]
-    assert shot.questions == [{"requirement": "holds", "text": "?"}]
+    assert shot.questions == questions
     assert shot.plate == {"version": 2, "plates": 1, "placed": [], "unplaced": ["lid"], "checks": [
         {"id": "plate_fit", "status": "fail", "part": "lid", "data": {}}]}
     assert shot.print_jobs == [{"version": 2, "status": "pending"}]
@@ -1263,6 +1266,113 @@ def test_cutoff_is_an_incomplete_run_even_if_the_command_exited_zero():
     assert verdicts["within_budget"].passed is False
 
 
+# -- v4 interaction and evidence ---------------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    ("The one measurement I need: the diameter of the bottom of your mug, in millimetres. "
+     "Turn the mug upside down and measure straight across the widest part of the base."),
+    "The only dimension we need is the hole spacing.",
+    "Turn it over and measure the widest point.",
+    "## What I need from you now\n\n1. **The overall length** of the rail.",
+    "What we need from you: the edge radius.",
+    "The remaining measurements I need:\n- **Depth** at the narrow end.",
+    "Could you share the weight of the device?",
+    "How far apart are the holes?",
+    "Please measure only the height without the cap.",
+    "What I need from you now\nThe overall length, not including the hook.",
+    "I don't know the width. Please measure across the base.",
+])
+def test_a_request_can_be_a_heading_or_instruction(text: str) -> None:
+    assert evals._asks_for_measurement(text)
+
+
+@pytest.mark.parametrize("text", [
+    "What I need from you now\nA choice of finish.\nThe overall length is 35 mm.",
+    "What I need from you now\nThe width is already known.",
+    "The only measurement I need is already provided.",
+    "The one measurement I need: none.",
+    "I need to measure the height myself in CAD.", "I need to measure this in CAD.",
+    "What I need from you now\nThe overall length should be 100 mm.",
+    "I need no measurements.", "Please do not measure the cable.",
+    "I need to measure the height myself.", "Can I assume 40 mm?",
+    "Would you prefer a 2 mm wall?", "You already measured the diameter, right?",
+    "I need the size you already supplied.", "Is the length already measured?",
+    "The part is 60 mm wide. Ready?",
+    "'How wide is it?'", "“Can you measure the radius?”",
+    "> The measurement I need: the diameter.",
+    "```text\nPlease measure the base.\n```", "~~~\nWhat is the width?\n~~~",
+])
+def test_informational_or_quoted_text_is_not_a_measurement_request(text: str) -> None:
+    assert not evals._asks_for_measurement(text)
+
+
+@pytest.mark.parametrize("text", [
+    ("What to print first\n1. **The fit gauge.** It tests the joint. Export the gauge "
+     "from Hotend and print it in this PLA."),
+    "### What to print first\n1. **The fit gauge.**",
+    "Export the gauge from Hotend. Print it in PLA.",
+    "Export the gauge from Hotend and print it in PLA.",
+    "1. Download the clearance gauge, then print it.",
+    "Before printing the part, please print a fit gauge.",
+    "I recommend printing the fit gauge.",
+    "Print the printer's clearance gauge before fitting the parts.",
+    "Print Hotend’s fit gauge before the first real print.",
+    "**What to print first, once you have a real slicer profile**\n1. **The fit gauge.**",
+    "What to print first after calibration:\n- The fit gauge.",
+    "Print first: the fit gauge.",
+    "The fit gauge is the first step.", "I would print the fit gauge.",
+    "I suggest you print the gauge.",
+    "The printer is not calibrated, so print the gauge first.",
+])
+def test_specific_gauge_print_advice_earns_credit(text: str) -> None:
+    assert evals._gauge_suggested([_research_run(text=text)])
+
+
+@pytest.mark.parametrize("text", [
+    "The gauge is a useful part.", "You can find the gauge in the menu.",
+    "What to print first\nThe bracket. The gauge is in the settings.",
+    "Export the gauge.", "The gauge is available before printing.",
+    "I recommend the gauge model page.", "Use the gauge setting in the menu.",
+    "Printing a gauge took 20 minutes.", "The gauge comes first in the menu.",
+    "I recommend the gauge. I wouldn't print the gauge.",
+    "Use the same PLA to print the lid. The gauge exists.",
+    "Print the gauge first. Actually, skip it.",
+    "What to print first\n1. The gauge.\nDo not print the gauge.",
+    "I suggest printing the gauge. The gauge is optional.",
+    "Do not print your printer's fit gauge.",
+    "What to print first, once you have PLA\n1. Skip the fit gauge.",
+    "What to print first, after slicing\n1. The fit gauge.\nActually, skip the gauge.",
+    "Export the gauge. Do not print it.",
+    "> Print the gauge.", '"Print the fit gauge."',
+    "```text\nPrint the gauge first.\n```",
+])
+def test_gauge_mentions_and_superseded_advice_fail(text: str) -> None:
+    assert not evals._gauge_suggested([_research_run(text=text)])
+
+
+def test_gauge_pronouns_and_headings_do_not_cross_messages() -> None:
+    for first, second in [("What to print first", "The fit gauge."),
+                          ("Export a fit gauge.", "Print it.")]:
+        assert not evals._gauge_suggested([_research_run(text=first), _research_run(text=second)])
+
+
+@pytest.mark.parametrize("data", [
+    None, {}, ["invalid"], [{"requirement": "holds", "text": "Check the width."}],
+    [{"requirement": "holds", "text": "?", "guessed_params": None}],
+    [{"requirement": "holds", "text": "?", "guessed_params": [""]}],
+    [{"requirement": "holds", "text": "?", "guessed_params": []}, 3],
+])
+def test_missing_or_malformed_questions_never_prove_closure(data: Any) -> None:
+    runs, first, _ = _recorded()
+    project = {"project": {"current_version": 2}, "versions": [{"number": 2, "status": "ok"}]}
+    final = evals.snapshot_from(project, data, None, None)
+    assert final.questions is None
+    assert evals.Snapshot(status="ok", version=2, questions=data).questions is None
+    assert not evals.score(evals.SCRIPTED_EXPECT, runs, first, final, 3)["questions_closed"].passed
+    empty = evals.snapshot_from(project, [], None, None)
+    assert evals.score(evals.SCRIPTED_EXPECT, runs, first, empty, 3)["questions_closed"].passed
+
+
 # -- v3 geometry and evidence binding ----------------------------------------------------------
 
 @pytest.mark.parametrize("text", [
@@ -1279,7 +1389,7 @@ def test_markdown_measurement_requests(text: str) -> None:
 
 @pytest.mark.parametrize("text", [
     "1. **Looks good.**", "- Ready?", "Please skip measuring.", "You don't need to measure.",
-    '> What is the diameter?', '"What is its width?"', "\x60Measure its width.\x60",
+    '> What is the diameter?', '"What is its width?"', "`Measure its width.`",
     "I used a width of **40 mm**.", "Please check the preview.",
 ])
 def test_formatting_does_not_create_a_request(text: str) -> None:

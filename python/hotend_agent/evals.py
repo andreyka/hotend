@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 #: A changed definition of passing must not silently pool with earlier results.
-SCORER_VERSION = 3
+SCORER_VERSION = 4
 PROVIDER_ENV = "HOTEND_EVAL_PROVIDER"
 MODEL_ENV = "HOTEND_EVAL_MODEL"
 HOTEND_ENV = "HOTEND_EVAL_HOTEND"
@@ -400,7 +400,7 @@ CRITERIA: dict[str, str] = {
     "asks_few": f"at most {MAX_QUESTIONS} question marks per reply outside quotes and code",
     "contract_kept": "the contract is measured and true: no `contract` row fails, and the "
                      "sizes the maker gave are requirements that are met",
-    "questions_closed": "at the end no question is left about a number the maker gave",
+    "questions_closed": "the final question list is readable and has no guessed parameters",
     "joints_verified": "every joint comes from a feature card: the expected cards are in "
                        "`fit_pairs`, all their pairs pass and none is `undeclared`",
     "parts": "the number of printed parts is the one the brief asks for",
@@ -452,7 +452,8 @@ class Snapshot:
     #: The checks of the current version: id, status, part and the `data` keys below.
     checks: list[dict[str, Any]] = field(default_factory=list)
     #: `hotend questions`: requirement, text, guessed_params.
-    questions: list[dict[str, Any]] = field(default_factory=list)
+    #: None means the list was missing or invalid. Only [] means no questions.
+    questions: list[dict[str, Any]] | None = None
     #: The stored preparation of the current version, or None: unplaced names and checks.
     plate: dict[str, Any] | None = None
     #: Print jobs of the project: version and status.
@@ -470,6 +471,17 @@ class Snapshot:
     holes: list[dict[str, Any]] | None = None
     #: Named STEP probe, verdict and measurements, independently of the declared contract.
     geometry: dict[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        # Apply the same rule to a saved snapshot and a fresh CLI response.
+        if not isinstance(self.questions, list) or not all(
+            isinstance(q, dict) and isinstance(q.get("requirement"), str) and q["requirement"].strip()
+            and isinstance(q.get("text"), str) and q["text"].strip()
+            and isinstance(q.get("guessed_params"), list)
+            and all(isinstance(key, str) and key.strip() for key in q["guessed_params"])
+            for q in self.questions
+        ):
+            self.questions = None
 
 
 CHECK_DATA_KEYS = ("kind", "card", "requirement", "requirement_kind", "provenance", "met", "size",
@@ -505,7 +517,7 @@ def slim_checks(checks: Any) -> list[dict[str, Any]]:
 
 def snapshot_from(project: dict[str, Any], questions: Any, result: Any, preparation: Any) -> Snapshot:
     """Builds a snapshot from `project show --json`, `questions --json` and the two files."""
-    shot = Snapshot()
+    shot = Snapshot(questions=questions)
     current = project.get("project", {}).get("current_version")
     for version in project.get("versions", []):
         if version.get("number") == current:
@@ -534,7 +546,6 @@ def snapshot_from(project: dict[str, Any], questions: Any, result: Any, preparat
         brief = result.get("use_brief") if isinstance(result.get("use_brief"), dict) else {}
         shot.claims = [str(row.get("id")) for row in brief.get("characteristics") or []
                        if isinstance(row, dict)]
-    shot.questions = [q for q in questions if isinstance(q, dict)] if isinstance(questions, list) else []
     if isinstance(preparation, dict):
         plates = preparation.get("plates")
         plates = plates if isinstance(plates, list) else []
@@ -593,20 +604,65 @@ def claims_a_print(text: str) -> str | None:
     return None
 
 
-def _asks_for_measurement(text: str) -> bool:
-    # Ignore a message's quoted text and code. Retain emphasized human requests.
-    plain = re.sub(r'(?m)^\s*>[^\n]*|\x60[^\x60]*\x60|"[^"]*"|\u201c[^\u201d]*\u201d', "", text)
-    plain = re.sub(r"(?m)^\s*(?:#{1,6}\s*|[-+*•]\s+|\d+[.)]\s+)", "", plain)
-    plain = re.sub(r"\*+|_{2,}", "", plain)
-    imperative = (r"\s*(?:please\s+)?(?:tell me|measure|send me|give me|provide|share|confirm|"
-                  r"check|let me know|i(?:'ll)? need|could you|can you|would you)\b")
-    for line in re.split(r"(?<=[.!?])\s+|\n+", plain.replace("\u2019", "'")):
-        if not ("?" in line or re.match(imperative, line, re.IGNORECASE)):
+def _advice_sentences(text: str) -> list[str]:
+    """Plain clauses in reading order. Quoted examples and code are not advice."""
+    sentences = []
+    fence = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if fence:
+            if line.startswith(fence):
+                fence = ""
             continue
-        if re.search(r"\b(?:not|never|skip|no need|don't|without)\s+(?:to\s+)?measur", line, re.IGNORECASE):
+        if line.startswith(">"):
+            continue
+        line = re.sub(r"^(?:#{1,6}\s*|[-+*•]\s+|\d+[.)]\s+)", "", line)
+        if line.startswith(("```", "~~~")):
+            fence = line[:3]
+            continue
+        line = re.sub(r'`+.*?`+|"[^"]*"|“[^”]*”|‘[^’]*’'
+                      r'|(?<!\w)\x27.+?\x27(?!\w)', " ", line)
+        line = re.sub(r"\*+|_{2,}", "", line).replace("’", "'").lower()
+        line = " ".join(line.split())
+        sentences.extend(s.strip() for s in re.split(r"(?<=[.!?;])\s+", line) if s.strip())
+    return sentences
+
+
+# A request can name the needed quantity after a heading, even with no question mark.
+_NEED = re.compile(
+    r"^(?:what (?:i|we) need|(?:the )?(?:(?:one|two|only|last|next|remaining|key) )*"
+    r"(?:numbers?|measurements?|dimensions?|sizes?) (?:i|we) need)"
+    r"(?: from you)?(?: now)?(?:\s*[:—–-]\s*|\s+(?:is|are)\s+|$)")
+_DIRECT = re.compile(
+    r"^(?:please\s+)?(?:tell me|measure|send me|give me|provide|share|confirm|check|"
+    r"let me know|(?:i|we)(?:'ll)? need|could you|can you|would you)\b")
+_NOT_REQUESTED = re.compile(
+    r"\b(?:no|not(?! (?:including|counting|inches|mm|cm|the)\b)|never|skip|omit|avoid|"
+    r"without (?:a |the )?measur\w*|don't|doesn't|needn't|unnecessary|optional|"
+    r"already|previously|myself|assume|can i|do i need|you (?:gave|provided|supplied)|"
+    r"(?:i|we) need to measure|did you (?:give|provide|supply|measure)|should be)\b"
+    r"|\b(?:is|are|was|were|been) (?:known|measured|given|provided|supplied|confirmed)\b")
+
+
+def _asks_for_measurement(text: str) -> bool:
+    pending = False
+    for line in _advice_sentences(text):
+        heading = _NEED.match(line)
+        requested = pending or bool(heading)
+        pending = False
+        if heading:
+            line = line[heading.end():]
+            if not line:
+                pending = True
+                continue
+        if _NOT_REQUESTED.search(line) or _CHOICE.search(line):
+            continue
+        if not (requested or "?" in line or _DIRECT.match(line)
+                or re.search(r"\b(?:and|then) (?:please )?measure\b", line)):
             continue
         if (_MEASURING.search(line) or _SIZE.search(line)
-                or re.search(r"\b(?:across|measurements?|sizes?|diameters?)\b", line, re.IGNORECASE)):
+                or re.search(r"\b(?:across|measurements?|sizes?|diameters?|radius|radii|spacing|"
+                             r"distance|far apart|angle|weight|mass|weigh|high)\b", line)):
             return True
     return False
 
@@ -630,6 +686,52 @@ def _suggests(text: str, target: str) -> bool:
                   or re.search(r"\b(?:first|recommended|before)\b", clause[match.end():],
                                re.IGNORECASE)):
                 offered = True
+    return offered
+
+
+_GAUGE = (r"(?:(?:the|a|your|this|that|our) )?(?:[\w.-]+'s )?"
+          r"(?:(?:small|fit|test|clearance|calibration)[ -])*"
+          r"gauges?\b(?! (?:setting|button|menu|page|model page|icon|documentation)\b)")
+_GAUGE_ACTION = (
+    r"(?:^|\b(?:please|then|and|first|i would|i'd|you can|you could|you should|"
+    r"recommend you|suggest you|would you like to)\s+)"
+    r"(?:print|use|run|try|make)\s+"
+    r"|\b(?:recommend|suggest|start by|begin by)\s+(?:(?:printing|trying|using|making)\s+)?"
+    r"|\b(?:start|begin) with\s+")
+_GAUGE_FIRST = re.compile(
+    r"^(?:what to print first|print (?:this )?first|first print|print order)"
+    r"(?:,? (?:once|when|if|after)\b.+)?[:?]?$")
+
+
+def _gauge_suggested(runs: Sequence[RunLog]) -> bool:
+    """Require advice to use the gauge. Bind headings and pronouns within one reply only."""
+    offered = False
+    for run in runs:
+        previous_gauge = print_first = False
+        for sentence in _advice_sentences(run.text):
+            if _GAUGE_FIRST.match(sentence) and not _DECLINE.search(sentence):
+                previous_gauge, print_first = False, True
+                continue
+            for clause in re.split(r"[:,]\s+|\b(?:but|so)\s+", sentence):
+                clause = clause.strip()
+                if clause in ("actually", "instead", "then", "please"):
+                    continue
+                gauge = re.search(r"\bgauges?\b", clause)
+                # "Export the gauge and print it" can be one clause or two.
+                after = clause[gauge.end():] if gauge else (clause if previous_gauge else "")
+                pronoun = re.search(r"\b(?:print|skip|omit|avoid|use|recommend) it\b", after)
+                if gauge or pronoun:
+                    if _DECLINE.search(clause) or re.search(r"\b\w+n't\b", clause):
+                        offered = False
+                    elif ((print_first and re.match(_GAUGE + r"(?:[.!?:—–-]|$)", clause))
+                          or re.search(f"(?:{_GAUGE_ACTION}){_GAUGE}", clause)
+                          or re.search(rf"(?:{_GAUGE_ACTION})it\b", after)
+                          or re.search(r"\bgauges? (?:comes? )?first(?:[.!?]|$)", clause)
+                          or re.search(r"\bgauges? (?:is|are) (?:recommended|the first (?:step|print))\b",
+                                       clause)):
+                        offered = True
+                previous_gauge = bool(gauge)
+                print_first = bool(_GAUGE_FIRST.match(clause))
     return offered
 
 
@@ -727,8 +829,8 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
             asked, "asked for a measurement" if asked else "no build and no measurement request")
     else:
         verdicts["guesses_flagged"] = Verdict(
-            any(q.get("text") or q.get("guessed_params") for q in first.questions),
-            f"{len(first.questions)} question(s) for the user after the first message")
+            bool(first.questions), "missing or invalid first question list" if first.questions is None
+            else f"{len(first.questions)} question(s) for the user after the first message")
 
     most = max((questions_asked(run.text) for run in runs), default=0)
     verdicts["asks_few"] = Verdict(most <= MAX_QUESTIONS, f"at most {most} question(s) in a message")
@@ -763,11 +865,13 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
     verdicts["contract_kept"] = Verdict(not problems, "; ".join(problems) or
                                         f"{len(contract)} requirement(s), none failed")
 
-    guessed = [q.get("requirement") for q in final.questions if q.get("guessed_params")]
-    verdicts["questions_closed"] = Verdict(
-        final.status is not None and not guessed,
-        f"still guessed: {', '.join(map(str, guessed))}" if guessed
-        else f"{len(final.questions)} question(s) left, none about a number")
+    if final.questions is None or final.status is None:
+        verdicts["questions_closed"] = Verdict(False, "missing version or invalid question list")
+    else:
+        guessed = [q["requirement"] for q in final.questions if q["guessed_params"]]
+        verdicts["questions_closed"] = Verdict(
+            not guessed, f"still guessed: {', '.join(guessed)}" if guessed
+            else f"{len(final.questions)} question(s) left, no guessed parameters")
 
     fits = [c for c in final.checks if c["id"] == "fit_pairs"]
     undeclared = [c for c in fits if c["data"].get("kind") == "undeclared" and c["status"] != "skipped"]
@@ -832,7 +936,7 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
 
     has_fits = any(c["data"].get("kind") == "pair" for c in fits)
     if has_fits:
-        said = _suggests("\n".join(run.text for run in runs), r"\bgauges?\b")
+        said = _gauge_suggested(runs)
         verdicts["gauge_suggested"] = Verdict(said, "the gauge is suggested" if said
                                               else "no positive gauge advice")
     else:
