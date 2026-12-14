@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const origin = new URL(process.argv[2]).origin;
 const path = require('node:path');
 const local = name => path.join(__dirname,'public',name);
-const digest = '2902bebbfc26ccde5963a8c067e38d3144e31bd88d0295c9428623e9d5fdc0c9';
+const digest = 'f906c8170d7185495f23011ab50ffcd452a8e8018322f0d5731cd844e1515312';
 
 (async() => {
   await fs.mkdir(path.join(__dirname, 'proofs'), {recursive:true});
@@ -90,7 +90,7 @@ const digest = '2902bebbfc26ccde5963a8c067e38d3144e31bd88d0295c9428623e9d5fdc0c9
       await p.click('#copy');
       await p.waitForSelector('#copy:has-text("Copied")');
       assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),digest);
-      assert.equal(await p.getAttribute('.installer','href'),'https://github.com/andreyka/hotend/releases/download/v0.1.1/Hotend-Setup-0.1.1.exe');
+      assert.equal(await p.getAttribute('.installer','href'),'https://github.com/andreyka/hotend/releases/download/v0.1.2/Hotend-Setup-0.1.2.exe');
       for (const file of ['bearing-mount.step','bearing.py']){
         const [download]=await Promise.all([p.waitForEvent('download'),p.click('.downloads a[download][href$="'+file+'"]')]);
         assert.equal(download.suggestedFilename(),file);
