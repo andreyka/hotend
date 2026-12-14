@@ -216,6 +216,7 @@ async fn a_run_reaches_the_gateway_and_the_egress_and_its_history_is_stored() {
     let agent_entry = audit.iter().find(|a| a.kind == "agent").unwrap();
     assert_eq!(agent_entry.outcome, "done");
     assert_eq!(agent_entry.detail["llm_requests"], 1);
+    assert!(agent_entry.detail.get("partial_usage").is_none());
 
     // The key is nowhere the agent, the UI or the log can see it.
     let visible = format!(
@@ -299,7 +300,14 @@ async fn a_crashed_agent_is_a_typed_failure_and_stores_nothing() {
     else {
         return;
     };
-    let events = collect(f.send(json!([{"say": "about to die"}, {"exit": 3}])).await).await;
+    let events = collect(f.send(json!([
+        {"say": "about to die"},
+        {"event": {"type":"usage", "requests":1, "input_tokens":100, "output_tokens":6}},
+        {"event": {"type":"usage", "requests":2, "input_tokens":180, "output_tokens":12,
+                   "cache_read_tokens":45, "cache_write_tokens":"sensitive", "other":"sensitive"}},
+        {"event": {"type":"usage", "requests":3, "input_tokens":-1, "output_tokens":9}},
+        {"exit": 3}
+    ])).await).await;
     let RunEvent::Failed { code, message } = events.last().unwrap() else {
         panic!("expected a failure, got {events:?}");
     };
@@ -311,6 +319,14 @@ async fn a_crashed_agent_is_a_typed_failure_and_stores_nothing() {
         audit
             .iter()
             .any(|a| a.kind == "agent" && a.outcome == "exited")
+    );
+
+    let detail = &audit.iter().find(|a| a.kind == "agent").unwrap().detail;
+    assert_eq!(detail["llm_requests"], 0); // Only the core knows how many requests were sent.
+    assert_eq!(
+        detail["partial_usage"],
+        json!({"requests":2, "input_tokens":180,
+        "output_tokens":12, "cache_read_tokens":45})
     );
 
     // A run the agent itself reports as failed keeps the earlier history.

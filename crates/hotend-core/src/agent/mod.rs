@@ -133,7 +133,9 @@ pub enum AgentError {
     #[error("the agent reported an error: {0}")]
     Reported(String),
     /// The run hit its wall-clock limit.
-    #[error("the agent did not finish within {seconds} seconds and was stopped")]
+    #[error(
+        "the agent did not finish within {seconds} seconds and was stopped. Check the last saved version, then continue with one unfinished step. Reported usage may be incomplete."
+    )]
     Timeout { seconds: u64 },
     /// The handle was dropped while the run was going on.
     #[error("the run was abandoned and the agent was stopped")]

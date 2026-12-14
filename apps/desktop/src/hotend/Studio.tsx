@@ -23,7 +23,7 @@ import { proofOf, type Proof as DesignProof } from "./proof";
 import { Stage } from "./Stage";
 import { S } from "./strings";
 import { LAYOUT_DEFAULT, LAYOUT_LIMITS, shownLayout, STAGE_MIN, useShownLayout, useStudioUi } from "./ui";
-import { prepareAdvice, verdictFor, type Stage as StageName, type VerdictAction } from "./verdict";
+import { measurementAdvice, prepareAdvice, verdictFor, type Stage as StageName, type VerdictAction } from "./verdict";
 import { VersionRail } from "./VersionRail";
 import type { ViewportHandle } from "./viewport/Viewport";
 
@@ -96,8 +96,7 @@ function isText(target: EventTarget | null): boolean {
 }
 
 /** Follow the open check, including a device question with no editable number. */
-function inspectAdvice(proof: DesignProof) {
-  const advice = prepareAdvice(proof);
+function inspectAdvice(proof: DesignProof, advice = prepareAdvice(proof)) {
   if (!advice) return;
   const ui = useStudioUi.getState();
   if (advice.param) {
@@ -320,7 +319,7 @@ export function Studio() {
           break;
         }
         case "measure":
-          inspectAdvice(proof);
+          inspectAdvice(proof, measurementAdvice(proof));
           break;
         case "read-note": {
           const line = proof.incomplete[0] ?? proof.firstNote;

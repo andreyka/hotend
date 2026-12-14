@@ -123,7 +123,8 @@ def test_a_cut_pocket_is_proven_free_all_round_and_open_along_its_direction():
     report = verify_pocket(pocket, [("basket", basket)])
     assert report.status == "pass", report.message
     assert report.data["clearance_proven"] and report.data["path_clear"]
-    assert "goes in and out along +Z" in report.message
+    assert "of printed clearance per side" in report.message and "targets" in report.message
+    assert "In CAD the part goes in and out along +Z" in report.message
     data = report.to_json()
     assert data["fit_class"] == "cradle" and data["reference_provenance"] == "measured"
     assert data["expected"] == pytest.approx(pocket.gap)
@@ -242,7 +243,7 @@ def test_a_flexible_shell_gets_a_stretch_fit_that_grips_and_can_be_put_on():
     assert report.data["grip_coverage"] == pytest.approx(1.0)
     assert 0.9 < report.data["lip_depth"] < 1.2
     assert report.data["stretch_strain"] < report.data["stretch_limit"] == pytest.approx(0.08)
-    assert "prints 0.05 mm smaller per side" in report.message
+    assert "designed to print 0.05 mm smaller per side" in report.message
     # A guessed interference is said to be a guess until its gauge is printed.
     assert report.cautions and "gauge" in " ".join(report.cautions)
 

@@ -54,6 +54,38 @@ test("Prepare opens the measurement it names without starting a slice", async ({
   await expect(page.getByTestId("slice-time")).toHaveCount(0);
 });
 
+test("Prepare opens the insertion note while Design still opens the size to measure", async ({ page, bridge, violations }) => {
+  void violations;
+  const projectId = await buildCableBox(bridge);
+  // Supply the uncertain spring result alongside the box's existing guessed dimensions.
+  const message = "The printed spring may be too stiff at the tightest gap.";
+  await page.route("**/invoke/version_get", async (route) => {
+    const response = await route.fetch();
+    const answer = (await response.json()) as { data: { result: { checks: unknown[] } } };
+    answer.data.result.checks.push({
+      id: "reference_fit", status: "warn", severity: "error", message, part: null,
+      data: {
+        kind: "pocket", pocket: "phone", fit_class: "hold", clearance_proven: true, path_clear: false,
+        held: { way: "spring_cuts", bound: { ok: null, state: "not_decided" } },
+      },
+    });
+    await route.fulfill({ response, json: answer });
+  });
+  await openDesign(page, bridge, projectId);
+  await page.getByTestId("stage-prepare").click();
+  const advice = page.getByTestId("prepare-advice");
+  await expect(advice).toContainText("Test the retaining lip");
+  await expect(page.getByTestId("verdict-primary")).toHaveText("Slice", { timeout: MINUTE });
+  await advice.getByRole("link", { name: "Review in Design" }).click();
+  const note = page.getByTestId("proof-group-fit").getByTestId("proof-line").filter({ hasText: "Check insertion" });
+  await expect(note.getByRole("button", { name: /Check insertion/ })).toBeFocused();
+  await expect(note.getByTestId("proof-summary")).toBeInViewport();
+  await note.getByTestId("proof-details").click();
+  await expect(note.getByTestId("proof-entry")).toContainText(message);
+  await page.getByTestId("verdict-primary").click();
+  await expect(page.getByTestId("measure-width").locator("input").first()).toBeFocused();
+});
+
 /** How many pixels of the 3D view are a saturated red or green: the viewer's axis lines. */
 async function axisPixels(page: Page): Promise<number> {
   const png = (await page.getByTestId("viewport").locator("canvas").first().screenshot()).toString("base64");

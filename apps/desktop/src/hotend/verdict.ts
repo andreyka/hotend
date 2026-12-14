@@ -273,6 +273,15 @@ export function prepareAdvice(proof: Proof) {
       line: unmet.key,
     };
   }
+  const insertion = proof.groups.find((group) => group.id === "fit")?.lines.find((line) => line.checkInsertion);
+  if (insertion) {
+    return { icon: "note" as const, text: insertion.summary ?? insertion.title, param: null, line: insertion.key };
+  }
+  return measurementAdvice(proof);
+}
+
+/** Design's Measure action always targets a guess, even with a fit note in Prepare. */
+export function measurementAdvice(proof: Proof) {
   const first = proof.guesses[0];
   if (!first) return null;
   return {
@@ -321,9 +330,10 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
     const plates = input.preparation?.plates.length ?? 1;
     const layout = plates > 1 ? S.verdict.fitsMany(plates, input.plate) : S.verdict.fitsOne;
     const unmet = advice?.icon === "problem";
+    const reminder = advice?.icon === "note" ? S.verdict.checkInsertion : advice?.icon === "question" ? S.card.toMeasure(proof.toMeasure) : "";
     return {
       icon: unmet ? "problem" : checks.length > 0 ? "note" : advice?.icon ?? "ok",
-      sentence: unmet ? advice.text : checks[0] ?? (advice ? `${layout} ${S.card.toMeasure(proof.toMeasure)}` : layout),
+      sentence: unmet ? advice.text : checks[0] ?? (reminder ? `${layout} ${reminder}` : layout),
       primary: { label: S.verdict.slice, action: { do: "slice" } },
     };
   }
@@ -491,7 +501,7 @@ export function stageMarks(input: VerdictInput): Record<Stage, Mark> {
     prepare = "attention";
   } else if (sliceNow || (number !== null && input.preparation?.version === number)) {
     const advice = prepareAdvice(proof);
-    if (advice) prepare = advice.icon === "problem" ? "attention" : "measure";
+    if (advice) prepare = advice.icon === "question" ? "measure" : "attention";
     else if (sliceNow) prepare = "done";
   }
 

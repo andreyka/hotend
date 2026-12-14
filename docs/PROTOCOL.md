@@ -1230,8 +1230,9 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   material (not met when any is open), and `at_most` bounds the thickest (a case's back of
   uniform thickness). Not met when the model placed no pocket for the reference, when
   nothing holds the thing on that side, or outside `value` ... `at_most`.
-- `dimension`: not measured (a dimension named in words has no location on the solid): always
-  not checkable.
+- A `dimension` names a size without locating it on the solid. Hotend reports the
+  requested `data.value` and `data.tolerance` in mm for later edits. The geometry
+  remains unverified and `data.met` stays null. Older results may omit both numbers.
 - `heat_limit`: the build's material's heat limit against the hottest its place of use gets
   (`hotend_fit.materials.HEAT_LIMITS` and `PLACES`), equal counting as met; `data.heat`:
   `place`, `place_words`, `place_peak_c`, `place_why`, `place_from`, and `family`,
@@ -2671,7 +2672,10 @@ argument, a result or a model's text.
   only, for an older history that was stored without it, so a conversation that was stopped goes
   on. A history is stored only when a run is kept, as after every run.
 - `usage` is `{requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-  tool_calls}` for the run.
+  tool_calls}` for the run. On interruption, the agent audit can include
+  `partial_usage` with the last reported token and request counters. These can
+  lag behind an in-flight request. Use the core's `llm_requests` count to check
+  coverage. Never add partial counters to the same run's stored history.
 - `user_message.attachments` are not read yet.
 
 `agent.cancel` is answered at once with the result `{}`. The run then normally ends within

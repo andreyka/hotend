@@ -424,6 +424,10 @@ def test_8_a_bend_that_passes_as_drawn_but_not_at_the_tightest_gap_is_not_decide
             "tightest gap this printer may print; PLA is taken to allow 2 % (a guess). Print the "
             "lip test piece or calibrate the printer") in pocket_row.data["cautions"]
     assert "trapped" not in pocket_row.message
+    assert pocket_row.message.startswith(
+        "The seated part clears in CAD. Straight insertion is blocked. "
+        "Test the spring lip before printing the whole part."
+    )
     needs = needs_of(results)
     assert needs["removable"] == {"need": "removable", "state": "question",
                                   "by": "pocket:b/spring_cuts"}
@@ -440,6 +444,7 @@ def test_9_corner_cuts_whose_bend_passes_at_the_tightest_gap_let_the_thing_in(tm
     results = contract_rows({"case": case}, r, ["case"])
     pocket_row = row(results, "reference_fit", "pocket")
     assert pocket_row.status == "pass", pocket_row.message
+    assert "Straight insertion is blocked" not in pocket_row.message
     bound = pocket_row.data["held"]["bound"]
     assert bound["ok"] is True and bound["state"] == "passes" and bound["carrier"] == "case"
     assert [s["cut_depth_measured_mm"] for s in bound["slots"]] == pytest.approx([13.0] * 4, abs=1e-6)

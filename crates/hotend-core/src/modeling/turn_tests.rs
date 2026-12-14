@@ -339,6 +339,34 @@ fn a_bore_cannot_be_weakened_when_the_diameter_did_not_change() {
 }
 
 #[test]
+fn conflicts_show_the_original_target_without_claiming_it_was_verified() {
+    let mut named = tray("dimension", "measured");
+    let row = &mut named.checks[0];
+    assert_eq!(target_summary(row), r#""measured dimension""#);
+    row.data["value"] = json!(45.0);
+    row.data["tolerance"] = json!(0.05);
+    row.data["note"] = json!("private text");
+    row.data["met"] = Value::Null;
+    let changed = change(&named, json!({"value": 44.5}));
+    let error = validate(2, &named, &changed, None).unwrap_err().to_string();
+    assert!(error.contains("target 45.0 +/-0.05 mm (unverified)"));
+    assert!(error.contains(r#"on "tray""#));
+    assert!(!error.contains("private text") && !error.contains("44.5"));
+}
+
+#[test]
+fn a_bore_summary_keeps_both_tolerances_and_the_minimum_wall() {
+    let base = change(
+        &tray("through_bore", "calibrated"),
+        json!({"diameter":4.632,"length":2.0,"center":[1.0,-25.0,9.0],"axis":"x",
+            "tolerance":0.01,"position_tolerance":0.02,"min_wall":1.25}),
+    );
+    let target = target_summary(&base.checks[0]);
+    assert!(target.contains("[1.0,-25.0,9.0]"));
+    assert!(target.contains("+/-0.01 pos tol 0.02 min wall 1.25 mm"));
+}
+
+#[test]
 fn a_legacy_reference_can_gain_its_name_only_when_the_target_matches() {
     for kind in ["reference_fit", "stability"] {
         let old = tray(kind, "measured");

@@ -301,6 +301,12 @@ def test_the_working_rules_are_all_there() -> None:
     )
 
 
+def test_assembly_layout_precedes_detail_and_preserves_targets() -> None:
+    text = " ".join(SYSTEM_PROMPT.split())
+    assert "For complex assemblies build a working layout early." in text
+    assert "Check interfaces before detailing. Keep every target." in text
+
+
 def test_measurements_stay_separate_from_design_allowances() -> None:
     before_model = " ".join(SYSTEM_PROMPT.split("2. Model.", 1)[0].split())
     assert "Check declared input sources against earlier answers before asking again" in before_model

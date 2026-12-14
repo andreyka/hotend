@@ -826,7 +826,7 @@ def _dimension(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
                   "solid that Hotend could find, so it cannot be measured; to have it "
                   "checked, state what must hold as `cavity_min`, `outer_max`, `wall_min`, "
                   "`standoff` or `fit`, or measure it yourself with the measure tool and say "
-                  "so"), {}
+                  "so"), {"value": requirement.value, "tolerance": requirement.tolerance}
 
 
 def _heat_limit(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:

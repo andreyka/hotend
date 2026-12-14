@@ -7,6 +7,7 @@ parts, and only when the joint itself passed the `fit_pairs` joint check.
 
 from __future__ import annotations
 
+import math
 from itertools import combinations
 
 from .base import ERROR, FAIL, PASS, SKIPPED, CheckEnv, CheckResult, round_floats
@@ -35,7 +36,12 @@ def parts_do_not_intersect(env: CheckEnv) -> CheckResult:
             continue
         try:
             common = a.shape.intersect(b.shape)
-            volume = sum(float(s.volume) for s in common) if common else 0.0
+            volumes = [float(s.volume) for s in common] if common else []
+            # Do not let NaN pass both comparisons, or a negative component
+            # cancel a real collision on a different part of the interface.
+            if any(not math.isfinite(v) or v < -OVERLAP_TOLERANCE_MM3 for v in volumes):
+                raise ValueError("Invalid intersection volume")
+            volume = math.fsum(max(0.0, v) for v in volumes)
         except Exception as exc:  # noqa: BLE001 - OCCT booleans raise unrelated types
             undetermined.append({"parts": [a.name, b.name], "reason": str(exc)[:200]})
             continue
@@ -44,7 +50,7 @@ def parts_do_not_intersect(env: CheckEnv) -> CheckResult:
             overlaps.append({"parts": [a.name, b.name], "volume": volume, "intended": allowed})
         elif volume > OVERLAP_TOLERANCE_MM3:
             intended.append({"parts": [a.name, b.name], "volume": volume, "intended": allowed})
-    data = round_floats({"overlaps": overlaps, "undetermined": undetermined,
+    data = round_floats({"scope": "assembled_pose", "overlaps": overlaps, "undetermined": undetermined,
                          "intended": intended})
     if overlaps:
         worst = max(overlaps, key=lambda o: o["volume"])
@@ -71,11 +77,13 @@ def parts_do_not_intersect(env: CheckEnv) -> CheckResult:
         return CheckResult(
             "parts_do_not_intersect", PASS, ERROR,
             f"No two parts overlap beyond the interference their joints intend ('{pair[0]}' "
-            f"and '{pair[1]}' share {intended[0]['volume']:.2f} mm3 of an interference fit).",
+            f"and '{pair[1]}' share {intended[0]['volume']:.2f} mm3 of an interference fit). "
+            "Only the modelled position was checked. Motion is unverified.",
             None, data,
         )
     return CheckResult(
-        "parts_do_not_intersect", PASS, ERROR, "No two parts overlap.", None, data
+        "parts_do_not_intersect", PASS, ERROR,
+        "No two parts overlap in the modelled position. Motion is unverified.", None, data
     )
 
 

@@ -340,7 +340,14 @@ async fn a_still_is_kept_while_a_slow_look_is_out_and_the_looks_go_one_at_a_time
     let core = Core::open_with_upstream_for_tests(config, secrets, &upstream.origin)
         .await
         .unwrap();
-    core.set_review_wall_for_tests(std::time::Duration::from_secs(6));
+    // The look's deadline starts before the sandboxed Python agent boots. Keep
+    // the stalled response open through both the first send and the second
+    // still's redraw, even if those operations use their full test budgets.
+    const FIRST_SEND_SECS: u64 = 30;
+    const KEEP_SECS: u64 = 6;
+    core.set_review_wall_for_tests(std::time::Duration::from_secs(
+        FIRST_SEND_SECS + KEEP_SECS + 1,
+    ));
     let mut settings = Settings {
         provider: Some(ProviderSettings {
             kind: ProviderKind::Anthropic,
@@ -373,7 +380,7 @@ async fn a_still_is_kept_while_a_slow_look_is_out_and_the_looks_go_one_at_a_time
         "handing over waits for nothing"
     );
     assert!(
-        within(30, || upstream.seen().len() == 1).await,
+        within(FIRST_SEND_SECS, || upstream.seen().len() == 1).await,
         "the first look is out"
     );
 
@@ -388,15 +395,26 @@ async fn a_still_is_kept_while_a_slow_look_is_out_and_the_looks_go_one_at_a_time
         !hung_up.load(std::sync::atomic::Ordering::SeqCst),
         "the first look was still out while the second still was kept"
     );
-    assert!(kept.elapsed() < std::time::Duration::from_secs(6));
+    assert!(kept.elapsed() < std::time::Duration::from_secs(KEEP_SECS));
     assert_eq!(upstream.seen().len(), 1, "one look at a time");
 
     // Then the first look ends (stopped, tried again) and the second one goes, in order.
     assert!(
-        within(60, || upstream.seen().len() == 3).await,
-        "{}",
+        within(60, || {
+            hung_up.load(std::sync::atomic::Ordering::SeqCst) && upstream.seen().len() == 3
+        })
+        .await,
+        "expected the stalled response to close and three requests, saw {}",
         upstream.seen().len()
     );
+    let seen = upstream.seen();
+    let first_sent = content(&body(&seen, 0));
+    assert_eq!(
+        first_sent,
+        content(&body(&seen, 1)),
+        "retry the first still"
+    );
+    assert_ne!(first_sent, content(&body(&seen, 2)), "then send the second");
     let done = || async {
         let shown = core.print_camera_pictures(&job).await.unwrap();
         shown.stills.iter().filter(|s| s.look.is_some()).count() == 2

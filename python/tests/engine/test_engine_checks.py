@@ -452,7 +452,9 @@ def test_small_features_depend_on_the_nozzle_in_the_request():
 
 def test_parts_do_not_intersect():
     apart = make_env({"a": Box(10, 10, 10), "b": Pos(30, 0, 0) * Box(10, 10, 10)}, mesh=False)
-    assert parts_do_not_intersect(apart).status == "pass"
+    static = parts_do_not_intersect(apart)
+    assert static.status == "pass" and static.data["scope"] == "assembled_pose"
+    assert "Motion is unverified" in static.message
     touching = make_env({"a": Box(10, 10, 10), "b": Pos(10, 0, 0) * Box(10, 10, 10)}, mesh=False)
     assert parts_do_not_intersect(touching).status == "pass"
     overlapping = make_env(
@@ -539,6 +541,17 @@ def test_check_results_serialise_with_rounded_numbers():
     result = one(valid_solid, Box(1 / 3, 1, 1), mesh=False).to_json()
     assert set(result) == {"id", "status", "severity", "message", "part", "data"}
     assert result["data"]["volume"] == 0.3333
+
+
+@pytest.mark.parametrize("volume", [float("nan"), float("inf"), -200])
+def test_invalid_volume_cannot_hide_a_collision(monkeypatch, volume):
+    from types import SimpleNamespace
+
+    env = make_env({"a": Box(10, 10, 10), "b": Pos(5, 0, 0) * Box(10, 10, 10)}, mesh=False)
+    components = [SimpleNamespace(volume=200), SimpleNamespace(volume=volume)]
+    monkeypatch.setattr(type(env.parts[0].shape), "intersect", lambda *args: components)
+    result = parts_do_not_intersect(env)
+    assert has_blocking_failure([result]) and result.data["could_not_run"] is True
 
 
 def test_two_parts_whose_overlap_cannot_be_computed_hold_the_version_back(monkeypatch):

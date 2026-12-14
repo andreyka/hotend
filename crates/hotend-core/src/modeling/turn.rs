@@ -315,7 +315,7 @@ pub(crate) fn target_summary(row: &CheckResult) -> String {
         ),
         "keepout_box" => format!(" {} mm at {}", a["size"], a["center"]),
         "through_bore" => format!(
-            " diameter {} mm, length {} mm at {} along {}, tolerance +/-{} mm, position {} mm, minimum wall {} mm",
+            " dia {} length {} at {} axis {} +/-{} pos tol {} min wall {} mm",
             a["diameter"],
             a["length"],
             a["center"],
@@ -325,6 +325,13 @@ pub(crate) fn target_summary(row: &CheckResult) -> String {
             a["min_wall"]
         ),
         "wall_min" => format!(" {} mm", a["value"]),
+        // A named dimension is a target only. Older versions lack both fields.
+        "dimension" if a["value"].is_number() && a["tolerance"].is_number() => {
+            format!(
+                " target {} +/-{} mm (unverified)",
+                a["value"], a["tolerance"]
+            )
+        }
         _ => String::new(),
     };
     quoted(&format!(
@@ -378,10 +385,13 @@ fn check(
                     || maker.is_some_and(|m| m.replaces_requirement(old, next)))
         }) {
             return Err(conflict(format!(
-                "Keep requirement {} from version {version} ({}) on the same part, \
-                 with its original source and at least the same guarantee.",
+                "Keep requirement {} from version {version} ({}) on {} with its original source, \
+                 linked measurements and at least the same guarantee.",
                 quoted(id.as_str().unwrap_or_default()),
                 target_summary(old),
+                old.part
+                    .as_deref()
+                    .map_or_else(|| "the same parts".into(), quoted),
             )));
         }
     }

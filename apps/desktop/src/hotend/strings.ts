@@ -213,6 +213,7 @@ export const S = {
     changed: "Changed since the last slice.",
     previewsOutdated: "Sliced before Hotend drew plate previews.",
     fitsOne: "Fits on one plate.",
+    checkInsertion: "Check the insertion path.",
     fitsMany: (n: number, showing: number) => `Fits on ${n} plates. Showing plate ${showing}.`,
     slice: "Slice",
     sliced: (time: string, grams: string, rough: boolean) =>
@@ -578,8 +579,11 @@ export const S = {
       other: "STEP or 3MF export check failed",
       incomplete: "Export checks incomplete",
     },
-    collide: { pass: "Parts do not collide", other: "Parts collide", incomplete: "Part collision check incomplete" },
+    collide: { pass: "No unintended overlap in this position", other: "Parts overlap in this position", incomplete: "Part collision check incomplete" },
     fitIncomplete: "Part fit check incomplete",
+    insertionTitle: (pocket: string) => pocket ? `Check insertion · ${pocket}` : "Check insertion",
+    insertionLip: "The model has clearance once seated. Straight insertion is blocked without flex. Test the retaining lip with a fit gauge.",
+    insertionFrame: "The model has clearance once seated. Straight insertion is blocked even with the frame off. Check the assembly sequence.",
     card: {
       pass: (card: string) => `${card}: goes together, gaps as drawn`,
       off: (card: string) => `${card}: a gap is off`,

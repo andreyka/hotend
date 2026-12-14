@@ -1366,14 +1366,21 @@ class PocketReport:
             return f"{what} is not proven: " + "; ".join(self.problems) + "."
         target, drawn = pocket.clearance.target, pocket.offset
         if pocket.drawn_as != "stretch":
-            said = (f"{what} keeps {target:.2f} mm free all round once printed (drawn "
+            said = (f"{what} targets {target:.2f} mm of printed clearance per side (drawn "
                     f"{drawn:.2f} mm larger per side plus {100 * pocket.shrink:.1f} % for "
                     "shrinkage, from the fit resolver)")
         else:
-            said = (f"{what} prints {-target:.2f} mm smaller per side than the thing (from "
+            said = (f"{what} is designed to print {-target:.2f} mm smaller per side (from "
                     "the fit resolver) and is nowhere tighter")
+        # Put unresolved entry ahead of the offsets so it survives short check summaries.
+        held = self.data.get("held") or {}
+        if (self.data.get("clearance_proven") is True and self.data.get("path_clear") is False
+                and not self.data.get("goes_on") and held.get("way") == "spring_cuts"
+                and (held.get("bound") or {}).get("state") == "not_decided"):
+            said = ("The seated part clears in CAD. Straight insertion is blocked. "
+                    "Test the spring lip before printing the whole part. " + said)
         if self.data.get("path_clear"):
-            said += f", and the thing goes in and out along {_direction_words(pocket.direction)}"
+            said += f". In CAD the part goes in and out along {_direction_words(pocket.direction)}"
             if pocket.removable:
                 said += f" once {', '.join(repr(p) for p in pocket.removable)} is off"
         if self.data.get("grip_coverage") is not None:

@@ -8,13 +8,14 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CoreContext, HostProvider } from "@/host/core-context";
-import type { CoreClient, PrintJob, PrintReview, SliceOutcome } from "@/lib/core";
+import type { CheckResult, CoreClient, PrintJob, PrintReview, SliceOutcome, Value } from "@/lib/core";
 import { HotendProvider, useHotend, useHotendStore } from "@/hotend/context";
 import { PreparePanel } from "@/hotend/inspector/PreparePanel";
 import { PrintPanel } from "@/hotend/inspector/PrintPanel";
+import { proofOf } from "@/hotend/proof";
 import { createHotendStore, testPieceOf, type HotendState, type HotendStore } from "@/hotend/store";
 import { lowerFirst, S } from "@/hotend/strings";
-import { prepareVerdict, stageMarks, type VerdictInput } from "@/hotend/verdict";
+import { measurementAdvice, prepareAdvice, prepareVerdict, stageMarks, type VerdictInput } from "@/hotend/verdict";
 
 import { cableBoxClient, PROJECT, settled, v2 } from "./cable-box";
 
@@ -236,6 +237,17 @@ const review = (piece: boolean, note: string | null = null): PrintReview =>
     test_piece: piece ? { piece: OFFER.piece, share_of_full_time: 0.26, note } : null,
   }) as unknown as PrintReview;
 
+const pocket = (data: Record<string, Value> = {}, status: CheckResult["status"] = "warn"): CheckResult => ({
+  id: "reference_fit", status, severity: "error", part: null,
+  message: "The spring bend is uncertain at the tightest gap.",
+  data: {
+    kind: "pocket", pocket: "phone_case", reference: "phone", fit_class: "hold",
+    clearance_proven: true, path_clear: false, direction: [0, 0, 1], blocked: [{ part: "case", volume: 433 }],
+    held: { way: "spring_cuts", bound: { state: "not_decided", ok: null } },
+    ...data,
+  },
+});
+
 describe("the whole design in Prepare", () => {
   const reports = ["width", "depth", "cable"].map((name) => ({
     guess: { name, label: name }, version: 2, delivery: "export_to_folder", day: "2026-12-01",
@@ -259,12 +271,64 @@ describe("the whole design in Prepare", () => {
     expect(stageMarks(state()).prepare).toBe("done");
   });
 
-  it("keeps a physical shortfall ahead of guesses without disabling Slice", async () => {
+  it("distinguishes seated clearance from insertion and links to the one Fit note ahead of a measurement", async () => {
+    const result = { ...v2.result, checks: [...(v2.result.checks ?? []), pocket()] };
+    const proof = proofOf(result);
+    expect(proof.notes).toBe(proofOf(v2.result).notes + 1);
+    expect(measurementAdvice(proof)?.param).toBe("width");
+    const advice = prepareAdvice(proof);
+    expect(advice).toMatchObject({ icon: "note", param: null });
+    const lines = proof.groups.flatMap((group) => group.lines).filter((line) => line.key === advice?.line);
+    expect(lines).toMatchObject([{
+      group: "fit", title: "Check insertion · phone case", summary: S.proof.insertionLip,
+      entries: [{ message: pocket().message, status: "warn" }],
+    }]);
+
+    const store = await open(<PreparePanel />, { results: { 2: result }, preparation: plates() });
+    const state = () => ({ ...store.getState(), canTalk: true, now: 1_000_000 });
+    const box = screen.getByTestId("prepare-advice");
+    expect(box.textContent).toContain("clearance once seated");
+    expect(box.textContent).toContain("Straight insertion is blocked without flex");
+    expect(box.textContent).toContain("Test the retaining lip");
+    expect(screen.getByRole("link", { name: "Review in Design" }).getAttribute("href")).toBe(`/hotend/p/${PROJECT}/design`);
+    expect(prepareVerdict(state())).toMatchObject({ icon: "note", primary: { action: { do: "slice" } } });
+    expect(stageMarks(state()).prepare).toBe("attention");
+    // Measuring the other sizes doesn't prove the spring action.
+    act(() => store.setState({ proven: { 2: reports } }));
+    expect(prepareVerdict(state())?.sentence).toBe("Fits on one plate. Check the insertion path.");
+    act(() => store.setState({ slice: slice({ offer: OFFER }) }));
+    expect(stageMarks(state()).prepare).toBe("attention");
+    expect(prepareVerdict(state())).toMatchObject({ icon: "note", quiet: { action: { do: "test-piece" } } });
+    act(() => store.setState({ slice: slice({ piece: true }) }));
+    expect(screen.queryByTestId("prepare-advice")).toBeNull();
+  });
+
+  it("keeps the measured obstruction distinct from the lip when a removable frame is off", () => {
+    const check = pocket({ held: { way: "split_frame" }, removable: ["rim"] });
+    expect(prepareAdvice(proofOf({ ...v2.result, checks: [check] }))?.text).toBe(S.proof.insertionFrame);
+  });
+
+  it("does not infer a blocked insertion from an unknown path, an unrelated warning, or a confirmed alternative", () => {
+    for (const check of [
+      pocket({}, "pass"), pocket({}, "skipped"), pocket({}, "fail"), pocket({ could_not_run: true }),
+      pocket({ kind: "provenance" }), pocket({ fit_class: "slide" }), pocket({ clearance_proven: false }),
+      pocket({ path_clear: null }), pocket({ path_clear: true, held: { way: "split_frame" } }),
+      pocket({ verified: true }), pocket({ proven: true }), pocket({ goes_on: "goes on by flexing" }),
+      pocket({ held: { way: "spring_cuts", bound: { ok: true } } }),
+      pocket({ held: { way: "stretch", bound: { state: "passes" } } }),
+    ]) {
+      const result = { ...v2.result, checks: [...(v2.result.checks ?? []), check] };
+      expect(prepareAdvice(proofOf(result))?.icon, JSON.stringify(check)).toBe("question");
+    }
+  });
+
+  it("keeps a physical shortfall ahead of insertion and guesses without disabling Slice", async () => {
     const checks = (v2.result.checks ?? []).map((check) =>
       check.id === "contract" && (check.data as { requirement?: string }).requirement === "holds_power_strip"
         ? { ...check, data: { ...(check.data as object), met: false, fits_at_most: { x: 114, y: 54, z: 0 } } }
         : check,
     );
+    checks.push(pocket());
     const store = await open(<PreparePanel />, { preparation: plates(), results: { 2: { ...v2.result, checks } } });
     expect(screen.getByTestId("prepare-advice").textContent).toContain("114 × 54 mm free, 120 × 60 mm needed");
     expect(screen.getByRole("link", { name: "Review in Design" })).toBeTruthy();

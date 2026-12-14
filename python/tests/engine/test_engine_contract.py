@@ -352,6 +352,8 @@ def test_a_guessed_dimension_says_what_to_measure_before_it_says_not_checkable()
     assert question["guessed_params"] == ["cam_w"]
     assert row.status == "warn" and row.data["not_checkable"] is True
     assert row.data["note"] == "width of the bump"
+    assert row.data["met"] is None
+    assert row.data["value"] == 60.0 and row.data["tolerance"] == 0.1
     # The message leads with the question; "not checkable" and the reason come after.
     assert row.message.startswith(question["text"] + " Not checkable: ")
     assert row.data["reason"] in row.message

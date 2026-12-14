@@ -24,6 +24,8 @@ export type ProofLine = {
   icon: ProofIcon;
   /** At least one applicable check could not give an answer. */
   incomplete?: boolean;
+  /** Room when seated, but no confirmed way past a holding pocket's rim. */
+  checkInsertion?: boolean;
   /** The window's fixed sentence for a requirement that rests on a guess. */
   fixed: string | null;
   /** What the line found, in the window's words and the result's numbers; null when the title says it all. */
@@ -459,6 +461,32 @@ function fitLines(results: readonly CheckResult[]): ProofLine[] {
 }
 
 /**
+ * The pocket sweep is rigid. A retaining lip can obstruct it deliberately.
+ * Match use_contract._way_out: checked springs or stretch answer the question,
+ * and the sweep for a split frame already excludes the removable parts.
+ * A verified device outline or a good seated clearance only answers size.
+ */
+function insertionLine(check: CheckResult, key: string): ProofLine | null {
+  const data = record(check.data);
+  if (
+    check.status !== "warn" || incomplete(check) || data.kind !== "pocket" || data.fit_class !== "hold" ||
+    data.clearance_proven !== true || data.path_clear !== false || data.proven === true || data.verified === true ||
+    data.goes_on === true || text(data.goes_on).trim()
+  ) return null;
+  const held = record(data.held);
+  const bound = record(held.bound);
+  if ((held.way === "spring_cuts" || held.way === "stretch") && (bound.ok === true || bound.state === "passes")) return null;
+
+  const pocket = oneLine(partWords(text(data.pocket) || text(data.reference)), 40);
+  const title = S.proof.insertionTitle(pocket);
+  return {
+    ...plainLine(key, "fit", [check], { pass: title, other: title, incomplete: S.proof.fitIncomplete }),
+    checkInsertion: true,
+    summary: held.way === "split_frame" ? S.proof.insertionFrame : S.proof.insertionLip,
+  };
+}
+
+/**
  * A bought device's numbers that nobody verified (`reference_fit`, `data.kind` provenance):
  * one "?" line per question its data asks, to measure, never a note. Null for any other
  * result, which keeps its plain line.
@@ -749,13 +777,21 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
   checks
     .filter((check) => !KNOWN.has(check.id))
     .forEach((check, index) => {
-      const asked = check.id === "reference_fit" ? deviceQuestionLines(check) : null;
-      if (asked) {
-        fit.push(...asked.map((line) => provenLine(line, proven)));
-        return;
+      const key = `other:${check.id}:${index}`;
+      if (check.id === "reference_fit") {
+        const asked = deviceQuestionLines(check);
+        if (asked) {
+          fit.push(...asked.map((line) => provenLine(line, proven)));
+          return;
+        }
+        const insertion = insertionLine(check, key);
+        if (insertion) {
+          fit.push(insertion);
+          return;
+        }
       }
       const title = firstSentence(readable(check.message));
-      prints.push(plainLine(`other:${check.id}:${index}`, "prints", [check], {
+      prints.push(plainLine(key, "prints", [check], {
         pass: title, other: title, incomplete: S.proof.incompleteTitle(cardWords(check.id)),
       }));
     });
