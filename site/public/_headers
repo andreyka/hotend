@@ -10,3 +10,5 @@
   Content-Disposition: attachment; filename="bearing.py"
 /assets/bearing-mount.step
   Content-Disposition: attachment; filename="bearing-mount.step"
+/benchmarks/*
+  Cache-Control: public, max-age=0, must-revalidate, no-transform

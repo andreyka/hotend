@@ -1,0 +1,248 @@
+[
+  {
+    "name": "nominal",
+    "params": {
+      "bar": 25.0,
+      "length": 130.0,
+      "rise": 4.0,
+      "scoop": 11.0,
+      "thick": 10.0,
+      "wall": 2.2,
+      "width": 80.0
+    },
+    "status": "ok",
+    "requirements": {
+      "body_room": true,
+      "insertion": true,
+      "camera": true,
+      "shell": true
+    },
+    "warnings": [
+      "fit_pairs"
+    ],
+    "size_mm": [
+      85.72,
+      135.72,
+      12.6
+    ],
+    "volume_mm3": 25259.041,
+    "body_collision_mm3": 0,
+    "camera_collision_mm3": 0,
+    "step_probe": {
+      "probe": "phone_case",
+      "passed": true,
+      "why": "supported 130 x 80 x 10 mm phone at z=1.60, clear 25 x 80 x 4 mm camera relief at a short end"
+    }
+  },
+  {
+    "name": "wall1.8_scoop8",
+    "params": {
+      "bar": 25.0,
+      "length": 130.0,
+      "rise": 4.0,
+      "scoop": 8.0,
+      "thick": 10.0,
+      "wall": 1.8,
+      "width": 80.0
+    },
+    "status": "ok",
+    "requirements": {
+      "body_room": true,
+      "insertion": true,
+      "camera": true,
+      "shell": true
+    },
+    "warnings": [
+      "fit_pairs"
+    ],
+    "size_mm": [
+      84.92,
+      134.92,
+      12.6
+    ],
+    "volume_mm3": 23150.341,
+    "body_collision_mm3": 0,
+    "camera_collision_mm3": 0,
+    "step_probe": {
+      "probe": "phone_case",
+      "passed": true,
+      "why": "supported 130 x 80 x 10 mm phone at z=1.60, clear 25 x 80 x 4 mm camera relief at a short end"
+    }
+  },
+  {
+    "name": "wall1.8_scoop15",
+    "params": {
+      "bar": 25.0,
+      "length": 130.0,
+      "rise": 4.0,
+      "scoop": 15.0,
+      "thick": 10.0,
+      "wall": 1.8,
+      "width": 80.0
+    },
+    "status": "ok",
+    "requirements": {
+      "body_room": true,
+      "insertion": true,
+      "camera": true,
+      "shell": true
+    },
+    "warnings": [
+      "fit_pairs"
+    ],
+    "size_mm": [
+      84.92,
+      134.92,
+      12.6
+    ],
+    "volume_mm3": 23065.962,
+    "body_collision_mm3": 0,
+    "camera_collision_mm3": 0,
+    "step_probe": {
+      "probe": "phone_case",
+      "passed": true,
+      "why": "supported 130 x 80 x 10 mm phone at z=1.60, clear 25 x 80 x 4 mm camera relief at a short end"
+    }
+  },
+  {
+    "name": "wall3.0_scoop8",
+    "params": {
+      "bar": 25.0,
+      "length": 130.0,
+      "rise": 4.0,
+      "scoop": 8.0,
+      "thick": 10.0,
+      "wall": 3.0,
+      "width": 80.0
+    },
+    "status": "ok",
+    "requirements": {
+      "body_room": true,
+      "insertion": true,
+      "camera": true,
+      "shell": true
+    },
+    "warnings": [
+      "fit_pairs"
+    ],
+    "size_mm": [
+      87.32,
+      137.32,
+      12.6
+    ],
+    "volume_mm3": 29661.426,
+    "body_collision_mm3": 0,
+    "camera_collision_mm3": 0,
+    "step_probe": {
+      "probe": "phone_case",
+      "passed": true,
+      "why": "supported 130 x 80 x 10 mm phone at z=1.60, clear 25 x 80 x 4 mm camera relief at a short end"
+    }
+  },
+  {
+    "name": "wall3.0_scoop15",
+    "params": {
+      "bar": 25.0,
+      "length": 130.0,
+      "rise": 4.0,
+      "scoop": 15.0,
+      "thick": 10.0,
+      "wall": 3.0,
+      "width": 80.0
+    },
+    "status": "ok",
+    "requirements": {
+      "body_room": true,
+      "insertion": true,
+      "camera": true,
+      "shell": true
+    },
+    "warnings": [
+      "fit_pairs"
+    ],
+    "size_mm": [
+      87.32,
+      137.32,
+      12.6
+    ],
+    "volume_mm3": 29520.032,
+    "body_collision_mm3": 0,
+    "camera_collision_mm3": 0,
+    "step_probe": {
+      "probe": "phone_case",
+      "passed": true,
+      "why": "supported 130 x 80 x 10 mm phone at z=1.60, clear 25 x 80 x 4 mm camera relief at a short end"
+    }
+  },
+  {
+    "name": "bar_shifted_4mm",
+    "params": {
+      "bar": 25.0,
+      "length": 130.0,
+      "rise": 4.0,
+      "scoop": 11.0,
+      "thick": 10.0,
+      "wall": 2.2,
+      "width": 80.0
+    },
+    "status": "check_error",
+    "requirements": {
+      "body_room": true,
+      "insertion": true,
+      "camera": false,
+      "shell": true
+    },
+    "warnings": [
+      "fit_pairs"
+    ],
+    "size_mm": [
+      85.72,
+      135.72,
+      12.6
+    ],
+    "volume_mm3": 25259.041,
+    "body_collision_mm3": 0,
+    "camera_collision_mm3": 427.52,
+    "step_probe": {
+      "probe": "phone_case",
+      "passed": false,
+      "why": "no supported 130 x 80 x 10 mm seat with a 25 x 80 x 4 mm camera relief at the end"
+    }
+  },
+  {
+    "name": "corner_r5",
+    "params": {
+      "bar": 25.0,
+      "length": 130.0,
+      "rise": 4.0,
+      "scoop": 11.0,
+      "thick": 10.0,
+      "wall": 2.2,
+      "width": 80.0
+    },
+    "status": "check_error",
+    "requirements": {
+      "body_room": false,
+      "insertion": false,
+      "camera": true,
+      "shell": true
+    },
+    "warnings": [
+      "overhangs",
+      "fit_pairs"
+    ],
+    "size_mm": [
+      85.72,
+      135.72,
+      12.6
+    ],
+    "volume_mm3": 25480.447,
+    "body_collision_mm3": 53.811884,
+    "camera_collision_mm3": 0,
+    "step_probe": {
+      "probe": "phone_case",
+      "passed": false,
+      "why": "no supported 130 x 80 x 10 mm seat with a 25 x 80 x 4 mm camera relief at the end"
+    }
+  }
+]

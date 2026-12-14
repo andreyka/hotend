@@ -1,0 +1,8 @@
+{
+  "placement": "centered, long axis Y, back rests on z=1.2 mm",
+  "units": "cubic mm",
+  "body_square": 98.272939,
+  "body_round": 0,
+  "camera_offset_0": 5.896376,
+  "camera_offset_6.0": 0
+}

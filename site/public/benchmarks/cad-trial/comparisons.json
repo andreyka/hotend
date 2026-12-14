@@ -1,0 +1,138 @@
+{
+  "plate_100x60x12_slot_8_hole": {
+    "change": "inner_x=17 mm",
+    "analytic_mm3": 62456.49592094762,
+    "nominal": {
+      "passed": true,
+      "why": "within both tolerances",
+      "iou": 0.9999999999999977,
+      "missing_mm3": 1.4551915228366852e-10,
+      "extra_mm3": 0.0,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    },
+    "edited": {
+      "passed": true,
+      "why": "within both tolerances",
+      "iou": 0.9999999999999977,
+      "missing_mm3": 1.4551915228366852e-10,
+      "extra_mm3": 0.0,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    },
+    "wrong_pattern": {
+      "passed": false,
+      "why": "826.512 mm3 missing and 826.512 mm3 extra",
+      "iou": 0.9738788550174529,
+      "missing_mm3": 826.5123165517944,
+      "extra_mm3": 826.5123165516488,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    }
+  },
+  "step_block_60_40_30_4_hole": {
+    "change": "hole_x=16 mm",
+    "analytic_mm3": 37738.05328941535,
+    "nominal": {
+      "passed": true,
+      "why": "within both tolerances",
+      "iou": 1.0,
+      "missing_mm3": 0.0,
+      "extra_mm3": 0.0,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    },
+    "edited": {
+      "passed": true,
+      "why": "within both tolerances",
+      "iou": 1.0,
+      "missing_mm3": 0.0,
+      "extra_mm3": 0.0,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    },
+    "wrong_pattern": {
+      "passed": false,
+      "why": "477.768 mm3 missing and 477.768 mm3 extra",
+      "iou": 0.9749963023710067,
+      "missing_mm3": 477.7684254003834,
+      "extra_mm3": 477.76842540037615,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    }
+  },
+  "flange_40_24_h20_bolt4": {
+    "change": "bolt_circle=32 mm",
+    "analytic_mm3": 12591.50335558789,
+    "nominal": {
+      "passed": true,
+      "why": "within both tolerances",
+      "iou": 1.0,
+      "missing_mm3": 0.0,
+      "extra_mm3": 0.0,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    },
+    "edited": {
+      "passed": true,
+      "why": "within both tolerances",
+      "iou": 1.0,
+      "missing_mm3": 0.0,
+      "extra_mm3": 0.0,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    },
+    "wrong_pattern": {
+      "passed": false,
+      "why": "158.927 mm3 missing and 158.927 mm3 extra",
+      "iou": 0.9750711407150678,
+      "missing_mm3": 158.92684008514698,
+      "extra_mm3": 158.9268400851488,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    }
+  },
+  "ring_50_30_h12_6_bolt4_pcd40": {
+    "change": "bolt_circle=38 mm",
+    "analytic_mm3": 14174.866052997146,
+    "nominal": {
+      "passed": true,
+      "why": "within both tolerances",
+      "iou": 1.0,
+      "missing_mm3": 0.0,
+      "extra_mm3": 0.0,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    },
+    "edited": {
+      "passed": true,
+      "why": "within both tolerances",
+      "iou": 1.0,
+      "missing_mm3": 0.0,
+      "extra_mm3": 0.0,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    },
+    "wrong_pattern": {
+      "passed": false,
+      "why": "284.971 mm3 missing and 284.971 mm3 extra",
+      "iou": 0.9605844489258749,
+      "missing_mm3": 284.9712274250214,
+      "extra_mm3": 284.9712274250214,
+      "max_bound_error_mm": 0.0,
+      "reference_solids": 1,
+      "candidate_solids": 1
+    }
+  }
+}

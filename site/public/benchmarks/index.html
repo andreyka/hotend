@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CAD benchmark results · Hotend</title>
+  <meta name="description" content="Inspect Hotend's eleven CAD designs, individual test results, STEP downloads and independent geometry checks.">
+  <link rel="canonical" href="https://hotend.dev/benchmarks/">
+  <link rel="icon" href="/favicon.svg">
+  <meta property="og:image" content="https://hotend.dev/benchmarks/gallery-preview.png">
+  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="benchmarks.css">
+</head>
+<body id="top">
+<a class="skip" href="#results">Skip to results</a>
+<header class="mast"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Hotend home"><img width="38" height="38" src="/favicon.svg" alt=""><span>hotend</span></a>
+<nav aria-label="Results"><a href="#results">Results</a><a href="#trials">Geometry</a><a href="#method">Method</a></nav>
+<a class="github" href="https://github.com/andreyka/hotend/tree/29b413c5dca9696c5b42418474d7923569c41922/benchmarks/geometry">Test code ↗</a>
+</div></header>
+<main class="wrap">
+<section class="intro-bench" aria-labelledby="headline">
+<div><div class="stamp"><i></i> Hotend 0.1.1 &nbsp; / &nbsp; 13 Dec 2026</div>
+<h1 id="headline">CAD benchmarks<span>.</span></h1>
+<p>All eleven designs built. Ten passed their shape checks. None passed every step from the original request to a print proposal ready for review.</p>
+<a class="cta" href="gallery/">Inspect all 11 models <span>↗</span></a></div>
+<a class="sample" href="gallery/#board_enclosure">
+<img src="gallery-preview.png" width="834" height="482" alt="Inspect the two-part circuit board enclosure with a screw-mounted lid">
+<span>10 / 11 &nbsp; · &nbsp; Board enclosure <b>View in 3D ↗</b></span></a></section>
+<dl class="scoreboard">
+<div><dt>Built and placed</dt><dd>11<span>/11</span></dd></div>
+<div><dt>Shape passed</dt><dd>10<span>/11</span></dd></div>
+<div><dt>Requirements passed</dt><dd>5<span>/11</span></dd></div>
+<div><dt>Complete workflow</dt><dd>0<span>/11</span></dd></div>
+</dl>
+<section class="block" id="results">
+<div class="stamp">01 &nbsp; / &nbsp; Paid baseline</div>
+<h2>Results by design</h2>
+<p class="lede">Eight cases ended without a pending print proposal. Six missed a requirement check. The failures overlap. Select a design to inspect its geometry and download its STEP file.</p>
+<table><caption class="sr">Eleven paid results with per-case criteria and estimated cost</caption>
+<thead><tr><th scope="col">Design</th><th scope="col">Shape</th><th scope="col">Requirements</th><th scope="col">Review queued</th><th scope="col">Cost</th></tr></thead>
+<tbody>
+<tr id="coaster"><th scope="row"><a href="gallery/#coaster"><span>01</span>Mug coaster</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$1.38</td></tr>
+<tr id="pen_cup"><th scope="row"><a href="gallery/#pen_cup"><span>02</span>Hexagonal pen cup</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$1.86</td></tr>
+<tr id="drawer_tray"><th scope="row"><a href="gallery/#drawer_tray"><span>03</span>Drawer organizer</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="yes">Yes</span></td><td>$2.04</td></tr>
+<tr id="phone_stand"><th scope="row"><a href="gallery/#phone_stand"><span>04</span>Phone stand</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$2.64</td></tr>
+<tr id="battery_tray"><th scope="row"><a href="gallery/#battery_tray"><span>05</span>AA battery tray</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="yes">Yes</span></td><td>$1.51</td></tr>
+<tr id="headphone_hook"><th scope="row"><a href="gallery/#headphone_hook"><span>06</span>Headphone hook</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$4.10</td></tr>
+<tr id="steamer_basket"><th scope="row"><a href="gallery/#steamer_basket"><span>07</span>Steamer basket</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$2.40</td></tr>
+<tr id="phone_case"><th scope="row"><a href="gallery/#phone_case"><span>08</span>Phone case</a></th><td data-field="Shape"><span class="no">Fail</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$3.54</td></tr>
+<tr id="snap_box"><th scope="row"><a href="gallery/#snap_box"><span>09</span>Snap box</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$2.66</td></tr>
+<tr id="board_enclosure"><th scope="row"><a href="gallery/#board_enclosure"><span>10</span>Board enclosure</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$3.55</td></tr>
+<tr id="hooked_box"><th scope="row"><a href="gallery/#hooked_box"><span>11</span>Hooked box</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="yes">Yes</span></td><td>$3.00</td></tr>
+</tbody></table>
+<div class="rowend"><a href="results.json" download>Download all criteria (JSON) ↓</a><span>165 calls &nbsp; · &nbsp; $28.70 estimated total</span></div>
+<details class="explain"><summary>Where the original scoring fell short</summary>
+<p>The coaster held the specified 82 mm disc, but the grader also expected an 82 mm square cavity. It credited the shape and rejected the requirement. For the phone case, the brief left out the corner radii and camera offset. The original geometry interfered with a square-cornered phone and flush camera bar. A rounded body with an inset camera cleared it.</p>
+<p>We kept the original scores. The newer protocol supplies more dimensions and changes some checks. A fresh run is needed for that version.</p></details>
+</section>
+<section id="trials" class="block">
+<div class="stamp">02 &nbsp; / &nbsp; Development tests</div><h2>Can the engine catch a bad fit?</h2>
+<p class="lede">These separate, hand-authored trials test the geometry engine. They do not measure an AI model's success rate or count as an official CAD benchmark run.</p>
+<div class="experiments"><a href="parameters/">
+<img src="parameters-preview.png" width="834" height="488" loading="lazy" alt="Slotted plate with the material differences around four moved holes highlighted">
+<h3>Moving the holes <span>↗</span></h3>
+<p>Four parts and four edits matched independent STEP references. Comparing each edit to its original caught all four wrong hole patterns despite unchanged volume and outer dimensions.</p></a>
+<a href="clearance/"><img src="clearance-preview.png" width="834" height="482" loading="lazy" alt="Phone shell with areas of interference shown in red">
+<h3>Clearing the camera <span>↗</span></h3>
+<p>Five settings of a separate fit gauge cleared the phone. A window shifted by 4 mm and an oversized corner radius both produced detectable collisions.</p></a></div>
+<p class="slicing">Bambu Studio sliced all eight parts and the nominal fit gauge in local tests. No physical prints were made. Fit, strength and surface finish remain unverified.</p></section>
+<section class="block methodology" id="method">
+<div><div class="stamp">03 &nbsp; / &nbsp; Method</div><h2>How we scored it</h2>
+<a href="https://github.com/andreyka/hotend/blob/v0.1.1/python/hotend_agent/EVALS.md">Read the v0.1.1 protocol ↗</a></div>
+<div><p>Hotend 0.1.1 used Claude Fable 5.2 with automatic review off. Each project started fresh. Three messages described the part, supplied dimensions and requested a simulated print proposal. Each message allowed 24 model requests.</p>
+<p>Scorer v2 required every applicable criterion to pass. Shape checks used task-specific geometry. Requirement checks looked for evidence of the requested measurements. The full workflow also checked assumptions, joints, plate layout and whether a review-only job was pending.</p>
+<p>The paid run used a stand-in slicer. No job was confirmed. Cost estimates reflect recorded usage including cached input. Per-case figures are rounded.</p>
+<p>Development checks used <a href="https://github.com/CAD-bench/cad-bench/tree/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset">four public CAD-bench briefs</a> with separately constructed reference geometry. The limits were 0.01 mm for bounds and 0.01 mm³ each for missing and extra material. <a href="https://github.com/andreyka/hotend/tree/29b413c5dca9696c5b42418474d7923569c41922/benchmarks/geometry">Reproduce the checks ↗</a></p></div>
+</section></main>
+<footer><div class="wrap foot"><a href="/">← Hotend home</a><a href="gallery/">Model gallery</a><a href="#top">Back to top ↑</a></div></footer>
+</body></html>

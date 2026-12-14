@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hotend · Model gallery</title>
+<link rel="stylesheet" href="viewer.css"><link rel="icon" href="/favicon.svg"><link rel="canonical" href="https://hotend.dev/benchmarks/gallery/"></head>
+<body><main>
+<header><a class="home" href="/" aria-label="Hotend home"><b>hotend<span>.</span></b></a><a href="/benchmarks/">Benchmark results ↗</a></header>
+<div class="lead">Hotend 0.1.1 &nbsp; / &nbsp; Paid baseline &nbsp; / &nbsp; 13 Dec 2026</div>
+<h1>Eleven designs, as built</h1>
+<p>Select any final STEP model to inspect it. All eleven built, ten met the shape criteria, and none passed the complete workflow.</p>
+<nav aria-label="Choose a model" id="models"></nav>
+<div class="panel"><div class="stage">
+<canvas id="view" tabindex="0" aria-label="3D CAD viewer. Use arrows to rotate, plus and minus to zoom."></canvas>
+<div id="fallback" hidden>WebGL is unavailable. Download the STEP files to inspect the models.</div>
+<div class="actions"><button id="iso">Isometric</button><button id="topview">Top</button><button id="base">Side</button><button id="reset">Reset</button></div>
+<div class="tools"><label id="lid" hidden><input type="checkbox" id="showPhone"> Hide lid</label><span id="seq"></span><span class="tip">Drag to rotate · Scroll to zoom</span></div></div>
+<aside aria-live="polite"><div id="signal"></div><h2 id="name"></h2><p id="description"></p>
+<dl><div class="row"><dt>Size, mm</dt><dd id="size"></dd></div>
+<div class="row"><dt>Solid volume</dt><dd id="volume"></dd></div>
+<div class="row"><dt>Contract</dt><dd id="contract"></dd></div>
+<div class="row"><dt>Estimated cost</dt><dd id="cost"></dd></div></dl>
+<p id="extra"></p><a id="dl" href="#" download>Download STEP ↓</a></aside></div>
+<div class="legend"><span class="swatch-41668b">Body</span><span class="swatch-d18342">Lid</span> <a id="clearance" href="/benchmarks/clearance/">Inspect phone-case interference in 3D ↗</a><a href="/benchmarks/parameters/">Compare hole locations ↗</a></div>
+<section class="details"><div><h2>Dimensions supplied</h2><p id="facts"></p><a id="audit" href="/benchmarks/">See this case's results ↗</a></div>
+<div><h2>What these models show</h2><p>These are unmodified paid outputs. Geometry was reloaded from each STEP export. Shape and contract verdicts use the original scoring rules. The plates were simulated and the designs have no physical fit or strength validation.</p>
+<a href="/benchmarks/baseline-step/index.json">Export manifest</a><a href="/benchmarks/results.json">Results JSON</a></div></section></main>
+<script src="viewer.js" defer></script></body></html>

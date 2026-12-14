@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hotend · Camera clearance study</title>
+<link rel="stylesheet" href="viewer.css"><link rel="icon" href="/favicon.svg"><link rel="canonical" href="https://hotend.dev/benchmarks/clearance/"></head>
+<body><main>
+<header><a class="home" href="/" aria-label="Hotend home"><b>hotend<span>.</span></b></a><a href="/benchmarks/">11-case baseline ↗</a></header>
+<div class="lead">CAD study &nbsp; / &nbsp; 08 &nbsp; / &nbsp; Phone case</div>
+<h1>Does the camera bar clear the shell?</h1>
+<p>Inspect the exported solids against a square-corner phone and a camera bar flush with its top edge.</p>
+<nav aria-label="Model"><button data-key="0">Paid baseline</button><button data-key="1">Revised gauge</button><button data-key="6">Window shifted 4 mm</button><button data-key="7">5 mm inner radius</button></nav>
+<div class="panel">
+<div class="stage">
+<canvas id="view" tabindex="0" aria-label="Interactive 3D CAD model. Use the arrow keys to rotate and plus and minus to zoom."></canvas>
+<p id="fallback" hidden>WebGL is unavailable. <a href="/benchmarks/iso.png">Open the rendered gauge</a></p>
+<div class="actions"><button id="iso">Isometric</button><button id="topview">Top</button><button id="base">Back</button><button id="reset">Reset</button></div>
+<div class="tools"><label><input type="checkbox" id="showPhone"> Show phone envelope</label><label><input type="checkbox" id="showHit" checked> Highlight interference</label><span class="tip">Drag to rotate · Scroll to zoom</span></div>
+</div>
+<aside aria-live="polite">
+<div id="signal"></div><h2 id="name"></h2><p id="description"></p>
+<dl>
+<div class="row"><dt>Body interference</dt><dd id="body"></dd></div>
+<div class="row"><dt>Camera interference</dt><dd id="bar"></dd></div>
+<div class="row"><dt>Combined</dt><dd id="sum"></dd></div></dl>
+<div id="choices"><label for="variant">Wall thickness · Finger scoop radius</label>
+<select id="variant"><option value="1">2.2 mm · 11 mm &nbsp; (nominal)</option><option value="2">1.8 mm · 8 mm</option><option value="3">1.8 mm · 15 mm</option><option value="4">3.0 mm · 8 mm</option><option value="5">3.0 mm · 15 mm</option></select><small>Five separately built and checked STEP exports. Each setting preserves the body and camera clearances.</small></div>
+<p id="extra"></p>
+</aside></div>
+<div class="legend"><span class="swatch-41668b">CAD solid</span><span class="swatch-44aaa3">Body and camera</span><span class="swatch-ed3529">Intersecting material, visible through walls</span></div>
+<section class="details"><div><h2>Measurement setup</h2><p>The 80 × 130 × 10 mm body sits on the inner floor, centered in plan. The 80 × 25 × 4 mm bar projects through the back. The original brief left corner radii and exact camera offset open. The original export also clears a rounded body with a 6 mm camera offset.</p>
+<a href="/benchmarks/phone-results.json">Original measurements</a><a href="/benchmarks/camera-gauge-results.json">Gauge measurements</a></div>
+<div><h2>What this test establishes</h2><p>Volumes come from intersections of the STEP solids. The display uses triangular meshes. The open gauge is a manually designed clearance test. Retention, protection, button access and physical fit need separate testing. It adds no points to the paid run.</p>
+<a href="/benchmarks/model.step" download="camera_gauge.step">Gauge STEP ↓</a><a href="https://github.com/andreyka/hotend/blob/29b413c5dca9696c5b42418474d7923569c41922/benchmarks/geometry/camera_gauge.py">Model source ↗</a><a href="/benchmarks/iso.png">Still image</a></div></section>
+</main><script src="viewer.js" defer></script></body></html>

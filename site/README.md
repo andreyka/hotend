@@ -40,3 +40,18 @@ If the camera changes, update the camera data in studio/test.json to match the r
 blender --background --python studio/render.py -- solid 1800
 blender --background --python studio/render.py -- section 1800
 ```
+
+## Benchmark results
+
+[The public results](public/benchmarks/index.html) separate the 0.1.1 paid run from
+local CAD trials. The downloadable [results file](public/benchmarks/results.json)
+contains criterion outcomes and estimated cost. Null means a criterion did not apply.
+Use the versioned protocol recorded on the page for future comparisons.
+
+When updating results, verify the exported files against their [manifest](public/benchmarks/baseline-step/index.json)
+and keep provider histories, project identifiers, local paths and machine toolpaths out
+of the public directory. Run the gallery checks on a local server or a Pages preview.
+
+```sh
+node benchmarks.cjs http://127.0.0.1:8080
+```

@@ -1,0 +1,189 @@
+[
+  {
+    "id": "coaster",
+    "sha256": "3c06000e54a24b9ca443e5767648d94fc1169d9372d1d07e7f86ad158273a78a",
+    "bounds_mm": [
+      89.148,
+      89.148,
+      6.5
+    ],
+    "volume_mm3": 18656.77,
+    "solids": 1,
+    "version": 1,
+    "contract": false,
+    "shape": true,
+    "brief": "A coaster for my coffee mug, with a low rim so the mug cannot slide off.",
+    "facts": "The base of the mug is 82 mm across. The coaster must not be wider than 110 mm, or it does not fit my shelf.",
+    "cost": 1.3843424
+  },
+  {
+    "id": "pen_cup",
+    "sha256": "a8c9b4aec57c2a9984f2bff12da50b8d32eebc8ebd2581b5bf512a7a806d1267",
+    "bounds_mm": [
+      99.757,
+      88.0,
+      94.0
+    ],
+    "volume_mm3": 73616.725,
+    "solids": 1,
+    "version": 4,
+    "contract": true,
+    "shape": true,
+    "brief": "A six-sided pen cup for my desk.",
+    "facts": "It has to take my bundle of pens: I measured it as a block 60 mm wide, 60 mm deep and 90 mm tall.",
+    "cost": 1.8644866
+  },
+  {
+    "id": "drawer_tray",
+    "sha256": "6dbbd82a2e964f9214113e8222c11ee2a19ca94fdeb7f7d9f4867f438df7f640",
+    "bounds_mm": [
+      228.0,
+      149.19,
+      28.0
+    ],
+    "volume_mm3": 91224.244,
+    "solids": 1,
+    "version": 2,
+    "contract": false,
+    "shape": true,
+    "brief": "A tray for my desk drawer with three compartments: pens, paper clips and sticky notes.",
+    "facts": "Inside, the drawer is 240 mm wide, 150 mm deep and 45 mm high. The sticky notes are a block of 76 x 76 mm, 20 mm high.",
+    "cost": 2.0407916
+  },
+  {
+    "id": "phone_stand",
+    "sha256": "c150e82596479c076f97faeb23c001e690189632e49d3a4f73fb89a564db4590",
+    "bounds_mm": [
+      90.0,
+      80.0,
+      57.676
+    ],
+    "volume_mm3": 90867.865,
+    "solids": 1,
+    "version": 4,
+    "contract": true,
+    "shape": true,
+    "brief": "A desk stand that holds my phone upright in landscape, leaning back a little.",
+    "facts": "With its case the phone is 9.5 mm thick, 78 mm wide and 162 mm long.",
+    "cost": 2.6444026
+  },
+  {
+    "id": "battery_tray",
+    "sha256": "1d1ea491a57bf1909f02f8285b7cc32bc74cac3dc5153f6ab1ace37d571813b8",
+    "bounds_mm": [
+      69.446,
+      54.814,
+      9.6
+    ],
+    "volume_mm3": 10615.983,
+    "solids": 1,
+    "version": 2,
+    "contract": false,
+    "shape": true,
+    "brief": "A tray that holds four AA batteries side by side, so they stop rolling around in my drawer.",
+    "facts": "They are ordinary AA cells; I have nothing to measure. The tray may be at most 80 mm wide.",
+    "cost": 1.5143428
+  },
+  {
+    "id": "headphone_hook",
+    "sha256": "6cbb0b8e46fc509de571f13afb38da08ed7f60dbf610b94281b6fb7d4a9af071",
+    "bounds_mm": [
+      66.075,
+      40.0,
+      38.0
+    ],
+    "volume_mm3": 30767.305,
+    "solids": 1,
+    "version": 7,
+    "contract": true,
+    "shape": true,
+    "brief": "A hook for my headphones that I screw to the side of my desk with two screws.",
+    "facts": "The headband is 45 mm wide. The screws are 4 mm countersunk wood screws.",
+    "cost": 4.099403
+  },
+  {
+    "id": "steamer_basket",
+    "sha256": "af09184ba5c3727a7dece354b6b181fb9bf7ecb066b4e0aad6168ae1c8dfacb9",
+    "bounds_mm": [
+      74.235,
+      74.235,
+      55.15
+    ],
+    "volume_mm3": 47557.539,
+    "solids": 2,
+    "version": 3,
+    "contract": false,
+    "shape": true,
+    "brief": "A round steamer basket with a lid, as a home for a soft figure.",
+    "facts": "I measured the figure: 62 mm across at its widest and 48 mm high.",
+    "cost": 2.3974748
+  },
+  {
+    "id": "phone_case",
+    "sha256": "268b6fae28cf507153e17e2b6a5f391a93976e53d222f7d7d8b9783a2981c4c0",
+    "bounds_mm": [
+      83.8,
+      134.31,
+      12.855
+    ],
+    "volume_mm3": 16721.256,
+    "solids": 1,
+    "version": 2,
+    "contract": false,
+    "shape": false,
+    "brief": "A slim protective case for my phone.",
+    "facts": "I measured my phone with calipers: 130 mm long, 80 mm wide and 10 mm thick. The camera bar at the top stands out another 4 mm, across the full width, and is 25 mm tall.",
+    "cost": 3.5373316
+  },
+  {
+    "id": "snap_box",
+    "sha256": "c5f609ad861df7d3303bad313f1926b942ad28df350136013bd9d7ee9df37ed9",
+    "bounds_mm": [
+      214.8,
+      55.91,
+      54.8
+    ],
+    "volume_mm3": 119367.714,
+    "solids": 2,
+    "version": 3,
+    "contract": true,
+    "shape": true,
+    "brief": "A box that hides a power strip on my desk, with a lid that snaps on.",
+    "facts": "The power strip is 180 mm long, 50 mm wide and 35 mm high with the plugs in. The thickest cable is 9 mm.",
+    "cost": 2.6646206
+  },
+  {
+    "id": "board_enclosure",
+    "sha256": "0b67bd7453407aecbbe936561998cbfd1cebee7449529e769930f367489524ca",
+    "bounds_mm": [
+      75.25,
+      67.11,
+      26.4
+    ],
+    "volume_mm3": 37985.756,
+    "solids": 2,
+    "version": 4,
+    "contract": true,
+    "shape": true,
+    "brief": "An enclosure for a small circuit board: a base and a cover held by four M3 screws, with two pegs that locate the cover on the base.",
+    "facts": "The board is 70 mm long, 50 mm wide and 18 mm high with its parts. A USB socket on one short side needs an opening 12 mm wide and 7 mm high.",
+    "cost": 3.5512164
+  },
+  {
+    "id": "hooked_box",
+    "sha256": "08318b3cfb2cf4e90f544d089280a58d261fe8d42f8db57c433a0b3d2e845447",
+    "bounds_mm": [
+      113.0,
+      72.0,
+      38.4
+    ],
+    "volume_mm3": 57399.825,
+    "solids": 2,
+    "version": 2,
+    "contract": false,
+    "shape": true,
+    "brief": "A box for a small power supply on my shelf, with a lid that clips on with snap hooks and is held down by one screw into a standoff in a corner of the base, beside the supply.",
+    "facts": "The power supply is 90 mm long, 60 mm wide and 30 mm high. The screw is an M3.",
+    "cost": 3.0002304
+  }
+]

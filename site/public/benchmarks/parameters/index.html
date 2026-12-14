@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hotend · Parameter study</title>
+<link rel="stylesheet" href="viewer.css"><link rel="icon" href="/favicon.svg"><link rel="canonical" href="https://hotend.dev/benchmarks/parameters/"></head>
+<body><main>
+<header><a class="home" href="/" aria-label="Hotend home"><b>hotend<span>.</span></b></a><a href="/benchmarks/">Paid baseline ↗</a></header>
+<div class="lead">Hotend development &nbsp; / &nbsp; Independent STEP checks</div>
+<h1>Same volume, different fit</h1>
+<p>Every edit moved a hole pattern. Choose a part and switch between its original, edited and difference views.</p>
+<nav aria-label="Choose a model" id="models"></nav>
+<div class="panel"><div class="stage">
+<canvas id="view" tabindex="0" aria-label="3D CAD viewer. Use arrows to rotate, plus and minus to zoom."></canvas>
+<div id="fallback" hidden>WebGL is unavailable. Download the STEP files to inspect the models.</div>
+<div class="actions"><button id="iso">Isometric</button><button id="topview">Top</button><button id="base">Side</button><button id="reset">Reset</button></div>
+<div class="tools"><span id="seq"></span><span class="tip">Drag to rotate · Scroll to zoom</span></div></div>
+<aside aria-live="polite"><div id="signal"></div><h2 id="name"></h2><p id="description"></p>
+<label for="mode">Geometry</label><select id="mode"><option value="2">Show material changes</option><option value="0">Original</option><option value="1">Edited</option></select><dl><div class="row"><dt>Size, mm</dt><dd id="size"></dd></div>
+<div class="row"><dt>Solid volume</dt><dd id="volume"></dd></div>
+<div class="row"><dt>Overlap with original</dt><dd id="contract"></dd></div>
+<div class="row"><dt>Material moved</dt><dd id="cost"></dd></div></dl>
+<p id="extra"></p><a id="dl" href="#" download>Original STEP ↓</a><a id="second" href="#" download>Edited STEP ↓</a></aside></div>
+<div class="legend"><span class="swatch-41668b">Original</span><span class="swatch-ef472b">Removed in edit</span><span class="swatch-1eab78">Added in edit</span> <a href="/benchmarks/gallery/">Paid model gallery ↗</a></div>
+<section class="details"><div><h2>What changed</h2><p id="facts"></p><a id="audit" href="#">Read the source brief ↗</a><a id="modelsrc" href="#">Hotend script ↗</a></div>
+<div><h2>Independent geometry controls</h2><p>Two separate implementations used the same public CAD-bench descriptions. Each Hotend export matched the right reference within 0.01 mm for bounds and 0.01 mm³ for each material difference. The original reference rejected every moved pattern. This local engine trial used manually specified models and no official Harbor grader.</p><a href="/benchmarks/cad-trial/comparisons.json">Exact results</a><a href="https://github.com/andreyka/hotend/blob/29b413c5dca9696c5b42418474d7923569c41922/benchmarks/geometry/cad-trial/verify.py">Verification script</a></div></section></main>
+<script src="viewer.js" defer></script></body></html>

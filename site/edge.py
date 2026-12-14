@@ -3,7 +3,8 @@ base = pathlib.Path('public')
 hosts = sys.argv[1:]
 def verify(pair):
     host, file = pair
-    url=host.rstrip('/')+'/'+('' if file.name=='index.html' else file.relative_to(base).as_posix())
+    relative=file.relative_to(base).as_posix()
+    url=host.rstrip('/')+'/'+relative.removesuffix("index.html")
     with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Hotend site release check/1.0'}), timeout=14) as res:
         fetched=res.read()
         assert res.status==200,url

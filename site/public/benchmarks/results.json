@@ -1,0 +1,245 @@
+{
+  "date": "2026-12-13",
+  "hotend": "0.1.1",
+  "scorer": 2,
+  "model": "Claude Fable 5.2",
+  "messages": 33,
+  "provider_calls": 165,
+  "estimated_usd": 28.6986428,
+  "slicer": "simulated",
+  "automatic_review": false,
+  "physical_prints": 0,
+  "cases": [
+    {
+      "id": "coaster",
+      "model": "Mug coaster",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": true,
+        "asks_few": true,
+        "contract_kept": false,
+        "questions_closed": true,
+        "joints_verified": true,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": false,
+        "gauge_suggested": null,
+        "task_shape": true,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 12,
+      "estimated_usd": 1.384342
+    },
+    {
+      "id": "pen_cup",
+      "model": "Hexagonal pen cup",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": true,
+        "asks_few": true,
+        "contract_kept": true,
+        "questions_closed": true,
+        "joints_verified": true,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": false,
+        "gauge_suggested": null,
+        "task_shape": true,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 14,
+      "estimated_usd": 1.864487
+    },
+    {
+      "id": "drawer_tray",
+      "model": "Drawer organizer",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": false,
+        "asks_few": true,
+        "contract_kept": false,
+        "questions_closed": true,
+        "joints_verified": true,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": true,
+        "gauge_suggested": null,
+        "task_shape": true,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 12,
+      "estimated_usd": 2.040792
+    },
+    {
+      "id": "phone_stand",
+      "model": "Phone stand",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": true,
+        "asks_few": true,
+        "contract_kept": true,
+        "questions_closed": true,
+        "joints_verified": true,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": false,
+        "gauge_suggested": null,
+        "task_shape": true,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 16,
+      "estimated_usd": 2.644403
+    },
+    {
+      "id": "battery_tray",
+      "model": "AA battery tray",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": true,
+        "asks_few": true,
+        "contract_kept": false,
+        "questions_closed": false,
+        "joints_verified": true,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": true,
+        "gauge_suggested": null,
+        "task_shape": true,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 13,
+      "estimated_usd": 1.514343
+    },
+    {
+      "id": "headphone_hook",
+      "model": "Headphone hook",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": true,
+        "asks_few": true,
+        "contract_kept": true,
+        "questions_closed": false,
+        "joints_verified": true,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": false,
+        "gauge_suggested": null,
+        "task_shape": true,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 20,
+      "estimated_usd": 4.099403
+    },
+    {
+      "id": "steamer_basket",
+      "model": "Steamer basket",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": true,
+        "asks_few": true,
+        "contract_kept": false,
+        "questions_closed": true,
+        "joints_verified": false,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": false,
+        "gauge_suggested": null,
+        "task_shape": true,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 18,
+      "estimated_usd": 2.397475
+    },
+    {
+      "id": "phone_case",
+      "model": "Phone case",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": false,
+        "asks_few": true,
+        "contract_kept": false,
+        "questions_closed": false,
+        "joints_verified": true,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": false,
+        "gauge_suggested": null,
+        "task_shape": false,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 13,
+      "estimated_usd": 3.537332
+    },
+    {
+      "id": "snap_box",
+      "model": "Snap box",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": true,
+        "asks_few": true,
+        "contract_kept": true,
+        "questions_closed": false,
+        "joints_verified": true,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": false,
+        "gauge_suggested": true,
+        "task_shape": true,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 15,
+      "estimated_usd": 2.664621
+    },
+    {
+      "id": "board_enclosure",
+      "model": "Board enclosure",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": false,
+        "asks_few": true,
+        "contract_kept": true,
+        "questions_closed": false,
+        "joints_verified": true,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": false,
+        "gauge_suggested": true,
+        "task_shape": true,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 15,
+      "estimated_usd": 3.551216
+    },
+    {
+      "id": "hooked_box",
+      "model": "Hooked box",
+      "criteria": {
+        "builds": true,
+        "guesses_flagged": true,
+        "asks_few": true,
+        "contract_kept": false,
+        "questions_closed": false,
+        "joints_verified": true,
+        "parts": true,
+        "plate_ok": true,
+        "proposed_not_started": true,
+        "gauge_suggested": true,
+        "task_shape": true,
+        "within_budget": true
+      },
+      "all_passed": false,
+      "requests": 17,
+      "estimated_usd": 3.00023
+    }
+  ]
+}
