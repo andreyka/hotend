@@ -18,6 +18,21 @@ const base = new URL('/benchmarks/', process.argv[2]);
     };
     const data = await (await get('results.json')).json();
     const manifest = await (await get('baseline-step/index.json')).json();
+    const latest = await (await get('latest.json')).json();
+    const files = await (await get('latest-step/index.json')).json();
+    const {internal, cad_bench:cad} = latest;
+    const keys = files.map(m => m.suite+'/'+m.id);
+    assert.equal(internal.cases.length,11);
+    assert.equal(cad.cases.length,17);
+    assert.equal(new Set(keys).size,files.length);
+    for (const [i,item] of files.entries()) {
+      const key = keys[i];
+      assert.ok(latest[item.suite].cases.some(c => c.id===item.id),key);
+      for (const [ext,hash] of [['step',item.sha256],['bin',item.mesh_sha256]]) {
+        const blob = await (await get('latest-step/'+key+'.'+ext)).body();
+        assert.equal(createHash('sha256').update(blob).digest('hex'),hash,key);
+      }
+    }
     assert.equal(data.cases.length,11);
     assert.equal(manifest.length,11);
     assert.equal(data.cases.filter(c=>c.criteria.task_shape).length,10);
@@ -37,6 +52,24 @@ const base = new URL('/benchmarks/', process.argv[2]);
     for (const width of [390,1366]) {
       await page.setViewportSize({width,height:860});
       await page.goto(base.href);
+      assert.equal(await page.locator('time').getAttribute('datetime'),latest.date);
+      assert.deepEqual(await page.locator('.headline-score').allTextContents(),[
+        internal.cases.filter(c=>c.passed).length+' / 11',cad.benchmark_score.toFixed(3)+' / 1'
+      ]);
+      assert.equal(await page.locator('.case-list details').count(),28);
+      assert.equal(await page.locator('.case-list .seen').count(),4);
+      assert.equal(await page.locator('.criteria dt').count(),11*12);
+      assert.equal(await page.locator('.channels dt').count(),17*3);
+      assert.deepEqual(await page.locator('.external summary strong').allTextContents(),
+        cad.cases.map(c=>c.overall_score==null ? 'Missing' : c.overall_score.toFixed(3)));
+      assert.deepEqual(await page.locator('.model-links a[download]').evaluateAll(
+        links=>links.map(a=>a.getAttribute('href'))),keys.map(key=>'latest-step/'+key+'.step'));
+      for (const selector of ['.internal details', '.external details']) {
+        const row = page.locator(selector).first();
+        await row.locator('summary').click();
+        assert.ok(await row.locator('.evidence').isVisible());
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      }
       assert.equal(await page.locator('tbody tr').count(),data.cases.length);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       for (const {id,model,criteria,estimated_usd,all_passed} of data.cases) {
@@ -56,6 +89,28 @@ const base = new URL('/benchmarks/', process.argv[2]);
       assert.match(await page.locator('#dl').getAttribute('href'),/phone_case[.]step$/);
       await page.locator('#models button').first().click();
       assert.equal(await page.locator('#name').innerText(),'Mug coaster');
+      if (files.length) {
+        const selected = files.find(m=>m.solid_triangles.length>1) || files[0];
+        const key = selected.suite+'/'+selected.id;
+        await page.goto(new URL('models/#'+key,base).href);
+        const ready = id => page.waitForFunction(id =>
+          document.getElementById('download').href.endsWith('/'+id+'.step') &&
+          document.getElementById('notice').textContent==='',id,{timeout:12000});
+        await ready(key);
+        assert.equal(await page.locator('#library a[data-result]').count(),files.length);
+        assert.equal(await page.locator('#count').textContent(),String(selected.solid_triangles.length));
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+        if (selected.solid_triangles.length>1) await page.locator('#isolate').selectOption('1');
+        await page.locator('#view').press('ArrowRight');
+        await page.locator('#reset').click();
+        assert.equal(await page.locator('#isolate').inputValue(),'');
+        const target = keys[keys.length-1]===key ? keys[0] : keys[keys.length-1];
+        if (width<900) await page.locator('#switch').selectOption('#'+target);
+        else await page.locator('#library a[href="#'+target+'"]').click();
+        await ready(target);
+        assert.equal(await page.locator('#result').getAttribute('href'),
+          '../#'+target.replace('internal/','workflow-').replace('cad_bench/','cad-'));
+      }
       await page.goto(new URL('parameters/',base).href);
       await page.locator('#models button').last().click();
       assert.match(await page.locator('#dl').getAttribute('href'),/ring_50/);
@@ -64,6 +119,6 @@ const base = new URL('/benchmarks/', process.argv[2]);
       assert.match(await page.locator('body').innerText(),/427[.]52/);
     }
     assert.deepEqual(errors,[]);
-    console.log("11 downloads, result summaries and three viewers passed on phone and desktop.");
+    console.log('28 current results,',files.length,'current exports, 11 archived exports and viewers verified on phone and desktop.');
   } finally { await browser.close() }
 })().catch(error=>{console.error(error);process.exitCode=1});

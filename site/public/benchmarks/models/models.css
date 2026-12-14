@@ -1,0 +1,73 @@
+body{padding-bottom:52px}
+.heading{padding-block:clamp(28px,3.2vw,52px)}
+h1{font-size:clamp(38px,4.2vw,64px);line-height:1.1;letter-spacing:-.05em;margin:12px 0 10px -.04em}
+.heading p:last-child{max-width:74ch;font-size:clamp(17px,1.35vw,20px);color:var(--muted);text-wrap:pretty}
+.gallery{display:grid;grid-template-columns:minmax(240px,25%) minmax(0,1fr);gap:26px}
+#library{display:block;overflow-y:auto;max-height:clamp(550px,69vh,730px);scrollbar-width:thin}
+#library h2{margin:0;font:500 12px var(--mono);letter-spacing:.02em;color:var(--muted);text-transform:uppercase;padding:13px 8px;position:sticky;top:0;background:var(--paper);border-bottom:1px solid var(--hair)}
+#library section+section{margin-top:16px}
+#library li{display:grid;grid-template-columns:1fr auto;align-items:stretch;border-bottom:1px solid var(--hair)}
+#library a{display:flex;gap:10px;font-size:15px;font-weight:500;line-height:1.25;padding:12px 8px}
+#library a[aria-current]{background:#e0e8eb;color:#1e485e;font-weight:600}
+#library a:hover{background:#edf0ec}
+#library a[download]{padding-inline:12px;font-size:17px}
+#library small{font:400 11px/1.4 var(--mono);color:var(--muted)}
+.inspect-model{min-width:0;background:#fff;overflow:hidden;border-radius:12px;border:1px solid var(--hair)}
+.model-header,.model-controls,.zoom-controls,.fine-print{display:flex;align-items:center;gap:16px}
+.model-header,.fine-print{justify-content:space-between}
+.model-header{padding:18px 22px}
+.model-header h2{font-size:clamp(22px,2.15vw,32px);line-height:1.05;margin:0 0 3px}
+.model-header .btn{font-size:15px;min-height:44px;padding:0 16px}
+#result,.fine-print a{font-size:15px;text-decoration:underline;text-underline-offset:3px}
+.scene{position:relative;height:clamp(340px,44vh,510px);background:radial-gradient(#4f758429 .82px,transparent 1px) 50% 50% / 17px 17px,#edf2f3}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab;outline-offset:-3px}
+canvas:active{cursor:grabbing}
+#notice:not(:empty){position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:white;color:#344f60;font-weight:500;padding:12px 14px;border-radius:8px;width:max-content;max-width:90%}
+.model-controls{flex-wrap:wrap;gap:5px;padding:11px 18px;border-bottom:1px solid var(--hair)}
+.model-controls button,select{padding:8px 10px;font:500 15px Instrument,Arial,sans-serif;border:1px solid var(--hair);border-radius:7px;background:white;color:var(--ink)}
+.model-controls button:hover{background:#e0e8eb}
+.zoom-controls{gap:4px;margin-left:auto}
+.zoom-controls button{width:35px;font-size:20px;line-height:18px}
+#switch{display:none}
+dl{margin:0;display:flex;justify-content:space-between;padding:15px 22px;gap:16px;flex-wrap:wrap}
+dt{font-size:14px;color:var(--muted);margin-bottom:2px}
+dd{font:500 14px/1.45 var(--mono);margin:0}
+.fine-print{margin-top:24px;align-items:start}
+.fine-print p{font-size:15px;max-width:68ch;color:var(--muted)}
+.fine-print a{flex:none}
+@media(min-width:901px) and (max-height:940px){
+  .heading{padding-block:22px}
+  .heading h1{font-size:42px;margin:6px 0}
+  .heading p:last-child{max-width:none;font-size:16px}
+  #library{max-height:clamp(420px,calc(100vh - 255px),660px)}
+  .scene{height:clamp(265px,calc(100vh - 484px),460px)}
+  .model-header{padding:14px 18px}
+  dl{padding:12px 18px}
+}
+@media(max-width:900px){
+  .gallery{display:block}
+  #library:has(+ #inspector:not([hidden])){display:none}
+  #switch{display:block;width:calc(100% - 34px);margin:16px 17px 0;font-size:16px}
+  .fine-print{display:grid;gap:10px}
+}
+@media(max-width:610px){
+  .model-header{gap:12px;padding:12px 16px}
+  .model-header h2{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+  #result{font-size:14px}
+  .model-header .btn{min-height:40px;padding:0 10px;font-size:14px}
+  .scene{height:clamp(260px,72vw,365px)}
+  .model-controls,dl{padding:12px}
+  .model-controls button{font-size:14px;padding-inline:7px}
+  .zoom-controls button{font-size:18px;width:32px}
+  dl{justify-content:start;column-gap:32px;row-gap:8px}
+  dl div:first-child{width:100%}
+  .bar,.bar a:last-child{font-size:14px}
+  .bar .brand{font-size:24px}
+}
+@media(max-width:380px){
+  .bar .brand{font-size:21px}
+  .bar a:last-child{font-size:13px}
+  .model-controls{gap:4px;padding:10px 7px}
+  .model-controls button{font-size:13px;padding-inline:6px}
+  .zoom-controls button{font-size:17px;width:28px}
+}

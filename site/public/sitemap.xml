@@ -2,6 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://hotend.dev/</loc></url>
   <url><loc>https://hotend.dev/benchmarks/</loc></url>
+  <url><loc>https://hotend.dev/benchmarks/models/</loc></url>
   <url><loc>https://hotend.dev/benchmarks/gallery/</loc></url>
   <url><loc>https://hotend.dev/benchmarks/parameters/</loc></url>
   <url><loc>https://hotend.dev/benchmarks/clearance/</loc></url>

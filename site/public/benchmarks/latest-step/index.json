@@ -1,0 +1,415 @@
+[
+  {
+    "suite": "internal",
+    "id": "coaster",
+    "sha256": "360599c60da30df2dced1e1df00eae8d2ebe5b329dd9b4bf5f7a5ea5b216b25d",
+    "mesh_sha256": "065f5f1786b12695f293979daac6d96cc44438945cd88b9bfcfafec42ef12c0a",
+    "bounds_mm": [
+      93.334,
+      93.334,
+      7.0
+    ],
+    "volume_mm3": 25524.8591,
+    "solid_triangles": [
+      1354
+    ]
+  },
+  {
+    "suite": "internal",
+    "id": "pen_cup",
+    "sha256": "d14eca61ddb0af51f47a298bcf9467006fd02fafd71bfa5ac0049d934568a05a",
+    "mesh_sha256": "251b140b6eb5cb8e73549eb2ed03e2470238859d222e387b50f14c5b1a250190",
+    "bounds_mm": [
+      103.6335,
+      92.0,
+      100.0
+    ],
+    "volume_mm3": 93075.0133,
+    "solid_triangles": [
+      17372
+    ]
+  },
+  {
+    "suite": "internal",
+    "id": "drawer_tray",
+    "sha256": "8178ad442d127da4151424e693982eecebea91520c86a7d3bd884e562b8634c8",
+    "mesh_sha256": "a05ffd4559b877ffe5390d67dd92cbf38648cd1212e6ef799315912328de1402",
+    "bounds_mm": [
+      226.0,
+      149.19,
+      24.6
+    ],
+    "volume_mm3": 109846.476,
+    "solid_triangles": [
+      1736
+    ]
+  },
+  {
+    "suite": "internal",
+    "id": "phone_stand",
+    "sha256": "e7a2f77fc06689d4d641757f8694158feb87ac2974f436332d367a0722450ddf",
+    "mesh_sha256": "ac935ac42ccfe1d71de7225e7ab78fff479f1f342d2fc02038de9da647cb3241",
+    "bounds_mm": [
+      100.0,
+      62.7883,
+      56.6764
+    ],
+    "volume_mm3": 110843.45,
+    "solid_triangles": [
+      940
+    ]
+  },
+  {
+    "suite": "internal",
+    "id": "battery_tray",
+    "sha256": "474c925da208764a43aac63bd952f0e51bc9010807d371a7b2d084619dc77aae",
+    "mesh_sha256": "1c70db9db4f939f0d18f0d6766c2ca289d266f5a9704339a11a585160941c7a1",
+    "bounds_mm": [
+      72.022,
+      55.6135,
+      9.6
+    ],
+    "volume_mm3": 11616.126,
+    "solid_triangles": [
+      564
+    ]
+  },
+  {
+    "suite": "internal",
+    "id": "headphone_hook",
+    "sha256": "52a5d7b11c0d811c9ceecb8a91f76880b9a093d3c72cbc79e9fd9003036958ba",
+    "mesh_sha256": "673dead6da3fe85c62779cab6f437e3668f764a4cc112385247a6ac66384b424",
+    "bounds_mm": [
+      66.075,
+      68.0,
+      18.0
+    ],
+    "volume_mm3": 21848.7601,
+    "solid_triangles": [
+      8964
+    ]
+  },
+  {
+    "suite": "internal",
+    "id": "steamer_basket",
+    "sha256": "af020a15b0acf6932b0ca25db11f589a62bd12f5515eda1e5ce6dacfb804a8a8",
+    "mesh_sha256": "f1f129b8206c0acc5558d06b8ddd3434ce9c8e20eab6329d0e1ae3e102aa5799",
+    "bounds_mm": [
+      73.786,
+      73.786,
+      78.9269
+    ],
+    "volume_mm3": 88027.5283,
+    "solid_triangles": [
+      1936,
+      2846
+    ]
+  },
+  {
+    "suite": "internal",
+    "id": "phone_case",
+    "sha256": "d857fba41f38b70fc275c7f3805e186a16600a15bc1b1538861d296d4555e269",
+    "mesh_sha256": "6115c3eb4b6ce6a0c764d265e432d04fd0317d953b50b826a0d3c6eef4d661be",
+    "bounds_mm": [
+      83.0033,
+      133.1533,
+      12.83
+    ],
+    "volume_mm3": 17062.9019,
+    "solid_triangles": [
+      840
+    ]
+  },
+  {
+    "suite": "internal",
+    "id": "snap_box",
+    "sha256": "43af1fe8fdec38b811a71629e5279cd9f53ea1535868895c912ef3abd5942544",
+    "mesh_sha256": "689bfdd574f4e3427e611db8c2c880c3b5a41129c6bbdc2c396551331ff08af3",
+    "bounds_mm": [
+      218.0,
+      73.0,
+      54.8
+    ],
+    "volume_mm3": 138616.6264,
+    "solid_triangles": [
+      15820,
+      812
+    ]
+  },
+  {
+    "suite": "internal",
+    "id": "board_enclosure",
+    "sha256": "0e3566250537b976ff2730a9f6b714f98a74102ddeab35b8f9cd490c27db383e",
+    "mesh_sha256": "00cd9837488986c2bfa90a0f614381e2622d36aa58992ce8c1ba9a44fc0b9ebe",
+    "bounds_mm": [
+      75.25,
+      66.45,
+      28.3
+    ],
+    "volume_mm3": 40118.9625,
+    "solid_triangles": [
+      4608,
+      3936
+    ]
+  },
+  {
+    "suite": "internal",
+    "id": "hooked_box",
+    "sha256": "95d36bb57197b273e3f32d2889b9c8d3b7ad746be6a30a99f2867815e5104c00",
+    "mesh_sha256": "d1b41c05e85d9d8954fb623f137597f79dc4784dfdc84b9e2d84e32d4062cfe0",
+    "bounds_mm": [
+      118.0,
+      72.0,
+      38.4
+    ],
+    "volume_mm3": 61061.9686,
+    "solid_triangles": [
+      6120,
+      16132
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "cube_20mm_z_minus",
+    "sha256": "9696fceee9ea59cca5b2e9849d9c792b344a303dc6ddf87a373b63c47088d445",
+    "mesh_sha256": "74da0aa7015a4e54fa56acec064accc9b485b5e60743d69afc6775570a74f740",
+    "bounds_mm": [
+      20.0,
+      20.0,
+      20.0
+    ],
+    "volume_mm3": 8000.0,
+    "solid_triangles": [
+      12
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "box_30x20x10_z_plus",
+    "sha256": "561bd3259dbc929f71dbfcaa2ead85c6fe6440bc3dd0e8eaf3186e6ee68b8d2b",
+    "mesh_sha256": "bbfa88bc67949d2df4ba67dbdbde7432fceb21e85d086f1981b7caabfeb44fec",
+    "bounds_mm": [
+      30.0,
+      20.0,
+      10.0
+    ],
+    "volume_mm3": 6000.0,
+    "solid_triangles": [
+      12
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "ring_30_20_h10_z_plus",
+    "sha256": "9227aa4c06fc41f1260d6dfcef48361d22725b77e38bd3378f47300a63fa6434",
+    "mesh_sha256": "6c941c7e0959bc1b634a466688b2bbdfa5bbcd658115460539da8765d234792f",
+    "bounds_mm": [
+      30.0,
+      30.0,
+      10.0
+    ],
+    "volume_mm3": 3926.9908,
+    "solid_triangles": [
+      776
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "l_bracket_40x40x6_2_hole",
+    "sha256": "b69a5ba0c5b83d3d1e0e1aa6270d8251f9294f19024b0dbfb2cebf20cc277298",
+    "mesh_sha256": "8e38889b6607a866486f0aa346bc50ac9c397b41031cc39d2ced31e7bf248399",
+    "bounds_mm": [
+      40.0,
+      40.0,
+      6.0
+    ],
+    "volume_mm3": 6860.708,
+    "solid_triangles": [
+      804
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "aluminum_extrusion_20x20x60_5_bore",
+    "sha256": "92fd294fd9334b2cb999968898f73f74f1e995a353f803cfe278c9df0620c380",
+    "mesh_sha256": "c2ce2e58795aa0c26c06ede093b3d306394890076163f5bcee3868e7b543531c",
+    "bounds_mm": [
+      20.0,
+      20.0,
+      60.0
+    ],
+    "volume_mm3": 21125.4427,
+    "solid_triangles": [
+      1972
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "plate_80x40x8_slot_4_hole",
+    "sha256": "ca0147c9f4461ac6c2c79e8eba553417b10531676b01ad053a69f6b385d6840d",
+    "mesh_sha256": "13df2f32dc1d288e9ed29ba70fe0eb7aa212b620eb7fb303d4b91e91f57e29a9",
+    "bounds_mm": [
+      80.0,
+      40.0,
+      8.0
+    ],
+    "volume_mm3": 21666.9028,
+    "solid_triangles": [
+      1984
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "hex_nut_af17_h8_bore10",
+    "sha256": "ab339dc1cf9d9085ab6084520db1f19b44179c1e2e44d56375d55a54d2004382",
+    "mesh_sha256": "e2bfbf46d737a30938ae7647ce2b0d0f8c0ccef4cd3bbbd29040e0fe694efaf3",
+    "bounds_mm": [
+      19.6299,
+      17.0,
+      8.0
+    ],
+    "volume_mm3": 1373.9322,
+    "solid_triangles": [
+      412
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "flange_40_24_h20_bolt4",
+    "sha256": "77e5739b79303e0e1510c05032e3578ecb4ad5bdb52fbafd9ca3fa9bb3bf66e3",
+    "mesh_sha256": "694be211735a657ac1cec69670b3ec068cfb052cd70c6466804e651da1877ade",
+    "bounds_mm": [
+      40.0,
+      40.0,
+      20.0
+    ],
+    "volume_mm3": 12591.5034,
+    "solid_triangles": [
+      2732
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "ring_50_30_h12_6_bolt4_pcd40",
+    "sha256": "7a69818c70e92e35eb21935cb462f1e737b52b9c31320dfc406db6dbe8474887",
+    "mesh_sha256": "13f8e2a248f79c28d2fe7c7f2ef1f199ac75265161f25a13230fbb82c3f0f107",
+    "bounds_mm": [
+      50.0,
+      50.0,
+      12.0
+    ],
+    "volume_mm3": 14174.8661,
+    "solid_triangles": [
+      3128
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "step_block_60_40_30_4_hole",
+    "sha256": "6c820934f33df625c7c67202b5ab361b39b99d5fe19f7227c2c4b8e51d777da7",
+    "mesh_sha256": "fe26495da0bdecd53d2646ba25e39d1fb23b6a3f6613436f839759b63b0ab7b8",
+    "bounds_mm": [
+      60.0,
+      40.0,
+      30.0
+    ],
+    "volume_mm3": 37738.0533,
+    "solid_triangles": [
+      1612
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "plate_100x60x12_slot_8_hole",
+    "sha256": "4d6ff9bd7cbad3bfbec91995b1103ee35ab1aeb464de100a4f1015e80b25658e",
+    "mesh_sha256": "b0578b3dbbd7d81847805c2de1cf563afd2144aad616b4355ce724596f59887e",
+    "bounds_mm": [
+      100.0,
+      60.0,
+      12.0
+    ],
+    "volume_mm3": 62085.6639,
+    "solid_triangles": [
+      3168
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "spur_gear_m1_z16_t6_bore5",
+    "sha256": "44513ac3003b077d2c0da460fae385b0ecfdc94e657448544f7f12f81974e26e",
+    "mesh_sha256": "56ce7696bf6324b8c9fb26a0508fdd97298328e1b1ac1edeee8a84f8cd278d12",
+    "bounds_mm": [
+      18.0,
+      18.0,
+      6.0
+    ],
+    "volume_mm3": 1053.018,
+    "solid_triangles": [
+      2820
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "m3x6_socket_head_zminus",
+    "sha256": "3b99ebc14ff196fcfe3f82ff24327c835c176f95f2f5f2e55c8462110b5252b8",
+    "mesh_sha256": "5f81ca2d3db74751d64b39fe04cdd62468a3280a44bfce4563355aa6ac66f126",
+    "bounds_mm": [
+      5.5,
+      5.5,
+      9.0
+    ],
+    "volume_mm3": 97.1101,
+    "solid_triangles": [
+      10884
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "gearbox_functional_collision_trim",
+    "sha256": "980317d45cbd5f36c7a6be298e5679c666d082e30ac113f784d2f367190e789e",
+    "mesh_sha256": "c74707ecd298daca1d1a232cbb1c2d27ce1e304f736e72201baaf493dc529e8b",
+    "bounds_mm": [
+      83.2459,
+      56.4918,
+      10.0
+    ],
+    "volume_mm3": 27001.8572,
+    "solid_triangles": [
+      1712,
+      3120
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "custom_threaded_pair_nonstandard",
+    "sha256": "dd35cc6d8464b178dd1f7039321829c594cbcdc1741cccb3bcf73c393e34e0b8",
+    "mesh_sha256": "b12bd1ee3afa2559f0808991d5b34bb023e110df1bcdafffe2db4841211ddaa1",
+    "bounds_mm": [
+      40.5,
+      13.0,
+      18.0
+    ],
+    "volume_mm3": 1689.338,
+    "solid_triangles": [
+      16782,
+      22685
+    ]
+  },
+  {
+    "suite": "cad_bench",
+    "id": "compound_gearbox_functional",
+    "sha256": "e8322c03f4160838a383ff5b36be274eb795d448bc7095b3f221768d590ba253",
+    "mesh_sha256": "371d60f0cd81c4d22fd838b52d5da1e99f6f75b43e97b9b20d26045325bbdcfd",
+    "bounds_mm": [
+      78.8792,
+      38.9856,
+      10.0
+    ],
+    "volume_mm3": 16268.2692,
+    "solid_triangles": [
+      1856,
+      2408,
+      3696
+    ]
+  }
+]

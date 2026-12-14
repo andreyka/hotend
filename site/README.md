@@ -43,15 +43,44 @@ blender --background --python studio/render.py -- section 1800
 
 ## Benchmark results
 
-[The public results](public/benchmarks/index.html) separate the 0.1.1 paid run from
-local CAD trials. The downloadable [results file](public/benchmarks/results.json)
-contains criterion outcomes and estimated cost. Null means a criterion did not apply.
-Use the versioned protocol recorded on the page for future comparisons.
+The [results page](public/benchmarks/index.html) shows two different measures for
+0.1.2. The internal suite counts 11 workflows using [scorer v3](https://github.com/andreyka/hotend/blob/v0.1.2/python/hotend_agent/EVALS.md).
+The [CAD-bench adapter](../benchmarks/cad_bench/) runs the 17 public prompts.
+The weighted aggregate uses the upstream verifier's overall score. Four of the
+prompts had already appeared in our hand-authored geometry tests.
 
-When updating results, verify the exported files against their [manifest](public/benchmarks/baseline-step/index.json)
-and keep provider histories, project identifiers, local paths and machine toolpaths out
-of the public directory. Run the gallery checks on a local server or a Pages preview.
+The [0.1.1 results](public/benchmarks/results.json), [manifest](public/benchmarks/baseline-step/index.json)
+and [original gallery](public/benchmarks/gallery/index.html) stay together.
+Keep those artifacts unchanged when refreshing the current run.
+
+1. Put the reviewed, sanitized summary in [latest.json](public/benchmarks/latest.json).
+   Each internal case has a pass flag and all twelve checks. Null means a check
+   did not apply. Each external case has its difficulty, build success, task
+   score and overall score. Keep the upstream order, including missing rewards.
+   Supply unrounded scores. Both suites include per-case review and fix counts.
+2. Copy only the available final STEP files to `public/benchmarks/latest-step/internal/<id>.step`
+   and `public/benchmarks/latest-step/cad_bench/<id>.step`. Review the headers and
+   metadata first. Keep provider histories, private identifiers, machine paths,
+   credentials and printer toolpaths outside the site.
+3. From the site directory, run the commands below. The Python script uses the
+   Hotend environment to generate a display mesh per model and a checksum
+   [manifest](public/benchmarks/latest-step/index.json). STEP geometry is evidence
+   of the saved design. CAD-bench grades the standalone Python submission.
+4. Commit the data and generated files together. The renderer checks suite
+   membership and order, tier means, the aggregate score and file hashes.
+   The two HTML pages work as static documents. Edit their generated regions
+   through `render-benchmarks.cjs`.
 
 ```sh
+../python/.venv/bin/python render-models.py
+node render-benchmarks.cjs
+node render-benchmarks.cjs --check
+```
+
+Use the local preview server described above or a Pages preview to check the
+published summaries, links, galleries and file hashes on phone and desktop.
+
+```sh
+export NODE_PATH="$PWD/../apps/desktop/node_modules"
 node benchmarks.cjs http://127.0.0.1:8080
 ```

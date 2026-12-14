@@ -33,10 +33,10 @@ critical dimensions on the object and test a mating feature before printing the 
   solids for compatible CAD tools. STEP alone does not include Hotend’s feature history.
 - **Fit checks.** Hotend uses calibration when available. Inspect measured clearances for
   declared mating features, check assumptions and print gauges where needed.
-- **Checked before it is offered.** Valid solid, watertight, inside the build volume and no
-  colliding parts are decided on the exact geometry. Wall thickness is sampled. Overhangs,
-  bed contact and small features are reported as warnings. A check that cannot decide says
-  so; it never passes silently.
+- **Geometry checks.** Hotend checks solids, watertightness, build volume and
+  unintended overlap in the modelled position. Motion and performance under load
+  need separate verification. Hotend samples wall thickness and reports warnings
+  for overhangs, bed contact and small features.
 - **The agent cannot print.** It can only propose a job. You review a summary computed from
   the sliced file itself and confirm in a native dialog the agent cannot reach.
 - **Your key, your machine.** Bring your own model provider key. Only the Rust core reads
@@ -44,9 +44,25 @@ critical dimensions on the object and test a mating feature before printing the 
 - **It looks things up.** When a request leaves sizes open, the agent can research them on
   the web, within limits the core enforces, and records its sources.
 
-## CAD benchmarks
+## Benchmarks
 
-The [December 13 benchmark](https://hotend.dev/benchmarks/) used Hotend 0.1.1 with a
+The [December 14 results](https://hotend.dev/benchmarks/) cover Hotend 0.1.2 with
+Claude Fable 5.2 and automatic review enabled. We ran each task once.
+
+- **Workflow** · All 11 designs built and queued simulated print proposals. Ten passed
+  the requirements check, eight passed the shape check and two passed all applicable
+  checks. The report preserves the original [v3 scoring](https://github.com/andreyka/hotend/blob/v0.1.2/python/hotend_agent/EVALS.md)
+  and annotates known misses. [Scorer v4](docs/SCORING.md) is for future runs.
+- **CAD-bench** · The [17 public tasks](benchmarks/cad_bench/README.md) earned a
+  weighted 0.611 out of 1. Fifteen programs built in the verifier. The four hardest
+  tasks averaged 0.116. Excluding four earlier development examples gives 0.554
+  across the other 13 using the same tier weights.
+
+[Inspect 27 saved designs](https://hotend.dev/benchmarks/models/) or
+[download the per-case results](https://hotend.dev/benchmarks/latest.json).
+No physical prints were started.
+
+The [December 13 benchmark](https://hotend.dev/benchmarks/#archive) used Hotend 0.1.1 with a
 simulated slicer. All 11 designs built, 10 passed the shape check, and 5 passed the
 requirements check. None passed every step through a pending print proposal. You can
 [inspect the solids and download STEP files](https://hotend.dev/benchmarks/gallery/)
@@ -58,7 +74,9 @@ The separate geometry trials on that page use hand-authored parts.
 In the development build, Prepare shows unresolved measurements and missed requirements
 before slicing. Follow the advisory back to the relevant size or design check. You can
 still make a test piece. Confirming one dimension of a fit keeps the other dimensions
-open until you have evidence for them.
+open until you have evidence for them. A part can fit in its final position and
+still be difficult to insert. If a retaining lip blocks insertion and its flex is
+uncertain, Prepare links to the fit check so you can test the lip first.
 
 Keep the measured size separate from the clearance. For a 6 mm cable, enter 6 mm.
 The opening can be wider to allow for removal and printer variation. Hotend now shows

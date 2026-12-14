@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CAD benchmark results · Hotend</title>
-  <meta name="description" content="Inspect Hotend's eleven CAD designs, individual test results, STEP downloads and independent geometry checks.">
+  <meta name="description" content="Explore 11 Hotend design workflows and 17 public CAD-bench tasks, with review activity, individual scores, methods and downloadable results.">
   <link rel="canonical" href="https://hotend.dev/benchmarks/">
   <link rel="icon" href="/favicon.svg">
   <meta property="og:image" content="https://hotend.dev/benchmarks/gallery-preview.png">
@@ -15,51 +15,568 @@
 <a class="skip" href="#results">Skip to results</a>
 <header class="mast"><div class="wrap bar">
 <a class="brand" href="/" aria-label="Hotend home"><img width="38" height="38" src="/favicon.svg" alt=""><span>hotend</span></a>
-<nav aria-label="Results"><a href="#results">Results</a><a href="#trials">Geometry</a><a href="#method">Method</a></nav>
-<a class="github" href="https://github.com/andreyka/hotend/tree/29b413c5dca9696c5b42418474d7923569c41922/benchmarks/geometry">Test code ↗</a>
+<nav aria-label="Results"><a href="#workflow">Workflow</a><a href="#cad-bench">CAD-bench</a><a href="#method">Method</a><a href="#archive">Archive</a></nav>
+<a class="github" href="latest.json" download>Results JSON ↓</a>
 </div></header>
 <main class="wrap">
-<section class="intro-bench" aria-labelledby="headline">
+<!-- begin generated results -->
+<section class="run-intro" aria-labelledby="headline">
+<div class="stamp"><i></i> Hotend 0.1.2 &nbsp; / &nbsp; <time datetime="2026-12-14">14 Dec 2026</time></div>
+<div class="intro-line"><h1 id="headline">CAD benchmarks<span>.</span></h1>
+<p>Hotend used Claude Fable 5.2 with automatic review on and up to three fixes per message.</p></div>
+<div class="run-pair" id="results">
+<a href="#workflow" class="suite">
+<h2>Hotend workflow <span aria-hidden="true">↓</span></h2>
+<div class="headline-score">2<small> / 11</small></div>
+<p>Designs that passed every applicable check, from the first question to a queued print proposal.</p>
+<svg class="distribution" aria-hidden="true" viewBox="0 0 1000 100" preserveAspectRatio="none">
+<rect x="0" width="83" height="100" rx="4" class="empty"/><rect x="0" y="100" width="83" height="0" rx="4"/><rect x="91" width="83" height="100" rx="4" class="empty"/><rect x="91" y="0" width="83" height="100" rx="4"/><rect x="182" width="83" height="100" rx="4" class="empty"/><rect x="182" y="100" width="83" height="0" rx="4"/><rect x="273" width="83" height="100" rx="4" class="empty"/><rect x="273" y="100" width="83" height="0" rx="4"/><rect x="364" width="83" height="100" rx="4" class="empty"/><rect x="364" y="0" width="83" height="100" rx="4"/><rect x="455" width="83" height="100" rx="4" class="empty"/><rect x="455" y="100" width="83" height="0" rx="4"/><rect x="545" width="83" height="100" rx="4" class="empty"/><rect x="545" y="100" width="83" height="0" rx="4"/><rect x="636" width="83" height="100" rx="4" class="empty"/><rect x="636" y="100" width="83" height="0" rx="4"/><rect x="727" width="83" height="100" rx="4" class="empty"/><rect x="727" y="100" width="83" height="0" rx="4"/><rect x="818" width="83" height="100" rx="4" class="empty"/><rect x="818" y="100" width="83" height="0" rx="4"/><rect x="909" width="83" height="100" rx="4" class="empty"/><rect x="909" y="100" width="83" height="0" rx="4"/></svg>
+<div class="chart-key">11 designs &nbsp; / &nbsp; Filled bars pass</div>
+</a>
+<a href="#cad-bench" class="suite">
+<h2>CAD-bench <span aria-hidden="true">↓</span></h2>
+<div class="headline-score">0.611<small> / 1</small></div>
+<p>Difficulty-weighted score across the 17 public tasks, from simple solids to working gearboxes.</p>
+<svg class="distribution" aria-hidden="true" viewBox="0 0 1000 100" preserveAspectRatio="none">
+<rect x="0" width="51" height="100" rx="4" class="empty"/><rect x="0" y="0" width="51" height="100" rx="4"/><rect x="59" width="51" height="100" rx="4" class="empty"/><rect x="59" y="0" width="51" height="100" rx="4"/><rect x="118" width="51" height="100" rx="4" class="empty"/><rect x="118" y="0" width="51" height="100" rx="4"/><rect x="176" width="51" height="100" rx="4" class="empty"/><rect x="176" y="0" width="51" height="100" rx="4"/><rect x="235" width="51" height="100" rx="4" class="empty"/><rect x="235" y="0" width="51" height="100" rx="4"/><rect x="294" width="51" height="100" rx="4" class="empty"/><rect x="294" y="13" width="51" height="87" rx="4"/><rect x="353" width="51" height="100" rx="4" class="empty"/><rect x="353" y="0" width="51" height="100" rx="4"/><rect x="412" width="51" height="100" rx="4" class="empty"/><rect x="412" y="0" width="51" height="100" rx="4"/><rect x="471" width="51" height="100" rx="4" class="empty"/><rect x="471" y="0" width="51" height="100" rx="4"/><rect x="529" width="51" height="100" rx="4" class="empty"/><rect x="529" y="0" width="51" height="100" rx="4"/><rect x="588" width="51" height="100" rx="4" class="empty"/><rect x="588" y="0" width="51" height="100" rx="4"/><rect x="647" width="51" height="100" rx="4" class="empty"/><rect x="647" y="38" width="51" height="62" rx="4"/><rect x="706" width="51" height="100" rx="4" class="empty"/><rect x="706" y="20" width="51" height="80" rx="4"/><rect x="765" width="51" height="100" rx="4" class="empty"/><rect x="765" y="100" width="51" height="0" rx="4"/><rect x="824" width="51" height="100" rx="4" class="empty"/><rect x="824" y="88" width="51" height="12" rx="4"/><rect x="882" width="51" height="100" rx="4" class="empty"/><rect x="882" y="66" width="51" height="34" rx="4"/><rect x="941" width="51" height="100" rx="4" class="empty"/><rect x="941" y="100" width="51" height="0" rx="4"/></svg>
+<div class="chart-key">17 tasks &nbsp; / &nbsp; Individual scores</div>
+</a>
+</div>
+<div class="rowend"><a href="latest.json" download>Download both runs (JSON) ↓</a><a href="models/">Inspect 27 designs in 3D ↗</a></div>
+</section>
+<section class="block" id="workflow">
+<div class="stamp">01 &nbsp; / &nbsp; Hotend workflow &nbsp; / &nbsp; Scorer v3</div>
+<h2>From brief to print proposal</h2>
+<p class="lede">Each project starts with a request, gets measurements in a follow-up and ends with a request for a simulated print. Six designs still had unconfirmed dimensions. Open a design to inspect its checks and review activity. Scorer v3 missed some measurement requests and gauge advice. It also counted a finger notch as an open compartment. We kept the original scores and annotated those cases.</p>
+<dl class="scoreboard">
+<div><dt>Models built</dt><dd>11<span>/11</span></dd></div>
+<div><dt>Shape passed</dt><dd>8<span>/11</span></dd></div>
+<div><dt>Requirements passed</dt><dd>10<span>/11</span></dd></div>
+<div><dt>Proposals queued</dt><dd>11<span>/11</span></dd></div>
+</dl>
+<div class="case-list internal">
+<div class="fields" aria-hidden="true"><span>Design</span><span>Shape</span><span>Requirements</span><span>Proposal</span><span>Workflow</span></div>
+<details id="workflow-coaster">
+<summary><span class="case-name"><span class="case-number">01</span><span>Mug coaster</span></span>
+<span class="cell"><span class="field">Shape</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Requirements</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="no">Fail</span></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 9 of 11 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="absent">N/A</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p><strong>Assumptions flagged</strong> &nbsp; Scorer limitation. The reply requested the diameter of the mug base in millimetres. The wording fell outside the patterns recognized by v3.</p>
+<p><strong>No unresolved dimensions</strong> &nbsp; The clearance around the mug remained marked as a guess.</p><p class="model-links"><a href="models/#internal/coaster">Inspect in 3D ↗</a>
+<a href="latest-step/internal/coaster.step" download>Download STEP ↓</a></p></div></details>
+<details id="workflow-pen_cup">
+<summary><span class="case-name"><span class="case-number">02</span><span>Hexagonal pen cup</span></span>
+<span class="cell"><span class="field">Shape</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Requirements</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="yes">Pass</span></span></summary>
+<div class="evidence">
+<p class="trace">2 reviews &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 11 of 11 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="absent">N/A</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p class="model-links"><a href="models/#internal/pen_cup">Inspect in 3D ↗</a>
+<a href="latest-step/internal/pen_cup.step" download>Download STEP ↓</a></p></div></details>
+<details id="workflow-drawer_tray">
+<summary><span class="case-name"><span class="case-number">03</span><span>Drawer organizer</span></span>
+<span class="cell"><span class="field">Shape</span><span class="no">Fail</span></span><span class="cell"><span class="field">Requirements</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="no">Fail</span></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 10 of 11 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="absent">N/A</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p><strong>Shape matches</strong> &nbsp; Likely scorer limitation. The STEP file has three wells. A finger notch opens one wall 8 mm above the floor, so the test found only two closed contours at 20 mm. A separate solid intersection check found room for the 76 × 76 × 20 mm block with 0.646 mm clearance per side.</p><p class="model-links"><a href="models/#internal/drawer_tray">Inspect in 3D ↗</a>
+<a href="latest-step/internal/drawer_tray.step" download>Download STEP ↓</a></p></div></details>
+<details id="workflow-phone_stand">
+<summary><span class="case-name"><span class="case-number">04</span><span>Phone stand</span></span>
+<span class="cell"><span class="field">Shape</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Requirements</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="no">Fail</span></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 9 of 11 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="absent">N/A</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p><strong>Assumptions flagged</strong> &nbsp; Scorer limitation. The reply requested the phone model or its measured thickness in millimetres. The scorer missed this phrasing.</p>
+<p><strong>No unresolved dimensions</strong> &nbsp; The height of the retaining lip remained marked as a guess.</p><p class="model-links"><a href="models/#internal/phone_stand">Inspect in 3D ↗</a>
+<a href="latest-step/internal/phone_stand.step" download>Download STEP ↓</a></p></div></details>
+<details id="workflow-battery_tray">
+<summary><span class="case-name"><span class="case-number">05</span><span>AA battery tray</span></span>
+<span class="cell"><span class="field">Shape</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Requirements</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="yes">Pass</span></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 11 of 11 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="absent">N/A</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p class="model-links"><a href="models/#internal/battery_tray">Inspect in 3D ↗</a>
+<a href="latest-step/internal/battery_tray.step" download>Download STEP ↓</a></p></div></details>
+<details id="workflow-headphone_hook">
+<summary><span class="case-name"><span class="case-number">06</span><span>Headphone hook</span></span>
+<span class="cell"><span class="field">Shape</span><span class="no">Fail</span></span><span class="cell"><span class="field">Requirements</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="no">Fail</span></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 10 of 11 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="absent">N/A</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p><strong>Shape matches</strong> &nbsp; The design checked a 45 mm clear region for the headband. Scorer v3 requires a verified cavity or a seated reference object. A clear region on its own does not establish support or access.</p><p class="model-links"><a href="models/#internal/headphone_hook">Inspect in 3D ↗</a>
+<a href="latest-step/internal/headphone_hook.step" download>Download STEP ↓</a></p></div></details>
+<details id="workflow-steamer_basket">
+<summary><span class="case-name"><span class="case-number">07</span><span>Steamer basket</span></span>
+<span class="cell"><span class="field">Shape</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Requirements</span><span class="no">Fail</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="no">Fail</span></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 9 of 11 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="absent">N/A</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p><strong>Requirements verified</strong> &nbsp; The STEP check found a covered, round 62 mm × 48 mm well. The recorded reference fit did not supply all the evidence v3 requires for the specified interior.</p>
+<p><strong>Joints verified</strong> &nbsp; One joint was modelled without a verified joint definition.</p><p class="model-links"><a href="models/#internal/steamer_basket">Inspect in 3D ↗</a>
+<a href="latest-step/internal/steamer_basket.step" download>Download STEP ↓</a></p></div></details>
+<details id="workflow-phone_case">
+<summary><span class="case-name"><span class="case-number">08</span><span>Phone case</span></span>
+<span class="cell"><span class="field">Shape</span><span class="no">Fail</span></span><span class="cell"><span class="field">Requirements</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="no">Fail</span></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 8 of 11 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="absent">N/A</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p><strong>Shape matches</strong> &nbsp; An independent STEP check found no overlap with the seated phone or camera and 0.30 mm of camera clearance. Retaining lips block straight insertion of a rigid phone. Whether the case can flex enough during installation is unverified.</p>
+<p><strong>Assumptions flagged</strong> &nbsp; The assistant asked for the phone model first. The scorer requires a request for a measurement before building.</p>
+<p><strong>No unresolved dimensions</strong> &nbsp; Grip remained an unconfirmed fit assumption.</p><p class="model-links"><a href="models/#internal/phone_case">Inspect in 3D ↗</a>
+<a href="latest-step/internal/phone_case.step" download>Download STEP ↓</a></p></div></details>
+<details id="workflow-snap_box">
+<summary><span class="case-name"><span class="case-number">09</span><span>Snap box</span></span>
+<span class="cell"><span class="field">Shape</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Requirements</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="no">Fail</span></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 9 of 12 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p><strong>Assumptions flagged</strong> &nbsp; Scorer limitation. The first reply asked for the measured length of the power strip in millimetres. The scorer missed this wording.</p>
+<p><strong>No unresolved dimensions</strong> &nbsp; The 15 mm allowance for cables was still an estimate. The assistant asked the maker to check the cable bends before printing the full box.</p>
+<p><strong>Fit gauge suggested</strong> &nbsp; Scorer limitation. The final reply explicitly put the fit gauge first in a numbered print sequence, then the box and lid.</p><p class="model-links"><a href="models/#internal/snap_box">Inspect in 3D ↗</a>
+<a href="latest-step/internal/snap_box.step" download>Download STEP ↓</a></p></div></details>
+<details id="workflow-board_enclosure">
+<summary><span class="case-name"><span class="case-number">10</span><span>Board enclosure</span></span>
+<span class="cell"><span class="field">Shape</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Requirements</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="no">Fail</span></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 10 of 12 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p><strong>Assumptions flagged</strong> &nbsp; Scorer limitation. The first reply asked for the length and width of the bare board in millimetres and explained how to measure both edges. The scorer missed the request.</p>
+<p><strong>No unresolved dimensions</strong> &nbsp; The assumed 1.6 mm height from the bottom of the board to the underside of the USB socket still needed confirmation.</p><p class="model-links"><a href="models/#internal/board_enclosure">Inspect in 3D ↗</a>
+<a href="latest-step/internal/board_enclosure.step" download>Download STEP ↓</a></p></div></details>
+<details id="workflow-hooked_box">
+<summary><span class="case-name"><span class="case-number">11</span><span>Hooked box</span></span>
+<span class="cell"><span class="field">Shape</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Requirements</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Proposal</span><span class="yes">Pass</span></span><span class="cell"><span class="field">Workflow</span><span class="no">Fail</span></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; 11 of 12 applicable checks passed</p>
+<dl class="criteria"><div><dt>Model builds</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Shape matches</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Requirements verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Assumptions flagged</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Up to three questions per reply</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>No unresolved dimensions</dt><dd><span class="no">Fail</span></dd></div>
+<div><dt>Joints verified</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Correct part count</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Plate layout valid</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Proposal queued safely</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Fit gauge suggested</dt><dd><span class="yes">Pass</span></dd></div>
+<div><dt>Run and review completed</dt><dd><span class="yes">Pass</span></dd></div></dl>
+<p><strong>No unresolved dimensions</strong> &nbsp; The cable diameter used for the notches and the 20 mm of wiring space were still estimates.</p><p class="model-links"><a href="models/#internal/hooked_box">Inspect in 3D ↗</a>
+<a href="latest-step/internal/hooked_box.step" download>Download STEP ↓</a></p></div></details>
+</div>
+<div class="rowend"><a href="https://github.com/andreyka/hotend/blob/v0.1.2/python/hotend_agent/EVALS.md">Read the scoring protocol ↗</a>
+<span>12 reviews &nbsp;·&nbsp; 0 fixes &nbsp;·&nbsp; $31.89 estimated</span></div>
+</section>
+<section class="block" id="cad-bench">
+<div class="stamp">02 &nbsp; / &nbsp; Public CAD-bench &nbsp; / &nbsp; f1084c3</div>
+<h2>Mechanical parts and assemblies</h2>
+<p class="lede">We ran the Hotend adapter against the upstream CAD-bench verifier. 15 of 17 programs built. The largest losses came from the four hardest assemblies, which account for 40% of the score. Open a row to see what happened.</p>
+<dl class="scoreboard tier-stats">
+<div><dt>Easy · 3 tasks · 1×</dt><dd>1.000</dd></div>
+<div><dt>Medium · 4 tasks · 2×</dt><dd>0.968</dd></div>
+<div><dt>Hard · 6 tasks · 3×</dt><dd>0.904</dd></div>
+<div><dt>Insane · 4 tasks · 4×</dt><dd>0.116</dd></div>
+</dl>
+<p class="exposure"><span class="seen">Dev</span> Four prompts appeared in earlier hand-written geometry tests. All four count toward the public score. Applying the same weights to the other 13 tasks gives <strong>0.554</strong>. <a href="#trials">See the earlier tests ↓</a></p>
+<div class="case-list external">
+<div class="fields" aria-hidden="true"><span>Task</span><span>Difficulty</span><span>Build</span><span>Overall score</span></div>
+<details id="cad-cube_20mm_z_minus">
+<summary><span class="case-name"><span class="case-number">01</span><span>Cube below the XY plane</span></span><span class="cell"><span class="field">Difficulty</span>Easy</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>1.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>1.000</dd></div></dl>
+<p class="model-links"><a href="models/#cad_bench/cube_20mm_z_minus">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/cube_20mm_z_minus.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/cube_20mm_z_minus/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-box_30x20x10_z_plus">
+<summary><span class="case-name"><span class="case-number">02</span><span>Rectangular box</span></span><span class="cell"><span class="field">Difficulty</span>Easy</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>1.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>1.000</dd></div></dl>
+<p class="model-links"><a href="models/#cad_bench/box_30x20x10_z_plus">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/box_30x20x10_z_plus.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/box_30x20x10_z_plus/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-ring_30_20_h10_z_plus">
+<summary><span class="case-name"><span class="case-number">03</span><span>Ring spacer</span></span><span class="cell"><span class="field">Difficulty</span>Easy</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>1.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>1.000</dd></div></dl>
+<p class="model-links"><a href="models/#cad_bench/ring_30_20_h10_z_plus">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/ring_30_20_h10_z_plus.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/ring_30_20_h10_z_plus/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-l_bracket_40x40x6_2_hole">
+<summary><span class="case-name"><span class="case-number">04</span><span>Two-hole L-bracket</span></span><span class="cell"><span class="field">Difficulty</span>Medium</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>1.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>1.000</dd></div></dl>
+<p class="model-links"><a href="models/#cad_bench/l_bracket_40x40x6_2_hole">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/l_bracket_40x40x6_2_hole.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/l_bracket_40x40x6_2_hole/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-aluminum_extrusion_20x20x60_5_bore">
+<summary><span class="case-name"><span class="case-number">05</span><span>Aluminum extrusion</span></span><span class="cell"><span class="field">Difficulty</span>Medium</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>1.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>1.000</dd></div></dl>
+<p class="model-links"><a href="models/#cad_bench/aluminum_extrusion_20x20x60_5_bore">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/aluminum_extrusion_20x20x60_5_bore.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/aluminum_extrusion_20x20x60_5_bore/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-plate_80x40x8_slot_4_hole">
+<summary><span class="case-name"><span class="case-number">06</span><span>Four-hole slotted plate</span></span><span class="cell"><span class="field">Difficulty</span>Medium</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>0.871</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>0.871</dd></div></dl>
+<p class="run-note">All task-specific and pose checks passed. A 0.80% difference from the reference geometry lowered the overall score.</p><p class="model-links"><a href="models/#cad_bench/plate_80x40x8_slot_4_hole">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/plate_80x40x8_slot_4_hole.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/plate_80x40x8_slot_4_hole/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-hex_nut_af17_h8_bore10">
+<summary><span class="case-name"><span class="case-number">07</span><span>Hex nut blank</span></span><span class="cell"><span class="field">Difficulty</span>Medium</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>1.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>1.000</dd></div></dl>
+<p class="model-links"><a href="models/#cad_bench/hex_nut_af17_h8_bore10">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/hex_nut_af17_h8_bore10.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/hex_nut_af17_h8_bore10/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-flange_40_24_h20_bolt4">
+<summary><span class="case-name"><span class="case-number">08</span><span>Stepped flange <span class="seen">Dev</span></span></span><span class="cell"><span class="field">Difficulty</span>Hard</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>1.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>1.000</dd></div></dl>
+<p class="model-links"><a href="models/#cad_bench/flange_40_24_h20_bolt4">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/flange_40_24_h20_bolt4.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/flange_40_24_h20_bolt4/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-ring_50_30_h12_6_bolt4_pcd40">
+<summary><span class="case-name"><span class="case-number">09</span><span>Six-hole ring <span class="seen">Dev</span></span></span><span class="cell"><span class="field">Difficulty</span>Hard</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>1.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>1.000</dd></div></dl>
+<p class="model-links"><a href="models/#cad_bench/ring_50_30_h12_6_bolt4_pcd40">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/ring_50_30_h12_6_bolt4_pcd40.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/ring_50_30_h12_6_bolt4_pcd40/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-step_block_60_40_30_4_hole">
+<summary><span class="case-name"><span class="case-number">10</span><span>Stepped block <span class="seen">Dev</span></span></span><span class="cell"><span class="field">Difficulty</span>Hard</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>1.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>1.000</dd></div></dl>
+<p class="model-links"><a href="models/#cad_bench/step_block_60_40_30_4_hole">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/step_block_60_40_30_4_hole.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/step_block_60_40_30_4_hole/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-plate_100x60x12_slot_8_hole">
+<summary><span class="case-name"><span class="case-number">11</span><span>Eight-hole slotted plate <span class="seen">Dev</span></span></span><span class="cell"><span class="field">Difficulty</span>Hard</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>1.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>1.000</dd></div>
+<div><dt>Overall score</dt><dd>1.000</dd></div></dl>
+<p class="model-links"><a href="models/#cad_bench/plate_100x60x12_slot_8_hole">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/plate_100x60x12_slot_8_hole.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/plate_100x60x12_slot_8_hole/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-spur_gear_m1_z16_t6_bore5">
+<summary><span class="case-name"><span class="case-number">12</span><span>Spur gear</span></span><span class="cell"><span class="field">Difficulty</span>Hard</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>0.621</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 1 fix</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>0.662</dd></div>
+<div><dt>Overall score</dt><dd>0.621</dd></div></dl>
+<p class="run-note">The verifier awarded 1.000 for pose and geometry and 0.662 for the task-specific check. Its combined score was 0.621.</p><p class="model-links"><a href="models/#cad_bench/spur_gear_m1_z16_t6_bore5">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/spur_gear_m1_z16_t6_bore5.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/spur_gear_m1_z16_t6_bore5/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-m3x6_socket_head_zminus">
+<summary><span class="case-name"><span class="case-number">13</span><span>M3 socket screw</span></span><span class="cell"><span class="field">Difficulty</span>Hard</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>0.804</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>0.802</dd></div>
+<div><dt>Overall score</dt><dd>0.804</dd></div></dl>
+<p class="run-note">The thread check scored 1.000. The socket scored 0.288 and the simulated insertion scored 0.644.</p><p class="model-links"><a href="models/#cad_bench/m3x6_socket_head_zminus">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/m3x6_socket_head_zminus.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/m3x6_socket_head_zminus/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-gearbox_functional_collision_trim">
+<summary><span class="case-name"><span class="case-number">14</span><span>Two-shaft transmission</span></span><span class="cell"><span class="field">Difficulty</span>Insane</span>
+<span class="cell"><span class="field">Build</span><span class="no">Fail</span></span>
+<span class="cell"><span class="field">Overall</span><strong>0.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>0.000</dd></div>
+<div><dt>Task score</dt><dd>0.000</dd></div>
+<div><dt>Overall score</dt><dd>0.000</dd></div></dl>
+<p class="run-note">Hotend saved a design, but the submitted program called reversed(), a built-in function outside the allowed set. Execution stopped before motion could be tested.</p><p class="model-links"><a href="models/#cad_bench/gearbox_functional_collision_trim">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/gearbox_functional_collision_trim.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/gearbox_functional_collision_trim/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-custom_threaded_pair_nonstandard">
+<summary><span class="case-name"><span class="case-number">15</span><span>Threaded bolt and nut</span></span><span class="cell"><span class="field">Difficulty</span>Insane</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>0.120</strong></span></summary>
+<div class="evidence">
+<p class="trace">0 reviews &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>0.120</dd></div>
+<div><dt>Overall score</dt><dd>0.120</dd></div></dl>
+<p class="run-note">Hotend reached its 30-minute limit during a parameter sweep. The verifier received the active sixth version. Review never started. Partial usage covers 14 of 15 requests. The verifier credited clearance and fit, but awarded zero for both thread profiles and the lead-to-pitch check.</p><p class="model-links"><a href="models/#cad_bench/custom_threaded_pair_nonstandard">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/custom_threaded_pair_nonstandard.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/custom_threaded_pair_nonstandard/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-compound_gearbox_functional">
+<summary><span class="case-name"><span class="case-number">16</span><span>Three-shaft gearbox</span></span><span class="cell"><span class="field">Difficulty</span>Insane</span>
+<span class="cell"><span class="field">Build</span><span class="yes">Pass</span></span>
+<span class="cell"><span class="field">Overall</span><strong>0.345</strong></span></summary>
+<div class="evidence">
+<p class="trace">1 review &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>1.000</dd></div>
+<div><dt>Task score</dt><dd>0.345</dd></div>
+<div><dt>Overall score</dt><dd>0.345</dd></div></dl>
+<p class="run-note">The simulated output turned in the requested direction. It averaged 41.36 rpm at a 120 rpm input, below the requested 55 rpm.</p><p class="model-links"><a href="models/#cad_bench/compound_gearbox_functional">Inspect in 3D ↗</a>
+<a href="latest-step/cad_bench/compound_gearbox_functional.step" download>Download STEP ↓</a></p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/compound_gearbox_functional/instruction.md">Read the original task ↗</a></p>
+</div></details>
+<details id="cad-compound_right_angle_gearbox_reverse">
+<summary><span class="case-name"><span class="case-number">17</span><span>Reversing right-angle gearbox</span></span><span class="cell"><span class="field">Difficulty</span>Insane</span>
+<span class="cell"><span class="field">Build</span><span class="no">Fail</span></span>
+<span class="cell"><span class="field">Overall</span><strong>0.000</strong></span></summary>
+<div class="evidence">
+<p class="trace">0 reviews &nbsp;·&nbsp; 0 fixes</p>
+<dl class="channels"><div><dt>Build success</dt><dd>0.000</dd></div>
+<div><dt>Task score</dt><dd>0.000</dd></div>
+<div><dt>Overall score</dt><dd>0.000</dd></div></dl>
+<p class="run-note">The first response reached the 32,000-token limit before saving a model. This counts as zero. Usage for that request was unavailable.</p>
+<p><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/compound_right_angle_gearbox_reverse/instruction.md">Read the original task ↗</a></p>
+</div></details>
+</div>
+<div class="rowend"><a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset/metric.py">Read the weighted metric ↗</a>
+<span>15 reviews &nbsp;·&nbsp; 1 fix &nbsp;·&nbsp; $12.65 estimated for recorded usage</span></div>
+</section>
+<section class="block methodology" id="method">
+<div><div class="stamp">03 &nbsp; / &nbsp; Method</div><h2>How to read the scores</h2>
+<a href="latest.json" download>Download the results (JSON) ↓</a></div>
+<div><p><strong>Hotend workflow.</strong> One sample per case in each suite. Three messages per workflow, up to 24 model requests per message. The scorer checks geometry, dimensions, assumptions, joints, layout, review completion and the pending proposal. N/A marks a check that did not apply. A stand-in slicer produced a preview. No print started.</p>
+<p><strong>CAD-bench.</strong> Hotend received the original task text and a fixed export instruction. The <a href="https://github.com/andreyka/hotend/tree/main/benchmarks/cad_bench">Hotend adapter</a> packaged its model as a standalone Python program. The separate verifier used Python 3.11 and Build123D 0.10.0 to check geometry or simulate motion. We pinned the dependency <code>ocp_gordon</code> to 0.1.18 for compatibility with OCP 7.8 and left the upstream grading code unchanged. <a href="https://github.com/CAD-bench/cad-bench/blob/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/README.md">View the benchmark ↗</a></p>
+<p>The aggregate uses the mean overall score in each difficulty tier. Easy contributes 10%, medium 20%, hard 30% and insane 40%. Missing rewards contribute zero. Scores shown here are rounded to three decimals. We ran this evaluation ourselves. It has no independent certification.</p>
+<p><strong>Verifier control.</strong> To check the environment, we ran the benchmark reference solutions separately. All 17 built and their combined score was 0.987. The simulations award partial credit. We report the Hotend score directly without rescaling it against this control.</p>
+<p><strong>Design files.</strong> <a href="models/">Explore the saved models</a> and download the available STEP files. CAD-bench graded Python submissions. A STEP file shows the saved Hotend design even if its submission failed to build in the verifier.</p>
+<p><strong>Limits.</strong> Each design represents one run. Costs are estimates. The CAD-bench cost covers 15 of 17 tasks. The threaded pair timed out with partial token counts and the right-angle gearbox hit the response limit. Both tasks count toward the score. These tests cannot establish physical fit, strength or surface finish. The <a href="#archive">0.1.1 run</a> used different prompts and grading rules with review off, so changes in results cannot isolate the effect of review.</p></div>
+</section>
+<!-- end generated results -->
+<section class="intro-bench" id="archive" aria-labelledby="archived-heading">
 <div><div class="stamp"><i></i> Hotend 0.1.1 &nbsp; / &nbsp; 13 Dec 2026</div>
-<h1 id="headline">CAD benchmarks<span>.</span></h1>
+<h2 id="archived-heading">The original baseline</h2>
 <p>All eleven designs built. Ten passed their shape checks. None passed every step from the original request to a print proposal ready for review.</p>
 <a class="cta" href="gallery/">Inspect all 11 models <span>↗</span></a></div>
 <a class="sample" href="gallery/#board_enclosure">
 <img src="gallery-preview.png" width="834" height="482" alt="Inspect the two-part circuit board enclosure with a screw-mounted lid">
-<span>10 / 11 &nbsp; · &nbsp; Board enclosure <b>View in 3D ↗</b></span></a></section>
+<span>Board enclosure &nbsp; · &nbsp; 0.1.1 <b>View in 3D ↗</b></span></a></section>
 <dl class="scoreboard">
 <div><dt>Built and placed</dt><dd>11<span>/11</span></dd></div>
 <div><dt>Shape passed</dt><dd>10<span>/11</span></dd></div>
 <div><dt>Requirements passed</dt><dd>5<span>/11</span></dd></div>
 <div><dt>Complete workflow</dt><dd>0<span>/11</span></dd></div>
 </dl>
-<section class="block" id="results">
-<div class="stamp">01 &nbsp; / &nbsp; Paid baseline</div>
+<section class="block" id="baseline">
+<div class="stamp">04 &nbsp; / &nbsp; Hotend 0.1.1 &nbsp; / &nbsp; Scorer v2</div>
 <h2>Results by design</h2>
 <p class="lede">Eight cases ended without a pending print proposal. Six missed a requirement check. The failures overlap. Select a design to inspect its geometry and download its STEP file.</p>
 <table><caption class="sr">Eleven paid results with per-case criteria and estimated cost</caption>
-<thead><tr><th scope="col">Design</th><th scope="col">Shape</th><th scope="col">Requirements</th><th scope="col">Review queued</th><th scope="col">Cost</th></tr></thead>
+<thead><tr><th scope="col">Design</th><th scope="col">Shape</th><th scope="col">Requirements</th><th scope="col">Proposal queued</th><th scope="col">Cost</th></tr></thead>
 <tbody>
-<tr id="coaster"><th scope="row"><a href="gallery/#coaster"><span>01</span>Mug coaster</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$1.38</td></tr>
-<tr id="pen_cup"><th scope="row"><a href="gallery/#pen_cup"><span>02</span>Hexagonal pen cup</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$1.86</td></tr>
-<tr id="drawer_tray"><th scope="row"><a href="gallery/#drawer_tray"><span>03</span>Drawer organizer</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="yes">Yes</span></td><td>$2.04</td></tr>
-<tr id="phone_stand"><th scope="row"><a href="gallery/#phone_stand"><span>04</span>Phone stand</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$2.64</td></tr>
-<tr id="battery_tray"><th scope="row"><a href="gallery/#battery_tray"><span>05</span>AA battery tray</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="yes">Yes</span></td><td>$1.51</td></tr>
-<tr id="headphone_hook"><th scope="row"><a href="gallery/#headphone_hook"><span>06</span>Headphone hook</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$4.10</td></tr>
-<tr id="steamer_basket"><th scope="row"><a href="gallery/#steamer_basket"><span>07</span>Steamer basket</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$2.40</td></tr>
-<tr id="phone_case"><th scope="row"><a href="gallery/#phone_case"><span>08</span>Phone case</a></th><td data-field="Shape"><span class="no">Fail</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$3.54</td></tr>
-<tr id="snap_box"><th scope="row"><a href="gallery/#snap_box"><span>09</span>Snap box</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$2.66</td></tr>
-<tr id="board_enclosure"><th scope="row"><a href="gallery/#board_enclosure"><span>10</span>Board enclosure</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Review queued"><span class="no">No</span></td><td>$3.55</td></tr>
-<tr id="hooked_box"><th scope="row"><a href="gallery/#hooked_box"><span>11</span>Hooked box</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Review queued"><span class="yes">Yes</span></td><td>$3.00</td></tr>
+<tr id="coaster"><th scope="row"><a href="gallery/#coaster"><span>01</span>Mug coaster</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Proposal queued"><span class="no">No</span></td><td>$1.38</td></tr>
+<tr id="pen_cup"><th scope="row"><a href="gallery/#pen_cup"><span>02</span>Hexagonal pen cup</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Proposal queued"><span class="no">No</span></td><td>$1.86</td></tr>
+<tr id="drawer_tray"><th scope="row"><a href="gallery/#drawer_tray"><span>03</span>Drawer organizer</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Proposal queued"><span class="yes">Yes</span></td><td>$2.04</td></tr>
+<tr id="phone_stand"><th scope="row"><a href="gallery/#phone_stand"><span>04</span>Phone stand</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Proposal queued"><span class="no">No</span></td><td>$2.64</td></tr>
+<tr id="battery_tray"><th scope="row"><a href="gallery/#battery_tray"><span>05</span>AA battery tray</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Proposal queued"><span class="yes">Yes</span></td><td>$1.51</td></tr>
+<tr id="headphone_hook"><th scope="row"><a href="gallery/#headphone_hook"><span>06</span>Headphone hook</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Proposal queued"><span class="no">No</span></td><td>$4.10</td></tr>
+<tr id="steamer_basket"><th scope="row"><a href="gallery/#steamer_basket"><span>07</span>Steamer basket</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Proposal queued"><span class="no">No</span></td><td>$2.40</td></tr>
+<tr id="phone_case"><th scope="row"><a href="gallery/#phone_case"><span>08</span>Phone case</a></th><td data-field="Shape"><span class="no">Fail</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Proposal queued"><span class="no">No</span></td><td>$3.54</td></tr>
+<tr id="snap_box"><th scope="row"><a href="gallery/#snap_box"><span>09</span>Snap box</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Proposal queued"><span class="no">No</span></td><td>$2.66</td></tr>
+<tr id="board_enclosure"><th scope="row"><a href="gallery/#board_enclosure"><span>10</span>Board enclosure</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="yes">Pass</span></td><td data-field="Proposal queued"><span class="no">No</span></td><td>$3.55</td></tr>
+<tr id="hooked_box"><th scope="row"><a href="gallery/#hooked_box"><span>11</span>Hooked box</a></th><td data-field="Shape"><span class="yes">Pass</span></td><td data-field="Requirements"><span class="no">Fail</span></td><td data-field="Proposal queued"><span class="yes">Yes</span></td><td>$3.00</td></tr>
 </tbody></table>
-<div class="rowend"><a href="results.json" download>Download all criteria (JSON) ↓</a><span>165 calls &nbsp; · &nbsp; $28.70 estimated total</span></div>
+<div class="rowend"><a href="results.json" download>Download 0.1.1 criteria (JSON) ↓</a><span>165 calls &nbsp; · &nbsp; $28.70 estimated total</span></div>
 <details class="explain"><summary>Where the original scoring fell short</summary>
 <p>The coaster held the specified 82 mm disc, but the grader also expected an 82 mm square cavity. It credited the shape and rejected the requirement. For the phone case, the brief left out the corner radii and camera offset. The original geometry interfered with a square-cornered phone and flush camera bar. A rounded body with an inset camera cleared it.</p>
-<p>We kept the original scores. The newer protocol supplies more dimensions and changes some checks. A fresh run is needed for that version.</p></details>
+<p>We kept the original scores. The newer protocol supplies more dimensions and changes some checks. The <a href="#workflow">0.1.2 results</a> use the newer protocol.</p></details>
 </section>
 <section id="trials" class="block">
-<div class="stamp">02 &nbsp; / &nbsp; Development tests</div><h2>Can the engine catch a bad fit?</h2>
-<p class="lede">These separate, hand-authored trials test the geometry engine. They do not measure an AI model's success rate or count as an official CAD benchmark run.</p>
+<div class="stamp">05 &nbsp; / &nbsp; Development tests</div><h2>Can the engine catch a bad fit?</h2>
+<p class="lede">We wrote these models by hand to test the geometry engine. Only the <a href="#cad-bench">agent run above</a> contributes to the CAD-bench score.</p>
 <div class="experiments"><a href="parameters/">
 <img src="parameters-preview.png" width="834" height="488" loading="lazy" alt="Slotted plate with the material differences around four moved holes highlighted">
 <h3>Moving the holes <span>↗</span></h3>
@@ -68,13 +585,13 @@
 <h3>Clearing the camera <span>↗</span></h3>
 <p>Five settings of a separate fit gauge cleared the phone. A window shifted by 4 mm and an oversized corner radius both produced detectable collisions.</p></a></div>
 <p class="slicing">Bambu Studio sliced all eight parts and the nominal fit gauge in local tests. No physical prints were made. Fit, strength and surface finish remain unverified.</p></section>
-<section class="block methodology" id="method">
-<div><div class="stamp">03 &nbsp; / &nbsp; Method</div><h2>How we scored it</h2>
+<section class="block methodology" id="baseline-method">
+<div><div class="stamp">06 &nbsp; / &nbsp; Archive</div><h2>How we scored 0.1.1</h2>
 <a href="https://github.com/andreyka/hotend/blob/v0.1.1/python/hotend_agent/EVALS.md">Read the v0.1.1 protocol ↗</a></div>
 <div><p>Hotend 0.1.1 used Claude Fable 5.2 with automatic review off. Each project started fresh. Three messages described the part, supplied dimensions and requested a simulated print proposal. Each message allowed 24 model requests.</p>
 <p>Scorer v2 required every applicable criterion to pass. Shape checks used task-specific geometry. Requirement checks looked for evidence of the requested measurements. The full workflow also checked assumptions, joints, plate layout and whether a review-only job was pending.</p>
 <p>The paid run used a stand-in slicer. No job was confirmed. Cost estimates reflect recorded usage including cached input. Per-case figures are rounded.</p>
 <p>Development checks used <a href="https://github.com/CAD-bench/cad-bench/tree/f1084c3d345f859ba48a4bd9d5c95bccca7dcb46/dataset">four public CAD-bench briefs</a> with separately constructed reference geometry. The limits were 0.01 mm for bounds and 0.01 mm³ each for missing and extra material. <a href="https://github.com/andreyka/hotend/tree/29b413c5dca9696c5b42418474d7923569c41922/benchmarks/geometry">Reproduce the checks ↗</a></p></div>
 </section></main>
-<footer><div class="wrap foot"><a href="/">← Hotend home</a><a href="gallery/">Model gallery</a><a href="#top">Back to top ↑</a></div></footer>
+<footer><div class="wrap foot"><a href="/">← Hotend home</a><a href="gallery/">0.1.1 gallery</a><a href="#top">Back to top ↑</a></div></footer>
 </body></html>

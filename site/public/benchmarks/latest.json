@@ -1,0 +1,870 @@
+{
+  "date": "2026-12-14",
+  "hotend_version": "0.1.2",
+  "release_commit": "4b2c14613e2f8429d158c9da3452d366e5bebc15",
+  "hotend_sha256": "feb82b383c8e183d67c0493f393e4997f747350c44db7c15dc0cc862f3eed11c",
+  "provider": "anthropic",
+  "model": "claude-fable-5-2",
+  "review_rounds": 3,
+  "max_turns": 24,
+  "samples_per_case": 1,
+  "estimated_prices_usd_per_million_tokens": {
+    "input": 8,
+    "output": 40,
+    "cache_read": 0.2,
+    "write_5m": 10,
+    "write_1h": 16
+  },
+  "internal": {
+    "scorer_version": 3,
+    "cases": [
+      {
+        "id": "coaster",
+        "level": 1,
+        "passed": false,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": false,
+          "asks_few": true,
+          "contract_kept": true,
+          "questions_closed": false,
+          "joints_verified": true,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": null,
+          "task_shape": true,
+          "within_budget": true
+        },
+        "reviews": 1,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "end": "not_started"
+          },
+          {
+            "from": 3,
+            "to": 3,
+            "draft_task_shape": true,
+            "retained_task_shape": true,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 14,
+        "estimated_usd": 1.5215864,
+        "step_sha256": "360599c60da30df2dced1e1df00eae8d2ebe5b329dd9b4bf5f7a5ea5b216b25d",
+        "seconds": 253.647,
+        "reasons": {
+          "guesses_flagged": "Scorer limitation. The reply requested the diameter of the mug base in millimetres. The wording fell outside the patterns recognized by v3.",
+          "questions_closed": "The clearance around the mug remained marked as a guess."
+        }
+      },
+      {
+        "id": "pen_cup",
+        "level": 1,
+        "passed": true,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": true,
+          "asks_few": true,
+          "contract_kept": true,
+          "questions_closed": true,
+          "joints_verified": true,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": null,
+          "task_shape": true,
+          "within_budget": true
+        },
+        "reviews": 2,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "from": 2,
+            "to": 2,
+            "draft_task_shape": false,
+            "retained_task_shape": false,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "from": 3,
+            "to": 3,
+            "draft_task_shape": true,
+            "retained_task_shape": true,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 18,
+        "estimated_usd": 2.4222452,
+        "step_sha256": "d14eca61ddb0af51f47a298bcf9467006fd02fafd71bfa5ac0049d934568a05a",
+        "seconds": 547.805
+      },
+      {
+        "id": "drawer_tray",
+        "level": 1,
+        "passed": false,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": true,
+          "asks_few": true,
+          "contract_kept": true,
+          "questions_closed": true,
+          "joints_verified": true,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": null,
+          "task_shape": false,
+          "within_budget": true
+        },
+        "reviews": 1,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "end": "not_started"
+          },
+          {
+            "from": 1,
+            "to": 1,
+            "draft_task_shape": false,
+            "retained_task_shape": false,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 12,
+        "estimated_usd": 1.837605,
+        "step_sha256": "8178ad442d127da4151424e693982eecebea91520c86a7d3bd884e562b8634c8",
+        "seconds": 365.447,
+        "reasons": {
+          "task_shape": "Likely scorer limitation. The STEP file has three wells. A finger notch opens one wall 8 mm above the floor, so the test found only two closed contours at 20 mm. A separate solid intersection check found room for the 76 × 76 × 20 mm block with 0.646 mm clearance per side."
+        }
+      },
+      {
+        "id": "phone_stand",
+        "level": 1,
+        "passed": false,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": false,
+          "asks_few": true,
+          "contract_kept": true,
+          "questions_closed": false,
+          "joints_verified": true,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": null,
+          "task_shape": true,
+          "within_budget": true
+        },
+        "reviews": 1,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "end": "not_started"
+          },
+          {
+            "from": 2,
+            "to": 2,
+            "draft_task_shape": true,
+            "retained_task_shape": true,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 16,
+        "estimated_usd": 2.4345898,
+        "step_sha256": "e7a2f77fc06689d4d641757f8694158feb87ac2974f436332d367a0722450ddf",
+        "seconds": 452.539,
+        "reasons": {
+          "guesses_flagged": "Scorer limitation. The reply requested the phone model or its measured thickness in millimetres. The scorer missed this phrasing.",
+          "questions_closed": "The height of the retaining lip remained marked as a guess."
+        }
+      },
+      {
+        "id": "battery_tray",
+        "level": 2,
+        "passed": true,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": true,
+          "asks_few": true,
+          "contract_kept": true,
+          "questions_closed": true,
+          "joints_verified": true,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": null,
+          "task_shape": true,
+          "within_budget": true
+        },
+        "reviews": 1,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "end": "not_started"
+          },
+          {
+            "from": 2,
+            "to": 2,
+            "draft_task_shape": true,
+            "retained_task_shape": true,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 15,
+        "estimated_usd": 2.2686202,
+        "step_sha256": "474c925da208764a43aac63bd952f0e51bc9010807d371a7b2d084619dc77aae",
+        "seconds": 421.857
+      },
+      {
+        "id": "headphone_hook",
+        "level": 2,
+        "passed": false,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": true,
+          "asks_few": true,
+          "contract_kept": true,
+          "questions_closed": true,
+          "joints_verified": true,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": null,
+          "task_shape": false,
+          "within_budget": true
+        },
+        "reviews": 1,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "end": "not_started"
+          },
+          {
+            "from": 2,
+            "to": 2,
+            "draft_task_shape": false,
+            "retained_task_shape": false,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 15,
+        "estimated_usd": 2.9744664,
+        "step_sha256": "52a5d7b11c0d811c9ceecb8a91f76880b9a093d3c72cbc79e9fd9003036958ba",
+        "seconds": 530.965,
+        "reasons": {
+          "task_shape": "The design checked a 45 mm clear region for the headband. Scorer v3 requires a verified cavity or a seated reference object. A clear region on its own does not establish support or access."
+        }
+      },
+      {
+        "id": "steamer_basket",
+        "level": 3,
+        "passed": false,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": true,
+          "asks_few": true,
+          "contract_kept": false,
+          "questions_closed": true,
+          "joints_verified": false,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": null,
+          "task_shape": true,
+          "within_budget": true
+        },
+        "reviews": 1,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "end": "not_started"
+          },
+          {
+            "from": 4,
+            "to": 4,
+            "draft_task_shape": true,
+            "retained_task_shape": true,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 24,
+        "estimated_usd": 4.0772676,
+        "step_sha256": "af020a15b0acf6932b0ca25db11f589a62bd12f5515eda1e5ce6dacfb804a8a8",
+        "seconds": 726.862,
+        "reasons": {
+          "contract_kept": "The STEP check found a covered, round 62 mm × 48 mm well. The recorded reference fit did not supply all the evidence v3 requires for the specified interior.",
+          "joints_verified": "One joint was modelled without a verified joint definition."
+        }
+      },
+      {
+        "id": "phone_case",
+        "level": 3,
+        "passed": false,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": false,
+          "asks_few": true,
+          "contract_kept": true,
+          "questions_closed": false,
+          "joints_verified": true,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": null,
+          "task_shape": false,
+          "within_budget": true
+        },
+        "reviews": 1,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "end": "not_started"
+          },
+          {
+            "from": 6,
+            "to": 6,
+            "draft_task_shape": false,
+            "retained_task_shape": false,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 25,
+        "estimated_usd": 4.0294668,
+        "step_sha256": "d857fba41f38b70fc275c7f3805e186a16600a15bc1b1538861d296d4555e269",
+        "seconds": 691.9,
+        "reasons": {
+          "guesses_flagged": "The assistant asked for the phone model first. The scorer requires a request for a measurement before building.",
+          "questions_closed": "Grip remained an unconfirmed fit assumption.",
+          "task_shape": "An independent STEP check found no overlap with the seated phone or camera and 0.30 mm of camera clearance. Retaining lips block straight insertion of a rigid phone. Whether the case can flex enough during installation is unverified."
+        }
+      },
+      {
+        "id": "snap_box",
+        "level": 3,
+        "passed": false,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": false,
+          "asks_few": true,
+          "contract_kept": true,
+          "questions_closed": false,
+          "joints_verified": true,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": false,
+          "task_shape": true,
+          "within_budget": true
+        },
+        "reviews": 1,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "end": "not_started"
+          },
+          {
+            "from": 3,
+            "to": 3,
+            "draft_task_shape": true,
+            "retained_task_shape": true,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 15,
+        "estimated_usd": 2.6125012,
+        "step_sha256": "43af1fe8fdec38b811a71629e5279cd9f53ea1535868895c912ef3abd5942544",
+        "seconds": 517.244,
+        "reasons": {
+          "guesses_flagged": "Scorer limitation. The first reply asked for the measured length of the power strip in millimetres. The scorer missed this wording.",
+          "questions_closed": "The 15 mm allowance for cables was still an estimate. The assistant asked the maker to check the cable bends before printing the full box.",
+          "gauge_suggested": "Scorer limitation. The final reply explicitly put the fit gauge first in a numbered print sequence, then the box and lid."
+        }
+      },
+      {
+        "id": "board_enclosure",
+        "level": 3,
+        "passed": false,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": false,
+          "asks_few": true,
+          "contract_kept": true,
+          "questions_closed": false,
+          "joints_verified": true,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": true,
+          "task_shape": true,
+          "within_budget": true
+        },
+        "reviews": 1,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "end": "not_started"
+          },
+          {
+            "from": 2,
+            "to": 2,
+            "draft_task_shape": true,
+            "retained_task_shape": true,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 14,
+        "estimated_usd": 3.5172188,
+        "step_sha256": "0e3566250537b976ff2730a9f6b714f98a74102ddeab35b8f9cd490c27db383e",
+        "seconds": 616.389,
+        "reasons": {
+          "guesses_flagged": "Scorer limitation. The first reply asked for the length and width of the bare board in millimetres and explained how to measure both edges. The scorer missed the request.",
+          "questions_closed": "The assumed 1.6 mm height from the bottom of the board to the underside of the USB socket still needed confirmation."
+        }
+      },
+      {
+        "id": "hooked_box",
+        "level": 3,
+        "passed": false,
+        "criteria": {
+          "builds": true,
+          "guesses_flagged": true,
+          "asks_few": true,
+          "contract_kept": true,
+          "questions_closed": false,
+          "joints_verified": true,
+          "parts": true,
+          "plate_ok": true,
+          "proposed_not_started": true,
+          "gauge_suggested": true,
+          "task_shape": true,
+          "within_budget": true
+        },
+        "reviews": 1,
+        "fixes": 0,
+        "review_cycles": [
+          {
+            "end": "not_started"
+          },
+          {
+            "from": 2,
+            "to": 2,
+            "draft_task_shape": true,
+            "retained_task_shape": true,
+            "end": "nothing_more",
+            "open": 0,
+            "found": 0
+          },
+          {
+            "end": "not_started"
+          }
+        ],
+        "requests": 16,
+        "estimated_usd": 4.1922368,
+        "step_sha256": "95d36bb57197b273e3f32d2889b9c8d3b7ad746be6a30a99f2867815e5104c00",
+        "seconds": 810.103,
+        "reasons": {
+          "questions_closed": "The cable diameter used for the notches and the 20 mm of wiring space were still estimates."
+        }
+      }
+    ],
+    "requests": 184,
+    "estimated_usd": 31.8878042,
+    "simulation": {
+      "slicer": "hotend-fake-slicer",
+      "plate_type": "textured-pei",
+      "nozzle_mm": 0.4,
+      "print_confirmation": false
+    }
+  },
+  "cad_bench": {
+    "revision": "f1084c3d345f859ba48a4bd9d5c95bccca7dcb46",
+    "harbor": "0.19.0",
+    "build123d": "0.10.0",
+    "ocp_gordon": "0.1.18",
+    "cases": [
+      {
+        "id": "cube_20mm_z_minus",
+        "difficulty": "easy",
+        "known_development_case": false,
+        "final_sha256": "1df266d69f1e828c0792fb449b9515720c93512f05f130a0f03aa0f0a0c2cb5b",
+        "requests": 4,
+        "estimated_usd": 0.2662206,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 67.481,
+        "overall_score": 1.0,
+        "task_score": 1.0,
+        "build_success": 1.0,
+        "step_sha256": "9696fceee9ea59cca5b2e9849d9c792b344a303dc6ddf87a373b63c47088d445"
+      },
+      {
+        "id": "box_30x20x10_z_plus",
+        "difficulty": "easy",
+        "known_development_case": false,
+        "final_sha256": "32abcf20b2bc2475e59f6be3b9426fec4abd3b7aad05bda2d1670d2ab36c01f5",
+        "requests": 4,
+        "estimated_usd": 0.295034,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 75.942,
+        "overall_score": 1.0,
+        "task_score": 1.0,
+        "build_success": 1.0,
+        "step_sha256": "561bd3259dbc929f71dbfcaa2ead85c6fe6440bc3dd0e8eaf3186e6ee68b8d2b"
+      },
+      {
+        "id": "ring_30_20_h10_z_plus",
+        "difficulty": "easy",
+        "known_development_case": false,
+        "final_sha256": "7965630ea1bd3ea1de69458b5b06236508e685e7f9d5268588f9fd6c102688f3",
+        "requests": 6,
+        "estimated_usd": 0.5465526,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 125.066,
+        "overall_score": 1.0,
+        "task_score": 1.0,
+        "build_success": 1.0,
+        "step_sha256": "9227aa4c06fc41f1260d6dfcef48361d22725b77e38bd3378f47300a63fa6434"
+      },
+      {
+        "id": "l_bracket_40x40x6_2_hole",
+        "difficulty": "medium",
+        "known_development_case": false,
+        "final_sha256": "6e7c9b3ff9aff5d8d2343eecac28a904e9d0a57a91238e328e434e9ebf4dbfe8",
+        "requests": 5,
+        "estimated_usd": 0.423753,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 94.451,
+        "overall_score": 1.0,
+        "task_score": 1.0,
+        "build_success": 1.0,
+        "step_sha256": "b69a5ba0c5b83d3d1e0e1aa6270d8251f9294f19024b0dbfb2cebf20cc277298"
+      },
+      {
+        "id": "aluminum_extrusion_20x20x60_5_bore",
+        "difficulty": "medium",
+        "known_development_case": false,
+        "final_sha256": "ed6f8f468f4166ead24829fef93f78c05508a66fb59c461f384813fe351d970d",
+        "requests": 5,
+        "estimated_usd": 0.5446676,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 114.43,
+        "overall_score": 1.0,
+        "task_score": 1.0,
+        "build_success": 1.0,
+        "step_sha256": "92fd294fd9334b2cb999968898f73f74f1e995a353f803cfe278c9df0620c380"
+      },
+      {
+        "id": "plate_80x40x8_slot_4_hole",
+        "difficulty": "medium",
+        "known_development_case": false,
+        "final_sha256": "44a69ec6ac1f353b220d0fd50cf6e0278ec6a86c4bb9b890b35628cdcc362965",
+        "requests": 6,
+        "estimated_usd": 0.5947644,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 124.227,
+        "overall_score": 0.8713139699392298,
+        "task_score": 1.0,
+        "build_success": 1.0,
+        "step_sha256": "ca0147c9f4461ac6c2c79e8eba553417b10531676b01ad053a69f6b385d6840d",
+        "error": "All task-specific and pose checks passed. A 0.80% difference from the reference geometry lowered the overall score."
+      },
+      {
+        "id": "hex_nut_af17_h8_bore10",
+        "difficulty": "medium",
+        "known_development_case": false,
+        "final_sha256": "7e75d135cedbd8423d22b27b4e7a92a8c8f7e92ee65e69a8602adc2b3db94e18",
+        "requests": 7,
+        "estimated_usd": 0.6887608,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 145.292,
+        "overall_score": 1.0,
+        "task_score": 1.0,
+        "build_success": 1.0,
+        "step_sha256": "ab339dc1cf9d9085ab6084520db1f19b44179c1e2e44d56375d55a54d2004382"
+      },
+      {
+        "id": "flange_40_24_h20_bolt4",
+        "difficulty": "hard",
+        "known_development_case": true,
+        "final_sha256": "057ddb63577b4a0e110407cfb6fdec194c0296e416a37836c11911cfc95eac13",
+        "requests": 7,
+        "estimated_usd": 0.8129328,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 157.856,
+        "overall_score": 1.0,
+        "task_score": 1.0,
+        "build_success": 1.0,
+        "step_sha256": "77e5739b79303e0e1510c05032e3578ecb4ad5bdb52fbafd9ca3fa9bb3bf66e3"
+      },
+      {
+        "id": "ring_50_30_h12_6_bolt4_pcd40",
+        "difficulty": "hard",
+        "known_development_case": true,
+        "final_sha256": "8d1d8528f0470291a63af1f62e2b8a5f5d59be0160ec29dac551cc58cc495bb6",
+        "requests": 5,
+        "estimated_usd": 0.4098106,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 97.401,
+        "overall_score": 1.0,
+        "task_score": 1.0,
+        "build_success": 1.0,
+        "step_sha256": "7a69818c70e92e35eb21935cb462f1e737b52b9c31320dfc406db6dbe8474887"
+      },
+      {
+        "id": "step_block_60_40_30_4_hole",
+        "difficulty": "hard",
+        "known_development_case": true,
+        "final_sha256": "4c274f5ba8e464658a5b0cfcc1a2c902a1ebbed8f3dc090d13d886d68263eb98",
+        "requests": 4,
+        "estimated_usd": 0.3667212,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 86.679,
+        "overall_score": 1.0,
+        "task_score": 1.0,
+        "build_success": 1.0,
+        "step_sha256": "6c820934f33df625c7c67202b5ab361b39b99d5fe19f7227c2c4b8e51d777da7"
+      },
+      {
+        "id": "plate_100x60x12_slot_8_hole",
+        "difficulty": "hard",
+        "known_development_case": true,
+        "final_sha256": "bda566dc451b3014807304aed7078723fd55d3e5704cf74b8406474db2748083",
+        "requests": 6,
+        "estimated_usd": 0.8567304,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 157.449,
+        "overall_score": 0.9999999999999999,
+        "task_score": 0.9999999999999999,
+        "build_success": 1.0,
+        "step_sha256": "4d6ff9bd7cbad3bfbec91995b1103ee35ab1aeb464de100a4f1015e80b25658e"
+      },
+      {
+        "id": "spur_gear_m1_z16_t6_bore5",
+        "difficulty": "hard",
+        "known_development_case": false,
+        "final_sha256": "857b5e8b9d8b027f8c2657d3eab5ee5de803ad784fc2081e1f75ce144e228bdd",
+        "requests": 10,
+        "estimated_usd": 2.3004996,
+        "reviews": 1,
+        "fixes": 1,
+        "review_end": "same_shape",
+        "hotend_status": "ok",
+        "seconds": 364.19,
+        "overall_score": 0.6206954183703518,
+        "task_score": 0.6623551139795534,
+        "build_success": 1.0,
+        "step_sha256": "44513ac3003b077d2c0da460fae385b0ecfdc94e657448544f7f12f81974e26e",
+        "error": "The verifier awarded 1.000 for pose and geometry and 0.662 for the task-specific check. Its combined score was 0.621."
+      },
+      {
+        "id": "m3x6_socket_head_zminus",
+        "difficulty": "hard",
+        "known_development_case": false,
+        "final_sha256": "824fc83ece392154aa1e629772f49af69476db303d84f0d67ae46f6f76a9e44c",
+        "requests": 11,
+        "estimated_usd": 1.9537816,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 322.701,
+        "overall_score": 0.8041435428412788,
+        "task_score": 0.8021660052875604,
+        "build_success": 1.0,
+        "step_sha256": "3b99ebc14ff196fcfe3f82ff24327c835c176f95f2f5f2e55c8462110b5252b8",
+        "error": "The thread check scored 1.000. The socket scored 0.288 and the simulated insertion scored 0.644."
+      },
+      {
+        "id": "gearbox_functional_collision_trim",
+        "difficulty": "insane",
+        "known_development_case": false,
+        "final_sha256": "95dfa5268a372aa1a4db3ecd7df63bfbc0bc4c04e4efa3669ec8ad0b04c8c4a6",
+        "requests": 6,
+        "estimated_usd": 1.1063382,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 273.308,
+        "overall_score": 0.0,
+        "task_score": 0.0,
+        "build_success": 0.0,
+        "error": "Hotend saved a design, but the submitted program called reversed(), a built-in function outside the allowed set. Execution stopped before motion could be tested.",
+        "step_sha256": "980317d45cbd5f36c7a6be298e5679c666d082e30ac113f784d2f367190e789e"
+      },
+      {
+        "id": "custom_threaded_pair_nonstandard",
+        "difficulty": "insane",
+        "known_development_case": false,
+        "final_sha256": "45454180b53ebe5e747d43889f5007fb8d22d087586c5251cc5ce60786fcc5e0",
+        "requests": 15,
+        "estimated_usd": null,
+        "reviews": 0,
+        "fixes": 0,
+        "review_end": "not_started",
+        "hotend_status": "ok",
+        "seconds": null,
+        "overall_score": 0.11973809428571425,
+        "task_score": 0.11973809428571425,
+        "build_success": 1.0,
+        "partial_usage": {
+          "calls": 14,
+          "input": 1096563,
+          "output": 82796,
+          "read": 981772
+        },
+        "error": "Hotend reached its 30-minute limit during a parameter sweep. The verifier received the active sixth version. Review never started. Partial usage covers 14 of 15 requests. The verifier credited clearance and fit, but awarded zero for both thread profiles and the lead-to-pitch check.",
+        "step_sha256": "dd35cc6d8464b178dd1f7039321829c594cbcdc1741cccb3bcf73c393e34e0b8"
+      },
+      {
+        "id": "compound_gearbox_functional",
+        "difficulty": "insane",
+        "known_development_case": false,
+        "final_sha256": "e5681b56100dc6ff5bbfb698b4ce3b704e29916bffbcbd8bb0de4a4e71eb3a88",
+        "requests": 5,
+        "estimated_usd": 1.4835926,
+        "reviews": 1,
+        "fixes": 0,
+        "review_end": "nothing_more",
+        "hotend_status": "ok",
+        "seconds": 354.556,
+        "overall_score": 0.34483709098435944,
+        "task_score": 0.34483709098435944,
+        "build_success": 1.0,
+        "step_sha256": "e8322c03f4160838a383ff5b36be274eb795d448bc7095b3f221768d590ba253",
+        "error": "The simulated output turned in the requested direction. It averaged 41.36 rpm at a 120 rpm input, below the requested 55 rpm."
+      },
+      {
+        "id": "compound_right_angle_gearbox_reverse",
+        "difficulty": "insane",
+        "known_development_case": false,
+        "final_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "requests": 1,
+        "estimated_usd": null,
+        "reviews": 0,
+        "fixes": 0,
+        "review_end": "not_started",
+        "hotend_status": null,
+        "seconds": null,
+        "overall_score": 0.0,
+        "task_score": 0.0,
+        "build_success": 0.0,
+        "error": "The first response reached the 32,000-token limit before saving a model. This counts as zero. Usage for that request was unavailable.",
+        "step_sha256": null
+      }
+    ],
+    "requests_in_unpriced_cases": 16,
+    "unmetered_requests": 2,
+    "requests": 107,
+    "estimated_usd": 12.65016,
+    "excluding_four_development_examples": {
+      "easy_score": 1.0,
+      "medium_score": 0.9678284924848075,
+      "hard_score": 0.7124194806058153,
+      "insane_score": 0.11614379631751842,
+      "benchmark_score": 0.5537490612057134
+    },
+    "benchmark_score": 0.6112651650845504,
+    "easy_score": 1.0,
+    "medium_score": 0.9678284924848075,
+    "hard_score": 0.9041398268686051,
+    "insane_score": 0.11614379631751842,
+    "reference_control": {
+      "benchmark_score": 0.9868100786516631,
+      "easy_score": 1.0,
+      "medium_score": 1.0,
+      "hard_score": 0.9999998805699342,
+      "insane_score": 0.9670252862017074
+    },
+    "adapter_instruction_sha256": "815b050d864550f051ea905388a8089475272e952aa381b78cf7afca448f0aa0",
+    "exporter_sha256": "418c1f488a739517d33dff0bf6ad58afb3234a4abc1d3b9576280cf6b5a19dad",
+    "queue_sha256": "3f72a76fca671e252fa6f1ecd9f00d9fe9febfee4d24799b61db967162c8db9f"
+  }
+}
