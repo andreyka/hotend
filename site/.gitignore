@@ -1,0 +1,7 @@
+.wrangler/
+proofs/
+studio/*.png
+studio/*.stl
+studio/*.step
+studio/solid.json
+studio/section.json
