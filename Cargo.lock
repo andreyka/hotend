@@ -2016,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "hotend-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -2036,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "hotend-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2070,7 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "hotend-decode"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "hotend-sandbox",
  "openh264",
@@ -2081,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "hotend-desktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "futures-util",
@@ -2107,7 +2107,7 @@ dependencies = [
 
 [[package]]
 name = "hotend-printer"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "libc",
@@ -2131,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "hotend-sandbox"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "landlock",
  "libc",
@@ -2144,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "hotend-settings"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "jsonschema",
  "serde",
@@ -2157,7 +2157,7 @@ dependencies = [
 
 [[package]]
 name = "hotend-slicer"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "futures-util",
  "hotend-core",

@@ -53,7 +53,7 @@ requirements check. None passed every step through a pending print proposal. You
 or [download the per-case results](https://hotend.dev/benchmarks/results.json).
 The separate geometry trials on that page use hand-authored parts.
 
-## Working with measurements in the development build
+## Working with measurements in v0.1.2
 
 The changes below came after that benchmark. In a maker message, put each measurement
 on its own line. For example, ask for a tray with a measured width and usable cavity.
@@ -257,6 +257,7 @@ downgrades and uninstall still need testing on Windows.
 | --- | --- |
 | v0.1.0 pre-release | Database schema 9 adds chats. Builds supporting only older schemas refuse it. Older settings readers may discard fields on save. |
 | v0.1.1 pre-release | Same database schema. Existing camera sharing needs a fresh opt-in. The message budget is capped at 100 requests. New export comparisons ignore old cache entries and recompute on demand. |
+| v0.1.2 pre-release | Existing version history remains readable. New builds record protected measurements in `design.json`. Back up before updating. Older engines cannot build scripts using `through_bore`. |
 | Earlier projects | Saved scripts and reports remain in history. Older fit records with a different identity hash may reopen a question. Verify the fit again before relying on it. |
 
 ## Install on Windows
@@ -271,12 +272,12 @@ You need:
   `wsl --install --no-distribution` installs it and `wsl --update` updates it;
 - about 8 GB free on the drive of your user folder, and an internet connection.
 
-Download the [v0.1.1 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.1).
+Download the [v0.1.2 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.2).
 The installer is unsigned. Before
 running it, compare the following result with the SHA-256 shown on the release page.
 
 ```powershell
-Get-FileHash .\Hotend-Setup-0.1.1.exe -Algorithm SHA256
+Get-FileHash .\Hotend-Setup-0.1.2.exe -Algorithm SHA256
 ```
 
 What Setup does step by step, how to update and uninstall, where your key is kept, what to do
