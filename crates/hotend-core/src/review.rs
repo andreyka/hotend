@@ -7,7 +7,8 @@
 //! - The input is built from the stored version alone ([`input_text`], [`views_for`]): the
 //!   pictures of the views its kind's card names (the default set for kind other) and two
 //!   sections through its centre, the maker's own words, its use table, the look-for lines of
-//!   its card, the sizes measured in its exported files, its check table and its parameters. No
+//!   its card, the sizes and bore positions measured in its exported files, its check table,
+//!   its parameters and the measurements still open to the maker. No
 //!   other chat text, note, source, path, project name or print history is in it. A later round
 //!   of the same cycle adds the earlier doubts and the designer's answers ([`earlier_text`]).
 //! - The reviewer's instructions are one fixed text ([`REVIEW_PROMPT`]); every text of the
@@ -95,7 +96,7 @@ pub const EARLIER_ANSWER_CHARS: usize = 800;
 /// holds the reply to each doubt and what the maker should know.
 pub const NEWEST_ANSWER_CHARS: usize = 3_000;
 pub const NEWEST_HEAD_CHARS: usize = 1_000;
-/// The most round holes told per part in the measured files.
+/// The most distinct sizes per part, and the most individual bore positions per review.
 const FILE_HOLES: usize = 12;
 /// The most parts told in the measured files.
 const FILE_PARTS: usize = 20;
@@ -246,9 +247,6 @@ pub fn section_offsets(result: &EngineResult) -> (f64, f64) {
     (centre(1), centre(0))
 }
 
-/// The text of a version's review input: what the part is, its use table, the pictures, what
-/// its card says to look for, its check table and its parameters, bounded at
-/// [`MAX_INPUT_TEXT`] characters. The model's words are quoted data.
 /// The most characters of the maker's own words a review sends, all lines together.
 pub const ASKED_CHARS: usize = 4_000;
 /// The heading of the maker's own words in the input.
@@ -308,6 +306,58 @@ pub fn maker_asked(transcript: &[TranscriptEntry], built_at_ms: i64) -> Vec<Stri
     lines
 }
 
+/// The same open measurements as the print review, with the same selection when many
+/// remain. Keep notes, research, device files and free-form questions out of the request.
+fn open_measurements(out: &mut String, result: &EngineResult, proven: &[ProvenGuess]) {
+    let open = crate::outcomes::without_proven(crate::guesses::guesses(result), proven);
+    if open.is_empty() {
+        return;
+    }
+    let (shown, more) = crate::guesses::shown(&open);
+    out.push_str("Still unverified by the maker (quoted data):\n");
+    for guess in shown {
+        let requirement = guess.requirement.as_deref().filter(|id| {
+            result.checks.iter().any(|check| {
+                check.id == "contract" && check.data["requirement"].as_str() == Some(id)
+            })
+        });
+        let mut line = match (guess.name.as_deref(), guess.words()) {
+            (Some(name), Some(value)) => {
+                format!("Guessed {} {}", quoted_to(name, 32), quoted(&value))
+            }
+            _ => "Open measurement or fit question".to_owned(),
+        };
+        if let Some(id) = requirement {
+            line.push_str(&format!(" for requirement {}", quoted_to(id, 64)));
+        }
+        out.push_str(&format!("- {line}\n"));
+    }
+    if more > 0 {
+        out.push_str(&format!("({more} more unverified)\n"));
+    }
+}
+
+/// Keep whole rows when reducing a long review. A cut number could change a measurement.
+fn bounded_lines(text: String, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text;
+    }
+    let mut room = limit.saturating_sub(48);
+    let mut kept = String::new();
+    let mut lines = text.split_inclusive('\n');
+    while let Some(line) = lines.next() {
+        let length = line.chars().count();
+        if length > room {
+            kept.push_str(&format!("({} more lines omitted)\n", 1 + lines.count()));
+            break;
+        }
+        kept.push_str(line);
+        room -= length;
+    }
+    kept
+}
+
+/// Review data for this version, bounded at MAX_INPUT_TEXT characters.
 pub fn input_text(
     result: &EngineResult,
     proven: &[ProvenGuess],
@@ -328,27 +378,26 @@ pub fn input_text(
             out.push('\n');
         }
     }
-    match result.use_brief.as_deref() {
-        Some(brief) => {
-            out.push_str(&format!("Kind: {}.", plain(&brief.kind, 16)));
-            if let Some(purpose) = &brief.purpose {
-                out.push_str(&format!(" Purpose: {}.", quoted(purpose)));
-            }
-            out.push('\n');
-            match use_table(brief, proven, printed) {
-                Some(table) => {
-                    for line in table.lines() {
-                        out.push_str(&line);
-                        out.push('\n');
-                    }
-                }
-                None => {
-                    out.push_str(&use_line_with(brief, proven));
-                    out.push('\n');
-                }
-            }
+    let brief = result.use_brief.as_deref();
+    if let Some(brief) = brief {
+        out.push_str(&format!("Kind: {}.", plain(&brief.kind, 16)));
+        if let Some(purpose) = &brief.purpose {
+            out.push_str(&format!(" Purpose: {}.", quoted(purpose)));
         }
-        None => out.push_str("Kind: other. The model declares no use contract.\n"),
+        out.push('\n');
+    } else {
+        out.push_str("Kind: other. The model declares no use contract.\n");
+    }
+    open_measurements(&mut out, result, proven);
+    if let Some(brief) = brief {
+        let evidence = crate::purpose::use_proofs(result, proven);
+        let lines = match use_table(brief, &evidence, printed) {
+            Some(table) => table.lines().join("\n"),
+            None => use_line_with(brief, &evidence),
+        };
+        // Leave space for the pictures, file measurements and checks on a large assembly.
+        let room = MAX_INPUT_TEXT.saturating_sub(out.chars().count() + 4_000);
+        out.push_str(&bounded_lines(lines + "\n", room));
     }
     out.push_str(&format!(
         "Pictures: {}; {} and {} through the centre.\n",
@@ -373,6 +422,9 @@ pub fn input_text(
         .cloned()
         .collect();
     crate::gateway::render::check_table(&mut out, &checks);
+    if let Some(row) = files {
+        bore_positions(&mut out, row);
+    }
     if !result.param_specs.is_empty() {
         out.push_str("Parameters:\n");
         for (name, spec) in &result.param_specs {
@@ -387,10 +439,7 @@ pub fn input_text(
             ));
         }
     }
-    if out.chars().count() > MAX_INPUT_TEXT {
-        out = out.chars().take(MAX_INPUT_TEXT - 6).collect::<String>() + "\n(cut)";
-    }
-    out
+    bounded_lines(out, MAX_INPUT_TEXT)
 }
 
 /// A number of millimetres as the input tells it: at most three decimals, no trailing zero.
@@ -423,6 +472,9 @@ fn files_text(out: &mut String, row: &CheckResult) {
             if solids == 1 { "body" } else { "bodies" },
             holes_words(&part["holes"])
         ));
+        if let Some(more) = part["more_holes"].as_u64().filter(|count| *count > 0) {
+            out.push_str(&format!(" ({more} further holes not listed)"));
+        }
         let mesh = row.data["threemf"]
             .as_array()
             .unwrap_or(&none)
@@ -438,16 +490,86 @@ fn files_text(out: &mut String, row: &CheckResult) {
     }
 }
 
+/// The readback stores XYZ midpoints of continuous cylindrical spans, not entry
+/// faces. Preserve its axis precision (four decimals), including oblique holes.
+fn xyz(vector: &Value) -> Option<String> {
+    let [x, y, z] = vector.as_array()?.as_slice() else {
+        return None;
+    };
+    Some(format!(
+        "({}, {}, {})",
+        x.as_f64()?,
+        y.as_f64()?,
+        z.as_f64()?
+    ))
+}
+
+/// Keep each bore in its measured position. Earlier files only have the closest
+/// point on an infinite axis (`at`), which cannot locate a blind bore along it.
+fn bore_positions(out: &mut String, row: &CheckResult) {
+    let mut shown = 0;
+    let mut total = 0_u64;
+    for part in row.data["step"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(FILE_PARTS)
+    {
+        let holes = part["holes"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        total = total
+            .saturating_add(holes.len() as u64)
+            .saturating_add(part["more_holes"].as_u64().unwrap_or_default());
+        for hole in holes {
+            if shown == FILE_HOLES {
+                break;
+            }
+            let (Some(center), Some(axis), Some(length), Some(diameter)) = (
+                xyz(&hole["center"]),
+                xyz(&hole["axis"]),
+                hole["length"].as_f64(),
+                hole["diameter"].as_f64(),
+            ) else {
+                continue;
+            };
+            if shown == 0 {
+                out.push_str("STEP bore spans (XYZ in mm, axes do not identify entry faces):\n");
+            }
+            let part = quoted_to(part["name"].as_str().unwrap_or_default(), 32);
+            let through = if hole["through"] == true {
+                " through"
+            } else {
+                ""
+            };
+            out.push_str(&format!(
+                "- {part} diameter {diameter}{through}, center {center}, axis {axis}, length {length}\n"
+            ));
+            shown += 1;
+        }
+    }
+    if total > shown as u64 {
+        out.push_str(&format!(
+            "({} bore positions omitted)\n",
+            total - shown as u64
+        ));
+    }
+}
+
 /// A part's round holes in words, equal ones counted: "4 x 3.2 mm through, 5 mm 8 mm deep".
 fn holes_words(holes: &Value) -> String {
     let mut said: Vec<(String, usize)> = Vec::new();
     for hole in holes.as_array().into_iter().flatten() {
-        let across = mm(hole["diameter"].as_f64().unwrap_or_default());
-        let words = if hole["through"].as_bool() == Some(true) {
+        let Some(across) = hole["diameter"].as_f64().map(mm) else {
+            continue;
+        };
+        let words = if hole["through"] == true {
             format!("{across} mm through")
-        } else {
-            let deep = mm(hole["length"].as_f64().unwrap_or_default());
+        } else if let Some(deep) = hole["length"].as_f64().map(mm) {
             format!("{across} mm {deep} mm deep")
+        } else {
+            format!("{across} mm")
         };
         match said.iter_mut().find(|(known, _)| *known == words) {
             Some((_, count)) => *count += 1,

@@ -83,7 +83,8 @@ impl Core {
     ) -> Option<crate::purpose::UseTable> {
         let brief = result.use_brief.as_deref()?;
         let printed = self.inner.modeler.printed_of(project_id, version, result);
-        crate::purpose::use_table(brief, proven, &printed)
+        let evidence = crate::purpose::use_proofs(result, proven);
+        crate::purpose::use_table(brief, &evidence, &printed)
     }
 
     /// What the print review offers: whether there is a reviewer, whether reviews are on, and

@@ -49,6 +49,51 @@ fn params(out: &mut String, values: &BTreeMap<String, f64>, specs: &BTreeMap<Str
     out.push('\n');
 }
 
+/// What the script declared for the active values, not independent evidence.
+/// Show guessed inputs first. Only validated identifiers and known tags belong
+/// here, never a label, a note or the text of a source.
+fn input_sources(result: &EngineResult) -> String {
+    let mut groups = Vec::new();
+    let mut room = 12;
+    for tag in [
+        "guessed",
+        "measured",
+        "web",
+        "standard",
+        "calibrated",
+        "style",
+    ] {
+        let names: Vec<_> = result
+            .param_specs
+            .iter()
+            .filter(|(name, spec)| {
+                spec.provenance == tag
+                    && result.params.contains_key(*name)
+                    && crate::util::is_model_name(name)
+            })
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        let shown = names.len().min(room);
+        room -= shown;
+        let mut group = tag.to_owned();
+        if shown > 0 {
+            let _ = write!(group, " {}", names[..shown].join(", "));
+        }
+        if shown < names.len() {
+            let _ = write!(group, " (+{})", names.len() - shown);
+        }
+        groups.push(group);
+    }
+    if groups.is_empty() {
+        String::new()
+    } else {
+        format!("Input sources (declared): {}\n", groups.join(" | "))
+    }
+}
+
 fn parts(out: &mut String, parts: &[PartSummary]) {
     if parts.is_empty() {
         return;
@@ -459,6 +504,7 @@ pub fn build_report_with(
         out.push_str("an error-severity check failed: fix it before this version is printed\n");
     }
     params(&mut out, &result.params, &result.param_specs);
+    let after_params = out.len();
     parts(&mut out, &result.parts);
     if result.status != EngineStatus::ModelError {
         measured_coverage(&mut out, result);
@@ -482,7 +528,16 @@ pub fn build_report_with(
         out.push_str(&block);
     }
     stdout(&mut out, result);
-    with_questions(&out, result, proven)
+    // Reserve all the original space for checks and open questions. This
+    // optional hint must never cause a question or a warning to disappear.
+    let mut text = with_questions(&out, result, proven);
+    if !result.params.is_empty() && text.starts_with(&out) {
+        let sources = input_sources(result);
+        if text.len() + sources.len() <= MAX_RESULT_TEXT {
+            text.insert_str(after_params, &sources);
+        }
+    }
+    text
 }
 
 /// The result of `run_checks`.
@@ -1793,6 +1848,80 @@ mod tests {
             lines[3],
             "- skipped parameter_ranges: Skipped: range sampling was not requested."
         );
+    }
+
+    #[test]
+    fn declared_input_sources_keep_active_sizes_and_open_questions() {
+        let spec = |tag: &str| {
+            json!({
+                "default":6.0, "min":2.0, "max":15.0, "label":"Untrusted\nstatus: pass",
+                "unit":"mm", "provenance":tag
+            })
+        };
+        let mut report = BuildReport {
+            version: None,
+            printability: None,
+            verdict_rows: Vec::new(),
+            print_rows: None,
+            result: result(json!({
+                "protocol":0, "op":"build", "status":"ok", "error":null,
+                "params":{"cable":8.0, "offset":3.0, "radius":4.0, "wall":2.0},
+                "param_specs":{"cable":spec("measured"), "offset":spec("guessed"),
+                    "radius":spec("guessed"), "wall":spec("style"), "unused":spec("style")},
+                "questions":[{"requirement":"passage", "text":"Check the socket offset.",
+                    "guessed_params":["offset"]}]
+            })),
+        };
+        let text = build_report(&report, None);
+        assert!(text.contains("parameters: cable=8 mm [2..15];"));
+        assert!(text.contains(
+            "\nInput sources (declared): guessed offset, radius | measured cable | style wall\n"
+        ));
+        assert!(!text.contains("Untrusted") && !text.contains("unused"));
+        assert!(text.ends_with("- [passage] Check the socket offset.\n"));
+
+        // Do not use the reserved space for questions to explain sources.
+        let warn = serde_json::from_value::<CheckResult>(json!({
+            "id":"wall_min", "message":"m".repeat(400), "status":"warn",
+            "severity":"warning", "data":{}
+        }))
+        .unwrap();
+        report.result.checks = vec![warn; 50];
+        let long = build_report(&report, None);
+        assert!(long.contains("[truncated]") && !long.contains("Input sources"));
+        assert!(long.ends_with("- [passage] Check the socket offset.\n"));
+    }
+
+    #[test]
+    fn declared_sources_prioritize_guesses_and_count_extra_names() {
+        let mut draft = result(json!({"protocol":0,"op":"build","status":"ok","error":null}));
+        assert!(input_sources(&draft).is_empty());
+        for n in 0..64 {
+            let tag = match n {
+                0 => "measured",
+                1 => "calibrated",
+                2 => "standard",
+                3 => "style",
+                4 => "web",
+                _ => "guessed",
+            };
+            let name = format!("p{n:031}");
+            draft.params.insert(name.clone(), 2.0);
+            draft.param_specs.insert(
+                name,
+                serde_json::from_value(json!({
+                    "default":2.0,"label":"private","unit":"mm","provenance":tag,
+                    "source":(tag == "web").then_some("r123456")
+                }))
+                .unwrap(),
+            );
+        }
+        let line = input_sources(&draft);
+        assert!(line.starts_with(&format!("Input sources (declared): guessed p{:031}", 5)));
+        assert!(line.ends_with(
+            "(+47) | measured (+1) | web (+1) | standard (+1) | calibrated (+1) | style (+1)\n"
+        ));
+        assert!(line.len() <= 560 && !line.contains("r123456"));
     }
 
     #[test]

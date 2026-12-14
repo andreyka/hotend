@@ -14,9 +14,9 @@ import { PreparePanel } from "@/hotend/inspector/PreparePanel";
 import { PrintPanel } from "@/hotend/inspector/PrintPanel";
 import { createHotendStore, testPieceOf, type HotendState, type HotendStore } from "@/hotend/store";
 import { lowerFirst, S } from "@/hotend/strings";
-import { prepareVerdict, type VerdictInput } from "@/hotend/verdict";
+import { prepareVerdict, stageMarks, type VerdictInput } from "@/hotend/verdict";
 
-import { cableBoxClient, PROJECT, settled } from "./cable-box";
+import { cableBoxClient, PROJECT, settled, v2 } from "./cable-box";
 
 afterEach(cleanup);
 
@@ -235,6 +235,52 @@ const review = (piece: boolean, note: string | null = null): PrintReview =>
     guesses: [],
     test_piece: piece ? { piece: OFFER.piece, share_of_full_time: 0.26, note } : null,
   }) as unknown as PrintReview;
+
+describe("the whole design in Prepare", () => {
+  const reports = ["width", "depth", "cable"].map((name) => ({
+    guess: { name, label: name }, version: 2, delivery: "export_to_folder", day: "2026-12-01",
+  }));
+
+  it("keeps the first unproven dimension in view, even after a slice, using only this version's reports", async () => {
+    const store = await open(<PreparePanel />, { preparation: plates(), look: 1, proven: { 1: reports } });
+    const box = screen.getByTestId("prepare-advice");
+    expect(box.textContent).toContain("Inside width 120 mm and 2 more are guesses");
+    expect(screen.getByRole("link", { name: "Measure in Design" }).getAttribute("href")).toBe(`/hotend/p/${PROJECT}/design`);
+    const state = () => ({ ...store.getState(), canTalk: true, now: 1_000_000 });
+    expect(prepareVerdict(state())).toMatchObject({ icon: "question", primary: { action: { do: "slice" } } });
+    expect(stageMarks(state()).prepare).toBe("measure");
+    act(() => store.setState({ proven: { 2: reports.slice(0,1) }, slice: slice({ offer: OFFER }) }));
+    expect(box.textContent).toContain("Inside depth 60 mm and 1 more are guesses");
+    expect(prepareVerdict(state())).toMatchObject({ icon: "question", quiet: { action: { do: "test-piece" } } });
+    expect(stageMarks(state()).prepare).toBe("measure");
+    act(() => store.setState({ proven: { 2: reports } }));
+    expect(screen.queryByTestId("prepare-advice")).toBeNull();
+    expect(prepareVerdict(state())?.icon).toBe("ok");
+    expect(stageMarks(state()).prepare).toBe("done");
+  });
+
+  it("keeps a physical shortfall ahead of guesses without disabling Slice", async () => {
+    const checks = (v2.result.checks ?? []).map((check) =>
+      check.id === "contract" && (check.data as { requirement?: string }).requirement === "holds_power_strip"
+        ? { ...check, data: { ...(check.data as object), met: false, fits_at_most: { x: 114, y: 54, z: 0 } } }
+        : check,
+    );
+    const store = await open(<PreparePanel />, { preparation: plates(), results: { 2: { ...v2.result, checks } } });
+    expect(screen.getByTestId("prepare-advice").textContent).toContain("114 × 54 mm free, 120 × 60 mm needed");
+    expect(screen.getByRole("link", { name: "Review in Design" })).toBeTruthy();
+    const state = { ...store.getState(), canTalk: true, now: 1_000_000 };
+    expect(prepareVerdict(state)).toMatchObject({ icon: "problem", primary: { action: { do: "slice" } } });
+    expect(stageMarks({ ...state, slice: slice() }).prepare).toBe("attention");
+  });
+
+  it("lets the test piece speak for itself and restores the advisory for the whole part", async () => {
+    const store = await open(<PreparePanel />, { preparation: plates(), slice: slice({ piece: true }) });
+    expect(screen.queryByTestId("prepare-advice")).toBeNull();
+    expect(stageMarks({ ...store.getState(), now: 0, canTalk: true }).prepare).toBe("attention");
+    act(() => store.setState({ slice: slice() }));
+    expect(screen.getByTestId("prepare-advice")).toBeTruthy();
+  });
+});
 
 describe("the Print review of a test piece", () => {
   it("says it is a region of the part, not the whole part, and what share of the time it takes", async () => {

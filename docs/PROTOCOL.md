@@ -2794,21 +2794,23 @@ answer; a `tool.call` during a review is refused by the core.
 The core sends (`review::input_text`, `review::views_for`): the fixed, pinned instructions
 (`crates/hotend-core/src/review_prompt.txt`, whose SHA-256 a test pins), effort `medium`,
 at most 8 000 output tokens (`review::limits_of`: for Google's `gemini-4-neon` 16 000, thinking
-included, with the thinking level `medium`), and only the version itself and what the maker
-asked for: the
-contract's kind, its card, the use contract's rows as `purpose::use_table` states them, then
-under "The goal, in the maker's own words (quoted data):" the person's own messages of
-the version's chat sent before the version was built, and of each chat on the chain it came
-from those sent up to the creation of the version the next chat started from
-(`Store::asked_entries`, `review::maker_asked`: the first always, then
-the newest that fit, 4 000 characters in all, one quoted plain line each, and how many
-between them were left out), what was measured in the exported STEP and 3MF files when they
-were read back, the checks' names and outcomes, the parameters, then the card's
-views at 768 x 768 pixels and two sections, `section XZ` (seen from the front, at the middle
-in y) and `section YZ` (seen from the left, at the middle in x). Never the assistant's
-replies (but see below), tool results or research notes, the project's name, notes, script or files, a
-message newer than the version (so a version's input stays the same), and nothing kept
-beside the project (a test with a marker in each checks that). This text is at most
+included, with the thinking level `medium`), and a description of the version and the maker's request.
+
+The description includes the kind of product, its card, the use contract rows from
+`purpose::use_table` and up to six unresolved measurements, selected as in print review.
+For a guessed number it includes the quoted parameter name, label, value and unit.
+For a question without a parameter it includes a generic marker. Requirement IDs must
+match a contract check. Free-form question text and notes stay out.
+
+The goal section quotes the maker's messages in the version's chat up to the build and
+from parent chats up to the version each new chat started from. The core keeps the first
+message, then the newest that fit within 4 000 characters, one plain line each, and
+counts omissions (`Store::asked_entries` and `review::maker_asked`). It includes STEP
+and 3MF measurements, up to 12 individual bore spans with available centres, axes and
+lengths, check names and outcomes, and parameters. Views include the card's 768 × 768
+pixel images and two sections through the middle, XZ from the front and YZ from the left.
+Project names, private notes, scripts, files, research notes, raw tool results, newer
+messages and unrelated project data stay out. The text is limited to
 14 000 characters. A later round of a cycle adds the earlier doubts, numbered, each round with
 what the designer answered to it, quoted, at most 10 600 characters, the newest rounds that fit.
 The answer of the newest round goes whole up to 3 000 characters; a longer one goes as its first
@@ -4973,6 +4975,13 @@ hint for that report, never the report itself. `hotend_core::outcomes` holds the
   your print of <day>"), whatever the row's state on the model, a row checked on the model
   included. Another script, parameters, printer, material, nozzle or wording takes nothing
   from it. The design review's input shows the same states. No store version changes.
+- **Partial fit evidence.** If the maker has not explicitly answered a characteristic,
+  a report on just one dimension can prove that dimension. A summary only credits the
+  entire requirement when all of its remaining guessed dimensions have evidence for
+  the same version, day, delivery method and test piece. Evidence from an unrelated
+  test piece cannot close the other dimensions. The original measurement records
+  remain available. Preparing a plate surfaces current open questions before slicing
+  without changing the slicer or the confirmation rules.
 - **Too tight or too loose.** For each fit the newest report calls `too_tight` or
   `too_loose`, the job's `fit_followups` list the guessed sizes the fit rests on among the
   guesses its decision kept (with the report's `measured` value), each to measure as in Sizes,

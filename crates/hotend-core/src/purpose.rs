@@ -22,6 +22,8 @@
 //!   `hold` pocket says the class it was drawn with (`resolved_as`) and how its lip lets the
 //!   thing in ([`hold_meaning`]).
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -179,6 +181,48 @@ fn frame_need(brief: &UseBrief) -> Option<usize> {
     ["removable", "grips"]
         .iter()
         .find_map(|name| brief.needs.iter().position(|need| need.need == *name))
+}
+
+/// A print can confirm one size without confirming the whole fit. Keep each
+/// individual measurement available for a measure row. Only carry its requirement
+/// into the use summary if all the other guessed sizes have compatible evidence.
+/// Never attribute several days, versions or test pieces to one print. Older
+/// briefs without a matching question retain their original display.
+pub(crate) fn use_proofs<'a>(
+    result: &EngineResult,
+    proven: &'a [ProvenGuess],
+) -> Cow<'a, [ProvenGuess]> {
+    let mut display = Cow::Borrowed(proven);
+    let questions = result.questions.as_deref().unwrap_or_default();
+    for (index, entry) in proven.iter().enumerate() {
+        let Some(requirement) = entry.guess.requirement.as_deref() else {
+            continue;
+        };
+        let covered = |name: &String| {
+            // A size the maker has since measured no longer needs print evidence.
+            if result
+                .param_specs
+                .get(name)
+                .is_some_and(|spec| spec.provenance != "guessed")
+            {
+                return true;
+            }
+            proven.iter().any(|other| {
+                other.guess.name.as_ref() == Some(name)
+                    && other.version == entry.version
+                    && other.day == entry.day
+                    && other.test_piece == entry.test_piece
+                    && other.delivery == entry.delivery
+            })
+        };
+        if questions
+            .iter()
+            .any(|q| q.requirement == requirement && !q.guessed_params.iter().all(covered))
+        {
+            display.to_mut()[index].guess.requirement = None;
+        }
+    }
+    display
 }
 
 /// The day of the report that proves the guess a need's check rests on: a need met on a
@@ -554,7 +598,7 @@ pub fn review_of(
         result
             .use_brief
             .as_deref()
-            .map(|brief| use_line_with(brief, proven)),
+            .map(|brief| use_line_with(brief, &use_proofs(result, proven))),
         review_fits(result),
     )
 }
@@ -1291,6 +1335,51 @@ pub(crate) mod tests {
             table.count_line(),
             "5 characteristics, 2 open, 1 assumption"
         );
+    }
+
+    #[test]
+    fn one_proven_dimension_does_not_close_a_multi_size_fit() {
+        let mut result = result_with(vec![]);
+        result.questions = Some(serde_json::from_value(json!([
+            {"requirement":"grip", "text":"Check width and depth", "guessed_params":["lip","depth"]}
+        ])).unwrap());
+        let mut brief = contract_brief();
+        brief.needs = serde_json::from_value(json!([
+            {"need":"grips","state":"met_on_guess","by":"contract:grip"}
+        ]))
+        .unwrap();
+        result.use_brief = Some(Box::new(brief.clone()));
+        let mut proven: Vec<ProvenGuess> = serde_json::from_value(json!([
+            {"guess":{"name":"lip","label":"Lip","value":1.2,"unit":"mm","requirement":"grip"},
+             "version":2,"day":"2026-12-01","delivery":"export_to_folder"},
+            {"guess":{"name":"depth","label":"Depth","value":2,"unit":"mm","requirement":"grip"},
+             "version":2,"day":"2026-12-01","delivery":"export_to_folder"}
+        ]))
+        .unwrap();
+        let check = |entries: &[ProvenGuess], agrees: bool| {
+            let evidence = use_proofs(&result, entries);
+            let table = use_table(&brief, &evidence, &[]).unwrap();
+            let grip = table.rows.iter().find(|row| row.id == "grips").unwrap();
+            assert_eq!(grip.open, !agrees);
+            assert_eq!(grip.state == "proven_by_print", agrees);
+            let lip = table.rows.iter().find(|row| row.id == "thick").unwrap();
+            assert_eq!(lip.state, "proven_by_print");
+            assert_eq!(
+                review_of(&result, entries).0.unwrap().contains("agrees"),
+                agrees
+            );
+        };
+        check(&proven[..1], false);
+        assert_eq!(proven[0].guess.requirement.as_deref(), Some("grip"));
+        check(&proven, true);
+        proven[1].test_piece = Some("corner".to_owned());
+        check(&proven, false);
+        proven[1].test_piece = None;
+        proven[1].version = 3;
+        check(&proven, false);
+        proven[1].version = 2;
+        proven[1].day = "2026-12-02".to_owned();
+        check(&proven, false);
     }
 
     /// Long lists are bounded and counted.

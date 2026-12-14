@@ -261,6 +261,28 @@ export function sliceTotals(input: Pick<VerdictInput, "slice">): { time: string;
   return { time: duration(summary.time_s), grams: weight(grams) };
 }
 
+/** A plate may fit even when the design does not. Only the whole model gets
+ * this reminder. A region sliced to try a fit has its own verdict. */
+export function prepareAdvice(proof: Proof) {
+  const unmet = proof.unmet[0];
+  if (unmet) {
+    return {
+      icon: "problem" as const,
+      text: unmet.verdict ?? unmet.summary ?? unmet.title,
+      param: null,
+      line: unmet.key,
+    };
+  }
+  const first = proof.guesses[0];
+  if (!first) return null;
+  return {
+    icon: "question" as const,
+    text: first.value ? S.verdict.firstGuess(first.label, first.value, proof.toMeasure) : first.label,
+    param: first.param,
+    line: first.line,
+  };
+}
+
 export function prepareVerdict(input: VerdictInput): Verdict | null {
   const busy = running(input);
   if (busy) return busy;
@@ -294,11 +316,14 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
     return { icon: "note", sentence: S.verdict.changed, primary: { label: S.verdict.sliceAgain, action: { do: "slice" } } };
   }
   const checks = reviewChecks(proof, input.preparation?.checks);
+  const advice = sliceNow?.record.job.test_piece ? null : prepareAdvice(proof);
   if (!sliceNow) {
     const plates = input.preparation?.plates.length ?? 1;
+    const layout = plates > 1 ? S.verdict.fitsMany(plates, input.plate) : S.verdict.fitsOne;
+    const unmet = advice?.icon === "problem";
     return {
-      icon: checks.length > 0 ? "note" : "ok",
-      sentence: checks[0] ?? (plates <= 1 ? S.verdict.fitsOne : S.verdict.fitsMany(plates, input.plate)),
+      icon: unmet ? "problem" : checks.length > 0 ? "note" : advice?.icon ?? "ok",
+      sentence: unmet ? advice.text : checks[0] ?? (advice ? `${layout} ${S.card.toMeasure(proof.toMeasure)}` : layout),
       primary: { label: S.verdict.slice, action: { do: "slice" } },
     };
   }
@@ -314,7 +339,7 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
   }
   const totals = sliceTotals(input);
   const rough = standInSlice(sliceNow);
-  const icon = rough ? "sim" : checks.length > 0 ? "note" : "ok";
+  const icon = rough ? "sim" : checks.length > 0 ? "note" : advice?.icon ?? "ok";
   const piece = sliceNow.record.job.test_piece;
   if (piece) {
     // A test piece is in view: its review, and the way back to the whole part: its current
@@ -460,8 +485,15 @@ export function stageMarks(input: VerdictInput): Record<Stage, Mark> {
   if (input.preparing || input.slicing) prepare = "busy";
   else if ((input.preparation?.unplaced.length ?? 0) > 0 || (input.sliceError && !noSlicer(input))) prepare = "problem";
   else if (input.slice && !sliceNow && input.slice.record.version === number) prepare = "attention";
-  // With several plates one slice is one plate of them: the others are still to do.
-  else if (sliceNow) prepare = platesOf(input).count > 1 || reviewChecks(proof, input.preparation?.checks).length > 0 ? "attention" : "done";
+  // A slice settles the layout, not the measurements. Keep the multi-plate
+  // reminder, and never label a region test as the finished design.
+  else if (sliceNow && (sliceNow.record.job.test_piece || platesOf(input).count > 1 || reviewChecks(proof, input.preparation?.checks).length > 0)) {
+    prepare = "attention";
+  } else if (sliceNow || (number !== null && input.preparation?.version === number)) {
+    const advice = prepareAdvice(proof);
+    if (advice) prepare = advice.icon === "problem" ? "attention" : "measure";
+    else if (sliceNow) prepare = "done";
+  }
 
   let print: Mark = "none";
   const newest = newestJob(input.jobs);

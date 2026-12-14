@@ -37,6 +37,23 @@ async function openDesign(page: Page, bridge: Bridge, projectId: string) {
   await expect(page.getByTestId("viewport-host")).toHaveAttribute("data-parts", "2", { timeout: MINUTE });
 }
 
+test("Prepare opens the measurement it names without starting a slice", async ({ page, bridge, violations }) => {
+  void violations;
+  const projectId = await buildCableBox(bridge);
+  await openDesign(page, bridge, projectId);
+  await page.getByTestId("measure-cable").click();
+  await page.getByTestId("stage-prepare").click();
+  const advice = page.getByTestId("prepare-advice");
+  await expect(advice).toContainText("Inside width 120 mm");
+  await expect(page.getByTestId("verdict-primary")).toHaveText("Slice", { timeout: MINUTE });
+  await advice.getByRole("link", { name: "Measure in Design" }).click();
+  await expect(page.getByTestId("stage-design")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("measure-width").locator("input").first()).toBeFocused();
+  await page.getByTestId("stage-prepare").click();
+  await expect(advice).toBeVisible();
+  await expect(page.getByTestId("slice-time")).toHaveCount(0);
+});
+
 /** How many pixels of the 3D view are a saturated red or green: the viewer's axis lines. */
 async function axisPixels(page: Page): Promise<number> {
   const png = (await page.getByTestId("viewport").locator("canvas").first().screenshot()).toString("base64");

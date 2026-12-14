@@ -301,6 +301,15 @@ def test_the_working_rules_are_all_there() -> None:
     )
 
 
+def test_measurements_stay_separate_from_design_allowances() -> None:
+    before_model = " ".join(SYSTEM_PROMPT.split("2. Model.", 1)[0].split())
+    assert "Check declared input sources against earlier answers before asking again" in before_model
+    assert ("keep 6 mm as the diameter and derive the slot width with the fit resolver"
+            in before_model)
+    assert "Never tag added room as measured" in before_model
+    assert "Keep unknown mating sizes guessed and disclose uncalibrated clearances" in before_model
+
+
 def test_facts_come_from_the_harness_first() -> None:
     """The rule: Hotend helps to find the numbers and does not make them the maker's
     problem. A component comes first, web research second, the maker last and only with the

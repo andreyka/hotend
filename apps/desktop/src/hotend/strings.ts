@@ -761,6 +761,8 @@ export const S = {
   prepare: {
     // The core names its stand-in a "fake slicer"; the window's word is stand-in (11).
     standInName: "Hotend's stand-in slicer",
+    measureInDesign: "Measure in Design",
+    inspectInDesign: "Review in Design",
     plate: (n: number, of: number) => `Plate ${n} of ${of}`,
     plateButton: (n: number) => `Show plate ${n}`,
     copies: (part: string) => `Copies of ${part}`,

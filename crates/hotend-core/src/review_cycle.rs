@@ -48,8 +48,8 @@ pub const ROLE_NOTE: &str = "review_note";
 /// The setting that says the first cycle of this installation was announced.
 pub const ANNOUNCED_KEY: &str = "reviewer_announced";
 /// What the chat says once, when the first cycle of an installation starts.
-pub const ANNOUNCEMENT: &str = "The reviewer is on. It sends your messages, the measured numbers \
-     and pictures of the model to its AI provider on your key. Turn it off in Settings.";
+pub const ANNOUNCEMENT: &str = "The reviewer is on. It sends your messages, design checks, \
+     measured and estimated dimensions, and model images to its AI provider on your key. Turn it off in Settings.";
 
 /// Why no cycle starts after a message that made a version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

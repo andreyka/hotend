@@ -161,6 +161,88 @@ fn the_input_is_the_version_alone() {
     assert!(!text.contains("Look for"));
 }
 
+/// A measurement proven on a print leaves the open list. Its companion size
+/// still needs attention and the pair has not been proven as a fit.
+#[test]
+fn the_reviewer_sees_only_unresolved_measurements_as_open() {
+    let mut result = result();
+    result.param_specs.get_mut("lip").unwrap().provenance = "guessed".to_owned();
+    result.checks.push(
+        serde_json::from_value(json!({
+            "id":"contract", "status":"warn", "severity":"warning", "part":"case",
+            "message":"The grip relies on guesses.",
+            "data":{"requirement":"grip","requirement_kind":"reference_fit","note":MARKER}
+        }))
+        .unwrap(),
+    );
+    result.questions = Some(
+        serde_json::from_value(json!([
+            {"requirement":"grip","text":MARKER,"guessed_params":["lip","wall"]},
+            {"requirement":"device","text":MARKER,"quoted":true,"guessed_params":[]}
+        ]))
+        .unwrap(),
+    );
+    let proof = |name: &str| ProvenGuess {
+        guess: crate::guesses::guesses(&result)
+            .into_iter()
+            .find(|g| g.name.as_deref() == Some(name))
+            .unwrap(),
+        day: "2026-12-01".to_owned(),
+        test_piece: None,
+        delivery: "export_to_folder".to_owned(),
+        version: 1,
+    };
+    let text = input_text(&result, &[proof("lip")], &[], &[], None);
+    assert!(
+        text.contains("- Guessed \"wall\" \"Wall 'thick' ness 1.6 mm\" for requirement \"grip\"\n"),
+        "{text}"
+    );
+    assert!(!text.contains("Guessed \"lip\""));
+    assert!(text.contains("- Open measurement or fit question\n"));
+    assert!(!text.contains(MARKER));
+    let grip = |s: &str| {
+        s.lines()
+            .find(|l| l.contains("The lip keeps"))
+            .unwrap()
+            .to_owned()
+    };
+    assert!(!grip(&text).contains("your print"), "{text}");
+    let both = input_text(&result, &[proof("lip"), proof("wall")], &[], &[], None);
+    assert!(!both.contains("- Guessed "));
+    assert!(grip(&both).contains("your print"), "{both}");
+}
+
+/// Keep complete evidence lines, names quoted, even with long non-ASCII labels.
+#[test]
+fn long_reviews_preserve_the_goal_and_count_unlisted_measurements() {
+    let mut result = result();
+    let mut spec = result.param_specs["wall"].clone();
+    spec.label = "長".repeat(80);
+    result.param_specs.clear();
+    for i in 0..64 {
+        result.param_specs.insert(format!("size_{i}"), spec.clone());
+    }
+    let asked = vec![format!("\"Make this fit {}\"", "絵".repeat(3950))];
+    let mut warning = result.checks[0].clone();
+    warning.message = "測".repeat(390);
+    result.checks.extend(vec![warning; 32]);
+    let text = input_text(&result, &[], &[], &asked, None);
+    assert!(text.contains(&asked[0]));
+    assert_eq!(
+        text.matches("- Guessed ").count(),
+        crate::guesses::GUESS_LINES
+    );
+    assert!(text.contains("(58 more unverified)"));
+    assert!(text.contains("Pictures: iso"));
+    assert!(text.contains("checks: 0 fail, 33 warn"));
+    assert!(text.ends_with("more lines omitted)\n"));
+    assert!(text.chars().count() <= MAX_INPUT_TEXT);
+    assert_eq!(
+        bounded_lines("一\n".repeat(90), 64),
+        "一\n".repeat(8) + "(82 more lines omitted)\n"
+    );
+}
+
 /// The sections cut through the centre of all parts: XZ at the middle y, YZ at the middle x.
 #[test]
 fn the_sections_cut_through_the_centre() {
@@ -343,6 +425,61 @@ fn the_input_tells_what_is_in_the_exported_files() {
         )),
         "{text}"
     );
+}
+
+fn bore_row(holes: Vec<Value>, more: usize) -> CheckResult {
+    serde_json::from_value(json!({
+        "id":"exported_files","status":"pass","severity":"error","part":null,
+        "message":"Files match.", "data":{"step":[{"name":"plate \"A\"\nX",
+        "size":[24,16,12],"volume":2500,"solids":1,"holes":holes,"more_holes":more}]}
+    }))
+    .unwrap()
+}
+
+/// Equal diameters and counts cannot identify the pattern. The readback also
+/// distinguishes the two ends of one axis, even on an oblique bore.
+#[test]
+fn the_review_tracks_displaced_and_opposing_bores() {
+    let diagonal = (std::f64::consts::FRAC_1_SQRT_2 * 10_000.).round() / 10_000.;
+    let hole = |z: f64| {
+        json!({"diameter":3.2, "length":2.5, "through":false,
+        "at":[0,0,0], "axis":[diagonal,0,diagonal], "center":[z,0,z]})
+    };
+    let mut row = bore_row(vec![hole(-3.), hole(3.)], 0);
+    let result = result();
+    let before = input_text(&result, &[], &[], &[], Some(&row));
+    for center in ["(-3, 0, -3)", "(3, 0, 3)"] {
+        assert!(before.contains(&format!(
+            "- \"plate 'A' X\" diameter 3.2, center {center}, axis (0.7071, 0, 0.7071), length 2.5\n"
+        )), "{before}");
+    }
+    assert!(!before.contains("3.2 through") && !before.contains("3.2 mm through"));
+    row.data["step"][0]["holes"][0]["center"][1] = json!(0.025);
+    let after = input_text(&result, &[], &[], &[], Some(&row));
+    assert!(after.contains("center (-3, 0.025, -3)"));
+    assert_ne!(
+        input_hash("p", 1, &result, &before),
+        input_hash("p", 1, &result, &after)
+    );
+}
+
+/// The axis foot in legacy data is not a midpoint. Only measured through
+/// clearance earns that label. Count both readback and reviewer omissions.
+#[test]
+fn bore_details_are_bounded_and_do_not_invent_missing_evidence() {
+    let legacy = json!({"diameter":6, "at":[9,9,9], "axis":[0,0,1]});
+    let mut holes = vec![legacy];
+    holes.extend((0..14).map(|i| {
+        json!({"diameter":3,"through":true,"length":12,
+        "axis":[0,0,1],"center":[i,0,6]})
+    }));
+    let row = bore_row(holes, 4);
+    let text = input_text(&result(), &[], &[], &[], Some(&row));
+    assert!(text.contains("14 x 3 mm through"));
+    assert!(!text.contains("6 mm through") && !text.contains("center (9, 9, 9)"));
+    assert_eq!(text.matches("diameter 3 through").count(), FILE_HOLES);
+    assert!(text.contains("(4 further holes not listed)"));
+    assert!(text.contains("(7 bore positions omitted)"));
 }
 
 /// A later round is told the earlier doubts by number and the designer's answers, newest

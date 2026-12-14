@@ -119,6 +119,30 @@ describe("the use line of the Proof list", () => {
     expect(proofOf({ ...v2, use_brief: entry.brief }).groups[0]?.lines[0]?.title).not.toContain("agrees");
   });
 
+  it("keeps a fit open when the maker has tested only one of its dimensions", () => {
+    const entry = fixture.use.find((item) => item.proven !== undefined);
+    const lip = entry?.proven?.[0];
+    if (!entry || !lip) throw new Error("missing grip fixture");
+    const depth = { ...lip, guess: { ...lip.guess, name: "depth", label: "Depth", value: 2 } };
+    const result: EngineResult = {
+      ...v2,
+      use_brief: entry.brief,
+      questions: [{ requirement: "grip", text: "Check both dimensions", guessed_params: ["lip", "depth"] }],
+      param_specs: {
+        lip: { default: 1.4, unit: "mm", label: "Lip", provenance: "guessed" },
+        depth: { default: 2, unit: "mm", label: "Depth", provenance: "guessed" },
+      },
+    };
+    const title = (...reports: ProvenGuess[]) => proofOf(result, reports).groups[0]?.lines[0]?.title;
+    expect(title(lip)).not.toContain("agrees");
+    expect(title(depth)).not.toContain("agrees");
+    expect(title(lip, depth)).toContain(S.purpose.printAgrees(lip.day));
+    expect(title(lip, { ...depth, version: 4 })).not.toContain("agrees");
+    expect(title(lip, { ...depth, day: "2026-12-02" })).not.toContain("agrees");
+    expect(title(lip, { ...depth, test_piece: null })).not.toContain("agrees");
+    expect(lip.guess.requirement).toBe("grip");
+  });
+
   it("is not shown for a version that did not build", () => {
     const proof = proofOf({ ...v2, status: "model_error", checks: [] });
     expect(proof.groups[0]?.lines.some((line) => line.key === "use")).toBe(false);

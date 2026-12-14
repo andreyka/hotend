@@ -53,10 +53,19 @@ requirements check. None passed every step through a pending print proposal. You
 or [download the per-case results](https://hotend.dev/benchmarks/results.json).
 The separate geometry trials on that page use hand-authored parts.
 
-## Working with measurements in v0.1.2
+## Working with measurements
 
-The changes below came after that benchmark. In a maker message, put each measurement
-on its own line. For example, ask for a tray with a measured width and usable cavity.
+In the development build, Prepare shows unresolved measurements and missed requirements
+before slicing. Follow the advisory back to the relevant size or design check. You can
+still make a test piece. Confirming one dimension of a fit keeps the other dimensions
+open until you have evidence for them.
+
+Keep the measured size separate from the clearance. For a 6 mm cable, enter 6 mm.
+The opening can be wider to allow for removal and printer variation. Hotend now shows
+the designer which inputs are declared measured, guessed or calibrated.
+
+To protect measurements in a message, put each on its own line. This example sets a
+tray width and the minimum usable space inside it.
 
 ```text
 lock width = 80 mm
@@ -481,11 +490,11 @@ command could not run.
   pictures and two sections of the version, your own messages sent before the version was built
   (not the assistant's replies), the kind of thing, its card, the use contract's rows with their
   states (a state can come from your own report of a print, such as "your print of that day
-  agrees"), the names and outcomes of the checks, the sizes measured in the exported STEP and
-  3MF files and the parameters; in a later round also its earlier doubts and what the designer
-  answered. Never the project's name, notes, script or files, research notes or tool results. It
-  does so after each message of yours that made a new version, and when you click Review the
-  design. Its provider is the designer's unless you choose another one in Settings. Settings say
+  agrees"), the check results, dimensions and bore positions read from the exported models,
+  parameters and a short list of unresolved measurements. Later rounds also include earlier
+  doubts and the designer's answers. Hotend excludes the project name, notes, scripts,
+  files, research notes and raw tool results. A review runs when your message produces a
+  new version or you click Review the design. Its provider is the designer's unless you choose another one in Settings. Settings say
   what one review costs, or that Hotend does not know the price. Off in Settings, nothing is
   sent to a reviewer.
 - The printer status listener talks to one printer on your own network, at the private

@@ -582,6 +582,26 @@ export function briefLine(brief: UseBrief, proven: readonly ProvenGuess[] = []):
   return out;
 }
 
+/** Only attribute the complete fit to a print when every guessed size has
+ * compatible evidence. Keep individual proofs for Sizes. Mirrors purpose::use_proofs. */
+function proofsForBrief(result: EngineResult, proven: readonly ProvenGuess[]): readonly ProvenGuess[] {
+  return proven.filter((entry) => {
+    const requirement = entry.guess.requirement;
+    if (!requirement) return true;
+    return (result.questions ?? []).every((question) =>
+      question.requirement !== requirement ||
+      question.guessed_params.every((name) => {
+        const spec = result.param_specs?.[name];
+        if (spec && spec.provenance !== "guessed") return true;
+        return proven.some((other) =>
+          other.guess.name === name && other.version === entry.version && other.day === entry.day &&
+          (other.test_piece ?? null) === (entry.test_piece ?? null) && other.delivery === entry.delivery,
+        );
+      }),
+    );
+  });
+}
+
 /**
  * The line at the top of "Must do" about what the product is for: the use line, or that
  * Hotend has not written it down. A note that is never counted (`skipped`), with or without
@@ -592,7 +612,7 @@ function briefProofLine(result: EngineResult, proven: readonly ProvenGuess[]): P
   return {
     key: "use",
     group: "must",
-    title: brief === null ? S.purpose.missing : briefLine(brief, proven),
+    title: brief === null ? S.purpose.missing : briefLine(brief, proofsForBrief(result, proven)),
     status: "skipped",
     icon: "note",
     fixed: brief === null ? null : S.purpose.limits,

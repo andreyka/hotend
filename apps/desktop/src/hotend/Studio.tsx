@@ -19,12 +19,11 @@ import { PrintPanel } from "./inspector/PrintPanel";
 import { ReportNotice } from "./inspector/PrintReport";
 import { Proof } from "./inspector/Proof";
 import { Sizes } from "./inspector/Sizes";
-import { proofOf } from "./proof";
-import { sizesOf } from "./sizes";
+import { proofOf, type Proof as DesignProof } from "./proof";
 import { Stage } from "./Stage";
 import { S } from "./strings";
 import { LAYOUT_DEFAULT, LAYOUT_LIMITS, shownLayout, STAGE_MIN, useShownLayout, useStudioUi } from "./ui";
-import { verdictFor, type Stage as StageName, type VerdictAction } from "./verdict";
+import { prepareAdvice, verdictFor, type Stage as StageName, type VerdictAction } from "./verdict";
 import { VersionRail } from "./VersionRail";
 import type { ViewportHandle } from "./viewport/Viewport";
 
@@ -94,6 +93,22 @@ function Handle({ column }: { column: "conversation" | "inspector" }) {
 function isText(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement || target.isContentEditable;
+}
+
+/** Follow the open check, including a device question with no editable number. */
+function inspectAdvice(proof: DesignProof) {
+  const advice = prepareAdvice(proof);
+  if (!advice) return;
+  const ui = useStudioUi.getState();
+  if (advice.param) {
+    ui.openSizeRow(advice.param, true);
+    ui.scrollTo("measure");
+  } else if (advice.line) {
+    const group = proof.groups.find((entry) => entry.lines.some((line) => line.key === advice.line));
+    if (group) ui.toggleLine(`group:${group.id}`, true);
+    ui.toggleLine(advice.line, true);
+    ui.scrollTo({ line: advice.line });
+  }
 }
 
 export function Studio() {
@@ -173,6 +188,8 @@ export function Studio() {
   }, [loaded, first, location.key, location.pathname, location.search, navigate, store]);
 
   // `?v=4` while an older version is being looked at: read once, then written.
+  // Do not restore an old version over a jump from the current preparation.
+  const inspectVersion = (location.state as { inspectPreparation?: unknown } | null)?.inspectPreparation;
   const wanted = search.get("v");
   const applied = useRef<string | null>(null);
   useEffect(() => {
@@ -185,10 +202,10 @@ export function Studio() {
   }, [loaded, projectId, wanted, stage, current, detail, store]);
   useEffect(() => {
     if (applied.current !== projectId) return;
-    if (stage !== "design") return;
+    if (stage !== "design" || inspectVersion === current) return;
     const next = look === null ? null : String(look);
     if (next !== wanted) setSearch(next === null ? {} : { v: next }, { replace: true });
-  }, [look, stage, wanted, projectId, setSearch, store]);
+  }, [look, stage, wanted, projectId, setSearch, store, inspectVersion, current]);
 
   // Entering Prepare lays the pieces out; entering Print asks for the review.
   useEffect(() => {
@@ -209,12 +226,27 @@ export function Studio() {
     if (!layout.hideConversation) useStudioUi.getState().setUnseen(false);
   }, [layout.hideConversation, runText]);
 
+  // Prepare always uses the current design, even if an older version was open.
+  // Focus only after Design mounts, and consume the request once.
+  useEffect(() => {
+    if (stage !== "design" || !loaded || !currentResult || current === null || inspectVersion !== current) return;
+    if (look !== null) {
+      void store.getState().lookAt(null);
+      return;
+    }
+    inspectAdvice(proofOf(currentResult, provenOf[current]));
+    void navigate(location.pathname, { replace: true, state: null });
+  }, [stage, loaded, currentResult, current, inspectVersion, look, store, provenOf, navigate, location.pathname]);
+
   // The verdict bar asks the inspector to show what it speaks about.
   useEffect(() => {
     if (!scroll) return;
     if (shownLayout(useStudioUi.getState()).hideInspector) useStudioUi.getState().showColumn("inspector");
     const timer = setTimeout(() => {
-      const target = inspector.current?.querySelector<HTMLElement>(`[data-scroll="${scroll.to}"]`);
+      const to = scroll.to;
+      const target = typeof to === "string"
+        ? inspector.current?.querySelector<HTMLElement>(`[data-scroll="${to}"]`)
+        : Array.from(inspector.current?.querySelectorAll<HTMLElement>("[data-key]") ?? []).find((entry) => entry.dataset.key === to.line);
       target?.scrollIntoView({ block: "nearest", behavior: "auto" });
       if (scroll.to !== "measure") target?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
     }, 0);
@@ -231,7 +263,7 @@ export function Studio() {
       const state = store.getState();
       const ui = useStudioUi.getState();
       const now = currentOf(state.project);
-      const proof = proofOf(now === null ? undefined : state.results[now]);
+      const proof = proofOf(now === null ? undefined : state.results[now], now === null ? [] : state.proven[now]);
       switch (action.do) {
         case "open-settings":
           void navigate("/settings/ai");
@@ -287,12 +319,9 @@ export function Studio() {
           ui.scrollTo("problem");
           break;
         }
-        case "measure": {
-          const first = sizesOf(now === null ? undefined : state.results[now]).find((size) => size.group === "measure");
-          ui.openSizeRow(first?.name ?? null, true);
-          ui.scrollTo("measure");
+        case "measure":
+          inspectAdvice(proof);
           break;
-        }
         case "read-note": {
           const line = proof.incomplete[0] ?? proof.firstNote;
           if (line) {

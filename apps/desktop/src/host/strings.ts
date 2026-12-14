@@ -241,7 +241,7 @@ export const H = {
     same: "Same model as the designer",
     another: "Another model",
     receives: (provider: string) =>
-      `The reviewer's provider, ${provider}, receives your own messages, the measured numbers and pictures of the model.`,
+      `The reviewer's provider, ${provider}, receives your messages, design checks, measured and estimated dimensions, and model images.`,
     localDesigner: "A local model cannot review. Choose another model for the reviewer.",
     rounds: "Rounds",
     roundsNote: (rounds: number) =>
@@ -249,7 +249,7 @@ export const H = {
     roundsNone: "0 is report only: the reviewer looks once and tells you its doubts. Nothing is changed.",
     spends: "It runs by itself and spends on your key.",
     firstStart:
-      "The reviewer is on: a second AI looks at each new design and the designer answers its doubts. It sends your messages, the measured numbers and pictures of the model to the same AI provider. It runs by itself and spends on your key, at most 60 reviews and 45 answers in 24 hours. You can change it or turn it off in Settings.",
+      "The reviewer is on. A second AI checks each new design. The same provider receives your messages, design checks, measured and estimated dimensions, and model images. It runs by itself and spends on your key, at most 60 reviews and 45 answers in 24 hours. You can change it or turn it off in Settings.",
     withdrawn: "Off, because you turned design reviews off earlier.",
     turnOn: "Turn on the reviewer",
     turnOff: "Turn off the reviewer",

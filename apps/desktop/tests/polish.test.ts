@@ -198,7 +198,8 @@ describe("the verdict bar", () => {
 
   it("marks stand-in numbers as rough, with the flask and not the green tick", async () => {
     const real = prepareVerdict(await input({ preparation: plates(1), slice: slice() }));
-    expect(real).toMatchObject({ icon: "ok", sentence: "Sliced: 3 h 3 min · 96 g" });
+    // The whole box has three unmeasured sizes. A real slice still carries its question.
+    expect(real).toMatchObject({ icon: "question", sentence: "Sliced: 3 h 3 min · 96 g" });
     const rough = prepareVerdict(await input({ preparation: plates(1), slice: slice(["fake_slicer"]) }));
     expect(rough).toMatchObject({ icon: "sim", sentence: "Sliced (rough): about 3 h 3 min · about 96 g" });
   });
@@ -209,7 +210,7 @@ describe("the verdict bar", () => {
     expect(verdict?.sentence).toBe("Plate 1 of 4 sliced: 3 h 3 min · 96 g");
     expect(verdict?.primary?.label).toBe("Review plate 1");
     expect(stageMarks(several).prepare).toBe("attention");
-    expect(stageMarks(await input({ preparation: plates(1), slice: slice() })).prepare).toBe("done");
+    expect(stageMarks(await input({ preparation: plates(1), slice: slice() })).prepare).toBe("measure");
   });
 
   it("offers the next plate after a finished print of one of several", async () => {

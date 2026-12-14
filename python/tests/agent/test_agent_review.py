@@ -10,7 +10,7 @@ import threading
 from typing import Any
 
 import pytest
-from agent_canned import PROVIDERS, check_egress, error_reply
+from agent_canned import PROVIDERS, check_egress, error_reply, reply
 from agent_fake_core import TOKEN, AgentProcess, LlmReply, in_process, run_params, sse
 
 from hotend_agent.review import MAX_IMAGES, MAX_TEXT_CHARS, ReviewSession
@@ -213,6 +213,51 @@ def test_a_run_says_when_its_last_answer_was_cut_at_its_length(stop: str, told: 
     assert result["stop_reason"] == "done"
     cut = [event for event in core.events if event.get("type") == "answer_cut"]
     assert cut == ([{"type": "answer_cut"}] if told else [])
+    assert core.violations == []
+
+
+@pytest.mark.parametrize(("thinking", "limit"), [(None, 32000), ("private thought", 8000)])
+def test_no_answer_at_the_output_limit_gives_a_next_step_without_retrying(
+        thinking: str | None, limit: int):
+    async def scenario() -> tuple[dict[str, Any], Any]:
+        async with in_process(llm=lambda _: answer(None, "max_tokens", thinking)) as (core, channel):
+            request = run_params(core, "continue", budget={"max_output_tokens": limit})
+            return await Session(channel, request).run(), core
+
+    result, core = asyncio.run(scenario())
+    assert result["stop_reason"] == "error" and result["history"] == []
+    assert result["error"] == (
+        "The AI model ran out of space before it could return an answer "
+        f"({limit:,}-token limit). Ask for one component or a small first step, "
+        "then continue in this project.")
+    assert len(core.llm_requests) == result["usage"]["requests"] == 1
+    assert result["usage"]["input_tokens"] == 7900
+    assert result["usage"]["output_tokens"] == 2100
+    assert core.events_of("usage") == [{"type": "usage", **result["usage"]}]
+    assert core.events_of("answer_cut") == [{"type": "answer_cut"}]
+    assert core.violations == []
+
+
+def test_no_answer_after_a_tool_keeps_the_prior_history_and_reports_both_requests():
+    async def scenario() -> tuple[dict[str, Any], Any]:
+        async with in_process(llm=lambda _: answer("A rim.", "end_turn")) as (core, channel):
+            previous = await Session(channel, run_params(core, "suggest a feature")).run()
+        replies = iter([reply(PROVIDERS["anthropic"], "Checking.", ("list_cards", {})),
+                        answer(None, "max_tokens")])
+        async with in_process(llm=lambda _: next(replies)) as (core, channel):
+            request = run_params(core, "continue", history=previous["history"])
+            result = await Session(channel, request).run()
+            assert result["history"] == previous["history"]
+            return result, core
+
+    result, core = asyncio.run(scenario())
+    assert result["stop_reason"] == "error" and "continue in this project" in result["error"]
+    assert core.tool_calls == [("list_cards", {})]
+    assert len(core.llm_requests) == result["usage"]["requests"] == 2
+    assert result["usage"]["input_tokens"] == 8000
+    assert result["usage"]["output_tokens"] == 2140
+    assert core.events_of("usage")[-1] == {"type": "usage", **result["usage"]}
+    assert core.events_of("answer_cut") == [{"type": "answer_cut"}]
     assert core.violations == []
 
 

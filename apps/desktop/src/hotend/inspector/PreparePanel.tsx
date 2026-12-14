@@ -25,7 +25,7 @@ import { proofOf, readable, reviewChecks } from "../proof";
 import { currentSlice, previewsEffective, slicedBeforePreviews, slicedPlate } from "../store";
 import { S } from "../strings";
 import { useStudioUi } from "../ui";
-import { sliceFailure } from "../verdict";
+import { prepareAdvice, sliceFailure } from "../verdict";
 
 export type Way = { key: string; turned: string; overhang: number; contact: number; height: number };
 
@@ -458,7 +458,10 @@ function SliceSection() {
 }
 
 export function PreparePanel() {
-  const current = useHotend((state) => currentOf(state.project));
+  const project = useHotend((state) => state.project);
+  const current = currentOf(project);
+  const proven = useHotend((state) => (current === null ? undefined : state.proven[current]));
+  const testPiece = useHotend((state) => currentSlice(state)?.record.job.test_piece);
   const result = useHotend((state) => (current === null ? undefined : state.results[current]));
   const preparation = useHotend((state) => state.preparation);
   const preparing = useHotend((state) => state.preparing);
@@ -466,15 +469,31 @@ export function PreparePanel() {
   const material = useHost((state) => state.settings?.material ?? null);
   const pieces = useHotend((state) => state.preparation?.plates.reduce((sum, plate) => sum + plate.items.length, 0) ?? 0);
 
-  if (current === null) return <p className="t-ui pt-1 text-app-text-2">{S.prepare.nothing}</p>;
-  const proof = proofOf(result);
+  if (current === null || !project) return <p className="t-ui pt-1 text-app-text-2">{S.prepare.nothing}</p>;
+  const proof = proofOf(result, proven);
+  const advice = testPiece ? null : prepareAdvice(proof);
   if (proof.blocking > 0) return <p className="t-ui pt-1 text-app-text-2">{S.prepare.opens}</p>;
   const label = H.materials.find((entry) => entry.id === material?.id)?.label ?? material?.id ?? "";
 
   return (
     <div className="space-y-4" data-testid="prepare-panel" data-pieces={pieces}>
       {prepareError ? <ApiErrorCard error={prepareError} /> : null}
-      {reviewChecks(proof).map((title) => <WarnLine key={title}>{sentence(title)}</WarnLine>)}
+      {advice ? (
+        <div className="t-ui flex gap-2 rounded-control border border-app-line p-2" data-testid="prepare-advice">
+          <StatusIcon kind={advice.icon} label={S.proof.status[advice.icon]} className="mt-px" />
+          <div className="min-w-0 flex-1 break-words">
+            <p>{sentence(advice.text)}</p>
+            <Link
+              to={`/hotend/p/${project.project.id}/design`}
+              state={{ inspectPreparation: current }}
+              className="inline-flex min-h-7 items-center rounded-tag text-app-accent underline-offset-2 hover:underline"
+            >
+              {advice.param ? S.prepare.measureInDesign : S.prepare.inspectInDesign}
+            </Link>
+          </div>
+        </div>
+      ) : null}
+      {reviewChecks(proof).map((title) => title === advice?.text ? null : <WarnLine key={title}>{sentence(title)}</WarnLine>)}
       {preparation ? <PlateSection /> : preparing ? <p className="t-ui text-app-text-2">{S.prepare.layingOut}</p> : null}
       <hr className="border-app-line" />
       <section aria-labelledby="material-title">

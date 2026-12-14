@@ -63,6 +63,7 @@ from pydantic_ai.exceptions import (
     AgentRunError,
     ModelAPIError,
     ModelHTTPError,
+    OutputTokenLimitExceeded,
     RunCancelled,
     UsageLimitExceeded,
     UserError,
@@ -945,6 +946,9 @@ class Session:
                 result = await agent.run(
                     self._attachments.prompt(self._user_text),
                     message_history=history,
+                    # Retain metered usage even if the model exhausts the answer
+                    # budget before the SDK can return a result.
+                    usage=usage,
                     usage_limits=UsageLimits(request_limit=self._max_turns),
                     cancellation_token=self._cancel,
                     event_stream_handler=self._on_events,
@@ -986,6 +990,19 @@ class Session:
             except ScriptError as error:
                 return self._error(str(error))
             except (AgentRunError, UserError) as error:
+                # The same SDK exception also covers incomplete tool calls and
+                # truncated structured output. Only handle its no-answer case.
+                if (isinstance(error, OutputTokenLimitExceeded)
+                        and "before any response was generated" in error.message):
+                    # The CLI reads streamed counts. The last stream may have
+                    # ended before the SDK recorded this request's usage.
+                    self._emit_usage(usage)
+                    self._emit({"type": "answer_cut"})
+                    limit = self._settings["max_tokens"]
+                    return self._error(
+                        "The AI model ran out of space before it could return an answer "
+                        f"({limit:,}-token limit). Ask for one component or a small first step, "
+                        "then continue in this project.", usage)
                 if ended_cut(captured[len(history):]):
                     self._emit({"type": "answer_cut"})
                 return self._error(f"The AI model's answer could not be used: {error}")

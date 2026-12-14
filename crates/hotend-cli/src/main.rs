@@ -620,8 +620,8 @@ struct SettingsSet {
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
     max_turns: Option<u32>,
     /// The design reviewer, when it is not the designer's own model: its provider. The
-    /// reviewer's provider receives your own messages, the measured numbers and pictures of
-    /// the model.
+    /// reviewer's provider receives your messages, design checks, measured and estimated
+    /// dimensions, and model images.
     #[arg(long, value_enum, requires = "reviewer_model")]
     reviewer_provider: Option<ProviderArg>,
     /// The design reviewer's model.

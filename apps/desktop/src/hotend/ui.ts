@@ -71,6 +71,8 @@ export type Spot = { line: string; part: string | null; at: [number, number, num
 
 export type Dimension = { name: string; from: [number, number, number]; to: [number, number, number]; label: string };
 
+type InspectorTarget = "measure" | "problem" | "note" | "incomplete" | { line: string };
+
 export type StudioUi = {
   /** The widths and hidden columns the maker chose. What is drawn is `shownLayout`. */
   layout: Layout;
@@ -95,7 +97,7 @@ export type StudioUi = {
   /** Proof lines the maker opened or closed, by key. */
   openLines: Record<string, boolean>;
   /** What the inspector should scroll to, and a counter that makes each request new. */
-  scroll: { to: "measure" | "problem" | "note" | "incomplete"; tick: number } | null;
+  scroll: { to: InspectorTarget; tick: number } | null;
   /** Text for the composer to take up, and a counter that makes each request new. */
   draft: { text: string; tick: number } | null;
   cut: { on: boolean; axis: CutAxis; at: number };
@@ -122,7 +124,7 @@ export type StudioUi = {
   endShow(): void;
   openSizeRow(name: string | null, focus?: boolean): void;
   toggleLine(key: string, open: boolean): void;
-  scrollTo(to: "measure" | "problem" | "note" | "incomplete"): void;
+  scrollTo(to: InspectorTarget): void;
   fillComposer(text: string): void;
   setCut(change: Partial<StudioUi["cut"]>): void;
   setPicked(picked: Picked | null): void;
