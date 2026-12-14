@@ -74,6 +74,9 @@
       "what": "The holder's holes line up with where it mounts",
       "proof_forms": [
         {
+          "requirement": "through_bore"
+        },
+        {
           "measure": true
         },
         {

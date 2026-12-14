@@ -509,6 +509,27 @@ impl Store {
         Ok(())
     }
 
+    /// Maker messages that may hold as-yet unbuilt measurements, newest first.
+    /// Once a build succeeds, its immutable result takes over. Never consult
+    /// messages from other chats or runs whose history was discarded.
+    pub(crate) fn pending_measurements(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        let connection = self.lock();
+        chat_in(&connection, project_id, chat_id)?;
+        let mut statement = connection.prepare(&format!(
+            "SELECT text FROM transcript WHERE project_id = ?1 AND {CHAT_OF} = ?2 \
+             AND role = 'user' AND remembered = 1 AND text LIKE '%lock%' \
+             AND at_ms > COALESCE((SELECT MAX(created_at_ms) FROM versions \
+                 WHERE project_id = ?1 AND {CHAT_OF} = ?2 AND status = 'ok'), -1) \
+             ORDER BY id DESC"
+        ))?;
+        let rows = statement.query_map(params![project_id, chat_id], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// A chat's readable transcript, oldest first.
     pub fn chat_transcript(
         &self,

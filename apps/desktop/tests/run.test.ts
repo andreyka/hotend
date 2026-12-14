@@ -93,6 +93,8 @@ describe("a run as it streams", () => {
       run = reduceRun(run, agent({ type: "tool_end", name, tool_call_id: "c1", ok, summary: "", images: 0 }));
       return [live, finishedSteps(run)[0]?.text];
     };
+    expect(step("compare_designs", true)).toEqual(["Comparing two designs…", "Compared two designs without saving"]);
+    expect(step("compare_designs", false)).toEqual(["Comparing two designs…", "Could not compare the designs"]);
     expect(step("sweep_parameters", true)).toEqual(["Trying a few sizes…", "Tried a few sizes"]);
     expect(step("sweep_parameters", false)).toEqual(["Trying a few sizes…", "Could not try those sizes"]);
     expect(step("print_plan", true)).toEqual(["Looking at the print plan…", "Looked at the print plan"]);

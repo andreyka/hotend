@@ -25,6 +25,7 @@ from typing import Any
 
 import numpy as np
 
+from .bores import inward_cylinder
 from .checks.base import ERROR, FAIL, PASS, CheckResult
 from .export import linear_deflection_for, print_mesh, write_3mf, write_step
 from .parts import NamedPart, bbox_json
@@ -102,24 +103,13 @@ def _bore_runs(shape: Any, wall: dict, through: bool) -> list[tuple[float, float
 def holes(shape: Any) -> list[dict]:
     """The round holes of a solid: concave cylinder walls on one axis that go all the way
     round. Report the length of each continuous bore at its nominal diameter."""
-    from OCP.BRepAdaptor import BRepAdaptor_Surface
-    from OCP.GeomAbs import GeomAbs_Cylinder
-    from OCP.TopAbs import TopAbs_REVERSED
-
     walls: dict[tuple, dict] = {}
     for solid in shape.solids():
         for face in solid.faces():
-            surface = BRepAdaptor_Surface(face.wrapped)
-            if surface.GetType() != GeomAbs_Cylinder:
+            pair = inward_cylinder(face)
+            if pair is None:
                 continue
-            cylinder = surface.Cylinder()
-            # A cylinder's own normal points away from its axis; on the wall of a hole the
-            # face is turned round. A left-handed axis system turns it once more.
-            inward = face.wrapped.Orientation() == TopAbs_REVERSED
-            if not cylinder.Position().Direct():
-                inward = not inward
-            if not inward:
-                continue
+            surface, cylinder = pair
             direction = np.array([cylinder.Axis().Direction().X(),
                                   cylinder.Axis().Direction().Y(),
                                   cylinder.Axis().Direction().Z()])

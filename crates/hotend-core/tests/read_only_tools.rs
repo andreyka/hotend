@@ -29,7 +29,8 @@ const CHANGING: [&str; 5] = [
     // Writes a snapshot's name and nothing else: no version, no file (tested below).
     "snapshot_model",
 ];
-const READ_ONLY: [&str; 10] = [
+const READ_ONLY: [&str; 11] = [
+    "compare_designs",
     "sweep_parameters",
     "run_checks",
     "render_views",
@@ -44,6 +45,10 @@ const READ_ONLY: [&str; 10] = [
 
 fn arguments(tool: &str) -> Value {
     match tool {
+        "compare_designs" => json!({"candidates": [
+            {"code": common::with_use(&common::model("box.py"))},
+            {"code": common::with_use(&common::model("box.py").replace("80.0", "81.0"))}
+        ]}),
         "sweep_parameters" => json!({"params": [{"name": "width", "values": [70, 90]}]}),
         "run_checks" => json!({}),
         "render_views" => json!({"views": ["iso", "top"]}),
@@ -96,7 +101,14 @@ fn tree(dir: &Path) -> BTreeMap<String, String> {
 /// What the project is, on disk and in the store: its folder, its versions and current
 /// version, its stored layouts, slices and print jobs.
 async fn state(core: &Core, data: &Path, project_id: &str) -> (BTreeMap<String, String>, Value) {
-    let files = tree(&data.join("projects").join(project_id));
+    let project_path = data.join("projects").join(project_id);
+    // A comparison can precede version 1. Creating even an empty project
+    // directory would be observable in that case.
+    let files = if project_path.try_exists().unwrap() {
+        tree(&project_path)
+    } else {
+        BTreeMap::from([(String::from("<no project folder>"), String::new())])
+    };
     let detail = core.project_get(project_id, None).await.unwrap();
     let mut layouts = Vec::new();
     for version in &detail.versions {
@@ -311,4 +323,184 @@ async fn the_agents_snapshot_writes_only_the_label() {
     assert_eq!(labels[0].detail["snapshot"], "Lid fits");
     assert!(labels[0].run_id.is_some());
     assert_eq!(labels[1].detail["by"], "person");
+}
+
+fn plate(width: f64, maximum: f64) -> String {
+    format!(
+        r#"from build123d import Box
+PARAMS = {{}}
+USE = {{"kind": "other", "purpose": "Fits the shelf", "characteristics": [
+    {{"id": "fits", "part": "plate", "what": "Fits shelf", "feature": "body",
+     "proof": {{"requirement": "shelf"}}}}
+]}}
+CONTRACT = {{"name": "Plate", "parts": ["plate"], "requirements": [
+    {{"id":"shelf", "kind":"outer_max", "part":"plate", "size":[{maximum},30,15],
+     "provenance":"measured"}}
+]}}
+def build(p, ctx):
+    return {{"plate": Box({width}, 20, 10)}}
+"#
+    )
+}
+
+fn pair(a: &str, b: &str) -> Value {
+    json!({"candidates":[{"code":a},{"code":b}]})
+}
+
+#[tokio::test]
+async fn compare_designs_returns_distinct_views_and_evidence_without_saving() {
+    use hotend_core::gateway::ContentItem;
+    let Some(t) = common::open_core(
+        "compare_designs_returns_distinct_views_and_evidence_without_saving",
+        CoreConfig::default(),
+    )
+    .await
+    else {
+        return;
+    };
+    let core = &t.core;
+    let project = core.project_create("Review two concepts").await.unwrap();
+    let session = RunSession::new("compare-pair", &project.id, &project.id);
+    let gateway = core.gateway();
+    let before = state(core, t.tmp.path(), &project.id).await;
+    let a = plate(40., 45.);
+    let b = plate(50., 45.);
+    let first = gateway
+        .call(&session, "compare_designs", pair(&a, &b))
+        .await;
+    let text = first.text_content();
+    assert!(first.ok, "{:?}", first.error);
+    assert!(
+        text.contains("Only A cleared") && text.contains("No version saved"),
+        "{text}"
+    );
+    assert!(
+        text.contains("40.000 x 20.000 x 10.000") && text.contains("50.000 x 20.000 x 10.000"),
+        "{text}"
+    );
+    assert!(
+        text.contains("check_error") && text.contains("shelf"),
+        "{text}"
+    );
+    let images = first
+        .content
+        .iter()
+        .filter_map(|item| match item {
+            ContentItem::Image {
+                path,
+                media_type,
+                data_b64,
+            } => {
+                assert_eq!(media_type, "image/png");
+                assert!(data_b64.starts_with("iVBOR"));
+                Some((path.as_str(), data_b64))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        images.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+        [
+            "views/A-iso.png",
+            "views/A-top.png",
+            "views/B-iso.png",
+            "views/B-top.png"
+        ]
+    );
+    assert_ne!(images[0].1, images[2].1);
+    let different = gateway
+        .call(&session, "compare_designs", pair(&a, &plate(50., 55.)))
+        .await;
+    assert!(
+        different.text_content().contains("No ranking"),
+        "{}",
+        different.text_content()
+    );
+    assert_eq!(
+        gateway
+            .call(&session, "compare_designs", pair(&a, &b))
+            .await
+            .error
+            .unwrap()
+            .code,
+        "rate_limited"
+    );
+    assert_eq!(before, state(core, t.tmp.path(), &project.id).await);
+    // A comparison also leaves the run's design baseline alone. Only the first
+    // accepted write establishes it. A subsequent preview cannot bypass it.
+    let written = gateway
+        .call(&session, "write_model_code", json!({"code": &a}))
+        .await;
+    assert!(written.ok, "{:?}", written.error);
+    let stored = state(core, t.tmp.path(), &project.id).await;
+    let again = RunSession::new("compare-after-write", &project.id, &project.id);
+    let conflict = gateway
+        .call(
+            &again,
+            "compare_designs",
+            pair(&plate(36., 45.), &plate(50., 55.)),
+        )
+        .await;
+    assert!(
+        conflict
+            .text_content()
+            .contains("conflicts with the saved design"),
+        "{}",
+        conflict.text_content()
+    );
+    let broken = gateway
+        .call(
+            &again,
+            "compare_designs",
+            pair("not python.", "another broken script."),
+        )
+        .await;
+    assert!(
+        broken
+            .text_content()
+            .contains("Neither candidate qualifies"),
+        "{}",
+        broken.text_content()
+    );
+    assert_eq!(stored, state(core, t.tmp.path(), &project.id).await);
+}
+
+#[tokio::test]
+async fn compare_designs_requires_two_distinct_scripts_and_is_hidden_from_fixes() {
+    let Some(t) = common::open_core(
+        "compare_designs_requires_two_distinct_scripts_and_is_hidden_from_fixes",
+        CoreConfig::default(),
+    )
+    .await
+    else {
+        return;
+    };
+    let p = t.core.project_create("preview limits").await.unwrap();
+    let g = t.core.gateway();
+    let session = RunSession::new("check-args", &p.id, &p.id);
+    for invalid in [
+        json!({"candidates":[{"code":"x"}]}),
+        json!({"candidates":[{"code":"x"},{"code":"y"},{"code":"z"}]}),
+        json!({"candidates":[{"code":"x"},{"code":"y","path":"out"}]}),
+        json!({"candidates":[{"code":"x"},{"code":"y"}],"save":true}),
+        pair("x", " x "),
+    ] {
+        assert_eq!(
+            g.call(&session, "compare_designs", invalid)
+                .await
+                .error
+                .unwrap()
+                .code,
+            "invalid_arguments"
+        );
+    }
+    let fix = RunSession::new("fix", &p.id, &p.id).with_fix(true);
+    assert_eq!(
+        g.call(&fix, "compare_designs", pair("x", "y"))
+            .await
+            .error
+            .unwrap()
+            .code,
+        "unknown_tool"
+    );
 }

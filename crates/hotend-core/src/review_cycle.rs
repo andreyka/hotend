@@ -362,7 +362,6 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
                 && (old.status != CheckStatus::Warn || new.status != CheckStatus::Skipped)
                 && [
                     "kind",
-                    "reference",
                     "reference_kind",
                     "component",
                     "pocket",
@@ -377,6 +376,7 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
                 ]
                 .iter()
                 .all(|key| old.data[*key] == new.data[*key])
+                && crate::modeling::same_reference(&old.data, &new.data)
                 && old.data["used_features"].as_array().is_none_or(|features| {
                     new.data["used_features"]
                         .as_array()

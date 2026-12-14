@@ -208,6 +208,9 @@ pub struct RunRequest {
     /// Provider-native history, opaque to the core.
     pub history: Vec<Value>,
     pub user_text: String,
+    /// Parsed maker instructions only, independent of summaries, quotes and reports.
+    /// Never serialized to the child and empty for reviewer and camera runs.
+    pub(crate) design: Arc<crate::modeling::DesignTurn>,
     pub max_turns: u32,
     /// The `research` object of `agent.run` (docs/WEB_RESEARCH.md); `Null` leaves it out.
     pub research: Value,
@@ -450,6 +453,7 @@ impl AgentSupervisor {
         let context = RunContext {
             session: Arc::new(
                 RunSession::new(&request.run_id, &request.project_id, &request.chat_id)
+                    .with_design(Arc::clone(&request.design))
                     .with_research(request.research_tools)
                     .with_web(request.web.clone())
                     .with_fix(request.fix),
@@ -667,6 +671,10 @@ async fn run_loop(
                        "max_output_tokens": request.max_output_tokens},
         }
     });
+    if request.fix {
+        // Automatic review owns its own bounded repair and rollback cycle.
+        run_message["params"]["review_fix"] = json!(true);
+    }
     if !request.research.is_null() {
         run_message["params"]["research"] = request.research.clone();
     }

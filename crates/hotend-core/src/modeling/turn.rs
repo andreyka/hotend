@@ -1,31 +1,84 @@
-//! Constraints already accepted during one maker message.
-//!
-//! The first successful design can incorporate the maker's new measurements. Subsequent
-//! agent writes must preserve them. A sweep, a failed edit or a rejected candidate cannot
-//! replace the baseline. A new message starts a fresh turn. Automatic review separately
-//! compares the whole correction against its starting version in `review_cycle`.
-
+//! Protect design intent using the active chat's immutable version lineage.
+//! Only the maker's original text may supply a targeted change. Automatic review
+//! has a separate whole-cycle rollback policy in review_cycle.
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::ModelingError;
-use crate::engine::{CheckResult, CheckStatus, EngineResult};
+use super::{Modeler, ModelingError, VersionStatus};
+use crate::engine::{CheckResult, CheckStatus, EngineResult, EngineStatus};
 use crate::purpose::quoted;
 
 /// A version number is enough. The immutable result belongs to the core, and the
 /// modeler reads and advances this number under the project's build lock.
 #[derive(Default, Debug)]
-pub(crate) struct DesignTurn(AtomicU32);
+pub(crate) struct DesignTurn {
+    saved: AtomicU32,
+    directives: BTreeMap<String, Directive>,
+}
 
 impl DesignTurn {
+    pub(crate) fn for_maker(message: &str) -> Self {
+        let mut turn = Self::default();
+        // One complete line per instruction. Numbers in prose, quotes and agent
+        // output never count as consent to relax a measured target.
+        let mut fence = None;
+        for line in message.lines() {
+            let trimmed = line.trim_start();
+            if let Some(marker) = fence {
+                if trimmed.starts_with(marker) {
+                    fence = None;
+                }
+                continue;
+            }
+            fence = ["\x60\x60\x60", "~~~"]
+                .into_iter()
+                .find(|marker| trimmed.starts_with(marker));
+            if fence.is_none()
+                && let Some((name, directive)) = Directive::parse(line)
+            {
+                turn.directives
+                    .entry(name)
+                    .and_modify(|d| *d = Directive::Ambiguous)
+                    .or_insert(directive);
+            }
+        }
+        turn
+    }
+
+    /// Clarifying questions can span messages before a first successful
+    /// draft. Only explicit locks carry forward. Never replay a past permission
+    /// to change an existing measurement. A fresh lock supersedes an older one.
+    pub(crate) fn with_pending(mut self, messages: Vec<String>) -> Self {
+        for message in messages {
+            for (name, old) in Self::for_maker(&message).directives {
+                if !matches!(old, Directive::Lock { .. } | Directive::Envelope { .. }) {
+                    continue;
+                }
+                self.directives.entry(name)
+                    .and_modify(|current| {
+                        if let Directive::Set { value, unit } = current {
+                            *current = if matches!(&old, Directive::Lock { unit: prev, .. } if prev == unit) {
+                                Directive::Lock { value: *value, unit: unit.clone() }
+                            } else {
+                                Directive::Ambiguous
+                            };
+                        }
+                    })
+                    .or_insert(old);
+            }
+        }
+        self
+    }
+
     pub(super) fn baseline(&self) -> Option<u32> {
-        let number = self.0.load(Ordering::Relaxed);
+        let number = self.saved.load(Ordering::Relaxed);
         (number != 0).then_some(number)
     }
 
     pub(super) fn remember(&self, number: u32) {
-        self.0.store(number, Ordering::Relaxed);
+        self.saved.store(number, Ordering::Relaxed);
     }
 }
 
@@ -175,6 +228,25 @@ fn bound(old: &Value, new: &Value, minimum: bool) -> bool {
     }
 }
 
+/// v0.1.1 included the device name in the target digest but did not also
+/// expose it on the requirement row. Allow this one-way enrichment only.
+pub(crate) fn same_reference(old: &Value, new: &Value) -> bool {
+    old["reference"] == new["reference"]
+        || (old.get("reference").is_none()
+            && old["kind"] == "requirement"
+            && matches!(
+                old["requirement_kind"].as_str(),
+                Some("reference_fit" | "stability")
+            )
+            && new["reference"]
+                .as_str()
+                .is_some_and(|name| !name.is_empty())
+            && old["target_sha256"]
+                .as_str()
+                .is_some_and(|hash| !hash.is_empty())
+            && old["target_sha256"] == new["target_sha256"])
+}
+
 fn preserves(before: &EngineResult, old: &CheckResult, next: &CheckResult) -> bool {
     let a = &old.data;
     let b = &next.data;
@@ -182,7 +254,7 @@ fn preserves(before: &EngineResult, old: &CheckResult, next: &CheckResult) -> bo
         || a["parts"] != b["parts"]
         || a["requirement_kind"] != b["requirement_kind"]
         || a["provenance"] != b["provenance"]
-        || a["reference"] != b["reference"]
+        || !same_reference(a, b)
         || (old.status == CheckStatus::Pass && next.status != CheckStatus::Pass)
         || (a["met"] == true && b["met"] != true)
         || (a["met"].is_null() && b["met"] == false)
@@ -232,7 +304,7 @@ fn preserves(before: &EngineResult, old: &CheckResult, next: &CheckResult) -> bo
     }
 }
 
-fn requested(row: &CheckResult) -> String {
+pub(crate) fn target_summary(row: &CheckResult) -> String {
     let a = &row.data;
     let kind = a["requirement_kind"].as_str().unwrap_or("requirement");
     let size = match kind {
@@ -242,6 +314,16 @@ fn requested(row: &CheckResult) -> String {
             a["diameter"], a["depth"], a["center"]
         ),
         "keepout_box" => format!(" {} mm at {}", a["size"], a["center"]),
+        "through_bore" => format!(
+            " diameter {} mm, length {} mm at {} along {}, tolerance +/-{} mm, position {} mm, minimum wall {} mm",
+            a["diameter"],
+            a["length"],
+            a["center"],
+            a["axis"],
+            a["tolerance"],
+            a["position_tolerance"],
+            a["min_wall"]
+        ),
         "wall_min" => format!(" {} mm", a["value"]),
         _ => String::new(),
     };
@@ -251,17 +333,29 @@ fn requested(row: &CheckResult) -> String {
     ))
 }
 
-/// Return an actionable tool failure while the preceding version is still current.
-pub(super) fn validate(
+#[cfg(test)]
+fn validate(
     version: u32,
     before: &EngineResult,
     after: &EngineResult,
     parameter: Option<&str>,
 ) -> Result<(), ModelingError> {
+    check(version, before, after, parameter, None)
+}
+
+/// Only on the first successful write of a new maker turn can previously
+/// guessed dimensions be resolved or an explicitly named correction take effect.
+fn check(
+    version: u32,
+    before: &EngineResult,
+    after: &EngineResult,
+    parameter: Option<&str>,
+    maker: Option<&DesignTurn>,
+) -> Result<(), ModelingError> {
     let conflict = |reason: String| {
         ModelingError::DesignConflict(format!(
-            "No version was saved. {reason} Fix the geometry or narrow the slider range. \
-         If the target itself must change, ask the maker first."
+            "No version was saved. {reason} Preserve the original target and fix the geometry. \
+         For a correction ask the maker to set the named parameter to the new value and unit on its own line, or use its slider."
         ))
     };
     for old in requirements(before) {
@@ -272,20 +366,22 @@ pub(super) fn validate(
         let space = source == "guessed"
             && matches!(
                 a["requirement_kind"].as_str(),
-                Some("cavity_min" | "outer_max" | "cylinder_min" | "keepout_box")
+                Some("cavity_min" | "outer_max" | "cylinder_min" | "keepout_box" | "through_bore")
             );
-        if !pinned(source) && !space {
+        if !pinned(source) && (!space || maker.is_some()) {
             continue;
         }
         let id = &a["requirement"];
-        if !requirements(after)
-            .any(|next| next.data["requirement"] == *id && preserves(before, old, next))
-        {
+        if !requirements(after).any(|next| {
+            next.data["requirement"] == *id
+                && (preserves(before, old, next)
+                    || maker.is_some_and(|m| m.replaces_requirement(old, next)))
+        }) {
             return Err(conflict(format!(
                 "Keep requirement {} from version {version} ({}) on the same part, \
                  with its original source and at least the same guarantee.",
                 quoted(id.as_str().unwrap_or_default()),
-                requested(old),
+                target_summary(old),
             )));
         }
     }
@@ -295,7 +391,8 @@ pub(super) fn validate(
         )));
     }
     for (name, spec) in &before.param_specs {
-        if spec.provenance == "guessed"
+        if maker.is_none()
+            && spec.provenance == "guessed"
             && after
                 .param_specs
                 .get(name)
@@ -310,17 +407,35 @@ pub(super) fn validate(
         let active = before.params.get(name).copied().unwrap_or(spec.default);
         // An intentional set_parameter can tune a style or guess. A subsequent
         // script rewrite may not silently reset that value to the default.
-        if !pinned(&spec.provenance) && (parameter == Some(name.as_str()) || active == spec.default)
+        if !pinned(&spec.provenance)
+            && (parameter == Some(name.as_str())
+                || active == spec.default
+                || (maker.is_some() && spec.provenance == "guessed"))
         {
             continue;
+        }
+        if spec.provenance == "measured"
+            && let Some(Directive::Set { value, unit }) = maker.and_then(|m| m.directives.get(name))
+            && (unit != &spec.unit || after.params.get(name) != Some(value))
+        {
+            return Err(conflict(format!(
+                "Apply the requested {} = {} {} using the original unit {}.",
+                quoted(name),
+                value,
+                quoted(unit),
+                quoted(&spec.unit)
+            )));
         }
         if !after.param_specs.get(name).is_some_and(|new| {
             new.unit == spec.unit
                 && new.provenance == spec.provenance
                 && new.source == spec.source
                 && new.label == spec.label
-                && new.default == spec.default
-                && after.params.get(name) == Some(&active)
+                && ((new.default == spec.default && after.params.get(name) == Some(&active))
+                    || (spec.provenance == "measured"
+                        && maker.is_some_and(|m| {
+                            m.allows_parameter(name, &spec.unit, new.default, spec.default, after)
+                        })))
         }) {
             return Err(conflict(format!(
                 "Keep parameter {} from version {version} at {} with its \
@@ -333,6 +448,301 @@ pub(super) fn validate(
         }
     }
     Ok(())
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Directive {
+    // A named maker measurement, mandatory even in a project's first version.
+    Lock {
+        value: f64,
+        unit: String,
+    },
+    // A correction of this one existing measurement only.
+    Set {
+        value: f64,
+        unit: String,
+    },
+    // An independent three-axis envelope. The kind and part cannot drift.
+    Envelope {
+        kind: String,
+        part: String,
+        size: [f64; 3],
+    },
+    Ambiguous,
+}
+
+impl Directive {
+    fn parse(line: &str) -> Option<(String, Self)> {
+        if line.len() > 256 {
+            return None;
+        }
+        let line = line.trim().trim_end_matches('.').to_ascii_lowercase();
+        let line = line
+            .strip_prefix("please ")
+            .unwrap_or(&line)
+            .replace('=', " = ");
+        let line = line.replace(" the ", " ").replace('×', " x ");
+        let mut fields: Vec<_> = line.split_whitespace().collect();
+        if let Some(token) = fields.last().copied() {
+            for suffix in ["mm", "deg", "g"] {
+                if let Some(number) = token.strip_suffix(suffix)
+                    && !number.is_empty()
+                    && number.parse::<f64>().is_ok()
+                {
+                    fields.pop();
+                    fields.extend([number, suffix]);
+                    break;
+                }
+            }
+        }
+        let scalar = |number: &str| number.parse::<f64>().ok().filter(|v| v.is_finite());
+        let (name, directive) = match fields.as_slice() {
+            [
+                verb @ ("lock" | "change" | "set"),
+                name,
+                "=" | "to",
+                n,
+                unit @ ("mm" | "g" | "deg" | "count" | "ratio"),
+            ] => {
+                let value = scalar(n)?;
+                let unit = unit.to_string();
+                (
+                    *name,
+                    if *verb == "lock" {
+                        Self::Lock { value, unit }
+                    } else {
+                        Self::Set { value, unit }
+                    },
+                )
+            }
+            [
+                "lock",
+                kind @ ("cavity_min" | "outer_max"),
+                name,
+                part,
+                "=",
+                x,
+                "x",
+                y,
+                "x",
+                z,
+                "mm",
+            ] if super::is_model_name(part) => {
+                let size = [scalar(x)?, scalar(y)?, scalar(z)?];
+                if size.iter().any(|v| *v <= 0.0) {
+                    return None;
+                }
+                (
+                    *name,
+                    Self::Envelope {
+                        kind: kind.to_string(),
+                        part: part.to_string(),
+                        size,
+                    },
+                )
+            }
+            _ => return None,
+        };
+        super::is_model_name(name).then(|| (name.to_owned(), directive))
+    }
+}
+
+impl DesignTurn {
+    fn allows_parameter(
+        &self,
+        name: &str,
+        unit: &str,
+        default: f64,
+        old_default: f64,
+        after: &EngineResult,
+    ) -> bool {
+        let Some(
+            Directive::Lock {
+                value,
+                unit: expected,
+            }
+            | Directive::Set {
+                value,
+                unit: expected,
+            },
+        ) = self.directives.get(name)
+        else {
+            return false;
+        };
+        expected == unit
+            && after.params.get(name) == Some(value)
+            && (default == old_default || default == *value)
+    }
+
+    fn replaces_requirement(&self, old: &CheckResult, next: &CheckResult) -> bool {
+        let a = &old.data;
+        let b = &next.data;
+        matches!(
+            self.directives
+                .get(a["requirement"].as_str().unwrap_or_default()),
+            Some(Directive::Envelope { .. })
+        ) && a["provenance"] == "measured"
+            && a["provenance"] == b["provenance"]
+            && a["requirement_kind"] == b["requirement_kind"]
+            && old.part == next.part
+            && a["parts"] == b["parts"]
+            && a["params"] == b["params"]
+            && next.status == CheckStatus::Pass
+            && b["met"] == true
+    }
+
+    fn explicit(&self, after: &EngineResult) -> Result<(), ModelingError> {
+        for (name, directive) in &self.directives {
+            let why = match directive {
+                Directive::Set { .. } => continue, // permission for one edit, never a blanket override
+                Directive::Ambiguous => {
+                    format!("Conflicting instructions for {name}. Ask for a single value.")
+                }
+                Directive::Lock { value, unit } => {
+                    if after
+                        .param_specs
+                        .get(name)
+                        .is_some_and(|p| p.provenance == "measured" && &p.unit == unit)
+                        && after.params.get(name) == Some(value)
+                    {
+                        continue;
+                    }
+                    format!(
+                        "The maker locked {name} at {value} {unit}. Keep its measured value and unit."
+                    )
+                }
+                Directive::Envelope { kind, part, size } => {
+                    if requirements(after).any(|r| {
+                        r.status == CheckStatus::Pass
+                            && r.part.as_ref() == Some(part)
+                            && r.data["met"] == true
+                            && r.data["provenance"] == "measured"
+                            && r.data["requirement"].as_str() == Some(name.as_str())
+                            && r.data["requirement_kind"].as_str() == Some(kind.as_str())
+                            && r.data["size"].as_array().is_some_and(|dims| {
+                                dims.len() == 3
+                                    && dims.iter().zip(size).all(|(v, x)| v.as_f64() == Some(*x))
+                            })
+                    }) {
+                        continue;
+                    }
+                    format!(
+                        "The maker locked {kind} {name} on {part} at {size:?} mm. Declare it as measured and make the solid pass."
+                    )
+                }
+            };
+            return Err(ModelingError::DesignConflict(format!(
+                "No version was saved. {why}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Modeler {
+    /// Use version ancestry, never global version order. A fork, named snapshot or
+    /// explicit revert therefore inherits the correct set of confirmed targets.
+    pub(super) fn protect_design(
+        &self,
+        project_id: &str,
+        parent: Option<u32>,
+        after: &EngineResult,
+        edit: Edit<'_>,
+    ) -> Result<(), ModelingError> {
+        edit.design.explicit(after)?;
+        let mut cursor = parent;
+        while let Some(n) = cursor {
+            let base = self.store.version(project_id, n)?;
+            if base.status == VersionStatus::Ok {
+                let saved = self.version_detail(project_id, n)?;
+                if after.status != EngineStatus::Ok {
+                    let failures = after
+                        .checks
+                        .iter()
+                        .filter(|r| r.status == CheckStatus::Fail)
+                        .take(3)
+                        .map(|r| quoted(&r.message))
+                        .collect::<Vec<_>>()
+                        .join(" / ");
+                    return Err(ModelingError::DesignConflict(format!(
+                        "No version was saved. Version {n} still passes. Repair these failing checks before replacing it: {failures}"
+                    )));
+                }
+                let previous_turn = edit.design.baseline().is_none();
+                return check(
+                    n,
+                    &saved.result,
+                    after,
+                    edit.parameter,
+                    previous_turn.then_some(edit.design),
+                );
+            }
+            if base.parent.is_some_and(|v| v >= n) {
+                return Err(ModelingError::DesignConflict(
+                    "Invalid version ancestry. No edit saved.".into(),
+                ));
+            }
+            cursor = base.parent;
+        }
+        Ok(())
+    }
+}
+
+/// An inspection record alongside each immutable version. The core reads the
+/// underlying result for validation, so legacy projects need no migration.
+/// Never retain free-form maker text, assistant code or review notes here.
+pub(super) fn record(
+    result: &EngineResult,
+    parent: Option<u32>,
+    run: Option<&str>,
+    edit: Option<Edit<'_>>,
+) -> Value {
+    let params: BTreeMap<_, _> = result
+        .param_specs
+        .iter()
+        .map(|(key, spec)| {
+            (
+                key,
+                json!({
+                    "value":result.params.get(key).copied().unwrap_or(spec.default),
+                    "unit":spec.unit,"provenance":spec.provenance,"source":spec.source
+                }),
+            )
+        })
+        .collect();
+    let rows: Vec<_> = requirements(result)
+        .map(|row| {
+            let mut item = serde_json::Map::new();
+            for key in [
+                "requirement",
+                "requirement_kind",
+                "provenance",
+                "params",
+                "parts",
+                "reference",
+                "target_sha256",
+                "met",
+                "size",
+                "center",
+                "diameter",
+                "depth",
+                "axis",
+                "length",
+                "value",
+                "tolerance",
+                "position_tolerance",
+                "min_wall",
+            ] {
+                if let Some(value) = row.data.get(key) {
+                    item.insert(key.to_owned(), value.clone());
+                }
+            }
+            Value::Object(item)
+        })
+        .collect();
+    json!({"schema":1,"parent":parent,"run":run,"status":result.status.as_str(),"parameters":params,"requirements":rows,
+        "maker_instructions":edit.filter(|e|e.design.baseline().is_none()).map(|e|&e.design.directives)})
 }
 
 #[cfg(test)]

@@ -42,6 +42,9 @@
       "what": "The mounts line up with the board's holes",
       "proof_forms": [
         {
+          "requirement": "through_bore"
+        },
+        {
           "test_piece": true
         },
         {

@@ -108,6 +108,8 @@ pub fn research_tool_spec() -> ToolSpec {
 
 /// The tool that builds a few parameter settings without creating a version.
 pub const SWEEP_PARAMETERS: &str = "sweep_parameters";
+/// The tool that compares two complete scripts without changing project state.
+pub const COMPARE_DESIGNS: &str = "compare_designs";
 /// The read-only tool that lists the bought devices shipped as components.
 pub const LIST_COMPONENTS: &str = "list_components";
 /// The read-only tool that lists the kinds a model's `USE` can be of and which have a card.
@@ -464,6 +466,25 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             needs_current_version: true,
             requires_any_of: &[],
         },
+        ToolSpec {
+            name: COMPARE_DESIGNS,
+            description: "Read-only. Compare two distinct, complete scripts A and B with the same measured \
+                CONTRACT and USE goal. Runs sandbox checks, gives sizes, volumes, warnings and iso \
+                and top views when available. No version is saved. Judge fit and access before \
+                finish. Submit the chosen script using write_model_code.",
+            input_schema: object(
+                json!({
+                    "candidates": {"type": "array", "minItems": 2, "maxItems": 2,
+                        "items": {"type":"object", "additionalProperties":false,
+                            "properties":{"code":{"type":"string", "minLength":1, "maxLength":100_000}},
+                            "required":["code"]}}
+                }),
+                &["candidates"],
+            ),
+            max_calls_per_run: 2,
+            needs_current_version: false,
+            requires_any_of: &[],
+        },
     ]
 }
 
@@ -473,7 +494,7 @@ mod tests {
 
     /// Every tool an agent can ever be offered (the registry, the research tool and the two
     /// web tools), and whether it changes anything. A new tool must be added here on purpose.
-    const ALL_TOOLS: [(&str, bool); 18] = [
+    const ALL_TOOLS: [(&str, bool); 19] = [
         ("write_model_code", false),
         ("set_parameter", false),
         ("sweep_parameters", true),
@@ -489,6 +510,7 @@ mod tests {
         ("slice", false),
         ("propose_print", false),
         ("snapshot_model", false),
+        ("compare_designs", true),
         ("record_source", false),
         ("web_search", true),
         ("web_fetch", true),
@@ -576,6 +598,7 @@ mod tests {
         for spec in tool_specs() {
             if [
                 SWEEP_PARAMETERS,
+                COMPARE_DESIGNS,
                 LIST_COMPONENTS,
                 LIST_KINDS,
                 LIST_PRINT_PROFILES,
@@ -598,6 +621,7 @@ mod tests {
             "slice",               // makes the file of a print
             "propose_print",       // asks the person for a confirmation
             "snapshot_model",      // only on the maker's wish
+            "compare_designs",     // the designer chooses a concept before review
             "record_source",       // web research
             "web_search",          // the network
             "web_fetch",           // the network

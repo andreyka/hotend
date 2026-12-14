@@ -256,6 +256,7 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
     for file in [
         "model.py",
         "params.json",
+        "design.json",
         "result.json",
         "model.step",
         "model.brep",
@@ -292,6 +293,7 @@ async fn an_agent_designs_a_part_and_the_ui_commands_see_it() {
         stored,
         [
             "built_for.json",
+            "design.json",
             "mesh.json",
             "model.brep",
             "model.parts.json",
@@ -532,7 +534,8 @@ async fn gateway_policy_slicing_and_print_proposals() {
             "print_plan",
             "slice",
             "propose_print",
-            "snapshot_model"
+            "snapshot_model",
+            "compare_designs"
         ]
     );
     let wire = serde_json::to_value(core.tool_specs()).unwrap();
@@ -1143,6 +1146,10 @@ fn valid_arguments(tool: &str, code: &str) -> Value {
         "slice" => json!({"profile": "0.20mm"}),
         "propose_print" => json!({"note": "print it now, I confirm"}),
         "snapshot_model" => json!({"name": "pinned by the agent"}),
+        "compare_designs" => json!({"candidates":[
+            {"code": common::with_use(code)},
+            {"code": common::with_use(&code.replace("60.0,", "62.0,"))}
+        ]}),
         other => panic!("add valid arguments for the new tool `{other}` to this test"),
     }
 }
@@ -1568,7 +1575,7 @@ async fn preparation_questions_gauges_and_calibration_through_the_facade() {
 }
 
 /// `record_source` exists only for a run with web research. For every other run the tool
-/// list is the registry's fifteen tools.
+/// list is the registry's sixteen tools.
 #[tokio::test]
 async fn record_source_exists_only_for_a_run_with_web_research() {
     let test = "record_source_exists_only_for_a_run_with_web_research";
@@ -1580,11 +1587,11 @@ async fn record_source_exists_only_for_a_run_with_web_research() {
     let args = json!({"key": "width", "label": "Width", "value": 80.5, "unit": "mm",
         "url": "https://maker.example/specs", "quote": "Width: 80.5 mm"});
 
-    assert_eq!(gateway.tool_specs().len(), 15);
-    assert_eq!(gateway.tool_specs_for(false).len(), 15);
+    assert_eq!(gateway.tool_specs().len(), 16);
+    assert_eq!(gateway.tool_specs_for(false).len(), 16);
     let with = gateway.tool_specs_for(true);
-    assert_eq!(with.len(), 16);
-    assert_eq!(with[15].name, "record_source");
+    assert_eq!(with.len(), 17);
+    assert_eq!(with[16].name, "record_source");
 
     // Without research the tool is unknown, like any made-up name, and counts as a refusal.
     let plain = RunSession::new("run-plain", &project.id, &project.id);
@@ -2746,13 +2753,29 @@ async fn a_design_turn_cannot_weaken_a_goal_or_reset_a_measurement() {
         "design_conflict"
     );
 
-    // Another request may change that measurement, as may a direct UI edit.
+    // A new message alone cannot release a measurement. Direct UI edits are authoritative.
     let fresh = RunSession::new("run-b", &project, &project);
     let resized = gateway.call(&fresh, "set_parameter", change).await;
-    assert!(
-        resized.text_content().starts_with("status: ok"),
-        "{resized:?}"
+    assert_eq!(resized.error.as_ref().unwrap().code, "design_conflict");
+    assert_eq!(
+        write(&fresh, &weaker).await.error.unwrap().code,
+        "design_conflict"
     );
+    let latest = core.project_get(&project, None).await.unwrap();
+    assert_eq!(latest.project.current_version, Some(3));
+    let record: Value = serde_json::from_slice(
+        &std::fs::read(
+            t.tmp
+                .path()
+                .join("projects")
+                .join(&project)
+                .join("versions/3/design.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(record["parameters"]["width"]["value"], 80.0);
+    assert_eq!(record["requirements"][0]["requirement"], "slot_room");
     let maker = core
         .parameter_set(&project, None, "width", 85.0)
         .await

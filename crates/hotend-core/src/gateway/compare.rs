@@ -1,0 +1,317 @@
+//! Compare evidence for two concepts. This tool cannot select or store either one.
+//! In particular, lower volume does not establish better function or printability.
+
+use std::fmt::Write as _;
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+
+use super::{BASE64, ContentItem, Gateway, ModelingError, RunSession, ToolOutcome};
+use crate::engine::{CheckResult, CheckStatus, EngineResult, EngineStatus};
+use crate::purpose::quoted_to;
+use crate::util::truncate;
+
+struct Assessment<'a> {
+    excluded: Option<&'static str>,
+    targets: Vec<(&'a str, &'a str)>,
+    goal: Value,
+    questions: usize,
+    warnings: usize,
+    unresolved: usize,
+}
+
+fn is_requirement(row: &CheckResult) -> bool {
+    row.id == "contract" && row.data["kind"] == "requirement"
+}
+
+/// Do not let an alternative win by changing the use or the measurements behind
+/// the same contract IDs. Omit the proposed means (features, proofs and style)
+/// so different constructions can still be compared under a shared brief.
+fn goal(result: &EngineResult) -> Value {
+    let sizes = result
+        .param_specs
+        .iter()
+        .filter(|(_, spec)| {
+            matches!(
+                spec.provenance.as_str(),
+                "measured" | "calibrated" | "standard" | "web"
+            )
+        })
+        .map(|(name, spec)| {
+            (
+                name,
+                result.params.get(name),
+                &spec.provenance,
+                &spec.source,
+                &spec.unit,
+            )
+        })
+        .collect::<Vec<_>>();
+    let usage = result.use_brief.as_ref().map(|brief| {
+        let mut goals = brief
+            .characteristics
+            .iter()
+            .map(|c| (&c.id, &c.what))
+            .collect::<Vec<_>>();
+        goals.sort_unstable();
+        (&brief.kind, &brief.purpose, &brief.holds, goals)
+    });
+    let devices = result
+        .components
+        .iter()
+        .map(|device| (&device.id, device.size))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    json!([sizes, usage, devices])
+}
+
+fn assess(result: &EngineResult, conflict: bool) -> Assessment<'_> {
+    let requirements = result.checks.iter().filter(|c| is_requirement(c));
+    let mut targets: Vec<_> = requirements
+        .clone()
+        .filter_map(|row| {
+            Some((
+                row.data["target_sha256"].as_str()?,
+                row.data["provenance"].as_str()?,
+            ))
+        })
+        .collect();
+    targets.sort_unstable();
+    let brief = result.use_brief.as_deref();
+    let unresolved = brief.map_or(0, |b| {
+        b.characteristics
+            .iter()
+            .filter(|c| !matches!(c.state.as_str(), "checked" | "measured"))
+            .count()
+    });
+    let excluded = if conflict {
+        Some("conflicts with the saved design")
+    } else if result.status != EngineStatus::Ok
+        || result.checks.iter().any(|c| c.status == CheckStatus::Fail)
+    {
+        Some("build or check failed")
+    } else if result.parts.is_empty()
+        || result
+            .parts
+            .iter()
+            .any(|p| p.solids != 1 || !p.is_valid || !p.is_manifold || p.volume <= 0.0)
+    {
+        Some("invalid or missing solid")
+    } else if brief.is_none_or(|b| {
+        b.characteristics.is_empty()
+            || b.characteristics.iter().any(|c| c.state == "not_met")
+            || b.needs.iter().any(|c| c.state == "not_met")
+    }) {
+        Some("missing or unmet USE")
+    } else if targets.is_empty() || targets.len() != requirements.clone().count() {
+        Some("missing measurable contract")
+    } else if requirements
+        .clone()
+        .any(|c| c.data["met"] != true || c.status == CheckStatus::Skipped)
+    {
+        Some("unmet or unmeasured contract")
+    } else {
+        None
+    };
+    Assessment {
+        excluded,
+        targets,
+        unresolved,
+        goal: goal(result),
+        questions: result.questions.as_ref().map_or(0, Vec::len),
+        warnings: result.warnings.len()
+            + result
+                .checks
+                .iter()
+                .filter(|c| c.status == CheckStatus::Warn)
+                .count(),
+    }
+}
+
+fn preference(a: &Assessment<'_>, b: &Assessment<'_>) -> &'static str {
+    if !a.targets.is_empty() && !b.targets.is_empty() && a.targets != b.targets {
+        return "No ranking. Contract targets or their sources differ. Use the same requirements.";
+    }
+    if a.excluded.is_none() && b.excluded.is_none() && a.goal != b.goal {
+        return "No ranking. The use or confirmed inputs differ. Compare the same brief.";
+    }
+    match (a.excluded, b.excluded) {
+        (Some(_), Some(_)) => "Neither candidate qualifies. Fix the reported problems first.",
+        (Some(_), None) => "Only B cleared the measured checks.",
+        (None, Some(_)) => "Only A cleared the measured checks.",
+        (None, None) => {
+            let risks = |v: &Assessment<'_>| (v.questions, v.unresolved, v.warnings);
+            match risks(a).cmp(&risks(b)) {
+                std::cmp::Ordering::Less => "A has fewer open issues.",
+                std::cmp::Ordering::Greater => "B has fewer open issues.",
+                std::cmp::Ordering::Equal => "Tied on measured checks and open issues.",
+            }
+        }
+    }
+}
+
+fn report(
+    label: &str,
+    result: &EngineResult,
+    score: &Assessment<'_>,
+    conflict: Option<&str>,
+) -> String {
+    let mut text = format!(
+        "Candidate {label} — {}. Build {}, {} requirements, {} questions, {} unresolved USE characteristics, {} warnings.\n",
+        score.excluded.unwrap_or("eligible for visual review"),
+        result.status.as_str(),
+        score.targets.len(),
+        score.questions,
+        score.unresolved,
+        score.warnings
+    );
+    if let Some(reason) = conflict {
+        let _ = writeln!(text, "Constraint conflict: {}", quoted_to(reason, 450));
+    }
+    if let Some(error) = &result.error {
+        let _ = writeln!(
+            text,
+            "{}: {}",
+            quoted_to(&error.kind, 64),
+            quoted_to(&error.message, 350)
+        );
+    }
+    let mut issues: Vec<_> = result
+        .checks
+        .iter()
+        .filter(|row| {
+            matches!(row.status, CheckStatus::Fail | CheckStatus::Warn)
+                || (is_requirement(row) && row.data["met"] != true)
+        })
+        .collect();
+    issues.sort_by_key(|c| (c.status != CheckStatus::Fail, !is_requirement(c)));
+    for issue in issues.into_iter().take(5) {
+        let _ = writeln!(text, "- {}: {}", issue.id, quoted_to(&issue.message, 220));
+    }
+    if let Some(brief) = &result.use_brief {
+        for c in brief
+            .characteristics
+            .iter()
+            .filter(|c| !matches!(c.state.as_str(), "checked" | "measured"))
+            .take(3)
+        {
+            let _ = writeln!(text, "- USE {}: {}", quoted_to(&c.what, 110), c.state);
+        }
+    }
+    for warning in result.warnings.iter().take(2) {
+        let _ = writeln!(text, "- warning: {}", quoted_to(warning, 180));
+    }
+    for part in result.parts.iter().take(6) {
+        let size = |i: usize| part.bbox.max[i] - part.bbox.min[i];
+        let _ = writeln!(
+            text,
+            "- {}: {:.3} x {:.3} x {:.3} mm, {:.3} cm3 of solid",
+            part.name,
+            size(0),
+            size(1),
+            size(2),
+            part.volume / 1000.0
+        );
+    }
+    if result.parts.len() > 6 {
+        let _ = writeln!(text, "- {} additional parts", result.parts.len() - 6);
+    }
+    truncate(&text, 3500)
+}
+
+impl Gateway {
+    pub(super) async fn compare_designs(
+        &self,
+        session: &RunSession,
+        args: &Value,
+        detail: &mut Value,
+    ) -> Result<ToolOutcome, ModelingError> {
+        let code = |index: usize| {
+            args["candidates"][index]["code"]
+                .as_str()
+                .unwrap_or_default()
+        };
+        let pair = self
+            .modeler
+            .preview_pair(
+                &session.scope(),
+                &session.project_id,
+                &session.chat_id,
+                [code(0), code(1)],
+                &session.design,
+            )
+            .await?;
+        let scores = pair
+            .each_ref()
+            .map(|c| assess(&c.result, c.conflict.is_some()));
+        let decision = preference(&scores[0], &scores[1]);
+        detail["candidates"] = json!(pair.each_ref().map(|c| c.result.status.as_str()));
+        detail["excluded"] = json!(scores.each_ref().map(|s| s.excluded));
+        detail["preference"] = json!(decision);
+        let mut out = ToolOutcome::text(format!(
+            "Comparison only. No version saved. {decision}\nCompare questions first, then unresolved USE characteristics, then warnings. Verify both against the maker's brief. Inspect access, seams, edges and proportions before writing the chosen script with write_model_code. No slice or physical fit test."
+        ));
+        for ((label, candidate), score) in ["A", "B"].into_iter().zip(&pair).zip(&scores) {
+            let mut text = report(
+                label,
+                &candidate.result,
+                score,
+                candidate.conflict.as_deref(),
+            );
+            if candidate.views.len() != 2 {
+                text.push_str("Some views unavailable. Do not infer unseen details.");
+            }
+            out.content.push(ContentItem::Text { text });
+            for view in &candidate.views {
+                out.content.push(ContentItem::Text {
+                    text: format!("Candidate {label}, {}:", view.name),
+                });
+                out.content.push(ContentItem::Image {
+                    path: format!("views/{label}-{}.png", view.name),
+                    media_type: "image/png".into(),
+                    data_b64: BASE64.encode(&view.png),
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn plate() -> EngineResult {
+        let mut result: EngineResult = serde_json::from_str(include_str!(
+            "../../tests/fixtures/engine_result_example.json"
+        ))
+        .unwrap();
+        result.parts[0].solids = 1;
+        result.checks[0].id = "contract".into();
+        result.checks[0].data =
+            json!({"kind":"requirement","met":true,"target_sha256":"test","provenance":"measured"});
+        result
+    }
+
+    #[test]
+    fn compare_only_equivalent_goals_and_count_unresolved_evidence() {
+        let first = plate();
+        let mut second = plate();
+        let verdict = |b: &EngineResult| preference(&assess(&first, false), &assess(b, false));
+        assert!(verdict(&second).starts_with("Tied"));
+        second.warnings.push("check edge".into());
+        assert!(verdict(&second).starts_with("A has fewer"));
+        second.use_brief.as_mut().unwrap().purpose = Some("an easier goal".into());
+        assert!(verdict(&second).starts_with("No ranking"));
+        second = plate();
+        second.components[0].size[0] += 1.0;
+        assert!(verdict(&second).starts_with("No ranking"));
+        second = plate();
+        second.checks[0].data["met"] = Value::Null;
+        assert!(verdict(&second).starts_with("Only A"));
+        second.checks[0].data["met"] = json!(false);
+        assert!(verdict(&second).starts_with("Only A"));
+        second.checks.clear();
+        assert!(verdict(&second).starts_with("Only A"));
+    }
+}

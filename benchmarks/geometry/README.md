@@ -55,6 +55,16 @@ archived solids using the [STEP verifier](../../docs/STEP_FIDELITY.md).
 Eight comparisons must match, and each edited part must fail against the original
 reference. An export with shifted bores can overlap the reference by more than 96%.
 
+The [through-hole tests](../../docs/FEATURE_MEASUREMENT.md) check each mounting
+hole against dimensions supplied separately from the CAD program. There are 22
+nominal and 22 edited positions. All 44 should pass against their own drawings.
+Applying the nominal positions to the edits must reject exactly 18 moved holes
+and still accept the four unchanged holes in the slotted plate.
+
+```sh
+(cd python && .venv/bin/python -m pytest -q tests/engine/test_engine_bore.py)
+```
+
 The [camera fixture](camera_gauge.py) checks clearance for an 80 × 130 × 10 mm body
 with square corners and a flush 25 × 80 × 4 mm camera bar. The nominal gauge and
 four combinations of scoop and wall limits must pass. The two invalid controls

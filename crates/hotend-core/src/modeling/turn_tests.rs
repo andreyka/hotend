@@ -239,3 +239,141 @@ fn a_matching_hash_does_not_authorize_a_different_body_or_missing_pocket() {
         rejects(&old, &next);
     }
 }
+
+#[test]
+fn only_a_matching_maker_correction_releases_a_measured_parameter() {
+    let old = tray("wall_min", "style");
+    let mut next = old.clone();
+    next.params.insert("width".into(), 47.0);
+    for line in [
+        "set width to 47 mm",
+        "Please change the width to 47mm.",
+        "other notes\nlock width=47 mm",
+    ] {
+        let maker = DesignTurn::for_maker(line);
+        maker.explicit(&next).unwrap();
+        check(2, &old, &next, None, Some(&maker)).unwrap();
+        assert!(check(2, &old, &next, None, None).is_err());
+    }
+    for line in [
+        "make it rounder",
+        "I meant 47 mm",
+        "do not set width to 47 mm",
+        "change width to 47 mm?",
+        "set depth to 47 mm",
+        "set width to 45 mm",
+        "set width to 47 g",
+        "set width to nan mm",
+        "> set width to 47 mm",
+    ] {
+        let maker = DesignTurn::for_maker(line);
+        assert!(check(2, &old, &next, None, Some(&maker)).is_err(), "{line}");
+    }
+    let correction = DesignTurn::for_maker("Set width to 47 mm");
+    assert!(check(2, &old, &old, None, Some(&correction)).is_err());
+    next.param_specs.get_mut("width").unwrap().label = "Height".to_owned();
+    assert!(check(2, &old, &next, None, Some(&correction)).is_err());
+}
+
+#[test]
+fn explicit_targets_are_independent_of_the_first_generated_declaration() {
+    let good = change(&tray("cavity_min", "measured"), json!({"size":[45,40,10]}));
+    let request =
+        DesignTurn::for_maker("lock width = 45 mm\nlock cavity_min room tray = 45 x 40 x 10 mm");
+    request.explicit(&good).unwrap();
+    for fields in [
+        json!({"provenance":"style"}),
+        json!({"met":false}),
+        json!({"size":[40,45,10]}),
+        json!({"size":[45,40,9]}),
+    ] {
+        assert!(request.explicit(&change(&good, fields)).is_err());
+    }
+    let mut missing = good.clone();
+    missing.checks.clear();
+    assert!(request.explicit(&missing).is_err());
+    let record = record(
+        &good,
+        None,
+        Some("r1"),
+        Some(Edit {
+            design: &request,
+            parameter: None,
+        }),
+    );
+    assert_eq!(record["requirements"][0]["size"], json!([45, 40, 10]));
+    assert_eq!(record["maker_instructions"]["width"]["lock"]["value"], 45.0);
+    assert!(
+        DesignTurn::for_maker("lock width=45 mm\nlock width=46 mm")
+            .explicit(&good)
+            .is_err()
+    );
+}
+
+#[test]
+fn an_authorized_envelope_change_preserves_part_kind_and_other_inputs() {
+    let old = change(&tray("cavity_min", "measured"), json!({"size":[45,40,12]}));
+    let next = change(&old, json!({"size":[45,40,10]}));
+    let correction = DesignTurn::for_maker("lock cavity_min room tray = 45 × 40 × 10 mm");
+    correction.explicit(&next).unwrap();
+    check(1, &old, &next, None, Some(&correction)).unwrap();
+    assert!(check(1, &old, &next, None, None).is_err());
+    let mut unrelated = next.clone();
+    unrelated.params.insert("width".into(), 40.);
+    assert!(check(1, &old, &unrelated, None, Some(&correction)).is_err());
+    let mut wrong_part = next.clone();
+    wrong_part.checks[0].part = Some("lid".into());
+    assert!(correction.explicit(&wrong_part).is_err());
+    let wrong_kind = change(&next, json!({"requirement_kind":"outer_max"}));
+    assert!(correction.explicit(&wrong_kind).is_err());
+}
+
+#[test]
+fn a_bore_cannot_be_weakened_when_the_diameter_did_not_change() {
+    for provenance in ["measured", "guessed"] {
+        let mut base = tray("through_bore", provenance);
+        base.checks[0].data["diameter"] = json!(5.);
+        rejects(&base, &change(&base, json!({"center":[5,1,0]})));
+        rejects(&base, &change(&base, json!({"position_tolerance":2.})));
+    }
+}
+
+#[test]
+fn a_legacy_reference_can_gain_its_name_only_when_the_target_matches() {
+    for kind in ["reference_fit", "stability"] {
+        let old = tray(kind, "measured");
+        let mut named = old.clone();
+        named.checks[0].data["reference"] = json!("phone");
+        validate(2, &old, &named, None).unwrap();
+        assert!(crate::review_cycle::regression(&old, &named).is_none());
+        rejects(&named, &old);
+        assert!(crate::review_cycle::regression(&named, &old).is_some());
+        named.checks[0].data["target_sha256"] = json!("another");
+        rejects(&old, &named);
+        assert!(crate::review_cycle::regression(&old, &named).is_some());
+    }
+}
+
+#[test]
+fn only_explicit_unbuilt_locks_survive_a_clarification() {
+    let plate = tray("dimension", "style");
+    let pending = vec![
+        "Please lock width = 45 mm\nset depth to 7 mm".to_owned(),
+        "lock width = 42 mm\n~~~\nlock depth = 1 mm\n~~~".to_owned(),
+    ];
+    let old = DesignTurn::for_maker("A tray.").with_pending(pending.clone());
+    old.explicit(&plate).unwrap();
+    assert_eq!(old.directives.len(), 1);
+    for message in [
+        "Lock width = 47 mm",
+        "Set width to 47 mm",
+        "Set width to 45 g",
+    ] {
+        let new = DesignTurn::for_maker(message).with_pending(pending.clone());
+        assert!(new.explicit(&plate).is_err());
+    }
+    let quoted = DesignTurn::for_maker(
+        "\x60\x60\x60txt\nset width to 48 mm\n\x60\x60\x60\n> lock width = 48 mm",
+    );
+    assert!(quoted.directives.is_empty());
+}

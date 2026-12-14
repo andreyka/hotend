@@ -12,6 +12,8 @@ requirement becomes one result with the id `contract` and `data.kind` = `require
   the cuboid decides, and says what does fit when it does not. A boss in a corner therefore
   counts; "inside the bounding box" also counts space under a part that stands on feet, so
   the requirement is for containers.
+- `through_bore`: an axial round hole at the declared coordinates and diameter,
+  open across the part with a continuous wall over the specified straight run.
 - `keepout_box`: no material of the named part in the declared box at a fixed pose.
 - `cylinder_min`: a cylinder enters from above at a declared floor centre. The exact
   solid supports its footprint and surrounds it through the full depth.
@@ -46,6 +48,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import math
 
 import numpy as np
 
@@ -249,6 +252,129 @@ def _pocket_solids(probe, part, *, common: bool):
     if not result.is_valid:
         raise RuntimeError("invalid pocket measurement")
     return result.solids()
+
+
+def _bore_walls(env: CheckEnv, part):
+    """Index candidate walls once per part. Use the unrounded B-rep dimensions."""
+    from ..bores import inward_cylinder
+
+    if part.name not in env._bores:
+        walls = []
+        for face in part.shape.faces():
+            pair = inward_cylinder(face)
+            if pair is None:
+                continue
+            _, cylinder = pair
+            direction = np.abs(cylinder.Axis().Direction().Coord())
+            index = int(direction.argmax())
+            if np.any(np.delete(direction, index) > 1e-10):
+                continue  # A skew hole is not an axial one.
+            bounds = face.bounding_box()
+            walls.append((index, tuple(cylinder.Location().Coord()), 2 * cylinder.Radius(),
+                          tuple(bounds.min)[index], tuple(bounds.max)[index]))
+        env._bores[part.name] = walls
+    return env._bores[part.name]
+
+
+def _through_bore(env: CheckEnv, req) -> tuple[bool | None, str, dict]:
+    """Measure the analytic axis and diameter. Prove the full passage and the
+    surrounding material separately. Checking a handful of cross sections can
+    miss a web, or give credit for a slot, a partial rim or empty space."""
+    from build123d import Plane, Solid
+
+    part = _part(env, req.part)
+    shape = part.shape
+    data = req.model_dump(mode="json", include={"center", "axis", "diameter", "length",
+                                                "min_wall", "position_tolerance", "tolerance"})
+    axis = "xyz".index(req.axis)
+    center = np.array(req.center)
+    start = req.center[axis] - req.length / 2
+    end = req.center[axis] + req.length / 2
+    label = f"'{part.name}' {req.axis.upper()} bore at {req.center} mm"
+    if not shape.is_valid or len(shape.solids()) != 1:
+        return False, f"{label} needs one valid solid", data
+
+    # Only accept a cylinder along the declared axis. For stepped holes prefer
+    # a wall in positional tolerance that overlaps the requested straight
+    # run with closest diameter. Keep mismatches for repair feedback.
+    candidates = []
+    for index, point, diameter, lo, hi in _bore_walls(env, part):
+        if index != axis:
+            continue
+        position = np.array(point)
+        position[axis] = center[axis]
+        offset = math.dist(position, center)
+        if not math.isfinite(offset):
+            continue
+        error = diameter - req.diameter
+        candidates.append(((max(0., offset - req.position_tolerance), hi <= start or lo >= end,
+                            abs(error), offset), position, diameter, offset, error))
+    if not candidates:
+        return False, (f"no inward cylindrical wall for {label}. Cut a {req.diameter:g} mm "
+                       "round hole through the part along the requested axis"), data
+
+    _, position, diameter, offset, error = min(candidates, key=lambda c: c[0])
+    data.update(measured_center=position.tolist(), measured_diameter=diameter,
+                offset_mm=offset, diameter_error_mm=error)
+    if offset > req.position_tolerance + 1e-9:
+        delta = center - position
+        move = ", ".join(f"{letter} {v:+.6g}" for letter, v in zip("XYZ", delta, strict=True)
+                         if abs(v) > 1e-10)
+        return False, (f"{label} is offset by {offset:.6g} mm (allowed "
+                       f"{req.position_tolerance:g} mm). Move the bore {move} mm"), data
+    if abs(error) > req.tolerance + 1e-9:
+        return False, (f"{label} measures {diameter:.6g} mm across (error {error:+.6g} mm). "
+                       f"Cut {req.diameter:g} mm diameter within ±{req.tolerance:g} mm"), data
+
+    # The dimensional tolerances above apply only to the analytic cylinder.
+    # Do not use them as permission for a ledge or missing wall. Inset each
+    # contact by one nanometre for kernel precision at coincident surfaces.
+    eps = 1e-6
+    radius = diameter / 2
+    bounds = shape.bounding_box()
+    lower, upper = np.array(tuple(bounds.min)), np.array(tuple(bounds.max))
+    if start < lower[axis] - eps or end > upper[axis] + eps:
+        return False, (f"{label} needs surrounding material from {start:g} to {end:g} mm "
+                       f"along {req.axis.upper()}, outside the part"), data
+    direction = np.eye(3)[axis]
+
+    def probe_plane(coordinate):
+        origin = position.copy()
+        origin[axis] = coordinate
+        return Plane(tuple(origin), z_dir=tuple(direction))
+
+    path = Solid.make_cylinder(radius - eps, upper[axis] - lower[axis] + 2,
+                               probe_plane(lower[axis] - 1))
+    obstacles = _pocket_solids(path, shape, common=True)
+    data["through"] = not obstacles
+    if obstacles:
+        hit = max(obstacles, key=lambda s: abs(s.volume)).bounding_box()
+        data["obstruction_bounds"] = [list(hit.min), list(hit.max)]
+        location = ", ".join(f"{v:.4g}" for v in hit.center())
+        return False, (f"{label} is blocked near ({location}) mm. Extend the full "
+                       f"{diameter:g} mm cut through the part"), data
+
+    # Require a complete annulus against the actual wall along the full run.
+    # This also excludes a thin boss standing in place of a mounting plate.
+    outer_radius = radius + req.min_wall
+    if any(position[i] - outer_radius < lower[i] - eps
+           or position[i] + outer_radius > upper[i] + eps for i in range(3) if i != axis):
+        data["wall_complete"] = False
+        return False, (f"{label} needs {req.min_wall:g} mm of material around it. "
+                       "Extend the edge of the part"), data
+    outer = Solid.make_cylinder(outer_radius - eps, req.length - 2 * eps, probe_plane(start + eps))
+    inner = Solid.make_cylinder(radius + eps, req.length + 2, probe_plane(start - 1))
+    ring, = _pocket_solids(outer, inner, common=False)
+    gaps = _pocket_solids(ring, shape, common=False)
+    data["wall_complete"] = not gaps
+    if gaps:
+        gap = max(gaps, key=lambda s: abs(s.volume)).bounding_box()
+        data["missing_wall_bounds"] = [list(gap.min), list(gap.max)]
+        return False, (f"{label} lacks {req.min_wall:g} mm of surrounding material "
+                       f"between {tuple(gap.min)[axis]:.5g} and {tuple(gap.max)[axis]:.5g} mm "
+                       f"on {req.axis.upper()}. Restore the full straight wall"), data
+    return True, (f"{label} measures {diameter:.6g} mm across, offset {offset:.6g} mm. "
+                  f"It clears the part with a complete {req.length:g} mm straight wall"), data
 
 
 def _keepout_box(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
@@ -869,7 +995,7 @@ def _no_measure(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
 
 
 _MEASURES = {"keepout_box": _keepout_box, "cavity_min": _cavity_min, "cylinder_min": _cylinder_min,
-             "outer_max": _outer_max, "wall_min": _wall_min,
+             "through_bore": _through_bore, "outer_max": _outer_max, "wall_min": _wall_min,
              "fit": _fit, "dimension": _dimension, "reference_fit": _reference_fit,
              "standoff": _standoff, "heat_limit": _heat_limit, "stability": _stability}
 

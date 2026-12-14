@@ -94,13 +94,14 @@ def test_the_proxies_take_the_cores_tool_list_unchanged() -> None:
         assert definition.sequential is True, "tools change the current version: one at a time"
 
 
-def test_the_registry_is_the_fifteen_tools_of_this_milestone() -> None:
+def test_the_registry_is_the_sixteen_tools_of_this_milestone() -> None:
     """The fixture is written from the core's registry (its test `real_agent` fails when the
     two differ). The proxies need no knowledge of a tool: a new one only has to be listed."""
     assert [spec["name"] for spec in TOOL_SPECS] == [
         "write_model_code", "set_parameter", "sweep_parameters", "run_checks", "render_views",
         "measure", "read_docs", "list_cards", "list_components", "list_kinds",
-        "list_print_profiles", "print_plan", "slice", "propose_print", "snapshot_model"]
+        "list_print_profiles", "print_plan", "slice", "propose_print", "snapshot_model",
+        "compare_designs"]
     for spec in TOOL_SPECS:
         assert set(spec) == {"name", "description", "input_schema"}
         assert spec["input_schema"]["type"] == "object"
@@ -192,6 +193,34 @@ class CountingChannel:
                                             image("views/iso.png"), image("views/front.png"),
                                             image("views/top.png")]}
         return {"ok": True, "content": [{"type": "text", "text": "status: ok\nversion 2"}]}
+
+
+def test_comparison_images_stay_with_their_labels_and_do_not_trigger_saved_views() -> None:
+    class PreviewChannel(CountingChannel):
+        async def request(self, method: str, params: dict[str, Any]) -> Any:
+            assert method == "tool.call" and params["name"] == "compare_designs"
+            parts = []
+            for label in ("A", "B"):
+                for view in ("iso", "top"):
+                    parts.extend([{"type": "text", "text": f"Candidate {label}, {view}:"},
+                                  image(f"views/{label}-{view}.png")])
+            return {"ok": True, "content": parts}
+
+    async def scenario() -> None:
+        events: list[dict[str, Any]] = []
+        proxy = ToolProxy(PreviewChannel(), "run", events.append, look=True)  # type: ignore[arg-type]
+        proxy.tools(TOOL_SPECS)
+        args = {"candidates": [{"code": "a"}, {"code": "b"}]}
+        reply = await proxy.call("compare_designs", args, "preview")
+        assert isinstance(reply, list)
+        assert reply[::2] == ["Candidate A, iso:", "Candidate A, top:",
+                              "Candidate B, iso:", "Candidate B, top:"]
+        assert [p.identifier for p in reply if isinstance(p, BinaryContent)] == [
+            "views/A-iso.png", "views/A-top.png", "views/B-iso.png", "views/B-top.png"]
+        assert events[-1]["images"] == 4
+        assert proxy.calls == 1 and proxy.views_shown == 0
+
+    asyncio.run(scenario())
 
 
 def test_every_build_of_a_long_run_gets_the_views_without_using_the_models_allowance() -> None:

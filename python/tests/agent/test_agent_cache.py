@@ -802,3 +802,27 @@ def test_the_prompt_asks_for_what_the_runner_checks() -> None:
     assert f"standard views ({', '.join(STANDARD_VIEWS)})" in text
     assert LOOKED_AT.search(text) and "`looked at:`" in text
     assert LOOKED_AT.search(VIEWS_HEADER) and LOOKED_AT.search(LOOK_NUDGE)
+
+
+def test_failed_design_retry_after_search_reuses_results_and_drops_stale_thinking() -> None:
+    broken = dict(BUILD, input={"code": "BROKEN"})
+    bodies, result = _one_run([
+        _thinking_then("c2lnLWJ1aWxk", *(dict(b) for b in SEARCH), broken),
+        _thinking_then("c2lnLWRvbmU=", {"type": "text", "text": "Done."}, stop="end_turn"),
+        _thinking_then("c2lnLW51ZGdl", dict(BUILD, id="toolu_repaired")),
+        say("looked at: one solid."),
+    ], max_turns=4)
+    assert result["stop_reason"] == "done" and len(bodies) == 4
+    assert "latest script did not build" in json.dumps(bodies[2])
+    assert _signatures(bodies[1]) and not _signatures(bodies[2])
+    assert "srvtoolu_01n" in json.dumps(bodies[2])
+    assert "c2lnLW51ZGdl" not in json.dumps(result["history"])
+
+
+@pytest.mark.parametrize("stop", ["max_tokens", "refusal"])
+def test_a_cut_or_refused_response_after_a_failed_write_is_not_retried(stop: str) -> None:
+    bodies, result = _one_run([
+        _thinking_then("c2lnLWJ1aWxk", dict(BUILD, input={"code": "BROKEN"})),
+        _thinking_then("c2lnLWRvbmU=", {"type": "text", "text": "Blocked."}, stop=stop),
+    ], max_turns=4)
+    assert len(bodies) == 2, result

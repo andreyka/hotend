@@ -52,12 +52,14 @@ fn the_instructions_are_pinned() {
         "Do not look for small things to keep it going.",
         "it goes to the maker and nobody else answers it",
         "At most 8 findings",
+        "A purely aesthetic preference is not a defect.",
+        "Check that edge rounding preserves working space.",
     ] {
         assert!(REVIEW_PROMPT.contains(words), "{words}");
     }
 }
 
-const PROMPT_SHA256: &str = "ff02e43f540bc8016918ae58ea1392e0318113fb948071507c73e0a1fa88d227";
+const PROMPT_SHA256: &str = "a6b4062b56e78a304d5880a1ce1e0ec902f8931359071c283e0022db09c0500b";
 
 /// Every kind card Hotend ships is read for its views and look-for lines, and every view it
 /// names is one Hotend can draw; a part of no kind gets the default views and no lines.

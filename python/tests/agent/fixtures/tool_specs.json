@@ -379,5 +379,38 @@
       "type": "object"
     },
     "name": "snapshot_model"
+  },
+  {
+    "description": "Read-only. Compare two distinct, complete scripts A and B with the same measured CONTRACT and USE goal. Runs sandbox checks, gives sizes, volumes, warnings and iso and top views when available. No version is saved. Judge fit and access before finish. Submit the chosen script using write_model_code.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "candidates": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "maxLength": 100000,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "type": "object"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "candidates"
+      ],
+      "type": "object"
+    },
+    "name": "compare_designs"
   }
 ]

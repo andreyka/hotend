@@ -243,8 +243,9 @@ const MAY_FIT: u8 = 2;
 
 /// The kinds of requirement a fit or a given size depends on (`dimension` may be a mounting
 /// pattern).
-const FIT_REQUIREMENTS: [&str; 8] = [
+const FIT_REQUIREMENTS: [&str; 9] = [
     "keepout_box",
+    "through_bore",
     "cylinder_min",
     "fit",
     "reference_fit",

@@ -15,6 +15,8 @@ Guarantees:
   of a long conversation are replaced by a note, a block at a time (`with_pictures_capped`).
   On `"error"` the history is the one that was passed in, so a failed run leaves nothing
   half-done behind.
+- A final answer after a failed design write can be returned to the model once, within
+  this run's request limit. The correction allows one write. See docs/DESIGN_REPAIR.md.
 - Look review: after a `write_model_code` whose status is `ok` the model is shown Hotend's
   standard views with the result (`ToolProxy`), and its answer must say what it checked in a
   line beginning `looked at:`. A run that ends without one is asked once more for it.
@@ -48,7 +50,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
-from pydantic_ai import Agent, BinaryContent, CancellationToken, capture_run_messages
+from pydantic_ai import (
+    Agent,
+    BinaryContent,
+    CancellationToken,
+    ModelRetry,
+    RunContext,
+    capture_run_messages,
+)
 from pydantic_ai.capabilities import ProcessHistory
 from pydantic_ai.exceptions import (
     AgentRunError,
@@ -97,6 +106,7 @@ from .providers import (
     research_capabilities,
     research_settings,
 )
+from .repair import RepairGate
 from .scripted import Script, ScriptError, scripted_model
 from .tools import LOOKED_AT, VIEWS_HEADER, BadToolSpecs, ToolProxy
 from .transport import CoreTransport
@@ -610,6 +620,10 @@ class Session:
         if not isinstance(message, dict) or not isinstance(message.get("text"), str):
             raise BadRunParams("`user_message.text` must be a string")
         self._user_text: str = message["text"]
+        # Recorded conversations prescribe their exact turns. Review fixes
+        # already have their own bounded retry and rollback loop in the core.
+        maker = script is None and params.get("review_fix") is not True
+        self._repair = RepairGate(self._user_text) if maker else None
         # The pictures of this message, and what the markers of earlier ones become.
         try:
             self._attachments = Attachments.from_params(message.get("attachments"),
@@ -673,7 +687,8 @@ class Session:
         # its own `render_views` calls); `look` in the params says otherwise.
         look = params.get("look")
         self._look = look if isinstance(look, bool) else script is None
-        self._proxy = ToolProxy(channel, self.run_id, self._emit, look=self._look)
+        self._proxy = ToolProxy(channel, self.run_id, self._emit, look=self._look,
+                                repair=self._repair)
         try:
             self._tools = self._proxy.tools(params.get("tools"))
         except BadToolSpecs as error:
@@ -818,10 +833,31 @@ class Session:
             messages, self._research.keep_pdf, self._research.max_result_bytes)
         return without_oversized_service_results(messages, self._research.max_result_bytes)
 
+    async def _validate_design(self, ctx: RunContext[None], answer: str) -> str:
+        """One in-run retry for an unfinished design, only with room to write and answer.
+
+        Use ordinary retry feedback so cancellation, tool limits, usage accounting, and
+        the web-history rules are shared with the original run. Never start another run.
+        """
+        if (self._repair is None or self._cancel.cancelled or ctx.partial_output
+                or ctx.retry >= ctx.max_retries or ctx.usage.requests + 2 > self._max_turns
+                or RESEARCH_OFF.search(answer)):
+            return answer
+        if (ctx.messages and isinstance(ctx.messages[-1], ModelResponse)
+                and ctx.messages[-1].finish_reason in ("length", "content_filter")):
+            return answer
+        if feedback := self._repair.feedback(answer):
+            log.info("run %s: unfinished design, requesting one bounded repair", self.run_id)
+            self._emit_text("text_delta", "\n\nHotend found that the last edit failed verification. "
+                            "Checking whether it can be repaired.")
+            raise ModelRetry(feedback)
+        return answer
+
     def missing_look_line(self, messages: list[ModelMessage]) -> bool:
         """Whether this run showed the standard views and no answer after the last of them
         says what was looked at."""
-        if not self._proxy.views_shown:
+        # A failed later edit must not bring back views of a superseded attempt.
+        if not self._proxy.views_shown or (self._repair and self._repair.failure):
             return False
         last = max((m for m, message in enumerate(messages)
                     if isinstance(message, ModelRequest) and any(
@@ -841,8 +877,8 @@ class Session:
         The core writes the provider's web tool entries for a new turn from what the run has
         left (docs/WEB_RESEARCH.md, section 3): once the run made a web call, a turn started
         within the run carries less, or leaves a used-up tool out. Two things start such a
-        turn: the look nudge, and the model library's own retry after an answer that held
-        no usable output (only thinking, or nothing), which it sends as feedback in a
+        turn: the look nudge, and an output retry (empty answer or failed design),
+        which the model library sends as feedback in a
         message of its own (`RetryFeedbackPart`; every other retry answers a tool call as
         its result and goes on with the turn). A provider that binds its thinking to the
         tool list refuses thinking made under other entries, and the next message's first
@@ -900,6 +936,8 @@ class Session:
             capabilities=self._capabilities,
             retries=2,
         )
+        if self._repair:
+            agent.output_validator(self._validate_design)
         stop_reason = "done"
         usage = RunUsage()
         with capture_run_messages() as captured:
@@ -951,6 +989,11 @@ class Session:
                 if ended_cut(captured[len(history):]):
                     self._emit({"type": "answer_cut"})
                 return self._error(f"The AI model's answer could not be used: {error}")
+        if stop_reason == "done" and self._repair and self._repair.failure:
+            # The maker has already seen the streamed answer, even if the model ignored
+            # the failure or there was no budget to correct it. Keep the status explicit.
+            self._emit_text("text_delta", "\n\nHotend could not verify the last attempted edit. "
+                            "Do not rely on that change.")
         if self._last_usage is not None and stop_reason != "done":
             usage_out = self._last_usage
         else:

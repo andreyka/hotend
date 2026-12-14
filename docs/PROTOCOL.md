@@ -21,6 +21,8 @@ Every file path a child reports is relative to its job folder; the core rejects 
       model.py                      the model script (section 2)
       params.json                   parameter values used for this build
       result.json                   engine result (section 3.3)
+      design.json                   core record of parameters, requirements and maker
+                                    instructions (section 5.1), absent in older versions
       model.step  model.brep        exact geometry
       model.parts.json              names and colours of the parts in model.brep, in order
       built_for.json                {printer_id, material_id, material_family,
@@ -102,7 +104,8 @@ Ids are UUIDv7 strings. A version is created only from a build that finished; fa
 kept in the audit log, not as versions.
 
 How the core (`hotend-core`) keeps this:
-- A version is created from a build with `status` `ok` or `check_error`. The core copies the
+- A version requires `status` `ok` or `check_error`. The core also checks the maker's
+  protected measurements before saving an agent edit (section 5.1). The core copies the
   artefacts out of the job folder under the fixed names above (it never uses a name the engine
   chose), into a staging folder, and renames that folder to `<n>` inside the database transaction
   that inserts the row. Version rows cannot be updated or deleted (SQLite triggers). Each version
@@ -1112,6 +1115,9 @@ Requirement kinds (`kind` selects the fields; unknown keys are rejected): `cavit
 `outer_max` (`part`, `size` [x, y, z]),
 `cylinder_min` (`part`, `center` [x, y, z] on the supporting floor, positive `diameter`
 and `depth`, all in model coordinates in mm),
+`through_bore` (`part`, assembled midpoint `center` [x, y, z], `axis` x, y or z, default z,
+`diameter`, `length`, optional `tolerance` and `position_tolerance` each defaulting to
+0.01 mm, `min_wall` defaulting to 0.1 mm),
 `keepout_box` (`part`, assembled `center` [x, y, z], positive `size` [x, y, z]),
 `wall_min` (`part`, `value`), `dimension` (`part`,
 `name`, `value`, `tolerance` default 0.1), `fit` (`card`, `between` two different parts,
@@ -1183,6 +1189,15 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   0.01 mm below the stated floor. A diameter or depth of 0.01 mm or less cannot be
   checked. Results report the requested `data.diameter`, `data.depth`, `data.center`
   and fixed `data.axis` (`+z`). The checker never moves the centre or swaps axes.
+- `through_bore` checks one straight round hole in the exact solid. For example,
+  `{"id":"bolt","kind":"through_bore","part":"plate","center":[8,0,0],"diameter":4.5,"length":6,"provenance":"measured"}`
+  requires a 4.5 mm bore along Z, with a straight wall from Z = -3 to Z = 3. The engine
+  measures an inward cylindrical face, checks absolute diameter error and radial centre
+  offset separately, tests the full passage through the part in both directions and checks
+  for a complete ring of material over the stated length. Specify the expected centre
+  independently of the cut. Keep chamfers outside that length. This check covers one
+  part and leaves head seating, other parts and printed fit to separate tests. See
+  [Verifying a through hole](FEATURE_MEASUREMENT.md) for result fields and limits.
 - `keepout_box` evaluates clearance at one specified position. The engine intersects
   the named assembled solid with an axis-aligned rectangular volume inset by 0.005 mm
   per face. A box entirely outside the part bounds fails. Any solid intersection fails,
@@ -2466,8 +2481,9 @@ with `denied`):
 
 | Tool | Args | Effect |
 | --- | --- | --- |
-| `write_model_code` | `code`, `note` | Stores the script, runs a build with checks, creates a version if it built. Returns status, errors with line numbers, check results, part summary |
+| `write_model_code` | `code`, `note` | Builds the script with checks and saves a version if accepted. Returns status, errors with line numbers, check results, part summary |
 | `set_parameter` | `name`, `value` | Rebuilds the current version with one parameter changed |
+| `compare_designs` | `candidates` (exactly two `{code}` objects, each a different complete script of up to 100,000 characters) | Read-only. Builds A and B with the same inputs and returns checks, part sizes and volumes, plus labelled `iso` and `top` views when available. Works before the first version |
 | `sweep_parameters` | `params` (1 to 6 of `{name}` (current setting once and both limits of each named slider, corners only with `combine`), `{name, values}` or `{name, from, to, steps?}`), `combine?` | Read-only. Builds the current version at up to 16 settings (one parameter at a time, the others as the version has them, or every combination with `combine`) through the engine's `sweep` op (section 3.2: the range sampler of section 4.5 in the model process) and returns per setting whether it builds and passes the error checks, the failed checks, every contract requirement (met, NOT met, not checkable, resting on a guess) and the part sizes, then per parameter the values that passed and failed. Stores nothing and creates no version. Refused (`invalid_sweep`, not a refusal) for an unknown parameter, one without a range, a value outside the declared range, a count that is not whole, or more than 16 settings |
 | `run_checks` | `checks?` | Runs checks on the current version. It does not run the range sampler (`sweep_parameters` does) |
 | `render_views` | `views`, `section?` | Returns PNGs of the current version |
@@ -2518,7 +2534,7 @@ the schema (`invalid_arguments`, with the failing paths); the tool is under its 
 (`rate_limited`; 40 for `write_model_code`, `set_parameter`, `measure`, `read_docs`; 20 for
 `run_checks`, `render_views`; 10 for `list_cards`, `list_components`, `list_kinds`, `list_print_profiles`, `print_plan`,
 `slice`;
-8 for `sweep_parameters`; 3 for `propose_print` and `snapshot_model`); the project
+8 for `sweep_parameters`, 3 for `propose_print` and `snapshot_model`, 2 for `compare_designs`); the project
 has a current version where the tool needs one (`no_current_version`). The first four are
 refusals and count towards the run's refusal limit (section 5). Other failure codes: `not_found`,
 `not_configured` (no slicer backend), `failed_checks` (`slice` or `propose_print` for a version
@@ -2551,7 +2567,7 @@ result text ends with `questions for the user (N; ask them, do not answer them y
 being all of them, and one line `- [<requirement>] <text>` per question: first those a fit
 depends on (of a bought device or a reference file, whether the contract's rows are in the
 result or not; of `fit`, `reference_fit`, `cavity_min`, `cylinder_min`, `keepout_box`,
-`outer_max`, `standoff` and `dimension`
+`through_bore`, `outer_max`, `standoff` and `dimension`
 requirements; and, when the rows are there, every question without one, a pocket's). Without
 the rows (a partial check run, a crashed check) a requirement's kind is not known: then come
 the questions without guessed parameters, a pocket's among them, and then those with one; all of
@@ -2569,6 +2585,60 @@ with the pieces and reasons, one `plate check warn|FAIL <id>: <message>` line pe
 preparation that did not pass, the slicer's warnings and the slicer's name. No tool confirms,
 delivers or starts a print; a test enumerates the registry and calls every tool against a core
 with a pending job to prove it (`no_tool_of_the_gateway_can_start_or_confirm_a_print`).
+
+#### Protecting the maker's measurements
+
+For agent edits in a maker conversation, the core checks the proposed result under the
+project lock. It starts at the chat's current version and follows parent links back to the
+first `ok` result it finds, including across forks and reverts.
+A `check_error` draft can be saved before the first passing build. Once
+there is a passing ancestor, a failed check or a conflicting edit returns `design_conflict`
+and leaves the current version unchanged. Automatic review has its own rollback rules
+(section 8.2). Direct edits by the maker through the UI remain available.
+
+Use a separate line in a maker message for each explicit target, for example
+
+```text
+lock width = 80 mm
+lock cavity_min room tray = 45 x 40 x 12 mm
+```
+
+The first line requires a measured parameter called `width` with that value and unit
+even on the first draft. A parameter alone cannot prove the solid has that width.
+The second requires a passing measured `cavity_min` named `room` on `tray` with those
+X, Y, Z targets. Use `outer_max` for outside limits. A later line such as
+`set width to 95 mm` authorises that exact correction to an existing measured parameter
+in the same unit. To revise the cavity target, repeat its `lock` line with the new size.
+Each correction leaves other constraints in force. The core parses these instructions
+from the maker's own text. General prose and model-generated suggestions do not grant
+permission to change a protected value. Lines inside fenced code are ignored.
+
+An explicit lock survives clarifying questions and unsuccessful attempts in the
+same chat. Only remembered maker messages since its last successful build contribute
+pending locks. The newest lock for a name takes precedence. A previous permission to
+change a measurement is never replayed. After a successful build the saved version
+supplies the constraints.
+
+The core protects measured, standard, calibrated and web inputs, their sources and
+associated fit evidence. A cavity minimum may increase and an outside maximum may
+decrease on each axis. Targets without a known ordering, such as a through bore's position and tolerance,
+must keep their original digest. A later maker message can resolve guesses. New
+`design.json` records (schema 1) include the parent, run, status, parameter values and
+sources, selected requirement fields and parsed instructions when applicable. The core
+uses the immutable engine result for validation, so older versions need no migration.
+
+#### Comparing alternatives
+
+`compare_designs` is available to the designer before review. It runs separate sandbox
+jobs with the same saved parameters and project inputs. It excludes candidates with
+design conflicts, failed builds or checks, invalid solids, missing or unmet `USE`,
+or missing, unverified or unmet contract targets.
+Two eligible candidates need matching targets, provenance, confirmed inputs, device
+sizes and use goals for a ranking. The comparison favours fewer open questions, then
+fewer unresolved `USE` characteristics, then fewer warnings. A tie remains a tie.
+Inspect the views for access, seams, edges and proportions. This is a preview with
+no slice, print or saved version. Submit the chosen script with `write_model_code`
+for its own checked build.
 
 ### 5.2 The agent process (`hotend_agent`)
 
@@ -2634,10 +2704,23 @@ milliseconds; if it has not ended after 3 s the agent answers `agent.run` itself
 - `usage`: the fields of the result's `usage`, cumulative for the run, after each model answer.
 
 Tools. Each entry of `tools` becomes one model tool with the core's name, description and
-schema unchanged; the agent validates nothing. Tool calls of one model answer run one at a
+schema unchanged. The core validates arguments. Tool calls of one model answer run one at a
 time, in the model's order. A gateway refusal (`ok: false`) reaches the model as the text
 `error (<code>): <message>` and does not end the run; text items reach it as text and image
 items as images (PNG, JPEG, WebP or GIF).
+
+During a reviewer-requested correction the core sends `review_fix: true` in `agent.run`.
+The existing review cycle owns those retries and rollback. For maker messages the
+field is omitted.
+
+If the designer tries to finish after `model_error`, `check_error` or `design_conflict`
+on its latest design write, the agent can ask for one correction within the same run.
+This allows at most one additional design write and requires at least two model requests
+left in the original budget. Until a successful repair, only inspection and that write
+are available. A clarification, diagnostic-only request, cancellation, successful slice,
+print proposal or snapshot can suppress the retry. A failed last edit is flagged in the
+completed answer. Scripted mode keeps its recorded sequence. See
+[Automatic correction of a failed design](DESIGN_REPAIR.md) for the full conditions.
 
 Model requests. All five providers use one HTTP client whose transport sends `llm.request`.
 The SDKs are given a placeholder key; the transport never forwards `authorization`,

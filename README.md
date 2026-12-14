@@ -10,6 +10,7 @@ A desktop AI agent for editable solid models, geometry checks and print preparat
 
 <p align="center">
   <a href="https://hotend.dev">hotend.dev</a> ·
+  <a href="https://hotend.dev/benchmarks/">Benchmarks</a> ·
   <a href="ARCHITECTURE.md">Architecture</a> ·
   <a href="#security-model">Security model</a> ·
   <a href="#status">Status</a>
@@ -42,6 +43,32 @@ critical dimensions on the object and test a mating feature before printing the 
   keys. AI-written code and the agent run in a sandbox with no network of their own.
 - **It looks things up.** When a request leaves sizes open, the agent can research them on
   the web, within limits the core enforces, and records its sources.
+
+## CAD benchmarks
+
+The [December 13 benchmark](https://hotend.dev/benchmarks/) used Hotend 0.1.1 with a
+simulated slicer. All 11 designs built, 10 passed the shape check, and 5 passed the
+requirements check. None passed every step through a pending print proposal. You can
+[inspect the solids and download STEP files](https://hotend.dev/benchmarks/gallery/)
+or [download the per-case results](https://hotend.dev/benchmarks/results.json).
+The separate geometry trials on that page use hand-authored parts.
+
+## Working with measurements in the development build
+
+The changes below came after that benchmark. In a maker message, put each measurement
+on its own line. For example, ask for a tray with a measured width and usable cavity.
+
+```text
+lock width = 80 mm
+lock cavity_min room tray = 65 x 40 x 12 mm
+```
+
+The first line protects a parameter. The second requires a geometry check for the
+space inside the part. To correct the parameter, send `set width to 85 mm` on a line
+of its own. See the [design rules](docs/PROTOCOL.md#comparing-alternatives) for
+alternative layouts and [through-hole checks](docs/FEATURE_MEASUREMENT.md) for
+mounting patterns. An [automatic repair](docs/DESIGN_REPAIR.md) can use remaining
+requests in the same message and incur additional provider charges.
 
 ## Status
 

@@ -136,6 +136,14 @@ def test_an_old_weak_proof_no_longer_counts(kind, claim):
     assert not takes(kind, claim, proof("fit"))
 
 
+@pytest.mark.parametrize("kind, claim", [
+    ("bracket", "mounts"), ("holder", "mounts"), ("enclosure", "mounts_align"),
+])
+def test_mount_location_can_use_an_exact_bore_but_an_empty_volume_is_insufficient(kind, claim):
+    assert takes(kind, claim, proof("through_bore"))
+    assert not takes(kind, claim, proof("keepout_box"))
+
+
 def test_the_split_claims_take_their_own_proofs():
     assert takes("enclosure", "lid_closes", proof("fit", aspect="lid"))
     assert takes("articulated", "moves", proof("fit", aspect="hinge"))

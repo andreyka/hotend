@@ -72,6 +72,9 @@ class CheckEnv:
     _turned: dict = field(default_factory=dict, repr=False)
     _fit_features: Any = field(default=None, repr=False)
 
+    # Inward cylindrical surfaces in model coordinates, shared by a hole pattern.
+    _bores: dict = field(default_factory=dict, repr=False)
+
     def prepared(self, part: NamedPart,
                  nozzle: Any = None) -> tuple[NamedPart, PartMesh | None, Any]:
         """The part as print preparation would turn it for `nozzle` (default: the main

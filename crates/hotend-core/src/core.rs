@@ -4031,6 +4031,12 @@ impl Core {
             search,
             text,
         )?;
+        let design = if voice == Voice::Maker {
+            crate::modeling::DesignTurn::for_maker(text)
+                .with_pending(inner.store.pending_measurements(&project.id, &chat.id)?)
+        } else {
+            Default::default()
+        };
         let grant = inner
             .egress
             .begin_run_with_effort(
@@ -4130,6 +4136,7 @@ impl Core {
             egress_token: grant.token,
             history,
             user_text,
+            design: Arc::new(design),
             max_turns: settings.max_turns,
             research_tools: research.grant.is_some() || research.service.is_some(),
             web: research.service.clone(),
@@ -4593,7 +4600,8 @@ fn design_note(
             .filter_map(|row| {
                 let name = row.data["requirement"].as_str()?;
                 let kind = row.data["requirement_kind"].as_str()?;
-                Some(format!("{name} ({kind})"))
+                let target = crate::modeling::target_summary(row);
+                Some(format!("{name} ({kind}) {target}"))
             }),
     );
     facts.extend(defaults);

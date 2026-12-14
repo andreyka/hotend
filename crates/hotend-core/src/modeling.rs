@@ -33,6 +33,7 @@ use crate::util::{is_model_name, sha256_hex};
 mod baseline;
 mod plan;
 mod plates;
+mod preview;
 mod printability;
 pub(crate) mod readback;
 pub mod summary_text;
@@ -63,7 +64,7 @@ pub use test_pieces::{
     OFFER_SHARE, REVIEW_SHARE, TEST_PIECES_BREP, TEST_PIECES_INDEX, TestPieceFacts, TestPieceOffer,
     TestPieceRef,
 };
-pub(crate) use turn::{DesignTurn, changed_reference};
+pub(crate) use turn::{DesignTurn, changed_reference, same_reference, target_summary};
 pub use verdict_text::{RowKind, VerdictRow};
 
 /// Largest model script (the engine's own limit).
@@ -120,7 +121,7 @@ pub enum ModelingError {
     /// An argument is out of bounds.
     #[error("{0}")]
     Invalid(String),
-    /// A later draft in one message would lose a size or weaken the design contract.
+    /// An assistant edit would lose a size or weaken the design contract.
     #[error("{0}")]
     DesignConflict(String),
     /// A file of the core's own could not be read or written.
@@ -798,6 +799,55 @@ impl Modeler {
         .await
     }
 
+    fn saved_parameters(
+        &self,
+        project_id: &str,
+        parent: Option<u32>,
+    ) -> Result<BTreeMap<String, crate::engine::SavedParameter>, ModelingError> {
+        let mut saved_parameters = BTreeMap::new();
+        if let Some(number) = parent {
+            let previous = self.version_detail(project_id, number)?.result;
+            for (name, spec) in previous.param_specs {
+                if let Some(&value) = previous.params.get(&name)
+                    && value != spec.default
+                {
+                    saved_parameters.insert(
+                        name,
+                        crate::engine::SavedParameter {
+                            value,
+                            default: spec.default,
+                            unit: spec.unit,
+                            provenance: spec.provenance,
+                            source: spec.source,
+                            label: spec.label,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(saved_parameters)
+    }
+
+    // The caller holds the project lock across preparation, measurement and validation.
+    pub(crate) fn validate_candidate(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        result: &EngineResult,
+        design: &DesignTurn,
+    ) -> Result<(), ModelingError> {
+        let parent = self.store.chat(project_id, chat_id)?.current_version;
+        self.protect_design(
+            project_id,
+            parent,
+            result,
+            turn::Edit {
+                design,
+                parameter: None,
+            },
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn build_version_as(
         &self,
@@ -837,27 +887,7 @@ impl Modeler {
         let requested_views = outputs.views.clone();
         // The worker parses the next script before applying compatible slider values.
         // The current chat's parent is chosen under the same lock as the build.
-        let mut saved_parameters = BTreeMap::new();
-        if require_use && let Some(number) = parent {
-            let previous = self.version_detail(project_id, number)?.result;
-            for (name, spec) in previous.param_specs {
-                if let Some(&value) = previous.params.get(&name)
-                    && value != spec.default
-                {
-                    saved_parameters.insert(
-                        name,
-                        crate::engine::SavedParameter {
-                            value,
-                            default: spec.default,
-                            unit: spec.unit,
-                            provenance: spec.provenance,
-                            source: spec.source,
-                            label: spec.label,
-                        },
-                    );
-                }
-            }
-        }
+        let saved_parameters = self.saved_parameters(project_id, parent.filter(|_| require_use))?;
         let request = EngineRequest::Build(BuildRequest {
             model_path: "model.py".to_owned(),
             params,
@@ -888,11 +918,8 @@ impl Modeler {
         }
         // Still under the project lock. Check both script and parameter writes before
         // creating a version, changing the active pointer, or computing a new print plan.
-        if let Some(edit) = edit
-            && let Some(number) = edit.design.baseline()
-        {
-            let baseline = self.version_detail(project_id, number)?;
-            turn::validate(number, &baseline.result, &job.result, edit.parameter)?;
+        if let Some(edit) = edit {
+            self.protect_design(project_id, parent, &job.result, edit)?;
         }
         // The orient stage's fields feed the verdict and are not stored with the version:
         // its result is what it was before the print verdict.
@@ -909,6 +936,7 @@ impl Modeler {
             .versions_dir(project_id)?
             .join(format!(".staging-{}", job.id));
         let code_owned = code.to_owned();
+        let design_record = turn::record(&job.result, parent, scope.run_id.as_deref(), edit);
         let staged_dir = staging.clone();
         let kept_verdict = printability.clone();
         let staged = tokio::task::spawn_blocking(move || {
@@ -919,6 +947,7 @@ impl Modeler {
                 &built_for,
                 Some(&kept_verdict),
                 &requested_views,
+                &design_record,
             );
             if outcome.is_err() {
                 let _ = std::fs::remove_dir_all(&staged_dir);
@@ -1570,6 +1599,7 @@ fn stage_version(
     built_for: &BuiltFor,
     printability: Option<&Printability>,
     requested_views: &[String],
+    design_record: &Value,
 ) -> Result<EngineResult, ModelingError> {
     let reported_views: BTreeSet<&str> = job
         .result
@@ -1653,6 +1683,7 @@ fn stage_version(
     // the bounds of `EngineResult` count compact text. Readers parse it, old files included.
     let compact = serde_json::to_vec(&result).map_err(json_error)?;
     write("result.json", compact)?;
+    write("design.json", to_json(design_record.clone())?)?;
     write(BuiltFor::FILE, to_json(json!(built_for))?)?;
     if let Some(printability) = printability {
         let value = serde_json::to_value(printability).map_err(json_error)?;

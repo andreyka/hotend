@@ -36,7 +36,7 @@ import typing
 import unicodedata
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, model_validator
 
 from . import PROTOCOL_VERSION
 from .calibration import Provenance
@@ -127,6 +127,55 @@ class CylinderMin(_Requirement):
     def subject(self) -> str:
         return (f"the round pocket in '{self.part}' at least {self.diameter:g} mm across "
                 f"and {self.depth:g} mm deep")
+
+
+class ThroughBore(_Requirement):
+    """Use `through_bore` for one straight round through hole. Give the midpoint
+    of the required straight wall as `center` [x, y, z] in assembled coordinates,
+    `axis` x, y or z (default z), finished `diameter` and straight `length` in mm.
+    Keep countersinks outside that length. Require a clear path through the
+    entire named part and at least `min_wall` of material around the straight
+    section (default 0.1 mm). Diameter error ±`tolerance` and radial centre
+    offset `position_tolerance` each default to 0.01 mm in CAD. Use one per hole.
+
+        from build123d import Box, Cylinder, Pos
+
+        PARAMS = {"x": {"default": 8, "provenance": "measured"}}
+        CONTRACT = {"name": "Mount", "parts": ["plate"], "requirements": [
+            {"id": "bolt", "kind": "through_bore", "part": "plate", "axis": "z",
+             "center": [8, 0, 0], "diameter": 4.5, "length": 6, "min_wall": 2,
+             "provenance": "measured", "params": ["x"]}]}
+        USE = {"kind": "other", "purpose": "locates a bolt", "characteristics": [
+            {"id": "mount", "what": "The shank passes through the plate",
+             "feature": "bore", "part": "plate", "proof": {"requirement": "bolt"}}]}
+
+        def build(p, ctx):
+            plate = Box(36, 24, 6) - Pos(p.x, 0, 0) * Cylinder(2.25, 8)
+            return {"plate": plate}
+    """
+
+    kind: Literal["through_bore"]
+    part: Name
+    center: tuple[StrictFloat, StrictFloat, StrictFloat]
+    axis: Literal["x", "y", "z"] = "z"
+    diameter: float = Field(ge=0.001, strict=True)
+    length: float = Field(ge=0.001, strict=True)
+    tolerance: float = Field(default=0.01, ge=0, strict=True)
+    position_tolerance: float = Field(default=0.01, ge=0, strict=True)
+    min_wall: float = Field(default=0.1, ge=0.001, strict=True)
+
+    @model_validator(mode="after")
+    def _target_inside_bore(self) -> ThroughBore:
+        if self.diameter - self.tolerance <= 2 * self.position_tolerance:
+            raise ValueError("the nominal centre must remain inside the smallest allowed bore")
+        return self
+
+    def parts_named(self) -> tuple[str, ...]:
+        return (self.part,)
+
+    def subject(self) -> str:
+        return (f"the position and diameter of the {self.diameter:g} mm through hole "
+                f"in '{self.part}'")
 
 
 class KeepoutBox(_Requirement):
@@ -364,8 +413,8 @@ class Stability(_Requirement):
 
 
 Requirement = Annotated[
-    CavityMin | CylinderMin | KeepoutBox | OuterMax | WallMin | Dimension | Fit | ReferenceFit | Standoff
-    | HeatLimit | Stability,
+    CavityMin | CylinderMin | ThroughBore | KeepoutBox | OuterMax | WallMin | Dimension | Fit
+    | ReferenceFit | Standoff | HeatLimit | Stability,
     Field(discriminator="kind")
 ]
 

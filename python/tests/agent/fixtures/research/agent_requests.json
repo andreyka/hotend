@@ -144,6 +144,13 @@
      }
     },
     {
+     "name": "compare_designs",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
      "name": "record_source",
      "description": "(a description)",
      "input_schema": {
@@ -326,6 +333,13 @@
      }
     },
     {
+     "name": "compare_designs",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
      "name": "record_source",
      "description": "(a description)",
      "input_schema": {
@@ -501,6 +515,13 @@
     },
     {
      "name": "snapshot_model",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
+     "name": "compare_designs",
      "description": "(a description)",
      "input_schema": {
       "type": "object"

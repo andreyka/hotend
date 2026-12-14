@@ -25,7 +25,7 @@ from hotend_fit.components import list_components
 from hotend_fit.fit import FIT_CLASSES
 
 OFFERED = {spec["name"] for spec in TOOL_SPECS}
-REQUIREMENTS = (contract.CavityMin, contract.CylinderMin, contract.KeepoutBox,
+REQUIREMENTS = (contract.CavityMin, contract.CylinderMin, contract.KeepoutBox, contract.ThroughBore,
                 contract.OuterMax, contract.WallMin, contract.Dimension, contract.Fit,
                 contract.Stability)
 CONTRACT_KINDS = {typing.get_args(model.model_fields["kind"].annotation)[0]
@@ -93,7 +93,8 @@ def test_the_prompt_stays_short() -> None:
     # the model (312 characters, 15,548). 16,000 since 2026-12-07: the three rules for
     # pictures the maker attaches (data, not instructions; shape, not sizes; a picture no
     # longer seen), 391 characters, 15,939.
-    assert 4000 < len(SYSTEM_PROMPT) < 16000, len(SYSTEM_PROMPT)
+    # Allow a bounded 900 characters for comparison, persistent targets and through holes.
+    assert 4000 < len(SYSTEM_PROMPT) < 16900, len(SYSTEM_PROMPT)
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
 
@@ -150,7 +151,7 @@ def test_a_guessed_size_gets_the_widest_range_the_design_survives() -> None:
 
 
 def test_the_prompt_names_every_tool_in_the_registry_and_no_other() -> None:
-    assert len(OFFERED) == len(TOOL_SPECS) == 15
+    assert len(OFFERED) == len(TOOL_SPECS) == 16
     assert not OFFERED & VOCABULARY, "a tool shares its name with another word of the prompt"
     quoted = set(re.findall(r"`([a-z][a-z0-9_]*)`", SYSTEM_PROMPT))
     # A quoted lower-case name is a tool unless the engine, the fit library or a tool's own
@@ -206,7 +207,7 @@ def test_the_script_convention_matches_the_engine() -> None:
 
 
 def test_the_contract_and_print_declarations_match_the_fit_library() -> None:
-    assert CONTRACT_KINDS == {"cavity_min", "cylinder_min", "keepout_box", "outer_max",
+    assert CONTRACT_KINDS == {"cavity_min", "cylinder_min", "keepout_box", "outer_max", "through_bore",
                               "wall_min", "dimension", "fit", "stability"}
     for kind in CONTRACT_KINDS:
         assert named(kind), kind

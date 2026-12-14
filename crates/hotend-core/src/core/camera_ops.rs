@@ -798,6 +798,7 @@ impl Core {
             egress_token: grant.token,
             history: Vec::new(),
             user_text: String::new(),
+            design: Default::default(),
             max_turns: 1,
             research: serde_json::Value::Null,
             research_tools: false,

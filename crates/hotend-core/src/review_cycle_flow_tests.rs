@@ -402,10 +402,22 @@ async fn a_doubt_is_corrected_and_looked_at_again() {
         .parameter_set(&fx.project, None, "height", 8.0)
         .await
         .unwrap();
-    designs(&fx.upstream, "toolu_3", &plate("9"), "Higher.");
+    // A new script can change the footprint without discarding the maker's slider.
+    let wider = plate("6").replace("Box(40,", "Box(50,");
+    designs(&fx.upstream, "toolu_3", &wider, "Wider.");
     reviews(&fx.upstream, &[]);
-    fx.maker_says("higher").await;
+    fx.maker_says("wider").await;
     let summary = fx.end().await;
+    assert_eq!(fx.current(), 4);
+    assert_eq!(
+        fx.core
+            .version_get(&fx.project, 4)
+            .await
+            .unwrap()
+            .result
+            .params["height"],
+        8.0
+    );
     assert_eq!((summary.end.as_str(), summary.reviews), ("nothing_more", 1));
     let announced = fx
         .transcript()
@@ -722,23 +734,32 @@ async fn no_cycle_starts_where_none_can_help() {
         kind: ProviderKind::Openai,
         model: "gpt-x".to_owned(),
     });
-    fx.core.settings_set(settings.clone()).await.unwrap();
+    fx.core.settings_set(settings).await.unwrap();
     designs(&fx.upstream, "toolu_2", &plate("5"), "5 mm.");
     fx.maker_says("5 mm").await;
     assert_eq!(why(fx.step().await), Waits::NoKey);
     assert!(fx.core.review_cycle_of(&fx.project).is_none());
-    // A version with a failed check.
-    settings.review.provider = None;
-    fx.core.settings_set(settings).await.unwrap();
+    assert_eq!(fx.requests().len(), 4, "no review was asked for");
+
+    // A failed check can be saved on the first draft, before a good version
+    // exists. Limit the builder to one attempt so the failure reaches review.
+    let Some(mut fx) = fixture("no_cycle_for_failed_checks", |_| {}).await else {
+        return;
+    };
     designs(&fx.upstream, "toolu_3", &plate("0.1"), "Thin.");
-    fx.maker_says("thin").await;
+    let run = fx.maker_says("Thin plate. One attempt only.").await;
     assert_eq!(why(fx.step().await), Waits::FailedChecks);
+    assert_eq!(
+        why(run.review_result().await.unwrap().unwrap()),
+        Waits::FailedChecks
+    );
+    assert!(fx.core.review_cycle_of(&fx.project).is_none());
     // A message that makes no version says nothing at all.
     says(&fx.upstream, "Hello.");
     let run = fx.maker_says("hello").await;
     assert!(run.review_result().await.unwrap().is_none());
     assert!(fx.events.try_recv().is_err() || fx.core.review_cycle_of(&fx.project).is_none());
-    assert_eq!(fx.requests().len(), 7, "no review was asked for");
+    assert_eq!(fx.requests().len(), 3, "no review was asked for");
 }
 
 /// A script that makes a plate, and no word after it.
@@ -1273,5 +1294,77 @@ async fn a_doubt_answered_and_not_looked_at_again_is_told_apart() {
             .contains("The designer answered these in version 2; nobody has looked at them again:\n- general: \"Too thin\""),
         "{}",
         summary.text()
+    );
+}
+
+/// Exercise the real agent process and the Rust gateway with prerecorded responses.
+/// A maker lock is checked before the first version, survives a new message, and
+/// accepts a specific correction. Neither a bad preview nor a failed edit is saved.
+#[tokio::test]
+async fn maker_dimensions_survive_new_messages_and_failed_drafts() {
+    let Some(fx) = fixture(
+        "maker_dimensions_survive_new_messages_and_failed_drafts",
+        |s| s.review.automatic = Some(false),
+    )
+    .await
+    else {
+        return;
+    };
+    says(&fx.upstream, "Which shape should the base have?");
+    fx.maker_says("lock height = 4 mm").await;
+    let build = |h| plate(h).replace("\"style\"", "\"measured\"");
+    designs(
+        &fx.upstream,
+        "toolu_wrong",
+        &build("3"),
+        "Here is the plate.",
+    );
+    designs(
+        &fx.upstream,
+        "toolu_fixed",
+        &build("4"),
+        "Corrected the plate.",
+    );
+    fx.maker_says("Make the plate.").await;
+    assert_eq!(fx.current(), 1);
+    assert_eq!(
+        fx.core
+            .version_get(&fx.project, 1)
+            .await
+            .unwrap()
+            .result
+            .params["height"],
+        4.0
+    );
+    assert!(
+        fx.requests()
+            .iter()
+            .any(|request| request.to_string().contains("design_conflict"))
+    );
+    designs(
+        &fx.upstream,
+        "toolu_other",
+        &build("5"),
+        "Should I change the measured height?",
+    );
+    fx.maker_says("Keep its thickness. Change only the corner styling.")
+        .await;
+    assert_eq!(fx.current(), 1);
+    designs(
+        &fx.upstream,
+        "toolu_change",
+        &build("7"),
+        "I changed the height.",
+    );
+    fx.maker_says("Set height to 7 mm").await;
+    assert_eq!(fx.current(), 2);
+    assert_eq!(
+        fx.core
+            .version_get(&fx.project, 2)
+            .await
+            .unwrap()
+            .result
+            .params["height"],
+        7.0
     );
 }

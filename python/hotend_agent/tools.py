@@ -22,6 +22,7 @@ from typing import Any
 from pydantic_ai import BinaryContent, RunContext, Tool
 
 from .channel import Channel, RpcError
+from .repair import RepairGate
 
 log = logging.getLogger("hotend_agent.tools")
 
@@ -119,17 +120,23 @@ class ToolProxy:
     against none of the model's caps, and never as a refusal. It is reported with `auto: true`.
     """
 
-    def __init__(self, channel: Channel, run_id: str, emit: Emit, look: bool = False) -> None:
+    def __init__(self, channel: Channel, run_id: str, emit: Emit, look: bool = False,
+                 repair: RepairGate | None = None) -> None:
         self._channel = channel
         self._run_id = run_id
         self._emit = emit
         self._look = look
+        self._repair = repair
         self._can_render = False
         self.calls = 0
         #: How many times this run showed the standard views.
         self.views_shown = 0
 
     async def call(self, name: str, args: dict[str, Any], tool_call_id: str | None) -> ToolResult:
+        # A tool withheld by the local retry policy never reaches the gateway and
+        # is not counted as an executed gateway call. Record the reason in the history.
+        if self._repair and (reason := self._repair.denied(name)):
+            return f"Skipped by Hotend, nothing was changed. {reason}"
         content = await self._call(name, args, tool_call_id)
         if not (self._look and self._can_render and name in _BUILD_TOOLS):
             return content
@@ -178,6 +185,8 @@ class ToolProxy:
                                "ok": ok, "summary": summary_line(text), "images": images}
         if auto:
             end["auto"] = True
+        if self._repair:
+            self._repair.observe(name, ok, end["summary"])
         self._emit(end)
         return content
 

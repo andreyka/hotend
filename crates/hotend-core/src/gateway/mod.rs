@@ -29,6 +29,7 @@
 //! items. A failed build is a normal (`ok: true`) result that says what to fix; `ok: false`
 //! means the call itself was refused or could not run.
 
+mod compare;
 pub mod render;
 pub mod slice;
 pub mod summary;
@@ -223,7 +224,7 @@ pub struct RunSession {
     /// The run answers the reviewer: it is offered [`tools::FIX_TOOLS`] alone.
     fix: bool,
     /// Successive drafts in one maker message share their protected design constraints.
-    design: DesignTurn,
+    design: Arc<DesignTurn>,
     /// The lines about web numbers last given to the model in this run. They are given
     /// again only when they changed.
     web_given: Mutex<String>,
@@ -246,9 +247,15 @@ impl RunSession {
             research: false,
             web: None,
             fix: false,
-            design: DesignTurn::default(),
+            design: Default::default(),
             web_given: Mutex::new(String::new()),
         }
+    }
+
+    /// Bind the maker's measurements to every design edit and comparison.
+    pub(crate) fn with_design(mut self, design: Arc<DesignTurn>) -> Self {
+        self.design = design;
+        self
     }
 
     /// Says whether the run has web research. Only then the gateway knows the tool
@@ -759,7 +766,7 @@ impl Gateway {
         let project_id = session.project_id.as_str();
         let chat_id = session.chat_id.as_str();
         // Reviewer corrections already have a stricter whole-cycle rollback policy.
-        let turn = (!session.fix).then_some(&session.design);
+        let turn = (!session.fix).then_some(session.design.as_ref());
         let text = |key: &str| {
             args.get(key)
                 .and_then(Value::as_str)
@@ -767,6 +774,7 @@ impl Gateway {
                 .to_owned()
         };
         match name {
+            tools::COMPARE_DESIGNS => Box::pin(self.compare_designs(session, &args, detail)).await,
             "write_model_code" => {
                 // The version that is replaced: what its parameters were says which numbers
                 // are new.
