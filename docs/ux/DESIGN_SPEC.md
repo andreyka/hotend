@@ -1185,7 +1185,7 @@ lines first.
 | Group | Lines | From |
 | --- | --- | --- |
 | What it must do | One per requirement of the model's contract | the results of `contract`, one per requirement |
-| How parts fit | "Parts do not collide", then one per joint, then one per other fit finding | `parts_do_not_intersect`; the results of `fit_pairs` |
+| How parts fit | "No unintended overlap in this position", then one per joint, then one per other fit finding | `parts_do_not_intersect`; the results of `fit_pairs` |
 | How it prints | Solid, in one piece · Fits the printer · Walls thick enough · Prints without support · Sits flat on the bed · No detail too fine | `valid_solid`, `manifold` and `single_solid_per_part` as one line; `fits_build_volume`; `min_wall`; `overhangs`; `bed_contact`; `small_features` |
 
 A line's status is the worst status of the results behind it. Titles are the window's, by
@@ -1199,7 +1199,7 @@ check and status; the sentences inside a line are the engine's own `message`, wo
 | `overhangs` | Prints without support | Needs support |
 | `bed_contact` | Sits flat on the bed | Little contact with the bed |
 | `small_features` | No detail too fine | Detail too fine to print |
-| `parts_do_not_intersect` | Parts do not collide | Parts collide |
+| `parts_do_not_intersect` | No unintended overlap in this position | Parts overlap in this position |
 | `fit_pairs` with `data.instance` (the pairs and the joint of one card, grouped) | (Card): goes together, gaps as drawn | (Card): a gap is off · or, when the joint result fails: (Card): cannot be put together |
 | `fit_pairs`, `data.kind` `robustness` | | Fits not proven on this printer |
 | `fit_pairs`, `data.kind` `unverified` | | A clearance that nothing verifies |
@@ -1267,7 +1267,7 @@ problem, three numbers to measure (Inside width, Inside depth, Cable slot) and t
 | Group | Lines |
 | --- | --- |
 | What it must do · 2 of 5 | `(?)` Room inside the box (does not meet the guess) · `(?)` A named size of the box (cannot be measured) · `(!)` Fit between the box and the lid (snap lid) · `(ok)` Fit between the box and the lid (screw boss) · `(ok)` Wall of the box |
-| How parts fit · 3 of 4 | `(!)` Fits not proven on this printer · `(ok)` Parts do not collide · `(ok)` Snap lid: goes together, gaps as drawn · `(ok)` Screw post: goes together, gaps as drawn |
+| How parts fit · 3 of 4 | `(!)` Fits not proven on this printer · `(ok)` No unintended overlap in this position · `(ok)` Snap lid: goes together, gaps as drawn · `(ok)` Screw post: goes together, gaps as drawn |
 | How it prints · 5 of 6 | `(!)` Needs support (the box, 48 mm² on 2 faces) · `(ok)` the other five |
 
 **Fits on an uncalibrated printer.** "Fits not proven on this printer" is a note. Under the

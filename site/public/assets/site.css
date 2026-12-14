@@ -165,6 +165,7 @@ dialog::backdrop{background:#0f1419bd}
 .toolhead,.tools{padding:12px 20px;gap:20px;background:#fff;border-bottom:1px solid var(--hair)}
 .toolhead h3{font-size:22px;letter-spacing:-.04em;margin-right:auto}
 .toolhead a{font-size:14px;font-weight:600}
+#viewer .tools[hidden]{display:none}
 .tools{border:0;border-top:1px solid var(--hair);justify-content:space-between;font-size:14px;color:var(--muted)}
 .zoom{padding:2px}
 #hash{max-width:32.1ch}

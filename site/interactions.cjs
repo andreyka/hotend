@@ -36,9 +36,23 @@ const digest = 'f906c8170d7185495f23011ab50ffcd452a8e8018322f0d5731cd844e1515312
         await p.evaluate(()=>document.querySelector('#part').decode());
         assert((await p.getAttribute('#part','src')).includes(mode));
       }
-      await p.click('.exhibit .orbit');
+      // Hold the first model download. A visible toolbar must have a scene to control.
+      let resume;
+      const release = new Promise(resolve => { resume = resolve });
+      const requested = p.waitForRequest('**/assets/block.stl');
+      await p.route('**/assets/block.stl', async route => {
+        await release;
+        await route.continue();
+      }, { times: 1 });
+      try {
+        await p.click('.exhibit .orbit');
+        await requested;
+        assert.equal(await p.isVisible('.tools'),false,'controls during loading');
+        assert.match(await p.innerText('#viewer-status'),/Loading/);
+      } finally { resume() }
       await p.waitForSelector('.tools:visible');
-      await p.waitForTimeout(160);
+      assert.equal(await p.innerText('#viewer-status'),'');
+      await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
       const model=p.locator('canvas');
       await model.evaluate(el=>el.blur());
       const initial=await model.screenshot({animations:'disabled'});
@@ -114,6 +128,7 @@ const digest = 'f906c8170d7185495f23011ab50ffcd452a8e8018322f0d5731cd844e1515312
     await fallback.click('.exhibit .orbit');
     await fallback.waitForSelector('.viewport img:visible',{timeout:7000});
     assert(await fallback.isVisible('#viewer .step'));
+    assert.equal(await fallback.isVisible('.tools'),false,'controls on the still fallback');
     await fallback.close();
     console.log('No-JS download and navigation, WebGL fallback passed');
   } finally {await browser.close()}
