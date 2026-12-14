@@ -20,8 +20,9 @@ Guarantees:
 This module is data and validation only. The engine's `contract` check
 (`hotend_engine.checks.contract`) measures the requirements on the built solids.
 
-Three smaller declarations of a model script are validated here as well, because they name
+Other declarations of a model script are validated here as well, because they name
 the same parts: `ASSEMBLY` (which part mates with which; data only, no check reads it yet),
+`MOTION` (sampled paths of moving parts, checked by `hotend_engine.checks.motion`),
 `PRINT` (the orientation a part prefers on the bed, read by the engine's print preparation)
 and `TEST_PIECES` (regions of a part to print alone first, to try an opening that rests on a
 guess; the engine cuts them at build, `hotend_engine.region_pieces`). `USE`, what the product
@@ -454,6 +455,80 @@ class Question(_Strict):
 def parse_contract(raw: Any) -> Contract:
     """Validate a CONTRACT value from a model script. Raises pydantic.ValidationError."""
     return Contract.model_validate(raw)
+
+
+# MOTION uses world coordinates, read from source before model code runs.
+_MotionNumber = Annotated[StrictFloat, Field(ge=-100_000, le=100_000)]
+_MotionVector = tuple[_MotionNumber, _MotionNumber, _MotionNumber]
+
+
+class Rotation(_Strict):
+    """Right-handed rotation about a line in the initial assembly frame."""
+
+    origin: _MotionVector
+    axis: _MotionVector
+    degrees: StrictFloat = Field(ge=-360, le=360)
+
+    @model_validator(mode="after")
+    def _rotation(self) -> Rotation:
+        if sum(v * v for v in self.axis) < 1e-12:
+            raise ValueError("rotation needs a nonzero axis")
+        if abs(self.degrees) < 1e-6:
+            raise ValueError("rotation needs a nonzero angle")
+        return self
+
+
+class RigidMove(_Strict):
+    part: Name
+    translate: _MotionVector = (0.0, 0.0, 0.0)
+    rotate: Rotation | None = None
+
+    @model_validator(mode="after")
+    def _moves(self) -> RigidMove:
+        if not self.rotate and max(map(abs, self.translate)) < 1e-6:
+            raise ValueError("a move needs a translation or rotation")
+        return self
+
+
+class TravelPath(_Strict):
+    id: Name
+    steps: int = Field(default=16, strict=True, ge=2, le=64, multiple_of=2)
+    moves: tuple[RigidMove, ...] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def _path(self) -> TravelPath:
+        if len({move.part for move in self.moves}) != len(self.moves):
+            raise ValueError("only one move per part in a path")
+        if any(m.rotate and abs(m.rotate.degrees) > 45 * self.steps for m in self.moves):
+            raise ValueError("use enough steps to rotate at most 45 degrees per step")
+        return self
+
+
+class Motion(_Strict):
+    """Declare rigid motion with MOTION = {"paths": [{"id": "slide", "steps": 16,
+    "moves": [{"part": "tray", "translate": [0, 40, 0]}]}]}. For a hinge use
+    "rotate": {"origin": [0, 0, 5], "axis": [1, 0, 0], "degrees": 90}.
+    Each path starts from build's nominal assembly. All moves share one fraction
+    of travel, rotating before translating in world mm. The motion check compares
+    moving parts with one another and fixed parts at the sampled positions only.
+    Search read_docs for "motion gate" for a complete model.
+    """
+
+    paths: tuple[TravelPath, ...] = Field(min_length=1, max_length=4)
+
+    @model_validator(mode="after")
+    def _unique(self) -> Motion:
+        if len({path.id for path in self.paths}) != len(self.paths):
+            raise ValueError("motion path ids must be unique")
+        return self
+
+    def parts_named(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(m.part for path in self.paths for m in path.moves))
+
+
+def parse_motion(raw: Any) -> Motion:
+    """Validate the literal MOTION declaration of a model."""
+    return Motion.model_validate(raw)
 
 
 class Mate(_Strict):

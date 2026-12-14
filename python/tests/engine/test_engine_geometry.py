@@ -464,7 +464,7 @@ def test_the_entry_named_for_a_word_comes_before_one_that_has_only_its_stem(inde
 
 
 @pytest.mark.parametrize(("query", "recipe"), [
-    ("magnetic", "magnet_pocket"), ("organizer", "drawer_organiser"),
+    ("magnetic", "magnet_pocket"), ("organizer", "drawer_organiser"), ("motion gate", "motion_gate"),
     ("pcb", "board_on_standoffs"), ("hinges", "hinge_pin"), ("keyholes", "keyhole_hanger"),
     ("cables", "cable_slot"), ("tubes", "tube_clip"), ("engrave", "label_recess"),
     ("recipe", "list_recipes"), ("recipes", "list_recipes"),

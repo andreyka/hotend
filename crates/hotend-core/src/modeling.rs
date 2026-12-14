@@ -31,6 +31,7 @@ use crate::store::{NewAudit, NewVersion, Store, StoreError, Version, VersionStat
 use crate::util::{is_model_name, sha256_hex};
 
 mod baseline;
+mod export;
 mod plan;
 mod plates;
 mod preview;
@@ -1535,17 +1536,19 @@ impl Modeler {
         }
         let number = self.version_or_active(project_id, version)?;
         let request = EngineRequest::Export(ExportRequest {
-            formats,
-            parts,
+            formats: formats.clone(),
+            parts: parts.clone(),
             limits: EngineLimits::default(),
         });
         let files = self.geometry_files(project_id, number)?;
         let job = self.jobs.run(scope, &request, files).await?;
         let destination = destination.to_path_buf();
-        tokio::task::spawn_blocking(move || export_files(&job, &destination))
-            .await
-            .map_err(|e| ModelingError::Invalid(format!("the export was interrupted: {e}")))?
-            .map_err(ModelingError::Job)
+        tokio::task::spawn_blocking(move || {
+            export_files(&job, &destination, &formats, parts.as_deref())
+        })
+        .await
+        .map_err(|e| ModelingError::Invalid(format!("the export was interrupted: {e}")))?
+        .map_err(ModelingError::Job)
     }
 }
 
@@ -1714,8 +1717,14 @@ fn seal(dir: &Path) {
     }
 }
 
-fn export_files(job: &FinishedJob, destination: &Path) -> Result<Vec<ExportedFile>, JobError> {
+fn export_files(
+    job: &FinishedJob,
+    destination: &Path,
+    formats: &[ExportFormat],
+    selected: Option<&[String]>,
+) -> Result<Vec<ExportedFile>, JobError> {
     let artifacts = &job.result.artifacts;
+    export::validate(&job.result, formats, selected)?;
     let mut wanted: Vec<(ExportFormat, Option<String>, String, String)> = Vec::new();
     if expect_path(artifacts.step.as_ref(), "export/model.step", false)? {
         wanted.push((
@@ -1743,30 +1752,29 @@ fn export_files(job: &FinishedJob, destination: &Path) -> Result<Vec<ExportedFil
             format!("{part}.stl"),
         ));
     }
+    // The worker is gone. Check every copied file against its readback before
+    // replacing anything in the folder, even when exporting several formats.
+    let staging = tempfile::Builder::new()
+        .prefix(".hotend-export-")
+        .tempdir_in(destination)
+        .map_err(|source| JobError::Io {
+            path: destination.to_owned(),
+            source,
+        })?;
     let mut written = Vec::new();
-    for (format, part, source, name) in wanted {
-        let path = destination.join(name);
-        // Replace an earlier export, but never write through a link someone left there.
-        if let Ok(metadata) = std::fs::symlink_metadata(&path) {
-            let removed = if metadata.is_file() || metadata.file_type().is_symlink() {
-                std::fs::remove_file(&path)
-            } else {
-                Err(std::io::Error::other("the destination is a folder"))
-            };
-            removed.map_err(|source| JobError::Io {
-                path: path.clone(),
-                source,
-            })?;
-        }
-        let (bytes, sha256) = job.copy_artifact(&source, &path, MAX_GEOMETRY_BYTES)?;
+    for (index, (format, part, source, name)) in wanted.into_iter().enumerate() {
+        let staged = staging.path().join(index.to_string());
+        let (bytes, sha256) = job.copy_artifact(&source, &staged, MAX_GEOMETRY_BYTES)?;
+        export::verify_copy(&job.result, format, bytes, &sha256)?;
         written.push(ExportedFile {
             format,
             part,
-            path,
+            path: destination.join(name),
             bytes,
             sha256,
         });
     }
+    export::install(staging, &written)?;
     Ok(written)
 }
 

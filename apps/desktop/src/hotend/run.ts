@@ -522,3 +522,10 @@ export function liveChatOf(projectId: string): string {
   const chatId = readLive(LIVE_CHATS_KEY)[projectId];
   return typeof chatId === "string" ? chatId : projectId;
 }
+
+/** The local preflight currently shares the generic agent error code. Only
+ * recognize the core's exact refusal prefix, never a provider's quota error. */
+export function messageLimitReason(message: string): string | null {
+  const prefix = "Hotend did not send the request to the AI provider: the request was refused: Message budget: ";
+  return message.startsWith(prefix) ? message.slice(prefix.length, prefix.length + 360) : null;
+}

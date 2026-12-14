@@ -24,7 +24,7 @@ use std::pin::Pin;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::{Core, Inner, Voice};
+use super::{Core, Inner};
 use crate::agent::{RunEvent, StopReason};
 use crate::engine::CheckResult;
 use crate::printing::CoreEvent;
@@ -52,6 +52,7 @@ pub(super) struct ActiveCycle {
 
 /// A cycle that is listed and can start.
 pub(super) struct NewCycle {
+    scope: super::MessageScope,
     id: String,
     project_id: String,
     chat_id: String,
@@ -170,6 +171,7 @@ impl Inner {
         project_id: &str,
         chat_id: &str,
         before: Option<u32>,
+        scope: super::MessageScope,
     ) -> Option<Result<NewCycle, Step>> {
         if !self.review_cycle {
             return None;
@@ -210,6 +212,7 @@ impl Inner {
             },
         );
         Some(Ok(NewCycle {
+            scope,
             id,
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
@@ -378,11 +381,13 @@ impl Core {
         };
         let deadline = tokio::time::Instant::now() + inner.cycle_wall();
         let end = self.rounds(&mut new, &mut state, deadline).await;
-        let brief = inner
+        let reviewed = inner
             .modeler
-            .version_detail(&new.project_id, state.version)
-            .ok()
-            .and_then(|detail| detail.result.use_brief);
+            .version_detail(&new.project_id, state.reviewed)
+            .ok();
+        let brief = reviewed
+            .as_ref()
+            .and_then(|detail| detail.result.use_brief.as_deref());
         let mut summary = state.summary;
         summary.end = end.code().to_owned();
         summary.sentence = end.sentence();
@@ -393,13 +398,20 @@ impl Core {
         let lines = state
             .open
             .iter()
-            .map(|finding| review::finding_line(finding, brief.as_deref()))
+            .map(|finding| review::finding_line(finding, brief))
             .collect();
         // Doubts about the version the chat has are still open; those the designer answered in
         // a version nobody looked at since are told apart, and so are those about a version the
         // maker changed since.
         if summary.to == state.reviewed {
             summary.open = lines;
+            if let Some(detail) = reviewed {
+                summary.open.extend(
+                    review::evidence_limits(&detail.result)
+                        .into_iter()
+                        .map(|line| format!("Hotend check: {line}")),
+                );
+            }
         } else {
             if matches!(end, End::Changed) || self.touched(&new) {
                 summary.before_change = Some(state.reviewed);
@@ -548,7 +560,7 @@ impl Core {
                 () = stopped(&mut new.stop) => return End::Stopped,
                 () = tokio::time::sleep_until(deadline) => return End::TimeLimit,
                 reviewed = self.review_version(
-                    &new.project_id, state.version, &run, &state.earlier, true,
+                    &new.project_id, state.version, &run, &state.earlier, Some(new.scope.budget.clone()),
                 ) => reviewed,
             };
             let (record, brief) = match reviewed {
@@ -760,7 +772,7 @@ impl Core {
                 message,
                 None,
                 &[],
-                Voice::Reviewer,
+                Some(new.scope.clone()),
             )
             .await;
         let mut run = match sent {

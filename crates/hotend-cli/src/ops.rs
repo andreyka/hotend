@@ -288,6 +288,16 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
                 }
             );
             println!("turns per message:  {}", settings.max_turns);
+            if let Some(n) = settings.max_message_requests {
+                println!(
+                    "request limit:      {n} per message including automatic review and fixes"
+                );
+            }
+            if let Some(n) = settings.max_message_cents {
+                println!(
+                    "token reservation:  {n} US cents per message including automatic review and fixes (excludes fees)"
+                );
+            }
             println!("design reviewer:    {}", reviewer_line(&settings));
             let web = &settings.research;
             println!(
@@ -331,6 +341,7 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
                 model,
                 effort,
                 max_turns,
+                message_limits,
                 reviewer_provider,
                 reviewer_model,
                 reviewer_same,
@@ -432,6 +443,7 @@ pub async fn settings(command: SettingsCommand, data_dir: Option<PathBuf>) -> Re
             if let Some(effort) = effort {
                 settings.effort = effort.into();
             }
+            message_limits.apply(&mut settings);
             if let Some(max_turns) = max_turns {
                 settings.max_turns = max_turns;
             }

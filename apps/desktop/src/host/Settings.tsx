@@ -1,11 +1,12 @@
 // Settings (DESIGN_SPEC 4.8): a section list on the left, one column of content, and a
-// Back button that returns to where the maker was. Changes apply at once; only the key
-// has a Save button.
+// Back button that returns to where the maker was. Message limits are saved together
+// so a partially typed amount cannot change the budget.
 import { ArrowLeft, Monitor, Moon, Sun } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { NumberField } from "@/components/ui/number-field";
 import { Segmented } from "@/components/ui/segmented";
@@ -20,6 +21,7 @@ import {
   type GaugeReading,
   type HandOffStatus,
   type ProviderSettings,
+  type Settings as StoredSettings,
   type SlicerInstallation,
 } from "@/lib/core";
 import { cn } from "@/lib/utils";
@@ -137,10 +139,74 @@ function Ai() {
       )}
       {value.kind === "ollama" ? null : <p className="t-ui max-w-[68ch] pt-1 text-app-text-2">{H.ai.never}</p>}
       {error && value.kind === "ollama" ? <ApiErrorCard error={error} className="mt-4" /> : null}
+      <MessageLimits settings={settings} />
       <DesignReviews />
       <ChatPictures />
       <WebResearch />
     </div>
+  );
+}
+
+function MessageLimits({ settings }: { settings: StoredSettings }) {
+  const change = useHost((state) => state.change);
+  const error = useHost((state) => state.error);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const storedRequests = String(settings.max_message_requests ?? "");
+  const storedDollars = settings.max_message_cents == null ? "" : (settings.max_message_cents / 100).toFixed(2);
+  const [requests, setRequests] = useState<string | null>(null);
+  const [dollars, setDollars] = useState<string | null>(null);
+  const count = requests ?? storedRequests;
+  const amount = dollars ?? storedDollars;
+  const dirty = count !== storedRequests || amount !== storedDollars;
+  // Never round, clamp, or silently strip a digit from a spending limit.
+  const cents = Math.round(Number(amount.replace(",", ".")) * 100);
+  const badCount = !!count && (!/^\d+$/.test(count) || Number(count) < 1 || Number(count) > 1000);
+  const badAmount = !!amount && (!/^\d*[.,]?\d{1,2}$/.test(amount) || cents < 1 || cents > 1_000_000);
+  const reset = () => {
+    setRequests(null);
+    setDollars(null);
+    setFailed(false);
+  };
+  const save = async () => {
+    if (busy || !dirty || badCount || badAmount) return;
+    setBusy(true);
+    const patch: Partial<StoredSettings> = {};
+    if (count !== storedRequests) patch.max_message_requests = count ? Number(count) : null;
+    if (amount !== storedDollars) patch.max_message_cents = amount ? cents : null;
+    if (await change(patch)) reset();
+    else setFailed(true);
+    setBusy(false);
+  };
+  const A = H.ai;
+  return (
+    <form className={cn(CARD, "mt-6 space-y-3")} data-testid="message-limits" onSubmit={(event) => {
+      event.preventDefault();
+      void save();
+    }}>
+      <h2 className="t-ui-strong">{A.limits}</h2>
+      <p className="t-ui max-w-[68ch] text-app-text-2">{A.scope}</p>
+      <Row label={A.requests}>
+        <Input aria-label={A.requests} className="num max-w-32" inputMode="numeric" disabled={busy}
+          value={count} placeholder={A.off} aria-invalid={badCount} onChange={(event) => setRequests(event.target.value)} />
+        {badCount ? <p role="alert" className="t-caption pt-1 text-app-fail">{A.invalidRequests}</p> : null}
+      </Row>
+      <Row label={A.dollars}>
+        <Input aria-label={A.dollars} className="num max-w-32" inputMode="decimal" disabled={busy}
+          value={amount} placeholder={A.off} aria-invalid={badAmount} onChange={(event) => setDollars(event.target.value)} />
+        {badAmount ? <p role="alert" className="t-caption pt-1 text-app-fail">{A.invalidAmount}</p> : null}
+      </Row>
+      <p className="t-caption max-w-[68ch] text-app-text-2">{A.estimate}</p>
+      <p role="status" className="t-caption text-app-text-2">{A.savedLimits(storedRequests, storedDollars)}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" type="submit" disabled={!dirty || busy || badCount || badAmount}>{A.saveLimits}</Button>
+        {dirty ? <>
+          <Button variant="ghost" size="sm" type="button" onClick={reset} disabled={busy}>{A.revert}</Button>
+          <span className="t-caption text-app-warn">{A.unsaved}</span>
+        </> : null}
+      </div>
+      {failed && error ? <ApiErrorCard error={error} /> : null}
+    </form>
   );
 }
 

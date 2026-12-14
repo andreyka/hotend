@@ -6,12 +6,21 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
 from build123d import Align, Box, Cylinder, Pos
 from fit_helpers import check_env, resolver
 
 from hotend_engine.checks.fit_pairs import fit_pairs
-from hotend_engine.checks.undeclared import MIN_AREA_MM2, REACH_MM
+from hotend_engine.checks.undeclared import (
+    CONTACT_MM,
+    CURVED_CONTACT_MM,
+    FACING_COS,
+    MIN_AREA_MM2,
+    REACH_MM,
+    _ray_hits,
+    _samples,
+)
 from hotend_fit import cards
 
 BOTTOM = (Align.CENTER, Align.CENTER, Align.MIN)
@@ -130,3 +139,93 @@ def test_without_a_mesh_it_says_that_it_did_not_look():
     (found,) = undeclared(lipped(0.3), mesh=False)
     assert found.status == "skipped" and found.data["parts"] == ["box", "lid"]
     assert "could not be looked for" in found.message
+
+# Independent oracle for the accelerated ray and triangle traversal. Solve
+# origin + t * direction = a + u * (b-a) + v * (c-a) for every candidate,
+# without a bounding box, spatial subdivision or cross-product ray test.
+def _exhaustive_hits(origins, directions, triangles, normals, start):
+    best = np.full(len(origins), np.inf)
+    for (a, b, c), normal in zip(triangles, normals, strict=True):
+        indices = np.flatnonzero(directions @ normal <= FACING_COS)
+        if not len(indices):
+            continue
+        matrix = np.empty((len(indices), 3, 3))
+        matrix[:, :, 0], matrix[:, :, 1], matrix[:, :, 2] = b - a, c - a, -directions[indices]
+        u, v, t = np.linalg.solve(matrix, (origins[indices] - a)[..., None])[..., 0].T
+        inside = (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
+        valid = inside & (start <= t) & (t <= REACH_MM)
+        best[indices[valid]] = np.minimum(best[indices[valid]], t[valid])
+    best[~np.isfinite(best)] = np.nan
+    return best
+
+
+def _check_rays(origins, directions, triangles, start):
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    expected = _exhaustive_hits(origins, directions, triangles, normals, start)
+    actual = _ray_hits(origins, directions, triangles, normals, start)
+    np.testing.assert_allclose(actual, expected, atol=1e-12, rtol=1e-12, equal_nan=True)
+    return actual
+
+
+def test_dense_overlapping_layers_find_the_nearest_facing_triangle_across_splits():
+    # Tilted sheets with a back-facing foreground and holes in the middle
+    # sheet. Many rays can hit both sheets, others miss the mesh entirely.
+    tile = np.array([[[0, 0, 0], [0, 1, 0], [1, 0, 0]],
+                     [[1, 1, 0], [1, 0, 0], [0, 1, 0]]], dtype=float)
+    sheet = np.concatenate([tile + [x, y, 0] for x in range(12) for y in range(12)])
+    sheet[:, :, 2] = 0.007 * sheet[:, :, 0] + 0.003 * sheet[:, :, 1]
+    layers = np.concatenate([sheet[:, ::-1] + [0, 0, 0.05],
+                             sheet[::2] + [0, 0, 0.3], sheet + [0, 0, 0.65]])
+    rng = np.random.default_rng(145)
+    rng.shuffle(layers)
+    origins = rng.uniform(-1, 13, (512, 3))
+    origins[:, 2] = 0
+    directions = rng.uniform(-0.5, 0.5, origins.shape)
+    directions[:, 2] = 1
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    hits = _check_rays(origins, directions, layers, -CURVED_CONTACT_MM)
+    assert np.any(np.isnan(hits)) and np.any(hits < 0.55) and np.any(hits > 0.6)
+    assert np.nanmin(hits) >= 0.3
+
+
+@pytest.mark.parametrize("scale", [0.001, 1.0, 10_000.0])
+def test_ray_boxes_preserve_edge_tolerance_at_different_scales(scale):
+    triangle = scale * np.array([[[0, 0, 0], [0, 1, 0], [1, 0, 0]]], dtype=float)
+    xy = np.array([[0, 0], [-0.5e-9, 0.25], [-1.5e-9, 0.25],
+                   [0.5, 0.5 + 0.5e-9], [0.5, 0.5 + 1.5e-9]]) * scale
+    origins = np.column_stack((xy, np.full(len(xy), -0.25)))
+    hits = _check_rays(origins, np.tile([0., 0., 1.], (len(xy), 1)), triangle, -CONTACT_MM)
+    np.testing.assert_allclose(hits, [0.25, 0.25, np.nan, 0.25, np.nan], equal_nan=True)
+
+
+@pytest.mark.parametrize("touch", [CONTACT_MM, CURVED_CONTACT_MM])
+def test_ray_segment_includes_backward_contact_and_forward_reach_endpoints(touch):
+    triangle = np.array([[[0, 0, 0], [0, 1, 0], [1, 0, 0]]], dtype=float)
+    distances = [-touch - 1e-7, -touch, -touch / 2, 0, REACH_MM, REACH_MM + 1e-7]
+    origins = np.array([[0.2, 0.2, -t] for t in distances])
+    directions = np.tile([0., 0., 1.], (len(origins), 1))
+    hits = _check_rays(origins, directions, triangle, -touch)
+    np.testing.assert_allclose(hits, [np.nan, -touch, -touch / 2, 0, REACH_MM, np.nan],
+                               equal_nan=True)
+
+
+def test_grouped_subdivisions_preserve_each_clipped_triangle_and_its_area():
+    # Different grid sizes, with two non-adjacent triangles sharing a grid.
+    sizes = (2.0, 0.3, 2.0, 1.0)
+    triangles = np.array([[[0, 0, i], [s, 0, i], [0, s, i]] for i, s in enumerate(sizes)])
+    low, high = np.array([0, 0, 0]), np.array([1.1, 1.3, 3])
+    points, owners, weights = _samples(triangles, low, high, 0.5)
+    for i, s in enumerate(sizes):
+        n = math.ceil(math.sqrt(2) * s / 0.5)
+        expected = []
+        for x in range(n):
+            for y in range(n - x):
+                for offset in (1 / 3, 2 / 3):
+                    if x + y + 2 * offset > n:
+                        continue
+                    point = ((x + offset) * s / n, (y + offset) * s / n, i)
+                    if np.all(point <= high):
+                        expected.append(point)
+        np.testing.assert_allclose(sorted(map(tuple, points[owners == i])), sorted(expected))
+        np.testing.assert_allclose(weights[owners == i], 0.5 * (s / n) ** 2)

@@ -271,6 +271,48 @@ describe("Set up Hotend", () => {
     expect(screen.getByTestId("work-limit-note").textContent).toContain("100 AI requests per message");
   });
 
+  it("keeps older settings unlimited until saved and stores request totals and USD as integer cents", async () => {
+    const { client, calls } = await firstStart();
+    const oldSettings = await client.settings_get();
+    Reflect.deleteProperty(oldSettings, "max_message_requests");
+    Reflect.deleteProperty(oldSettings, "max_message_cents");
+    await open(client);
+    await saveAiKey();
+    await act(async () => {
+      window.location.hash = "#/settings/ai";
+      await settled();
+      await settled();
+    });
+    expect(screen.getByTestId("message-limits").textContent).toContain("only for Anthropic models");
+    const amount = screen.getByLabelText<HTMLInputElement>(H.ai.dollars);
+    const count = screen.getByLabelText<HTMLInputElement>(H.ai.requests);
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: H.ai.saveLimits });
+    const saves = calls.settings_set.mock.calls.length;
+    expect([count.value, amount.value, save.disabled]).toEqual(["", "", true]);
+    const enter = (input: HTMLInputElement, value: string) => fireEvent.change(input, { target: { value } });
+    for (const invalid of ["0", "-1", "1.2", "1001", "1e2"]) {
+      enter(count, invalid);
+      expect(save.disabled).toBe(true);
+    }
+    enter(count, "1000");
+    for (const invalid of ["0", "-0.01", "1.234", "10000.01", "12e1", "1,000.00"]) {
+      enter(amount, invalid);
+      expect(save.disabled).toBe(true);
+    }
+    expect(calls.settings_set).toHaveBeenCalledTimes(saves);
+    enter(amount, "12,34");
+    await click(save);
+    expect(calls.settings_set.mock.calls.at(-1)?.[0]).toMatchObject({ max_message_requests: 1000, max_message_cents: 1234, max_turns: 24 });
+    expect(amount.value).toBe("12.34");
+    enter(amount, "0.01");
+    await click(save);
+    expect(calls.settings_set.mock.calls.at(-1)?.[0]).toMatchObject({ max_message_requests: 1000, max_message_cents: 1 });
+    enter(count, "");
+    enter(amount, "");
+    await click(save);
+    expect(calls.settings_set.mock.calls.at(-1)?.[0]).toMatchObject({ max_message_requests: null, max_message_cents: null });
+  });
+
   it("opens again from Settings, and that changes no setting", async () => {
     const { client, calls } = await firstStart();
     await open(client);

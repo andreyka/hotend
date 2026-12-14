@@ -9,13 +9,19 @@ import { CoreContext, HostProvider } from "@/host/core-context";
 import type { ApiError, BuildReport, ShellEvent } from "@/lib/core";
 import { HotendProvider, useHotend, useHotendStore } from "@/hotend/context";
 import { Sizes } from "@/hotend/inspector/Sizes";
+import { requirementReview, sourceName } from "@/hotend/requirements";
+import { proofOf } from "@/hotend/proof";
 import type { HotendStore } from "@/hotend/store";
 import { S } from "@/hotend/strings";
+import { useStudioUi } from "@/hotend/ui";
 
 import { cableBoxClient, PROJECT, settled, v2 } from "./cable-box";
 import type { FakeClient } from "./fake-client";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useStudioUi.setState({ openSize: undefined });
+});
 
 function Panel({ grab }: { grab(store: HotendStore): void }) {
   const store = useHotendStore();
@@ -93,6 +99,72 @@ describe("a size the maker chooses", () => {
     );
     expect(screen.getByTestId("sizes").textContent).toContain("To measure");
     expect(screen.getByTestId("sizes").textContent).toContain("Your choices");
+  });
+
+  it("keeps requirement evidence and input provenance separate and shows changes after reopening", async () => {
+    const client = cableBoxClient();
+    const store = await open(client);
+    fireEvent.click(screen.getByRole("button", { name: /requirements ·/ }));
+    const inside = screen.getByTestId("requirement-holds_power_strip");
+    expect(inside.textContent).toContain("Needs measurement");
+    expect(inside.textContent).toContain("Inside width · 120 mm · Hotend's guess");
+    expect(inside.textContent).toContain("Height · 40 mm · Design choice");
+    expect(screen.getByTestId("requirement-lid_snaps").textContent).toContain("Try the fit gauge");
+    fireEvent.click(screen.getByRole("button", { name: "Measure Inside depth" }));
+    expect(screen.getByTestId("measure-depth").querySelector("input")).toBe(document.activeElement);
+    await act(async () => {
+      store.getState().setSize("height", 46);
+      await settled();
+      await settled();
+    });
+    const changes = screen.getByTestId("requirement-changes");
+    expect(changes.textContent).toContain("Changes since v2");
+    expect(changes.textContent).toContain("40 mm · Design choice → 46 mm · Design choice");
+    cleanup();
+    await open(client);
+    fireEvent.click(screen.getByRole("button", { name: /requirements ·/ }));
+    expect(screen.getByTestId("requirement-changes").textContent).toContain("46 mm · Design choice");
+  });
+
+  it("tracks a target or evidence change even when a size stays exactly the same", () => {
+    const spec = v2.result.param_specs?.width;
+    if (!spec) throw new Error("missing width");
+    const result = (digest: string, provenance: string) => ({
+      ...v2.result, param_specs: { ...v2.result.param_specs, width: { ...spec, provenance } },
+      checks: (v2.result.checks ?? []).map((check) => check.id !== "contract" ? check :
+        { ...check, data: { ...(check.data as object), target_sha256: digest } }),
+    });
+    const review = requirementReview(result("new", "measured"), [], result("old", "guessed"));
+    expect(review.changes).toContainEqual({ label: "holds power strip", detail: "Target changed" });
+    expect(review.changes).toContainEqual({ label: "Inside width", detail: "120 mm · Hotend's guess → 120 mm · Measured input" });
+    const inside = review.entries.find((entry) => entry.id === "holds_power_strip");
+    expect(inside?.inputs.filter((input) => input.measure).map((input) => input.size.name)).toEqual(["depth"]);
+    expect(sourceName("web", "r1")).toBe("From the web · r1");
+    expect(sourceName("derived")).toBe("Calculated value");
+    expect(sourceName("calibrated")).toBe("From your printer");
+    expect(sourceName("standard")).toBe("Standard part");
+    expect(sourceName("unknown")).toBe("Source not recorded");
+  });
+
+  it("still blocks on a failed motion check", () => {
+    const proof = proofOf({ ...v2.result, checks: [{ id: "motion", status: "fail", severity: "error",
+      message: "The lid hits the enclosure.", part: "lid", data: {} }] });
+    expect(proof.blocking).toBe(1);
+    expect(proof.firstProblem?.title).toContain("lid hits");
+  });
+
+  it("does not accept an unrelated new version as proof of a measurement", async () => {
+    const client = cableBoxClient({ message_send: vi.fn().mockResolvedValue({ run_id: "measurement" }) });
+    const store = await open(client);
+    await act(async () => {
+      await store.getState().sendMessage("I measured width.", { name: "width", value: 120 });
+      await client.parameter_set(PROJECT, PROJECT, "height", 46);
+      store.getState().receive({ channel: "run", run_id: "measurement", project_id: PROJECT, chat_id: PROJECT,
+        event: { kind: "finished", stop_reason: "done", error: null } });
+      await settled();
+      await settled();
+    });
+    expect(screen.getByTestId("not-applied").textContent).toContain("source is still unconfirmed");
   });
 
   it("rebuilds once when a typed value is committed, and shows the new version's value", async () => {

@@ -118,6 +118,7 @@
               "bed_contact",
               "small_features",
               "parts_do_not_intersect",
+              "motion",
               "fit_pairs",
               "parameter_ranges",
               "contract"
@@ -381,7 +382,7 @@
     "name": "snapshot_model"
   },
   {
-    "description": "Read-only. Compare two distinct, complete scripts A and B with the same measured CONTRACT and USE goal. Runs sandbox checks, gives sizes, volumes, warnings and iso and top views when available. No version is saved. Judge fit and access before finish. Submit the chosen script using write_model_code.",
+    "description": "Read-only. Compare two distinct, complete scripts A and B with the same measured CONTRACT and USE goal. Runs sandbox checks, gives sizes, volumes, warnings and iso, top and front views when available. No version is saved. Judge fit and access before finish. Submit the chosen script using write_model_code.",
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

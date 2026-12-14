@@ -159,6 +159,7 @@ fn corrections_keep_targets_passes_and_saved_dimensions() {
         "single_solid_per_part",
         "fits_build_volume",
         "parts_do_not_intersect",
+        "motion",
     ] {
         let mut checked = baseline.clone();
         checked.checks.push(check(id, Some("lid"), "pass"));
@@ -425,4 +426,20 @@ fn at_most_forty_five_answers_start_in_a_day() {
         refused.starts_with("Hotend starts at most 45 answers to the reviewer in 24 hours"),
         "{refused}"
     );
+}
+
+#[test]
+fn only_a_refinement_of_the_original_motion_path_preserves_the_test() {
+    let start = json!({"scope":"sampled_rigid_motion","path":"open","steps":8,
+        "moves":[{"part":"lid","translate":[0,0,20]}]});
+    let mut next = start.clone();
+    next["steps"] = json!(16);
+    assert!(same_travel(&start, &next));
+    for steps in [0, 4, 10] {
+        next["steps"] = json!(steps);
+        assert!(!same_travel(&start, &next));
+    }
+    next["steps"] = json!(8);
+    next["moves"][0]["translate"][2] = json!(2);
+    assert!(!same_travel(&start, &next));
 }

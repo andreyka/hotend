@@ -18,6 +18,7 @@ are not measured again here: the checks of the build measure them on the same so
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections.abc import Callable
 from pathlib import Path
@@ -400,6 +401,30 @@ def read_back(parts: list[NamedPart], job_dir: Path) -> CheckResult:
     write_step(parts, step)
     write_3mf(parts, mesh)
     return judge(parts, step, mesh)
+
+
+def check_export(parts: list[NamedPart], folder: Path, artifacts: dict) -> CheckResult | None:
+    """Read the actual requested files before handoff, including part-only exports.
+
+    A previous full-version readback concerns different bytes. Bind this check to
+    the files the core copies, without claiming to have checked STL geometry.
+    """
+    digests: dict[str, str] = {}
+    for key, kind, check in (("step", "STEP", check_step), ("threemf", "3MF", check_3mf)):
+        if key not in artifacts:
+            continue
+        path = folder / artifacts[key]
+        report = _checked_file(check, kind, parts, path)
+        if report["differences"] or len(report["parts"]) != len(parts):
+            reason = (report["differences"] or [f"{kind}: not all parts were checked"])[0]
+            return CheckResult(CHECK_ID, FAIL, ERROR, f"Export stopped. {reason}.", None,
+                               {"differences": [reason], "could_not_run": "exception" in report})
+        with path.open("rb") as stream:
+            digests[key] = hashlib.file_digest(stream, "sha256").hexdigest()
+    if not digests:
+        return None
+    return CheckResult(CHECK_ID, PASS, ERROR, "The requested CAD files match the selected parts.",
+                       None, {"sha256": digests, "differences": []})
 
 
 def judge(parts: list[NamedPart], step: Path, mesh: Path) -> CheckResult:

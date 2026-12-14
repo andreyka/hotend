@@ -53,6 +53,7 @@ import math
 import numpy as np
 
 from .base import ERROR, FAIL, PASS, SKIPPED, WARN, CheckEnv, CheckResult, round_floats
+from .intersect import boolean_solids as _pocket_solids
 
 # The cuboid is tried this much smaller than asked (mm), so a cavity drawn exactly to size
 # counts as holding it.
@@ -229,29 +230,6 @@ def _cavity_min(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
         f"no {wanted} cuboid fits inside '{part.name}' (something stands in the free space)"
         + (f"; with the other two sizes kept, at most about {hints} fits" if hints else "")
     ), data
-
-
-def _pocket_solids(probe, part, *, common: bool):
-    """The solids of probe intersect part, or probe minus part. An incomplete
-    boolean must never count as an empty intersection or a solid floor."""
-    from build123d import Compound
-    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
-    from OCP.collections import List_TopoDS_Shape
-
-    left, right = List_TopoDS_Shape(), List_TopoDS_Shape()
-    left.Append(probe.wrapped)
-    right.Append(part.wrapped)
-    op = BRepAlgoAPI_Common() if common else BRepAlgoAPI_Cut()
-    op.SetNonDestructive(True)
-    op.SetArguments(left)
-    op.SetTools(right)
-    op.Build()
-    if not op.IsDone() or op.Shape().IsNull():
-        raise RuntimeError("could not measure the pocket on the solid")
-    result = Compound.cast(op.Shape())
-    if not result.is_valid:
-        raise RuntimeError("invalid pocket measurement")
-    return result.solids()
 
 
 def _bore_walls(env: CheckEnv, part):

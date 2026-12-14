@@ -89,9 +89,22 @@ export const H = {
     thinkingLevelNotForModel: "This model does not take this level, so it is not sent and the provider's default applies.",
     thinkingNotForProvider: "Not sent: Hotend sends effort only to Anthropic models. This provider uses its own default.",
     effort: "Work limit",
-    effortUnit: "AI requests per message",
+    effortUnit: "AI requests per designer run",
     effortNote: (requests: number) =>
-      `Hotend can make up to ${requests} AI ${requests === 1 ? "request" : "requests"} per message. One request can lead to several tool steps. More requests can cost more.`,
+      `The designer can make up to ${requests} AI ${requests === 1 ? "request" : "requests"} per message before review. Each fix starts a new designer run. One request can lead to several tool steps.`,
+    limits: "Total per message",
+    scope: "Includes the initial design, automatic reviews and fixes. A manual design review gets a separate allowance. Leave a field blank to turn that limit off.",
+    requests: "Requests",
+    dollars: "Estimated USD",
+    off: "Off",
+    saveLimits: "Save limits",
+    unsaved: "Unsaved changes",
+    revert: "Reset fields",
+    savedLimits: (requests: string, dollars: string) =>
+      `Saved limits · requests ${requests || "off"} · estimated USD ${dollars || "off"}`,
+    invalidRequests: "Enter a whole number from 1 to 1000.",
+    invalidAmount: "Enter $0.01 to $10,000.00 with up to two decimal places, without thousands separators.",
+    estimate: "The USD limit works only for Anthropic models with prices bundled in Hotend. It blocks unpriced requests. Before each attempt, Hotend reserves an estimate for model tokens using request bytes and maximum output, without cache discounts. Your bill may differ. Tool fees, taxes, camera checks and other services are excluded.",
     sends: (provider: string) =>
       `Hotend sends your messages, the model's code, what Hotend's tools answer (checks, measurements, print settings, slices, what the code prints) and pictures of the part to ${provider}, using your key. With web research on, search words and page addresses also go to the search service you chose. If you set up a printer, its status is read over your network.`,
     sendsOllama:

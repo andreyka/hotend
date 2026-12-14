@@ -504,6 +504,14 @@ pub(crate) fn from_stored(mut value: serde_json::Value) -> Result<Settings, serd
 /// Keep the settings wire format stable. On downgrade older readers see sharing off.
 pub(crate) fn for_storage(settings: &Settings) -> serde_json::Value {
     let mut value = serde_json::json!(settings);
+    // Preserve compatibility with older readers while these controls are off.
+    if let Some(map) = value.as_object_mut() {
+        for key in ["max_message_requests", "max_message_cents"] {
+            if map[key].is_null() {
+                map.remove(key);
+            }
+        }
+    }
     value["camera"]["stills_opt_in"] =
         serde_json::json!(settings.camera.enabled && settings.camera.ai_check);
     value["camera"]["ai_check"] = serde_json::Value::Bool(false);
@@ -531,6 +539,10 @@ pub struct Settings {
     pub effort: Effort,
     /// Most model turns one message may use.
     pub max_turns: u32,
+    /// Model HTTP requests shared by one message and all its automatic reviews and fixes.
+    pub max_message_requests: Option<u32>,
+    /// Estimated model token reservations, in US cents, for that same group of runs.
+    pub max_message_cents: Option<u32>,
     /// Slicer programs the user chose, by slicer kind (`bambu-studio`, `prusa-slicer`). A
     /// kind without an entry is looked for in the usual places. Which slicer a slice uses
     /// follows from the printer: each printer profile names its slicer.
@@ -611,6 +623,8 @@ impl Default for Settings {
             plate_type: None,
             effort: Effort::default(),
             max_turns: 24,
+            max_message_requests: None,
+            max_message_cents: None,
             slicer_executables: BTreeMap::new(),
             research: ResearchSettings::default(),
             review: ReviewSettings::default(),
@@ -828,6 +842,18 @@ impl Settings {
         }
         if let Some(provider) = &self.provider {
             provider.validate("provider")?;
+        }
+        if self
+            .max_message_requests
+            .is_some_and(|n| !(1..=1000).contains(&n))
+        {
+            return Err("max_message_requests must be between 1 and 1000".into());
+        }
+        if self
+            .max_message_cents
+            .is_some_and(|n| !(1..=1_000_000).contains(&n))
+        {
+            return Err("max_message_cents must be between 1 and 1000000".into());
         }
         if !(1..=100).contains(&self.max_turns) {
             return Err("max_turns must be between 1 and 100".into());

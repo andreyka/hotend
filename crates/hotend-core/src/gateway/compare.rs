@@ -61,7 +61,14 @@ fn goal(result: &EngineResult) -> Value {
         .iter()
         .map(|device| (&device.id, device.size))
         .collect::<std::collections::BTreeMap<_, _>>();
-    json!([sizes, usage, devices])
+    // A stationary pose or a shorter movement is not the same brief.
+    let travel = result
+        .checks
+        .iter()
+        .filter(|c| c.id == "motion")
+        .map(|c| (c.data["path"].as_str(), &c.data["moves"], &c.data["steps"]))
+        .collect::<Vec<_>>();
+    json!([sizes, usage, devices, travel])
 }
 
 fn assess(result: &EngineResult, conflict: bool) -> Assessment<'_> {
@@ -131,8 +138,8 @@ fn preference(a: &Assessment<'_>, b: &Assessment<'_>) -> &'static str {
     if !a.targets.is_empty() && !b.targets.is_empty() && a.targets != b.targets {
         return "No ranking. Contract targets or their sources differ. Use the same requirements.";
     }
-    if a.excluded.is_none() && b.excluded.is_none() && a.goal != b.goal {
-        return "No ranking. The use or confirmed inputs differ. Compare the same brief.";
+    if a.goal != b.goal && a.excluded.is_none() && b.excluded.is_none() {
+        return "No ranking. The use, travel tests or confirmed inputs differ. Compare the same brief.";
     }
     match (a.excluded, b.excluded) {
         (Some(_), Some(_)) => "Neither candidate qualifies. Fix the reported problems first.",
@@ -200,6 +207,16 @@ fn report(
     for warning in result.warnings.iter().take(2) {
         let _ = writeln!(text, "- warning: {}", quoted_to(warning, 180));
     }
+    for line in crate::review::evidence_limits(result) {
+        let _ = writeln!(text, "- Evidence gap: {line}");
+    }
+    for row in result
+        .checks
+        .iter()
+        .filter(|c| c.id == "motion" && c.status == CheckStatus::Pass)
+    {
+        let _ = writeln!(text, "- Sampled travel: {}", quoted_to(&row.message, 240));
+    }
     for part in result.parts.iter().take(6) {
         let size = |i: usize| part.bbox.max[i] - part.bbox.min[i];
         let _ = writeln!(
@@ -216,6 +233,35 @@ fn report(
         let _ = writeln!(text, "- {} additional parts", result.parts.len() - 6);
     }
     truncate(&text, 3500)
+}
+
+// Views are framed independently. Compare the physical envelopes and the
+// sum of solid volumes, without inferring material, support cost or style.
+fn form_change(a: &EngineResult, b: &EngineResult) -> String {
+    let measures = |result: &EngineResult| {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut volume = 0.0;
+        for part in &result.parts {
+            volume += part.volume;
+            for i in 0..3 {
+                lo[i] = lo[i].min(part.bbox.min[i]);
+                hi[i] = hi[i].max(part.bbox.max[i]);
+            }
+        }
+        [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], volume / 1000.0]
+    };
+    let (a, b) = (measures(a), measures(b));
+    if a.iter().chain(&b).any(|v| !v.is_finite() || *v <= 0.0) {
+        return String::new();
+    }
+    format!(
+        "B minus A in the modelled pose: X {:+.3}, Y {:+.3}, Z {:+.3} mm overall. Sum of solid volumes {:+.3} cm3. Views may have different scales.\n",
+        b[0] - a[0],
+        b[1] - a[1],
+        b[2] - a[2],
+        b[3] - a[3]
+    )
 }
 
 impl Gateway {
@@ -244,11 +290,12 @@ impl Gateway {
             .each_ref()
             .map(|c| assess(&c.result, c.conflict.is_some()));
         let decision = preference(&scores[0], &scores[1]);
+        let change = form_change(&pair[0].result, &pair[1].result);
         detail["candidates"] = json!(pair.each_ref().map(|c| c.result.status.as_str()));
         detail["excluded"] = json!(scores.each_ref().map(|s| s.excluded));
         detail["preference"] = json!(decision);
         let mut out = ToolOutcome::text(format!(
-            "Comparison only. No version saved. {decision}\nCompare questions first, then unresolved USE characteristics, then warnings. Verify both against the maker's brief. Inspect access, seams, edges and proportions before writing the chosen script with write_model_code. No slice or physical fit test."
+            "Comparison only. No version saved. {decision}\n{change}Compare questions first, then unresolved USE characteristics, then warnings. Verify both against the maker's brief. Cite a visible tradeoff for each design. Inspect openings, proportions, silhouette and seams against the brief before saving the choice with write_model_code. No slice or physical fit test."
         ));
         for ((label, candidate), score) in ["A", "B"].into_iter().zip(&pair).zip(&scores) {
             let mut text = report(
@@ -257,7 +304,7 @@ impl Gateway {
                 score,
                 candidate.conflict.as_deref(),
             );
-            if candidate.views.len() != 2 {
+            if candidate.views.len() != 3 {
                 text.push_str("Some views unavailable. Do not infer unseen details.");
             }
             out.content.push(ContentItem::Text { text });
@@ -299,6 +346,13 @@ mod tests {
         let mut second = plate();
         let verdict = |b: &EngineResult| preference(&assess(&first, false), &assess(b, false));
         assert!(verdict(&second).starts_with("Tied"));
+        let mut slide = second.checks[0].clone();
+        slide.id = "motion".into();
+        slide.data =
+            json!({"path":"out", "steps":10, "moves":[{"part":"holder","translate":[25,0,0]}]});
+        second.checks.push(slide);
+        assert!(verdict(&second).starts_with("No ranking"));
+        second.checks.pop();
         second.warnings.push("check edge".into());
         assert!(verdict(&second).starts_with("A has fewer"));
         second.use_brief.as_mut().unwrap().purpose = Some("an easier goal".into());

@@ -37,6 +37,31 @@ async function openDesign(page: Page, bridge: Bridge, projectId: string) {
   await expect(page.getByTestId("viewport-host")).toHaveAttribute("data-parts", "2", { timeout: MINUTE });
 }
 
+test("Requirements follows the saved parent, measurement and remaining question after a reload", async ({ page, bridge, violations }) => {
+  void violations;
+  const projectId = await buildCableBox(bridge);
+  // Same width, now backed by a measurement. A numeric comparison alone misses this change.
+  const code = readFileSync(MODEL, "utf8").replace('"Inside width", "provenance": "guessed"', '"Inside width", "provenance": "measured"');
+  const report = await invoke<{ version: { number: number } | null }>(bridge, "model_build", {
+    projectId, chatId: projectId, code, params: {}, note: "The inside width was measured",
+  });
+  expect(report.version?.number).toBe(2);
+  await openDesign(page, bridge, projectId);
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    const requirements = page.getByTestId("requirements");
+    await requirements.getByRole("button").first().click();
+    await expect(requirements.getByTestId("requirement-changes")).toContainText("120 mm · Hotend's guess → 120 mm · Measured input");
+    const inside = requirements.getByTestId("requirement-holds_power_strip");
+    await expect(inside).toContainText("Inside width · 120 mm · Measured input");
+    await expect(page.getByTestId("measure-width")).toHaveCount(0);
+    await inside.getByRole("button", { name: "Measure Inside depth" }).click();
+    await expect(page.getByTestId("measure-depth").locator("input").first()).toBeFocused();
+    await inside.getByRole("button", { name: "Review holds power strip in Proof" }).click();
+    await expect(page.locator('[data-key="contract:holds_power_strip"] button').first()).toBeFocused();
+  }
+});
+
 test("Prepare opens the measurement it names without starting a slice", async ({ page, bridge, violations }) => {
   void violations;
   const projectId = await buildCableBox(bridge);

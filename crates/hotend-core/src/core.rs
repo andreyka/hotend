@@ -230,6 +230,14 @@ pub struct CoreConfig {
     pub review_fix_rounds: Option<u32>,
 }
 
+/// Only the spending limits and the target environment carry into a correction.
+/// Maker permissions, tools and pending edits never do.
+#[derive(Clone)]
+struct MessageScope {
+    budget: Arc<crate::egress::MessageBudget>,
+    export_target: Option<String>,
+}
+
 /// Who a message to the designer is from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Voice {
@@ -3921,15 +3929,8 @@ impl Core {
         answers: Option<&str>,
         attachments: &[crate::chat_pictures::Chosen],
     ) -> Result<MessageRun, CoreError> {
-        self.send(
-            project_id,
-            chat_id,
-            text,
-            answers,
-            attachments,
-            Voice::Maker,
-        )
-        .await
+        self.send(project_id, chat_id, text, answers, attachments, None)
+            .await
     }
 
     /// [`Core::message_send_with`] for a message of the maker, or of Hotend for the reviewer
@@ -3943,8 +3944,13 @@ impl Core {
         text: &str,
         answers: Option<&str>,
         attachments: &[crate::chat_pictures::Chosen],
-        voice: Voice,
+        cycle: Option<MessageScope>,
     ) -> Result<MessageRun, CoreError> {
+        let voice = if cycle.is_some() {
+            Voice::Reviewer
+        } else {
+            Voice::Maker
+        };
         // The person's wait starts here: settings, the grant, the history and starting the
         // agent are part of the run's time.
         let wait_started = std::time::Instant::now();
@@ -4031,7 +4037,11 @@ impl Core {
             search,
             text,
         )?;
-        let design = if voice == Voice::Maker {
+        let scope = cycle.unwrap_or_else(|| MessageScope {
+            budget: crate::egress::MessageBudget::new(&settings),
+            export_target: crate::modeling::DesignTurn::target(text),
+        });
+        let mut design = if voice == Voice::Maker {
             crate::modeling::DesignTurn::for_maker(text)
                 .with_pending(inner.store.pending_measurements(&project.id, &chat.id)?)
         } else {
@@ -4048,6 +4058,8 @@ impl Core {
                 Some(settings.effort),
             )
             .await?;
+        design.export_target.clone_from(&scope.export_target);
+        inner.egress.bind_budget(&run_id, scope.budget.clone())?;
         // From here on the run may carry a picture of the project only if this message put
         // it there.
         inner.egress.grant_pictures(&run_id, pictures.grant.clone());
@@ -4505,6 +4517,7 @@ impl Core {
             {
                 usage["partial_usage"] = counts;
             }
+            scope.budget.audit(&mut usage);
             let _ = store.audit(NewAudit {
                 project_id: Some(project_id.clone()),
                 run_id: Some(id.clone()),
@@ -4525,7 +4538,7 @@ impl Core {
             let cycle = weak
                 .upgrade()
                 .filter(|_| done && voice == Voice::Maker)
-                .and_then(|inner| inner.cycle_after(&project_id, &chat_id, version_before));
+                .and_then(|inner| inner.cycle_after(&project_id, &chat_id, version_before, scope));
             if let Some(inner) = weak.upgrade() {
                 inner.runs().remove(&id);
             }
@@ -4600,7 +4613,7 @@ fn design_note(
         if value != spec.default
             || matches!(
                 spec.provenance.as_str(),
-                "measured" | "calibrated" | "standard"
+                "measured" | "calibrated" | "standard" | "guessed"
             )
         {
             facts.push(fact);
@@ -4620,6 +4633,12 @@ fn design_note(
                 Some(format!("{name} ({kind}) {target}"))
             }),
     );
+    for row in result.checks.iter().filter(|c| c.id == "motion").take(4) {
+        if let (Some(name), Some(steps)) = (row.data["path"].as_str(), row.data["steps"].as_u64()) {
+            let moves = crate::review::motion_moves(&row.data).join(", ");
+            facts.push(format!("MOTION path {name} ({steps} intervals) {moves}"));
+        }
+    }
     facts.extend(defaults);
     if facts.is_empty() {
         return None;

@@ -8,7 +8,7 @@ Guarantees:
 - Every failure caused by the script is a ModelError with the line in the script and a
   traceback that contains only the script's own frames.
 - What the script prints is captured and returned, never written to the worker's stdout.
-- `CONTRACT`, `ASSEMBLY`, `PRINT`, `TEST_PIECES` and `USE`, when a script has them, are read
+- `CONTRACT`, `ASSEMBLY`, `MOTION`, `PRINT`, `TEST_PIECES` and `USE`, when a script has them, are read
   the same way as `PARAMS` (literals, never executed) and validated strictly against
   `hotend_fit.contract` before any of the script runs; a declaration that does not validate
   is a ModelError that names the bad field. `check_declared_parts` then holds them against
@@ -71,6 +71,7 @@ class LoadedModel:
     # Validated declarations (hotend_fit.contract objects), None when the script has none.
     contract: Any = None
     assembly: Any = None
+    motion: Any = None
     print_hints: Any = None
     test_pieces: Any = None
     use: Any = None
@@ -303,6 +304,7 @@ def load_model(path: Path) -> LoadedModel:
 _DECLARATIONS = {
     "CONTRACT": ("contract", "ContractError", "parse_contract"),
     "ASSEMBLY": ("assembly", "AssemblyError", "parse_assembly"),
+    "MOTION": ("motion", "MotionError", "parse_motion"),
     "PRINT": ("print_hints", "PrintError", "parse_print"),
     "TEST_PIECES": ("test_pieces", "TestPiecesError", "parse_test_pieces"),
     "USE": ("use", "UseError", "parse_use"),
@@ -310,7 +312,7 @@ _DECLARATIONS = {
 
 
 def _load_declarations(model: LoadedModel, tree: ast.Module) -> None:
-    """Read CONTRACT, ASSEMBLY, PRINT, TEST_PIECES and USE from the source as literals and
+    """Read CONTRACT, ASSEMBLY, MOTION, PRINT, TEST_PIECES and USE from the source as literals and
     validate them."""
     for name, (attribute, error_type, parser) in _DECLARATIONS.items():
         nodes = [
@@ -326,6 +328,18 @@ def _load_declarations(model: LoadedModel, tree: ast.Module) -> None:
             raise _rule_error(model, error_type, f"{name} is assigned more than once",
                               nodes[1].lineno)
         node = nodes[0]
+        if name == "MOTION":
+            # literal_eval silently keeps only the last duplicate key. A path
+            # must describe the same motion a reader sees in the script.
+            for item in ast.walk(node):
+                if isinstance(item, ast.Set):
+                    raise _rule_error(model, error_type, "MOTION needs ordered lists", item.lineno)
+                if isinstance(item, ast.Dict):
+                    keys = [k.value for k in item.keys
+                            if isinstance(k, ast.Constant) and isinstance(k.value, str)]
+                    if len(set(keys)) != len(item.keys):
+                        raise _rule_error(model, error_type, "MOTION needs unique text keys",
+                                          item.lineno)
         try:
             literal = ast.literal_eval(node.value) if node.value is not None else None
         except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
@@ -485,11 +499,12 @@ def check_use_required(model: LoadedModel, family: str) -> None:
 
 
 def check_declared_parts(model: LoadedModel, part_names: list[str]) -> None:
-    """Raise ModelError when CONTRACT, ASSEMBLY, PRINT or TEST_PIECES names a part `build`
+    """Raise ModelError when CONTRACT, ASSEMBLY, MOTION, PRINT or TEST_PIECES names a part `build`
     did not return."""
     declared = (
         ("CONTRACT", "ContractError", model.contract.parts if model.contract else ()),
         ("ASSEMBLY", "AssemblyError", model.assembly.parts_named() if model.assembly else ()),
+        ("MOTION", "MotionError", model.motion.parts_named() if model.motion else ()),
         ("PRINT", "PrintError", tuple(model.print_hints.parts) if model.print_hints else ()),
         ("TEST_PIECES", "TestPiecesError",
          tuple(piece.part for piece in model.test_pieces.pieces.values())

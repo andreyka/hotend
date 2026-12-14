@@ -6,6 +6,7 @@ is a good file changed in one place, and is then held against the unchanged desi
 
 from __future__ import annotations
 
+import hashlib
 import re
 import zipfile
 
@@ -68,6 +69,39 @@ def row(design, step, mesh):
 
 
 # --- files that match -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("key", "kind"), [("step", "step"), ("threemf", "3mf")])
+def test_export_checks_selected_bytes_and_rejects_shifted_holes(tmp_path, key, kind):
+    from hotend_engine.export import export_formats
+
+    selected = [plate()]
+    artifacts, _ = export_formats(selected, (kind,), tmp_path)
+    row = readback.check_export(selected, tmp_path, artifacts)
+    assert row.status == "pass"
+    path = tmp_path / artifacts[key]
+    assert row.data["sha256"] == {key: hashlib.sha256(path.read_bytes()).hexdigest()}
+    export_formats([plate(hole_at=(10, 5))], (kind,), tmp_path)
+    assert readback.check_export(selected, tmp_path, artifacts).status == "fail"
+    path.write_bytes(b"incomplete")
+    assert readback.check_export(selected, tmp_path, artifacts).status == "fail"
+
+
+def test_export_with_a_silent_writer_error_offers_no_files(tmp_path, design, monkeypatch):
+    from types import SimpleNamespace
+
+    from hotend_engine import export
+    from hotend_engine.parts import save_parts
+    from hotend_engine.worker import run_export
+
+    save_parts(design, tmp_path)
+    monkeypatch.setattr(export, "write_step", lambda _, path: write_step([lid()], path))
+    request = SimpleNamespace(formats=("step", "3mf", "stl"), parts=None)
+    result = run_export(request, tmp_path, {})
+    assert result["status"] == "check_error"
+    assert not result["artifacts"]
+    assert result["checks"][0]["status"] == "fail"
+    assert "STEP" in result["checks"][0]["message"]
 
 
 def test_good_files_match_and_say_what_they_hold(tmp_path, design):

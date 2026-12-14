@@ -670,9 +670,13 @@ async fn run_loop(
                              "attachments": request.pictures.attachments},
             "tools": context.gateway.tool_specs_for_session(&context.session),
             "budget": {"max_turns": request.max_turns,
+                       "wall_seconds": context.limits.wall_seconds,
                        "max_output_tokens": request.max_output_tokens},
         }
     });
+    if let Some(target) = &request.design.export_target {
+        run_message["params"]["export_target"] = json!(target);
+    }
     if request.fix {
         // Automatic review owns its own bounded repair and rollback cycle.
         run_message["params"]["review_fix"] = json!(true);

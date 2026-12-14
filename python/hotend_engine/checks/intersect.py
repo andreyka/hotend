@@ -16,6 +16,29 @@ from .base import ERROR, FAIL, PASS, SKIPPED, CheckEnv, CheckResult, round_float
 OVERLAP_TOLERANCE_MM3 = 1e-3
 
 
+def boolean_solids(probe, part, *, common: bool):
+    """The solids of probe intersect part, or probe minus part. An incomplete
+    boolean must never count as an empty intersection or a solid floor."""
+    from build123d import Compound
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
+    from OCP.collections import List_TopoDS_Shape
+
+    left, right = List_TopoDS_Shape(), List_TopoDS_Shape()
+    left.Append(probe.wrapped)
+    right.Append(part.wrapped)
+    op = BRepAlgoAPI_Common() if common else BRepAlgoAPI_Cut()
+    op.SetNonDestructive(True)
+    op.SetArguments(left)
+    op.SetTools(right)
+    op.Build()
+    if not op.IsDone() or op.Shape().IsNull():
+        raise RuntimeError("incomplete solid boolean")
+    result = Compound.cast(op.Shape())
+    if not result.is_valid:
+        raise RuntimeError("invalid solid boolean")
+    return result.solids()
+
+
 def _boxes_overlap(a, b) -> bool:
     return all(
         lo_a <= hi_b + 1e-6 and lo_b <= hi_a + 1e-6
@@ -72,18 +95,23 @@ def parts_do_not_intersect(env: CheckEnv) -> CheckResult:
             "The version is held back until the check runs. This is a fault in Hotend, not a verdict on the model: changing the model and building again may get past it.",
             None, {**data, "could_not_run": True},
         )
+    motion_note = (
+        " See the separate sampled motion check."
+        if env.motion is not None and (env.options.only is None or "motion" in env.options.only)
+        else " Motion is unverified."
+    )
     if intended:
         pair = intended[0]["parts"]
         return CheckResult(
             "parts_do_not_intersect", PASS, ERROR,
             f"No two parts overlap beyond the interference their joints intend ('{pair[0]}' "
             f"and '{pair[1]}' share {intended[0]['volume']:.2f} mm3 of an interference fit). "
-            "Only the modelled position was checked. Motion is unverified.",
+            "Only the modelled position was checked." + motion_note,
             None, data,
         )
     return CheckResult(
         "parts_do_not_intersect", PASS, ERROR,
-        "No two parts overlap in the modelled position. Motion is unverified.", None, data
+        "No two parts overlap in the modelled position." + motion_note, None, data
     )
 
 

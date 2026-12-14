@@ -140,7 +140,7 @@ impl Core {
         run_id: &str,
     ) -> Result<DesignReview, CoreError> {
         let (record, brief) = self
-            .review_version(project_id, version, run_id, &[], false)
+            .review_version(project_id, version, run_id, &[], None)
             .await?;
         Ok(DesignReview::of(&record, brief.as_deref()))
     }
@@ -155,7 +155,7 @@ impl Core {
         version: u32,
         run_id: &str,
         earlier: &[review::EarlierRound],
-        in_cycle: bool,
+        cycle_budget: Option<std::sync::Arc<crate::egress::MessageBudget>>,
     ) -> Result<(ReviewRecord, Option<Box<crate::engine::UseBrief>>), CoreError> {
         let inner = &self.inner;
         if !is_valid_id(run_id)
@@ -225,6 +225,7 @@ impl Core {
         // Held for the whole review, in the reviewed version's chat: no message runs in this
         // project meanwhile, and the active chat does not change.
         let chat_id = inner.store.version_chat(&project_id, version)?;
+        let in_cycle = cycle_budget.is_some();
         let voice = if in_cycle {
             super::Voice::Reviewer
         } else {
@@ -272,6 +273,8 @@ impl Core {
                 Some(Effort::Medium),
             )
             .await?;
+        let budget = cycle_budget.unwrap_or_else(|| crate::egress::MessageBudget::new(&settings));
+        inner.egress.bind_budget(&run_id, budget.clone())?;
         let (max_tokens, thinking_level) = review::limits_of(provider.kind, &provider.model);
         let request = RunRequest {
             run_id: run_id.clone(),
@@ -358,6 +361,7 @@ impl Core {
         };
         usage["llm_requests"] = json!(totals.requests);
         usage["refused_requests"] = json!(totals.refused);
+        budget.audit(&mut usage);
         let record = ReviewRecord {
             version,
             provider: provider.kind.as_str().to_owned(),

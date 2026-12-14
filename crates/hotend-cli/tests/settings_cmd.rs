@@ -163,3 +163,21 @@ fn a_bad_hand_off_folder_changes_nothing_else_named_with_it() {
     assert_eq!(after["slicer_executables"], before["slicer_executables"]);
     assert_ne!(after["max_turns"], serde_json::json!(7));
 }
+
+#[test]
+fn model_limits_are_optional_persistent_and_can_be_cleared_independently() {
+    let tmp = tempfile::tempdir().unwrap();
+    let set = |args: &[&str]| {
+        let command = [&["settings", "set", "--json"][..], args].concat();
+        let output = hotend(tmp.path(), &command);
+        assert!(output.status.success(), "{}", text(&output));
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let first = set(&["--max-message-requests", "8", "--max-message-cents", "250"]);
+    assert_eq!(first["max_message_requests"], 8);
+    assert_eq!(first["max_message_cents"], 250);
+    let next = set(&["--max-message-requests", "0"]);
+    assert!(next["max_message_requests"].is_null());
+    assert_eq!(next["max_message_cents"], 250);
+    assert!(set(&["--max-message-cents", "0"])["max_message_cents"].is_null());
+}

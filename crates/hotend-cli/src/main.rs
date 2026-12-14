@@ -578,6 +578,28 @@ enum SettingsCommand {
     },
 }
 
+#[derive(Debug, Args)]
+struct MessageLimits {
+    /// Save a shared model request limit including automatic reviews and fixes. 0 clears it.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(0..=1000))]
+    max_message_requests: Option<u32>,
+    /// Save a token reservation limit in US cents, including automatic review and fixes.
+    /// Requires known model pricing. Excludes web fees. 0 clears it.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(0..=1_000_000))]
+    max_message_cents: Option<u32>,
+}
+
+impl MessageLimits {
+    fn apply(self, settings: &mut hotend_core::Settings) {
+        if let Some(n) = self.max_message_requests {
+            settings.max_message_requests = (n != 0).then_some(n);
+        }
+        if let Some(n) = self.max_message_cents {
+            settings.max_message_cents = (n != 0).then_some(n);
+        }
+    }
+}
+
 /// What `settings set` changes.
 #[derive(Debug, Args)]
 struct SettingsSet {
@@ -619,6 +641,8 @@ struct SettingsSet {
     /// Most model turns one message may use.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
     max_turns: Option<u32>,
+    #[command(flatten)]
+    message_limits: MessageLimits,
     /// The design reviewer, when it is not the designer's own model: its provider. The
     /// reviewer's provider receives your messages, design checks, measured and estimated
     /// dimensions, and model images.
@@ -850,6 +874,8 @@ struct ChatArgs {
     /// Most model turns this message may use.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
     max_turns: Option<u32>,
+    #[command(flatten)]
+    message_limits: MessageLimits,
     /// Run desktop review after a new design. 0 reports only, 1–5 allow fixes.
     /// Sends design context to the configured reviewer and may incur charges.
     #[arg(long, value_parser = clap::value_parser!(u32).range(0..=5), conflicts_with = "script")]

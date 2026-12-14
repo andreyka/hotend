@@ -63,6 +63,8 @@ def test_measure(ops, builds):
 def test_export_all_formats(ops):
     job = ops["export_all"]
     result = _ok(job)
+    assert result["checks"][0]["status"] == "pass"
+    assert set(result["checks"][0]["data"]["sha256"]) == {"step", "threemf"}
     assert result["artifacts"] == {
         "step": "export/model.step",
         "threemf": "export/model.3mf",

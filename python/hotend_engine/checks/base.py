@@ -62,6 +62,7 @@ class CheckEnv:
     pocket_cache: Any = field(default=None, repr=False)
     # The model's validated declarations (hotend_fit.contract objects) and its PARAMS.
     contract: Any = None
+    motion: Any = None
     print_hints: Any = None
     param_specs: dict = field(default_factory=dict)
     # The values the version was built with (PARAMS merged with the request's), by name.

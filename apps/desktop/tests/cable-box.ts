@@ -50,6 +50,8 @@ export function cableBoxClient(answers: Partial<CoreClient> = {}): FakeClient {
         printer_id: "bambu-x2d",
         material: { id: "pla-basic", family: "PLA" },
         max_turns: 24,
+        max_message_requests: null,
+        max_message_cents: null,
         slicer_executables: {},
         plate_type: null,
         nozzle_diameter_mm: null,

@@ -1368,3 +1368,24 @@ async fn maker_dimensions_survive_new_messages_and_failed_drafts() {
         7.0
     );
 }
+
+#[tokio::test]
+async fn automatic_review_shares_the_designers_message_limit() {
+    let Some(mut fx) = fixture(
+        "automatic_review_shares_the_designers_message_limit",
+        |settings| {
+            settings.max_message_requests = Some(2);
+        },
+    )
+    .await
+    else {
+        return;
+    };
+    designs(&fx.upstream, "toolu_plate", &plate("4"), "A plate.");
+    fx.maker_says("make a plate").await;
+    let summary = fx.end().await;
+    assert_eq!(fx.requests().len(), 2);
+    assert_eq!(summary.end, "review_failed", "{summary:?}");
+    assert!(summary.sentence.contains("message budget"), "{summary:?}");
+    assert_eq!(fx.current(), 1);
+}

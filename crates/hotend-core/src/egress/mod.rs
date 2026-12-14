@@ -32,6 +32,8 @@
 //! - The credential never appears in an event, an error or the audit log, and it is
 //!   scrubbed from the response body should an upstream echo it.
 
+mod budget;
+pub(crate) use budget::MessageBudget;
 pub mod effort;
 pub mod pictures;
 pub mod providers;
@@ -215,6 +217,7 @@ struct RunModel<'a> {
 }
 
 struct RunState {
+    budget: Option<Arc<MessageBudget>>,
     provider: ProviderKind,
     /// The only model the run may ask for.
     model: String,
@@ -411,6 +414,7 @@ impl Egress {
         self.runs().insert(
             run_id.to_owned(),
             RunState {
+                budget: None,
                 provider,
                 model: model.to_owned(),
                 effort,
@@ -432,6 +436,18 @@ impl Egress {
             base_url: rule.sdk_base_url,
             max_output_tokens: self.limits.max_output_tokens,
         })
+    }
+
+    /// Attach before handing out the grant. A closed run cannot silently lose its limit.
+    pub(crate) fn bind_budget(
+        &self,
+        run_id: &str,
+        budget: Arc<MessageBudget>,
+    ) -> Result<(), EgressError> {
+        let mut runs = self.runs();
+        let run = runs.get_mut(run_id).ok_or(EgressError::NotAuthorised)?;
+        run.budget = Some(budget);
+        Ok(())
     }
 
     /// The most bytes one model request may carry.
@@ -634,8 +650,20 @@ impl Egress {
                 });
             }
             let granted = research.is_some();
-            if let Some(grant) = research.filter(|_| checked.web != [false; 2]) {
-                admit_research(run, &grant, &left)?;
+            let research = research.filter(|_| checked.web != [false; 2]);
+            if let Some(grant) = &research {
+                check_research_slot(run, grant, &left)?;
+            }
+            if let Some(budget) = &run.budget {
+                budget.reserve(
+                    run.provider,
+                    &run.model,
+                    body.len(),
+                    if route.generates { max_tokens } else { Some(0) },
+                )?;
+            }
+            if let Some(grant) = research {
+                run.research_in_flight = true;
                 charge = Some(ResearchCharge {
                     egress: self,
                     run_id: request.run_id.clone(),
@@ -1256,8 +1284,8 @@ fn research_left(run: &RunState, grant: &ResearchGrant) -> [u32; 2] {
 
 /// Lets one request with web tools start, or says why not: one such request at a time.
 /// `allowance` is what the request's entries were written with; it must still hold.
-fn admit_research(
-    run: &mut RunState,
+fn check_research_slot(
+    run: &RunState,
     grant: &ResearchGrant,
     allowance: &Allowance,
 ) -> Result<(), EgressError> {
@@ -1268,7 +1296,6 @@ fn admit_research(
                 .to_owned(),
         });
     }
-    run.research_in_flight = true;
     Ok(())
 }
 

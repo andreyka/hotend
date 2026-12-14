@@ -2094,6 +2094,10 @@ export type Settings = {
 	/**  Sent only to Anthropic models documented to accept it; `high` by default. */
 	effort?: Effort,
 	max_turns: number,
+	/**  Model HTTP requests shared by one message and all its automatic reviews and fixes. */
+	max_message_requests: number | null,
+	/**  Estimated model token reservations, in US cents, for that same group of runs. */
+	max_message_cents: number | null,
 	/**  Slicer program per slicer kind. */
 	slicer_executables: { [key in string]: string },
 	/**

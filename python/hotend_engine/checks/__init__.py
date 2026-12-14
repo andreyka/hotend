@@ -13,7 +13,7 @@ the sentence the user reads. The other checks still run.
 the checks every build runs. `OPTIONAL_CHECK_IDS` are run only when the request asks:
 `contract` gives no result at all unless `checks.contract` is set or `checks.only` names it.
 `CONDITIONAL_CHECK_IDS` run in every build but report only when the model has what they
-judge: `reference_fit` gives no result for a model without references or components.
+judge. `motion` applies to MOTION paths and `reference_fit` to references or components.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from .contract import contract
 from .fit_pairs import fit_pairs
 from .intersect import parts_do_not_intersect
 from .min_wall import min_wall
+from .motion import check_motion
 from .orientation import bed_contact, overhangs
 from .reference_fit import reference_fit
 from .small_features import small_features
@@ -56,13 +57,14 @@ _CHECKS: tuple[tuple[str, str, Callable, bool], ...] = (
     ("bed_contact", WARNING, bed_contact, True),
     ("small_features", WARNING, small_features, True),
     ("parts_do_not_intersect", ERROR, parts_do_not_intersect, False),
+    ("motion", ERROR, check_motion, False),
     ("fit_pairs", ERROR, fit_pairs, False),
     ("reference_fit", ERROR, reference_fit, False),
     ("contract", ERROR, contract, False),
     ("parameter_ranges", WARNING, parameter_ranges, False),
 )
 OPTIONAL_CHECK_IDS = ("contract",)
-CONDITIONAL_CHECK_IDS = ("reference_fit",)
+CONDITIONAL_CHECK_IDS = ("reference_fit", "motion")
 CHECK_IDS = tuple(entry[0] for entry in _CHECKS
                   if entry[0] not in OPTIONAL_CHECK_IDS + CONDITIONAL_CHECK_IDS)
 ALL_CHECK_IDS = tuple(entry[0] for entry in _CHECKS)

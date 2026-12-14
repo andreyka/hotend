@@ -339,3 +339,93 @@ def test_the_agent_process_refuses_a_review_in_scripted_mode(tmp_path):
         assert agent.wait() == 2
     assert message["error"]["code"] == -32602
     assert agent.core.llm_requests == []
+
+
+def test_empty_first_answer_gets_one_smaller_attempt_under_the_same_limits():
+    async def scenario():
+        replies = iter([answer(None, "max_tokens", "private thought"),
+                        answer("First draft", "end_turn")])
+        async with in_process(llm=lambda _: next(replies)) as (core, channel):
+            request = run_params(core, "make a vase", budget={"wall_seconds": 900, "max_turns": 2})
+            return await Session(channel, request).run(), core
+
+    result, core = asyncio.run(scenario())
+    assert result["stop_reason"] == "done"
+    assert result["usage"]["requests"] == len(core.llm_requests) == 2
+    assert result["usage"]["input_tokens"] == 15800
+    assert result["usage"]["output_tokens"] == 4200
+    saved = json.dumps(result["history"])
+    assert saved.count("make a vase") == 1 and "private thought" not in saved
+    assert not core.events_of("answer_cut") and not core.violations
+    body = json.loads(base64.b64decode(core.llm_requests[1]["body_b64"]))
+    assert "work in small steps" in json.dumps(body).lower()
+    assert "mechanical designer" in json.dumps(body)
+    first = json.loads(base64.b64decode(core.llm_requests[0]["body_b64"]))
+    assert first["system"] == body["system"]
+    assert "private thought" not in json.dumps(body)
+
+
+@pytest.mark.parametrize(("turns", "seconds", "message", "fix", "expected"), [
+    (1, 1800, "make a vase", False, 1),
+    (3, 60, "make a vase", False, 1),
+    (3, 1800, "make a vase. No retries.", False, 1),
+    (3, 1800, "make a vase. No automatic retries.", False, 1),
+    (3, 1800, "make a vase. Try only once.", False, 1),
+    (3, 1800, "make a vase. One attempt only.", False, 1),
+    (3, 1800, "make a vase", True, 1),
+    (8, 1800, "make a vase", False, 2),
+])
+def test_continuation_never_loops_or_ignores_a_limit(turns, seconds, message, fix, expected):
+    async def scenario():
+        async with in_process(llm=lambda _: answer(None, "max_tokens")) as (core, channel):
+            request = run_params(core, message, review_fix=fix,
+                                 budget={"wall_seconds": seconds, "max_turns": turns})
+            return await Session(channel, request).run(), core
+
+    result, core = asyncio.run(scenario())
+    assert result["stop_reason"] == "error" and result["history"] == []
+    assert len(core.llm_requests) == result["usage"]["requests"] == expected
+    assert len(core.events_of("answer_cut")) == 1 and not core.violations
+
+
+def test_sweep_deadline_uses_observed_build_time_and_leaves_the_saved_design_alone():
+    from hotend_agent.tools import RunClock, ToolProxy
+
+    async def scenario():
+        async with in_process() as (core, channel):
+            clock = RunClock(180)
+            clock.build_seconds = 45
+            proxy = ToolProxy(channel, core.run_id, lambda _: None, clock=clock)
+            large = await proxy.call("sweep_parameters", {"params": [{"name": "height"}]}, "a")
+            small = await proxy.call("sweep_parameters", {
+                "params": [{"name": "height", "values": [42]}]}, "b")
+            return large, small, core
+
+    large, small, core = asyncio.run(scenario())
+    assert "skipped" in large and "Nothing was tested or changed" in large
+    assert "status: ok" in small and "left" in small
+    assert core.tool_calls == [("sweep_parameters", {"params": [{"name": "height", "values": [42]}]})]
+
+
+def test_sweep_timing_distinguishes_explicit_steps_from_shared_endpoint_checks():
+    from hotend_agent.tools import RunClock
+
+    assert RunClock.settings({"params": [{"values": [1]}, {"values": [2]}]}) == 2
+    assert RunClock.settings({"params": [{"from": 0, "to": 3}, {"values": [2]}]}) == 6
+    names = [{"name": "x"}, {"name": "y"}]
+    assert RunClock.settings({"params": names}) == 5
+    assert RunClock.settings({"params": names, "combine": True}) == 4
+    assert RunClock.settings({"params": names * 3, "combine": True}) == 16
+
+
+def test_blocked_continuation_preserves_the_first_requests_usage():
+    async def scenario():
+        replies = iter([answer(None, "max_tokens"), LlmReply(refuse=("denied", "Message budget"))])
+        async with in_process(llm=lambda _: next(replies)) as (core, channel):
+            request = run_params(core, "make a vase", budget={"wall_seconds": 900})
+            return await Session(channel, request).run()
+
+    result = asyncio.run(scenario())
+    assert result["stop_reason"] == "error" and "Message budget" in result["error"]
+    assert result["usage"]["output_tokens"] == 2100
+    assert result["usage"]["input_tokens"] == 7900

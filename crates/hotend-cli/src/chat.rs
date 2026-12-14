@@ -60,6 +60,7 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
     if let Some(max_turns) = args.max_turns {
         settings.max_turns = max_turns;
     }
+    args.message_limits.apply(&mut settings);
     let Some(provider) = settings.provider.clone() else {
         return Err(CliError::setup(
             "no AI provider is chosen yet: add --provider <anthropic|openai|google|openrouter|\

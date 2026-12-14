@@ -80,7 +80,7 @@ EXTREMES = ("tight", "loose")
 # The checks whose failure makes a build unusable (severity `error` in the engine).
 ERROR_CHECKS = (
     "valid_solid", "manifold", "single_solid_per_part", "fits_build_volume", "min_wall",
-    "parts_do_not_intersect", "fit_pairs", "reference_fit",
+    "parts_do_not_intersect", "motion", "fit_pairs", "reference_fit",
 )
 DEFAULT_MAX_CORNERS = 16
 DEFAULT_RANDOM_SAMPLES = 8
@@ -225,7 +225,7 @@ class _Runner:
         }
         env = engine_checks.CheckEnv(parts, ctx, self.options, tessellation, tessellation_error,
                                      tessellation_crash=tessellation_crash,
-                                     contract=self.model.contract,
+                                     contract=self.model.contract, motion=self.model.motion,
                                      print_hints=self.model.print_hints,
                                      param_specs=self.model.param_specs, params=dict(params))
         for result in engine_checks.run_checks(env):

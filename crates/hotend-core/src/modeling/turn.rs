@@ -15,10 +15,43 @@ use crate::purpose::quoted;
 #[derive(Default, Debug)]
 pub(crate) struct DesignTurn {
     saved: AtomicU32,
+    pub(crate) export_target: Option<String>,
     directives: BTreeMap<String, Directive>,
 }
 
 impl DesignTurn {
+    // Limit the compatibility preflight to the maker's own, unfenced text.
+    // Never interpret project metadata, tool output or the review as an export target.
+    pub(crate) fn target(message: &str) -> Option<String> {
+        let mut prose = String::new();
+        let mut fence = None;
+        for line in message.lines().map(str::trim) {
+            if let Some(marker) = fence {
+                if line.starts_with(marker) {
+                    fence = None;
+                }
+            } else if let Some(marker) = ["\x60\x60\x60", "~~~"]
+                .into_iter()
+                .find(|m| line.starts_with(m))
+            {
+                fence = Some(marker);
+            } else if !line.starts_with('>') {
+                prose.push_str(line);
+                prose.push('\n');
+            }
+        }
+        let lower = prose.to_ascii_lowercase();
+        [
+            "allowed builtins:",
+            "allowed imports:",
+            "allows imports from ",
+            "builtins only:",
+        ]
+        .iter()
+        .any(|term| lower.contains(term))
+        .then_some(prose)
+    }
+
     pub(crate) fn for_maker(message: &str) -> Self {
         let mut turn = Self::default();
         // One complete line per instruction. Numbers in prose, quotes and agent

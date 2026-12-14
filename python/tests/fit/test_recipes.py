@@ -64,6 +64,7 @@ QUESTIONS = {
     "side_text": "text on a side face",
     "heat_set_insert": "insert",
     "magnet_pocket": "magnet pocket",
+    "motion_gate": "motion",
     "split_two_parts": "split a part that is too big into two parts",
     "vented_wall": "ventilation slots in a wall",
     "cable_slot": "cable slot",
@@ -76,6 +77,7 @@ QUESTIONS = {
     "knob_d_shaft": "knob for a d shaft",
     "device_stand": "phone stand",
     "spacer_washer": "spacer for a screw",
+    "threaded_pair": "threaded pair",
     "tube_clip": "clip for a tube",
     "device_case": "phone case that grips the phone",
 }
@@ -100,7 +102,7 @@ JOINTS = {
 SINGLE = {"vented_wall": "vent_grid", "port_opening": "port_cutout", "device_case": "spring_lip"}
 # The recipes that take a gap from ctx.fit.clearance without a card: fit_pairs says so.
 UNVERIFIED = {"keyhole_hanger", "magnet_pocket", "cable_slot", "knob_d_shaft", "wall_bracket",
-              "spacer_washer", "tube_clip", "drawer_organiser", "label_recess", "device_stand"}
+              "spacer_washer", "threaded_pair", "tube_clip", "drawer_organiser", "label_recess", "device_stand"}
 # Builds beyond the defaults: the fillet recipe's default radius is refused on purpose, so
 # its fallback runs; with a radius the rim takes, the first fillet does.
 EXTRA = {"fillet_taken": ("fillet_refused", {"radius": 0.5}, "PLA"),
@@ -124,6 +126,8 @@ def run_recipe(root: Path, name: str, recipe: str, params: dict, family: str,
         "checks": {**PRODUCT_CHECKS, "min_wall": max(0.8, 2 * nozzle)},
         "limits": {"wall_seconds": BUILD_LIMIT_S, "max_triangles": 2_000_000},
     }
+    if recipe in ("motion_gate", "threaded_pair"):
+        request["checks"]["require_use"] = True
     (job / "request.json").write_text(json.dumps(request), encoding="utf-8")
     command, env = [*WORKER, str(job)], None
     launcher = sandbox_launcher()
@@ -216,6 +220,11 @@ def test_the_recipe_builds_in_the_worker_and_no_check_fails(built, name, family)
         if c["status"] == "fail"])
     assert [c for c in result["checks"] if c["status"] == "fail"] == []
     assert result["timings"]["total_s"] < BUILD_LIMIT_S and elapsed < BUILD_LIMIT_S
+    if name == "motion_gate":
+        (travel,) = [c for c in result["checks"] if c["id"] == "motion"]
+        assert travel["status"] == "pass"
+        assert travel["data"]["poses_checked"] == 17
+        assert travel["data"]["continuous"] is False
     joints = [c for c in result["checks"] if c["id"] == "fit_pairs"
               and c["data"].get("kind") == "joint"]
     pairs = [c for c in result["checks"] if c["id"] == "fit_pairs"
@@ -536,6 +545,12 @@ def facts_label_recess(parts, p, r):
     assert overlap is None or overlap.volume < 1e-9
 
 
+def facts_motion_gate(parts, p, r):
+    assert size(parts["gate"]) == (p.length, 4, 10)
+    assert inside(parts["gate"], 20, 0, 5)
+    assert inside(parts["stop"], 36, 36, 5)
+
+
 def facts_magnet_pocket(parts, p, r):
     holder = parts["holder"]
     assert size(holder)[0] == pytest.approx(p.magnet_d + 2 * p.rim)
@@ -602,6 +617,21 @@ def facts_teardrop_hole(parts, p, r):
     apex = p.height / 2 + radius / math.sin(math.radians(45.0))
     assert not inside(parts["block"], 0, 0, apex - 0.1)
     assert inside(parts["block"], 0, 0, apex + 0.3)
+
+
+def facts_threaded_pair(parts, p, r):
+    from build123d import Pos
+
+    from hotend_fit.threads import ThreadSpec, check_pair
+
+    fit, = r.issued
+    assert fit.fit_class == "loose"
+    assert parts["rod"].bounding_box().max.X < parts["sleeve"].bounding_box().min.X
+    centre = parts["sleeve"].bounding_box().center()
+    assembled = {**parts, "sleeve": Pos(-centre.X, -centre.Y, 0) * parts["sleeve"]}
+    spec = ThreadSpec(p.major, p.pitch, 2 * p.pitch, 0.225 * p.pitch, 0.225 * p.pitch,
+                      angle=100, starts=p.starts)
+    assert check_pair(assembled, spec, fit, wall=p.wall)["separation"] > 0
 
 
 def facts_tube_clip(parts, p, r):
@@ -685,6 +715,7 @@ def test_measured_facts_of_the_built_recipe(name):
 # The orientation each part is prepared in when its recipe states one (PRINT), as the check
 # results report it: (x, y, z) up.
 PRINTED = {"hinge_pin": {"leaf_a": [1, 0, 0], "leaf_b": [-1, 0, 0]},
+           "threaded_pair": {"rod": [0, 0, 1], "sleeve": [0, 0, 1]},
            "split_two_parts": {"left": [1, 0, 0], "right": [-1, 0, 0]},
            "wall_bracket": {"bracket": [0, 1, 0]}, "device_stand": {"stand": [0, 1, 0]}}
 
@@ -828,7 +859,8 @@ WARNS: dict[str, list[tuple[str, str, str]]] = {
     "box_snap_lid": [ROBUST], "hinge_pin": [ROBUST], "split_two_parts": [ROBUST],
     "cable_slot": [LOOSE], "device_stand": [LOOSE], "drawer_organiser": [LOOSE],
     "keyhole_hanger": [LOOSE], "label_recess": [LOOSE], "magnet_pocket": [LOOSE],
-    "spacer_washer": [LOOSE], "tube_clip": [LOOSE],
+    "motion_gate": [],
+    "spacer_washer": [LOOSE], "threaded_pair": [LOOSE], "tube_clip": [LOOSE],
     "wall_bracket": [LOOSE, ("overhangs", "", "bracket")],
     "fillet_refused": [("small_features", "", "tray")],
     "knob_d_shaft": [LOOSE, ("overhangs", "", "knob")],

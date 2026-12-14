@@ -21,6 +21,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::engine::{CheckResult, CheckStatus, EngineResult, UseBrief};
 use crate::review::{self, EarlierRound, Finding};
@@ -318,6 +319,18 @@ pub fn worse<'a>(before: &[CheckResult], after: &'a [CheckResult]) -> Option<&'a
         .find(|check| check.status == CheckStatus::Fail && !failed_before(check))
 }
 
+// More samples are useful only if every original pose is still covered.
+fn same_travel(old: &Value, new: &Value) -> bool {
+    ["scope", "path", "moves", "overlap_tolerance_mm3"]
+        .iter()
+        .all(|key| old[*key] == new[*key])
+        && match (old["steps"].as_u64(), new["steps"].as_u64()) {
+            (Some(before), Some(after)) => before > 0 && after > 0 && after % before == 0,
+            (None, None) => true,
+            _ => false,
+        }
+}
+
 /// A correction cannot silently lower the target, drop a requirement, or trade a
 /// successful check for an inconclusive one. Count duplicate pairs independently.
 /// Only automatic corrections use this rule. A maker may intentionally change goals.
@@ -347,6 +360,7 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
                 | "single_solid_per_part"
                 | "fits_build_volume"
                 | "parts_do_not_intersect"
+                | "motion"
         );
         if !(required || important && old.status == CheckStatus::Pass) {
             continue;
@@ -355,6 +369,11 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
             !used[i]
                 && old.id == new.id
                 && old.part == new.part
+                && (old.id != "motion" || same_travel(&old.data, &new.data))
+                && (old.id != "reference_fit"
+                    || (old.data["path_clear"] != true || new.data["path_clear"] == true)
+                        && (old.data["clearance_proven"] != true
+                            || new.data["clearance_proven"] == true))
                 && (old.id != "contract" || old.data["provenance"] == new.data["provenance"])
                 && (old.status != CheckStatus::Pass || new.status == CheckStatus::Pass)
                 && (old.data["met"] != true || new.data["met"] == true)

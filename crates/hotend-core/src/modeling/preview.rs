@@ -12,7 +12,7 @@ pub(crate) struct Candidate {
     pub views: Vec<RenderedView>,
 }
 
-const VIEWS: [&str; 2] = ["iso", "top"];
+const VIEWS: [&str; 3] = ["iso", "top", "front"];
 
 impl Modeler {
     pub(crate) async fn preview_pair(
@@ -81,7 +81,7 @@ impl Modeler {
     }
 }
 
-/// Pictures are optional. Read only the two fixed paths, through the same capped
+/// Pictures are optional. Read only the three fixed paths, through the same capped
 /// importer as saved views. Never forward a sandbox-provided filename.
 fn read_preview(job: FinishedJob, conflict: Option<String>) -> Candidate {
     let views = VIEWS

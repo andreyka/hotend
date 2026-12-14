@@ -624,7 +624,7 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         started = time.perf_counter()
         env = checks_module.CheckEnv(
             parts, ctx, request.checks, tessellation, tessellation_error,
-            contract=model.contract, print_hints=model.print_hints,
+            contract=model.contract, motion=model.motion, print_hints=model.print_hints,
             param_specs=model.param_specs, params=dict(params),
             tessellation_crash=tessellation_crash,
         )
@@ -750,7 +750,18 @@ def run_export(request, job_dir: Path, timings: dict) -> dict:
     parts = select_parts(load_parts(job_dir), request.parts)
     started = time.perf_counter()
     result = _base_result("export")
-    result["artifacts"], result["warnings"] = export_formats(parts, request.formats, job_dir)
+    artifacts, notes = export_formats(parts, request.formats, job_dir)
+    result["artifacts"], result["warnings"] = artifacts, notes
+    if "step" in request.formats or "3mf" in request.formats:
+        from .readback import check_export
+
+        row = check_export(parts, job_dir, artifacts)
+        if row is None:
+            raise BadRequest("the requested CAD files were not written")
+        result["checks"] = [row.to_json()]
+        if row.status != "pass":
+            result["status"] = "check_error"
+            result["artifacts"] = {}
     timings["export_s"] = round(time.perf_counter() - started, 3)
     return result
 

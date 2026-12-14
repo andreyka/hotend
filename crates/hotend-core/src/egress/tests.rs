@@ -1559,3 +1559,34 @@ async fn a_run_carries_only_the_pictures_it_was_granted() {
     .unwrap();
     assert!(!f.egress.grant_pictures("closed", PictureGrant::default()));
 }
+
+#[tokio::test]
+async fn message_limit_blocks_the_next_run_before_the_upstream_sees_it() {
+    let f = fixture(EgressLimits::default()).await;
+    let budget = MessageBudget::new(&crate::settings::Settings {
+        max_message_requests: Some(1),
+        ..Default::default()
+    });
+    for run in ["maker", "review", "fix"] {
+        let grant = f
+            .egress
+            .begin_run(run, None, ProviderKind::Anthropic, "m", None)
+            .await
+            .unwrap();
+        f.egress.bind_budget(run, budget.clone()).unwrap();
+        let (response, _) = send(
+            &f.egress,
+            request(run, &grant.token, "/v1/messages", &small_body()),
+        )
+        .await;
+        if run == "maker" {
+            assert!(response.is_ok());
+        } else {
+            assert!(
+                matches!(response, Err(EgressError::Denied { reason }) if reason.contains("Message budget"))
+            );
+        }
+        f.egress.end_run(run);
+    }
+    assert_eq!(f.upstream.seen().len(), 1);
+}

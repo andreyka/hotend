@@ -61,21 +61,29 @@ def _samples(triangles: np.ndarray, low: np.ndarray, high: np.ndarray,
     points, owners, weights = [], [], []
     areas = 0.5 * np.linalg.norm(
         np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]), axis=1)
-    for index, (tri, edge, area) in enumerate(zip(triangles, edges, areas, strict=True)):
-        n = int(min(200, max(1, np.ceil(edge / spacing))))
-        i, j = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
-        keep = i + j < n
-        i, j = i[keep], j[keep]
-        # Centroids of the upright and of the inverted small triangles.
+    # Group by the subdivision count. Detailed curved faces often have thousands of
+    # triangles but only a handful of different grids. Bound temporary point arrays.
+    divisions = np.clip(np.ceil(edges / spacing), 1, 200).astype(int)
+    for n in np.unique(divisions):
+        i, j = np.tril_indices(n)
+        i = n - 1 - i
         up = np.stack([(i + 1 / 3) / n, (j + 1 / 3) / n], axis=1)
-        down_keep = i + j < n - 1
-        down = np.stack([(i[down_keep] + 2 / 3) / n, (j[down_keep] + 2 / 3) / n], axis=1)
+        keep = i + j < n - 1
+        down = np.stack([(i[keep] + 2 / 3) / n, (j[keep] + 2 / 3) / n], axis=1)
         uv = np.concatenate([up, down])
-        found = tri[0] + uv[:, :1] * (tri[1] - tri[0]) + uv[:, 1:] * (tri[2] - tri[0])
-        inside = np.all((found >= low) & (found <= high), axis=1)
-        points.append(found[inside])
-        owners.append(np.full(int(inside.sum()), index))
-        weights.append(np.full(int(inside.sum()), area / (n * n)))
+        indices = np.flatnonzero(divisions == n)
+        chunk = max(1, 65536 // (n * n))
+        for start in range(0, len(indices), chunk):
+            ids = indices[start:start + chunk]
+            tri = triangles[ids]
+            found = (tri[:, None, 0]
+                     + uv[:, :1] * (tri[:, None, 1] - tri[:, None, 0])
+                     + uv[:, 1:] * (tri[:, None, 2] - tri[:, None, 0]))
+            inside = np.all((found >= low) & (found <= high), axis=2)
+            owner = ids[np.nonzero(inside)[0]]
+            points.append(found[inside])
+            owners.append(owner)
+            weights.append(areas[owner] / (n * n))
     if not points:
         return np.zeros((0, 3)), np.zeros(0, dtype=int), np.zeros(0)
     return np.concatenate(points), np.concatenate(owners), np.concatenate(weights)
@@ -85,27 +93,62 @@ def _ray_hits(origins: np.ndarray, directions: np.ndarray, triangles: np.ndarray
               normals: np.ndarray, start: float) -> np.ndarray:
     """For each ray the nearest distance in [start, REACH_MM] at which it meets one of the
     triangles that faces back at it, NaN when it meets none (Moeller-Trumbore)."""
+    best = np.full(len(origins), np.nan)
+    if not len(triangles) or not len(origins):
+        return best
+    # A short segment can meet only triangles in its bounding box. Descend
+    # median splits on triangle centres, retaining the original intersection
+    # and facing tolerances at the leaves. Overlap on a split visits both.
+    a = origins + directions * start
+    b = origins + directions * REACH_MM
+    ray_lo, ray_hi = np.minimum(a, b), np.maximum(a, b)
+    low, high = triangles.min(axis=1), triangles.max(axis=1)
+    pad = 4e-9 * (1.0 + high - low)
+    low -= pad
+    high += pad
+    centres = (low + high) / 2
     edge1 = triangles[:, 1] - triangles[:, 0]
     edge2 = triangles[:, 2] - triangles[:, 0]
-    best = np.full(len(origins), np.nan)
-    for tri0, e1, e2, normal in zip(triangles[:, 0], edge1, edge2, normals, strict=True):
-        facing = directions @ normal <= FACING_COS
-        if not facing.any():
-            continue
-        d, o = directions[facing], origins[facing]
-        p = np.cross(d, e2)
-        det = p @ e1
-        ok = np.abs(det) > 1e-12
-        inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
-        s = o - tri0
-        u = np.einsum("ij,ij->i", s, p) * inv
-        q = np.cross(s, e1)
-        v = np.einsum("ij,ij->i", d, q) * inv
-        t = (q @ e2) * inv
-        hit = ok & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t >= start) & (
-            t <= REACH_MM)
-        index = np.flatnonzero(facing)[hit]
-        best[index] = np.fmin(best[index], t[hit])
+
+    def visit(rays: np.ndarray, faces: np.ndarray) -> None:
+        lo, hi = low[faces].min(axis=0), high[faces].max(axis=0)
+        rays = rays[np.all((ray_lo[rays] <= hi) & (ray_hi[rays] >= lo), axis=1)]
+        if not len(rays):
+            return
+        if len(faces) > 32 and len(rays) * len(faces) > 4096:
+            axis = np.ptp(centres[faces], axis=0).argmax()
+            pivot = len(faces) // 2
+            split = faces[np.argpartition(centres[faces, axis], pivot)]
+            visit(rays, split[:pivot])
+            visit(rays, split[pivot:])
+            return
+        chunk = max(1, 32768 // len(faces))
+        for at in range(0, len(rays), chunk):
+            batch = rays[at:at + chunk]
+            rows, cols = np.nonzero(np.all(
+                (ray_lo[batch, None] <= high[faces]) & (ray_hi[batch, None] >= low[faces]), axis=2))
+            if not len(rows):
+                continue
+            r, f = batch[rows], faces[cols]
+            facing = np.einsum("ij,ij->i", directions[r], normals[f]) <= FACING_COS
+            r, f = r[facing], f[facing]
+            if not len(r):
+                continue
+            d, e1, e2 = directions[r], edge1[f], edge2[f]
+            p = np.cross(d, e2)
+            det = np.einsum("ij,ij->i", p, e1)
+            ok = np.abs(det) > 1e-12
+            inv = 1.0 / np.where(ok, det, 1.0)
+            s = origins[r] - triangles[f, 0]
+            u = np.einsum("ij,ij->i", s, p) * inv
+            q = np.cross(s, e1)
+            v = np.einsum("ij,ij->i", d, q) * inv
+            t = np.einsum("ij,ij->i", q, e2) * inv
+            hit = (ok & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
+                   & (t >= start) & (t <= REACH_MM))
+            np.fmin.at(best, r[hit], t[hit])
+
+    visit(np.arange(len(origins)), np.arange(len(triangles)))
     return best
 
 
@@ -138,7 +181,10 @@ def _pair(a: NamedPart, mesh_a: PartMesh, b: NamedPart, mesh_b: PartMesh, planar
                 break
             face_b = faces_b[ib]
             mask_b = mesh_b.triangle_face == face_b
-            if (normals_a[mask_a] @ normals_b[mask_b].T).min() > FACING_COS:
+            # Avoid a dense, potentially multi-gigabyte matrix on helical faces.
+            # The ray test below also applies this same orientation check.
+            if (mask_a.sum() * mask_b.sum() <= 16384
+                    and (normals_a[mask_a] @ normals_b[mask_b].T).min() > FACING_COS):
                 continue
             low = np.maximum(la, low_b[ib]) - REACH_MM
             high = np.minimum(ha, high_b[ib]) + REACH_MM

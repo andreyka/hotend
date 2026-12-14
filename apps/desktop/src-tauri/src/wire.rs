@@ -2383,6 +2383,10 @@ pub struct Settings {
     #[serde(default = "default_effort")]
     pub effort: Effort,
     pub max_turns: u32,
+    /// Model HTTP requests shared by one message and all its automatic reviews and fixes.
+    pub max_message_requests: Option<u32>,
+    /// Estimated model token reservations, in US cents, for that same group of runs.
+    pub max_message_cents: Option<u32>,
     /// Slicer program per slicer kind.
     pub slicer_executables: BTreeMap<String, String>,
     /// Web research limits and the person's consent (docs/WEB_RESEARCH.md). Read only for

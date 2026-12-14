@@ -21,9 +21,11 @@ import { chatLock } from "../chats";
 import { useHotend } from "../context";
 import { partWords, plain, sized, unitLabel } from "../format";
 import { outOfRange, percentOf, sizesOf, snapped, spanOf, stepOf, type Size, type SizeSpan } from "../sizes";
+import { sourceName } from "../requirements";
 import { S } from "../strings";
 import { useStudioUi } from "../ui";
 import { ProvenGuesses } from "./PrintPanel";
+import { Requirements } from "./Requirements";
 
 type RowProps = {
   size: Size;
@@ -325,7 +327,7 @@ export function MeasureRow({ size, locked, open, span }: RowProps & { open: bool
         <span className="t-ui-strong line-clamp-2 min-w-[8ch] flex-1" title={size.label}>
           {size.label}
         </span>
-        <Badge tone="warn">{S.sizes.guess}</Badge>
+        <Badge tone="warn">{sourceName(size.provenance, size.source)}</Badge>
       </div>
       <div className="flex flex-wrap items-center gap-2 pt-1 pl-6">
         <NumberField
@@ -361,6 +363,8 @@ export function MeasureRow({ size, locked, open, span }: RowProps & { open: bool
         <p className="t-caption pt-1 pl-6 text-app-text-2" data-testid={`measure-beyond-${size.name}`}>
           {S.sizes.beyondGuess(plain(size.min ?? 0), plain(size.max ?? 0), unitLabel(size.unit))}
         </p>
+      ) : size.provenance === "web" ? (
+        <p className="t-caption pt-1 pl-6 text-app-text-2">{S.sizes.webHelp}</p>
       ) : size.ask ? (
         <p className="t-caption pt-1 pl-6 text-app-text-2" data-testid={`measure-ask-${size.name}`}>
           {size.ask.kind === "inside" || size.ask.kind === "outside"
@@ -371,7 +375,9 @@ export function MeasureRow({ size, locked, open, span }: RowProps & { open: bool
       {notApplied ? (
         <div className="space-y-1 pt-1.5 pl-6" data-testid="not-applied">
           <p className="t-caption text-app-warn" role="status">
-            {S.sizes.notApplied(sized(size.value, size.unit))}
+            {size.value === notApplied.value
+              ? S.sizes.wrongSource(sized(size.value, size.unit))
+              : S.sizes.notApplied(sized(size.value, size.unit))}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -398,13 +404,7 @@ export function MeasureRow({ size, locked, open, span }: RowProps & { open: bool
 function FixedRow({ size, locked }: RowProps) {
   const setSize = useHotend((state) => state.setSize);
   const [editing, setEditing] = useState(false);
-  const tag =
-    size.provenance === "measured"
-      ? { icon: Ruler, text: S.sizes.measured }
-      : size.provenance === "calibrated"
-        ? { icon: Gauge, text: S.sizes.calibrated }
-        : { icon: BookMarked, text: S.sizes.standard };
-  const Icon = tag.icon;
+  const Icon = size.provenance === "measured" ? Ruler : size.provenance === "calibrated" ? Gauge : BookMarked;
   return (
     <div className="py-1.5">
       <div className="flex min-h-7 items-center justify-between gap-2">
@@ -443,7 +443,7 @@ function FixedRow({ size, locked }: RowProps) {
       </div>
       <Badge>
         <Icon strokeWidth={1.5} aria-hidden />
-        {tag.text}
+        {sourceName(size.provenance, size.source)}
       </Badge>
     </div>
   );
@@ -470,11 +470,14 @@ export function Sizes({
   // A guessed size a report of a print proves is shown apart, not as a size to measure.
   const measure = sizes.filter((size) => size.group === "measure" && !proven.some((entry) => entry.guess.name === size.name));
   const choices = sizes.filter((size) => size.group === "choices");
-  const fixed = sizes.filter((size) => size.group === "fixed");
+  const web = sizes.filter((size) => size.provenance === "web");
+  const fixed = sizes.filter((size) => size.group === "fixed" && size.provenance !== "web");
   const locked = chatLocked ?? (running ? S.sizes.working : readOnly !== null ? S.sizes.readOnly(readOnly) : null);
   const measureLocked = locked ?? (talk ? null : S.sizes.needsKey);
   // The first row is open when the project opens; after that the maker's choice holds.
-  const notApplied = useHotend((state) => state.notApplied);
+  const notApplied = useHotend((state) => readOnly === null ? state.notApplied : null);
+  const clearNotApplied = useHotend((state) => state.clearNotApplied);
+  const missing = notApplied && !measure.some((size) => size.name === notApplied.name) && !web.some((size) => size.name === notApplied.name);
   // A measurement that was not applied shows its row, with the model's value back in it.
   const open = notApplied && measure.some((size) => size.name === notApplied.name)
     ? notApplied.name
@@ -485,6 +488,13 @@ export function Sizes({
   return (
     <section aria-labelledby="sizes-title" data-testid="sizes">
       <SectionLabel id="sizes-title">{S.sizes.title}</SectionLabel>
+      {result ? <Requirements result={result} proven={proven} look={readOnly} /> : null}
+      {missing && notApplied ? (
+        <div role="status" className="t-caption py-1 text-app-warn" data-testid="not-applied">
+          {S.sizes.unconfirmed(notApplied.name, sized(notApplied.value, notApplied.unit ?? ""))}
+          <Button size="xs" variant="ghost" onClick={clearNotApplied}>{S.sizes.dismiss}</Button>
+        </div>
+      ) : null}
       {sizes.length === 0 ? <p className="t-ui py-1 text-app-text-2">{S.sizes.none}</p> : null}
 
       {measure.length > 0 ? (
@@ -504,6 +514,15 @@ export function Sizes({
         </div>
       ) : null}
 
+      {web.length > 0 ? (
+        <div className="pb-2">
+          <h3 className="t-caption py-1 text-app-text-2">{S.sizes.web}</h3>
+          {web.map((size) => (
+            <MeasureRow key={`${size.name}:${size.value}`} size={size} locked={measureLocked}
+              open={open === size.name || notApplied?.name === size.name} span={null} />
+          ))}
+        </div>
+      ) : null}
       {proven.length > 0 ? (
         <div className="pb-2" data-testid="sizes-proven">
           <h3 className="t-caption py-1 text-app-text-2">{S.sizes.provenTitle}</h3>

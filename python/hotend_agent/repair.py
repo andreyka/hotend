@@ -40,7 +40,8 @@ _ASKING = re.compile(
 )
 _STOP = re.compile(
     r"\b(?:(?:do not|don['’]t|never|without|no) (?:try again|attempt a repair|fix|repair|"
-    r"retry|rebuild|auto[- ]?repair)\w*|(?:report|inspect|review|diagnose) only|"
+    r"(?:auto(?:matic(?:ally)?)?[- ]?)?retr(?:y|ies)|rebuild|auto[- ]?repair)\w*|"
+    r"(?:try|attempt) (?:only )?once|(?:report|inspect|review|diagnose) only|"
     r"(?:do not|don['’]t|never|without|no) (?:edit|change|modify)\w*"
     r"(?=[.!?,]|$| (?:the (?:model|design)|anything|it)\b)|"
     r"stop (?:on|after|if)|one attempt only)\b", re.IGNORECASE,
@@ -55,6 +56,10 @@ class RepairGate:
         self._disabled = bool(_STOP.search(request))
         self._active = False
         self._attempted = False
+
+    @property
+    def permits_retry(self) -> bool:
+        return not self._disabled
 
     def denied(self, name: str) -> str | None:
         """Only permit one more design write. Other mutations must wait until it passes."""

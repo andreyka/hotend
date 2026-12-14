@@ -12,6 +12,7 @@ export type Size = {
   min: number | null;
   max: number | null;
   provenance: string;
+  source?: string | null;
   group: SizeGroupId;
   /** What a guessed size stands for, for the sentence that says what to measure. */
   ask: SizeAsk | null;
@@ -105,6 +106,7 @@ export function sizesOf(result: EngineResult | null | undefined): Size[] {
     min: spec.min ?? null,
     max: spec.max ?? null,
     provenance: spec.provenance,
+    source: spec.source ?? null,
     group: groupOf(spec.provenance),
     ask: spec.provenance === "guessed" ? (asks.get(name) ?? { kind: "other", part: null, axis: null, side: null }) : null,
   }));

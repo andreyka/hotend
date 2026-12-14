@@ -34,9 +34,14 @@ critical dimensions on the object and test a mating feature before printing the 
 - **Fit checks.** Hotend uses calibration when available. Inspect measured clearances for
   declared mating features, check assumptions and print gauges where needed.
 - **Geometry checks.** Hotend checks solids, watertightness, build volume and
-  unintended overlap in the modelled position. Motion and performance under load
-  need separate verification. Hotend samples wall thickness and reports warnings
+  unintended overlap in the modelled position. Declare [motion paths](docs/MOTION.md)
+  to check additional poses. Travel between samples, deformation and performance under
+  load still need verification. Hotend samples wall thickness and reports warnings
   for overhangs, bed contact and small features.
+- **Fit trials.** Build a [matched threaded pair](docs/THREADS.md) to test a custom
+  profile and clearance before committing to the full design.
+- **Message limits.** Set a [request or token reservation limit](docs/MESSAGE_LIMITS.md)
+  for the designer, automatic reviews and corrections together. Both are optional.
 - **The agent cannot print.** It can only propose a job. You review a summary computed from
   the sliced file itself and confirm in a native dialog the agent cannot reach.
 - **Your key, your machine.** Bring your own model provider key. Only the Rust core reads
@@ -578,6 +583,7 @@ instead of opening a public issue ([SECURITY.md](SECURITY.md)).
 | `docs/PROTOCOL.md` | The contract between the components |
 | `docs/WEB_RESEARCH.md` | Web research: what it does, what it sends and to whom, and what limits it |
 | `docs/PRINT_SETTINGS.md` | The print settings model and its rules |
+| [Offline product checks](benchmarks/product/README.md) | Run the local geometry and scripted conversation checks and review the manual rubric |
 | `docs/DEPENDENCIES.md` | Every dependency, its licence and why it is here |
 | `docs/INSTALL.md` | Setup for Windows: what it does and downloads, updating, uninstalling, the licences folder and the sources of the copyleft libraries |
 | `docs/notes/` | The sandbox in detail with its known limits; an open defect |

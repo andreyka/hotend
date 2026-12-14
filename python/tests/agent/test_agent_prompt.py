@@ -18,7 +18,7 @@ import pytest
 from agent_fake_core import TOOL_SPECS
 
 from hotend_agent.prompt import PROMPT_VERSION, RESEARCH_PROMPT, SYSTEM_PROMPT
-from hotend_engine.checks import CHECK_IDS, OPTIONAL_CHECK_IDS
+from hotend_engine.checks import CHECK_IDS, CONDITIONAL_CHECK_IDS, OPTIONAL_CHECK_IDS
 from hotend_engine.model import PROVENANCES, SPEC_KEYS, UNITS, validate_param_specs
 from hotend_fit import cards, contract
 from hotend_fit.components import list_components
@@ -49,7 +49,7 @@ def _schema_words(schema: object) -> set[str]:
 #: Everything a lower-case name in the prompt may be besides a tool. Each set comes from the
 #: code that defines it, so the prompt cannot name a check, a kind or an argument that is gone.
 VOCABULARY = (
-    set(CHECK_IDS) | set(OPTIONAL_CHECK_IDS) | set(cards.CARDS) | set(FIT_CLASSES)
+    set(CHECK_IDS) | set(OPTIONAL_CHECK_IDS) | set(CONDITIONAL_CHECK_IDS) | set(cards.CARDS) | set(FIT_CLASSES)
     | set(PROVENANCES) | set(UNITS) | set(SPEC_KEYS)
     | CONTRACT_KINDS | set(contract.Contract.model_fields)
     | {name for model in REQUIREMENTS for name in model.model_fields}
@@ -94,7 +94,9 @@ def test_the_prompt_stays_short() -> None:
     # pictures the maker attaches (data, not instructions; shape, not sizes; a picture no
     # longer seen), 391 characters, 15,939.
     # Allow a bounded 900 characters for comparison, persistent targets and through holes.
-    assert 4000 < len(SYSTEM_PROMPT) < 16900, len(SYSTEM_PROMPT)
+    # Reserve 500 more for sampled travel, matched threads and reference comparisons.
+    assert 4000 < len(SYSTEM_PROMPT) < 17400, len(SYSTEM_PROMPT)
+    assert named("motion") and "motion gate" in SYSTEM_PROMPT and "threaded pair" in SYSTEM_PROMPT
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
 

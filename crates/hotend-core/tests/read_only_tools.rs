@@ -403,11 +403,17 @@ async fn compare_designs_returns_distinct_views_and_evidence_without_saving() {
         [
             "views/A-iso.png",
             "views/A-top.png",
+            "views/A-front.png",
             "views/B-iso.png",
-            "views/B-top.png"
+            "views/B-top.png",
+            "views/B-front.png"
         ]
     );
-    assert_ne!(images[0].1, images[2].1);
+    assert_ne!(images[0].1, images[3].1);
+    assert!(
+        text.contains("X +10.000, Y +0.000, Z +0.000 mm overall"),
+        "{text}"
+    );
     let different = gateway
         .call(&session, "compare_designs", pair(&a, &plate(50., 55.)))
         .await;

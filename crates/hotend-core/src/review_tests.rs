@@ -60,7 +60,7 @@ fn the_instructions_are_pinned() {
     }
 }
 
-const PROMPT_SHA256: &str = "0d6dab9f1d6c0bd2d90b83d6ba7aa977a59fef949b0908e5227a5399c76fe5ce";
+const PROMPT_SHA256: &str = "0a9d4f9259338b87990ca2b7ced2f0d74628aa4fb8fc53ab9c3915b0cb8ce026";
 
 /// Every kind card Hotend ships is read for its views and look-for lines, and every view it
 /// names is one Hotend can draw; a part of no kind gets the default views and no lines.
@@ -1155,4 +1155,29 @@ fn a_refused_review_says_what_to_check() {
     let mut cut = record("cut", vec![]);
     cut.status = Some(429);
     assert_eq!(cut.sentence(), outcome_sentence("cut").map(str::to_owned));
+}
+
+#[test]
+fn independent_evidence_distinguishes_a_seated_fit_from_safe_travel() {
+    let mut result = result();
+    let before = input_text(&result, &[], &[], &[], None);
+    assert!(before.contains("No assembly motion path was sampled."));
+    let mut row = result.checks[0].clone();
+    row.id = "reference_fit".into();
+    row.data = json!({"path_clear":false,"clearance_proven":true,"held":{"bound":{"state":"not_decided"}}});
+    result.checks.push(row.clone());
+    row.id = "motion".into();
+    row.status = crate::engine::CheckStatus::Pass;
+    row.data = json!({"path":"slide","poses_checked":9,"pairs_checked":9,
+        "moves":[{"part":"slide","translate":[0,0,45],"raw":MARKER,
+            "rotate":{"degrees":90,"axis":[0,1,0],"origin":[10,0,20]}}]});
+    result.checks.push(row);
+    let after = input_text(&result, &[], &[], &[], None);
+    assert!(after.contains("Rigid insertion is obstructed"));
+    assert!(after.contains("9 clear sampled poses"));
+    assert!(after.contains("translate (0, 0, 45) mm"));
+    assert!(after.contains("rotate 90 degrees about axis (0, 1, 0) through (10, 0, 20) mm"));
+    assert!(after.contains("- sampled motion:"));
+    assert!(!after.contains("No assembly motion") && !after.contains(MARKER));
+    assert_eq!(evidence_limits(&result).len(), 1);
 }

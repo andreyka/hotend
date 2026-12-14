@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::engine::VIEW_NAMES;
 
 /// The checks the engine knows, as accepted by `run_checks`.
-pub const CHECK_IDS: [&str; 12] = [
+pub const CHECK_IDS: [&str; 13] = [
     "valid_solid",
     "manifold",
     "single_solid_per_part",
@@ -17,6 +17,7 @@ pub const CHECK_IDS: [&str; 12] = [
     "bed_contact",
     "small_features",
     "parts_do_not_intersect",
+    "motion",
     "fit_pairs",
     "parameter_ranges",
     "contract",
@@ -469,8 +470,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: COMPARE_DESIGNS,
             description: "Read-only. Compare two distinct, complete scripts A and B with the same measured \
-                CONTRACT and USE goal. Runs sandbox checks, gives sizes, volumes, warnings and iso \
-                and top views when available. No version is saved. Judge fit and access before \
+                CONTRACT and USE goal. Runs sandbox checks, gives sizes, volumes, warnings and iso, \
+                top and front views when available. No version is saved. Judge fit and access before \
                 finish. Submit the chosen script using write_model_code.",
             input_schema: object(
                 json!({

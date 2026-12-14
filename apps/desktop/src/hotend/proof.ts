@@ -26,6 +26,8 @@ export type ProofLine = {
   incomplete?: boolean;
   /** Room when seated, but no confirmed way past a holding pocket's rim. */
   checkInsertion?: boolean;
+  /** Every guess behind this line is covered by a compatible report. */
+  printProven?: boolean;
   /** The window's fixed sentence for a requirement that rests on a guess. */
   fixed: string | null;
   /** What the line found, in the window's words and the result's numbers; null when the title says it all. */
@@ -726,7 +728,7 @@ function provenLine(line: ProofLine, proven: readonly ProvenGuess[]): ProofLine 
         ? [{ param: null, label: line.title, value: null, line: line.key }]
         : [];
   if (rests.length === 0 || !rests.every((guess) => isProven(guess, proven))) return line;
-  return { ...line, icon: "note", fixed: `${S.sizes.provenTitle}.`, asksMeasurement: false };
+  return { ...line, icon: "note", printProven: true, fixed: `${S.sizes.provenTitle}.`, asksMeasurement: false };
 }
 
 /** The Proof list of one engine result, without the guesses `proven` holds. */

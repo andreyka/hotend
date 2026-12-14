@@ -1,0 +1,51 @@
+{
+  "fixture_sha256": {
+    "crates/hotend-core/src/review_cycle_flow_tests.rs": "eb71f7f051b9a2e957b530204d9dbd232327db17ae6776ab346d0145611269ac",
+    "python/tests/engine/test_engine_motion.py": "1f3ee300b6569db0d594d27ce7c0357f456b7f59e2969a57a2bd2a52ff071137",
+    "python/tests/engine/test_parametric_family.py": "7c4d00538a2521c5b343f4e23b01fab8c3c3bcca0e6bc107b86b1fc41c0e05ff",
+    "python/tests/models/scenarios/dumpling-steamer/model.py": "9f7d6e6ef868db56ca4d57b24aa79b40e2539a5d3298bf91b330b00d72f18e74",
+    "python/tests/models/scenarios/dumpling-steamer/reference.json": "6421af0e2fce3f29fa2d082642f350e985916f69a106d709ed8ba755ee8661c5",
+    "python/tests/scenarios/scenario_harness.py": "8761fb6838303aab4dca245c5115ecadd0c663378eca81841c54904b4823a12b",
+    "python/tests/scenarios/test_scenario_dumpling_steamer.py": "3addde03d251ce2b5db2cf4ac85c0b86a28461b3776bd8942d4392a7b368aee3"
+  },
+  "passed": {
+    "creative_variants": [
+      "test_the_count_makes_one_basket_for_several_dumplings",
+      "test_the_depth_is_a_slider_and_the_closed_holder_does_not_change_with_it",
+      "test_the_cover_can_be_set_aside_for_a_picture_of_the_open_basket"
+    ],
+    "fit": [
+      "test_the_dumpling_fits_its_room_with_the_declared_clearance_measured_on_the_solids",
+      "test_the_lid_joint_is_reported_as_not_card_verified_and_the_knob_as_verified",
+      "test_every_piece_prints_without_support_on_one_plate"
+    ],
+    "motion": [
+      "test_worker_uses_the_literal_and_real_solids_for_a_static_clear_midpoint_collision",
+      "test_parameter_sampler_rechecks_the_path_at_each_setting",
+      "test_a_hinge_sweeps_around_its_own_origin_without_moving_the_model",
+      "test_turn_then_translate_in_world_coordinates_and_include_endpoint",
+      "test_two_moving_parts_against_one_another_and_a_third_fixed_part",
+      "test_a_pin_inside_a_tube_clears_despite_overlapping_bounds",
+      "test_sampling_can_miss_a_thin_obstacle_and_a_denser_path_finds_it"
+    ],
+    "multi_turn": [
+      "review_cycle_flow_tests::a_rewrite_retains_an_active_slider_across_a_new_script",
+      "review_cycle_flow_tests::changing_a_measured_size_rolls_back_even_when_both_versions_pass",
+      "review_cycle_flow_tests::maker_dimensions_survive_new_messages_and_failed_drafts"
+    ],
+    "parametric": [
+      "test_step_matches_analytic_dimensions_and_volume[compact]",
+      "test_step_matches_analytic_dimensions_and_volume[nominal]",
+      "test_step_matches_analytic_dimensions_and_volume[long]",
+      "test_a_shifted_key_is_caught_on_build_and_again_on_export",
+      "test_sweep_exposes_a_disconnected_floor_parameter[live]",
+      "test_sweep_exposes_a_disconnected_floor_parameter[frozen]"
+    ],
+    "reference": [
+      "test_the_reference_is_shown_as_a_ghost_and_is_in_no_export",
+      "test_swapping_the_reference_for_another_dumpling_re_fits_the_holder"
+    ]
+  },
+  "suite": "product-v1",
+  "total": 24
+}

@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProjectDetail, ShellEvent, TranscriptEntry } from "@/lib/core";
-import { finishedSteps, liveRunOf, noteLiveRun, providerFailure, rememberedRun, rememberRun, startRun } from "@/hotend/run";
+import { finishedSteps, liveRunOf, messageLimitReason, noteLiveRun, providerFailure, rememberedRun, rememberRun, startRun } from "@/hotend/run";
 import { createHotendStore } from "@/hotend/store";
 
 import { cableBoxClient, detail, PROJECT, settled } from "./cable-box";
@@ -159,4 +159,10 @@ describe("a run that could not reach the AI", () => {
     expect(providerFailure("agent_error", "The model returned an empty answer.")).toBeNull();
     expect(providerFailure("sandbox_unavailable", "401")).toBeNull();
   });
+});
+
+it("identifies a local preflight refusal without conflating provider or tool limits", () => {
+  const reason = "model request limit reached, including automatic reviews and fixes";
+  expect(messageLimitReason(`Hotend did not send the request to the AI provider: the request was refused: Message budget: ${reason}`)).toBe(reason);
+  expect(messageLimitReason(`429 Message budget: ${reason}`)).toBeNull();
 });

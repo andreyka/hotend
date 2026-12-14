@@ -17,11 +17,13 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from time import monotonic
 from typing import Any
 
 from pydantic_ai import BinaryContent, RunContext, Tool
 
 from .channel import Channel, RpcError
+from .portability import SourceTarget
 from .repair import RepairGate
 
 log = logging.getLogger("hotend_agent.tools")
@@ -109,6 +111,54 @@ _BUILD_TOOLS = frozenset({"write_model_code", "set_parameter"})
 _STATUS_OK = re.compile(r"status: ok\b")
 
 
+class RunClock:
+    """Keep time for the answer. The core still enforces the actual deadline."""
+
+    def __init__(self, seconds: int) -> None:
+        self.deadline = monotonic() + seconds
+        self.build_seconds = 0.0
+        self.reserved = 0.0
+
+    @property
+    def remaining(self) -> int:
+        return max(0, int(self.deadline - monotonic() - self.reserved))
+
+    @staticmethod
+    def settings(args: dict[str, Any]) -> int:
+        params = args.get("params")
+        if not isinstance(params, list):
+            return 16
+        # Mirror the gateway's endpoint audit. Only bare names can share a
+        # baseline. Each explicit setting is a separate build.
+        combine = bool(args.get("combine"))
+        count = int(combine)
+        baseline = False
+        for param in params:
+            if not isinstance(param, dict):
+                return 16
+            if isinstance(values := param.get("values"), list):
+                size = len(values)
+            elif "from" in param or "to" in param:
+                steps = param.get("steps", 5)
+                size = max(2, steps) if type(steps) is int and steps <= 16 else 16
+            else:
+                size = 2
+                if not combine and not baseline:
+                    baseline = True
+                    size += 1
+            count = count * size if combine else count + size
+            if count >= 16:
+                return 16
+        return min(16, max(1, count))
+
+    def estimate(self, name: str, args: dict[str, Any]) -> float:
+        if name == "sweep_parameters":
+            return max(8.0, self.build_seconds) * self.settings(args)
+        if name == "compare_designs":
+            return 2 * max(20.0, self.build_seconds)
+        return 0.0
+
+
 class ToolProxy:
     """Sends tool calls of one run to the core and reports them as `agent.event`s.
 
@@ -121,7 +171,10 @@ class ToolProxy:
     """
 
     def __init__(self, channel: Channel, run_id: str, emit: Emit, look: bool = False,
-                 repair: RepairGate | None = None) -> None:
+                 repair: RepairGate | None = None, clock: RunClock | None = None,
+                 target: SourceTarget | None = None) -> None:
+        self._target = target
+        self.clock = clock
         self._channel = channel
         self._run_id = run_id
         self._emit = emit
@@ -137,6 +190,41 @@ class ToolProxy:
         # is not counted as an executed gateway call. Record the reason in the history.
         if self._repair and (reason := self._repair.denied(name)):
             return f"Skipped by Hotend, nothing was changed. {reason}"
+        if (self._target and name == "write_model_code"
+                and (issue := self._target.conflict(args.get("code")))):
+            if self._repair:
+                self._repair.failure = "The script uses features absent from the export target."
+            return f"Hotend skipped this write. {issue} No version was saved."
+        clock = self.clock
+        if clock is None:
+            return await self._with_views(name, args, tool_call_id)
+        estimated = clock.estimate(name, args)
+        if estimated and clock.remaining < 60 + estimated:
+            return (f"Hotend skipped {name}. About {clock.remaining}s left, estimated "
+                    f"{estimated:.0f}s plus 60s to answer. Nothing was tested or changed. "
+                    "Report the saved state and untested settings. Finish now or try "
+                    "one smaller check only if time permits.")
+        clock.reserved += estimated
+        started = monotonic()
+        try:
+            content = await self._with_views(name, args, tool_call_id)
+        finally:
+            clock.reserved -= estimated
+        elapsed = monotonic() - started
+        if name in _BUILD_TOOLS:
+            clock.build_seconds = elapsed
+        elif name == "sweep_parameters":
+            clock.build_seconds = max(clock.build_seconds, elapsed / clock.settings(args))
+        if name in _BUILD_TOOLS or estimated or clock.remaining < 180:
+            note = f"[Hotend: about {clock.remaining}s left. {name} took {elapsed:.0f}s."
+            if clock.remaining < 180:
+                note += " Finish promptly. Name unfinished checks and the last saved version."
+            note += "]"
+            return f"{content}\n{note}" if isinstance(content, str) else [*content, note]
+        return content
+
+    async def _with_views(self, name: str, args: dict[str, Any],
+                          tool_call_id: str | None) -> ToolResult:
         content = await self._call(name, args, tool_call_id)
         if not (self._look and self._can_render and name in _BUILD_TOOLS):
             return content

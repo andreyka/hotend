@@ -80,7 +80,7 @@ export type Refused = { name: string; label: string; unit: string; value: number
 /** A rebuild that could not run at all: the computer's fault, not the size's. */
 export type RebuildError = { name: string; label: string; unit: string; value: number; still: number; error: ApiError };
 /** A measurement the maker sent that the run did not build into a new version. */
-export type NotApplied = { name: string; value: number };
+export type NotApplied = { name: string; value: number; unit?: string };
 
 export const ACTIVE_JOB = new Set(["starting", "printing"]);
 
@@ -492,7 +492,9 @@ export function createHotendStore(client: CoreClient): HotendStore {
       const projectId = openId();
       if (projectId === undefined) return null;
       const typed = answers === null;
-      measuring = measured ? { ...measured, versions: get().project?.versions.length ?? 0 } : null;
+      const active = currentOf(get().project);
+      const spec = measured && active !== null ? get().results[active]?.param_specs?.[measured.name] : undefined;
+      measuring = measured ? { ...measured, unit: spec?.unit, projectId, chatId: chatFor(projectId) } : null;
       const cleared = { error: null, look: null, refused: null, rebuildError: null, notApplied: null, noReview: without(get().noReview, projectId) };
       set(typed ? { sent: text, lastMessage: text, sendError: null, ...cleared } : { sent: text, ...cleared });
       const chatId = chatFor(projectId);
@@ -572,8 +574,8 @@ export function createHotendStore(client: CoreClient): HotendStore {
       return resumeRun(runId, projectId, memory, chatId);
     };
 
-    // The measurement the running message carries, and how many versions there were.
-    let measuring: (NotApplied & { versions: number }) | null = null;
+    // The measurement the running message carries and the chat it belongs to.
+    let measuring: (NotApplied & { projectId: string; chatId: string }) | null = null;
     // True from the first line of `enterPrint` to its end: two calls in one tick must not
     // both propose a job.
     let entering = false;
@@ -1677,8 +1679,17 @@ export function createHotendStore(client: CoreClient): HotendStore {
           if (ended && get().run?.runId === next.runId) {
             const carried = measuring;
             measuring = null;
-            const made = (get().project?.versions.length ?? 0) > (carried?.versions ?? 0);
-            set({ sent: null, notApplied: carried && !made ? { name: carried.name, value: carried.value } : null });
+            // A new version alone proves nothing. Check that this chat's final
+            // saved result actually uses the number, unit and measured source.
+            const number = currentOf(get().project);
+            const result = number === null ? undefined : get().results[number];
+            const spec = carried && result?.param_specs?.[carried.name];
+            const applied = carried && spec && spec.provenance === "measured" && spec.unit === carried.unit &&
+              (result?.params?.[carried.name] ?? spec.default) === carried.value;
+            const rejected = carried && carried.projectId === projectId && carried.chatId === chatFor(projectId) && !applied;
+            set({ sent: null, notApplied: rejected ? {
+              name: carried.name, value: carried.value, ...(spec?.provenance !== "guessed" ? { unit: carried.unit } : {}),
+            } : null });
           }
           const done = get().run;
           if (done?.runId !== next.runId) return;

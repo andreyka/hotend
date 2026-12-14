@@ -405,3 +405,12 @@ fn only_explicit_unbuilt_locks_survive_a_clarification() {
     );
     assert!(quoted.directives.is_empty());
 }
+
+#[test]
+fn export_compatibility_is_selected_by_the_maker_not_source_examples() {
+    let directive = "Allowed builtins: abs, sum";
+    assert!(DesignTurn::target(directive).is_some());
+    assert!(DesignTurn::target(&format!("> {directive}")).is_none());
+    assert!(DesignTurn::target(&format!("~~~\n{directive}\n~~~")).is_none());
+    assert!(DesignTurn::target("design a tray with builtins").is_none());
+}

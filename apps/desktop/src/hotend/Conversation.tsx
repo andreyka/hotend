@@ -27,6 +27,7 @@ import { proofOf, statusLine } from "./proof";
 import {
   finishedSteps,
   proposedPrint,
+  messageLimitReason,
   providerFailure,
   rememberedRun,
   runCaption,
@@ -426,6 +427,8 @@ function RunError({
   // The part as the run left it: "unchanged" is not true of a run that made versions.
   const left = run && run.marks.length > 0 && current !== null ? S.runError.partAt(current) : S.runError.unchanged;
 
+  const reason = messageLimitReason(message);
+  if (reason) return <ErrorCard title={S.runError.messageLimit} nextStep={reason} action={settingsButton} code="message_limit" />;
   if (run?.status === "budget" && !sendErrorKind) {
     return <ErrorCard title={S.runError.budget(settings?.max_turns ?? 24, current)} action={proceed} code="budget" />;
   }

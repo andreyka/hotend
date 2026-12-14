@@ -306,6 +306,82 @@ pub fn maker_asked(transcript: &[TranscriptEntry], built_at_ms: i64) -> Vec<Stri
     lines
 }
 
+/// Facts from the engine independent of the designer's claims or the reviewer's verdict.
+/// Return fixed text only. Never quote a device file, a script, or an arbitrary diagnostic.
+pub(crate) fn evidence_limits(result: &EngineResult) -> Vec<&'static str> {
+    let checks = &result.checks;
+    let mut limits = Vec::new();
+    if checks.iter().any(|row| {
+        row.id == "reference_fit"
+            && row.data["path_clear"] == false
+            && row.data["held"]["bound"]["state"] == "not_decided"
+    }) {
+        limits.push("Rigid insertion is obstructed. Flex has not been established. Test entry and removal before relying on retention.");
+    }
+    if checks.iter().any(crate::gateway::render::not_checkable) {
+        limits.push("At least one requested property could not be checked. Identify the missing measurement or test.");
+    }
+    if checks
+        .iter()
+        .any(|row| row.id == "fit_pairs" && row.data["kind"] == "undeclared")
+    {
+        limits.push("A close pair of faces has no declared fit. Check the gap, approach and material allowance.");
+    }
+    limits
+}
+
+/// Only typed transform fields. No script text or diagnostics go back into the next brief.
+pub(crate) fn motion_moves(path: &Value) -> Vec<String> {
+    path["moves"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(8)
+        .map(|motion| {
+            let part = quoted_to(motion["part"].as_str().unwrap_or("unknown"), 32);
+            let offset = xyz(&motion["translate"]).unwrap_or_else(|| "(0, 0, 0)".into());
+            let rotate = &motion["rotate"];
+            let rotation = match (
+                rotate["degrees"].as_f64(),
+                xyz(&rotate["axis"]),
+                xyz(&rotate["origin"]),
+            ) {
+                (Some(degrees), Some(axis), Some(origin)) => {
+                    format!("rotate {degrees} degrees about axis {axis} through {origin} mm, then ")
+                }
+                _ => String::new(),
+            };
+            format!("{part}: {rotation}translate {offset} mm")
+        })
+        .collect()
+}
+
+fn independent_evidence(out: &mut String, result: &EngineResult) {
+    for limit in evidence_limits(result) {
+        out.push_str(&format!("Engine limitation: {limit}\n"));
+    }
+    let paths = result
+        .checks
+        .iter()
+        .filter(|row| row.id == "motion")
+        .take(4);
+    let mut sampled = false;
+    for row in paths {
+        sampled = true;
+        let path = &row.data;
+        let id = quoted_to(path["path"].as_str().unwrap_or("unknown"), 48);
+        let poses = path["poses_checked"].as_u64().unwrap_or(0);
+        let count = path["pairs_checked"].as_u64().unwrap_or(0);
+        out.push_str(&format!("Rigid path {id}: {poses} clear sampled poses, {count} pair tests. No continuous sweep or load test.\n"));
+        for movement in motion_moves(path) {
+            out.push_str(&format!("  {movement}.\n"));
+        }
+    }
+    if !sampled && result.parts.len() > 1 {
+        out.push_str("No assembly motion path was sampled. If the maker needs movement, compare the requested travel with the available evidence.\n");
+    }
+}
+
 /// The same open measurements as the print review, with the same selection when many
 /// remain. Keep notes, research, device files and free-form questions out of the request.
 fn open_measurements(out: &mut String, result: &EngineResult, proven: &[ProvenGuess]) {
@@ -388,6 +464,7 @@ pub fn input_text(
     } else {
         out.push_str("Kind: other. The model declares no use contract.\n");
     }
+    independent_evidence(&mut out, result);
     open_measurements(&mut out, result, proven);
     if let Some(brief) = brief {
         let evidence = crate::purpose::use_proofs(result, proven);
@@ -908,6 +985,9 @@ pub struct ReviewRecord {
 impl ReviewRecord {
     /// Why it shows no findings, for the person; `None` for `ok`.
     pub fn sentence(&self) -> Option<String> {
+        if self.usage["message_limit_blocked"] == true {
+            return Some("The message budget blocked the review before it was sent. Check the request limit, token allowance and reviewer pricing in AI settings.".into());
+        }
         let provider = ProviderKind::ALL
             .into_iter()
             .find(|kind| kind.as_str() == self.provider);

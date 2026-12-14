@@ -202,9 +202,20 @@ pub fn check_table(out: &mut String, checks: &[CheckResult]) {
             );
         }
     }
+    // A bare pass for sampled travel is easy to mistake for proof of continuous motion.
+    for check in checks
+        .iter()
+        .filter(|c| c.id == "motion" && c.status == CheckStatus::Pass)
+    {
+        let _ = writeln!(
+            out,
+            "- sampled motion: {}",
+            crate::research::plain(&check.message, 400)
+        );
+    }
     let mut passed: Vec<&str> = checks
         .iter()
-        .filter(|c| c.status == CheckStatus::Pass)
+        .filter(|c| c.status == CheckStatus::Pass && c.id != "motion")
         .map(|c| c.id.as_str())
         .collect();
     passed.dedup();
