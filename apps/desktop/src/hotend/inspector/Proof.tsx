@@ -162,7 +162,7 @@ function Line({
                     disabled={askLocked !== null}
                     onClick={() => {
                       const sentence = line.rule
-                        ? [line.rule.name, line.rule.expression, line.rule.summary].filter(Boolean).join(" · ")
+                        ? [line.rule.name, line.rule.expression, line.rule.offsets, line.rule.summary].filter(Boolean).join(" · ")
                         : line.summary ?? line.entries[0]?.message ?? line.title;
                       void sendMessage(S.proof.fixMessage(sentence));
                     }}

@@ -1426,9 +1426,14 @@ def _shared(shape: Any, solid: Any) -> tuple[float, Any]:
            for lo_a, hi_a, lo_b, hi_b in zip(tuple(box_a.min), tuple(box_a.max),
                                               tuple(box_b.min), tuple(box_b.max), strict=True)):
         return 0.0, None
-    common = shape.intersect(solid)
-    solids = [s for item in (common or []) for s in item.solids()]
-    return sum(float(s.volume) for s in solids), solids
+    # An incomplete boolean cannot certify that a room or release path is empty.
+    from hotend_engine.checks.intersect import boolean_solids
+
+    solids = boolean_solids(solid, shape, common=True)
+    volumes = [float(s.volume) for s in solids]
+    if any(not math.isfinite(v) or v < -OVERLAP_TOLERANCE_MM3 for v in volumes):
+        raise ReferenceProblem("the intersection volume could not be measured")
+    return math.fsum(max(0.0, v) for v in volumes), solids
 
 
 def _depth_inside(points: np.ndarray, polygons: list[np.ndarray]) -> float:
@@ -1505,6 +1510,30 @@ def _thing_tolerance(pocket: Pocket) -> float:
     return max(across) / 2.0 if across else 0.0
 
 
+def _release_obstructions(pocket: Pocket, staying: list, reach: float, allowance: float) -> list:
+    """Require a continuous open core beyond the seated device. Only the perimeter band
+    covered by the bend estimate may flex. Intersect the actual parts, including the lip
+    carrier, so a bridge or roof cannot hide between probes or inside a face."""
+    local = pocket._frame
+    far = local.z0 + (local.z1 - local.z0) * pocket.scale
+    inner = _grown(local.base, -allowance - PROOF_TOLERANCE_MM)
+    core = _prism([np.array(p) for p in inner.to_polygons()],
+                  far + PROOF_TOLERANCE_MM, max(far, reach) + 1.0)
+    probe = pocket.at * local.to_reference * core
+    blocked = []
+    for name, shape in staying:
+        volume, _ = _shared(shape, probe)
+        if volume > OVERLAP_TOLERANCE_MM3:
+            blocked.append({"part": name, "volume": volume})
+    return blocked
+
+
+def _obstruction_reason(blocked: list) -> str:
+    worst = max(blocked, key=lambda entry: entry["volume"])
+    return (f"'{worst['part']}' blocks the opening beyond the flexible rim "
+            f"({worst['volume']:.2f} mm3 in the way). Clear the opening above the device")
+
+
 def verify_pocket(pocket: Pocket, parts: list[tuple[str, Any]]) -> PocketReport:
     """Prove one pocket on the built solids (`parts`: name and build123d shape of every
     part). See the module documentation for what is proven."""
@@ -1568,7 +1597,6 @@ def verify_pocket(pocket: Pocket, parts: list[tuple[str, Any]]) -> PocketReport:
                             for y in (box.min.Y, box.max.Y) for z in (box.min.Z, box.max.Z)])
         heights = (corners - translation) @ to_local.T
         reach = max(reach, float(heights[:, 2].max()))
-    sweep = max(reach - local.z1, 0.0) + 1.0
     staying = [(name, shape) for name, shape in parts if name not in pocket.removable]
 
     if not spec.flexible_only:
@@ -1589,6 +1617,21 @@ def verify_pocket(pocket: Pocket, parts: list[tuple[str, Any]]) -> PocketReport:
         # The lip is read on every part, a removable frame's included: it holds while on.
         held = _verify_hold(pocket, report, parts, frame, facts) if pocket.fit == HOLD else None
         springs = _springs_on(held, trapped) if trapped and held is not None else None
+        if trapped and held and held["way"] == "spring_cuts" and springs is None:
+            # The bend may pass on its own while a different part blocks release.
+            # Keep that bend state, but never credit the whole way out in USE.
+            bound = held["bound"]
+            other = [entry for entry in trapped if entry["part"] != bound.get("carrier")]
+            if other and bound["state"] in ("passes", "not_decided"):
+                data["release_obstructions"] = other
+                bound.update(ok=False, said=None, reason=_obstruction_reason(other))
+        if springs is not None:
+            bound = held["bound"]
+            obstructions = _release_obstructions(pocket, staying, reach, bound["y_drawn_mm"])
+            data["release_obstructions"] = obstructions
+            if obstructions:
+                bound.update(ok=False, state="fails", said=None, reason=_obstruction_reason(obstructions))
+                springs = None
         if springs == "passes":
             # A stiff lip on corner spring cuts whose bend passes at the tightest gap lets the
             # thing in; nothing else changes the trapped verdict.
@@ -1607,7 +1650,7 @@ def verify_pocket(pocket: Pocket, parts: list[tuple[str, Any]]) -> PocketReport:
             if held is not None:
                 report.cautions += _hold_cautions(pocket, held, resolver)
     else:
-        _verify_stretch(pocket, report, staying, frame, sweep, facts)
+        _verify_stretch(pocket, report, staying, frame, reach, facts)
         if pocket.fit == HOLD:
             _verify_hold(pocket, report, parts, frame, facts)
 
@@ -1878,8 +1921,9 @@ def _verify_hold(pocket: Pocket, report: PocketReport, parts: list, frame: Any,
     }
     if facts.flexible:
         strain, limit = data.get("stretch_strain"), data.get("stretch_limit")
+        ok = None if strain is None or limit is None else strain <= limit
         held["bound"] = {"kind": "stretch", "strain": strain, "limit": limit,
-                         "ok": None if strain is None or limit is None else strain <= limit}
+                         "ok": False if data.get("release_obstructions") else ok}
     elif spring is not None:
         held["bound"] = _spring_bound(pocket, spring, stations, normals, bands, reach,
                                       (drawn, tight), solids, family)
@@ -1980,9 +2024,9 @@ def _spring_bound(pocket: Pocket, spring: dict, stations: np.ndarray, normals: n
                   bands: list[str], reach: np.ndarray, gaps: tuple[float, float],
                   solids: list, family: str) -> dict:
     """Whether the spring cuts let the thing in. Every declared slot must lie in a corner band
-    and every arm between two slots be one side. Each slot is probed from above at three
-    points across the wall, the declared one or the measured one when that is thicker, and
-    its bottom is the highest material found (a groove in the middle of the wall, or a slot
+    and every arm between two slots be one side. Probe the three stations across the thicker
+    of measured and declared walls and intersect the slot volume on the meshed solids.
+    Its bottom is the highest material found (a groove in the middle of the wall, or a slot
     cut through only part of it, is no cut); a slot whose bottom is not below the thing's far end is not
     cut. The arm bends from its root, the higher of the highest slot bottom and the pocket's
     floor, up to the lip underside, the thing's far end: L = z_lip - z_root. Its wall t is
@@ -1991,11 +2035,24 @@ def _spring_bound(pocket: Pocket, spring: dict, stations: np.ndarray, normals: n
     bend unknown, as does lip left over a corner band. The bend 1.5 t y / L^2 is read with y
     the lip's reach at the tightest printed gap (passes), else as drawn (not decided), against
     the family's snap strain (guessed); failing as drawn, it fails."""
+    import manifold3d
+
+    from .cards.rules import thinnest_wall
+    from .cards.spring_lip import DEFAULT_CUTS, SpringLip
     from .materials import SNAP_STRAIN_PROVENANCE, snap_strain
 
     local, resolver = pocket._frame, pocket.resolver
     drawn, tight = gaps
     slots = [tuple(slot) for slot in spring["at"]]
+    # Rebuild the card layout from the verifier's own outline. Outlying points aimed
+    # into air used to read as full-depth slots. A declaration cannot choose the probes.
+    expected = SpringLip._layout(pocket, DEFAULT_CUTS)
+    layout_ok = len(slots) == DEFAULT_CUTS and all(
+        any(math.dist(slot[:2], target[:2]) <= PROOF_TOLERANCE_MM
+            and math.dist(slot[2:], target[2:]) <= HOLD_TOLERANCE_MM for slot in slots)
+        for target in expected)
+    if layout_ok:
+        slots = expected
     slot_bands = [_band(slot[:2], slot[2:], local.bounds) for slot in slots]
     nearest = [int(np.argmin(np.linalg.norm(stations - np.array(slot[:2]), axis=1)))
                for slot in slots]
@@ -2015,24 +2072,39 @@ def _spring_bound(pocket: Pocket, spring: dict, stations: np.ndarray, normals: n
     z_lip = local.z1
 
     def probe_slots(span: float) -> tuple[list, list, list]:
-        """Per slot its bottom (the highest material at three points across `span` from the
-        wall's inner face), the rim beside it, and the parts the probes met."""
+        """Probe across both the slot width and wall thickness. Require both shoulders
+        to reach the lip so that rays into empty space cannot prove a cut."""
         bottoms, rims, met = [], [], []
         for u, v, du, dv in slots:
             point, out = np.array([u, v]), np.array([du, dv])
             highest = floor
+            tangent = np.array([-dv, du])
             for share in SLOT_PROBE_SHARES:
-                bottom, part = _slot_bottom(solids, point + out * (pocket.offset + span * share),
-                                            start, floor)
+                probe = point + out * (pocket.offset + span * share)
+                bottom, _ = _slot_bottom(solids, probe, start, floor)
                 highest = max(highest, bottom)
-                if part is not None:
-                    met.append(part)  # the part the slot is cut into
+            # A thin web between rays can still join the two sides. Intersect the
+            # slot above the measured bottom, inset just enough to allow contact.
+            width = spring["cut_width"] - 2 * PROOF_TOLERANCE_MM
+            base = highest + PROOF_TOLERANCE_MM
+            if layout_ok and width > 0 and base < z_lip:
+                slot = manifold3d.Manifold.cube((span, width, start - base))
+                slot = slot.translate((pocket.offset, -width / 2, base))
+                slot = slot.rotate((0, 0, math.degrees(math.atan2(dv, du)))).translate((u, v, 0))
+                for _, solid in solids:
+                    hit = solid ^ slot
+                    if hit.status() != manifold3d.Error.NoError or not math.isfinite(hit.volume()):
+                        raise ReferenceProblem("the spring cut could not be measured")
+                    if hit.volume() > OVERLAP_TOLERANCE_MM3:
+                        highest = max(highest, hit.bounding_box()[5])
             bottoms.append(highest)
             # The rim beside the slot, for its depth as cut from there.
             middle = point + out * (pocket.offset + span / 2)
-            along = np.array([-dv, du]) * (spring["cut_width"] / 2 + 0.5)
-            beside = [_slot_bottom(solids, middle + sign * along, start, floor)[0] for sign in (1, -1)]
-            rims.append(max(beside) if max(beside) > floor else None)
+            along = tangent * (spring["cut_width"] / 2 + 0.5)
+            beside = [_slot_bottom(solids, middle + sign * along, start, floor) for sign in (1, -1)]
+            met.extend(part for _, part in beside if part is not None)
+            levels = [z for z, _ in beside]
+            rims.append(max(levels) if min(levels) >= z_lip - GRIP_PROBE_MM else None)
         return bottoms, rims, met
 
     def measure_walls(z_root: float, arm_mm: float) -> tuple[list, list, list]:
@@ -2083,7 +2155,7 @@ def _spring_bound(pocket: Pocket, spring: dict, stations: np.ndarray, normals: n
     corner_lip = any(reach[i] > HOLD_TOLERANCE_MM and reach[i] + drawn - tight > HOLD_TOLERANCE_MM
                      for i in corners)
     limit = snap_strain({"id": resolver.material_id, "family": resolver.material_family})
-    carrier = max(set(carriers), key=carriers.count) if carriers else None
+    carrier = carriers[0] if len(set(carriers)) == 1 else None
     computable = arm_mm > GRIP_PROBE_MM
     strain = 1.5 * wall * y_tight / arm_mm ** 2 if computable else None
     strain_drawn = 1.5 * wall * y_drawn / arm_mm ** 2 if computable else None
@@ -2108,11 +2180,17 @@ def _spring_bound(pocket: Pocket, spring: dict, stations: np.ndarray, normals: n
                            f"not in {carrier or 'the part'}; cut them with apply_a")
     elif not at_corners:
         bound["reason"] = NOT_AT_CORNERS
+    elif not layout_ok or spring["cut_width"] < thinnest_wall(resolver) - 1e-9:
+        bound["ok"] = False
+        bound["reason"] = "spring_lip needs four printable slots at the measured corners"
     elif not computable:
         bound["reason"] = ("the spring cuts end no lower than the lip, so Hotend cannot work out "
                            "the bend")
     elif unmeasured:
         bound["reason"] = WALL_NOT_MEASURED
+    elif None in rims or carrier is None:
+        bound["ok"] = False
+        bound["reason"] = "spring_lip needs a wall on both sides of each slot on the same part"
     elif limit is None:
         bound["reason"] = (f"{family} has no spring strain Hotend knows, so its lip cannot "
                            "spring: split the frame (a part named in removable) or print in TPU.")
@@ -2175,7 +2253,7 @@ def _hold_cautions(pocket: Pocket, held: dict, resolver: FitResolver) -> list[st
 
 
 def _verify_stretch(pocket: Pocket, report: PocketReport, staying: list, frame: Any,
-                    sweep: float, facts: Any) -> None:
+                    reach: float, facts: Any) -> None:
     """The two things a stretch fit adds: it holds the rim, and its lip can be passed."""
     local, data = pocket._frame, report.data
     reference = pocket.reference
@@ -2205,7 +2283,7 @@ def _verify_stretch(pocket: Pocket, report: PocketReport, staying: list, frame: 
     outline = [np.array(p) for p in local.base.to_polygons()]
     beyond = frame * local.to_reference * _prism(
         [np.array(p) for p in _grown(local.base, -PROOF_TOLERANCE_MM).to_polygons()],
-        local.z0 + height + PROOF_TOLERANCE_MM, local.z0 + height + sweep)
+        local.z0 + height + PROOF_TOLERANCE_MM, max(reach, local.z0 + height) + 1.0)
     back_rotation = to_model_rotation.T
     depth, volume = 0.0, 0.0
     for _, shape in staying:
@@ -2225,6 +2303,15 @@ def _verify_stretch(pocket: Pocket, report: PocketReport, staying: list, frame: 
     limit = facts.stretch_strain
     data.update({"lip_depth": depth, "lip_volume": volume, "stretch_strain": strain,
                  "stretch_limit": limit, "path_clear": None})
+    if limit is not None and strain <= limit:
+        # Edge samples alone can read a sealed lid as a shallow lip. Independently
+        # check the whole opening that has to remain at the material limit.
+        allowance = limit * min(x1 - x0, y1 - y0) / 2
+        obstructions = _release_obstructions(pocket, staying, reach, allowance)
+        data["release_obstructions"] = obstructions
+        if obstructions:
+            data["path_clear"] = False
+            report.problems.append(_obstruction_reason(obstructions))
     if depth <= 0.0:
         report.cautions.append(
             f"nothing reaches over the thing's far end, so only friction keeps it from "

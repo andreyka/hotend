@@ -30,6 +30,7 @@
 //! means the call itself was refused or could not run.
 
 mod compare;
+mod planner;
 pub mod render;
 pub mod slice;
 pub mod summary;
@@ -774,6 +775,7 @@ impl Gateway {
                 .to_owned()
         };
         match name {
+            tools::PLAN_DESIGN => Box::pin(self.plan_design(session, &args, detail)).await,
             tools::COMPARE_DESIGNS => Box::pin(self.compare_designs(session, &args, detail)).await,
             "write_model_code" => {
                 // The version that is replaced: what its parameters were says which numbers

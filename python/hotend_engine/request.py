@@ -475,6 +475,19 @@ class SweepReport(_Strict):
     samples: tuple[SweepSample, ...] = Field(min_length=1, max_length=16)
 
 
+class PlanRequest(_Request):
+    """Literal declarations only. A follow-up hint is fixed for one fresh trial."""
+
+    op: Literal["plan"]
+    model_path: str = "model.py"
+    saved_parameters: dict[ModelName, SavedParameter] = {}
+    params: dict[ModelName, float] = Field(default_factory=dict, max_length=6)
+    adjust: tuple[ModelName, ...] = Field(min_length=1, max_length=6)
+    goal: Literal["nearest", "min", "max"] = "nearest"
+    sizes_only: bool = False
+    limits: Limits = Limits()
+
+
 class SweepRequest(_Request):
     """Build the model at a few parameter settings, one after the other, and report how each
     fares (docs/PROTOCOL.md section 3.2). Nothing is stored. The settings run in the model
@@ -502,7 +515,7 @@ class SweepRequest(_Request):
 Request = Annotated[
     BuildRequest | MeasureRequest | ExportRequest | ViewsRequest | DocsRequest
     | PrepareRequest | GaugeRequest | CalibrateRequest | ReferencesRequest | SweepRequest
-    | PictureRequest | ReadBackRequest,
+    | PictureRequest | ReadBackRequest | PlanRequest,
     Field(discriminator="op"),
 ]
 

@@ -299,3 +299,33 @@ def test_every_card_says_what_to_measure_on_its_gauge():
             assert set(dimension) == {"id", "half", "feature", "drawn", "what"}
             assert dimension["feature"] in ("hole", "peg") and dimension["drawn"] > 0
             assert dimension["half"] in (card.half_a, card.half_b)
+
+
+@pytest.mark.parametrize("feature", ["hole", "peg"])
+@pytest.mark.parametrize("bad", [7.8, 12.2, 7.999999999999999, 12.000000000000002])
+def test_an_outlier_cannot_be_hidden_by_other_gauge_readings(tmp_path, feature, bad):
+    path = write_table(tmp_path)
+    old = path.read_bytes()
+    # Each pair averages inside the plausible range, including the original
+    # 7.8 and 9.4 mm readings for a 10 mm hole.
+    readings = [{"feature": feature, "drawn": 10, "measured": n} for n in (9.4, bad)]
+    with pytest.raises(CalibrationError, match=f"reading 2.*implausible calibration for {feature}"):
+        calibration.calibrate_from_gauge(path, readings, measured_at=GAUGE_AT, **WHO)
+    assert path.read_bytes() == old
+
+
+@pytest.mark.parametrize(("drawn", "measured"), [(10.1, 8.1), (8.1, 10.1), (4.2, 2.2), (2.2, 4.2),
+                                                  (5.4, 3.4), (3.4, 5.4)])
+def test_inclusive_one_mm_limit_is_per_side_and_uses_the_decimal_sizes(drawn, measured):
+    expected = 1.0 if drawn > measured else -1.0
+    readings = [{"feature": f, "drawn": drawn, "measured": measured} for f in ("hole", "peg")]
+    result, _ = calibration.calibrate_from_gauge(None, readings, measured_at=GAUGE_AT, **WHO)
+    entry = result.entries[0]
+    assert entry.hole_offset.value == expected
+    assert entry.peg_offset.value == -expected
+
+
+def test_malformed_gauge_values_are_calibration_errors():
+    for feature, drawn in (([], 10), ("peg", 10**400)):
+        with pytest.raises(CalibrationError):
+            calibration.gauge_offset(feature, drawn, 10)

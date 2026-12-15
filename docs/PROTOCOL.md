@@ -315,6 +315,9 @@ Rules the engine enforces:
   - `LAWS` defines [dimension rules](DESIGN_LAWS.md). Derived values are available to
     `build` on `p` and are excluded from editable inputs. Invalid current values stop
     the build before script execution, even when the request filters checks.
+    Optional `tolerances` maps input names to assumed symmetric deviations in input
+    units. Each inequality uses the exact adverse combination for its affine
+    expression. CAD still receives the nominal settings.
   - `MOTION` describes [rigid travel](MOTION.md). The engine checks sampled poses and
     reports continuous translation only when every relevant pair has full coverage.
     Neither result establishes flexibility or strength.
@@ -598,6 +601,14 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
   `components`: the full report of each named component with `envelope` and `rules` (every
   number with value, tolerance, provenance, confidence, source URL); `available_components`:
   the ids of this installation; `material`: the facts of `context.material` (section 4.8).
+- `plan` accepts `model_path` (default `model.py`), `adjust` (1 to 6 distinct
+  bounded style parameter names), `goal` (`nearest` by default, `min` or `max` on
+  the first name), `sizes_only` (default false), `saved_parameters`, optional fixed
+  trial values in `params` for selected sliders and worker `limits`. It reads literal
+  declarations without running model code. With `sizes_only` the script can omit
+  `build`. It returns the proposed `params`, original `param_specs` and
+  `design_laws` checks. Infeasibility, unknown feasibility and invalid selections
+  produce a model error with the reason. See [design planning](DESIGN_PLANNING.md).
 - `sweep`: `{"op": "sweep", "model_path": "model.py", "params": {...the current version's
   values}, "settings": [{"wall": 1.2}, {"wall": 1.6}], "context": {...}, "min_wall": 0.8,
   "budget_seconds": 180}` builds the script at each setting (1 to 16, each naming 1 to 8
@@ -1129,7 +1140,7 @@ and `depth`, all in model coordinates in mm),
 0.01 mm, `min_wall` defaulting to 0.1 mm),
 `keepout_box` (`part`, assembled `center` [x, y, z], positive `size` [x, y, z]),
 `wall_min` (`part`, `value`), `dimension` (`part`,
-`name`, `value`, `tolerance` default 0.1), `fit` (`card`, `between` two different parts,
+`name`, `value`, `tolerance` default 0.1, optional `axis` of `x`, `y` or `z`), `fit` (`card`, `between` two different parts,
 `fit_class`), `reference_fit` (`reference`: the name of a reference of the request or the id
 of a component; optional `fit_class`: `cradle`, `stretch`, `loose`, `slide`, `snug` or `hold`;
 a `hold` requirement lists the sizes of its lip in `params`, else "a hold fit lists the size
@@ -1239,9 +1250,13 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   material (not met when any is open), and `at_most` bounds the thickest (a case's back of
   uniform thickness). Not met when the model placed no pocket for the reference, when
   nothing holds the thing on that side, or outside `value` ... `at_most`.
-- A `dimension` names a size without locating it on the solid. Hotend reports the
-  requested `data.value` and `data.tolerance` in mm for later edits. The geometry
-  remains unverified and `data.met` stays null. Older results may omit both numbers.
+- A `dimension` with an `axis` checks the whole finished part's extent on that
+  model axis against the inclusive target interval. It measures the optimal
+  bounding box of the B-rep before rounding for display. The check supplies
+  `axis`, `actual`, `value`, `tolerance`, signed `error_mm` and decimal strings
+  `actual_decimal`, `value_decimal`, `tolerance_decimal` for independent comparisons.
+  A dimension without an axis has no location. It reports the requested value and
+  tolerance in mm with `data.met` null. Older results may omit both numbers.
 - `heat_limit`: the build's material's heat limit against the hottest its place of use gets
   (`hotend_fit.materials.HEAT_LIMITS` and `PLACES`), equal counting as met; `data.heat`:
   `place`, `place_words`, `place_peak_c`, `place_why`, `place_from`, and `family`,
@@ -1289,7 +1304,7 @@ The engine reads `CONTRACT` from the script and validates it before the script r
 for a `fit` or `reference_fit` its `fit_class` as declared (null for a `reference_fit` that
 names none). For `reference_fit` and `stability`, `data.reference` names the object
 the check concerns. Status: `pass` when met, `fail`
-when not. A requirement the check cannot evaluate (a `dimension`, a kind it has no measurement
+when not. A requirement the check cannot evaluate (a `dimension` without an axis, a kind it has no measurement
 for, a part without a usable mesh, too many triangles for the free space) is never left out
 and never passed: it is reported as not checkable, status `skipped` with `data.not_checkable`
 true, the reason in `data.reason`, and a message that starts with "Not checkable:" and gives
@@ -1434,6 +1449,10 @@ USE = {
   ..."). A fit is always between two different printed parts, so a joint is never proven
   against a bought thing; a fit never proves that holes line up with something else.
   Without an aspect the proof reads the requirement's own `met`.
+
+A requirement cited as proof for a part must cover that part when it names
+specific parts. An axis dimension can support a measured extent. The dimension
+error below applies to dimensions without an axis.
 
 Ties within the script are `model_error`s of type `UseError` on every build: "USE
 characteristic <id>: proof requirement <r> is not a requirement of CONTRACT"; "... requirement
@@ -1706,8 +1725,10 @@ agent's prompt for everything a card did not make, not a check.
 Calibration from a gauge. `hotend_fit.calibration.calibrate_from_gauge(path, readings, *,
 measured_at, printer_id, material, nozzle_id, nozzle_diameter) -> (table, changes)` (the
 `calibrate` op, section 3.5): a `hole` reading gives `hole_offset` = (drawn - measured) / 2, a
-`peg` reading `peg_offset` = (measured - drawn) / 2; each quantity that was read becomes the
-mean of its readings (rounded to 1e-6 mm) with provenance `measured` and the caller's
+`peg` reading gives `peg_offset` = (measured - drawn) / 2. Each reading must be within
+±1 mm per side before averaging. A single outlier rejects the batch and identifies the
+reading to recheck. Each quantity becomes the mean of its readings (rounded to 1e-6 mm)
+with provenance `measured` and the caller's
 `measured_at`. Its `sigma` is the standard deviation of the readings, at least 0.02 mm, or 0.04
 mm for a single reading (one print says where this print landed, not how much the printer
 varies). The entry for this material and nozzle is replaced or added (an entry measured with
@@ -1718,7 +1739,8 @@ quantities and `offsets_provenance` stays `guessed` until they are measured too.
 writes no file and reads no clock. The next resolver that loads the table draws every hole
 `after - before` wider per side, and every peg thinner by its change.
 
-The drawn gap is `target + hole_offset + peg_offset`, per side, where `target` is the printed gap
+For two printed sides in XY the drawn gap is `target + hole_offset + peg_offset` per side.
+The `target` is the printed gap
 the class aims for (`base + per_mm * nominal`; the table and where each number comes from are in
 `hotend_fit/fit.py`; clearance classes are never aimed below `min_clearance`). `nominal` is the
 nominal size of the mating feature in mm. Optional keywords: `axis="z"` (a gap along the build
@@ -1732,22 +1754,32 @@ every quantity of the calibration entry was measured, else `guessed`), `target_p
 (`guessed` for the target of a fit class, until a gauge result exists; `standard` for a maker's
 datasheet gap), `provenance` (the weaker of the two: `calibrated` only when the offsets are
 calibrated and the target is not a guess), `extreme` and `index`. Every clearance handed out is
-kept in `resolver.issued`; cards register in `resolver.cards`.
+kept in `resolver.issued`. Cards register in `resolver.cards`. When the hole is purchased,
+subtract the full `gap` from the printed peg radius. The `hole_delta` field still carries
+the target in this case. At least one side must be printed.
 
-**Material extremes.** A build draws the model for the printer as calibrated. What that drawing
-becomes on another printer of the same spread is computed, never redrawn:
-`resolver.printed_gap(clearance, extreme)` is the gap per side the drawn pair prints with on the
-`tight` printer (every calibration value at + k sigma) or the `loose` one (at - k sigma), `k` =
-`context.fit_k`, default 2: `gap - (hole_offset + shrink)` for a printed hole and
-`- (peg_offset - shrink)` for a printed peg, with the extreme's values (along Z only shrinkage).
-`resolver.robustness(clearance)` compares both with the window of the fit class (printed gap per
+**Material extremes.** `resolver.printed_gap(clearance, extreme)` evaluates a fixed drawing.
+`nominal` uses the central values. `tight` gives the minimum printed gap and `loose` the
+maximum over independent calibration intervals of ±`context.fit_k` sigma (default 2),
+clipped to the plausible bounds. Subtract `hole_offset + shrink` from the drawn gap for
+a printed hole and `peg_offset - shrink` for a printed peg. Shrink is the rate for the
+axis times half the nominal size. Along Z both offsets are zero. Shared shrink cancels
+for two printed sides. A printed peg inside a purchased hole is tightest with the highest
+peg offset and **lowest** shrink. Each fit can reach its limits at a different combination
+of calibration values.
+
+`resolver.robustness(clearance)` includes the failing combinations in `witnesses` and
+reports the minimum and maximum drawn gaps that work across the spread in `drawn_limits`
+(null means unbounded). When `feasible` is false these limits conflict. No fixed gap can
+satisfy the whole window. See [Checking a fit over calibration tolerances](FIT_TOLERANCES.md)
+for a worked example. The report compares both printed limits with the class window (per
 side, mm): `press` -0.15 to -0.01, `snug` 0 or more, `slide` 0.05 or more, `loose` 0.15 or more,
 `snap` -0.45 to -0.15, `thread_tap` -0.15 x nominal to -0.05 x nominal, `thread_free` 0.05 or
 more, a datasheet gap +/- 0.10 around the maker's value (the table is in `hotend_fit/fit.py`).
 The windows are guesses like the class targets. The `fit_pairs` check reports the outcome
-(section 4.4). `context.fit_extreme` (`nominal` by default, `tight`, `loose`) still exists for
-experiments: it draws the model compensated for that extreme printer; no check and no sampler
-uses it.
+for declared pairs (section 4.4). `context.fit_extreme` (`nominal` by default, `tight`,
+`loose`) lets experiments redraw each fit for its own extreme. Checks and range sampling
+evaluate the fixed drawing.
 
 ### 4.3 Feature cards
 
@@ -2497,6 +2529,7 @@ with `denied`):
 | --- | --- | --- |
 | `write_model_code` | `code`, `note` | Builds the script with checks and saves a version if accepted. Returns status, errors with line numbers, check results, part summary |
 | `set_parameter` | `name`, `value` | Rebuilds the current version with one parameter changed |
+| `plan_design` | `code`, `adjust`, `goal?`, `sizes_only?` | Read-only. Solves dimension rules before saving. Unless sizes_only, rebuilds candidates with the normal product checks in fresh sandboxes. See [planning](DESIGN_PLANNING.md). |
 | `compare_designs` | `candidates` (exactly two `{code}` objects, each a different complete script of up to 100,000 characters) | Read-only. Builds A and B with the same inputs and returns checks, part sizes and volumes, plus the change in overall dimensions and labelled `iso`, `top` and `front` views when available. Works before the first version |
 | `sweep_parameters` | `params` (1 to 6 of `{name}` (current setting once and both limits of each named slider, corners only with `combine`), `{name, values}` or `{name, from, to, steps?}`), `combine?` | Read-only. Builds the current version at up to 16 settings (one parameter at a time, the others as the version has them, or every combination with `combine`) through the engine's `sweep` op (section 3.2: the range sampler of section 4.5 in the model process) and returns per setting whether it builds and passes the error checks, the failed checks, every contract requirement (met, NOT met, not checkable, resting on a guess) and the part sizes, then per parameter the values that passed and failed. Stores nothing and creates no version. Refused (`invalid_sweep`, not a refusal) for an unknown parameter, one without a range, a value outside the declared range, a count that is not whole, or more than 16 settings |
 | `run_checks` | `checks?` | Runs checks on the current version. It does not run the range sampler (`sweep_parameters` does) |
@@ -2548,7 +2581,7 @@ the schema (`invalid_arguments`, with the failing paths); the tool is under its 
 (`rate_limited`; 40 for `write_model_code`, `set_parameter`, `measure`, `read_docs`; 20 for
 `run_checks`, `render_views`; 10 for `list_cards`, `list_components`, `list_kinds`, `list_print_profiles`, `print_plan`,
 `slice`;
-8 for `sweep_parameters`, 3 for `propose_print` and `snapshot_model`, 2 for `compare_designs`); the project
+8 for `sweep_parameters`, 3 for `propose_print`, `snapshot_model` and `plan_design`, 2 for `compare_designs`); the project
 has a current version where the tool needs one (`no_current_version`). The first four are
 refusals and count towards the run's refusal limit (section 5). Other failure codes: `not_found`,
 `not_configured` (no slicer backend), `failed_checks` (`slice` or `propose_print` for a version
@@ -2615,12 +2648,16 @@ Use a separate line in a maker message for each explicit target, for example
 ```text
 lock width = 80 mm
 lock cavity_min room tray = 45 x 40 x 12 mm
+lock dimension span tray x = 80 +/- 0.1 mm
 ```
 
 The first line requires a measured parameter called `width` with that value and unit
 even on the first draft. A parameter alone cannot prove the solid has that width.
 The second requires a passing measured `cavity_min` named `room` on `tray` with those
-X, Y, Z targets. Use `outer_max` for outside limits. A later line such as
+X, Y, Z targets. Use `outer_max` for outside limits. The third line requires a
+measured `dimension` called `span` on the tray's X axis. The target and tolerance
+must match exactly and the solid must measure between 79.9 and 80.1 mm.
+A later line such as
 `set width to 95 mm` authorises that exact correction to an existing measured parameter
 in the same unit. To revise the cavity target, repeat its `lock` line with the new size.
 Each correction leaves other constraints in force. The core parses these instructions
@@ -2640,6 +2677,16 @@ must keep their original digest. A later maker message can resolve guesses. New
 `design.json` records (schema 1) include the parent, run, status, parameter values and
 sources, selected requirement fields and parsed instructions when applicable. The core
 uses the immutable engine result for validation, so older versions need no migration.
+
+#### Planning a design
+
+The designer can call `plan_design` before review. The core preserves the current
+version and compatible saved adjustments. It checks input locks during planning.
+Full studies use independent `build` jobs with `USE` required, no outputs and normal
+validation against the saved design and pending locks. A failed measured extent
+linked to a single adjustable length can drive another bounded probe. Up to three
+trials are reported, including the misses. Probes do not establish optimality or
+general infeasibility. Saving requires a separate checked write.
 
 #### Comparing alternatives
 

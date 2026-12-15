@@ -96,7 +96,9 @@ def test_the_prompt_stays_short() -> None:
     # Allow a bounded 900 characters for comparison, persistent targets and through holes.
     # Reserve 500 more for sampled travel, matched threads and reference comparisons.
     # Keep the dimension workflow short. Full syntax lives in the installed recipe.
-    assert 4000 < len(SYSTEM_PROMPT) < 17850, len(SYSTEM_PROMPT)
+    # Cover the planner, robust limits and independent verification of declared extents.
+    assert 4000 < len(SYSTEM_PROMPT) < 18450, len(SYSTEM_PROMPT)
+    assert named("plan_design") and "lock dimension" in SYSTEM_PROMPT
     assert named("design_laws") and "dimension rules" in SYSTEM_PROMPT and "LAWS" in SYSTEM_PROMPT
     assert named("motion") and "motion gate" in SYSTEM_PROMPT and "threaded pair" in SYSTEM_PROMPT
     assert SYSTEM_PROMPT.isascii()
@@ -155,7 +157,7 @@ def test_a_guessed_size_gets_the_widest_range_the_design_survives() -> None:
 
 
 def test_the_prompt_names_every_tool_in_the_registry_and_no_other() -> None:
-    assert len(OFFERED) == len(TOOL_SPECS) == 16
+    assert len(OFFERED) == len(TOOL_SPECS) == 17
     assert not OFFERED & VOCABULARY, "a tool shares its name with another word of the prompt"
     quoted = set(re.findall(r"`([a-z][a-z0-9_]*)`", SYSTEM_PROMPT))
     # A quoted lower-case name is a tool unless the engine, the fit library or a tool's own

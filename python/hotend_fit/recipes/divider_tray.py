@@ -10,6 +10,13 @@ Use mm, g and deg as unit constants. Counts and ratios have no units. Add and
 subtract like quantities. Multiply or divide by literal constants only. No calls,
 powers or products of sliders. The divider spacing depends on cells and wall,
 so check it in build. A rule about numbers cannot certify the finished solid.
+Use plan_design with adjust=["width", "wall"] and sizes_only=true to try the
+PARAMS and LAWS before coding. Set goal="min" to minimize the first input.
+Where deviations are known, add e.g. "tolerances": {"width": 0.1, "wall": 0.05}
+to LAWS. This subtracts 0.2 mm from the worst clear width here. Use only
+supported assumptions. The built solid uses nominal values. Check the finished
+part with a separate CONTRACT. A dimension with axis="y" measures its whole
+outside width. A cavity_min checks an inside opening.
 Tags: tray, dividers, compartments, dimension rules, laws
 """
 

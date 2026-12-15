@@ -71,7 +71,7 @@ class RepairGate:
             self._attempted = True
         elif self.failure and name not in (
             "render_views", "measure", "read_docs", "run_checks", "sweep_parameters",
-            "list_components", "list_cards", "list_kinds", "compare_designs",
+            "list_components", "list_cards", "list_kinds", "compare_designs", "plan_design",
         ):
             return "Repair the geometry before continuing. If blocked, explain what failed."
         return None

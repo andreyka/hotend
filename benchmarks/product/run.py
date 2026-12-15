@@ -17,6 +17,10 @@ STEAMER = "tests/scenarios/test_scenario_dumpling_steamer.py"
 FAMILY = "tests/engine/test_parametric_family.py"
 MOTION = "tests/engine/test_engine_motion.py"
 LAWS = "tests/engine/test_engine_design_laws.py"
+PLAN = "tests/engine/test_engine_planning.py"
+RELEASE = "tests/fit/test_fit_release.py"
+FIT = "tests/fit/test_fit_resolver.py"
+STUDY = "crates/hotend-core/tests/read_only_tools.rs"
 FLOW = "crates/hotend-core/src/review_cycle_flow_tests.rs"
 
 # All scenario cases share the same seven synthetic builds. Select explicitly
@@ -50,6 +54,17 @@ GROUPS = {
         "passing_rules_cannot_hide_a_wrong_solid",
         "sweep_rejects_bad_sliders_before_geometry",
     ]),
+    "planning": (PLAN, [
+        "plan_before_code_keeps_room_at_all_eight_tolerance_corners",
+        "nominal_fit_cannot_hide_incompatible_tolerances",
+        "unselected_and_saved_sliders_cannot_be_silently_adjusted",
+        "solid_extent_catches_a_disconnected_width_even_below_report_precision",
+    ]),
+    "release": (RELEASE, [
+        "a_fused_roof_stops_release_even_when_the_perimeter_stretches",
+        "a_web_between_slot_probes_still_ties_the_two_walls_together",
+    ]),
+    "mixed_fit": (FIT, ["a_printed_peg_can_bind_in_a_bought_sleeve_at_mixed_bounds"]),
     "motion": (MOTION, [
         "worker_uses_the_literal_and_real_solids_for_a_static_clear_midpoint_collision",
         "parameter_sampler_rechecks_the_path_at_each_setting",
@@ -103,6 +118,12 @@ def evaluate() -> dict[str, list[str]]:
     if "SKIPPED" in output or f"test result: ok. {len(turns)} passed" not in output:
         raise SystemExit(f"Missing or skipped conversation\n{output[-2000:]}")
     results["multi_turn"] = turns
+    study = "plan_design_rebuilds_independent_extent_counterexamples_without_saving"
+    output = run(["cargo", "test", "--offline", "--locked", "-p", "hotend-core",
+                  "--test", "read_only_tools", "--", "--exact", "--nocapture", study], ROOT)
+    if "SKIPPED" in output or "test result: ok. 1 passed" not in output or study not in output:
+        raise SystemExit(f"Missing or skipped CAD study\n{output[-2000:]}")
+    results["cad_study"] = [study]
     return results
 
 
@@ -115,9 +136,10 @@ def main() -> None:
     os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", CARGO_BUILD_JOBS="2",
                       HOTEND_PYTHON=sys.executable, HOTEND_PYTHON_SRC=str(PYTHON),
                       PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
-    fixtures = [PYTHON / name for name in (STEAMER, FAMILY, MOTION, LAWS, "tests/scenarios/scenario_harness.py",
+    fixtures = [PYTHON / name for name in (STEAMER, FAMILY, MOTION, LAWS, PLAN, RELEASE, FIT,
+                "tests/scenarios/scenario_harness.py",
                 "tests/models/scenarios/dumpling-steamer/model.py",
-                "tests/models/scenarios/dumpling-steamer/reference.json")] + [ROOT / FLOW]
+                "tests/models/scenarios/dumpling-steamer/reference.json")] + [ROOT / FLOW, ROOT / STUDY]
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures}
     passed = evaluate()
     print(json.dumps({"suite": "product-v1", "fixture_sha256": hashes, "passed": passed,

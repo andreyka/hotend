@@ -239,9 +239,14 @@ class WallMin(_Requirement):
 
 
 class Dimension(_Requirement):
-    """A named dimension of a part is `value` mm within `tolerance`."""
+    """A part's overall extent in the specified world axis, in millimetres.
+
+    Set axis to x, y or z for an independent measurement on the finished solid.
+    A name without an axis is a target only. Use a bore or cavity check for internal features.
+    """
 
     kind: Literal["dimension"]
+    axis: Literal["x", "y", "z"] | None = None
     part: Name
     name: str = Field(min_length=1, max_length=80)
     value: float

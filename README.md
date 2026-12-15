@@ -36,13 +36,16 @@ critical dimensions on the object and test a mating feature before printing the 
 - **Dimension rules.** Declare [relationships between sizes](docs/DESIGN_LAWS.md)
   to catch incompatible settings before CAD runs. Hotend can show a failing slider
   combination or suggest a verified numeric edit while keeping measurements fixed.
+  [Plan a design](docs/DESIGN_PLANNING.md) to account for assumed tolerances,
+  try settings without saving, and measure the finished part against a locked size.
 - **Geometry checks.** Hotend checks solids, watertightness, build volume and
   unintended overlap in the modelled position. Declare [motion paths](docs/MOTION.md)
   to check slides and hinges. Hotend reports when the check covers the whole
   translation and when it covers sampled poses. Deformation and performance under
   load still need verification. Hotend samples wall thickness and reports warnings
   for overhangs, bed contact and small features.
-- **Fit trials.** Build a [matched threaded pair](docs/THREADS.md) to test a custom
+- **Fit trials.** Check [clearance across manufacturing variation](docs/FIT_TOLERANCES.md)
+  and [phone case retention and release](docs/CASE.md). Build a [matched threaded pair](docs/THREADS.md) to test a custom
   profile and clearance before committing to the full design.
 - **Message limits.** Set a [request or token reservation limit](docs/MESSAGE_LIMITS.md)
   for the designer, automatic reviews and corrections together. Both are optional.

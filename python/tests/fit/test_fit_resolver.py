@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
+from itertools import product
+
 import pytest
 from fit_helpers import EXTREMES, context, quantity, resolver, table, write_table
 
@@ -127,6 +130,7 @@ def test_a_datasheet_gap_replaces_the_class_target_and_is_marked():
     ("slide", "5", "nominal"),
     ("slide", True, "nominal"),
     ("slide", 5000.0, "nominal"),
+    ("slide", 10**400, "nominal"),
 ])
 def test_unanswerable_requests_are_refused_and_not_recorded(fit_class, nominal, needle):
     r = resolver()
@@ -245,3 +249,124 @@ def test_the_calibration_state_says_no_more_and_no_less_than_was_measured():
     partly = calibration_state(("hole_offset", "peg_offset"))
     assert partly.startswith("is measured only in part (hole sizes and peg sizes; general")
     assert "not calibrated" not in partly
+
+
+def _corner_gaps(entry, k, clearance):
+    # Independent oracle. Enumerate all 16 corners and move the two surfaces separately
+    # with decimal rationals. No resolver bounds, sign selection or compensation helpers.
+    limits = {"hole_offset": 1, "peg_offset": 1, "xy_shrink": 0.05, "z_shrink": 0.05}
+    radius = Fraction(str(clearance.nominal)) / 2
+    for signs in product((-1, 1), repeat=len(limits)):
+        corner = {}
+        for (name, limit), sign in zip(limits.items(), signs, strict=True):
+            q = getattr(entry, name)
+            edge = Fraction(str(q.value)) + sign * Fraction(str(k)) * Fraction(str(q.sigma))
+            cap = Fraction(str(limit))
+            corner[name] = min(cap, max(-cap, edge))
+        scale = 1 - corner[clearance.axis + "_shrink"]
+        hole = peg = radius
+        if clearance.printed_hole:
+            hole *= scale
+            if clearance.axis == "xy":
+                hole -= corner["hole_offset"]
+        if clearance.printed_peg:
+            peg *= scale
+            if clearance.axis == "xy":
+                peg += corner["peg_offset"]
+        yield float(Fraction(str(clearance.gap)) + hole - peg), corner
+
+
+@pytest.mark.parametrize("axis", ["xy", "z"])
+@pytest.mark.parametrize(("hole", "peg"), [(True, True), (True, False), (False, True)])
+@pytest.mark.parametrize("k", [0.0, 1.25, 2.0, 50.0])
+def test_exact_gap_bounds_match_all_independent_corners(axis, hole, peg, k):
+    clipped = calibration.CalibrationEntry.model_validate(table(
+        hole_offset=quantity(-0.99, 0.05), peg_offset=quantity(0.97, 0.1),
+        xy_shrink=quantity(-0.049, 0.024), z_shrink=quantity(0.045, 0.009),
+    )["entries"][0])
+    options = {"axis": axis, "printed_hole": hole, "printed_peg": peg}
+    for entry in (calibration.default_entry(), clipped):
+        r = fit.FitResolver(entry, k=k)
+        for nominal in (0.125, 4.23, 80.0, 1000.0):
+            c = r.clearance("press", nominal, **options)
+            assert r.printed_gap(c, "nominal") == pytest.approx(c.target, abs=1e-12)
+            corners = list(_corner_gaps(entry, k, c))
+            low, high = min(g for g, _ in corners), max(g for g, _ in corners)
+            report = r.robustness(c)
+            assert report["printed"] == pytest.approx({"tight": low, "loose": high}, abs=1e-12)
+            assert report["printed"]["tight"] <= report["printed"]["loose"]
+            assert report["ok"] == (low >= -0.15 - 1e-9 and high <= -0.01 + 1e-9)
+            assert report["feasible"] == (high - low <= 0.14 + 2e-9)
+            assert report["drawn_limits"] == pytest.approx(
+                [c.gap - low - 0.15, c.gap - high - 0.01], abs=1e-12)
+            for extreme, gap in (("tight", low), ("loose", high)):
+                witness = report["witnesses"].get(extreme)
+                if -0.15 - 1e-9 <= gap <= -0.01 + 1e-9:
+                    assert witness is None
+                else:
+                    assert witness
+                    assert any(g == gap and all(float(corner[name]) == pytest.approx(value)
+                                                for name, value in witness.items())
+                               for g, corner in corners)
+                # Even the experimental redraw for this extreme must compensate that corner.
+                redraw = fit.FitResolver(entry, extreme=extreme, k=k)
+                new = redraw.clearance("press", nominal, **options)
+                assert new.gap == pytest.approx(c.gap - gap + c.target, abs=1e-12)
+                assert r.printed_gap(new, extreme) == pytest.approx(c.target, abs=1e-12)
+
+
+def test_a_printed_peg_can_bind_in_a_bought_sleeve_at_mixed_bounds():
+    r = resolver()
+    c = r.clearance("slide", 80, printed_hole=False)
+    report = r.robustness(c)
+    assert c.gap == pytest.approx(0.14)
+    assert not report["ok"] and "would bind" in report["reason"]
+    assert "peg offset +0.11 mm" in report["reason"] and "XY shrink -0.1000%" in report["reason"]
+    assert report["printed"] == pytest.approx({"tight": -0.01, "loose": 0.47})
+    assert report["witnesses"]["tight"] == pytest.approx({"peg_offset": 0.11, "xy_shrink": -0.001})
+    assert report["feasible"] and report["drawn_limits"] == [pytest.approx(0.20), None]
+    assert report["printed_hole"] is False and report["printed_peg"] is True
+    assert r.issued == [c]  # analysis never changes the drawing
+
+
+def test_an_infeasible_fit_reports_both_failing_combinations():
+    r = resolver()
+    c = r.clearance("press", 80, printed_hole=False, datasheet_gap=-0.2)
+    report = r.robustness(c)
+    assert not report["ok"] and not report["feasible"]
+    assert report["drawn_limits"] == pytest.approx([-0.15, -0.43])
+    assert report["witnesses"]["loose"] == pytest.approx({"peg_offset": -0.05, "xy_shrink": 0.007})
+    assert report["witnesses"]["tight"] == pytest.approx({"peg_offset": 0.11, "xy_shrink": -0.001})
+    assert "no single drawn gap" in report["reason"] and "fit gauge" in report["reason"]
+
+
+@pytest.mark.parametrize(("sigma", "ok"), [(0.05, True), (0.050001, False)])
+def test_inclusive_datasheet_boundaries_and_single_point_drawn_interval(sigma, ok):
+    entry = calibration.CalibrationEntry.model_validate(
+        table(z_shrink=quantity(0, sigma / 10))["entries"][0])
+    r = fit.FitResolver(entry)
+    c = r.clearance("press", 20, axis="z", printed_hole=False, datasheet_gap=0.2)
+    report = r.robustness(c)
+    assert report["ok"] is report["feasible"] is ok
+    if ok:
+        assert report["drawn_limits"] == pytest.approx([0.2, 0.2])
+        assert not report["witnesses"] and not report["reason"]
+    else:
+        assert "+0.099998000 mm" in report["reason"] and "+0.300002000 mm" in report["reason"]
+
+
+@pytest.mark.parametrize("bad", [0, 1, "false", None, []])
+def test_printed_sides_must_be_explicit_booleans(bad):
+    r = resolver()
+    for flag in ("printed_hole", "printed_peg"):
+        with pytest.raises(FitError, match="printed_hole and printed_peg"):
+            r.clearance("slide", 10, **{flag: bad})
+    assert not r.issued
+
+
+@pytest.mark.parametrize("k", [-1, True, float("nan"), float("inf"), "2", 10**400])
+def test_nominal_resolver_validates_the_spread_before_drawing(k):
+    with pytest.raises(ValueError, match="k must be"):
+        fit.FitResolver(calibration.default_entry(), k=k)
+    with pytest.raises(FitError, match="context.fit_k"):
+        resolver(fit_k=k)

@@ -29,7 +29,8 @@ const CHANGING: [&str; 5] = [
     // Writes a snapshot's name and nothing else: no version, no file (tested below).
     "snapshot_model",
 ];
-const READ_ONLY: [&str; 11] = [
+const READ_ONLY: [&str; 12] = [
+    "plan_design",
     "compare_designs",
     "sweep_parameters",
     "run_checks",
@@ -45,6 +46,10 @@ const READ_ONLY: [&str; 11] = [
 
 fn arguments(tool: &str) -> Value {
     match tool {
+        "plan_design" => json!({"adjust":["span"],"sizes_only":true,"code":r#"
+PARAMS = {"span":{"default":40, "min":20, "max":80, "provenance":"style"}}
+LAWS = {"require":{"room":"span >= 42 * mm"}}
+"#}),
         "compare_designs" => json!({"candidates": [
             {"code": common::with_use(&common::model("box.py"))},
             {"code": common::with_use(&common::model("box.py").replace("80.0", "81.0"))}
@@ -509,4 +514,124 @@ async fn compare_designs_requires_two_distinct_scripts_and_is_hidden_from_fixes(
             .code,
         "unknown_tool"
     );
+}
+
+#[tokio::test]
+async fn plan_design_rebuilds_independent_extent_counterexamples_without_saving() {
+    let Some(t) = common::open_core(
+        "plan_design_rebuilds_independent_extent_counterexamples_without_saving",
+        CoreConfig::default(),
+    )
+    .await
+    else {
+        return;
+    };
+    let core = &t.core;
+    let p = core.project_create("Size a sleeve").await.unwrap();
+    let session = RunSession::new("plan", &p.id, &p.id);
+    let gateway = core.gateway();
+    let before = state(core, t.tmp.path(), &p.id).await;
+    let code = r#"from build123d import Box
+PARAMS = {"width":{"default":30, "min":20, "max":80, "provenance":"style"},
+          "instrument":{"default":32, "provenance":"measured"}}
+LAWS = {"tolerances":{"instrument":0.2}, "require":{"room":"width >= instrument"}}
+CONTRACT = {"name":"Gauge","parts":["gauge"], "requirements":[
+    {"kind":"dimension","id":"span","name":"Length","axis":"x","part":"gauge",
+     "params":["width"],"value":80,"tolerance":0.02,"provenance":"measured"}]}
+USE = {"kind":"other","purpose":"A sizing gauge", "characteristics":[
+    {"id":"length","feature":"span","part":"gauge","what":"The gauge spans the gap",
+     "proof":{"requirement":"span"}}]}
+def build(p, ctx):
+    return {"gauge": Box(p.width * 2, 15, 8)}
+"#;
+    let planned = gateway
+        .call(
+            &session,
+            "plan_design",
+            json!({"code":code,"adjust":["width"],"goal":"min"}),
+        )
+        .await;
+    assert!(planned.ok, "{:?}", planned.error);
+    let text = planned.text_content();
+    for s in [
+        "Trial 1 (CAD) check_error",
+        "width=32.2 mm",
+        "Trial 3 (CAD) ok",
+        "width=40 mm",
+        "CAD checks completed",
+        "No version saved",
+    ] {
+        assert!(text.contains(s), "{s} absent in {text}");
+    }
+    // Each probe must preserve the earlier correction on the other axis.
+    let two_axes = code
+        .replace(r#""instrument":{"default""#, r#""depth":{"default":15, "min":10, "max":40, "provenance":"style"}, "instrument":{"default""#)
+        .replace("p.width * 2, 15", "p.width, p.depth")
+        .replace(r#""value":80"#, r#""value":40"#)
+        .replace(r#""requirements":["#, r#""requirements":[
+    {"kind":"dimension","id":"reach","name":"Depth","axis":"y","part":"gauge",
+     "params":["depth"],"value":25,"tolerance":0.02,"provenance":"measured"},"#);
+    let both = gateway
+        .call(
+            &RunSession::new("two-axes", &p.id, &p.id),
+            "plan_design",
+            json!({"code":two_axes, "adjust":["width","depth"]}),
+        )
+        .await;
+    let report = both.text_content();
+    assert!(
+        both.ok && report.contains("Trial 3 (CAD) ok. width=40 mm, depth=25 mm"),
+        "{report}"
+    );
+    // Passing geometry must not bury a second request with no measurement.
+    let unmapped = code.replace("p.width * 2", "80").replace(
+        r#""requirements":["#,
+        r#""requirements":[{"kind":"dimension","id":"feature","name":"Fit detail",
+        "value":12,"part":"gauge","provenance":"measured"},"#,
+    );
+    let unverified = gateway
+        .call(
+            &RunSession::new("missing-evidence", &p.id, &p.id),
+            "plan_design",
+            json!({"code":unmapped, "adjust":["width"]}),
+        )
+        .await;
+    let report = unverified.text_content();
+    assert!(
+        unverified.ok
+            && report.contains("No verified candidate. Evidence gap: unmet or unmeasured contract")
+            && !report.contains("CAD checks completed"),
+        "{report}"
+    );
+    let disconnected = code.replace("p.width * 2", "65");
+    let bad = gateway
+        .call(
+            &session,
+            "plan_design",
+            json!({"code":disconnected,"adjust":["width"]}),
+        )
+        .await;
+    let text = bad.text_content();
+    assert!(
+        bad.ok && text.contains("No verified candidate") && !text.contains("CAD checks completed"),
+        "{text}"
+    );
+    let locked = gateway
+        .call(
+            &session,
+            "plan_design",
+            json!({"code":code,"adjust":["instrument"]}),
+        )
+        .await;
+    assert!(
+        locked.text_content().contains("bounded style"),
+        "{}",
+        locked.text_content()
+    );
+    let fix = RunSession::new("fix-plan", &p.id, &p.id).with_fix(true);
+    let refused = gateway
+        .call(&fix, "plan_design", arguments("plan_design"))
+        .await;
+    assert!(!refused.ok);
+    assert_eq!(before, state(core, t.tmp.path(), &p.id).await);
 }

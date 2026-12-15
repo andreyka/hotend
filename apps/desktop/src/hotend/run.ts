@@ -255,6 +255,8 @@ export function workLine(run: RunState): string {
       return S.work.slicing;
     case "propose_print":
       return S.work.proposing;
+    case "plan_design":
+      return S.work.planningSizes;
     case "compare_designs":
       return S.work.comparing;
     case "sweep_parameters":
@@ -319,6 +321,9 @@ function liveSteps(run: RunState): { id: string; text: string }[] {
       case "list_components":
       case "list_kinds":
         text = S.steps.read;
+        break;
+      case "plan_design":
+        text = ok ? S.steps.plannedSizes : S.steps.planningFailed;
         break;
       case "compare_designs":
         text = ok ? S.steps.compared : S.steps.comparisonFailed;

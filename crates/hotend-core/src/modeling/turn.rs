@@ -109,7 +109,10 @@ impl DesignTurn {
     pub(crate) fn with_pending(mut self, messages: Vec<String>) -> Self {
         for message in messages {
             for (name, old) in Self::for_maker(&message).directives {
-                if !matches!(old, Directive::Lock { .. } | Directive::Envelope { .. }) {
+                if !matches!(
+                    old,
+                    Directive::Lock { .. } | Directive::Envelope { .. } | Directive::Extent { .. }
+                ) {
                     continue;
                 }
                 self.directives.entry(name)
@@ -383,10 +386,14 @@ pub(crate) fn target_summary(row: &CheckResult) -> String {
         "wall_min" => format!(" {} mm", a["value"]),
         // A named dimension is a target only. Older versions lack both fields.
         "dimension" if a["value"].is_number() && a["tolerance"].is_number() => {
-            format!(
-                " target {} +/-{} mm (unverified)",
-                a["value"], a["tolerance"]
-            )
+            if let Some(axis) = a["axis"].as_str() {
+                format!(" extent {axis} {} +/-{} mm", a["value"], a["tolerance"])
+            } else {
+                format!(
+                    " target {} +/-{} mm (unverified)",
+                    a["value"], a["tolerance"]
+                )
+            }
         }
         _ => String::new(),
     };
@@ -580,6 +587,12 @@ enum Directive {
         value: f64,
         unit: String,
     },
+    Extent {
+        part: String,
+        axis: String,
+        value: f64,
+        tolerance: f64,
+    },
     // An independent three-axis envelope. The kind and part cannot drift.
     Envelope {
         kind: String,
@@ -630,6 +643,33 @@ impl Directive {
                         Self::Lock { value, unit }
                     } else {
                         Self::Set { value, unit }
+                    },
+                )
+            }
+            [
+                "lock",
+                "dimension",
+                name,
+                part,
+                axis @ ("x" | "y" | "z"),
+                "=",
+                value,
+                "+/-" | "±",
+                tolerance,
+                "mm",
+            ] if super::is_model_name(part) => {
+                let value = scalar(value)?;
+                let tolerance = scalar(tolerance)?;
+                if tolerance <= 0.0 || value <= 0.0 {
+                    return None;
+                }
+                (
+                    *name,
+                    Self::Extent {
+                        part: part.to_string(),
+                        axis: axis.to_string(),
+                        value,
+                        tolerance,
                     },
                 )
             }
@@ -695,11 +735,13 @@ impl DesignTurn {
     fn replaces_requirement(&self, old: &CheckResult, next: &CheckResult) -> bool {
         let a = &old.data;
         let b = &next.data;
-        matches!(
-            self.directives
-                .get(a["requirement"].as_str().unwrap_or_default()),
-            Some(Directive::Envelope { .. })
-        ) && a["provenance"] == "measured"
+        let edit = self
+            .directives
+            .get(a["requirement"].as_str().unwrap_or_default());
+        (matches!(edit, Some(Directive::Envelope { .. }))
+            || (matches!(edit, Some(Directive::Extent { axis, .. }) if b["axis"] == *axis)
+                && (a["axis"].is_null() || a["axis"] == b["axis"])))
+            && a["provenance"] == "measured"
             && a["provenance"] == b["provenance"]
             && a["requirement_kind"] == b["requirement_kind"]
             && old.part == next.part
@@ -710,7 +752,23 @@ impl DesignTurn {
     }
 
     fn explicit(&self, after: &EngineResult) -> Result<(), ModelingError> {
+        self.match_locks(after, false)
+    }
+
+    pub(super) fn match_locks(
+        &self,
+        after: &EngineResult,
+        numbers_only: bool,
+    ) -> Result<(), ModelingError> {
         for (name, directive) in &self.directives {
+            if numbers_only
+                && matches!(
+                    directive,
+                    Directive::Extent { .. } | Directive::Envelope { .. }
+                )
+            {
+                continue;
+            }
             let why = match directive {
                 Directive::Set { .. } => continue, // permission for one edit, never a blanket override
                 Directive::Ambiguous => {
@@ -727,6 +785,33 @@ impl DesignTurn {
                     }
                     format!(
                         "The maker locked {name} at {value} {unit}. Keep its measured value and unit."
+                    )
+                }
+                Directive::Extent {
+                    part,
+                    axis,
+                    value,
+                    tolerance,
+                } => {
+                    if requirements(after).any(|r| {
+                        let number = |key: &str| r.data[key].as_str()?.parse::<f64>().ok();
+                        r.status == CheckStatus::Pass
+                            && r.part.as_ref() == Some(part)
+                            && r.data["requirement_kind"] == "dimension"
+                            && r.data["axis"] == *axis
+                            && r.data["provenance"] == "measured"
+                            && r.data["met"] == true
+                            && r.data["requirement"] == *name
+                            && number("value_decimal") == Some(*value)
+                            && number("tolerance_decimal") == Some(*tolerance)
+                            && number("actual_decimal").is_some_and(|x| {
+                                (*value - *tolerance..=*value + *tolerance).contains(&x)
+                            })
+                    }) {
+                        continue;
+                    }
+                    format!(
+                        "The maker locked dimension {name} on {part} axis {axis} at {value} +/- {tolerance} mm. Keep that measured target and verify the whole part extent."
                     )
                 }
                 Directive::Envelope { kind, part, size } => {

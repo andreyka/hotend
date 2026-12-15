@@ -112,6 +112,7 @@ pub fn research_tool_spec() -> ToolSpec {
 pub const SWEEP_PARAMETERS: &str = "sweep_parameters";
 /// The tool that compares two complete scripts without changing project state.
 pub const COMPARE_DESIGNS: &str = "compare_designs";
+pub const PLAN_DESIGN: &str = "plan_design";
 /// The read-only tool that lists the bought devices shipped as components.
 pub const LIST_COMPONENTS: &str = "list_components";
 /// The read-only tool that lists the kinds a model's `USE` can be of and which have a card.
@@ -487,6 +488,25 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             needs_current_version: false,
             requires_any_of: &[],
         },
+        ToolSpec {
+            name: PLAN_DESIGN,
+            description: "Read-only. Solve PARAMS and LAWS before saving. Give a complete script to check the proposed settings on actual solids. A missed axis dimension linked to one adjustable length can trigger up to two more builds. Or pass sizes_only=true with declarations alone for arithmetic. No version is created. Preserve fixed inputs, copy chosen settings into the final script and rebuild.",
+            input_schema: object(
+                json!({
+                    "code":{"type":"string","minLength":1,"maxLength":100_000},
+                    "adjust":{"type":"array","minItems":1,"maxItems":6,"uniqueItems":true,
+                        "items":{"type":"string","pattern":"^[a-z][a-z0-9_]{0,31}$"},
+                        "description":"Names of bounded style choices only. Saved slider changes stay fixed."},
+                    "goal":{"type":"string","enum":["nearest","min","max"],
+                        "description":"Default nearest. Min or max optimizes the first selected slider subject to all declared limits."},
+                    "sizes_only":{"type":"boolean","description":"If true, check declarations without executing the script. Default false."}
+                }),
+                &["code", "adjust"],
+            ),
+            max_calls_per_run: 3,
+            needs_current_version: false,
+            requires_any_of: &[],
+        },
     ]
 }
 
@@ -496,7 +516,7 @@ mod tests {
 
     /// Every tool an agent can ever be offered (the registry, the research tool and the two
     /// web tools), and whether it changes anything. A new tool must be added here on purpose.
-    const ALL_TOOLS: [(&str, bool); 19] = [
+    const ALL_TOOLS: [(&str, bool); 20] = [
         ("write_model_code", false),
         ("set_parameter", false),
         ("sweep_parameters", true),
@@ -513,6 +533,7 @@ mod tests {
         ("propose_print", false),
         ("snapshot_model", false),
         ("compare_designs", true),
+        ("plan_design", true),
         ("record_source", false),
         ("web_search", true),
         ("web_fetch", true),
@@ -601,6 +622,7 @@ mod tests {
             if [
                 SWEEP_PARAMETERS,
                 COMPARE_DESIGNS,
+                PLAN_DESIGN,
                 LIST_COMPONENTS,
                 LIST_KINDS,
                 LIST_PRINT_PROFILES,
@@ -623,6 +645,7 @@ mod tests {
             "slice",               // makes the file of a print
             "propose_print",       // asks the person for a confirmation
             "snapshot_model",      // only on the maker's wish
+            "plan_design",         // design study before review
             "compare_designs",     // the designer chooses a concept before review
             "record_source",       // web research
             "web_search",          // the network

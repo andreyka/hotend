@@ -45,7 +45,7 @@ BUILD_LIMIT_S = 60.0
 # The gateway shows at most this much of one recipe entry (render.rs, docs_report; the
 # index's MAX_RECIPE_DOC_CHARS): a recipe's USE answers its kind's card and does not fit the
 # 1,500 of an API entry.
-SHOWN_CHARS = 2800
+SHOWN_CHARS = 3300
 # The checks a print of the product asks for (the engine tests' ASKED_CHECKS).
 PRODUCT_CHECKS = {"enabled": True, "min_wall": 0.8, "verify_determinism": False,
                   "orientation": "prepared", "contract": True, "undeclared_joints": True}
@@ -276,6 +276,20 @@ def test_13_device_case_branches_by_family(built):
     printer that is not calibrated the PLA bend passes as drawn but not at the tightest gap
     (not decided, never a failure), and the PETG bend passes there too. The brief takes each
     family's own entry and says what was built."""
+    for family in MATERIAL_IDS:
+        result, _ = built[f"device_case-{family}"]
+        (component,) = [c for c in result["checks"] if c["id"] == "reference_fit"
+                        and c["data"].get("kind") == "component"]
+        assert component["status"] == "pass", component
+        access = component["data"]
+        assert access["keep_outs_examined"] == 11
+        assert access["collisions"] == access["keep_outs_covered"] == access["keep_outs_not_handled"] == []
+        assert {"touch_strip", "usb_c", "bottom_mic_1", "bottom_mic_2",
+                "bottom_port_1", "bottom_port_2"} <= set(access["used_features"])
+        assert pocket_row(result)["data"]["release_obstructions"] == []
+        (rule,) = [c for c in result["checks"] if c["id"] == "design_laws"]
+        assert rule["status"] == "pass" and rule["data"]["law"] == "slot_floor"
+        assert rule["data"]["range"] == "holds" and rule["data"]["worst_offsets"] == {"back": -0.1}
     tpu, _ = built["device_case-TPU"]
     assert tpu["status"] == "ok", tpu.get("error")
     assert [c for c in tpu["checks"] if c["status"] == "fail"] == []
@@ -458,6 +472,10 @@ def facts_device_case(parts, p, r):
         x, y = u + du * (pocket.offset + wall / 2), v + dv * (pocket.offset + wall / 2)
         assert not inside(case, x, y, top - 0.5) and not inside(case, x, y, top - cut + 0.3)
         assert inside(case, x, y, top - cut - 0.3)
+    # Through the side wall at the touch strip and the end wall at USB, mics and ports.
+    assert not inside(case, 40.9, -25, 5)
+    for x in (-18, -15, 0, 15, 18):
+        assert not inside(case, x, -65.9, 4)
     # The lip, two thirds of the TPU lip, reaches over the phone's side.
     assert inside(case, 40.0 - p.lip / 4, 0, top - 0.5)          # the lip over the edge
     assert not inside(case, 40.0 - p.lip, 0, top - 0.5)          # and no further
@@ -858,6 +876,33 @@ def test_dimension_rules_example_is_searchable_by_topic_or_declaration(index):
     assert "dimension rules" in top["doc"].lower()
 
 
+def test_device_case_plans_the_back_and_preserves_the_guessed_lip(index):
+    from hotend_engine.model import load_model
+    from hotend_engine.planning import solve_dimensions
+    from hotend_engine.request import PlanRequest
+
+    model = load_model(RECIPES / "device_case.py")
+    recipe = docs.search(index, QUESTIONS["device_case"], 5)
+    doc = next(hit["doc"] for hit in recipe if hit["name"] == "hotend_fit.recipes.device_case")
+    assert all(word in doc for word in ('"tolerances"', "p.padding", "slot_floor", 'return {"case": case}'))
+    for goal, back in (("min", 1.4), ("nearest", 1.6), ("max", 2.6)):
+        request = PlanRequest(op="plan", adjust=("back",), goal=goal)
+        values, (rule,) = solve_dimensions(model, request)
+        assert values == {"lip": 1.4, "back": back}
+        assert rule.status == "pass" and rule.data["left"] == pytest.approx(back - 0.5)
+        if goal != "nearest":
+            parts, _, resolver = build_here("device_case", values)
+            case = parts["case"]
+            (pocket,) = resolver.pockets
+            assert case.bounding_box().min.Z == pytest.approx(-back, abs=1e-5)
+            assert case.bounding_box().max.Z == pytest.approx(pocket.depth * pocket.scale + 1.6, abs=1e-5)
+            u, v, du, dv = pocket.spring_lip["at"][0]
+            x, y = u + du * (pocket.offset + 0.6), v + dv * (pocket.offset + 0.6)
+            assert inside(case, x, y, -back + 0.9)
+    with pytest.raises(ValueError, match="bounded style slider"):
+        solve_dimensions(model, PlanRequest(op="plan", adjust=("lip",), goal="max"))
+
+
 def test_divider_dimensions_reach_the_cut_geometry_at_the_tightest_setting():
     parts, p, _ = build_here("divider_tray", {
         "length": 60, "width": 30, "height": 8, "wall": 3, "cells": 8,
@@ -922,6 +967,6 @@ WARNS: dict[str, list[tuple[str, str, str]]] = {
     "snap_hook_closure": [ROBUST, ("overhangs", "", "box"), ("overhangs", "", "lid")],
     "vented_wall": [("overhangs", "", "box")],
     "device_case": [("contract", "requirement", ""), ("overhangs", "", "case"),
-                    ("reference_fit", "component", ""), ("reference_fit", "pocket", ""),
+                    ("reference_fit", "pocket", ""),
                     ("reference_fit", "provenance", ""), ("small_features", "", "case")],
 }

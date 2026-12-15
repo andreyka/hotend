@@ -27,7 +27,7 @@ requirement becomes one result with the id `contract` and `data.kind` = `require
   thing's surface along the side find how far it can travel before it meets a part, and
   the part's outermost point on that side is compared with the thing's face (or with the
   face of a proud feature of a component) after that travel.
-- `dimension`: cannot be measured (a dimension named in words has no location on the solid);
+- `dimension`: the total extent on one world axis. A name alone has no measurement location;
   it is reported as not checkable, so nobody reads it as checked.
 
 Outcome: `pass` when the requirement is met; `fail` when it is not. A requirement Hotend
@@ -49,6 +49,7 @@ import dataclasses
 import hashlib
 import json
 import math
+from sys import float_info
 
 import numpy as np
 
@@ -800,6 +801,22 @@ def _standoff_in_region(requirement, solid, direction: np.ndarray, face_level: f
 
 
 def _dimension(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
+    if requirement.axis is not None:
+        size = tuple(_part(env, requirement.part).shape.bounding_box(optimal=True).size)
+        actual = float(size["xyz".index(requirement.axis)])
+        delta = actual - requirement.value
+        if not np.isfinite(delta):
+            raise ValueError("non-finite part extent")
+        # Decide on the unrounded extent. Keep exact decimal strings alongside
+        # the compact protocol numbers for independent lock and refinement checks.
+        data = {"value": requirement.value, "tolerance": requirement.tolerance,
+                "axis": requirement.axis, "actual": actual, "error_mm": delta,
+                "value_decimal": str(requirement.value),
+                "tolerance_decimal": str(requirement.tolerance),
+                "actual_decimal": str(actual)}
+        return (requirement.value - requirement.tolerance <= actual <= requirement.value + requirement.tolerance,
+                (f"'{requirement.part}' outside {requirement.axis.upper()} measures {actual:.10g} mm, "
+                 f"target {requirement.value:g} +/- {requirement.tolerance:g} mm"), data)
     return None, (f"a dimension named in words ('{requirement.name}') has no place on the "
                   "solid that Hotend could find, so it cannot be measured; to have it "
                   "checked, state what must hold as `cavity_min`, `outer_max`, `wall_min`, "
@@ -834,21 +851,26 @@ def _heat_limit(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
                  f"(a guess: {place.why})"), {"heat": heat}
 
 
+def _valid_mass(value, unit) -> bool:
+    return (unit == "g" and isinstance(value, int | float)
+            and not isinstance(value, bool) and 0 < value <= float_info.max)
+
+
 def _thing_mass(env: CheckEnv, requirement, pocket) -> tuple[float | None, str, str]:
     """The thing's weight in grams, where it comes from and its provenance: the parameter
     `mass` names, else the stated mass of the component the pocket was made for."""
     if requirement.mass is not None:
         value = env.params.get(requirement.mass)
         spec = env.param_specs.get(requirement.mass, {})
-        ok = isinstance(value, int | float) and value > 0
+        ok = _valid_mass(value, spec.get("unit"))
         return (float(value) if ok else None), f"parameter {requirement.mass}", str(
             spec.get("provenance", "guessed"))
     components = getattr(env.ctx.fit, "components", None) or {}
     for component in components.values():
         if component.reference is pocket.reference or component.id == pocket.reference.name:
             datum = component.envelope.get("mass")
-            if datum is not None and isinstance(datum.value, float) and datum.value > 0:
-                return datum.value, f"component {component.id}", (
+            if datum is not None and _valid_mass(datum.value, datum.unit):
+                return float(datum.value), f"component {component.id}", (
                     datum.provenance if datum.proven else "guessed")
     return None, "", ""
 
@@ -1111,6 +1133,8 @@ def contract(env: CheckEnv) -> list[CheckResult]:
         # Preserve the target separately from its measured outcome. Changing a limit or
         # which reference it applies to must not silently pass a later correction.
         target = requirement.model_dump(mode="json", exclude={"note", "provenance"})
+        if requirement.kind == "dimension" and requirement.axis is None:
+            target.pop("axis", None)  # preserve hashes from before axis measurements
         target["params"] = sorted(target["params"])
         canonical = json.dumps(target, sort_keys=True, separators=(",", ":"))
         data = round_floats({

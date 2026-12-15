@@ -235,7 +235,7 @@ def merge_params(specs: dict[str, dict], given: dict[str, Any]) -> Params:
     return values
 
 
-def load_model(path: Path) -> LoadedModel:
+def load_model(path: Path, *, declarations_only: bool = False) -> LoadedModel:
     """Read, parse and statically validate a model script without running it."""
     filename = path.name
     try:
@@ -292,11 +292,11 @@ def load_model(path: Path) -> LoadedModel:
         raise rule("ParamsError", str(exc), node.lineno) from None
 
     builds = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build"]
-    if not builds:
+    if not builds and not declarations_only:
         raise rule(
             "BuildMissing", "the model script must define a top-level function build(p, ctx)", None
         )
-    loaded = LoadedModel(path, filename, source, code, specs, node.lineno, builds[-1].lineno)
+    loaded = LoadedModel(path, filename, source, code, specs, node.lineno, builds[-1].lineno if builds else 0)
     _load_declarations(loaded, tree)
     return loaded
 
@@ -367,6 +367,13 @@ def _load_declarations(model: LoadedModel, tree: ast.Module) -> None:
                 parsed = parse_laws(literal, model.param_specs)
             else:
                 parsed = getattr(declarations, parser)(literal)
+                if name == "CONTRACT":
+                    for req in parsed.requirements:
+                        if (req.kind == "stability" and req.mass is not None
+                                and model.param_specs.get(req.mass, {}).get("unit") != "g"):
+                            raise ValueError(
+                                f"stability {req.id} needs a mass parameter in grams (unit g)"
+                            )
         except ValidationError as exc:
             raise _rule_error(
                 model, error_type,
@@ -434,7 +441,10 @@ def _check_use_ties(model: LoadedModel) -> None:
             if requirement is None:
                 raise _use_error(model, f"{at}: proof requirement {proof.requirement} is not a "
                                         "requirement of CONTRACT")
-            if requirement.kind == "dimension":
+            if item.part and requirement.parts_named() and item.part not in requirement.parts_named():
+                raise _use_error(model, f"{at}: proof requirement {proof.requirement} measures a "
+                                        f"different part from {item.part}")
+            if requirement.kind == "dimension" and requirement.axis is None:
                 raise _use_error(model, f"{at}: requirement {proof.requirement} is of kind "
                                         "dimension, which nothing measures; prove it by a check, "
                                         "a test piece or a measurement")

@@ -273,7 +273,6 @@
     "name": "list_components"
   },
   {
-    "name": "list_kinds",
     "description": "List the kinds a model's USE can be of, with what each is and whether Hotend has a card for it. Read the card of the kind with read_docs \"kind <kind>\" before writing USE. Read-only.",
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -281,7 +280,8 @@
       "properties": {},
       "required": [],
       "type": "object"
-    }
+    },
+    "name": "list_kinds"
   },
   {
     "description": "List what a slice can be made with on the printer in Hotend's settings: the process profiles `slice` accepts, the materials and build plates Hotend knows, and which material, build plate and nozzle size the settings name now. Read-only: only the maker changes the settings, in Hotend.",
@@ -414,5 +414,49 @@
       "type": "object"
     },
     "name": "compare_designs"
+  },
+  {
+    "description": "Read-only. Solve PARAMS and LAWS before saving. Give a complete script to check the proposed settings on actual solids. A missed axis dimension linked to one adjustable length can trigger up to two more builds. Or pass sizes_only=true with declarations alone for arithmetic. No version is created. Preserve fixed inputs, copy chosen settings into the final script and rebuild.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "adjust": {
+          "description": "Names of bounded style choices only. Saved slider changes stay fixed.",
+          "items": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "type": "string"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "code": {
+          "maxLength": 100000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "goal": {
+          "description": "Default nearest. Min or max optimizes the first selected slider subject to all declared limits.",
+          "enum": [
+            "nearest",
+            "min",
+            "max"
+          ],
+          "type": "string"
+        },
+        "sizes_only": {
+          "description": "If true, check declarations without executing the script. Default false.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "adjust"
+      ],
+      "type": "object"
+    },
+    "name": "plan_design"
   }
 ]

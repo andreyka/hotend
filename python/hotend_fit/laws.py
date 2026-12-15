@@ -12,7 +12,7 @@ import keyword
 import math
 import operator
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 
 _UNITS = ("mm", "g", "deg")
@@ -66,6 +66,8 @@ class Rule:
     right: Affine
     op: str
     text: str
+    # Additive deviations in PARAMS units at the adverse corner of this inequality.
+    offsets: dict[str, Fraction] = field(default_factory=dict)
 
     def holds(self, values: dict) -> bool:
         return _COMPARE[self.op](self.left.evaluate(values), self.right.evaluate(values))
@@ -84,6 +86,10 @@ class Laws:
 
     Each rule has one comparison (< <= == >= >). Use + and - with like units and
     multiply or divide by literal constants only. Use mm, deg and g for unit constants.
+    Optional tolerances map input names to independent +/- deviations in their own
+    units. For example, add "tolerances": {"width": 0.1, "wall": 0.05} to LAWS.
+    The tightest combined limit governs each rule, even when nominal settings fit.
+    Use plan_design with adjust=["width"] and goal="min" to find the narrowest choice.
     Counts and ratios are dimensionless. These checks cover the declared arithmetic.
     Check the geometry separately.
     """
@@ -229,6 +235,31 @@ def _name(name: str) -> None:
         raise ValueError(f"{name} is reserved as a unit constant")
 
 
+def _robust(rule: Rule, tolerances: dict[str, Fraction]) -> Rule:
+    """Eliminate bounded independent errors exactly for a linear inequality.
+
+    Each occurrence of an input shares the same deviation. Choose its sign
+    from the coefficient in the expanded difference, never from its name.
+    The resulting predicate is over nominal choices and can be solved jointly.
+    """
+    offsets = {}
+    for name, deviation in tolerances.items():
+        weight = rule.left.coeffs.get(name, 0) - rule.right.coeffs.get(name, 0)
+        if weight:
+            if rule.op == "==":
+                raise ValueError("exact equality cannot survive this tolerance, use paired limits")
+            positive = (weight > 0) == (rule.op in ("<", "<="))
+            offsets[name] = deviation if positive else -deviation
+    if not offsets:
+        return rule
+
+    def shift(side):
+        delta = sum(side.coeffs.get(k, 0) * x for k, x in offsets.items())
+        return replace(side, constant=_bounded(side.constant + delta))
+
+    return replace(rule, left=shift(rule.left), right=shift(rule.right), offsets=offsets)
+
+
 def parse_laws(literal: dict, specs: dict) -> Laws:
     """Validate LAWS against parameter specs, raising ValueError on the first error.
 
@@ -236,8 +267,8 @@ def parse_laws(literal: dict, specs: dict) -> Laws:
     comparisons. Literals, count and ratio are dimensionless. Use expressions
     like 1.2 * mm, 30 * deg or 50 * g to specify a physical dimension.
     """
-    if not isinstance(literal, dict) or literal.keys() - {"derive", "require"}:
-        raise ValueError("LAWS must be a dict with only derive and require")
+    if not isinstance(literal, dict) or literal.keys() - {"derive", "require", "tolerances"}:
+        raise ValueError("LAWS must be a dict with only derive, require and tolerances")
     derive, require = literal.get("derive", {}), literal.get("require")
     if not isinstance(derive, dict) or len(derive) > 32:
         raise ValueError("LAWS.derive must be a dict of at most 32 formulas")
@@ -253,6 +284,15 @@ def parse_laws(literal: dict, specs: dict) -> Laws:
         if unit not in (*_UNITS, "ratio", "count"):
             raise ValueError(f"unsupported unit for parameter {name}")
         names[name] = Affine({name: Fraction(1)}, Fraction(0), "ratio" if unit == "count" else unit)
+
+    tolerances = literal.get("tolerances", {})
+    if not isinstance(tolerances, dict) or not tolerances.keys() <= specs.keys():
+        raise ValueError("LAWS.tolerances must map PARAMS names to symmetric deviations")
+    deviations = {}
+    for key, value in tolerances.items():
+        if specs[key].get("unit") == "count" or _number(key, value) <= 0:
+            raise ValueError(f"LAWS.tolerances.{key} needs a positive deviation on a non-count input")
+        deviations[key] = _number(key, value)
 
     derived, rules, cad_rules, dependencies = {}, {}, {}, {}
     cad_names = names.copy()
@@ -279,11 +319,14 @@ def parse_laws(literal: dict, specs: dict) -> Laws:
         _name(name)
         try:
             refs = set()
-            rules[name] = _parse(text, names, rule=True, references=refs)
+            rules[name] = _robust(_parse(text, names, rule=True, references=refs), deviations)
             dependencies[name] = tuple(sorted(referenced(refs)))
             # The same parser, retaining the actual CAD inputs as separate variables.
             if dependencies[name]:
                 cad_rules[name] = _parse(text, cad_names, rule=True)
         except ValueError as exc:
             raise ValueError(f"LAWS.require.{name}: {exc}") from exc
+    unused = set(deviations).difference(*(r.offsets for r in rules.values()))
+    if unused:
+        raise ValueError(f"LAWS.tolerances does not affect any rule for {min(unused)}")
     return Laws(derived, rules, cad_rules, dependencies)

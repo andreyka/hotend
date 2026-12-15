@@ -15,9 +15,9 @@ pub use request::{
     Anchor, BuildOrient, BuildRequest, CalibrateRequest, CardRef, CheckOptions, CheckOrientation,
     DocsRequest, EngineContext, EngineLimits, EngineRequest, ExportFormat, ExportRequest,
     GaugeFeature, GaugeReading, GaugeRequest, Keepout, MAX_KEEPOUTS, MAX_SWEEP_SETTINGS,
-    MaterialContext, MeasureRequest, NozzleContext, Outputs, PrepareRequest, PrepareStage,
-    PrinterContext, Reach, ReadBackRequest, SavedParameter, Section, SectionPlane, SweepRequest,
-    THUMBNAIL_NAMES, UpHint, VIEW_NAMES, ViewsRequest,
+    MaterialContext, MeasureRequest, NozzleContext, Outputs, PlanRequest, PrepareRequest,
+    PrepareStage, PrinterContext, Reach, ReadBackRequest, SavedParameter, Section, SectionPlane,
+    SweepRequest, THUMBNAIL_NAMES, UpHint, VIEW_NAMES, ViewsRequest,
 };
 pub use result::{
     Artifacts, BBox, CalibrationChange, CheckResult, CheckSeverity, CheckStatus, ComponentUse,

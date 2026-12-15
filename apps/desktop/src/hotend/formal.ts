@@ -36,11 +36,13 @@ function sidesOf(data: Record<string, Value>): string | null {
   return S.rules.values(quantity(left, unit), quantity(right, unit));
 }
 
-function settings(value: Value | undefined, specs: Record<string, ParamSpec>): string[] {
+function settings(value: Value | undefined, specs: Record<string, ParamSpec>, offset = false): string[] {
   return Object.entries(fields(value)).flatMap(([name, number]) => {
     if (!finite(number)) return [];
     const spec = specs[name];
-    return [`${plainLine(spec?.label || partWords(name), 64)} = ${quantity(number, spec?.unit ?? "")}`];
+    const label = plainLine(spec?.label || partWords(name), 64);
+    const sign = offset ? (number > 0 ? "+" : "") : "= ";
+    return [`${label} ${sign}${quantity(number, spec?.unit ?? "")}`];
   });
 }
 
@@ -50,6 +52,8 @@ export type DimensionRule = {
   key: string;
   expression: string;
   sides: string | null;
+  offsets: string | null;
+  nominal: string | null;
   summary: string;
   params: string[];
   choices: { name: string; label: string }[];
@@ -71,6 +75,7 @@ export function ruleOf(check: CheckResult, specs: Record<string, ParamSpec> = {}
   const R = S.rules;
   const params = [...new Set(names(data.params))];
   const precisionLost = data.cad_precision === false;
+  const offsets = settings(data.worst_offsets, specs, true);
   const summary = precisionLost ? R.precision
     : data.range === "infeasible" ? R.conflict
       : !data.current_met || check.status === "fail" ? R.failed
@@ -82,6 +87,8 @@ export function ruleOf(check: CheckResult, specs: Record<string, ParamSpec> = {}
     key: `law:${data.law}`,
     expression: typeof data.expression === "string" ? plainLine(data.expression, 512) : "",
     sides: sidesOf(data),
+    offsets: offsets.length ? R.offsets(offsets.join(", ")) : null,
+    nominal: offsets.length && typeof data.cad_inputs_met === "boolean" ? R.nominal(data.cad_inputs_met) : null,
     precisionLost,
     summary,
     params,

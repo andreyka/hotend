@@ -11,13 +11,13 @@ use crate::engine::{CheckResult, CheckStatus, EngineResult, EngineStatus};
 use crate::purpose::quoted_to;
 use crate::util::truncate;
 
-struct Assessment<'a> {
-    excluded: Option<&'static str>,
+pub(super) struct Assessment<'a> {
+    pub(super) excluded: Option<&'static str>,
     targets: Vec<(&'a str, &'a str)>,
     goal: Value,
-    questions: usize,
-    warnings: usize,
-    unresolved: usize,
+    pub(super) questions: usize,
+    pub(super) warnings: usize,
+    pub(super) unresolved: usize,
 }
 
 fn is_requirement(row: &CheckResult) -> bool {
@@ -78,7 +78,7 @@ fn goal(result: &EngineResult) -> Value {
     json!([sizes, usage, devices, travel, laws])
 }
 
-fn assess(result: &EngineResult, conflict: bool) -> Assessment<'_> {
+pub(super) fn assess(result: &EngineResult, conflict: bool) -> Assessment<'_> {
     let requirements = result.checks.iter().filter(|c| is_requirement(c));
     let mut targets: Vec<_> = requirements
         .clone()

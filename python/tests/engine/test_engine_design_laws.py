@@ -4,7 +4,7 @@ import pytest
 from conftest import X2D_CONTEXT, build_request, prepare_job, run_worker
 
 from hotend_engine.checks import design_laws
-from hotend_engine.checks.design_laws import preflight
+from hotend_engine.checks.design_laws import preflight, propose
 from hotend_engine.errors import ModelError
 from hotend_engine.model import load_model, merge_params
 from hotend_fit.laws import parse_laws
@@ -173,3 +173,141 @@ def test_joint_solver_replays_all_rules_and_changes_only_the_necessary_sliders()
 ])
 def test_suggestions_prefer_a_nearby_replayable_limit(expr, value):
     assert row(expr)["data"]["suggestion"] == {"size": value}
+
+
+def slider(low, current, high, unit="mm", provenance="style"):
+    return {"min": low, "max": high, "default": current, "unit": unit, "provenance": provenance}
+
+
+@pytest.mark.parametrize("edge", ["edge", "rim"])
+@pytest.mark.parametrize("strict", [False, True])
+def test_adjustment_is_invariant_to_labels_and_prefers_smaller_relative_movement(edge, strict):
+    specs = {"span": slider(20, 105, 250, provenance="measured"),
+             edge: slider(2, 10, 12), "pitch": slider(8, 10, 12)}
+    comparison = "<" if strict else "<="
+    laws = parse_laws({"require": {"length": f"{edge} + 10 * pitch {comparison} span"}}, specs)
+    values = merge_params(specs, {})
+    # Changing the edge to 5 consumes half its usable travel. Moving pitch just
+    # 0.5 uses one eighth. Neither adjusting the measured span nor renaming a
+    # variable should affect that choice.
+    expected = {"pitch": 9.49 if strict else 9.5}
+    assert propose(laws, specs, values) == ("feasible", expected, [])
+    assert preflight(laws, specs, values)[0].data["suggestion"] == expected
+    assert laws.accepts(merge_params(specs, expected))
+    assert propose(laws, specs, values | expected) == ("feasible", {}, [])
+    assert values == {"span": 105, edge: 10, "pitch": 10}
+
+
+def test_change_fewer_controls_even_when_two_much_smaller_adjustments_exist():
+    specs = {"base": slider(0, 9, 10), "left": slider(0, 0, 1000), "right": slider(0, 0, 1000)}
+    laws = parse_laws({"require": {"a": "base + left >= 10 * mm", "b": "base + right >= 10 * mm"}}, specs)
+    assert propose(laws, specs, merge_params(specs, {})) == ("feasible", {"base": 10}, [])
+
+
+def test_joint_repair_minimizes_total_relative_movement_then_the_largest_one():
+    specs = {"a": slider(1, 1, 5), "b": slider(1, 1, 6)}
+    laws = parse_laws({"require": {"fit": "a + b >= 9 * mm"}}, specs)
+    assert propose(laws, specs, merge_params(specs, {})) == ("feasible", {"a": 3, "b": 6}, [])
+    specs["a"]["max"] = 6
+    assert propose(laws, specs, merge_params(specs, {})) == ("feasible", {"a": 4.5, "b": 4.5}, [])
+
+
+@pytest.mark.parametrize(("goal", "expected"), [
+    (("pitch", "max"), {"edge": 2, "pitch": 10.3}),
+    (("pitch", "min"), {"pitch": 8}),
+    (("edge", "max"), {"edge": 12, "pitch": 9.3}),
+    (("spares", "min"), {"spares": 1}),
+])
+def test_planning_optimizes_the_goal_then_minimizes_disturbance_even_from_a_valid_design(goal, expected):
+    specs = {"span": slider(20, 105, 250, provenance="measured"), "edge": slider(2, 10, 12),
+             "pitch": slider(8, 9.5, 12), "spares": slider(1, 4, 8, unit="count")}
+    laws = parse_laws({"require": {"fit": "edge + 10 * pitch <= span"}}, specs)
+    values = merge_params(specs, {})
+    status, changes, conflicts = propose(laws, specs, values, objective=goal)
+    assert (status, changes, conflicts) == ("feasible", expected, [])
+    assert laws.accepts(merge_params(specs, changes))
+    assert propose(laws, specs, values | changes, objective=goal) == ("feasible", {}, [])
+
+
+@pytest.mark.parametrize("goal", [("span", "min"), ("depth", "max"), ("pitch", "low"), ("unknown", "min")])
+def test_planning_rejects_non_style_or_unbounded_or_invalid_goals(goal):
+    specs = {"span": slider(20, 105, 250, provenance="measured"), "pitch": slider(8, 10, 12),
+             "depth": {"default": 7, "unit": "mm", "provenance": "style"}}
+    laws = parse_laws({"require": {"fit": "pitch < span"}}, specs)
+    with pytest.raises(ValueError, match="bounded style parameter"):
+        propose(laws, specs, merge_params(specs, {}), objective=goal)
+
+
+def test_strict_goal_and_narrow_interval_keep_exact_constraints():
+    specs = {"width": slider(2, 4, 12)}
+    values = merge_params(specs, {})
+    laws = parse_laws({"require": {"room": "width < 10 * mm"}}, specs)
+    assert propose(laws, specs, values, objective=("width", "max")) == ("feasible", {"width": 9.99}, [])
+    narrow = parse_laws({"require": {"small": "width > 4.00001 * mm", "big": "width < 4.00002 * mm"}}, specs)
+    status, changes, conflicts = propose(narrow, specs, values)
+    assert status == "feasible" and not conflicts
+    assert 4.00001 < changes["width"] < 4.00002
+    assert narrow.accepts(merge_params(specs, changes))
+
+
+def test_exact_formula_range_does_not_guarantee_rounded_cad_inputs():
+    specs = {"width": slider(50, 75, 100)}
+    laws = parse_laws({"derive": {"pitch": "width / 3"}, "require": {"fit": "3 * pitch == width"}}, specs)
+    good, = preflight(laws, specs, {"width": 75})
+    assert good.data["range"] == "holds" and good.data["range_scope"] == "exact_arithmetic"
+    assert good.data["arithmetic_met"] and good.data["cad_inputs_met"]
+    assert "exact formula" in good.message and "only at the current settings" in good.message
+    bad, = preflight(laws, specs, {"width": 76})
+    assert bad.status == "fail" and bad.data["arithmetic_met"] and not bad.data["current_met"]
+    assert not bad.data["cad_inputs_met"] and bad.data["cad_precision"] is False
+    assert bad.data["suggestion"] == {"width": 75.99}
+    assert laws.accepts(merge_params(specs, bad.data["suggestion"]))
+    specs["width"]["provenance"] = "measured"
+    assert propose(laws, specs, {"width": 76}) == ("unknown", {}, [])
+
+
+def test_assumed_worst_offsets_bind_proof_and_adjust_only_nominal_styles():
+    specs = {"width": slider(40, 52, 60), "wall": slider(1, 2, 3, provenance="calibrated"),
+             "item": slider(30, 48, 60, provenance="measured")}
+    values = merge_params(specs, {})
+
+    def check(tolerances):
+        laws = parse_laws({"derive": {"inside": "width - 2 * wall"},
+                           "require": {"room": "inside >= item"}, "tolerances": tolerances}, specs)
+        return preflight(laws, specs, values)[0]
+
+    evidence = check({"width": 0.1, "wall": 0.05, "item": 0.05})
+    assert evidence.status == "fail" and evidence.data["expression"] == "inside >= item"
+    assert evidence.data["worst_offsets"] == {"width": -0.1, "wall": 0.05, "item": 0.05}
+    assert "assumed tolerances" in evidence.message and "wall +0.05 mm" in evidence.message
+    assert evidence.data["cad_inputs_scope"] == "nominal" and evidence.data["cad_inputs_met"]
+    assert "arithmetic only" in evidence.message and "Nominal CAD inputs pass" in evidence.message
+    assert (evidence.data["left"], evidence.data["right"]) == (47.8, 48.05)
+    assert evidence.data["suggestion"] == {"width": 52.25}
+    other = check({"width": 0.2, "item": 0.05})
+    assert other.data["left"] == evidence.data["left"]
+    assert other.data["target_sha256"] != evidence.data["target_sha256"]
+    reversed_order = check({"wall": 0.05, "item": 0.05, "width": 0.1})
+    assert reversed_order.data["target_sha256"] == evidence.data["target_sha256"]
+
+
+def test_exact_input_does_not_force_an_arbitrary_change_at_a_separate_strict_limit():
+    specs = {"width": slider(1, 3, 12), "depth": slider(1, 3, 12)}
+    laws = parse_laws({"require": {"fit": "width == 4.123456789 * mm", "room": "depth > 6 * mm"}}, specs)
+    assert propose(laws, specs, merge_params(specs, {})) == (
+        "feasible", {"width": 4.123456789, "depth": 6.01}, [])
+
+
+def test_cad_precision_retry_cannot_be_spent_on_unrelated_cheaper_sliders():
+    specs = {"width": slider(50, 76, 100), "height": slider(0, 50, 1000)}
+    laws = parse_laws({"derive": {"pitch": "width / 3"},
+                       "require": {"fit": "3 * pitch == width", "height_min": "height >= 1 * mm"}}, specs)
+    values = merge_params(specs, {})
+    assert propose(laws, specs, values) == ("feasible", {"width": 75.99}, [])
+
+
+def test_joint_search_includes_sliders_after_the_first_dozen():
+    specs = {f"gap{i}": slider(0, 0, 10) for i in range(16)}
+    specs["last"] = slider(0, 0, 20)
+    laws = parse_laws({"require": {"space": " + ".join(specs) + " >= 10 * mm"}}, specs)
+    assert propose(laws, specs, merge_params(specs, {})) == ("feasible", {"last": 10}, [])

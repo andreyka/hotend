@@ -6,9 +6,10 @@ the dimension rules in Proof. A warning includes an example of a slider setting
 that fails. A rejected edit leaves the current version intact. Review a proposed
 setting in Sizes and rebuild before relying on it.
 
-The installed `read_docs` query `dimension rules` finds a working divider tray.
-This smaller example shows how to use one calculated dimension for a rule and a
-part. It builds an insert for the space between two walls.
+To compare possible settings before saving, ask Hotend to
+[plan the design](DESIGN_PLANNING.md). The installed `read_docs` query
+`dimension rules` finds a working divider tray. This smaller worker example uses
+the same calculated width for a rule and a rectangular insert.
 
 ```python
 from build123d import Box
@@ -57,6 +58,40 @@ one or the only one.
   explicitly, for example `inside >= item + 2 * gap` for a per-side gap.
   A strict inequality alone can still leave an impractically small gap.
 
+## Allow for variation
+
+Suppose the item can be 0.15 mm wider or narrower, each wall can vary by
+0.05 mm and the outer width by 0.1 mm. You also want 0.2 mm of clearance
+on each side. Replace the `LAWS` block above with this one.
+
+```python
+LAWS = {
+    "derive": {"inside": "width - 2 * wall"},
+    "tolerances": {"width": 0.1, "wall": 0.05, "item": 0.15},
+    "require": {"room": "inside >= item + 2 * 0.2 * mm"},
+}
+```
+
+The tightest combination has a narrower outer width, thicker walls and a
+larger item. At **69.75 mm nominal width**, the least space inside is
+`69.75 − 0.1 − 2 × 2.05 = 65.55 mm`. The largest item plus the two clearances
+also needs `65.15 + 0.4 = 65.55 mm`. At 69.74 mm this rule fails, even though
+the nominal sizes fit.
+
+Use positive symmetric deviations in each input's units. Use bounds you can
+justify from measurements or specifications. A tolerance describes uncertainty.
+A clearance specifies room you require even in the worst case. Hotend treats
+different inputs as independent. Repeated uses of one input share the same
+deviation. Set tolerances on original parameters that affect a rule. Counts
+cannot have tolerances. When an error would break an equality, specify upper
+and lower limits instead.
+
+Proof shows the signed worst-case offsets for each comparison. These offsets
+apply to the **exact formula only**. Hotend passes nominal dimensions to CAD.
+Each accepted build checks the rounded nominal inputs for that setting.
+Hotend does not build every tolerance combination or measure a printer's
+actual variation.
+
 ## Read the evidence
 
 Every check is about a stated formula. Exact rational arithmetic uses the
@@ -69,17 +104,27 @@ For each rule the worker checks the extremes of its linear difference over
 **independent, bounded style sliders**. Count endpoints are integral. All other
 inputs stay at their current values, including measured, calibrated, standard,
 web, guessed and unbounded inputs. A range warning gives a concrete failing
-combination. The guarantee covers only this arithmetic domain. Each build still
-checks its own numeric inputs and geometry.
+combination. Range results apply only to the declared arithmetic.
 
-When a current setting fails, a local Z3 solver checks the rules together under
-those same bounds. It prefers a single change, tries to stay near the existing
-design and checks proposed values again in the worker. The search has a
-one-second solver budget and a resource limit. An unavailable solver, timeout,
-or proposal that fails replay yields no verified suggestion. Hotend never
-applies a proposal automatically. The result does not claim an optimal edit.
+For example, `pitch = width / 3` makes `3 * pitch == width` true in exact
+arithmetic across the entire width range. At 75 mm the nominal CAD pitch is
+25 mm. At 76 mm the rounded pitch misses the equality. Hotend refuses that
+setting. The worker records `range_scope` as `exact_arithmetic` and, for rules
+using derived values, reports `cad_inputs_met` with `cad_inputs_scope` set to
+`nominal`.
 
-Chat edits preserve saved rules, their linked formulas and the slider bounds.
+When a setting fails, a local Z3 solver checks the rules together. It prefers
+fewer changed sliders. For ties, it minimizes the sum of the fractions of
+slider travel used, then the largest individual fraction. Moving 0.5 mm on
+a 4 mm range uses less travel than moving 5 mm on a 10 mm range.
+
+The worker rechecks proposals against all rules and the nominal CAD inputs.
+Strict limits may have no nearest value, so it can try nearby decimals inside
+the limit. The solver has a one-second budget and a resource limit. A proposal
+may be feasible without being optimal. If no proposal passes, feasibility may
+still be unknown. A suggestion never changes the saved version on its own.
+
+Chat edits preserve saved rules, linked formulas, assumed offsets and slider bounds.
 To change a rule deliberately, put `change law room` on a separate line of
 the new message, followed by the requested change on another line. To remove
 it, use `remove law room`. These permissions apply to the named rule in that

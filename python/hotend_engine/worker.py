@@ -1661,6 +1661,29 @@ def run_calibrate(request, job_dir: Path, timings: dict) -> dict:
     return result
 
 
+def run_plan(request, job_dir: Path, timings: dict) -> dict:
+    """Propose settings without running a line of model code. CAD needs a separate job."""
+    from .context import resolve_inside
+    from .model import load_model, rule_error
+    from .planning import solve_dimensions
+
+    result = _base_result("plan")
+    try:
+        model = load_model(resolve_inside(job_dir, request.model_path, "model_path"),
+                           declarations_only=request.sizes_only)
+        result["param_specs"] = model.param_specs
+        try:
+            params, rows = solve_dimensions(model, request)
+        except (ValueError, ArithmeticError) as exc:
+            raise rule_error(model, "PlanError", str(exc),
+                             model.declaration_lines.get("LAWS", model.params_line)) from None
+        result["params"] = dict(params)
+        result["checks"] = [row.to_json() for row in rows]
+    except ModelError as exc:
+        result["status"], result["error"] = "model_error", exc.to_json()
+    return result
+
+
 def run_sweep(request, job_dir: Path, timings: dict) -> dict:
     """The `sweep` op: the model at a few parameter settings, judged one after the other,
     with nothing stored (docs/PROTOCOL.md section 3.2).
@@ -1716,7 +1739,7 @@ def run_picture(request, job_dir: Path, timings: dict) -> dict:
 _OPS = {"build": run_build, "measure": run_measure, "export": run_export, "views": run_views,
         "readback": run_readback,
         "docs": run_docs, "prepare": run_prepare, "gauge": run_gauge,
-        "calibrate": run_calibrate, "references": run_references, "sweep": run_sweep,
+        "calibrate": run_calibrate, "references": run_references, "sweep": run_sweep, "plan": run_plan,
         "picture": run_picture}
 
 

@@ -1,15 +1,22 @@
 {
   "fixture_sha256": {
     "crates/hotend-core/src/review_cycle_flow_tests.rs": "eb71f7f051b9a2e957b530204d9dbd232327db17ae6776ab346d0145611269ac",
-    "python/tests/engine/test_engine_design_laws.py": "3646f073256209585cafe1873bd2dbceadeadb07871a15a37b79fc0b48857648",
+    "crates/hotend-core/tests/read_only_tools.rs": "3dba9cc335578d79fcc12db4c2e347659da4c8aa2768e0a75445d35e1b1129b1",
+    "python/tests/engine/test_engine_design_laws.py": "95412b73e859cb18af1bf53d8306c5bd29895d73bd5e787b28dedce7859154d4",
     "python/tests/engine/test_engine_motion.py": "e5c4eb4b6b7dc2c69fd72ad01e8f6231c92c6e6d2f96ef0bb8967745cb799610",
+    "python/tests/engine/test_engine_planning.py": "d80e082828ad24ee6c05c6c63a9f3794dd01fdc8e34f4e23e12144a00a9a7f1f",
     "python/tests/engine/test_parametric_family.py": "7c4d00538a2521c5b343f4e23b01fab8c3c3bcca0e6bc107b86b1fc41c0e05ff",
+    "python/tests/fit/test_fit_release.py": "1a44ad84cae350d7bd69d8e175bd9a698c221c4e1a782ce4415c18b63f11e06f",
+    "python/tests/fit/test_fit_resolver.py": "2897ad5ea99f05fec2504f836b00030b693d187ed49f4a267b5dfdfec842997e",
     "python/tests/models/scenarios/dumpling-steamer/model.py": "9f7d6e6ef868db56ca4d57b24aa79b40e2539a5d3298bf91b330b00d72f18e74",
     "python/tests/models/scenarios/dumpling-steamer/reference.json": "6421af0e2fce3f29fa2d082642f350e985916f69a106d709ed8ba755ee8661c5",
     "python/tests/scenarios/scenario_harness.py": "8761fb6838303aab4dca245c5115ecadd0c663378eca81841c54904b4823a12b",
     "python/tests/scenarios/test_scenario_dumpling_steamer.py": "3addde03d251ce2b5db2cf4ac85c0b86a28461b3776bd8942d4392a7b368aee3"
   },
   "passed": {
+    "cad_study": [
+      "plan_design_rebuilds_independent_extent_counterexamples_without_saving"
+    ],
     "creative_variants": [
       "test_the_count_makes_one_basket_for_several_dumplings",
       "test_the_depth_is_a_slider_and_the_closed_holder_does_not_change_with_it",
@@ -25,6 +32,9 @@
       "test_the_dumpling_fits_its_room_with_the_declared_clearance_measured_on_the_solids",
       "test_the_lid_joint_is_reported_as_not_card_verified_and_the_knob_as_verified",
       "test_every_piece_prints_without_support_on_one_plate"
+    ],
+    "mixed_fit": [
+      "test_a_printed_peg_can_bind_in_a_bought_sleeve_at_mixed_bounds"
     ],
     "motion": [
       "test_worker_uses_the_literal_and_real_solids_for_a_static_clear_midpoint_collision",
@@ -48,11 +58,21 @@
       "test_sweep_exposes_a_disconnected_floor_parameter[live]",
       "test_sweep_exposes_a_disconnected_floor_parameter[frozen]"
     ],
+    "planning": [
+      "test_plan_before_code_keeps_room_at_all_eight_tolerance_corners",
+      "test_nominal_fit_cannot_hide_incompatible_tolerances",
+      "test_unselected_and_saved_sliders_cannot_be_silently_adjusted",
+      "test_solid_extent_catches_a_disconnected_width_even_below_report_precision"
+    ],
     "reference": [
       "test_the_reference_is_shown_as_a_ghost_and_is_in_no_export",
       "test_swapping_the_reference_for_another_dumpling_re_fits_the_holder"
+    ],
+    "release": [
+      "test_a_fused_roof_stops_release_even_when_the_perimeter_stretches",
+      "test_a_web_between_slot_probes_still_ties_the_two_walls_together"
     ]
   },
   "suite": "product-v1",
-  "total": 28
+  "total": 36
 }

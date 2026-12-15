@@ -151,6 +151,13 @@
      }
     },
     {
+     "name": "plan_design",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
      "name": "record_source",
      "description": "(a description)",
      "input_schema": {
@@ -340,6 +347,13 @@
      }
     },
     {
+     "name": "plan_design",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
      "name": "record_source",
      "description": "(a description)",
      "input_schema": {
@@ -522,6 +536,13 @@
     },
     {
      "name": "compare_designs",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
+     "name": "plan_design",
      "description": "(a description)",
      "input_schema": {
       "type": "object"

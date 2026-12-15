@@ -39,6 +39,8 @@ def _digest(laws: Laws, name: str, specs: dict) -> str:
     rule = laws.rules[name]
     formulas = [(d, terms(laws.derived[d])) for d in laws.dependencies[name]]
     target = [terms(rule.left), rule.op, terms(rule.right), formulas]
+    if rule.offsets:
+        target.append([(key, str(value)) for key, value in sorted(rule.offsets.items())])
     return hashlib.sha256(json.dumps(target, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -66,54 +68,28 @@ def _range(rule: Rule, specs: dict, values: dict) -> tuple[str, dict]:
     return "holds", {}
 
 
-def _nearer(laws: Laws, specs: dict, values: dict, changes: dict, deadline: float) -> dict:
-    """Pull a feasible point toward the original design, one coordinate at a time.
+def propose(laws: Laws, specs: dict, values: dict, *,
+            objective: tuple[str, str] | None = None) -> tuple[str, dict, list[str]]:
+    """Plan slider changes from validated specs and active values without building CAD.
 
-    Linear constraints cut each axis to an interval. Try the original value, then
-    the nearest limiting boundary, then a simple decimal inside a strict bound.
-    Only retain fully replayed improvements. This is not a global optimum.
+    First minimize how many sliders move, then the sum of distances as fractions
+    of their individual ranges. Among equally close repairs, prefer a smaller
+    largest movement. An optional (slider, "min" or "max") takes priority over
+    those preferences. The solver sees only typed coefficients and generated
+    symbols. Measurements and unbounded inputs stay fixed.
+
+    "feasible" returns only changed settings, replayed using the numbers a build
+    receives. "infeasible" requires a conflict in the original exact constraints.
+    Unfinished search or unrepresentable solutions return "unknown".
     """
-    trial = {**values, **changes}
-    for name in changes:
-        if monotonic() >= deadline:
-            break
-        original = values[name]
-        keep = trial[name]
-        trial[name] = original
-        if laws.accepts(trial):
-            continue
-        direction = 1 if keep > original else -1
-        origin = Fraction(str(original))
-        distance = Fraction(0)
-        for rule in laws.rules.values():
-            if rule.holds(trial):
-                continue
-            slope = rule.left.coeffs.get(name, 0) - rule.right.coeffs.get(name, 0)
-            if slope:
-                delta = (rule.right.evaluate(trial) - rule.left.evaluate(trial)) / slope
-                distance = max(distance, direction * delta)
-        edge = origin + direction * distance
-        unit = specs[name]["unit"]
-        scale = {"count": 1, "ratio": 1000}.get(unit, 100)
-        inside = direction * (math.floor(direction * edge * scale) + 1)
-        trial[name] = keep
-        for candidate in (edge, Fraction(inside, scale)):
-            if unit == "count" and candidate.denominator != 1:
-                continue
-            new = int(candidate) if unit == "count" else float(candidate)
-            if (min(original, keep) <= new <= max(original, keep)
-                    and laws.accepts({**trial, name: new})):
-                trial[name] = new
-                break
-    return {k: trial[k] for k in changes if trial[k] != values[k]}
-
-
-def _repair(laws: Laws, specs: dict, values: dict) -> tuple[str, dict, list[str]]:
-    """Compute a feasible set of slider edits or identify a conflicting subset.
-
-    The solver only sees typed coefficients and generated symbols. It never
-    receives a model script, user-provided solver syntax or a command line.
-    """
+    target = None
+    if objective is not None:
+        target, direction = objective
+        if direction not in ("min", "max") or target not in specs or not _variable(specs[target]):
+            raise ValueError("objective needs a bounded style parameter and 'min' or 'max'")
+    elif laws.accepts(values):
+        return "feasible", {}, []
+    deadline = monotonic() + _TIMEOUT_MS / 1000
     try:
         import z3
     except (ImportError, OSError):
@@ -121,22 +97,38 @@ def _repair(laws: Laws, specs: dict, values: dict) -> tuple[str, dict, list[str]
 
     try:
         ctx = z3.Context()
-        solver = z3.Solver(ctx=ctx)
-        deadline = monotonic() + _TIMEOUT_MS / 1000
-        names = {name for rule in laws.rules.values() for name in _names(rule)}
-        sliders = sorted(n for n in names if _variable(specs[n]))
+        solver = z3.Optimize(ctx=ctx)
+        # A rounded CAD value can depend on a parameter whose contributions
+        # cancel out in the expanded rule. Keep that dependency for retries.
+        inputs = {key: set(_names(rule)) for key, rule in laws.rules.items()}
+        for key, dependencies in inputs.items():
+            for derived in laws.dependencies.get(key, ()):
+                dependencies.update(laws.derived[derived].coeffs)
+        names = set().union(*inputs.values())
+        sliders = [n for n in specs if (n in names or n == target) and _variable(specs[n])]
 
         def real(n):
             # Z3 numerals must also work for inputs printed with a base-10 exponent.
             return z3.RealVal(str(Fraction(str(n))), ctx=ctx)
 
-        vars_ = {}
+        vars_, moved, distances, grid = {}, [], [], {}
+        peak = z3.Real("peak", ctx=ctx)
         for i, name in enumerate(sliders):
             spec = specs[name]
             constructor = z3.Int if spec["unit"] == "count" else z3.Real
             x = constructor(f"x{i}", ctx=ctx)
             solver.add(x >= real(spec["min"]), x <= real(spec["max"]))
             vars_[name] = x
+            original = real(values[name])
+            if name != target:
+                span = Fraction(str(spec["max"])) - Fraction(str(spec["min"]))
+                distance = z3.Abs(x - original) * real(1 / span)
+                moved.append(z3.If(x == original, 0, 1))
+                distances.append(distance)
+                solver.add(peak >= distance)
+            if spec["unit"] != "count":
+                scale = 1000 if spec["unit"] == "ratio" else 100
+                grid[name] = z3.Or(x == original, z3.IsInt(x * scale))
 
         def expr(side: Affine):
             out = real(side.constant)
@@ -151,47 +143,76 @@ def _repair(laws: Laws, specs: dict, values: dict) -> tuple[str, dict, list[str]
             tags[str(tag)] = name
             solver.assert_and_track(_MOVES[rule.op](expr(rule.left), expr(rule.right)), tag)
 
-        def solve(*extra):
+        goals = []
+        if target is not None:
+            primary = vars_[target] if direction == "min" else -vars_[target]
+            goals.append((primary, solver.minimize(primary)))
+        if moved:
+            count = z3.Sum(moved)
+            total = z3.Sum(distances)
+            goals.extend((cost, solver.minimize(cost)) for cost in (count, total, peak))
+
+        def solve():
             remaining = int(1000 * (deadline - monotonic()))
             if remaining <= 0:
                 return z3.unknown
             solver.set(timeout=remaining, rlimit=250_000)
-            return solver.check(*extra)
+            return solver.check()
 
-        status = solve()
-        if status == z3.unsat:
-            return "infeasible", {}, sorted(tags[str(tag)] for tag in solver.unsat_core())
-        if status != z3.sat:
-            return "unknown", {}, []
-
-        # Prefer a single slider change over an arbitrary new layout. Never
-        # round a rational proposal and present it without checking the result.
-        def candidate():
-            model = solver.model()
+        def replay(model):
             changes = {}
             for name, x in vars_.items():
                 value = model.eval(x, model_completion=True)
                 new = value.as_long() if z3.is_int_value(value) else float(value.as_fraction())
                 spec = specs[name]
-                if not math.isfinite(new) or not spec["min"] <= new <= spec["max"]:
-                    return {}
+                if (not math.isfinite(new) or not spec["min"] <= new <= spec["max"]
+                        or (spec["unit"] == "count" and float(new) != new)):
+                    return None, [{name}]
                 if new != values[name]:
                     changes[name] = new
             trial = {**values, **changes}
-            return changes if laws.accepts(trial) else {}
+            if laws.accepts(trial):
+                return changes, []
+            computed = laws.dimensions(trial)
+            failed = [inputs[key] for key, rule in laws.rules.items()
+                      if not rule.holds(trial) or (key in laws.cad_rules
+                                                  and not laws.cad_rules[key].holds(computed))]
+            return None, failed
 
-        best = candidate()
-        if len(best) != 1:
-            keep = {key: x == real(values[key]) for key, x in vars_.items()}
-            for changed in sliders[:12]:
-                status = solve(*(k for name, k in keep.items() if name != changed))
-                if status == z3.unknown:
-                    break
-                if status == z3.sat and (one := candidate()):
-                    best = one
-                    break
-        best = _nearer(laws, specs, values, best, deadline)
-        return ("feasible" if best else "unknown"), best, []
+        # Only the first solve contains the original constraints. A practical
+        # decimal grid or replay rejection can never prove infeasibility.
+        best = None
+        for attempt in range(5):
+            status = solve()
+            if attempt == 0 and status == z3.unsat:
+                return "infeasible", {}, sorted(tags[str(tag)] for tag in solver.unsat_core())
+            if status != z3.sat or not sliders:
+                break
+            model = solver.model()
+            changes, failed = replay(model)
+            if changes is not None:
+                if attempt or all(goal.lower().eq(model.eval(cost)) for cost, goal in goals):
+                    return "feasible", changes, []
+                # An open interval can have an infimum but no nearest real point.
+                # Keep a replayed interior model for intervals narrower than the grid.
+                best = changes
+                if target is None:
+                    solver.add(count <= len(best))
+                elif goals[0][1].lower().eq(model.eval(primary)):
+                    solver.add(primary == model.eval(primary))
+            for affected in failed:
+                # Exclude this combination for the failed rule, not just the whole
+                # model. Moving unrelated sliders cannot fix the same rounded input.
+                relevant = [x for key, x in vars_.items() if key in affected]
+                if not relevant:
+                    return "unknown", {}, []
+                solver.add(z3.Or(*(x != model.eval(x) for x in relevant)))
+            # A separate equality may need more decimal places. Apply the
+            # practical grid only to strict limits and failed replay inputs.
+            nearby = {n for r in laws.rules.values() if r.op in ("<", ">") for n in _names(r)}
+            nearby.update(*failed)
+            solver.add(*(step for n, step in grid.items() if n in nearby))
+        return ("feasible", best, []) if best is not None else ("unknown", {}, [])
     except (z3.Z3Exception, OverflowError, ValueError, ArithmeticError):
         logging.getLogger(__name__).warning("Dimension solver did not finish", exc_info=True)
         return "unknown", {}, []
@@ -204,15 +225,15 @@ def _setting(values: dict, specs: dict) -> str:
 def preflight(laws: Laws, specs: dict, values: dict) -> list[CheckResult]:
     """Return evidence for each expression, with fixed inputs held at their current values."""
     computed = laws.dimensions(values)
-    failed = any(not rule.holds(values) for rule in laws.rules.values())
-    repair, suggestion, conflict = _repair(laws, specs, values) if failed else ("", {}, [])
+    repair, suggestion, conflict = propose(laws, specs, values)
     rows = []
     for name, rule in laws.rules.items():
         left, right = rule.left.evaluate(values), rule.right.evaluate(values)
         arithmetic = rule.holds(values)
         cad = laws.cad_rules.get(name)
-        lost = arithmetic and cad is not None and not cad.holds(computed)
-        met = arithmetic and not lost
+        cad_met = cad.holds(computed) if cad is not None else arithmetic
+        lost = arithmetic and not cad_met
+        met = arithmetic and cad_met
         unit = rule.left.unit
         status, witness = _range(rule, specs, values)
         data = {"law": name, "expression": rule.text, "unit": unit,
@@ -220,13 +241,30 @@ def preflight(laws: Laws, specs: dict, values: dict) -> list[CheckResult]:
                 "left_exact": str(left), "right_exact": str(right),
                 "params": _names(rule), "target_sha256": _digest(laws, name, specs),
                 "scope": "dimension_expression", "range": status,
+                "range_scope": "exact_arithmetic", "arithmetic_met": arithmetic,
                 "varying": [n for n in _names(rule) if _variable(specs[n])]}
+        if cad is not None:
+            data["cad_inputs_met"] = cad_met
+            data["cad_inputs_scope"] = "nominal"
         level = PASS
         message = f"{name}: {rule.text}. "
+        if rule.offsets:
+            offsets = {k: float(v) for k, v in sorted(rule.offsets.items())}
+            data["worst_offsets"] = offsets
+            assumed = ", ".join(f"{k} {v:+} {specs[k]['unit']}" for k, v in offsets.items())
+            message += f"Worst case with assumed tolerances ({assumed}), arithmetic only. "
+            if cad is not None:
+                outcome = "pass" if cad_met else "fail"
+                message += f"Nominal CAD inputs {outcome} at the current settings. "
         if lost:
             level = FAIL
             data.update(cad_precision=False, range="unknown")
-            message += "Rounding a derived CAD input breaks this rule. Adjust the inputs or formula."
+            message += "The exact formula holds, but rounding a derived CAD input breaks this rule. "
+            if suggestion:
+                data["suggestion"] = suggestion
+                message += f"Try {_setting(suggestion, specs)}. Rules checked, geometry still unbuilt."
+            else:
+                message += "Adjust the inputs or formula."
         elif not met:
             level = FAIL
             a, b = str(float(left)), str(float(right))
@@ -249,9 +287,11 @@ def preflight(laws: Laws, specs: dict, values: dict) -> list[CheckResult]:
             data["witness"] = witness
             message += f"Fits the rule now. Some settings fail, including {_setting(witness, specs)}."
         elif status == "holds":
-            message += "Holds throughout the declared design slider ranges with other inputs fixed."
+            message += "The exact formula holds across the slider ranges with other inputs fixed."
         else:
             message += "Holds with the current fixed inputs."
+        if met and cad is not None and not rule.offsets and status != "fixed":
+            message += " Nominal CAD inputs were checked for rounding only at the current settings."
         rows.append(CheckResult("design_laws", level, WARNING if level == WARN else ERROR,
                                 message, data=data))
     return rows

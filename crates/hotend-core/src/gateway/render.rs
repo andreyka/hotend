@@ -632,7 +632,7 @@ pub fn docs_report(versions: &BTreeMap<String, Option<String>>, docs: &[DocEntry
         // MAX_KIND_DOC_CHARS and MAX_RECIPE_DOC_CHARS).
         let cut = match doc.kind.as_str() {
             "kind" => 3000,
-            "recipe" => 2800,
+            "recipe" => 3300,
             _ => 1500,
         };
         let _ = writeln!(

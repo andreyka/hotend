@@ -3,7 +3,8 @@
 A model never types a gap. It names a fit class and the nominal size of the mating feature,
 and the resolver answers with the gap to draw for this printer, material and nozzle:
 
-    drawn gap = printed gap aimed for (the fit class) + hole_offset + peg_offset
+    drawn gap = target + (hole_offset + shrink if the hole is printed)
+                       + (peg_offset - shrink if the peg is printed)
 
 so that after the printer has pulled the hole in and pushed the peg out, the printed pair has
 the gap the class asks for. All gaps are per side (on a radius, or between two faces).
@@ -81,8 +82,8 @@ How far the lip must reach past the gap is `materials.HOLD_MARGIN_MM`, guessed.
 
 from __future__ import annotations
 
-import math
 from dataclasses import asdict, dataclass
+from sys import float_info
 from typing import Any, Literal
 
 from .calibration import (
@@ -219,6 +220,8 @@ class Clearance:
     `gap` is what to draw between the two mating surfaces, per side; negative is interference.
     `hole_delta` is added to the hole's radius (or moves an inside face outwards) and
     `peg_delta` is taken off the peg's radius; `gap == hole_delta + peg_delta`.
+    When the hole is bought, subtract the whole `gap` from the peg radius. The
+    `hole_delta` field still carries the target for compatibility.
     """
 
     fit_class: str
@@ -251,6 +254,26 @@ class Clearance:
 
     def to_json(self) -> dict:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class _Adjustment:
+    """Per-side printer corrections and the calibration values that affect the gap."""
+
+    hole: float
+    peg: float
+    total: float
+    inputs: dict[str, float]
+
+    def describe(self) -> str:
+        """A short explanation for clients that display the reason without the JSON."""
+        terms = []
+        for name, value in self.inputs.items():
+            if name.endswith("_shrink"):
+                terms.append(f"{name.split('_')[0].upper()} shrink {value:+.4%}")
+            else:
+                terms.append(f"{name.replace('_', ' ')} {value:+.4g} mm")
+        return f" ({', '.join(terms)})" if terms else ""
 
 
 class FitResolver:
@@ -322,6 +345,37 @@ class FitResolver:
 
         return thinnest_wall(self)
 
+    def _adjustment(
+        self, nominal: float, axis: str, printed_hole: bool, printed_peg: bool, extreme: Extreme,
+    ) -> _Adjustment:
+        """Maximise (tight) or minimise (loose) the correction to the target.
+
+        Offsets enter with positive signs. Shrink has coefficient +radius for a printed
+        hole, -radius for a printed peg and zero for two printed sides. Thus a printed
+        peg in a bought hole is tightest at *high* peg offset and *low* shrink.
+        """
+        entry = self.base_calibration.at_extreme(extreme, self.k)
+        inputs = {}
+        hole = peg = 0.0
+        if axis == "xy":
+            if printed_hole:
+                hole = inputs["hole_offset"] = entry.hole_offset.value
+            if printed_peg:
+                peg = inputs["peg_offset"] = entry.peg_offset.value
+        shrink_entry = entry
+        if not printed_hole and extreme != "nominal":
+            other = "loose" if extreme == "tight" else "tight"
+            shrink_entry = self.base_calibration.at_extreme(other, self.k)
+        rate = shrink_entry.xy_shrink.value if axis == "xy" else shrink_entry.z_shrink.value
+        shrink = rate * nominal / 2.0
+        if printed_hole and printed_peg:
+            # Cancel the shared shrink before rounding, even for very large features.
+            return _Adjustment(hole + shrink, peg - shrink, hole + peg, inputs)
+        inputs[f"{axis}_shrink"] = rate
+        if printed_hole:
+            return _Adjustment(hole + shrink, 0.0, hole + shrink, inputs)
+        return _Adjustment(0.0, peg - shrink, peg - shrink, inputs)
+
     def clearance(
         self,
         fit_class: str,
@@ -352,6 +406,8 @@ class FitResolver:
             raise FitError(
                 f"nominal must be a size in mm between 0 and {MAX_NOMINAL_MM:g}, got {nominal!r}"
             )
+        if not isinstance(printed_hole, bool) or not isinstance(printed_peg, bool):
+            raise FitError("printed_hole and printed_peg must each be true or false")
         if not printed_hole and not printed_peg:
             raise FitError("a fit between two bought parts has nothing to resolve")
         calibration = self.calibration
@@ -368,17 +424,9 @@ class FitResolver:
                 )
             target = float(datasheet_gap)
             target_source = "datasheet"
-        # Shrinkage moves both sides of a printed pair alike, so it cancels in their gap; it
-        # only shows against a bought part, whose size does not shrink.
-        if axis == "xy":
-            shrink = calibration.xy_shrink.value * nominal / 2.0
-            hole_offset = calibration.hole_offset.value
-            peg_offset = calibration.peg_offset.value
-        else:
-            shrink = calibration.z_shrink.value * nominal / 2.0
-            hole_offset = peg_offset = 0.0
-        hole_delta = target + (hole_offset + shrink if printed_hole else 0.0)
-        peg_delta = peg_offset - shrink if printed_peg else 0.0
+        adjustment = self._adjustment(nominal, axis, printed_hole, printed_peg, self.extreme)
+        hole_delta = target + adjustment.hole
+        peg_delta = adjustment.peg
         target_provenance = spec.provenance if datasheet_gap is None else "standard"
         record = Clearance(
             fit_class=fit_class,
@@ -404,6 +452,10 @@ class FitResolver:
         self.issued.append(record)
         return record
 
+    def _for_clearance(self, clearance: Clearance, extreme: Extreme) -> _Adjustment:
+        return self._adjustment(clearance.nominal, clearance.axis, clearance.printed_hole,
+                                clearance.printed_peg, extreme)
+
     def printed_gap(self, clearance: Clearance, extreme: Extreme) -> float:
         """The gap per side that `clearance`, drawn as it is, prints with on the tightest or
         loosest printer the calibration allows (`nominal`: on the printer as measured).
@@ -412,24 +464,14 @@ class FitResolver:
         outwards by the peg offset. Shrinkage moves both sides of a printed pair alike and so
         only shows against a bought part. Along Z there are no offsets, only shrinkage.
         """
-        entry = self.base_calibration.at_extreme(extreme, self.k)
-        if clearance.axis == "xy":
-            shrink = entry.xy_shrink.value * clearance.nominal / 2.0
-            hole_offset, peg_offset = entry.hole_offset.value, entry.peg_offset.value
-        else:
-            shrink = entry.z_shrink.value * clearance.nominal / 2.0
-            hole_offset = peg_offset = 0.0
-        gap = clearance.gap
-        if clearance.printed_hole:
-            gap -= hole_offset + shrink
-        if clearance.printed_peg:
-            gap -= peg_offset - shrink
-        return gap
+        return clearance.gap - self._for_clearance(clearance, extreme).total
 
     def robustness(self, clearance: Clearance) -> dict:
         """Whether the pair drawn with `clearance` still is its fit class on the tightest and
         on the loosest printer: `ok`, the printed gap per extreme, the acceptance `window`
-        and, when not ok, a `reason`. The drawing is never changed; see the module doc."""
+        and, when not ok, a `reason` and failing calibration `witnesses`. `drawn_limits`
+        bounds a fixed gap that would satisfy the printed window. `feasible` is false
+        when those limits conflict. The drawing is never changed."""
         spec = spec_of(clearance)
         if clearance.target_source == "datasheet":
             low = clearance.target - DATASHEET_WINDOW_MM
@@ -438,32 +480,55 @@ class FitResolver:
         else:
             low, high = spec.window(clearance.nominal)
             too_tight, too_loose = spec.too_tight, spec.too_loose
-        printed = {extreme: self.printed_gap(clearance, extreme) for extreme in EXTREMES}
+        bounds = {e: self._for_clearance(clearance, e) for e in EXTREMES}
+        printed = {e: clearance.gap - bound.total for e, bound in bounds.items()}
+        # A single drawing d must satisfy low <= d - correction <= high everywhere.
+        minimum = None if low is None else low + bounds["tight"].total
+        maximum = None if high is None else high + bounds["loose"].total
+        if (minimum is not None and maximum is not None
+                and 0 < minimum - maximum <= 2 * ROBUSTNESS_TOLERANCE_MM):
+            minimum = maximum = (minimum + maximum) / 2.0
+        feasible = minimum is None or maximum is None or minimum <= maximum
         problems = []
+        witnesses = {}
         for extreme, gap in printed.items():
             if low is not None and gap < low - ROBUSTNESS_TOLERANCE_MM:
-                problems.append(
-                    f"on the {_SUPERLATIVE[extreme]} printer the calibration allows it "
-                    f"prints with {gap:+.3f} mm per side, below {low:+.3f} mm: it {too_tight}"
-                )
+                limit, relation, consequence = low, "below", too_tight
             elif high is not None and gap > high + ROBUSTNESS_TOLERANCE_MM:
-                problems.append(
-                    f"on the {_SUPERLATIVE[extreme]} printer the calibration allows it "
-                    f"prints with {gap:+.3f} mm per side, above {high:+.3f} mm: it {too_loose}"
-                )
+                limit, relation, consequence = high, "above", too_loose
+            else:
+                continue
+            witnesses[extreme] = bounds[extreme].inputs
+            # Keep near-boundary failures distinguishable after display rounding.
+            places = 3 if abs(gap - limit) >= 0.001 else 9
+            problems.append(
+                f"The {_SUPERLATIVE[extreme]} printer{bounds[extreme].describe()} gives "
+                f"{gap:+.{places}f} mm per side, {relation} {limit:+.{places}f} mm. "
+                f"The fit {consequence}"
+            )
+        if not feasible:
+            problems.append(
+                "There is no single drawn gap that covers this spread. Measure a fit gauge and reduce "
+                "process variation or choose a wider fit window if the design allows"
+            )
         return {
             "ok": not problems,
             "fit_class": clearance.fit_class,
             "nominal": clearance.nominal,
             "axis": clearance.axis,
             "drawn": clearance.gap,
+            "drawn_limits": [minimum, maximum],
+            "feasible": feasible,
+            "printed_hole": clearance.printed_hole,
+            "printed_peg": clearance.printed_peg,
+            "witnesses": witnesses,
             "target": clearance.target,
             "printed": printed,
             "window": [low, high],
             "k": self.k,
             "offsets_provenance": self.provenance,
             "target_provenance": clearance.target_provenance,
-            "reason": "; ".join(problems),
+            "reason": ". ".join(problems),
         }
 
     def set_params(self, values: dict, specs: dict) -> None:
@@ -567,7 +632,8 @@ class FitResolver:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and abs(value) <= float_info.max)
 
 
 def _main_nozzle(printer: dict) -> dict:

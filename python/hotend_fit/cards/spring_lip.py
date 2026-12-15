@@ -75,13 +75,14 @@ class SpringLip(Card):
         self.pocket, self.strain = pocket, strain
         self.wall, self.cut_depth = float(wall), float(cut_depth)
         self.cuts, self.cut_width = cuts, float(cut_width)
-        self.slots = self._slots() if _at is None else [tuple(float(v) for v in s) for s in _at]
+        self.slots = self._layout(pocket, cuts) if _at is None else [tuple(float(v) for v in s) for s in _at]
         if len(self.slots) != self.cuts:
             raise CardError(f"spring_lip places {len(self.slots)} slots for {self.cuts} cuts")
 
     # ---- layout -----------------------------------------------------------------------
 
-    def _slots(self) -> list[tuple[float, float, float, float]]:
+    @staticmethod
+    def _layout(pocket: Any, cuts: int) -> list[tuple[float, float, float, float]]:
         """Where the slots go, in the pocket's own frame: per slot its point on the thing's
         outline and the direction out of it. Four cuts go one to each corner (the point of
         the outline farthest out along that diagonal, the slot along the outline's normal
@@ -90,11 +91,11 @@ class SpringLip(Card):
 
         from ..reference import _outline_stations, _signed_area
 
-        frame = self.pocket._frame
+        frame = pocket._frame
         polygons = [p for p in (np.array(q) for q in frame.base.to_polygons())
                     if len(p) >= 3 and _signed_area(p) > 0]
-        if self.cuts != DEFAULT_CUTS:
-            points, normals = _outline_stations(polygons, self.cuts)
+        if cuts != DEFAULT_CUTS:
+            points, normals = _outline_stations(polygons, cuts)
             return [(float(p[0]), float(p[1]), float(n[0]), float(n[1]))
                     for p, n in zip(points, normals, strict=True)]
         x0, y0, x1, y1 = frame.bounds

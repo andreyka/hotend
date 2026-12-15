@@ -31,6 +31,7 @@ pub enum EngineRequest {
     Gauge(GaugeRequest),
     Calibrate(CalibrateRequest),
     Sweep(SweepRequest),
+    Plan(PlanRequest),
     Picture(PictureRequest),
 }
 
@@ -48,6 +49,7 @@ impl EngineRequest {
             Self::Gauge(_) => "gauge",
             Self::Calibrate(_) => "calibrate",
             Self::Sweep(_) => "sweep",
+            Self::Plan(_) => "plan",
             Self::Picture(_) => "picture",
         }
     }
@@ -65,6 +67,7 @@ impl EngineRequest {
             Self::Gauge(r) => r.limits.wall_seconds,
             Self::Calibrate(r) => r.limits.wall_seconds,
             Self::Sweep(r) => r.limits.wall_seconds,
+            Self::Plan(r) => r.limits.wall_seconds,
             Self::Picture(r) => r.limits.wall_seconds,
         }
     }
@@ -88,6 +91,17 @@ pub struct SavedParameter {
     pub provenance: String,
     pub source: Option<String>,
     pub label: String,
+}
+
+/// Solve declarations in a fresh job that never executes the script.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlanRequest {
+    pub adjust: Vec<String>,
+    pub goal: String,
+    pub sizes_only: bool,
+    pub saved_parameters: BTreeMap<String, SavedParameter>,
+    pub params: BTreeMap<String, f64>,
+    pub limits: EngineLimits,
 }
 
 /// Run a model script and produce geometry, checks and views.

@@ -8,7 +8,9 @@ export function RuleDetails({ rule, readOnly = false }: { rule: DimensionRule; r
   return (
     <div className="t-caption space-y-1 break-words text-app-text-2" data-testid="rule-evidence">
       {rule.expression ? <code className="block rounded-control bg-app-hover px-2 py-1 text-app-text">{rule.expression}</code> : null}
+      {rule.offsets ? <p className="font-medium text-app-text">{rule.offsets}</p> : null}
       {rule.sides ? <p className="num">{rule.sides}</p> : null}
+      {rule.nominal ? <p>{rule.nominal}</p> : null}
       {rule.varying.length > 0 ? <p>{R.varies} · {rule.varying.join(", ")}</p> : null}
       {rule.blocked && !rule.precisionLost && rule.conflicts.length === 0 && rule.suggestion.length === 0 ? <p>{R.unresolved}</p> : null}
       {rule.conflicts.length > 0 ? <p className="text-app-fail">{R.conflicts} · {rule.conflicts.join(", ")}</p> : null}

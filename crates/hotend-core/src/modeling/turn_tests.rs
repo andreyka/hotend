@@ -459,3 +459,37 @@ fn dimension_rules_survive_rewrites_and_need_fresh_named_maker_permission() {
     changed.params.insert("width".into(), 36.);
     assert!(edit(&changed, "change law room").is_err());
 }
+
+#[test]
+fn maker_extent_requires_the_right_solid_axis_and_measurement_even_on_the_first_write() {
+    let lock = "lock dimension room tray x = 45 +/- 0.1 mm";
+    let turn = DesignTurn::for_maker("Proceed").with_pending(vec![lock.into()]);
+    let mut model = tray("dimension", "measured");
+    assert!(turn.explicit(&model).is_err());
+    let data = &mut model.checks[0].data;
+    data["axis"] = json!("x");
+    data["value_decimal"] = json!("45.0");
+    data["tolerance_decimal"] = json!("0.1");
+    data["actual_decimal"] = json!("44.95");
+    turn.explicit(&model).unwrap();
+    let mut earlier = model.checks[0].clone();
+    earlier.data["axis"] = Value::Null;
+    earlier.data["met"] = Value::Null;
+    assert!(turn.replaces_requirement(&earlier, &model.checks[0]));
+    earlier.data["axis"] = json!("y");
+    assert!(!turn.replaces_requirement(&earlier, &model.checks[0]));
+    for endpoint in ["44.9", "45.1"] {
+        model.checks[0].data["actual_decimal"] = json!(endpoint);
+        turn.explicit(&model).unwrap();
+    }
+    for (k, v) in [
+        ("axis", "z"),
+        ("value_decimal", "44.9"),
+        ("tolerance_decimal", "0.2"),
+        ("actual_decimal", "45.10001"),
+    ] {
+        let mut bypass = model.clone();
+        bypass.checks[0].data[k] = json!(v);
+        assert!(turn.explicit(&bypass).is_err(), "{k}");
+    }
+}

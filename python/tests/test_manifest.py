@@ -18,6 +18,7 @@ IMPORT_NAMES = {
     "bd-warehouse": "bd_warehouse",
     "manifold3d": "manifold3d",
     "numpy": "numpy",
+    "z3-solver": "z3",
     "pydantic": "pydantic",
     "pydantic-ai-slim": "pydantic_ai",
     "pillow": "PIL",

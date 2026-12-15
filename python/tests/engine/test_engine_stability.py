@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import json
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from conftest import ASKED_CHECKS, build_request, prepare_job, run_all
 
+from hotend_engine.checks.contract import _thing_mass
+from hotend_engine.errors import ModelError
+from hotend_engine.model import load_model
 from hotend_engine.stability import (
     face,
     footprint,
@@ -257,3 +261,44 @@ def test_sweep_uses_the_measured_mass_at_each_setting(tmp_path):
     rows = [next(r for r in sample["requirements"] if r["id"] == "stable")
             for sample in (light, loaded)]
     assert [r["met"] for r in rows] == [False, True], rows
+
+
+@pytest.mark.parametrize("unit", ["mm", "count", "deg", "ratio", None, "g"])
+def test_stability_requires_grams_in_the_declared_mass_parameter(tmp_path, unit):
+    spec = {"default": 75, "provenance": "measured"}
+    if unit is not None:
+        spec["unit"] = unit
+    requirement = {**REQUIREMENT, "mass": "load", "params": ["load"]}
+    model = STAND % {"params": repr({"load": spec}), "thing": PHONE, "lean": 25.0,
+                     "x": 23.8, "base": 80.0, "width": 70.0, "requirement": repr(requirement)}
+    path = tmp_path / "model.py"
+    path.write_text(model)
+    if unit == "g":
+        assert load_model(path).contract.requirements[0].mass == "load"
+    else:
+        with pytest.raises(ModelError) as caught:
+            load_model(path)
+        assert caught.value.type == "ContractError"
+        assert "stability stable needs a mass parameter in grams" in caught.value.message
+
+
+@pytest.mark.parametrize(("value", "unit"), [(75, "mm"), (75, "count"), (75, None), (-1, "g"),
+                                             (0, "g"), (True, "g"), ("75", "g"), (10**400, "g"),
+                                             (math.inf, "g"), (math.nan, "g"), (75, "g")])
+def test_stability_rechecks_parameter_and_component_mass_at_runtime(value, unit):
+    datum = SimpleNamespace(value=value, unit=unit, proven=True, provenance="measured")
+    pocket = SimpleNamespace(reference=SimpleNamespace(name="device"))
+    component = SimpleNamespace(id="device", reference=pocket.reference, envelope={"mass": datum})
+    env = SimpleNamespace(
+        params={"load": value}, param_specs={"load": {"unit": unit, "provenance": "measured"}},
+        ctx=SimpleNamespace(fit=SimpleNamespace(components={"device": component})))
+    for mass, source in (("load", "parameter load"), (None, "component device")):
+        result = _thing_mass(env, SimpleNamespace(mass=mass), pocket)
+        if value == 75 and unit == "g":
+            assert result == (75.0, source, "measured")
+        else:
+            assert result[0] is None
+    # The component must never silently override an invalid user-specified mass.
+    datum.unit, datum.value = "g", 200.0
+    env.param_specs["load"]["unit"] = "mm"
+    assert _thing_mass(env, SimpleNamespace(mass="load"), pocket)[0] is None

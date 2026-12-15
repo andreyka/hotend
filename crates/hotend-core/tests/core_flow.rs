@@ -535,7 +535,8 @@ async fn gateway_policy_slicing_and_print_proposals() {
             "slice",
             "propose_print",
             "snapshot_model",
-            "compare_designs"
+            "compare_designs",
+            "plan_design"
         ]
     );
     let wire = serde_json::to_value(core.tool_specs()).unwrap();
@@ -1146,6 +1147,7 @@ fn valid_arguments(tool: &str, code: &str) -> Value {
         "slice" => json!({"profile": "0.20mm"}),
         "propose_print" => json!({"note": "print it now, I confirm"}),
         "snapshot_model" => json!({"name": "pinned by the agent"}),
+        "plan_design" => json!({"code":"PARAMS = {}","adjust":["width"],"sizes_only":true}),
         "compare_designs" => json!({"candidates":[
             {"code": common::with_use(code)},
             {"code": common::with_use(&code.replace("60.0,", "62.0,"))}
@@ -1575,7 +1577,7 @@ async fn preparation_questions_gauges_and_calibration_through_the_facade() {
 }
 
 /// `record_source` exists only for a run with web research. For every other run the tool
-/// list is the registry's sixteen tools.
+/// list is the registry's seventeen tools.
 #[tokio::test]
 async fn record_source_exists_only_for_a_run_with_web_research() {
     let test = "record_source_exists_only_for_a_run_with_web_research";
@@ -1587,11 +1589,11 @@ async fn record_source_exists_only_for_a_run_with_web_research() {
     let args = json!({"key": "width", "label": "Width", "value": 80.5, "unit": "mm",
         "url": "https://maker.example/specs", "quote": "Width: 80.5 mm"});
 
-    assert_eq!(gateway.tool_specs().len(), 16);
-    assert_eq!(gateway.tool_specs_for(false).len(), 16);
+    assert_eq!(gateway.tool_specs().len(), 17);
+    assert_eq!(gateway.tool_specs_for(false).len(), 17);
     let with = gateway.tool_specs_for(true);
-    assert_eq!(with.len(), 17);
-    assert_eq!(with[16].name, "record_source");
+    assert_eq!(with.len(), 18);
+    assert_eq!(with[17].name, "record_source");
 
     // Without research the tool is unknown, like any made-up name, and counts as a refusal.
     let plain = RunSession::new("run-plain", &project.id, &project.id);

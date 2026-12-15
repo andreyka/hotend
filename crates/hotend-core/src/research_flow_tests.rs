@@ -205,7 +205,7 @@ async fn a_run_searches_records_a_number_and_the_maker_is_asked_about_it() {
     assert!(research_events(&events).is_empty());
     let log = f.log();
     assert_eq!(log[0]["params"]["research"]["search"], false);
-    assert_eq!(log[0]["params"]["tools"].as_array().unwrap().len(), 16);
+    assert_eq!(log[0]["params"]["tools"].as_array().unwrap().len(), 17);
     assert_eq!(log[1]["response"]["error"]["data"]["code"], "denied");
     assert!(
         tool_text(&log[2]).starts_with("\"unknown_tool\""),
@@ -256,8 +256,8 @@ async fn a_run_searches_records_a_number_and_the_maker_is_asked_about_it() {
                "keep_pdf": false, "max_result_bytes": 256 * 1024 - 256})
     );
     let tools = log[0]["params"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 17);
-    assert_eq!(tools[16], "record_source");
+    assert_eq!(tools.len(), 18);
+    assert_eq!(tools[17], "record_source");
 
     // The provider got entries written by the egress, with the key, and nothing else new.
     let seen = f.upstream.seen();
@@ -430,7 +430,7 @@ async fn a_run_searches_records_a_number_and_the_maker_is_asked_about_it() {
         .await;
     let log = f.log();
     assert_eq!(log[0]["params"]["research"]["search"], false);
-    assert_eq!(log[0]["params"]["tools"].as_array().unwrap().len(), 16);
+    assert_eq!(log[0]["params"]["tools"].as_array().unwrap().len(), 17);
     assert_eq!(log[1]["response"]["error"]["data"]["code"], "denied");
     assert_eq!(f.upstream.seen().len(), 1);
     // Bad project settings are refused with what to write instead.
@@ -631,7 +631,7 @@ async fn a_provider_without_web_research_says_so_and_works_as_before() {
     ));
     let log = f.log();
     assert_eq!(log[0]["params"]["research"]["search"], false);
-    assert_eq!(log[0]["params"]["tools"].as_array().unwrap().len(), 16);
+    assert_eq!(log[0]["params"]["tools"].as_array().unwrap().len(), 17);
     // The provider's own search tool stays refused.
     assert_eq!(log[1]["response"]["error"]["data"]["code"], "denied");
     assert!(f.upstream.seen().is_empty());

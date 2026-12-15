@@ -71,6 +71,19 @@ describe("dimension rules in Proof", () => {
     expect(proofOf(result(law({ cad_precision: true }, "fail"))).firstProblem?.summary).toBe(S.rules.failed);
   });
 
+  it("identifies assumed worst-case offsets separately from the original formula and any edits", () => {
+    const proof = proofOf(result(law({ worst_offsets: { height: -0.2, wall: 0.1 }, left: 39.8, right: 25.2,
+      cad_inputs_met: true, cad_inputs_scope: "nominal" })));
+    const rule = proof.groups.find((group) => group.id === "rules")?.lines[0]?.rule;
+    expect(rule?.expression).toBe("height >= wall * 12");
+    expect(rule?.offsets).toBe("Worst case with assumed tolerances · Height -0.2 mm, Wall thickness +0.1 mm");
+    expect(rule?.sides).toBe("Left side 39.8 mm · Right side 25.2 mm");
+    expect(rule?.nominal).toBe("Nominal CAD inputs pass this rule. Tolerance offsets apply only to the formula.");
+    expect(rule?.suggestion).toEqual([]);
+    expect(rule?.summary).toContain("exact formula");
+    expect(S.rules.scope).toContain("only at the current settings");
+  });
+
   it("detects a change of rule, even with unchanged values and pass status", () => {
     expect(requirementReview(result(law({ target_sha256: "def" })), [], result(law())).changes)
       .toEqual([{ label: "Dimension rule · wall height", detail: S.requirements.target }]);

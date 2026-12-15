@@ -124,8 +124,8 @@
     "TPU": "stretch",
     "PLA": "spring_cuts",
     "PETG": "spring_cuts",
-    "ABS": "spring_cuts",
-    "ASA": "spring_cuts"
+    "ABS": "split_frame",
+    "ASA": "split_frame"
   },
   "start": {
     "recipes": [

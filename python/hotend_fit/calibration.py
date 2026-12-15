@@ -27,16 +27,17 @@ Guarantees:
 - `calibrate_from_gauge` turns caliper readings of a printed gauge into an updated table. It
   reads no clock: the caller passes the date of the measurement. The values it writes are
   tagged `measured`; quantities the gauge does not measure keep what they had.
-- `extremes` returns the tightest and the loosest printer the table allows (every quantity at
-  value + k sigma and at value - k sigma); the fit resolver evaluates every clearance it
-  hands out against both (`FitResolver.robustness`).
+- `extremes` returns the upper and lower bounds of each quantity, clipped to its plausible
+  range. `FitResolver.robustness` combines the bounds according to which sides are printed.
 """
 
 from __future__ import annotations
 
 import math
 from datetime import datetime
+from fractions import Fraction
 from pathlib import Path
+from sys import float_info
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -138,15 +139,15 @@ class CalibrationEntry(_Strict):
         return "calibrated" if measured else "guessed"
 
     def at_extreme(self, extreme: Extreme, k: float = DEFAULT_K) -> CalibrationEntry:
-        """This entry as the tightest (`value + k sigma`) or loosest (`value - k sigma`)
-        printer it allows, each value kept inside its plausible range. `nominal` returns the
-        entry unchanged."""
+        """Upper (`tight`) or lower (`loose`) endpoint of each quantity at k sigma,
+        clipped to its plausible range. A given fit may need a mix of endpoints.
+        `nominal` returns the entry unchanged."""
+        if extreme not in ("nominal", "tight", "loose"):
+            raise ValueError(f"extreme must be nominal, tight or loose, got {extreme!r}")
+        if isinstance(k, bool) or not isinstance(k, (int, float)) or not 0 <= k <= float_info.max:
+            raise ValueError(f"k must be a non-negative number, got {k!r}")
         if extreme == "nominal":
             return self
-        if extreme not in ("tight", "loose"):
-            raise ValueError(f"extreme must be nominal, tight or loose, got {extreme!r}")
-        if isinstance(k, bool) or not isinstance(k, (int, float)) or not math.isfinite(k) or k < 0:
-            raise ValueError(f"k must be a non-negative number, got {k!r}")
         sign = 1.0 if extreme == "tight" else -1.0
         shifted: dict[str, Any] = {}
         for name in QUANTITIES:
@@ -288,14 +289,26 @@ _FEATURE_QUANTITY = {"hole": "hole_offset", "peg": "peg_offset"}
 def gauge_offset(feature: str, drawn: float, measured: float) -> float:
     """The offset per side one caliper reading shows: for a `hole` (an inside size)
     (drawn - measured) / 2, for a `peg` (an outside size) (measured - drawn) / 2."""
-    if feature not in _FEATURE_QUANTITY:
+    if not isinstance(feature, str) or feature not in _FEATURE_QUANTITY:
         raise CalibrationError(f"a gauge reading is of a 'hole' or a 'peg', got {feature!r}")
     for name, value in (("drawn", drawn), ("measured", measured)):
         if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or not math.isfinite(value) or value <= 0):
+                or not 0 < value <= float_info.max):
             raise CalibrationError(f"a gauge reading's {name} size must be a positive number "
                                    f"of millimetres, got {value!r}")
-    return (drawn - measured) / 2.0 if feature == "hole" else (measured - drawn) / 2.0
+    # Compare the entered decimal sizes before rounding to a float. At the inclusive
+    # +/-1 mm limit, subtracting two floats can put a valid reading just outside it.
+    offset = (Fraction(str(drawn)) - Fraction(str(measured))) / 2
+    if feature == "peg":
+        offset = -offset
+    low, high = _LIMITS[_FEATURE_QUANTITY[feature]]
+    if not low <= offset <= high:
+        raise CalibrationError(
+            f"implausible calibration for {feature}. The per-side offset from {drawn} mm drawn "
+            f"and {measured} mm measured falls outside [{low:g}, {high:g}] mm. "
+            "Measure again in millimetres"
+        )
+    return float(offset)
 
 
 def calibrate_from_gauge(
@@ -334,11 +347,14 @@ def calibrate_from_gauge(
             f"the caller: {exc.errors()[0]['msg']}"
         ) from exc
     offsets: dict[str, list[float]] = {}
-    for reading in readings:
+    for index, reading in enumerate(readings, start=1):
         if not isinstance(reading, dict) or set(reading) != {"feature", "drawn", "measured"}:
             raise CalibrationError(
                 "a gauge reading is {feature, drawn, measured}, got " + repr(reading)[:120])
-        offset = gauge_offset(reading["feature"], reading["drawn"], reading["measured"])
+        try:
+            offset = gauge_offset(reading["feature"], reading["drawn"], reading["measured"])
+        except CalibrationError as exc:
+            raise CalibrationError(f"Gauge reading {index} has an error. {exc}") from exc
         offsets.setdefault(_FEATURE_QUANTITY[reading["feature"]], []).append(offset)
 
     if path is not None and Path(path).exists():
@@ -390,5 +406,5 @@ def table_json(table: CalibrationTable) -> dict:
 def extremes(
     entry: CalibrationEntry, k: float = DEFAULT_K
 ) -> tuple[CalibrationEntry, CalibrationEntry]:
-    """(tight, loose): the two material extremes every clearance is evaluated at."""
+    """(tight, loose): the upper and lower bounds of each calibration quantity."""
     return entry.at_extreme("tight", k), entry.at_extreme("loose", k)

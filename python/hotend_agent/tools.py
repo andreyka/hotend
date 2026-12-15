@@ -154,6 +154,8 @@ class RunClock:
     def estimate(self, name: str, args: dict[str, Any]) -> float:
         if name == "sweep_parameters":
             return max(8.0, self.build_seconds) * self.settings(args)
+        if name == "plan_design":
+            return 3.0 if args.get("sizes_only") is True else 3 * max(20.0, self.build_seconds)
         if name == "compare_designs":
             return 2 * max(20.0, self.build_seconds)
         return 0.0
