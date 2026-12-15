@@ -329,6 +329,9 @@ fn same_travel(old: &Value, new: &Value) -> bool {
     let upgrade = old["scope"] == "sampled_rigid_motion" && continuous(new);
     (old["scope"] == new["scope"] || upgrade)
         && (old["continuous"] != true || continuous(new))
+        && old
+            .get("mechanism")
+            .is_none_or(|m| new.get("mechanism") == Some(m))
         && ["path", "moves", "overlap_tolerance_mm3"]
             .iter()
             .all(|key| old[*key] == new[*key])
@@ -339,17 +342,46 @@ fn same_travel(old: &Value, new: &Value) -> bool {
         }
 }
 
+/// A pass at one fill cannot replace a pass at another, and an untested
+/// screen tap is not evidence that the stand still resists it.
+fn keeps_load_tests(old: &Value, new: &Value) -> bool {
+    old["holds_at"].as_array().is_none_or(|fills| {
+        fills.iter().all(|fill| {
+            new["holds_at"]
+                .as_array()
+                .is_some_and(|now| now.contains(fill))
+                && fill.as_str().is_some_and(|key| {
+                    old["fills"][key]["tap_checked"] != true
+                        || new["fills"][key]["tap_checked"] == true
+                })
+        })
+    })
+}
+
+fn lost(id: &str, message: &str) -> Option<(String, String)> {
+    Some((id.to_owned(), crate::purpose::quoted(message)))
+}
+
 /// A correction cannot silently lower the target, drop a requirement, or trade a
 /// successful check for an inconclusive one. Count duplicate pairs independently.
 /// Only automatic corrections use this rule. A maker may intentionally change goals.
 pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<(String, String)> {
-    let lost = |id: &str, message: &str| Some((id.to_owned(), crate::purpose::quoted(message)));
     if let Some(check) = worse(&before.checks, &after.checks) {
         return lost(&check.id, &check.message);
     }
     if let Some(reason) = crate::modeling::changed_reference(before, after) {
         return lost("reference_fit", &reason);
     }
+    lost_evidence(before, after, true).or_else(|| parameter_regression(before, after))
+}
+
+/// Protect evidence from the solids and the use contract. A first write in
+/// a fresh maker turn can intentionally revise the design's functional goals.
+pub(crate) fn lost_evidence(
+    before: &EngineResult,
+    after: &EngineResult,
+    review: bool,
+) -> Option<(String, String)> {
     let mut used = vec![false; after.checks.len()];
     for old in &before.checks {
         let required = old.id == "design_laws"
@@ -371,7 +403,28 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
                 | "parts_do_not_intersect"
                 | "motion"
         );
-        if !(required || important && old.status == CheckStatus::Pass) {
+        // In a maker turn the modeler already checks dimensions (including
+        // stronger replacements) and sliders. Protect only positive functional
+        // evidence here. Review corrections also retain the unresolved targets.
+        let functional = match old.id.as_str() {
+            "motion" => old.status == CheckStatus::Pass,
+            "reference_fit" | "fit_pairs" => {
+                required
+                    && (old.status == CheckStatus::Pass
+                        || old.data["clearance_proven"] == true
+                        || old.data["path_clear"] == true)
+            }
+            "contract" => {
+                old.data["met"] == true
+                    && (matches!(
+                        old.data["requirement_kind"].as_str(),
+                        Some("stability" | "reference_fit" | "fit" | "heat_limit" | "standoff")
+                    ) || old.data["requirement_kind"] == "dimension"
+                        && old.data["axis"].is_string())
+            }
+            _ => false,
+        };
+        if !(functional || review && (required || important && old.status == CheckStatus::Pass)) {
             continue;
         }
         let matched = after.checks.iter().enumerate().position(|(i, new)| {
@@ -388,6 +441,8 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
                         && (old.data["clearance_proven"] != true
                             || new.data["clearance_proven"] == true))
                 && (old.id != "contract" || old.data["provenance"] == new.data["provenance"])
+                && (old.data["requirement_kind"] != "stability"
+                    || keeps_load_tests(&old.data["stability"], &new.data["stability"]))
                 && (old.status != CheckStatus::Pass || new.status == CheckStatus::Pass)
                 && (old.data["met"] != true || new.data["met"] == true)
                 && !(old.data["met"].is_null() && new.data["met"] == false)
@@ -429,14 +484,36 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
         used[i] = true;
     }
     if let Some(brief) = &before.use_brief {
+        for need in brief
+            .needs
+            .iter()
+            .filter(|need| need.state == "met_on_guess")
+        {
+            if !after
+                .use_brief
+                .as_ref()
+                .is_some_and(|next| brief.holds == next.holds && next.needs.contains(need))
+            {
+                return lost(
+                    "use",
+                    &format!("The correction lost evidence for {}.", need.need),
+                );
+            }
+        }
         for previous in &brief.characteristics {
+            let proven = matches!(previous.state.as_str(), "checked" | "measured" | "on_guess");
+            if !review && !proven {
+                continue;
+            }
             let kept = after.use_brief.as_ref().is_some_and(|current| {
                 current.characteristics.iter().any(|next| {
                     previous.id == next.id
                         && (previous.state == "not_declared" || next.state != "not_declared")
                         && (previous.state == "not_met" || next.state != "not_met")
-                        && (!matches!(previous.state.as_str(), "checked" | "measured")
-                            || (previous.state == next.state
+                        && (!proven
+                            || ((previous.state == next.state
+                                || previous.state == "on_guess" && next.state == "checked")
+                                && brief.holds == current.holds
                                 && previous.proof == next.proof
                                 && previous.part == next.part))
                 })
@@ -449,6 +526,10 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
             }
         }
     }
+    None
+}
+
+fn parameter_regression(before: &EngineResult, after: &EngineResult) -> Option<(String, String)> {
     for (name, next) in &after.param_specs {
         if matches!(next.provenance.as_str(), "measured" | "calibrated" | "web")
             && !before

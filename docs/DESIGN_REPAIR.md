@@ -39,6 +39,39 @@ recognize question punctuation and common English phrases and cannot cover all
 languages or phrasings. A successful slice, pending proposal or snapshot in this
 message disables the correction to avoid invalidating that output.
 
+## When another attempt would repeat work
+
+During one message, Hotend remembers rejected edits. Repeating an identical
+failed operation with a new description still counts as the same edit. The
+agent gets a reason to change the operation or measure the feature. A skipped
+write uses none of the single corrective edit allowance. Changed inputs can
+still run. If the same diagnostic persists across edits, Hotend avoids asking
+for another automatic attempt just to repeat it.
+
+An identical successful lookup of installed documentation, components, cards
+or model kinds can refer to the answer already in the conversation. Geometry
+checks, measurements and plans still execute against current project data.
+Three successive tool rounds consisting entirely of skipped calls end the loop
+within the existing request budget. These safeguards cannot predict whether a
+different modelling strategy will work.
+
+## Which version survives review
+
+A reviewer correction can write several versions. Hotend follows their parent
+links from the current version back to the reviewed one, then checks them in
+order. A candidate must retain the last accepted design's protected inputs,
+requirements, functional results and verified exports. A passing intermediate
+revision becomes the new baseline. A later revision that loses a proven
+dimension, loaded stability result or motion test can no longer displace it.
+For example, a lid repair can add a successful hinge test and then lose the
+test in a rewrite. The intermediate lid stays current and all attempts remain
+in history. A manual change during review takes precedence.
+
+A new maker request can revise the goal. Within the same message, script
+rewrites keep successful functional checks. A finer motion test retains all
+earlier sample positions and the declared mechanism. This comparison covers
+recorded obligations only. It cannot judge which design looks better.
+
 ## When the assistant stops for a measurement
 
 Missing information alone should never require a reply. On an explicit request

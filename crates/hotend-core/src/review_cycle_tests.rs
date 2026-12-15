@@ -496,3 +496,17 @@ fn review_protects_dimensional_warnings_and_continuous_coverage() {
     assert!(same_travel(&sampled, &checked));
     assert!(!same_travel(&checked, &sampled));
 }
+
+#[test]
+fn repair_keeps_the_declared_mechanism_but_can_remeasure_its_interfaces() {
+    let legacy = json!({"path":"open","steps":8,"scope":"sampled_rigid_motion"});
+    let mut old = legacy.clone();
+    old["mechanism"] = json!({"driver":"lever","joints":{"lever":{"kind":"revolute"}}});
+    assert!(same_travel(&legacy, &old));
+    assert!(!same_travel(&old, &legacy));
+    let mut revised = old.clone();
+    revised["interfaces"] = json!([{"clearance_mm":0.3}]);
+    assert!(same_travel(&old, &revised));
+    revised["mechanism"]["driver"] = json!("other");
+    assert!(!same_travel(&old, &revised));
+}

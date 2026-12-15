@@ -6,7 +6,10 @@ an exception, a fetched document or a quoted measurement into instructions for t
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+from typing import Any
 
 # The exact diagnostics, including the offending part and measured dimensions, are already
 # in the tool result. Keep the retry feedback fixed, even for a hostile script.
@@ -94,11 +97,26 @@ _ESTIMATE = (
 )
 
 
+BUILD_TOOLS = frozenset({"write_model_code", "set_parameter", "edit_features"})
+# Only installed, version-independent reference text is safe to reuse. Even a
+# read-only sweep or plan can depend on the current project or printer state.
+_REFERENCES = frozenset({"read_docs", "list_cards", "list_kinds", "list_components"})
+
+
+def _key(name: str, args: dict[str, Any]) -> bytes:
+    # Notes describe a change, they do not affect the build. Keep code and all
+    # other inputs exact, including version, units, order of edits and guards.
+    if name in ("write_model_code", "edit_features"):
+        args = {k: v for k, v in args.items() if k != "note"}
+    return hashlib.sha256(json.dumps([name, args], sort_keys=True).encode()).digest()
+
+
 class RepairGate:
     """One per maker message. An old conversation cannot schedule a repair."""
 
     def __init__(self, request: str) -> None:
         self.failure: str | None = None
+        self.checked_version: str | None = None
         self._disabled = bool(_STOP.search(request))
         self._active = False
         self._attempted = False
@@ -118,34 +136,71 @@ class RepairGate:
         self._sliced = False
         self._finished = False
         self._estimated = False
+        self._failed: dict[bytes, str] = {}
+        self._evidence: set[bytes] = set()
+        self._diagnosis: bytes | None = None
+        self._index: bytes | None = None
+        self._same_issue = False
+        self._worked = self._skipped = False
+        self._idle_turns = 0
+
+    def note_work(self) -> None:
+        self._worked = True
+
+    def note_skip(self) -> None:
+        self._skipped = True
+
+    def end_round(self) -> bool:
+        """Count whole tool rounds before each request, not calls within a batch."""
+        self._idle_turns = self._idle_turns + 1 if self._skipped and not self._worked else 0
+        self._worked = self._skipped = False
+        return self._idle_turns >= 3
 
     @property
     def permits_retry(self) -> bool:
         return not self._disabled
 
-    def denied(self, name: str) -> str | None:
+    def denied(self, name: str, args: dict[str, Any]) -> str | None:
         """Only permit one more design write. Other mutations must wait until it passes."""
         if self._estimated and (
             (name == "slice" and (not self._prepare or self._sliced))
             or (name == "propose_print" and (not self._queue or self._finished))
-            or (name in ("write_model_code", "set_parameter", "edit_features") and (not self._design or self._sliced))
+            or (name in BUILD_TOOLS and (not self._design or self._sliced))
             or name == "snapshot_model"
         ):
             return "This step is outside the original request. Keep to the requested work."
-        if not self._active:
-            return None
-        if name in ("write_model_code", "set_parameter", "edit_features"):
-            if self._attempted:
-                return "The automatic repair already used its one edit. Report the outcome."
-            self._attempted = True
-        elif self.failure and name not in (
+        if self._active and self._attempted and name in BUILD_TOOLS:
+            return "The automatic repair already used its one edit. Report the outcome."
+        if name in BUILD_TOOLS and (failure := self._failed.get(_key(name, args))):
+            self._same_issue = True
+            if self._disabled:
+                return "This exact edit already failed. Stop here and report the failure."
+            return ("This exact edit already failed. " + failure +
+                    " Change the operation or inputs, keeping all checks. If blocked, stop "
+                    "and report what remains saved and what failed.")
+        if name in _REFERENCES and _key(name, args) in self._evidence:
+            return ("This reference is already in this conversation. Use it, try a "
+                    "different lookup, or finish. This lookup was skipped.")
+        if self._active and self.failure and name not in BUILD_TOOLS and name not in (
             "render_views", "measure", "read_docs", "run_checks", "sweep_parameters",
             "list_components", "list_cards", "list_kinds", "compare_designs", "plan_design", "list_features",
         ):
             return "Repair the geometry before continuing. If blocked, explain what failed."
         return None
 
-    def observe(self, name: str, ok: bool, status: str) -> None:
+    def observe(self, name: str, args: dict[str, Any], ok: bool, status: str, text: str) -> str | None:
+        self.note_work()
+        if ok and name in _REFERENCES:
+            self._evidence.add(_key(name, args))
+        if ok and name in ("record_source", "list_features"):
+            # Refresh context on changed evidence. Reading the same feature
+            # index repeatedly must not unlock the same failed edit.
+            index = hashlib.sha256(text.encode()).digest() if name == "list_features" else None
+            if index is None or index != self._index:
+                self._index = index
+                self._failed.clear()
+                self._diagnosis = None
+                self._same_issue = False
         # Never invalidate an output that has already been prepared for the maker.
         if name in ("propose_print", "snapshot_model") or (name == "slice" and not ok):
             self._finished = True
@@ -153,22 +208,52 @@ class RepairGate:
             self._sliced = ok
         if name in ("slice", "propose_print", "snapshot_model") and ok:
             self._disabled = True
-        if name not in ("write_model_code", "set_parameter", "edit_features"):
-            return
+        if name not in BUILD_TOOLS:
+            return None
+        # Tools execute sequentially. A local skip never spends the repair edit.
+        self._attempted = self._active
         self._edited = True
         self._built = ok and status == "status: ok"
         # Superseded by a newer write. Infrastructure and argument errors must not
         # schedule a retry, and neither can warnings or an exploratory sweep.
-        if ok and status == "status: ok":
+        if self._built:
             self.failure = None
+            # Only the gateway's second line names the accepted version.
+            # Model output later in the report cannot supply a version.
+            saved = re.match(r"status: ok\nversion: ([0-9]{1,10}) created and now current(?:\n|$)", text)
+            self.checked_version = saved[1] if saved else None
         elif ok and status == "status: check_error":
             self.failure = _CHECK
         elif ok and status == "status: model_error":
             self.failure = _MODEL
         elif not ok and status.startswith("error (design_conflict):"):
             self.failure = _CONFLICT
-        elif not self._active:
-            self.failure = None
+        else:
+            if not self._active:
+                self.failure = None
+            self._failed.clear()
+            self._diagnosis = None
+            self._same_issue = False
+            return None
+        # A failed check can itself create a version. Never carry older
+        # fingerprints across a changed base. A rejected edit saves nothing.
+        if self._built or text.partition("\n")[2].startswith("version: "):
+            self._failed.clear()
+        diagnosis = None
+        if self.failure:
+            self._failed[_key(name, args)] = self.failure
+            # Compare diagnostics as opaque data only. Two different failures
+            # of the same status are still progress and get the usual chance.
+            rows = [line for line in text.splitlines() if line.startswith(("error:", "- FAIL "))]
+            if rows or self.failure == _CONFLICT:
+                diagnosis = hashlib.sha256(json.dumps([status, rows]).encode()).digest()
+        self._same_issue = bool(diagnosis and diagnosis == self._diagnosis)
+        self._diagnosis = diagnosis
+        if self._same_issue and not self._active and not self._disabled:
+            return ("The same diagnostic remains after a changed edit. Try a different "
+                    "construction or measure the failing feature. Preserve the checks. "
+                    "If blocked, stop and report the saved state and unresolved issue.")
+        return None
 
     def estimate_feedback(self, answer: str, tools: set[str]) -> str | None:
         """At most one nudge in the existing budget, only for a stalled work request."""
@@ -190,7 +275,8 @@ class RepairGate:
         return _ESTIMATE + step
 
     def feedback(self, answer: str) -> str | None:
-        if self._disabled or self._active or not self.failure:
+        if (self._disabled or self._active or not self.failure
+                or self._same_issue or self._idle_turns >= 2):
             return None
         if _ASKING.search(answer) and not (
             self._design and self.failure != _CONFLICT

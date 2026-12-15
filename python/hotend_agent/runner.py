@@ -518,6 +518,8 @@ class Session:
             if part.tool_call_id in self._web_ended:
                 return
             self._web_ended.add(part.tool_call_id)
+            if self._repair:
+                self._repair.note_work()
             content = part.content
             error = content.get("error_code") if isinstance(content, dict) else None
             if isinstance(error, str):
@@ -614,7 +616,17 @@ class Session:
         return (self._research.search and self._research.service is None
                 and bool(self._web_started))
 
+    def _last_checked(self) -> str:
+        if self._repair and self._repair.checked_version:
+            return f"Version {self._repair.checked_version} passed the earlier build checks. "
+        return ""
+
     def _kept_history(self, messages: list[ModelMessage]) -> list[ModelMessage]:
+        if self._repair and not self._cancel.cancelled and self._repair.end_round():
+            self._emit_text("text_delta", "\n\nHotend stopped after three rounds of skipped calls. "
+                            f"{self._last_checked()}Check the saved version before continuing. "
+                            "Skipped edits and checks did not run.")
+            raise UsageLimitExceeded("Repeated tool rounds made no progress.")
         messages = with_pictures_capped(messages)
         if self._research.search:
             messages = self._kept_web_results(messages)
@@ -755,8 +767,8 @@ class Session:
         if stop_reason == "done" and self._repair and self._repair.failure:
             # The maker has already seen the streamed answer, even if the model ignored
             # the failure or there was no budget to correct it. Keep the status explicit.
-            self._emit_text("text_delta", "\n\nHotend could not verify the last attempted edit. "
-                            "Do not rely on that change.")
+            self._emit_text("text_delta", f"\n\n{self._last_checked()}Hotend could not verify "
+                            "the last attempted edit. Do not rely on that change.")
         if self._last_usage is not None and stop_reason != "done":
             usage_out = self._last_usage
         else:

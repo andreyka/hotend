@@ -24,7 +24,7 @@ from pydantic_ai import BinaryContent, RunContext, Tool
 
 from .channel import Channel, RpcError
 from .portability import SourceTarget
-from .repair import RepairGate
+from .repair import BUILD_TOOLS, RepairGate
 
 log = logging.getLogger("hotend_agent.tools")
 
@@ -107,7 +107,6 @@ VIEWS_HEADER = (
     "A finish detail must preserve functional dimensions and mating faces. "
     "Then write one line that begins \"looked at:\" and says what you checked.")
 LOOKED_AT = re.compile(r"looked at:", re.IGNORECASE)
-_BUILD_TOOLS = frozenset({"write_model_code", "set_parameter", "edit_features"})
 _STATUS_OK = re.compile(r"status: ok\b")
 
 
@@ -189,29 +188,35 @@ class ToolProxy:
         #: How many times this run showed the standard views.
         self.views_shown = 0
 
+    def _skipped(self, reason: str) -> str:
+        if self._repair:
+            self._repair.note_skip()
+        return reason
+
     async def call(self, name: str, args: dict[str, Any], tool_call_id: str | None) -> ToolResult:
         # A tool withheld by the local retry policy never reaches the gateway and
         # is not counted as an executed gateway call. Record the reason in the history.
-        if self._repair and (reason := self._repair.denied(name)):
-            return f"Skipped by Hotend, nothing was changed. {reason}"
+        if self._repair and (reason := self._repair.denied(name, args)):
+            return self._skipped(f"Skipped by Hotend, nothing was changed. {reason}")
         if self._target and name == "edit_features":
             # A fragment lacks its imports and globals. This export policy needs a complete AST.
-            return ("This source export has restrictions. Use write_model_code so Hotend "
-                    "can check the entire script. Nothing was saved.")
+            return self._skipped("This source export has restrictions. Use write_model_code so Hotend "
+                                 "can check the entire script. Nothing was saved.")
         if (self._target and name == "write_model_code"
                 and (issue := self._target.conflict(args.get("code")))):
             if self._repair:
                 self._repair.failure = "The script uses features absent from the export target."
-            return f"Hotend skipped this write. {issue} No version was saved."
+            return self._skipped(f"Hotend skipped this write. {issue} No version was saved.")
         clock = self.clock
         if clock is None:
             return await self._with_views(name, args, tool_call_id)
         estimated = clock.estimate(name, args)
         if estimated and clock.remaining < 60 + estimated:
-            return (f"Hotend skipped {name}. About {clock.remaining}s left, estimated "
-                    f"{estimated:.0f}s plus 60s to answer. Nothing was tested or changed. "
-                    "Report the saved state and untested settings. Finish now or try "
-                    "one smaller check only if time permits.")
+            reason = (f"Hotend skipped {name}. About {clock.remaining}s left, estimated "
+                      f"{estimated:.0f}s plus 60s to answer. Nothing was tested or changed. "
+                      "Report the saved state and untested settings. Finish now or try "
+                      "one smaller check only if time permits.")
+            return self._skipped(reason)
         clock.reserved += estimated
         started = monotonic()
         try:
@@ -219,11 +224,11 @@ class ToolProxy:
         finally:
             clock.reserved -= estimated
         elapsed = monotonic() - started
-        if name in _BUILD_TOOLS:
+        if name in BUILD_TOOLS:
             clock.build_seconds = elapsed
         elif name == "sweep_parameters":
             clock.build_seconds = max(clock.build_seconds, elapsed / clock.settings(args))
-        if name in _BUILD_TOOLS or estimated or clock.remaining < 180:
+        if name in BUILD_TOOLS or estimated or clock.remaining < 180:
             note = f"[Hotend: about {clock.remaining}s left. {name} took {elapsed:.0f}s."
             if clock.remaining < 180:
                 note += " Finish promptly. Name unfinished checks and the last saved version."
@@ -234,7 +239,7 @@ class ToolProxy:
     async def _with_views(self, name: str, args: dict[str, Any],
                           tool_call_id: str | None) -> ToolResult:
         content = await self._call(name, args, tool_call_id)
-        if not (self._look and self._can_render and name in _BUILD_TOOLS):
+        if not (self._look and self._can_render and name in BUILD_TOOLS):
             return content
         text = content if isinstance(content, str) else next(
             (part for part in content if isinstance(part, str)), "")
@@ -281,8 +286,8 @@ class ToolProxy:
                                "ok": ok, "summary": summary_line(text), "images": images}
         if auto:
             end["auto"] = True
-        if self._repair:
-            self._repair.observe(name, ok, end["summary"])
+        if self._repair and (hint := self._repair.observe(name, args, ok, end["summary"], text)):
+            content = f"{content}\n{hint}" if isinstance(content, str) else [*content, hint]
         self._emit(end)
         return content
 

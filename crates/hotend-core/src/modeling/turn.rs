@@ -432,6 +432,14 @@ fn check(
         ))
     };
     rules::protect(version, before, after, maker)?;
+    if maker.is_none()
+        && parameter.is_none()
+        && let Some((_, reason)) = crate::review_cycle::lost_evidence(before, after, false)
+    {
+        return Err(conflict(format!(
+            "Keep the working checks from version {version}. {reason}"
+        )));
+    }
     for old in requirements(before) {
         let a = &old.data;
         let source = a["provenance"].as_str().unwrap_or_default();

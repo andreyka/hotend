@@ -548,3 +548,55 @@ fn maker_extent_requires_the_right_solid_axis_and_measurement_even_on_the_first_
         assert!(turn.explicit(&bypass).is_err(), "{k}");
     }
 }
+
+#[test]
+fn a_repair_cannot_drop_a_loaded_stand_check_or_skip_the_tap() {
+    let mut old = tray("stability", "guessed");
+    old.checks[0].data["stability"] = json!({
+        "holds_at":["0.2","1"],"fills":{"0.2":{"tap_checked":true},"1":{"tap_checked":true}}
+    });
+    let mut revised = old.clone();
+    revised.checks[0].data["stability"]["fills"]["1"]["inside_mm"] = json!(12);
+    validate(4, &old, &revised, None).unwrap();
+    assert!(crate::review_cycle::regression(&old, &revised).is_none());
+    for weakened in ["fill", "tap", "drop"] {
+        let mut next = revised.clone();
+        match weakened {
+            "fill" => next.checks[0].data["stability"]["holds_at"] = json!(["1"]),
+            "tap" => next.checks[0].data["stability"]["fills"]["1"]["tap_checked"] = json!(false),
+            _ => next.checks.clear(),
+        }
+        rejects(&old, &next);
+        assert!(crate::review_cycle::regression(&old, &next).is_some());
+        // A fresh maker turn can choose a different use. A direct slider edit
+        // also stays available without weakening any measured locks.
+        check(4, &old, &next, None, Some(&DesignTurn::default())).unwrap();
+        validate(4, &old, &next, Some("angle")).unwrap();
+    }
+}
+
+#[test]
+fn a_rewrite_keeps_the_proof_for_an_estimated_fit() {
+    let mut old = tray("reference_fit", "guessed");
+    old.use_brief = Some(
+        serde_json::from_value(json!({
+            "kind":"stand","purpose":null,"purpose_cut":false,"holds":"device","needs":[],
+            "family":"PLA","families":[],"sources":[],"material":null,
+            "characteristics":[{"id":"goes_in","what":"Fits","what_cut":false,"feature":"opening",
+                "feature_cut":false,"part":"tray","state":"on_guess","by":"contract:room/insertion",
+                "proof":{"kind":"requirement","ref":"room","aspect":"insertion","why":null,
+                         "why_cut":false},"next":null}]
+        }))
+        .unwrap(),
+    );
+    let mut next = old.clone();
+    next.use_brief.as_mut().unwrap().characteristics[0].state = "checked".into();
+    validate(4, &old, &next, None).unwrap();
+    assert!(crate::review_cycle::regression(&old, &next).is_none());
+    rejects(&next, &old);
+    next.use_brief.as_mut().unwrap().characteristics[0].state = "not_checked".into();
+    rejects(&old, &next);
+    assert!(crate::review_cycle::regression(&old, &next).is_some());
+    next.use_brief = None;
+    rejects(&old, &next);
+}

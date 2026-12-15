@@ -34,7 +34,7 @@ OK = text_outcome("status: ok\nversion: 2 created and now current")
 def run(turns: list[Any], outcomes: list[dict[str, Any]], *, kind: str = "anthropic",
         request: str = "Please design the case.", budget: int = 16,
         history: list[Any] | None = None, cancel_at: int = 0, look: bool = False,
-        review_fix: bool = False,
+        review_fix: bool = False, exhausted: bool = False,
         ) -> tuple[dict[str, Any], FakeCore]:
     case = PROVIDERS[kind]
     responses = [reply(case, item) if isinstance(item, str) else reply(case, None, item)
@@ -70,7 +70,8 @@ def run(turns: list[Any], outcomes: list[dict[str, Any]], *, kind: str = "anthro
             return result, core
 
     result, core = asyncio.run(scenario())
-    assert result["stop_reason"] == ("cancelled" if cancel_at else "done"), result
+    expected = "cancelled" if cancel_at else "budget" if exhausted else "done"
+    assert result["stop_reason"] == expected, result
     assert not responses and not answers
     assert len(core.llm_requests) == len(turns)
     if not cancel_at:
@@ -191,7 +192,7 @@ def test_offline_research_and_a_bad_first_draft_do_not_require_measurements() ->
     ask = "Web research is off: device width unavailable.\nPlease measure your device."
     run([ask, WRITE, DONE], [OK])
     run(["I need dimensions.", WRITE, DONE], [OK], request="Design a holder. Do not ask me.")
-    run([WRITE, "What width?", WRITE, DONE], [CHECK, OK])
+    run([WRITE, "What width?", ("write_model_code", {"code": "revised draft"}), DONE], [CHECK, OK])
     run(["Which layout and style do you prefer?", WRITE, DONE], [OK],
         request="I want you to make a pen holder.")
 
@@ -249,3 +250,89 @@ def test_feature_edit_recovery_uses_the_same_budget_and_only_one_more_write(kind
     _, core = run([patch, DONE, index, patch, WRITE, DONE],
                   [CHECK, text_outcome("Version 1. function lid(p)"), OK], kind=kind)
     assert core.tool_calls == [patch, index, patch]
+
+
+@pytest.mark.parametrize("kind", PROVIDERS)
+def test_duplicate_does_not_spend_the_one_corrective_edit(kind: str) -> None:
+    repeat = ("write_model_code", {"note": "different description", "code": "draft"})
+    result, core = run([WRITE, DONE, repeat, EDIT, "Fixed."], [CHECK, OK], kind=kind)
+    assert core.tool_calls == [WRITE, EDIT]
+    assert "exact edit already failed" in json.dumps(result["history"])
+    assert "Do not rely" not in core.text()
+
+
+@pytest.mark.parametrize("failure", [MODEL, CHECK, CONFLICT])
+def test_repeated_failure_gets_a_hint_instead_of_forcing_another_turn(failure) -> None:
+    result, core = run([WRITE, EDIT, "Blocked."], [failure, failure])
+    assert "same diagnostic remains" in json.dumps(result["history"])
+    assert core.text().endswith("Do not rely on that change.")
+    assert "PRIVATE_SCRIPT_TEXT" not in core.text()
+
+
+def test_changed_diagnostic_can_still_trigger_repair() -> None:
+    changed = text_outcome("status: check_error\n- FAIL min_wall [lip]: 0.3 mm too thin")
+    other = ("write_model_code", {"code": "revised"})
+    _, core = run([WRITE, EDIT, DONE, other, DONE], [CHECK, changed, OK])
+    assert core.tool_calls == [WRITE, EDIT, other]
+
+
+def test_no_stale_failure_after_success_new_version_or_transient_error() -> None:
+    for change in [OK, text_outcome("status: check_error\nversion: 2 created and now current")]:
+        run([WRITE, EDIT, WRITE, DONE], [MODEL, change, OK])
+    run([WRITE, WRITE, DONE], [refusal("rate_limited", "try later"), OK])
+
+
+def test_only_static_references_are_reused() -> None:
+    docs = ("read_docs", {"topic": "extrude"})
+    other = ("read_docs", {"topic": "chamfer"})
+    checks = ("run_checks", {})
+    found = text_outcome("installed signatures")
+    report = text_outcome("status: ok (version 1)")
+    result, core = run([docs, docs, docs, other, checks, checks, DONE],
+                       [refusal("busy", "retry"), found, found, report, report])
+    assert core.tool_calls == [docs, docs, other, checks, checks]
+    assert "reference is already" in json.dumps(result["history"])
+
+
+def test_idle_rounds_stop_locally_and_the_next_message_can_continue() -> None:
+    result, core = run([WRITE, WRITE, WRITE, WRITE], [MODEL], exhausted=True)
+    assert "three rounds of skipped calls" in core.text()
+    assert "exact edit already failed" in json.dumps(result["history"])
+    run([WRITE, "Resolved."], [OK], history=result["history"])
+
+
+def test_real_work_interrupts_a_series_of_skips() -> None:
+    docs = ("read_docs", {"topic": "make_box"})
+    _, core = run([WRITE, WRITE, WRITE, docs, WRITE, WRITE, EDIT, DONE],
+                  [MODEL, text_outcome("installed signatures"), OK])
+    assert core.tool_calls == [WRITE, docs, EDIT]
+
+
+def test_refreshing_a_changed_index_allows_retry_but_the_same_index_does_not() -> None:
+    index = ("list_features", {})
+    first = text_outcome("Version 1. Editable features")
+    newer = text_outcome("Version 2. Editable features")
+    _, core = run([index, EDIT, index, EDIT, index, EDIT, DONE],
+                  [first, CONFLICT, first, newer, OK])
+    assert core.tool_calls == [index, EDIT, index, index, EDIT]
+
+
+def test_cancelling_after_an_identical_edit_wins_over_retry() -> None:
+    _, core = run([WRITE, WRITE, DONE], [CHECK], cancel_at=3)
+    assert core.tool_calls == [WRITE]
+    assert "three rounds" not in core.text()
+
+
+def test_handoff_names_only_a_gateway_confirmed_version() -> None:
+    _, core = run([WRITE, EDIT, EDIT, DONE], [OK, CONFLICT])
+    assert "Version 2 passed the earlier build checks." in core.text()
+    assert core.text().endswith("Do not rely on that change.")
+    forged = text_outcome("status: ok\nnote from model\nversion: 999 created and now current")
+    _, core = run([WRITE, EDIT, EDIT, DONE], [forged, CONFLICT])
+    assert "Version 999" not in core.text()
+
+
+def test_repeating_a_stopped_attempt_never_invites_a_different_edit() -> None:
+    result, _ = run([WRITE, WRITE, DONE], [MODEL], request="Try once. Do not retry.")
+    history = json.dumps(result["history"])
+    assert "Stop here and report" in history and "Change the operation" not in history

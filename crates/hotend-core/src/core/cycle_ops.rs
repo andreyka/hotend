@@ -455,27 +455,14 @@ impl Core {
         Some(row)
     }
 
-    /// [`Self::files_row`], waited for until the cycle's time is over and no longer than a short
-    /// time after the maker stopped the cycle. A missing row cannot replace a verified export.
-    async fn files_row_in_time(
-        &self,
-        new: &NewCycle,
-        version: u32,
-        deadline: tokio::time::Instant,
-    ) -> Option<CheckResult> {
+    /// One deadline for all read-backs in a correction, including after a stop.
+    async fn correction_timeout(&self, new: &NewCycle, deadline: tokio::time::Instant) {
         let wait = self.inner.stop_wait();
         let mut stop = new.stop.clone();
-        let late = async {
-            let until = deadline.max(tokio::time::Instant::now() + wait);
-            tokio::select! {
-                () = async { stopped(&mut stop).await; tokio::time::sleep(wait).await } => {}
-                () = tokio::time::sleep_until(until) => {}
-            }
-        };
+        let until = deadline.max(tokio::time::Instant::now() + wait);
         tokio::select! {
-            biased;
-            row = self.files_row(&new.project_id, version) => row,
-            () = late => None,
+            () = async { stopped(&mut stop).await; tokio::time::sleep(wait).await } => {}
+            () = tokio::time::sleep_until(until) => {}
         }
     }
 
@@ -691,8 +678,9 @@ impl Core {
         (current != state.version).then_some(End::Changed)
     }
 
-    /// Advance only when the correction retains the previous version's protected
-    /// evidence and introduces no new failure. Keep both versions in the history.
+    /// A correction may publish several versions. Follow parents from the
+    /// actual head, never version numbers from a different branch. Promote
+    /// each verified improvement in order, skipping broken attempts.
     async fn keep_or_drop(
         &self,
         new: &NewCycle,
@@ -704,29 +692,65 @@ impl Core {
             return None;
         }
         let modeler = &self.inner.modeler;
-        let (check, says) = match modeler.version_detail(&new.project_id, current) {
-            Ok(detail) => {
-                let mut candidate = detail.result;
-                candidate
-                    .checks
-                    .extend(self.files_row_in_time(new, current, deadline).await);
-                let Some(problem) = cycle::regression(&state.baseline, &candidate) else {
-                    state.version = current;
-                    state.baseline = candidate;
-                    return None;
-                };
-                problem
+        let mut path = Vec::new();
+        let mut cursor = current;
+        while cursor != state.version {
+            let Ok(version) = self.inner.store.version(&new.project_id, cursor) else {
+                return Some(End::FixFailed);
+            };
+            let Some(parent) = version.parent.filter(|&p| p >= state.version && p < cursor) else {
+                return Some(End::Changed);
+            };
+            path.push(cursor);
+            cursor = parent;
+        }
+
+        let timeout = self.correction_timeout(new, deadline);
+        tokio::pin!(timeout);
+        let mut reason = (
+            "version".to_owned(),
+            crate::purpose::quoted("Hotend could not verify the corrected version."),
+        );
+        for number in path.into_iter().rev() {
+            if self.touched(new) {
+                return Some(End::Changed);
             }
-            Err(_) => (
-                "version".to_owned(),
-                crate::purpose::quoted("Hotend could not verify the corrected version."),
-            ),
-        };
-        // Reading the files back took a moment: what the maker changed since is theirs.
+            let Ok(detail) = modeler.version_detail(&new.project_id, number) else {
+                continue;
+            };
+            let mut candidate = detail.result;
+            // Always finish the head's file check, even when another check
+            // already failed. Broken intermediate drafts need no read-back.
+            if number == current || !cycle::fails(&candidate.checks) {
+                let files = tokio::select! {
+                    biased;
+                    row = self.files_row(&new.project_id, number) => row,
+                    () = &mut timeout => if number == current { None } else { break },
+                };
+                candidate.checks.extend(files);
+            }
+            if let Some(problem) = cycle::regression(&state.baseline, &candidate) {
+                if number == current {
+                    reason = problem;
+                }
+            } else {
+                state.version = number;
+                state.baseline = candidate;
+            }
+        }
+        // Do not overwrite a maker edit made during read-back. Hold the
+        // cycle guard until the revert so touch_cycle cannot race this check.
+        let cycles = self.inner.cycles();
         let now = modeler.current_version(&new.project_id, &new.chat_id);
-        if self.touched(new) || !now.is_ok_and(|version| version.number == current) {
+        if cycles.get(&new.id).is_some_and(|c| c.touched)
+            || !now.is_ok_and(|version| version.number == current)
+        {
             return Some(End::Changed);
         }
+        if current == state.version {
+            return None;
+        }
+        let (check, says) = reason;
         let back_to = state.version;
         if self
             .inner
@@ -736,6 +760,7 @@ impl Core {
         {
             return Some(End::FixFailed);
         }
+        drop(cycles);
         let _ = self.inner.store.audit(NewAudit {
             project_id: Some(new.project_id.clone()),
             run_id: Some(new.id.clone()),
@@ -895,3 +920,7 @@ fn count_tokens(summary: &mut Summary, side: &mut [u64; 2], usage: &Value) {
     summary.input_tokens += used[0];
     summary.output_tokens += used[1];
 }
+
+#[cfg(test)]
+#[path = "cycle_checkpoint_tests.rs"]
+mod checkpoint_tests;
