@@ -62,6 +62,100 @@ test("Requirements follows the saved parent, measurement and remaining question 
   }
 });
 
+test("Fit shows the real between-sample collision beside sampled rotation and a clear translation", async ({ page, bridge, violations }) => {
+  void violations;
+  const project = await invoke<{ id: string }>(bridge, "project_create", { name: "Slide and turn" });
+  const code = `
+from build123d import Box, Pos
+PARAMS = {}
+MOTION = {"paths": [
+    {"id": "slide", "steps": 2, "moves": [{"part": "tab", "translate": [20, 0, 0]}]},
+    {"id": "withdraw", "steps": 2, "moves": [{"part": "tab", "translate": [-10, 0, 0]}]},
+    {"id": "turn", "steps": 4, "moves": [{"part": "tab", "rotate": {
+        "origin": [-10, 0, 0], "axis": [0, 0, 1], "degrees": 90}}]}
+]}
+def build(p, ctx):
+    return {"tab": Pos(-10, 0, 0) * Box(3, 3, 3), "post": Pos(-5, 0, 0) * Box(3, 3, 3)}
+`;
+  const report = await invoke<{ version: { number: number } | null }>(bridge, "model_build", {
+    projectId: project.id, chatId: project.id, code, params: {}, note: "Check movement in the gap between samples",
+  });
+  expect(report.version?.number).toBe(1);
+  await openDesign(page, bridge, project.id);
+  const fit = page.getByTestId("proof-group-fit");
+  const slide = fit.locator('[data-key="motion:slide"]');
+  await expect(slide).toHaveAttribute("data-status", "fail");
+  await expect(slide.getByTestId("proof-summary")).toContainText("(box sweep)");
+  await fit.getByRole("button", { name: /Sampled motion · turn/ }).click();
+  await expect(fit.locator('[data-key="motion:turn"]')).toContainText("5 sampled positions");
+  await fit.getByRole("button", { name: /Continuous translation · withdraw/ }).click();
+  await expect(fit.locator('[data-key="motion:withdraw"]')).toContainText("Physical fit remains untested");
+});
+
+test("A blocked slider shows the real rule refusal and preserves the saved design", async ({ page, bridge, violations }) => {
+  void violations;
+  const project = await invoke<{ id: string }>(bridge, "project_create", { name: "Cable box with a lid stop" });
+  const code = readFileSync(MODEL, "utf8") + '\nLAWS = {"require": {"lid_room": "height >= 39 * mm"}}\n';
+  const report = await invoke<{ version: { number: number } | null }>(bridge, "model_build", {
+    projectId: project.id, chatId: project.id, code, params: {}, note: "Leave room for the lid stop",
+  });
+  expect(report.version?.number).toBe(1);
+  await openDesign(page, bridge, project.id);
+  const row = page.getByTestId("size-height");
+  await expect(row.getByTestId("slider-rule")).toContainText("Range warning");
+  const field = row.locator("input").first();
+  await field.fill("38");
+  await field.press("Enter");
+  await expect(row.getByTestId("size-refused")).toContainText("Still at 40 mm", { timeout: MINUTE });
+  await expect(row.getByTestId("rule-evidence")).toContainText("Left side 38 mm · Right side 39 mm");
+  await expect(field).toHaveValue("40");
+  await expect(page.getByTestId("dot-2")).toHaveCount(0);
+  await page.reload();
+  await expect(field).toHaveValue("40");
+  await expect(row.getByTestId("size-refused")).toHaveCount(0);
+  await row.getByTestId("slider-rule").click();
+  await expect(page.getByTestId("proof-group-rules").getByTestId("rule-evidence")).toContainText("Left side 40 mm · Right side 39 mm");
+});
+
+test("A rule links to a hidden slider and back to its evidence without editing", async ({ page, bridge, violations }) => {
+  void violations;
+  const projectId = await buildCableBox(bridge);
+  let edits = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/invoke/parameter_set")) edits++;
+  });
+  // Simulate a saved rule with an affected input beyond the first six choices.
+  await page.route("**/invoke/version_get", async (route) => {
+    const response = await route.fetch();
+    const answer = (await response.json()) as {
+      data: { result: { param_specs: Record<string, unknown>; checks: unknown[] } };
+    };
+    const result = answer.data.result;
+    for (let i = 1; i <= 6; i++) {
+      result.param_specs[`rib_${i}`] = { provenance: "style", label: `Rib ${i}`, unit: "mm", default: 2, min: 1, max: 5 };
+    }
+    result.checks.push({
+      id: "design_laws", status: "warn", severity: "error", message: "Rib limit on the input range.", part: null,
+      data: { law: "rib_limit", expression: "rib_6 <= 3", unit: "mm", current_met: true, left: 2, right: 3,
+        range: "counterexample", params: ["rib_6"], witness: { rib_6: 5 } },
+    });
+    await route.fulfill({ response, json: answer });
+  });
+  await openDesign(page, bridge, projectId);
+  await expect(page.getByTestId("size-rib_6")).toHaveCount(0);
+  const group = page.getByTestId("proof-group-rules");
+  await group.getByRole("button", { name: /rib limit/ }).click();
+  await expect(group.getByTestId("rule-evidence")).toContainText("Settings that break the rule · Rib 6 = 5 mm");
+  await group.getByRole("button", { name: "Inspect Rib 6" }).click();
+  const row = page.getByTestId("size-rib_6");
+  await expect(row.locator("input:not([type=hidden])").first()).toBeFocused();
+  await expect(row).toBeInViewport();
+  await row.getByTestId("slider-rule").click();
+  await expect(group.getByRole("button", { name: /rib limit/ })).toBeFocused();
+  await expect(group.getByTestId("rule-evidence")).toBeInViewport();
+  expect(edits).toBe(0);
+});
+
 test("Prepare opens the measurement it names without starting a slice", async ({ page, bridge, violations }) => {
   void violations;
   const projectId = await buildCableBox(bridge);

@@ -68,7 +68,14 @@ fn goal(result: &EngineResult) -> Value {
         .filter(|c| c.id == "motion")
         .map(|c| (c.data["path"].as_str(), &c.data["moves"], &c.data["steps"]))
         .collect::<Vec<_>>();
-    json!([sizes, usage, devices, travel])
+    let mut laws = result
+        .checks
+        .iter()
+        .filter(|c| c.id == "design_laws")
+        .map(|c| (c.data["law"].as_str(), c.data["target_sha256"].as_str()))
+        .collect::<Vec<_>>();
+    laws.sort_unstable();
+    json!([sizes, usage, devices, travel, laws])
 }
 
 fn assess(result: &EngineResult, conflict: bool) -> Assessment<'_> {
@@ -139,7 +146,7 @@ fn preference(a: &Assessment<'_>, b: &Assessment<'_>) -> &'static str {
         return "No ranking. Contract targets or their sources differ. Use the same requirements.";
     }
     if a.goal != b.goal && a.excluded.is_none() && b.excluded.is_none() {
-        return "No ranking. The use, travel tests or confirmed inputs differ. Compare the same brief.";
+        return "No ranking. The use, dimension rules, travel tests or confirmed inputs differ. Compare the same brief.";
     }
     match (a.excluded, b.excluded) {
         (Some(_), Some(_)) => "Neither candidate qualifies. Fix the reported problems first.",
@@ -215,7 +222,12 @@ fn report(
         .iter()
         .filter(|c| c.id == "motion" && c.status == CheckStatus::Pass)
     {
-        let _ = writeln!(text, "- Sampled travel: {}", quoted_to(&row.message, 240));
+        let scope = if row.data["continuous"] == true {
+            "Continuous translation"
+        } else {
+            "Sampled travel"
+        };
+        let _ = writeln!(text, "- {scope}: {}", quoted_to(&row.message, 240));
     }
     for part in result.parts.iter().take(6) {
         let size = |i: usize| part.bbox.max[i] - part.bbox.min[i];
@@ -346,6 +358,15 @@ mod tests {
         let mut second = plate();
         let verdict = |b: &EngineResult| preference(&assess(&first, false), &assess(b, false));
         assert!(verdict(&second).starts_with("Tied"));
+        let mut law = second.checks[0].clone();
+        law.id = "design_laws".into();
+        law.data = json!({"law":"room", "target_sha256":"a", "current_met":true});
+        second.checks.push(law);
+        assert!(verdict(&second).starts_with("No ranking"));
+        let mut changed = second.clone();
+        changed.checks.last_mut().unwrap().data["target_sha256"] = json!("b");
+        assert_ne!(goal(&second), goal(&changed));
+        second.checks.pop();
         let mut slide = second.checks[0].clone();
         slide.id = "motion".into();
         slide.data =

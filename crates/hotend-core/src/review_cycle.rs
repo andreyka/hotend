@@ -321,9 +321,14 @@ pub fn worse<'a>(before: &[CheckResult], after: &'a [CheckResult]) -> Option<&'a
 
 // More samples are useful only if every original pose is still covered.
 fn same_travel(old: &Value, new: &Value) -> bool {
-    ["scope", "path", "moves", "overlap_tolerance_mm3"]
-        .iter()
-        .all(|key| old[*key] == new[*key])
+    let continuous =
+        |data: &Value| data["continuous"] == true && data["scope"] == "continuous_translation";
+    let upgrade = old["scope"] == "sampled_rigid_motion" && continuous(new);
+    (old["scope"] == new["scope"] || upgrade)
+        && (old["continuous"] != true || continuous(new))
+        && ["path", "moves", "overlap_tolerance_mm3"]
+            .iter()
+            .all(|key| old[*key] == new[*key])
         && match (old["steps"].as_u64(), new["steps"].as_u64()) {
             (Some(before), Some(after)) => before > 0 && after > 0 && after % before == 0,
             (None, None) => true,
@@ -344,7 +349,8 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
     }
     let mut used = vec![false; after.checks.len()];
     for old in &before.checks {
-        let required = (old.id == "contract" && old.data["kind"] == "requirement")
+        let required = old.id == "design_laws"
+            || (old.id == "contract" && old.data["kind"] == "requirement")
             || (old.id == "reference_fit"
                 && matches!(old.data["kind"].as_str(), Some("pocket" | "component")))
             || (old.id == "fit_pairs"
@@ -370,6 +376,10 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
                 && old.id == new.id
                 && old.part == new.part
                 && (old.id != "motion" || same_travel(&old.data, &new.data))
+                && (old.id != "design_laws"
+                    || (old.data["law"] == new.data["law"]
+                        && new.data["current_met"] == true
+                        && (old.data["range"] != "holds" || new.data["range"] == "holds")))
                 && (old.id != "reference_fit"
                     || (old.data["path_clear"] != true || new.data["path_clear"] == true)
                         && (old.data["clearance_proven"] != true
@@ -405,6 +415,7 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
         let Some(i) = matched else {
             let name = old.data["requirement"]
                 .as_str()
+                .or_else(|| old.data["law"].as_str())
                 .or(old.part.as_deref())
                 .unwrap_or(&old.id);
             return lost(

@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CoreContext, HostProvider } from "@/host/core-context";
-import type { ApiError, BuildReport, ShellEvent } from "@/lib/core";
+import type { ApiError, BuildReport, CheckResult, ShellEvent } from "@/lib/core";
 import { HotendProvider, useHotend, useHotendStore } from "@/hotend/context";
 import { Sizes } from "@/hotend/inspector/Sizes";
 import { requirementReview, sourceName } from "@/hotend/requirements";
@@ -20,7 +20,7 @@ import type { FakeClient } from "./fake-client";
 
 afterEach(() => {
   cleanup();
-  useStudioUi.setState({ openSize: undefined });
+  useStudioUi.getState().reset();
 });
 
 function Panel({ grab }: { grab(store: HotendStore): void }) {
@@ -144,6 +144,54 @@ describe("a size the maker chooses", () => {
     expect(sourceName("calibrated")).toBe("From your printer");
     expect(sourceName("standard")).toBe("Standard part");
     expect(sourceName("unknown")).toBe("Source not recorded");
+  });
+
+  it("keeps an attempted rule conflict out of saved proof and never applies a suggestion", async () => {
+    const rule: CheckResult = {
+      id: "design_laws", status: "fail", severity: "error", message: "The flange needs more room.", part: null,
+      data: { law: "flange_room", expression: "height >= 42", unit: "mm", params: ["height"],
+        current_met: false, left: 38, right: 42, range: "counterexample", suggestion: { height: 42 } },
+    };
+    const parameter_set = vi.fn(() => Promise.resolve({
+      version: null, result: { ...v2.result, status: "model_error" as const, checks: [rule],
+        error: { type: "LawError", message: rule.message, line: null, traceback: "" } },
+    }));
+    const store = await open(cableBoxClient({ parameter_set }));
+    await act(async () => {
+      store.getState().setSize("height", 38);
+      await settled();
+    });
+    expect(screen.getByTestId("size-refused").textContent).toContain("Still at 40 mm");
+    expect(screen.getByTestId("rule-evidence").textContent).toContain("Left side 38 mm · Right side 42 mm");
+    expect(screen.getByTestId("rule-evidence").textContent).toContain("Possible inputs to rebuild and check · Height = 42 mm");
+    fireEvent.click(screen.getByRole("button", { name: "Inspect Height" }));
+    expect(parameter_set).toHaveBeenCalledTimes(1);
+    expect(store.getState().project?.project.current_version).toBe(2);
+    expect(proofOf(store.getState().results[2]).blocking).toBe(0);
+    expect(field("height").value).toBe("40");
+    await act(async () => { await store.getState().lookAt(1); });
+    expect(screen.queryByTestId("rule-evidence")).toBeNull();
+    expect(screen.queryByTestId("size-refused")).toBeNull();
+  });
+
+  it("explains a refused CAD rounding error without a generic solver warning", async () => {
+    const rule: CheckResult = {
+      id: "design_laws", status: "fail", severity: "error", message: "Rebuild refused.", part: null,
+      data: { law: "third_height", expression: "third * 3 == height", unit: "mm", params: ["height"],
+        current_met: false, cad_precision: false, left: 38, right: 38, range: "unknown" },
+    };
+    const store = await open(cableBoxClient({ parameter_set: vi.fn().mockResolvedValue({
+      version: null, result: { ...v2.result, status: "model_error", checks: [rule],
+        error: { type: "LawError", message: rule.message, line: null, traceback: "" } },
+    }) }));
+    await act(async () => {
+      store.getState().setSize("height", 38);
+      await settled();
+    });
+    const alert = screen.getByTestId("size-refused").closest("[role=alert]");
+    expect(alert?.textContent).toContain(S.rules.precision);
+    expect(alert?.textContent).not.toContain(S.rules.unresolved);
+    expect(field("height").value).toBe("40");
   });
 
   it("still blocks on a failed motion check", () => {

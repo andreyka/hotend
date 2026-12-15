@@ -7,10 +7,11 @@
 import type { CheckResult, CheckStatus, EngineResult, ParamSpec, ProvenGuess, UseBrief, UseNeed, Value } from "@/lib/core";
 
 import { dimensions, partWords, plain, plainLine as oneLine, sized } from "./format";
+import { motionOf, ruleOf, type DimensionRule } from "./formal";
 import { sizesOf } from "./sizes";
 import { S } from "./strings";
 
-export type ProofGroupId = "must" | "fit" | "prints";
+export type ProofGroupId = "must" | "rules" | "fit" | "prints";
 export type ProofIcon = "ok" | "note" | "problem" | "question" | "skipped";
 
 export type ProofEntry = { part: string | null; message: string; status: CheckStatus };
@@ -26,6 +27,8 @@ export type ProofLine = {
   incomplete?: boolean;
   /** Room when seated, but no confirmed way past a holding pocket's rim. */
   checkInsertion?: boolean;
+  /** The engine's equation and range evidence. This is independent of CAD checks. */
+  rule?: DimensionRule;
   /** Every guess behind this line is covered by a compatible report. */
   printProven?: boolean;
   /** The window's fixed sentence for a requirement that rests on a guess. */
@@ -742,6 +745,7 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
     (check) => check.status !== "skipped" || text(record(check.data).requirement) !== "",
   );
   const must = contract.map((check) => provenLine(contractLine(check, specs), proven));
+  const rules: ProofLine[] = [];
 
   // No second part, no declared fits. The engine emits empty skipped placeholders
   // in those cases. Unmeasured fits carry data.declared, data.kind or an instance.
@@ -780,6 +784,20 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
     .filter((check) => !KNOWN.has(check.id))
     .forEach((check, index) => {
       const key = `other:${check.id}:${index}`;
+      if (check.id === "design_laws") {
+        const rule = ruleOf(check, specs);
+        const title = rule?.name ?? S.rules.missing;
+        const line = plainLine(rule?.key ?? key, "rules", [check], { pass: title, other: title, incomplete: S.rules.skipped });
+        rules.push(rule ? { ...line, rule, summary: rule.summary } : line);
+        return;
+      }
+      if (check.id === "motion") {
+        const motion = motionOf(check);
+        const title = motion?.title ?? firstSentence(readable(check.message));
+        const line = plainLine(motion?.key ?? key, "fit", [check], { pass: title, other: title, incomplete: S.motion.incomplete });
+        fit.push(motion ? { ...line, summary: motion.summary ?? line.summary, parts: motion.parts } : line);
+        return;
+      }
       if (check.id === "reference_fit") {
         const asked = deviceQuestionLines(check);
         if (asked) {
@@ -802,6 +820,7 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
   const top = result && (result.status === "ok" || result.status === "check_error") ? [briefProofLine(result, proven)] : [];
   const groups = [
     group("must", S.proof.groups.must, must, top),
+    group("rules", S.rules.title, rules),
     group("fit", S.proof.groups.fit, fit),
     group("prints", S.proof.groups.prints, prints),
   ].filter((entry) => entry.id === "must" || entry.shown > 0);

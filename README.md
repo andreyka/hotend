@@ -33,9 +33,13 @@ critical dimensions on the object and test a mating feature before printing the 
   solids for compatible CAD tools. STEP alone does not include Hotend’s feature history.
 - **Fit checks.** Hotend uses calibration when available. Inspect measured clearances for
   declared mating features, check assumptions and print gauges where needed.
+- **Dimension rules.** Declare [relationships between sizes](docs/DESIGN_LAWS.md)
+  to catch incompatible settings before CAD runs. Hotend can show a failing slider
+  combination or suggest a verified numeric edit while keeping measurements fixed.
 - **Geometry checks.** Hotend checks solids, watertightness, build volume and
   unintended overlap in the modelled position. Declare [motion paths](docs/MOTION.md)
-  to check additional poses. Travel between samples, deformation and performance under
+  to check slides and hinges. Hotend reports when the check covers the whole
+  translation and when it covers sampled poses. Deformation and performance under
   load still need verification. Hotend samples wall thickness and reports warnings
   for overhangs, bed contact and small features.
 - **Fit trials.** Build a [matched threaded pair](docs/THREADS.md) to test a custom

@@ -443,3 +443,27 @@ fn only_a_refinement_of_the_original_motion_path_preserves_the_test() {
     next["moves"][0]["translate"][2] = json!(2);
     assert!(!same_travel(&start, &next));
 }
+
+#[test]
+fn review_protects_dimensional_warnings_and_continuous_coverage() {
+    let mut before: EngineResult = serde_json::from_value(json!({
+        "protocol":0, "op":"build", "status":"ok"
+    }))
+    .unwrap();
+    let mut law = check("design_laws", None, "warn");
+    law.data =
+        json!({"law":"room", "target_sha256":"a", "current_met":true, "range":"counterexample"});
+    let mut after = before.clone();
+    before.checks.push(law.clone());
+    assert!(regression(&before, &after).is_some());
+    after.checks.push(law);
+    assert!(regression(&before, &after).is_none());
+    after.checks[0].data["target_sha256"] = json!("b");
+    assert!(regression(&before, &after).is_some());
+    let sampled = json!({"scope":"sampled_rigid_motion","path":"slide","steps":4});
+    let mut checked = sampled.clone();
+    checked["scope"] = json!("continuous_translation");
+    checked["continuous"] = json!(true);
+    assert!(same_travel(&sampled, &checked));
+    assert!(!same_travel(&checked, &sampled));
+}

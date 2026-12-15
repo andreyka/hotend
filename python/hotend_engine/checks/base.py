@@ -32,7 +32,8 @@ class CheckResult:
             "severity": self.severity,
             "message": self.message,
             "part": self.part,
-            "data": round_floats(self.data),
+            # A rounded-up proposed slider value could violate the very rule it repairs.
+            "data": self.data if self.id == "design_laws" else round_floats(self.data),
         }
 
 
@@ -63,6 +64,7 @@ class CheckEnv:
     # The model's validated declarations (hotend_fit.contract objects) and its PARAMS.
     contract: Any = None
     motion: Any = None
+    law_results: list[CheckResult] = field(default_factory=list)
     print_hints: Any = None
     param_specs: dict = field(default_factory=dict)
     # The values the version was built with (PARAMS merged with the request's), by name.

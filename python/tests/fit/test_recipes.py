@@ -220,6 +220,10 @@ def test_the_recipe_builds_in_the_worker_and_no_check_fails(built, name, family)
         if c["status"] == "fail"])
     assert [c for c in result["checks"] if c["status"] == "fail"] == []
     assert result["timings"]["total_s"] < BUILD_LIMIT_S and elapsed < BUILD_LIMIT_S
+    if name == "divider_tray":
+        rules = [c for c in result["checks"] if c["id"] == "design_laws"]
+        assert [c["data"]["law"] for c in rules] == ["open_length", "clear_width", "usable_depth"]
+        assert all(c["status"] == "pass" and c["data"]["range"] == "holds" for c in rules)
     if name == "motion_gate":
         (travel,) = [c for c in result["checks"] if c["id"] == "motion"]
         assert travel["status"] == "pass"
@@ -840,6 +844,55 @@ def test_side_text_refuses_text_larger_than_its_face_and_names_the_dimension(wid
     p = SimpleNamespace(width=width, depth=20.0, height=height, size=12.0, relief=0.8)
     with pytest.raises(ValueError, match=f"mm {what}; use a smaller size"):
         side_text.build(p, None)
+
+
+def test_dimension_rules_example_is_searchable_by_topic_or_declaration(index):
+    topic = docs.search(index, "dimension rules", 1)[0]
+    assert topic["name"] == "hotend_fit.recipes.divider_tray"
+    assert all(word in topic["doc"] for word in (
+        "LAWS =", '"derive"', '"require"', "p.inside", "p.inner_width",
+        "one comparison", "literal constants", "return {",
+    ))
+    assert docs.tokens("LAWS PARAMS TEST_PIECES") == docs.tokens("laws params test_pieces")
+    top = docs.search(index, "LAWS", 1)[0]
+    assert "dimension rules" in top["doc"].lower()
+
+
+def test_divider_dimensions_reach_the_cut_geometry_at_the_tightest_setting():
+    parts, p, _ = build_here("divider_tray", {
+        "length": 60, "width": 30, "height": 8, "wall": 3, "cells": 8,
+    })
+    tray = parts["tray"]
+    assert "inside" not in p and "inner_width" not in p
+    # Eight 4.125 x 24 x 5 cavities. Measure the actual solid independently.
+    assert tray.volume == pytest.approx(60 * 30 * 8 - 8 * 4.125 * 24 * 5)
+    x = -27 + 4.125 / 2
+    assert not inside(tray, x, 11.9, 3.1)
+    assert inside(tray, x, 12.1, 3.1) and inside(tray, x, 11.9, 2.9)
+
+
+def test_divider_rules_and_dynamic_check_guard_widened_sliders(tmp_path):
+    from types import SimpleNamespace
+
+    from fit_helpers import resolver
+
+    from hotend_engine.errors import ModelError
+    from hotend_engine.model import StdoutCapture, load_model, merge_params, run_build
+
+    source = (RECIPES / "divider_tray.py").read_text("utf-8")
+    path = tmp_path / "model.py"
+    path.write_text(source.replace('"min": 30.0', '"min": 20.0')
+                    .replace('"min": 60.0', '"min": 40.0'), encoding="utf-8")
+    model = load_model(path)
+    ctx = SimpleNamespace(fit=resolver())
+    for settings, kind, message in (
+        ({"width": 29.9, "wall": 3}, "LawError", "clear_width"),
+        ({"length": 48, "cells": 8, "wall": 3}, "ValueError", "narrower than a wall"),
+    ):
+        params = merge_params(model.param_specs, settings)
+        with pytest.raises(ModelError, match=message) as error:
+            run_build(model, params, ctx, StdoutCapture())
+        assert error.value.type == kind
 
 
 def test_api_questions_are_not_answered_with_recipes(index):

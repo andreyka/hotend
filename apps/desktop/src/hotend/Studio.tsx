@@ -243,6 +243,13 @@ export function Studio() {
     if (shownLayout(useStudioUi.getState()).hideInspector) useStudioUi.getState().showColumn("inspector");
     const timer = setTimeout(() => {
       const to = scroll.to;
+      if (typeof to === "object" && "choice" in to) {
+        const row = Array.from(inspector.current?.querySelectorAll<HTMLElement>("[data-choice]") ?? [])
+          .find((entry) => entry.dataset.choice === to.choice);
+        row?.scrollIntoView({ block: "nearest", behavior: "auto" });
+        row?.querySelector<HTMLInputElement>("input:not([type=hidden])")?.focus({ preventScroll: true });
+        return;
+      }
       const target = typeof to === "string"
         ? inspector.current?.querySelector<HTMLElement>(`[data-scroll="${to}"]`)
         : Array.from(inspector.current?.querySelectorAll<HTMLElement>("[data-key]") ?? []).find((entry) => entry.dataset.key === to.line);
@@ -306,6 +313,12 @@ export function Studio() {
         }
         case "show-me": {
           const line = proof.firstProblem;
+          if (line?.rule) {
+            ui.toggleLine("group:rules", true);
+            ui.toggleLine(line.key, true);
+            ui.scrollTo({ line: line.key });
+            break;
+          }
           const part = line?.spot?.part ?? (line?.parts.length === 1 ? (line.parts[0] ?? null) : null);
           if (line && part !== null) {
             if (ui.solo === part && ui.spot?.line === line.key) ui.showOnly(null);

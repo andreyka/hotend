@@ -414,3 +414,48 @@ fn export_compatibility_is_selected_by_the_maker_not_source_examples() {
     assert!(DesignTurn::target(&format!("~~~\n{directive}\n~~~")).is_none());
     assert!(DesignTurn::target("design a tray with builtins").is_none());
 }
+
+#[test]
+fn dimension_rules_survive_rewrites_and_need_fresh_named_maker_permission() {
+    let mut old = tray("outer_max", "measured");
+    let row = &mut old.checks[0];
+    row.id = "design_laws".to_owned();
+    row.data = json!({"law":"room", "params":["width"], "range":"holds",
+        "current_met":true, "target_sha256":"original"});
+    let audit = record(&old, None, None, None);
+    assert_eq!(audit["dimension_rules"][0]["law"], "room");
+    let mut slider = old.clone();
+    let spec = slider.param_specs.get_mut("width").unwrap();
+    spec.provenance = "style".into();
+    spec.min = Some(40.);
+    spec.max = Some(55.);
+    let mut narrower = slider.clone();
+    narrower.param_specs.get_mut("width").unwrap().min = Some(43.);
+    rejects(&slider, &narrower);
+    let mut removed = old.clone();
+    removed.checks.clear();
+    let weaker = change(&old, json!({}));
+    validate(4, &old, &old, None).unwrap();
+    rejects(&old, &removed);
+    rejects(&old, &weaker);
+    let edit = |new: &EngineResult, msg: &str| {
+        let turn = DesignTurn::for_maker(msg).with_pending(vec!["remove law room".into()]);
+        check(4, &old, new, None, Some(&turn))
+    };
+    for msg in [
+        "",
+        "remove law other",
+        "change law room",
+        "> remove law room",
+        "~~~\nremove law room\n~~~",
+        "remove law room\nchange law room",
+    ] {
+        assert!(edit(&removed, msg).is_err());
+    }
+    edit(&removed, "remove law room").unwrap();
+    assert!(edit(&weaker, "remove law room").is_err());
+    edit(&weaker, "change law room").unwrap();
+    let mut changed = old.clone();
+    changed.params.insert("width".into(), 36.);
+    assert!(edit(&changed, "change law room").is_err());
+}

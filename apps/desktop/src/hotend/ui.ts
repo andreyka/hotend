@@ -71,7 +71,7 @@ export type Spot = { line: string; part: string | null; at: [number, number, num
 
 export type Dimension = { name: string; from: [number, number, number]; to: [number, number, number]; label: string };
 
-type InspectorTarget = "measure" | "problem" | "note" | "incomplete" | { line: string };
+type InspectorTarget = "measure" | "problem" | "note" | "incomplete" | { line: string } | { choice: string };
 
 export type StudioUi = {
   /** The widths and hidden columns the maker chose. What is drawn is `shownLayout`. */
@@ -94,6 +94,8 @@ export type StudioUi = {
   openSize: string | null | undefined;
   /** Counts up when a row's field should take the caret. */
   focusSize: number;
+  /** Show a linked dimension even when it would be below the first six sliders. */
+  showAllChoices: boolean;
   /** Proof lines the maker opened or closed, by key. */
   openLines: Record<string, boolean>;
   /** What the inspector should scroll to, and a counter that makes each request new. */
@@ -144,6 +146,7 @@ export const useStudioUi = create<StudioUi>()((set, get) => ({
   spot: null,
   openSize: undefined,
   focusSize: 0,
+  showAllChoices: false,
   openLines: {},
   scroll: null,
   draft: null,
@@ -202,7 +205,10 @@ export const useStudioUi = create<StudioUi>()((set, get) => ({
     }));
   },
   scrollTo(to) {
-    set((state) => ({ scroll: { to, tick: (state.scroll?.tick ?? 0) + 1 } }));
+    set((state) => ({
+      scroll: { to, tick: (state.scroll?.tick ?? 0) + 1 },
+      showAllChoices: state.showAllChoices || (typeof to === "object" && "choice" in to),
+    }));
   },
   fillComposer(text) {
     set((state) => ({ draft: { text, tick: (state.draft?.tick ?? 0) + 1 } }));
@@ -224,7 +230,7 @@ export const useStudioUi = create<StudioUi>()((set, get) => ({
     set({ unseen });
   },
   reset() {
-    set({ hidden: [], solo: null, spot: null, openSize: undefined, openLines: {}, scroll: null, draft: null, picked: null, dimension: null, piece: null, unseen: false, cut: { on: false, axis: "x", at: 0.5 } });
+    set({ hidden: [], solo: null, spot: null, openSize: undefined, showAllChoices: false, openLines: {}, scroll: null, draft: null, picked: null, dimension: null, piece: null, unseen: false, cut: { on: false, axis: "x", at: 0.5 } });
   },
 }));
 

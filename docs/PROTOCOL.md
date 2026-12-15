@@ -303,18 +303,21 @@ Rules the engine enforces:
   `model_error` of type `NotASolid`. The engine flattens every part to its solids in world
   coordinates.
 - Optional declarations, each a literal dict assigned once at the top level of the script. Like
-  `PARAMS` they are read from the source with `ast.literal_eval` and validated (pydantic models
-  in `hotend_fit.contract`, unknown keys rejected) before any of the script runs. A declaration
+  `PARAMS` they are read from the source with `ast.literal_eval` and validated in
+  `hotend_fit.contract` or `hotend_fit.laws` with unknown keys rejected before any of the script runs. A declaration
   that does not validate is a `model_error` whose message names the bad field
   (`CONTRACT is not valid: requirements.0.cavity_min.size.1: Input should be a valid number`)
   and whose `line` is the assignment; the type is `ContractError`, `AssemblyError`,
-  `MotionError`, `PrintError`, `TestPiecesError` or `UseError`. A declaration that names a part `build` did
+  `MotionError`, `LawError`, `PrintError`, `TestPiecesError` or `UseError`. A declaration that names a part `build` did
   not return is the same error, raised after the build, and so is a `USE` whose `holds` names
   nothing the build used.
   - `CONTRACT`: what the product must do (section 4.1).
-  - `MOTION` describes [sampled rigid travel](MOTION.md). A path transforms named
-    parts from their initial pose at each fraction of travel. The engine checks for
-    solid overlap at those positions. It cannot verify motion between them or flex.
+  - `LAWS` defines [dimension rules](DESIGN_LAWS.md). Derived values are available to
+    `build` on `p` and are excluded from editable inputs. Invalid current values stop
+    the build before script execution, even when the request filters checks.
+  - `MOTION` describes [rigid travel](MOTION.md). The engine checks sampled poses and
+    reports continuous translation only when every relevant pair has full coverage.
+    Neither result establishes flexibility or strength.
   - `ASSEMBLY = {"lid": {"mate": "box.rim", "note": "snaps on"}}`: per part, the part it mates
     with, written `<part>` or `<part>.<feature>` (the feature is a free label). It is validated
     and otherwise not used by the engine yet.
@@ -665,7 +668,10 @@ that broke while running (it raised) is not skipped: what it tests is unproven, 
 with `data.could_not_run` = true and `data.exception` (type and text, for a bug report). The
 message is a plain sentence that never holds the exception. The other checks still run.
 Severity `error`: `valid_solid`, `manifold`, `single_solid_per_part`, `fits_build_volume`,
-`min_wall`, `parts_do_not_intersect`, `motion` (see [MOTION.md](MOTION.md)), `fit_pairs`; severity `warning`: `overhangs`, `bed_contact`,
+`min_wall`, `parts_do_not_intersect`, `motion` (see [MOTION.md](MOTION.md)), `fit_pairs`.
+A `design_laws` row has error severity for a current violation and warning severity for
+a passing choice with a failing combination elsewhere in its declared slider ranges.
+Checks with warning severity include `overhangs`, `bed_contact`,
 `small_features`, `parameter_ranges`. With `checks.verify_determinism` the model is built twice;
 different volumes or bounding boxes are a `model_error` of type `NonDeterministicBuild`.
 `timings` of a build also has `model_process_s` (the model process from its go signal to its

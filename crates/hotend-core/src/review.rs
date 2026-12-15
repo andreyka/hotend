@@ -360,6 +360,17 @@ fn independent_evidence(out: &mut String, result: &EngineResult) {
     for limit in evidence_limits(result) {
         out.push_str(&format!("Engine limitation: {limit}\n"));
     }
+    for row in result
+        .checks
+        .iter()
+        .filter(|c| c.id == "design_laws")
+        .take(8)
+    {
+        out.push_str(&format!(
+            "Dimension rule (arithmetic only, check the solid independently): {}\n",
+            quoted_to(&row.message, 300)
+        ));
+    }
     let paths = result
         .checks
         .iter()
@@ -372,7 +383,11 @@ fn independent_evidence(out: &mut String, result: &EngineResult) {
         let id = quoted_to(path["path"].as_str().unwrap_or("unknown"), 48);
         let poses = path["poses_checked"].as_u64().unwrap_or(0);
         let count = path["pairs_checked"].as_u64().unwrap_or(0);
-        out.push_str(&format!("Rigid path {id}: {poses} clear sampled poses, {count} pair tests. No continuous sweep or load test.\n"));
+        if path["continuous"] == true {
+            out.push_str(&format!("Rigid path {id}: continuous translation checked for the declared moves and overlap tolerance. No load or physical clearance test.\n"));
+        } else {
+            out.push_str(&format!("Rigid path {id}: {poses} clear sampled poses, {count} pair tests. No continuous sweep or load test.\n"));
+        }
         for movement in motion_moves(path) {
             out.push_str(&format!("  {movement}.\n"));
         }

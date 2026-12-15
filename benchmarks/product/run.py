@@ -16,6 +16,7 @@ PYTHON = ROOT / "python"
 STEAMER = "tests/scenarios/test_scenario_dumpling_steamer.py"
 FAMILY = "tests/engine/test_parametric_family.py"
 MOTION = "tests/engine/test_engine_motion.py"
+LAWS = "tests/engine/test_engine_design_laws.py"
 FLOW = "crates/hotend-core/src/review_cycle_flow_tests.rs"
 
 # All scenario cases share the same seven synthetic builds. Select explicitly
@@ -43,6 +44,12 @@ GROUPS = {
         "sweep_exposes_a_disconnected_floor_parameter[live]",
         "sweep_exposes_a_disconnected_floor_parameter[frozen]",
     ]),
+    "dimension_rules": (LAWS, [
+        "rule_suggests_an_edit_that_rebuilds_without_changing_measurements",
+        "incompatible_enclosure_explains_the_conflict_without_a_fake_fix",
+        "passing_rules_cannot_hide_a_wrong_solid",
+        "sweep_rejects_bad_sliders_before_geometry",
+    ]),
     "motion": (MOTION, [
         "worker_uses_the_literal_and_real_solids_for_a_static_clear_midpoint_collision",
         "parameter_sampler_rechecks_the_path_at_each_setting",
@@ -50,7 +57,7 @@ GROUPS = {
         "turn_then_translate_in_world_coordinates_and_include_endpoint",
         "two_moving_parts_against_one_another_and_a_third_fixed_part",
         "a_pin_inside_a_tube_clears_despite_overlapping_bounds",
-        "sampling_can_miss_a_thin_obstacle_and_a_denser_path_finds_it",
+        "continuous_slide_catches_a_thin_obstacle_between_samples",
     ]),
 }
 TURNS = [
@@ -108,7 +115,7 @@ def main() -> None:
     os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", CARGO_BUILD_JOBS="2",
                       HOTEND_PYTHON=sys.executable, HOTEND_PYTHON_SRC=str(PYTHON),
                       PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
-    fixtures = [PYTHON / name for name in (STEAMER, FAMILY, MOTION, "tests/scenarios/scenario_harness.py",
+    fixtures = [PYTHON / name for name in (STEAMER, FAMILY, MOTION, LAWS, "tests/scenarios/scenario_harness.py",
                 "tests/models/scenarios/dumpling-steamer/model.py",
                 "tests/models/scenarios/dumpling-steamer/reference.json")] + [ROOT / FLOW]
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures}

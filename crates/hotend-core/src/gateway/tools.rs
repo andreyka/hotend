@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::engine::VIEW_NAMES;
 
 /// The checks the engine knows, as accepted by `run_checks`.
-pub const CHECK_IDS: [&str; 13] = [
+pub const CHECK_IDS: [&str; 14] = [
     "valid_solid",
     "manifold",
     "single_solid_per_part",
@@ -18,6 +18,7 @@ pub const CHECK_IDS: [&str; 13] = [
     "small_features",
     "parts_do_not_intersect",
     "motion",
+    "design_laws",
     "fit_pairs",
     "parameter_ranges",
     "contract",

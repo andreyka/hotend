@@ -21,6 +21,7 @@ import { proofOf, readable, type ProofCounts, type ProofGroup, type ProofLine } 
 import { versionOf } from "../store";
 import { S } from "../strings";
 import { useStudioUi } from "../ui";
+import { RuleDetails } from "./RuleDetails";
 
 /** "1 problem · 10 pass · 3 notes": the problems first and in the colour of a problem. */
 export function Counts({ counts, className, short = false }: { counts: ProofCounts; className?: string; short?: boolean }) {
@@ -119,6 +120,7 @@ function Line({
             </p>
           ) : null}
           {line.fixed ? <p className={cn("t-ui", line.summary ? "text-app-text-2" : "text-app-text")}>{line.fixed}</p> : null}
+          {line.rule ? <RuleDetails rule={line.rule} readOnly={reading} /> : null}
           {line.guessed.length > 0 ? (
             <p className="flex flex-wrap gap-x-3 gap-y-1">
               {line.guessed.map((name) => (
@@ -159,7 +161,9 @@ function Line({
                     size="sm"
                     disabled={askLocked !== null}
                     onClick={() => {
-                      const sentence = line.summary ?? line.entries[0]?.message ?? line.title;
+                      const sentence = line.rule
+                        ? [line.rule.name, line.rule.expression, line.rule.summary].filter(Boolean).join(" · ")
+                        : line.summary ?? line.entries[0]?.message ?? line.title;
                       void sendMessage(S.proof.fixMessage(sentence));
                     }}
                   >
@@ -285,6 +289,7 @@ function Group({
           <Counts counts={counts} short className="t-caption num min-w-0 truncate text-app-text-3" />
         )}
       </button>
+      {open && group.id === "rules" ? <p className="t-caption pb-1 text-app-text-2">{S.rules.scope}</p> : null}
       {open
         ? group.lines.map((line) => <Line key={line.key} line={line} busy={busy} specs={specs} first={line.key === firstProblem} />)
         : null}

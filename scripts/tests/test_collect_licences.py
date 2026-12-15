@@ -278,3 +278,24 @@ def test_the_interpreter_names_the_libraries_built_into_it(tmp_path):
         for n, c in found.items()
         if n != "CPython"
     )
+
+def test_z3_fallback_matches_the_lock_and_ships_the_upstream_notice(tmp_path):
+    import hashlib
+    import tomllib
+
+    repo = SCRIPT.parents[2]
+    lock = tomllib.loads((repo / "python/uv.lock").read_text("utf-8"))
+    (version,) = [p["version"] for p in lock["package"] if p["name"] == "z3-solver"]
+    entries = collect.read_fallbacks(SCRIPT.parent / "licence-fallbacks.toml")
+    (entry,) = [e for e in entries if e.ecosystem == "python" and e.name == "z3-solver"]
+    component = collect.Component("python", "z3-solver", version, "MIT License", None)
+    out = tmp_path / "out"
+    collect.write_folder(
+        out, [component], [], [entry], repo, None, SCRIPT.parent / "licence-texts"
+    )
+    folder = out / "python" / component.key
+    (notice,) = folder.glob("from-*")
+    assert "core/LICENSE.txt" in (folder / "WHERE-FROM.txt").read_text("utf-8")
+    assert hashlib.sha256(notice.read_bytes()).hexdigest() == (
+        "cb070dd81b491334c5df7558731fe5cc8158ffcc757336e579ae4c155cc882fe"
+    )

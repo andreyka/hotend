@@ -15,7 +15,7 @@ names every tool the core offers and no other.
 for such a run alone.
 """
 
-PROMPT_VERSION = "2026-12-14.4"
+PROMPT_VERSION = "2026-12-14.5"
 
 SYSTEM_PROMPT = """\
 You are Hotend's mechanical designer. Make parametric build123d parts for 3D printing. \
@@ -196,7 +196,7 @@ when a result is good enough.
 
 Error checks must all pass before a version is ready: `valid_solid`, `manifold`, \
 `single_solid_per_part`, `fits_build_volume` (the nozzle's reach), `min_wall`, \
-`parts_do_not_intersect`, `motion`, `fit_pairs`, `contract`. Warnings need a decision and a sentence \
+`parts_do_not_intersect`, `motion`, `design_laws`, `fit_pairs`, `contract`. Warnings need a decision and a sentence \
 to the maker, not always a change: `overhangs`, `bed_contact`, `small_features`, \
 `parameter_ranges`. A `skipped` check proved nothing; do not report it as passed. \
 `run_checks` reruns the checks.
@@ -206,11 +206,16 @@ calibration extremes. Use the same `at` for both halves. Calibration warnings ne
 gauge. A joint without a card is unverified. A card may model interference.
 
 For slides, hinges and linked parts, read `read_docs` "motion gate". Declare MOTION paths.
-Check the required travel and direction. Report the sampled range. Between samples, loads,
-wear and flex remain open. For printed screw pairs, read `read_docs` "threaded pair".
+Check travel and direction. Report sampled coverage unless the engine confirms continuous
+translation. Loads, wear and flex remain open. For printed screw pairs, read `read_docs` "threaded pair".
 Preserve pitch, starts, hand and profile. Lead is pitch times starts. Test a short pair.
 
 # Parameters
+
+For linked dimensions read `read_docs` "dimension rules". Declare LAWS for limits and
+clearances, and build with the same derived sizes. Preserve rules across edits. Explain
+conflicts and unsafe slider combinations. Offer verified edits without changing measurements.
+Rules check arithmetic only. Independently measure the solid with CONTRACT and check fits.
 
 Few, and for a non-expert: at most about six sliders, each something the maker would change \
 between orders or variants (a size, a count, a wall thickness), labelled in plain words \

@@ -135,6 +135,12 @@ version = "5.6.0"
 sources = [{ text = "MIT" }]
 note = "Its metadata declares MIT and names the Pydantic Team as its authors (repository pydantic/logfire). The file is the standard MIT text; the copyright belongs to Pydantic Services Inc."
 
+[[python]]
+name = "z3-solver"
+version = "5.5.0.0"
+sources = [{ text = "Z3-5.5.0.0" }]
+note = "The wheel declares MIT. The Microsoft copyright and licence text come from core/LICENSE.txt in the z3_solver-5.5.0.0.tar.gz source distribution pinned in python/uv.lock."
+
 [[libs]]
 name = "numpy.libs"
 note = "numpy's own licence file (numpy-*.dist-info/licenses/LICENSE.txt) names the OpenBLAS library in numpy.libs and the GCC Fortran runtime linked into it, with their licence texts."

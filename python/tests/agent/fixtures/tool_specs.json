@@ -119,12 +119,13 @@
               "small_features",
               "parts_do_not_intersect",
               "motion",
+              "design_laws",
               "fit_pairs",
               "parameter_ranges",
               "contract"
             ]
           },
-          "maxItems": 12,
+          "maxItems": 14,
           "minItems": 1,
           "type": "array",
           "uniqueItems": true

@@ -1,8 +1,16 @@
-"""Tray with dividers: an open tray split into equal compartments by thin walls.
+"""Tray with dividers: equal compartments with a minimum usable width and depth.
 
-Walls must be at least the thinnest wall (`ctx.fit.thinnest_wall`: the material's, 0.8 mm
-for PLA, guessed, or two nozzle widths); a compartment narrower than its walls is refused.
-Tags: tray, dividers, compartments
+Dimension rules (LAWS) check the numbers before CAD. This example keeps an opening
+24 mm wide and 5 mm deep or larger in every compartment. Change these design goals
+to suit the contents. The printer's minimum wall still applies.
+
+In derive, use PARAMS names or earlier formulas. Use the results as p.name in build.
+In require, give each rule a name and one comparison (< <= == >= >). Match units.
+Use mm, g and deg as unit constants. Counts and ratios have no units. Add and
+subtract like quantities. Multiply or divide by literal constants only. No calls,
+powers or products of sliders. The divider spacing depends on cells and wall,
+so check it in build. A rule about numbers cannot certify the finished solid.
+Tags: tray, dividers, compartments, dimension rules, laws
 """
 
 from build123d import *
@@ -15,17 +23,25 @@ PARAMS = {
     "cells": {"default": 4, "min": 1, "max": 8, "unit": "count", "provenance": "style"},
 }
 
+LAWS = {
+    "derive": {"inside": "length - 2 * wall", "inner_width": "width - 2 * wall"},
+    "require": {
+        "open_length": "inside > 0 * mm",
+        "clear_width": "inner_width >= 24 * mm",
+        "usable_depth": "height - wall >= 5 * mm",
+    },
+}
+
 
 def build(p, ctx):
     if p.wall < ctx.fit.thinnest_wall:
         raise ValueError(f"walls under {ctx.fit.thinnest_wall:g} mm do not print as two lines")
     up = (Align.CENTER, Align.CENTER, Align.MIN)
     tray = Box(p.length, p.width, p.height, align=up)
-    inside = p.length - 2 * p.wall
-    cell = (inside - (p.cells - 1) * p.wall) / p.cells
+    cell = (p.inside - (p.cells - 1) * p.wall) / p.cells
     if cell < p.wall:
         raise ValueError(f"{p.cells} compartments in {p.length:g} mm are narrower than a wall")
     for i in range(p.cells):
-        x = -inside / 2 + cell / 2 + i * (cell + p.wall)
-        tray -= Pos(x, 0, p.wall) * Box(cell, p.width - 2 * p.wall, p.height, align=up)
+        x = -p.inside / 2 + cell / 2 + i * (cell + p.wall)
+        tray -= Pos(x, 0, p.wall) * Box(cell, p.inner_width, p.height, align=up)
     return {"tray": tray}

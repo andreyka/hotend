@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 import math
+from fractions import Fraction
 
 import pytest
-from build123d import Box, Cylinder, Pos
+from build123d import Box, Cylinder, Pos, Rot, Solid, Wire
 from conftest import X2D_CONTEXT, build_request, prepare_job, run_worker
 from pydantic import ValidationError
 
 from hotend_engine.checks import CheckEnv, has_blocking_failure, run_checks
 from hotend_engine.checks import motion as motion_check
+from hotend_engine.checks.translation import _interior_peak
 from hotend_engine.context import BuildContext
 from hotend_engine.errors import ModelError
 from hotend_engine.model import check_declared_parts, load_model
@@ -98,8 +100,9 @@ def test_two_moving_parts_against_one_another_and_a_third_fixed_part():
     assert hit.data["collision"]["parts"] == ["tab", "mate"]
     assert hit.data["collision"]["fraction"] == 0.5
     assert clear.status == "pass" and clear.data["pairs_checked"] == 9
-    assert clear.data["scope"] == "sampled_rigid_motion" and clear.data["continuous"] is False
-    assert "between samples" in clear.message
+    assert clear.data["scope"] == "continuous_translation" and clear.data["continuous"] is True
+    assert clear.data["bounds_pairs"] == 3 and clear.data["sampled_only_pairs"] == 0
+    assert "throughout" in clear.message
     json.dumps(clear.to_json(), allow_nan=False)
 
 
@@ -108,6 +111,8 @@ def test_a_pin_inside_a_tube_clears_despite_overlapping_bounds():
              "sleeve": Cylinder(5, 12) - Cylinder(3, 14)}
     row, = check(scene, path({"part": "pin", "translate": [0, 0, 6]}))
     assert row.status == "pass" and row.data["solid_intersections"] == 3
+    assert not row.data["continuous"] and row.data["sampled_only_pairs"] == 1
+    assert "between samples" in row.message
 
 
 def test_touch_is_allowed_but_an_initial_overlap_is_not():
@@ -118,11 +123,19 @@ def test_touch_is_allowed_but_an_initial_overlap_is_not():
             assert row.data["collision"]["fraction"] == 0
 
 
-def test_sampling_can_miss_a_thin_obstacle_and_a_denser_path_finds_it():
+def test_continuous_slide_catches_a_thin_obstacle_between_samples():
     scene = {"tab": Box(1, 1, 1), "post": Pos(5, 0, 0) * Box(1, 1, 1)}
     coarse, dense = check(scene, path(SLIDE), path(SLIDE, steps=4, name="dense"))
-    assert coarse.status == "pass" and coarse.data["continuous"] is False
-    assert dense.status == "fail" and dense.data["collision"]["fraction"] == 0.25
+    # The coarse grid still misses this obstacle. Continuous translation
+    # now replays the interior collision without requiring denser sampling.
+    for row in (coarse, dense):
+        assert row.status == "fail" and row.data["continuous"] is True
+        assert row.data["collision"]["fraction"] == 0.25
+        assert row.data["collision"]["volume_mm3"] == pytest.approx(1)
+    assert coarse.data["collision"]["step"] is None
+    assert coarse.data["collision"]["method"] == "box_sweep"
+    assert dense.data["collision"]["step"] == 1
+    assert dense.data["collision"]["method"] == "sample"
 
 
 @pytest.mark.parametrize("bad", [
@@ -183,3 +196,113 @@ def test_bad_or_failed_boolean_holds_back_the_build(monkeypatch, volume):
     monkeypatch.setattr(motion_check, "boolean_solids", broken)
     row, = check({"tab": Box(1, 1, 1), "post": Box(1, 1, 1)}, path(SLIDE))
     assert has_blocking_failure([row]) and row.data["could_not_run"] is True
+
+
+def test_worker_replays_an_off_grid_collision_on_reloaded_solids(tmp_path):
+    request = build_request()
+    request["checks"]["only"] = ["motion", "parts_do_not_intersect"]
+    job_dir = prepare_job(tmp_path / "job", request)
+    model = MODEL.replace("Box(3, 3, 3)", "Box(0.05, 2, 2)").replace(
+        "Pos(0, p.offset, 0)", "Pos(-4.87655, p.offset, 0)")
+    (job_dir / "model.py").write_text(model)
+    job = run_worker(job_dir)
+    assert job.returncode == 0, job.stderr
+    assert job.result["status"] == "check_error", job.result
+    assert job.check("parts_do_not_intersect")["status"] == "pass"
+    row = job.check("motion")
+    assert row["status"] == "fail" and row["data"]["continuous"]
+    hit = row["data"]["collision"]
+    assert hit["step"] is None and hit["method"] == "box_sweep"
+    assert float(hit["fraction_decimal"]) == pytest.approx(5.12345 / 20, abs=1e-12)
+    assert hit["volume_mm3"] == pytest.approx(0.2)
+
+
+def test_synchronous_relative_translation_is_replayed_in_the_world_frame():
+    scene = {"tab": Box(1, 1, 1), "mate": Pos(10, 0, 0) * Box(1, 1, 1)}
+    row, = check(scene, path({"part": "tab", "translate": [20, 8, -4]},
+                             {"part": "mate", "translate": [-20, 8, -4]}))
+    assert row.status == "fail" and row.data["continuous"]
+    assert row.data["collision"]["fraction"] == 0.25
+    assert row.data["collision"]["volume_mm3"] == pytest.approx(1)
+    assert row.data["poses_checked"] == 1 and row.data["pairs_checked"] == 2
+    assert row.data["solid_intersections"] == 1
+    assert tuple(scene["mate"].center()) == pytest.approx((10, 0, 0))
+
+
+@pytest.mark.parametrize(("z", "fraction", "volume"), [(0, 1 / 8, 0.25), (4, 1 / 12, 4 / 27)])
+def test_diagonal_collision_can_peak_strictly_between_all_face_events(z, fraction, volume):
+    # In 0 < u = 4t < 1, volume is u(1-u) or u(1-u)^2. It vanishes at
+    # both ends of this interval and at every scheduled sample.
+    scene = {"tab": Box(1, 1, 1), "post": Pos(1, 0, 0) * Box(1, 1, 1)}
+    row, = check(scene, path({"part": "tab", "translate": [4, 4, z]}))
+    assert row.status == "fail" and row.data["box_pairs"] == 1
+    assert row.data["collision"]["fraction"] == pytest.approx(fraction)
+    assert row.data["collision"]["volume_mm3"] == pytest.approx(volume)
+
+
+@pytest.mark.parametrize(("height", "status"), [(0.003, "pass"), (0.004, "pass"),
+                                                 (0.005, "fail")])
+def test_continuous_volume_uses_the_existing_strict_threshold(height, status):
+    scene = {"tab": Box(1, 1, height), "post": Pos(1, 0, 0) * Box(1, 1, height)}
+    row, = check(scene, path({"part": "tab", "translate": [4, 4, 0]}))
+    assert row.status == status and row.data["continuous"]
+    assert row.data["overlap_tolerance_mm3"] == 0.001
+
+
+def test_the_cubic_tangent_at_the_limit_is_clear():
+    # Test the exact comparison on both orientations of the same cubic.
+    a = tuple(map(Fraction, (0, 1, 1)))
+    b = tuple(map(Fraction, (1, 0, 0)))
+    for start, end, t in [(a, b, 1 / 3), (b, a, 2 / 3)]:
+        limit = Fraction(4, 27)
+        assert _interior_peak(start, end, limit) is None
+        assert _interior_peak(start, end, limit + Fraction(1, 10**25)) is None
+        peak = _interior_peak(start, end, limit - Fraction(1, 10**25))
+        assert float(peak) == pytest.approx(t)
+
+
+def test_sliding_face_contact_is_clear_along_the_whole_path():
+    scene = {"tab": Box(1, 1, 1), "post": Pos(5, 1, 0) * Box(1, 1, 1)}
+    row, = check(scene, path(SLIDE))
+    assert row.status == "pass" and row.data["box_pairs"] == 1
+    assert row.data["continuous"] and row.data["poses_checked"] == 3
+
+
+def test_separation_in_time_proves_clearance_for_non_box_shapes():
+    # The swept spatial envelope contains the post, but at x=2 the moving
+    # pin has y=2 and at y=8 it has x=8.
+    scene = {"tab": Cylinder(0.3, 2), "post": Pos(2, 8, 0) * Cylinder(0.3, 2)}
+    row, = check(scene, path({"part": "tab", "translate": [10, 10, 0]}))
+    assert row.status == "pass" and row.data["continuous"]
+    assert row.data["bounds_pairs"] == 1 and row.data["box_pairs"] == 0
+
+
+def test_unsupported_shapes_do_not_become_boxes_or_silently_claim_full_coverage():
+    skew = Solid.make_loft([Wire.make_rect(1, 1), Pos(0.2, 0, 1) * Wire.make_rect(1, 1)],
+                           ruled=True)
+    for tool in (Cylinder(0.5, 1), Rot(0, 0, 12) * Box(1, 1, 1), skew,
+                 Box(1, 1, 1) - Cylinder(0.05, 2)):
+        scene = {"tab": tool, "post": Pos(5, 0, 0) * Box(1, 1, 1)}
+        coarse, dense = check(scene, path(SLIDE), path(SLIDE, steps=4, name="dense"))
+        assert coarse.status == "pass" and coarse.data["continuous"] is False
+        assert coarse.data["sampled_only_pairs"] == 1 and coarse.data["box_pairs"] == 0
+        assert "between samples" in coarse.message
+        assert dense.status == "fail" and dense.data["collision"]["method"] == "sample"
+
+
+def test_rotation_does_not_hide_a_separate_continuous_box_collision():
+    scene = {"tab": Box(1, 1, 1), "post": Pos(5, 0, 0) * Box(1, 1, 1),
+             "wheel": Pos(0, 50, 0) * Cylinder(1, 1)}
+    spin = {"part": "wheel", "rotate": {
+        "axis": [0, 0, 1], "origin": [0, 50, 0], "degrees": 90}}
+    row, = check(scene, path(SLIDE, spin))
+    assert row.status == "fail" and row.data["continuous"] is False
+    assert row.data["continuous_pairs"] == 1 and row.data["sampled_only_pairs"] == 2
+    assert row.data["collision"]["method"] == "box_sweep"
+
+
+def test_an_analytic_hit_that_cannot_be_replayed_is_inconclusive(monkeypatch):
+    monkeypatch.setattr(motion_check, "boolean_solids", lambda *_args, **_kwargs: [])
+    row, = check({"tab": Box(1, 1, 1), "post": Pos(5, 0, 0) * Box(1, 1, 1)}, path(SLIDE))
+    assert has_blocking_failure([row]) and row.data["could_not_run"] is True
+    assert "collision" not in row.data

@@ -4639,6 +4639,18 @@ fn design_note(
             facts.push(format!("MOTION path {name} ({steps} intervals) {moves}"));
         }
     }
+    for row in result
+        .checks
+        .iter()
+        .filter(|c| c.id == "design_laws")
+        .take(8)
+    {
+        if let (Some(name), Some(expr)) =
+            (row.data["law"].as_str(), row.data["expression"].as_str())
+        {
+            facts.push(format!("LAWS {name} ({expr})"));
+        }
+    }
     facts.extend(defaults);
     if facts.is_empty() {
         return None;

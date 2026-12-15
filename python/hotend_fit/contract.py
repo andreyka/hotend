@@ -509,9 +509,16 @@ class Motion(_Strict):
     "moves": [{"part": "tray", "translate": [0, 40, 0]}]}]}. For a hinge use
     "rotate": {"origin": [0, 0, 5], "axis": [1, 0, 0], "degrees": 90}.
     Each path starts from build's nominal assembly. All moves share one fraction
-    of travel, rotating before translating in world mm. The motion check compares
-    moving parts with one another and fixed parts at the sampled positions only.
-    Search read_docs for "motion gate" for a complete model.
+    of travel, rotating before translating in world mm. Check moving parts
+    against one another and every fixed part. Use 2 to 64 even steps.
+
+    For translations the worker checks the full travel of axis-aligned
+    rectangular solids and can prove other shapes stay apart when their
+    conservative bounds separate. Read data.continuous for each path.
+    Rotations and unresolved pairs are sampled only. Choose closely spaced
+    samples near thin obstacles. Contact is allowed. More than 0.001 mm³ of
+    overlap fails. Test physical fit separately.
+    Search read_docs for "motion gate" for a complete sampled rotation.
     """
 
     paths: tuple[TravelPath, ...] = Field(min_length=1, max_length=4)

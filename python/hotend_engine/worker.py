@@ -488,6 +488,21 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         except ValueError as exc:
             raise rule_error(model, "ParameterError", str(exc), model.params_line) from None
         result["params"] = dict(params)
+        law_results = []
+        if model.laws is not None:
+            from .checks.design_laws import preflight
+            from .model import law_params
+
+            try:
+                law_results = preflight(model.laws, model.param_specs, params)
+            except (ValueError, ArithmeticError) as exc:
+                raise rule_error(model, "LawError", str(exc), model.declaration_lines["LAWS"]) from None
+            failures = [r.message for r in law_results if r.status == "fail"]
+            if failures:
+                result["checks"] = [r.to_json() for r in law_results]
+                raise rule_error(model, "LawError", " ".join(failures)[:3000],
+                                 model.declaration_lines["LAWS"])
+            law_params(model, params)
         if request.checks.require_use:
             # A write by the assistant: the script must carry the use contract.
             from hotend_fit.materials import material_facts
@@ -625,6 +640,7 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         env = checks_module.CheckEnv(
             parts, ctx, request.checks, tessellation, tessellation_error,
             contract=model.contract, motion=model.motion, print_hints=model.print_hints,
+            law_results=law_results,
             param_specs=model.param_specs, params=dict(params),
             tessellation_crash=tessellation_crash,
         )

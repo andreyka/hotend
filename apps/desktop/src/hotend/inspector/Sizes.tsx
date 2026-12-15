@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { ApiErrorCard, Flash, SectionLabel, StatusIcon } from "../bits";
 import { chatLock } from "../chats";
 import { useHotend } from "../context";
+import { rulesOf, type DimensionRule } from "../formal";
 import { partWords, plain, sized, unitLabel } from "../format";
 import { outOfRange, percentOf, sizesOf, snapped, spanOf, stepOf, type Size, type SizeSpan } from "../sizes";
 import { sourceName } from "../requirements";
@@ -26,6 +27,7 @@ import { S } from "../strings";
 import { useStudioUi } from "../ui";
 import { ProvenGuesses } from "./PrintPanel";
 import { Requirements } from "./Requirements";
+import { RuleDetails } from "./RuleDetails";
 
 type RowProps = {
   size: Size;
@@ -38,12 +40,12 @@ const FORMAT: Intl.NumberFormatOptions = { maximumFractionDigits: 2, useGrouping
 const CHOICES_SHOWN = 6;
 
 /** A slider with a number field: a choice of the maker's that rebuilds the part. */
-export function ChoiceRow({ size, locked }: RowProps) {
+export function ChoiceRow({ size, locked, rules = [] }: RowProps & { rules?: readonly DimensionRule[] }) {
   const setSize = useHotend((state) => state.setSize);
   const rebuild = useHotend((state) => state.rebuild);
   const queued = useHotend((state) => state.queued[size.name]);
-  const refused = useHotend((state) => state.refused);
-  const rebuildError = useHotend((state) => state.rebuildError);
+  const refused = useHotend((state) => state.look === null ? state.refused : null);
+  const rebuildError = useHotend((state) => state.look === null ? state.rebuildError : null);
   const clearRefused = useHotend((state) => state.clearRefused);
   const navigate = useNavigate();
   const [more, setMore] = useState(false);
@@ -92,7 +94,7 @@ export function ChoiceRow({ size, locked }: RowProps) {
   };
 
   return (
-    <div className="py-1.5" data-testid={`size-${size.name}`} data-busy={busy || undefined} data-beyond={beyond !== null || undefined}>
+    <div className="py-1.5" data-testid={`size-${size.name}`} data-choice={size.name} data-busy={busy || undefined} data-beyond={beyond !== null || undefined}>
       {/* Where the text is set large the field goes under the name, at the right, and stays in the column. */}
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="t-ui min-w-[8ch] flex-1 truncate text-app-text" title={size.label}>
@@ -227,8 +229,28 @@ export function ChoiceRow({ size, locked }: RowProps) {
               {more ? S.sizes.refusedLess : S.sizes.refusedDetails}
             </button>
           ) : null}
+          {refused.rules?.map((rule) => (
+            <div className="mt-1 space-y-1 rounded-control border border-app-line p-2" key={rule.key}>
+              <p className="t-caption text-app-fail">{S.rules.blocked(rule.name)}</p>
+              {rule.precisionLost ? <p className="t-caption text-app-fail">{rule.summary}</p> : null}
+              <RuleDetails rule={rule} readOnly={locked !== null} />
+            </div>
+          ))}
         </div>
-      ) : null}
+      ) : !busy && draft === null ? rules.map((rule) => (
+        <button type="button" key={rule.key} aria-label={S.rules.review(rule.name)} data-testid="slider-rule"
+          className={cn("t-caption flex min-h-7 w-full items-center gap-1.5 rounded-tag text-left underline-offset-2 hover:underline",
+            rule.blocked ? "text-app-fail" : "text-app-warn")}
+          onClick={() => {
+            const ui = useStudioUi.getState();
+            ui.toggleLine("group:rules", true);
+            ui.toggleLine(rule.key, true);
+            ui.scrollTo({ line: rule.key });
+          }}>
+          <StatusIcon kind={rule.blocked ? "problem" : "note"} />
+          {rule.blocked ? S.rules.blocked(rule.name) : S.rules.range(rule.name)}
+        </button>
+      )) : null}
     </div>
   );
 }
@@ -465,7 +487,8 @@ export function Sizes({
   const talk = useHost(canTalk);
   const openSize = useStudioUi((state) => state.openSize);
   const [showFixed, setShowFixed] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  const showAll = useStudioUi((state) => state.showAllChoices);
+  const rules = rulesOf(result?.checks, result?.param_specs).filter((rule) => rule.warning || rule.blocked);
   const sizes = sizesOf(result);
   // A guessed size a report of a print proves is shown apart, not as a size to measure.
   const measure = sizes.filter((size) => size.group === "measure" && !proven.some((entry) => entry.guess.name === size.name));
@@ -535,7 +558,7 @@ export function Sizes({
           <h3 className="t-caption py-1 text-app-text-2">{S.sizes.groups.choices}</h3>
           {/* A model with a dozen sliders shows six: Proof stays within reach. */}
           {(showAll ? choices : choices.slice(0, CHOICES_SHOWN)).map((size) => (
-            <ChoiceRow key={size.name} size={size} locked={locked} />
+            <ChoiceRow key={size.name} size={size} locked={locked} rules={rules.filter((rule) => rule.params.includes(size.name))} />
           ))}
           {choices.length > CHOICES_SHOWN ? (
             <Button
@@ -544,7 +567,7 @@ export function Sizes({
               aria-expanded={showAll}
               data-testid="sizes-show-all"
               onClick={() => {
-                setShowAll(!showAll);
+                useStudioUi.setState({ showAllChoices: !showAll });
               }}
             >
               {showAll ? S.sizes.showFewer : S.sizes.showAll(choices.length)}

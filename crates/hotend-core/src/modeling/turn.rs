@@ -17,6 +17,14 @@ pub(crate) struct DesignTurn {
     saved: AtomicU32,
     pub(crate) export_target: Option<String>,
     directives: BTreeMap<String, Directive>,
+    law_edits: BTreeMap<String, LawEdit>,
+}
+
+#[derive(Debug, PartialEq)]
+enum LawEdit {
+    Change,
+    Remove,
+    Ambiguous,
 }
 
 impl DesignTurn {
@@ -68,6 +76,21 @@ impl DesignTurn {
             fence = ["\x60\x60\x60", "~~~"]
                 .into_iter()
                 .find(|marker| trimmed.starts_with(marker));
+            if fence.is_none()
+                && line.len() <= 128
+                && let [action @ ("change" | "remove"), "law", name] =
+                    line.split_whitespace().collect::<Vec<_>>().as_slice()
+            {
+                let edit = if *action == "change" {
+                    LawEdit::Change
+                } else {
+                    LawEdit::Remove
+                };
+                turn.law_edits
+                    .entry((*name).to_owned())
+                    .and_modify(|d| *d = LawEdit::Ambiguous)
+                    .or_insert(edit);
+            }
             if fence.is_none()
                 && let Some((name, directive)) = Directive::parse(line)
             {
@@ -383,6 +406,29 @@ fn validate(
     check(version, before, after, parameter, None)
 }
 
+/// Freezing a slider, narrowing its range or changing a measurement into a
+/// design choice would change the claim even with an identical formula.
+fn same_law_inputs(
+    before: &EngineResult,
+    after: &EngineResult,
+    params: &Value,
+    fresh_turn: bool,
+) -> bool {
+    let Some(names) = params.as_array() else {
+        return false;
+    };
+    names.iter().all(|p| {
+        let Some(key) = p.as_str() else { return false };
+        let (Some(a), Some(b)) = (before.param_specs.get(key), after.param_specs.get(key)) else {
+            return false;
+        };
+        a.unit == b.unit
+            && (a.provenance == b.provenance
+                || (fresh_turn && a.provenance == "guessed" && pinned(&b.provenance)))
+            && (a.provenance != "style" || (a.min == b.min && a.max == b.max))
+    })
+}
+
 /// Only on the first successful write of a new maker turn can previously
 /// guessed dimensions be resolved or an explicitly named correction take effect.
 fn check(
@@ -398,6 +444,34 @@ fn check(
          For a correction ask the maker to set the named parameter to the new value and unit on its own line, or use its slider."
         ))
     };
+    for old in before.checks.iter().filter(|c| c.id == "design_laws") {
+        let name = old.data["law"].as_str().unwrap_or_default();
+        let edit = maker.and_then(|turn| turn.law_edits.get(name));
+        let next = after
+            .checks
+            .iter()
+            .find(|c| c.id == old.id && c.data["law"] == name);
+        let kept = match next {
+            None => edit == Some(&LawEdit::Remove),
+            Some(row) => {
+                row.data["current_met"] == true
+                    && (edit == Some(&LawEdit::Change)
+                        || (row.data["target_sha256"] == old.data["target_sha256"]
+                            && same_law_inputs(
+                                before,
+                                after,
+                                &old.data["params"],
+                                maker.is_some(),
+                            )))
+            }
+        };
+        if !kept {
+            return Err(ModelingError::DesignConflict(format!(
+                "No version was saved. Preserve dimension rule {} from version {version}, its formula, inputs and slider bounds. A maker can explicitly ask to change or remove it on a separate line using 'change law {name}' or 'remove law {name}'.",
+                quoted(name),
+            )));
+        }
+    }
     for old in requirements(before) {
         let a = &old.data;
         let source = a["provenance"].as_str().unwrap_or_default();
@@ -784,7 +858,11 @@ pub(super) fn record(
             Value::Object(item)
         })
         .collect();
-    json!({"schema":1,"parent":parent,"run":run,"status":result.status.as_str(),"parameters":params,"requirements":rows,
+    let laws: Vec<_> = result.checks.iter().filter(|c| c.id == "design_laws")
+        .map(|c| json!({"law":c.data["law"], "target_sha256":c.data["target_sha256"],
+            "params":c.data["params"], "current_met":c.data["current_met"], "range":c.data["range"]}))
+        .collect();
+    json!({"schema":1,"parent":parent,"run":run,"status":result.status.as_str(),"parameters":params,"requirements":rows, "dimension_rules":laws,
         "maker_instructions":edit.filter(|e|e.design.baseline().is_none()).map(|e|&e.design.directives)})
 }
 

@@ -38,6 +38,7 @@ import { calibrationState, type CalibrationState } from "./calibration";
 import { currentOf, rememberChat, rememberedChat } from "./chats";
 import { isMessage, type CycleState } from "./cycle";
 import type { PrinterLanView } from "./printerLan";
+import { rulesOf, type DimensionRule } from "./formal";
 import { duration, sized, weight } from "./format";
 import { proofOf, statusLine, type VerdictKind } from "./proof";
 import {
@@ -76,7 +77,7 @@ const asksReport = (job: PrintJob) => job.asks_report === true && job.detail.pri
 
 /** `again`: no size changed; the version is built again as it is (after a calibration). */
 export type Rebuild = { name: string; label: string; unit: string; value: number; since: number; again?: boolean };
-export type Refused = { name: string; label: string; unit: string; value: number; still: number; reason: string };
+export type Refused = { name: string; label: string; unit: string; value: number; still: number; reason: string; rules?: DimensionRule[] };
 /** A rebuild that could not run at all: the computer's fault, not the size's. */
 export type RebuildError = { name: string; label: string; unit: string; value: number; still: number; error: ApiError };
 /** A measurement the maker sent that the run did not build into a new version. */
@@ -847,8 +848,11 @@ export function createHotendStore(client: CoreClient): HotendStore {
           }));
           await refresh(projectId);
         } else {
-          const reason = report.result.error?.message ?? "";
-          set({ refused: { name, label, unit, value, still, reason } });
+          // Keep the attempted values separate from the current version. This
+          // evidence belongs only to the failed rebuild and its refusal card.
+          const rules = rulesOf(report.result.checks, state.results[current]?.param_specs).filter((rule) => rule.blocked);
+          const reason = report.result.error?.message ?? rules[0]?.summary ?? "";
+          set({ refused: { name, label, unit, value, still, reason, ...(rules.length ? { rules } : {}) } });
         }
       } catch (thrown) {
         if (isOpen(projectId)) {

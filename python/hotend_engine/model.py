@@ -72,6 +72,7 @@ class LoadedModel:
     contract: Any = None
     assembly: Any = None
     motion: Any = None
+    laws: Any = None
     print_hints: Any = None
     test_pieces: Any = None
     use: Any = None
@@ -305,6 +306,7 @@ _DECLARATIONS = {
     "CONTRACT": ("contract", "ContractError", "parse_contract"),
     "ASSEMBLY": ("assembly", "AssemblyError", "parse_assembly"),
     "MOTION": ("motion", "MotionError", "parse_motion"),
+    "LAWS": ("laws", "LawError", "parse_laws"),
     "PRINT": ("print_hints", "PrintError", "parse_print"),
     "TEST_PIECES": ("test_pieces", "TestPiecesError", "parse_test_pieces"),
     "USE": ("use", "UseError", "parse_use"),
@@ -328,17 +330,17 @@ def _load_declarations(model: LoadedModel, tree: ast.Module) -> None:
             raise _rule_error(model, error_type, f"{name} is assigned more than once",
                               nodes[1].lineno)
         node = nodes[0]
-        if name == "MOTION":
+        if name in ("MOTION", "LAWS"):
             # literal_eval silently keeps only the last duplicate key. A path
             # must describe the same motion a reader sees in the script.
             for item in ast.walk(node):
                 if isinstance(item, ast.Set):
-                    raise _rule_error(model, error_type, "MOTION needs ordered lists", item.lineno)
+                    raise _rule_error(model, error_type, f"{name} needs ordered lists", item.lineno)
                 if isinstance(item, ast.Dict):
                     keys = [k.value for k in item.keys
                             if isinstance(k, ast.Constant) and isinstance(k.value, str)]
                     if len(set(keys)) != len(item.keys):
-                        raise _rule_error(model, error_type, "MOTION needs unique text keys",
+                        raise _rule_error(model, error_type, f"{name} needs unique text keys",
                                           item.lineno)
         try:
             literal = ast.literal_eval(node.value) if node.value is not None else None
@@ -360,12 +362,18 @@ def _load_declarations(model: LoadedModel, tree: ast.Module) -> None:
                 node.lineno,
             ) from None
         try:
-            parsed = getattr(declarations, parser)(literal)
+            if name == "LAWS":
+                from hotend_fit.laws import parse_laws
+                parsed = parse_laws(literal, model.param_specs)
+            else:
+                parsed = getattr(declarations, parser)(literal)
         except ValidationError as exc:
             raise _rule_error(
                 model, error_type,
                 f"{name} is not valid: {declarations.describe_errors(exc)}", node.lineno,
             ) from None
+        except (ValueError, RecursionError, OverflowError) as exc:
+            raise _rule_error(model, error_type, str(exc)[:500], node.lineno) from None
         setattr(model, attribute, parsed)
         model.declaration_lines[name] = node.lineno
     if model.test_pieces is not None:
@@ -573,10 +581,29 @@ def _script_error(model: LoadedModel, exc: BaseException) -> ModelError:
     )
 
 
+def law_params(model: LoadedModel, params: Params) -> Params:
+    """Use the same dimensions for CAD and the rules. Never persist a derived slider."""
+    if model.laws is None:
+        return Params(params)
+    try:
+        computed = Params(model.laws.dimensions(params))
+        for name, rule in model.laws.rules.items():
+            if not rule.holds(params):
+                raise ValueError(f"Dimension rule {name} failed: {rule.text}")
+            cad = model.laws.cad_rules.get(name)
+            if cad and not cad.holds(computed):
+                raise ValueError(f"Rounding a derived CAD input breaks {name}: {rule.text}")
+    except (ValueError, ArithmeticError) as error:
+        raise _rule_error(model, "LawError", str(error), model.declaration_lines["LAWS"]) from None
+    return computed
+
+
 def run_build(
     model: LoadedModel, params: Params, ctx: BuildContext, capture: StdoutCapture
 ) -> Any:
     """Execute the script and call build(p, ctx). Returns whatever build returned."""
+    # Sweep and sampler builds also take this path before any script executes.
+    computed = law_params(model, params)
     namespace: dict[str, Any] = {"__name__": "hotend_model", "__file__": model.filename}
     set_params = getattr(getattr(ctx, "fit", None), "set_params", None)
     if callable(set_params):
@@ -599,7 +626,7 @@ def run_build(
                     "build must accept exactly two arguments: build(p, ctx)",
                     model.build_line,
                 ) from None
-            return build(Params(params), ctx)
+            return build(computed, ctx)
     except ModelError:
         raise
     except KeyboardInterrupt:

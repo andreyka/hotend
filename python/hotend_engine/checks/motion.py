@@ -1,4 +1,4 @@
-"""Rigid assembly travel at discrete poses on the worker's reloaded B-rep.
+"""Sampled rigid travel and continuous translation checks on the worker's reloaded B-rep.
 
 Every moving part is compared to every other part, including moving peers.
 No declaration can exempt a pair or choose a tolerance. The existing worker
@@ -12,6 +12,7 @@ from itertools import combinations
 
 from .base import ERROR, FAIL, PASS, CheckEnv, CheckResult
 from .intersect import OVERLAP_TOLERANCE_MM3, _boxes_overlap, boolean_solids
+from .translation import coverage
 
 # Across all paths together, including broad-phase rejections and both endpoints.
 MAX_PAIR_TESTS = 512
@@ -45,16 +46,51 @@ def _overlap(a, b) -> float:
     return math.fsum(volumes)
 
 
+def _collision(data, a, b, fraction, volume, step=None):
+    method = "box_sweep" if step is None else "sample"
+    position = "between samples" if step is None else f"at sample {step}/{data['steps']}"
+    data["collision"] = {
+        "parts": [a, b], "step": step, "method": method,
+        # CheckResult rounds JSON numbers to four decimal places. Preserve
+        # the actual replay position too, even for very narrow collisions.
+        "fraction": fraction, "fraction_decimal": repr(fraction), "volume_mm3": volume,
+    }
+    return CheckResult(
+        "motion", FAIL, ERROR,
+        f"On path '{data['path']}', '{a}' and '{b}' overlap by {volume:.5g} mm³ "
+        f"{position} ({100 * fraction:.6g}% of travel). "
+        "Check the path and leave room for both parts.", data=data,
+    )
+
+
 def _path_result(path, shapes, boxes, pairs) -> CheckResult:
+    proofs, witness = coverage(path, shapes, pairs, OVERLAP_TOLERANCE_MM3)
     data = {
-        "scope": "sampled_rigid_motion", "continuous": False, "path": path.id,
+        **proofs, "path": path.id,
         "steps": path.steps, "samples": path.steps + 1, "poses_checked": 0,
         "moves": [move.model_dump(mode="json", exclude_none=True) for move in path.moves],
         "pairs_per_pose": len(pairs), "pairs_checked": 0, "solid_intersections": 0,
         "overlap_tolerance_mm3": OVERLAP_TOLERANCE_MM3,
     }
+    moves = {move.part: move for move in path.moves}
+    # Match the actual floating-point transform used by the kernel. An
+    # irrational extremum can round to exactly the next scheduled sample.
+    replay = float(witness[0]) if witness else None
     for step in range(path.steps + 1):
         fraction = step / path.steps
+        # Replay an interior hit before the next scheduled pose. Both outcomes
+        # stop this path, so a replay never increases the pair-test budget.
+        if replay is not None and replay < fraction:
+            _, a, b = witness
+            actual = [_pose(shapes[name], moves[name], replay)
+                      if name in moves else shapes[name] for name in (a, b)]
+            data["pairs_checked"] += 1
+            data["solid_intersections"] += 1
+            volume = _overlap(*actual)
+            if volume > OVERLAP_TOLERANCE_MM3:
+                return _collision(data, a, b, replay, volume)
+            raise ValueError("box sweep and solid replay disagree")
+
         # Always start at the original pose. Mutating it or composing successive
         # transforms would change subsequent paths and accumulate drift.
         placed = shapes.copy()
@@ -69,22 +105,22 @@ def _path_result(path, shapes, boxes, pairs) -> CheckResult:
             data["solid_intersections"] += 1
             volume = _overlap(placed[a], placed[b])
             if volume > OVERLAP_TOLERANCE_MM3:
-                data["collision"] = {
-                    "parts": [a, b], "step": step, "fraction": fraction, "volume_mm3": volume,
-                }
-                return CheckResult(
-                    "motion", FAIL, ERROR,
-                    f"On path '{path.id}', '{a}' and '{b}' overlap by {volume:.4g} mm³ "
-                    f"at sample {step}/{path.steps} ({100 * fraction:.1f}% of travel). "
-                    "Check the path and leave room for both parts.", data=data,
-                )
+                return _collision(data, a, b, fraction, volume, step)
+        if replay == fraction:
+            raise ValueError("box sweep and sampled solids disagree")
         data["poses_checked"] += 1
-    return CheckResult(
-        "motion", PASS, ERROR,
-        f"No solid overlap above {OVERLAP_TOLERANCE_MM3:g} mm³ at the {path.steps + 1} "
-        f"sampled positions of '{path.id}'. Travel between samples and physical fit "
-        "remain unverified.", data=data,
-    )
+    if data["continuous"]:
+        message = (
+            f"No solid overlap above {OVERLAP_TOLERANCE_MM3:g} mm³ throughout the linear "
+            f"travel of '{path.id}'. Physical fit remains unverified."
+        )
+    else:
+        message = (
+            f"No solid overlap above {OVERLAP_TOLERANCE_MM3:g} mm³ at the {path.steps + 1} "
+            f"sampled positions of '{path.id}'. Travel between samples remains unverified "
+            f"for {data['sampled_only_pairs']} of {len(pairs)} pairs. Physical fit is unverified."
+        )
+    return CheckResult("motion", PASS, ERROR, message, data=data)
 
 
 def check_motion(env: CheckEnv) -> list[CheckResult]:

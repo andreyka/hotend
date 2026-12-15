@@ -3,6 +3,7 @@
 import type { EngineResult, ProvenGuess, Value } from "@/lib/core";
 
 import { dimensions, partWords, plainLine, sized } from "./format";
+import { rulesOf } from "./formal";
 import { proofOf, type ProofLine } from "./proof";
 import { sizesOf, type Size } from "./sizes";
 import { S } from "./strings";
@@ -87,6 +88,18 @@ export function requirementReview(result: EngineResult, proven: readonly ProvenG
       }
     }
     for (const id of rows.keys()) if (!previous.has(id)) changes.push({ label: partWords(id), detail: R.added });
+    const oldRules = new Map(rulesOf(parent.checks).map((rule) => [rule.id, rule]));
+    const newRules = new Map(rulesOf(result.checks).map((rule) => [rule.id, rule]));
+    for (const [id, rule] of newRules) {
+      const prior = oldRules.get(id);
+      if (!prior) changes.push({ label: S.rules.changed(rule.name), detail: R.added });
+      else if (prior.digest && rule.digest && prior.digest !== rule.digest) {
+        changes.push({ label: S.rules.changed(rule.name), detail: R.target });
+      }
+    }
+    for (const [id, rule] of oldRules) {
+      if (!newRules.has(id)) changes.push({ label: S.rules.changed(rule.name), detail: R.removed });
+    }
     const prior = new Map(sizesOf(parent).map((size) => [size.name, size]));
     for (const [name, old] of prior) {
       const now = sizes.get(name);

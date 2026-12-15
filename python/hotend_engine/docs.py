@@ -50,7 +50,9 @@ STEM_ONLY = 0.5
 # `Hole` comes before `add`. A design choice, kept to these two: "make" is left out because
 # `Face.make_holes` answers "make a hole" second.
 LEAD_VERBS = ("add", "create")
-_WORD = re.compile(r"[A-Za-z][a-z0-9]*|[0-9]+")
+# Preserve standalone uppercase declaration words (LAWS, TEST_PIECES).
+# Mixed-case API names still split at capitals as before.
+_WORD = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2,}(?![A-Za-z0-9])|[A-Za-z][a-z0-9]*|[0-9]+")
 
 
 @dataclass

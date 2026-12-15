@@ -1,9 +1,9 @@
 # Offline product evaluation
 
-These 24 regressions exercise known designs, synthetic reference files and
+These 28 regressions exercise known designs, synthetic reference files and
 scripted conversations. They test what Hotend does with a design or an edit.
 A green run gives no score for a live model's creativity, visual quality,
-continuous motion, slicer output or physical performance.
+arbitrary motion, slicer output or physical performance.
 
 ## Reproduce
 
@@ -33,7 +33,8 @@ and cannot estimate a real-world success rate.
 | Reference | 2 | An oval 3MF replaces a round STL and the holder resizes. The visible reference stays out of STEP, 3MF and plate exports. |
 | Fit and placement | 3 | Independent solid measurements agree with the stated pocket clearance. The knob joint has evidence and the lid remains unverified. Plate geometry fits with the expected orientation. |
 | Parametric edits | 6 | Three keyed docks match analytical STEP dimensions and volumes. A misplaced notch with the same volume and a disconnected slider are detected. |
-| Motion | 7 | Check slides, hinges, coordinated travel and a pin inside a tube. A coarse sample can miss an obstacle that a finer sample detects. See [motion limits](../../docs/MOTION.md). |
+| Dimension rules | 4 | Suggest a working slider edit with measurements fixed, diagnose a conflicting limit, reject a wrong solid despite passing formulas and reject invalid settings in a sweep. |
+| Motion | 7 | Check slides, hinges, coordinated travel and a pin inside a tube. A translating box must catch a thin obstacle between sampled positions. See [motion limits](../../docs/MOTION.md). |
 | Multi-turn edits | 3 | A slider survives a rewrite. Review rolls back a changed measurement. A maker's locked dimension survives failed drafts until explicitly changed. |
 
 ## Manual review

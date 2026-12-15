@@ -95,7 +95,9 @@ def test_the_prompt_stays_short() -> None:
     # longer seen), 391 characters, 15,939.
     # Allow a bounded 900 characters for comparison, persistent targets and through holes.
     # Reserve 500 more for sampled travel, matched threads and reference comparisons.
-    assert 4000 < len(SYSTEM_PROMPT) < 17400, len(SYSTEM_PROMPT)
+    # Keep the dimension workflow short. Full syntax lives in the installed recipe.
+    assert 4000 < len(SYSTEM_PROMPT) < 17850, len(SYSTEM_PROMPT)
+    assert named("design_laws") and "dimension rules" in SYSTEM_PROMPT and "LAWS" in SYSTEM_PROMPT
     assert named("motion") and "motion gate" in SYSTEM_PROMPT and "threaded pair" in SYSTEM_PROMPT
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
