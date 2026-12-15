@@ -86,12 +86,27 @@ def test_an_internal_rib_or_a_lip_above_the_required_depth_blocks_entry():
         shape = tray(depth=5) + Pos(40, 7, height) * Box(4, 0.5, 0.04)
         result = check(shape)
         assert result.status == "fail" and "blocked" in result.message, result.message
+        low, high = result.data["obstruction_bounds"]
+        assert low[2] <= height <= high[2]
+        assert "Check material at Z" in result.message
 
 
 def test_through_bore_and_partial_floor_are_both_unsupported():
     for hole in (Cylinder(41, 10), Pos(-16, 12, 0) * Cylinder(0.2, 10)):
         result = check(tray() - hole)
         assert result.status == "fail" and "floor" in result.message, result.message
+        low, high = result.data["missing_floor_bounds"]
+        assert low[0] < -16 < high[0] and low[1] < 12 < high[1]
+        assert "Check X" in result.message
+
+
+def test_outside_seat_reports_only_missed_axes_in_the_actual_frame():
+    shape = Pos(10, 0, 7) * tray()
+    result = check(shape, center=[16, 0, 9], depth=2)
+    assert result.status == "fail"
+    assert "X bounds -34..54 mm" in result.message
+    assert "Z bounds 7..10 mm" in result.message
+    assert "Y bounds" not in result.message
 
 
 def test_rim_must_surround_the_disc_at_every_height():

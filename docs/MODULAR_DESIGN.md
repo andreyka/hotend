@@ -115,9 +115,13 @@ warnings and slice the new version before printing.
   publication step.
 - The desktop and agent share the core slicing service. Desktop preparation
   keeps a result tied to the active project, version, plate and profile.
-- The core can reuse a small index keyed by source hash. The viewer can reuse
-  decoded mesh data for unchanged geometry. Every submitted edit rebuilds
-  and checks the full model.
+- Checks, slider sweeps, views and measurements requested through the gateway
+  use the version selected for that call, even if the maker moves a slider
+  during inspection. Rebuilding a saved script requires its original digest.
+- The core can reuse a small index keyed by source hash. Both sides of a
+  feature comparison share that index. Each candidate gets an independent
+  build and its own checks. The viewer can reuse decoded mesh data for
+  unchanged geometry.
 
 See [the protocol](PROTOCOL.md) and the
 [executable editing scenarios](../crates/hotend-core/tests/feature_edits.rs).

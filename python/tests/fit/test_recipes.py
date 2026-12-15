@@ -102,7 +102,7 @@ JOINTS = {
 SINGLE = {"vented_wall": "vent_grid", "port_opening": "port_cutout", "device_case": "spring_lip"}
 # The recipes that take a gap from ctx.fit.clearance without a card: fit_pairs says so.
 UNVERIFIED = {"keyhole_hanger", "magnet_pocket", "cable_slot", "knob_d_shaft", "wall_bracket",
-              "spacer_washer", "threaded_pair", "tube_clip", "drawer_organiser", "label_recess", "device_stand"}
+              "spacer_washer", "threaded_pair", "tube_clip", "drawer_organiser", "label_recess"}
 # Builds beyond the defaults: the fillet recipe's default radius is refused on purpose, so
 # its fallback runs; with a radius the rim takes, the first fillet does.
 EXTRA = {"fillet_taken": ("fillet_refused", {"radius": 0.5}, "PLA"),
@@ -126,7 +126,7 @@ def run_recipe(root: Path, name: str, recipe: str, params: dict, family: str,
         "checks": {**PRODUCT_CHECKS, "min_wall": max(0.8, 2 * nozzle)},
         "limits": {"wall_seconds": BUILD_LIMIT_S, "max_triangles": 2_000_000},
     }
-    if recipe in ("motion_gate", "threaded_pair"):
+    if recipe in ("motion_gate", "threaded_pair", "device_stand"):
         request["checks"]["require_use"] = True
     (job / "request.json").write_text(json.dumps(request), encoding="utf-8")
     command, env = [*WORKER, str(job)], None
@@ -249,6 +249,21 @@ def test_the_recipe_builds_in_the_worker_and_no_check_fails(built, name, family)
         assert "It rests on a guess: The 0.3 mm the lip must reach" in grip[0]["message"]
         assert [c["status"] for c in heat] == ([] if family == "TPU" else ["pass"])
         assert len(contract) == len(grip) + len(heat)
+    elif name == "device_stand":
+        slot = pocket_row(result)["data"]
+        assert slot["reference"] == "device" and slot["fit_class"] == "loose"
+        assert slot["direction"] == [0, 1, 0] and slot["placed"]
+        assert slot["clearance_proven"] and slot["path_clear"]
+        assert {c["data"]["requirement"]: c["status"] for c in contract} == {
+            "slot": "warn", "load": "pass"}
+        assert all(c["data"]["met"] for c in contract)
+        load = next(c["data"]["stability"] for c in contract if "stability" in c["data"])
+        assert load["mass_g"] == 220 and load["mass_provenance"] == "guessed"
+        assert load["lean_deg"] == pytest.approx(25)
+        assert load["holds_at"] == ["0.2", "1"]
+        assert all(f["tap_checked"] and f["stands"] for f in load["fills"].values())
+        assert {c["id"]: c["state"] for c in result["use_brief"]["characteristics"]} == {
+            "seat": "on_guess", "goes_in": "on_guess", "stable": "on_guess"}
     else:
         assert len(contract) == (1 if name == "box_screw_lid" else 0)
         assert all("is met" in c["message"] for c in contract)
@@ -427,30 +442,52 @@ def facts_cable_slot(parts, p, r):
     assert inside(box, x + q.wall, 0, q.wall / 2)             # the floor next to it
 
 
+def test_a_phone_can_use_the_same_slot_in_landscape(tmp_path):
+    # Turning the estimated device on its side needs no rewrite or new measurements.
+    params = {"device_w": 160, "device_h": 78, "back": 56}
+    result, _ = run_recipe(tmp_path, "landscape", "device_stand", params, "PETG")
+    assert result["status"] == "ok", result.get("error")
+    slot = pocket_row(result)["data"]
+    assert slot["clearance_proven"] and slot["path_clear"]
+    load = next(c for c in result["checks"] if "stability" in c["data"])
+    assert load["data"]["met"] and load["data"]["stability"]["holds_at"] == ["0.2", "1"]
+    assert all(need["state"] == "on_guess" for need in result["use_brief"]["characteristics"])
+
+
+def test_a_tall_tablet_on_a_narrow_stand_can_fit_but_tip(tmp_path):
+    params = {"device_w": 180, "device_h": 275, "mass": 800, "width": 40, "angle": 75}
+    result, _ = run_recipe(tmp_path, "tablet", "device_stand", params, "PLA")
+    assert result["status"] == "ok", result.get("error")
+    assert {c["id"]: c["state"] for c in result["use_brief"]["characteristics"]} == {
+        "seat": "on_guess", "goes_in": "on_guess", "stable": "not_met"}
+    load = next(c for c in result["checks"] if "stability" in c["data"])
+    assert load["status"] == "warn" and load["data"]["met"] is False
+    data = load["data"]["stability"]
+    assert data["mass_g"] == 800 and data["lean_deg"] == pytest.approx(15)
+    assert all(f["tips_at_angle"] for f in data["fills"].values())
+
+
 def facts_device_stand(parts, p, r):
-    # The recipe's design choices, written here: ledge 6 mm, lip 12 mm, lip 10 mm thick.
-    ledge, lip, front = 6.0, 12.0, 10.0
-    assert lip > ledge
+    # The case rests on the slanted seat. Measure the opening normal to the back
+    # at two heights along the 8 mm lip, plus contact with the floor below it.
     stand = parts["stand"]
-    assert inside(stand, front / 2, 0, lip - 0.5) and not inside(stand, front / 2, 0, lip + 0.5)
-    assert not inside(stand, front + 1, 0, ledge + 0.5)     # the lip is higher than the ledge
-    assert inside(stand, front + 1, 0, ledge - 0.5)
-    # The slot just above the ledge is the device and two loose gaps wide (the back leans
-    # away by 0.05 / tan(angle) at that height).
     a = math.radians(p.angle)
-    gap = r.clearance("loose", p.thick, printed_peg=False).hole_delta
-    x0 = front + p.thick + 2 * gap
-    z = ledge + 0.05
-    assert air_span(stand, (front + 1, 0, z), (1, 0, 0)) == pytest.approx(
-        p.thick + 2 * gap + 0.05 / math.tan(a), abs=1e-5)
-    # The back face starts at the slot's far side on the ledge and runs `back` long at
-    # `angle`: solid just behind it, air just in front, along its whole length.
-    assert stand.bounding_box().max.Z == pytest.approx(ledge + p.back * math.sin(a), abs=1e-3)
+    up = Vector(math.cos(a), 0, math.sin(a))
+    front = Vector(-math.sin(a), 0, math.cos(a))
+    (slot,) = r.pockets
+    span = p.thick * slot.scale + 2 * slot.offset
+    seat = Vector(10 + span * math.sin(a), 0, 6)
+    middle = seat + front * (span / 2)
+    assert stand.is_inside(middle - up * 0.3)
+    for h in (0.3, 7.7):
+        assert air_span(stand, middle + up * h, front) == pytest.approx(span, abs=1e-5)
+    assert not stand.is_inside(seat + front * (span + 0.3) + up * 8.5)
+    # A continuous back at the requested angle and length.
+    assert stand.bounding_box().max.Z == pytest.approx(6 + p.back * math.sin(a), abs=1e-3)
     for f in (0.05, 0.5, 0.95):
-        x, z = x0 + f * p.back * math.cos(a), ledge + f * p.back * math.sin(a)
-        nx, nz = math.sin(a), -math.cos(a)                  # into the back
-        assert inside(stand, x + 0.3 * nx, 0, z + 0.3 * nz), f
-        assert not inside(stand, x - 0.3 * nx, 0, z - 0.3 * nz), f
+        at = seat + up * (f * p.back)
+        assert stand.is_inside(at - front * 0.3)
+        assert not stand.is_inside(at + front * 0.3)
     # Printed on its side (PRINT +y up) every layer is the whole profile: the stand is the
     # profile extruded across, the same at both ends.
     ends = sorted((f for f in stand.faces() if abs(f.normal_at(f.center()).Y) > 0.99),
@@ -955,7 +992,9 @@ WARNS: dict[str, list[tuple[str, str, str]]] = {
     "board_on_standoffs": [], "box_screw_lid": [], "divider_tray": [], "heat_set_insert": [],
     "side_text": [], "teardrop_hole": [],
     "box_snap_lid": [ROBUST], "hinge_pin": [ROBUST], "split_two_parts": [ROBUST],
-    "cable_slot": [LOOSE], "device_stand": [LOOSE], "drawer_organiser": [LOOSE],
+    "cable_slot": [LOOSE], "drawer_organiser": [LOOSE],
+    "device_stand": [("contract", "requirement", ""), ("reference_fit", "pocket", ""),
+                     ("reference_fit", "provenance", "")],
     "keyhole_hanger": [LOOSE], "label_recess": [LOOSE], "magnet_pocket": [LOOSE],
     "motion_gate": [],
     "spacer_washer": [LOOSE], "threaded_pair": [LOOSE], "tube_clip": [LOOSE],

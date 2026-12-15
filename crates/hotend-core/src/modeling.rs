@@ -21,8 +21,7 @@ use serde_json::Value;
 
 use crate::engine::{
     BuildOrient, BuildRequest, CheckOptions, DocEntry, DocsRequest, EngineContext, EngineLimits,
-    EngineRequest, EngineResult, EngineStatus, ExportFormat, ExportRequest, MeasureRequest,
-    Outputs, Section, VIEW_NAMES, ViewsRequest,
+    EngineRequest, EngineResult, EngineStatus, ExportFormat, ExportRequest, Outputs,
 };
 use crate::jobs::{FinishedJob, JobError, JobFile, JobRunner, JobScope};
 use crate::paths::{DataDir, PathError};
@@ -33,6 +32,7 @@ use crate::util::{is_model_name, sha256_hex};
 mod baseline;
 mod export;
 pub(crate) mod features;
+mod inspection;
 mod plan;
 pub(crate) mod planner;
 mod plates;
@@ -739,7 +739,14 @@ impl Modeler {
             .data
             .version_dir(&version.project_id, version.number)?
             .join("model.py");
-        std::fs::read_to_string(&path).map_err(|source| ModelingError::Io { path, source })
+        let code =
+            std::fs::read_to_string(&path).map_err(|source| ModelingError::Io { path, source })?;
+        if code.len() > MAX_CODE_BYTES || sha256_hex(code.as_bytes()) != version.code_sha256 {
+            return Err(ModelingError::Invalid(
+                "Stored source does not match its version.".into(),
+            ));
+        }
+        Ok(code)
     }
 
     /// Builds `code` and, if it built, stores the result as the next version of chat
@@ -1208,77 +1215,6 @@ impl Modeler {
         .await
     }
 
-    /// Runs the checks on the current version of chat `chat_id` without creating a version.
-    pub async fn run_checks(
-        &self,
-        scope: &JobScope,
-        project_id: &str,
-        chat_id: &str,
-        only: Option<Vec<String>>,
-        sample_ranges: bool,
-    ) -> Result<EngineResult, ModelingError> {
-        let current = self.current_version(project_id, chat_id)?;
-        let code = self.read_code(&current)?;
-        let min_wall = crate::profiles::wall_limit(&self.settings()?);
-        let (context, mut files) = self.context()?;
-        files.push(("model.py", JobFile::Bytes(code.into_bytes())));
-        let request = EngineRequest::Build(BuildRequest {
-            model_path: "model.py".to_owned(),
-            params: current.params,
-            preserve_parts: vec![],
-            saved_parameters: BTreeMap::new(),
-            context,
-            outputs: Outputs::none(),
-            checks: CheckOptions {
-                only,
-                sample_ranges,
-                min_wall,
-                ..CheckOptions::product()
-            },
-            limits: EngineLimits::default(),
-            orient: None,
-        });
-        Ok(self.jobs.run(scope, &request, files).await?.result.clone())
-    }
-
-    /// Builds the current version at a few parameter settings, one after the other, without
-    /// creating a version or storing anything (the engine's `sweep` op: the range sampler in
-    /// the model process). Each setting overrides some of the version's parameters. The
-    /// report is advice for the agent; nothing in it becomes a check outcome of a version.
-    pub async fn sweep(
-        &self,
-        scope: &JobScope,
-        project_id: &str,
-        chat_id: &str,
-        settings: Vec<BTreeMap<String, f64>>,
-    ) -> Result<EngineResult, ModelingError> {
-        if settings.is_empty() || settings.len() > crate::engine::MAX_SWEEP_SETTINGS {
-            return Err(ModelingError::Invalid(format!(
-                "a sweep builds 1 to {} settings",
-                crate::engine::MAX_SWEEP_SETTINGS
-            )));
-        }
-        let current = self.current_version(project_id, chat_id)?;
-        let code = self.read_code(&current)?;
-        let min_wall = crate::profiles::wall_limit(&self.settings()?);
-        let (context, mut files) = self.context()?;
-        files.push(("model.py", JobFile::Bytes(code.into_bytes())));
-        let limits = EngineLimits {
-            wall_seconds: SWEEP_WALL_SECONDS,
-            ..EngineLimits::default()
-        };
-        let request = EngineRequest::Sweep(crate::engine::SweepRequest {
-            model_path: "model.py".to_owned(),
-            params: current.params,
-            settings,
-            context,
-            min_wall,
-            budget_seconds: SWEEP_BUDGET_SECONDS,
-            limits,
-        });
-        Ok(self.jobs.run(scope, &request, files).await?.result.clone())
-    }
-
     /// The geometry files of a version that the measure, export and views ops load.
     fn geometry_files(
         &self,
@@ -1302,100 +1238,6 @@ impl Modeler {
         ["model.brep", "model.parts.json"].iter().all(
             |name| matches!((read(one, name), read(other, name)), (Some(a), Some(b)) if a == b),
         )
-    }
-
-    /// Renders views of the current version of chat `chat_id`, optionally cut open by a
-    /// section plane.
-    pub async fn render_views(
-        &self,
-        scope: &JobScope,
-        project_id: &str,
-        chat_id: &str,
-        views: Vec<String>,
-        section: Option<Section>,
-        size: [u32; 2],
-    ) -> Result<Vec<RenderedView>, ModelingError> {
-        let current = self.current_version(project_id, chat_id)?;
-        self.render_version_views(scope, project_id, current.number, views, section, size)
-            .await
-    }
-
-    /// Renders views of version `number`, optionally cut open by a section plane.
-    pub async fn render_version_views(
-        &self,
-        scope: &JobScope,
-        project_id: &str,
-        number: u32,
-        views: Vec<String>,
-        section: Option<Section>,
-        size: [u32; 2],
-    ) -> Result<Vec<RenderedView>, ModelingError> {
-        if views.is_empty()
-            || views.len() > VIEW_NAMES.len()
-            || views.iter().any(|v| !VIEW_NAMES.contains(&v.as_str()))
-        {
-            return Err(ModelingError::Invalid(format!(
-                "views must be one or more of: {}",
-                VIEW_NAMES.join(", ")
-            )));
-        }
-        let request = EngineRequest::Views(ViewsRequest {
-            views: views.clone(),
-            size,
-            section,
-            limits: EngineLimits::default(),
-        });
-        let files = self.geometry_files(project_id, number)?;
-        let job = self.jobs.run(scope, &request, files).await?;
-        tokio::task::spawn_blocking(move || {
-            let mut rendered = Vec::new();
-            for name in views {
-                if rendered.iter().any(|r: &RenderedView| r.name == name) {
-                    continue;
-                }
-                let expected = format!("views/{name}.png");
-                if job.result.artifacts.views.get(&name) != Some(&expected) {
-                    return Err(JobError::MalformedResult {
-                        reason: format!("view `{name}` was not reported at {expected}"),
-                    });
-                }
-                let png = job.read_artifact(&expected, MAX_PNG_BYTES)?;
-                if !png.starts_with(PNG_MAGIC) {
-                    return Err(JobError::MalformedResult {
-                        reason: format!("{expected} is not a PNG image"),
-                    });
-                }
-                rendered.push(RenderedView { name, png });
-            }
-            Ok(rendered)
-        })
-        .await
-        .map_err(|e| ModelingError::Invalid(format!("the view import was interrupted: {e}")))?
-        .map_err(ModelingError::Job)
-    }
-
-    /// Exact measurements on the current version of chat `chat_id`. Returns one result
-    /// object per query.
-    pub async fn measure(
-        &self,
-        scope: &JobScope,
-        project_id: &str,
-        chat_id: &str,
-        queries: Vec<Value>,
-    ) -> Result<Vec<Value>, ModelingError> {
-        let current = self.current_version(project_id, chat_id)?;
-        let request = EngineRequest::Measure(MeasureRequest {
-            queries,
-            limits: EngineLimits::default(),
-        });
-        let files = self.geometry_files(project_id, current.number)?;
-        Ok(self
-            .jobs
-            .run(scope, &request, files)
-            .await?
-            .result
-            .results
-            .clone())
     }
 
     /// Searches the documentation of the CAD libraries installed in the engine runtime.

@@ -49,16 +49,17 @@ def _variable(spec: dict) -> bool:
             and spec["min"] < spec["max"])
 
 
+def _slopes(rule: Rule, specs: dict) -> dict[str, Fraction]:
+    """Net changes in left minus right, allowing only the editable inputs."""
+    return {n: weight for n in _names(rule) if _variable(specs[n])
+            and (weight := rule.left.coeffs.get(n, 0) - rule.right.coeffs.get(n, 0))}
+
+
 def _range(rule: Rule, specs: dict, values: dict) -> tuple[str, dict]:
     low, high = {}, {}
-    for name in _names(rule):
-        spec = specs[name]
-        if not _variable(spec):
-            continue
-        weight = rule.left.coeffs.get(name, 0) - rule.right.coeffs.get(name, 0)
-        if weight:
-            a, b = spec["min"], spec["max"]
-            low[name], high[name] = (a, b) if weight > 0 else (b, a)
+    for name, weight in _slopes(rule, specs).items():
+        a, b = specs[name]["min"], specs[name]["max"]
+        low[name], high[name] = (a, b) if weight > 0 else (b, a)
     if not low:
         varies = any(_variable(specs[n]) for n in _names(rule))
         return ("holds" if varies and rule.holds(values) else "fixed"), {}
@@ -66,6 +67,52 @@ def _range(rule: Rule, specs: dict, values: dict) -> tuple[str, dict]:
         if not rule.holds({**values, **extreme}):
             return "counterexample", extreme
     return "holds", {}
+
+
+def _direct(laws: Laws, specs: dict, values: dict,
+            objective: tuple[str, str] | None) -> tuple[str, dict, list[str]] | None:
+    """Accept an optimum proved by a single bound. Leave all other searches to Z3."""
+    trial = values.copy()
+    if objective:
+        target, direction = objective
+        spec = specs[target]
+        endpoint = spec[direction]
+        trial[target] = int(endpoint) if spec["unit"] == "count" else float(endpoint)
+        if trial[target] != endpoint:
+            return None
+        if laws.accepts(trial):
+            # The best permitted endpoint with every other control untouched.
+            changes = {target: trial[target]} if values[target] != trial[target] else {}
+            return "feasible", changes, []
+
+    for key, rule in laws.rules.items():
+        if rule.holds(trial):
+            continue
+        slopes = _slopes(rule, specs)
+        if not slopes:
+            # An exact contradiction independent of all allowed adjustments.
+            return "infeasible", {}, [key]
+        if len(slopes) != 1 or rule.op in ("<", ">"):
+            return None
+        (name, weight), = slopes.items()
+        if objective and name != target:
+            return None
+        # Only this control can satisfy the failing rule. Its closed boundary
+        # is the nearest possible repair (or the best possible objective).
+        edge = (Fraction(str(trial[name]))
+                + (rule.right.evaluate(trial) - rule.left.evaluate(trial)) / weight)
+        spec = specs[name]
+        if not Fraction(str(spec["min"])) <= edge <= Fraction(str(spec["max"])):
+            return None
+        value = int(edge) if spec["unit"] == "count" else float(edge)
+        if Fraction(str(value)) != edge or float(value) != value:
+            return None
+        if laws.accepts({**values, name: value}):
+            changes = {name: value} if values[name] != value else {}
+            return "feasible", changes, []
+        return None
+    # Exact arithmetic may pass even though a derived CAD input lost precision.
+    return None
 
 
 def propose(laws: Laws, specs: dict, values: dict, *,
@@ -89,7 +136,16 @@ def propose(laws: Laws, specs: dict, values: dict, *,
             raise ValueError("objective needs a bounded style parameter and 'min' or 'max'")
     elif laws.accepts(values):
         return "feasible", {}, []
+    if _TIMEOUT_MS <= 0:
+        return "unknown", {}, []
     deadline = monotonic() + _TIMEOUT_MS / 1000
+    try:
+        direct = _direct(laws, specs, values, objective)
+    except (ArithmeticError, ValueError):
+        # An endpoint may exceed the decimal limits while an interior value fits.
+        direct = None
+    if direct is not None:
+        return direct
     try:
         import z3
     except (ImportError, OSError):
@@ -225,15 +281,17 @@ def _setting(values: dict, specs: dict) -> str:
 def preflight(laws: Laws, specs: dict, values: dict) -> list[CheckResult]:
     """Return evidence for each expression, with fixed inputs held at their current values."""
     computed = laws.dimensions(values)
-    repair, suggestion, conflict = propose(laws, specs, values)
+    repair, suggestion, conflict = None, {}, []
     rows = []
     for name, rule in laws.rules.items():
         left, right = rule.left.evaluate(values), rule.right.evaluate(values)
-        arithmetic = rule.holds(values)
+        arithmetic = _MOVES[rule.op](left, right)
         cad = laws.cad_rules.get(name)
         cad_met = cad.holds(computed) if cad is not None else arithmetic
         lost = arithmetic and not cad_met
         met = arithmetic and cad_met
+        if not met and repair is None:
+            repair, suggestion, conflict = propose(laws, specs, values)
         unit = rule.left.unit
         status, witness = _range(rule, specs, values)
         data = {"law": name, "expression": rule.text, "unit": unit,

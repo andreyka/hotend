@@ -565,16 +565,14 @@ impl Gateway {
             .store()
             .chat(project_id, &session.chat_id)?
             .current_version;
-        if current.is_none() {
-            return Err(ModelingError::NoCurrentVersion);
-        }
+        let number = current.ok_or(ModelingError::NoCurrentVersion)?;
         let views = LOOK_VIEWS.iter().map(|v| (*v).to_owned()).collect();
         let rendered = self
             .modeler
-            .render_views(
+            .render_version_views(
                 &session.scope(),
                 project_id,
-                &session.chat_id,
+                number,
                 views,
                 None,
                 [LOOK_VIEW_PX, LOOK_VIEW_PX],
@@ -757,6 +755,7 @@ impl Gateway {
         let scope = session.scope();
         let project_id = session.project_id.as_str();
         let chat_id = session.chat_id.as_str();
+        let version_number = || current.ok_or(ModelingError::NoCurrentVersion);
         // Reviewer corrections already have a stricter whole-cycle rollback policy.
         let turn = (!session.fix).then_some(session.design.as_ref());
         let text = |key: &str| {
@@ -882,7 +881,14 @@ impl Gateway {
                 });
                 let result = self
                     .modeler
-                    .run_checks(&scope, project_id, chat_id, only, false)
+                    .check_version(
+                        &scope,
+                        self.modeler
+                            .store()
+                            .version(project_id, version_number()?)?,
+                        only,
+                        false,
+                    )
                     .await?;
                 detail["status"] = json!(result.status.as_str());
                 let proven = self.proven_questions(project_id, current, &result);
@@ -912,10 +918,10 @@ impl Gateway {
                 };
                 let rendered = self
                     .modeler
-                    .render_views(
+                    .render_version_views(
                         &scope,
                         project_id,
-                        chat_id,
+                        version_number()?,
                         views,
                         section,
                         [VIEW_PX, VIEW_PX],
@@ -931,7 +937,7 @@ impl Gateway {
                     .unwrap_or_default();
                 let results = self
                     .modeler
-                    .measure(&scope, project_id, chat_id, queries)
+                    .measure_version(&scope, project_id, version_number()?, queries)
                     .await?;
                 Ok(ToolOutcome::text(render::measure_report(&results)))
             }
@@ -1023,7 +1029,7 @@ impl Gateway {
                 Err(error) => Ok(error.into()),
             },
             tools::SWEEP_PARAMETERS => {
-                let number = current.unwrap_or(0);
+                let number = version_number()?;
                 let version = self.modeler.version_detail(project_id, number)?;
                 let settings = match sweep_settings(
                     &args,
@@ -1036,7 +1042,7 @@ impl Gateway {
                 detail["settings"] = json!(settings.len());
                 let result = self
                     .modeler
-                    .sweep(&scope, project_id, chat_id, settings)
+                    .sweep_version(&scope, version.version, settings)
                     .await?;
                 detail["status"] = json!(result.status.as_str());
                 Ok(ToolOutcome::text(render::sweep_report(

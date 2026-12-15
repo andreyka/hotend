@@ -726,7 +726,7 @@ def _report(runner: _Runner, space: _Space, outcomes: dict, sweeps: dict, box_lo
     clamped = [name for name in space.names if parameters[name].get("clamped")]
     default_ok = _key(space.point()) in outcomes and outcomes[_key(space.point())].ok
     fits = (
-        "Each fit was also evaluated on the tightest and the loosest printer the calibration "
+        "Each printed fit pair was also evaluated on the tightest and the loosest printer the calibration "
         f"allows ({k:g} sigma)."
     )
     # A build that declared a fit: fit_pairs ran on it and had something to check.
@@ -735,9 +735,9 @@ def _report(runner: _Runner, space: _Space, outcomes: dict, sweeps: dict, box_lo
         for o in ordered
     )
     if "fit_pairs" not in checks:
-        fits = "The fits were not checked."
+        fits = "Printed fit pairs were not checked."
     elif not declared:
-        fits = "The model declares no fits."
+        fits = "No printed fit pairs were checked. See reference_fit for object clearances."
     if unproven:
         fits = (
             f"The printer {calibration_state(runner.measured)}, so the fits are unproven: "

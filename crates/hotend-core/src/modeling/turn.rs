@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{Modeler, ModelingError};
 use crate::engine::{CheckResult, CheckStatus, EngineResult, EngineStatus};
-use crate::purpose::quoted;
+use crate::purpose::{quoted, quoted_to};
 use crate::store::VersionStatus;
 
 /// A version number is enough. The immutable result belongs to the core, and the
@@ -414,28 +414,7 @@ fn validate(
     check(version, before, after, parameter, None)
 }
 
-/// Freezing a slider, narrowing its range or changing a measurement into a
-/// design choice would change the claim even with an identical formula.
-fn same_law_inputs(
-    before: &EngineResult,
-    after: &EngineResult,
-    params: &Value,
-    fresh_turn: bool,
-) -> bool {
-    let Some(names) = params.as_array() else {
-        return false;
-    };
-    names.iter().all(|p| {
-        let Some(key) = p.as_str() else { return false };
-        let (Some(a), Some(b)) = (before.param_specs.get(key), after.param_specs.get(key)) else {
-            return false;
-        };
-        a.unit == b.unit
-            && (a.provenance == b.provenance
-                || (fresh_turn && a.provenance == "guessed" && pinned(&b.provenance)))
-            && (a.provenance != "style" || (a.min == b.min && a.max == b.max))
-    })
-}
+mod rules;
 
 /// Only on the first successful write of a new maker turn can previously
 /// guessed dimensions be resolved or an explicitly named correction take effect.
@@ -448,38 +427,11 @@ fn check(
 ) -> Result<(), ModelingError> {
     let conflict = |reason: String| {
         ModelingError::DesignConflict(format!(
-            "No version was saved. {reason} Preserve the original target and fix the geometry. \
-         For a correction ask the maker to set the named parameter to the new value and unit on its own line, or use its slider."
+            "No version was saved. {reason} Restore the saved targets and adjust the geometry. \
+             Keep estimates editable. No new measurement is required."
         ))
     };
-    for old in before.checks.iter().filter(|c| c.id == "design_laws") {
-        let name = old.data["law"].as_str().unwrap_or_default();
-        let edit = maker.and_then(|turn| turn.law_edits.get(name));
-        let next = after
-            .checks
-            .iter()
-            .find(|c| c.id == old.id && c.data["law"] == name);
-        let kept = match next {
-            None => edit == Some(&LawEdit::Remove),
-            Some(row) => {
-                row.data["current_met"] == true
-                    && (edit == Some(&LawEdit::Change)
-                        || (row.data["target_sha256"] == old.data["target_sha256"]
-                            && same_law_inputs(
-                                before,
-                                after,
-                                &old.data["params"],
-                                maker.is_some(),
-                            )))
-            }
-        };
-        if !kept {
-            return Err(ModelingError::DesignConflict(format!(
-                "No version was saved. Preserve dimension rule {} from version {version}, its formula, inputs and slider bounds. A maker can explicitly ask to change or remove it on a separate line using 'change law {name}' or 'remove law {name}'.",
-                quoted(name),
-            )));
-        }
-    }
+    rules::protect(version, before, after, maker)?;
     for old in requirements(before) {
         let a = &old.data;
         let source = a["provenance"].as_str().unwrap_or_default();
@@ -508,7 +460,7 @@ fn check(
                 "No version was saved. The new geometry misses its own space requirement {}. {} \
                  Adjust the geometry and its estimate together, then rebuild. No measurement is required.",
                 quoted(id.as_str().unwrap_or_default()),
-                quoted(&blocked.message)
+                quoted_to(&blocked.message, 400)
             )));
         }
         if !pinned(source) && (!space || maker.is_some()) {
@@ -885,7 +837,9 @@ impl Modeler {
                         .iter()
                         .filter(|r| r.status == CheckStatus::Fail)
                         .take(3)
-                        .map(|r| quoted(&r.message))
+                        // A long part name can put the actual cause past the
+                        // shorter limit used for a characteristic label.
+                        .map(|r| quoted_to(&r.message, 400))
                         .collect::<Vec<_>>()
                         .join(" / ");
                     return Err(ModelingError::DesignConflict(format!(

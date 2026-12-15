@@ -286,11 +286,18 @@ def _through_bore(env: CheckEnv, req) -> tuple[bool | None, str, dict]:
         if not math.isfinite(offset):
             continue
         error = diameter - req.diameter
+        # A concave corner or an unrelated recess is not a misplaced hole.
+        # Outside the target position only retain plausible matches for a
+        # diagnostic. These can never satisfy the positional check.
+        if offset > req.position_tolerance + 1e-9 and (
+                abs(error) > req.tolerance + 1e-9 or hi <= start or lo >= end):
+            continue
         candidates.append(((max(0., offset - req.position_tolerance), hi <= start or lo >= end,
                             abs(error), offset), position, diameter, offset, error))
     if not candidates:
-        return False, (f"no inward cylindrical wall for {label}. Cut a {req.diameter:g} mm "
-                       "round hole through the part along the requested axis"), data
+        return False, (f"no matching straight cylindrical wall for {label} "
+                       f"({req.diameter:g} mm diameter). Check the axis and straight section. "
+                       "A thread or an open groove alone cannot verify a round through hole"), data
 
     _, position, diameter, offset, error = min(candidates, key=lambda c: c[0])
     data.update(measured_center=position.tolist(), measured_diameter=diameter,
@@ -299,8 +306,9 @@ def _through_bore(env: CheckEnv, req) -> tuple[bool | None, str, dict]:
         delta = center - position
         move = ", ".join(f"{letter} {v:+.6g}" for letter, v in zip("XYZ", delta, strict=True)
                          if abs(v) > 1e-10)
-        return False, (f"{label} is offset by {offset:.6g} mm (allowed "
-                       f"{req.position_tolerance:g} mm). Move the bore {move} mm"), data
+        return False, (f"{label} has no matching axis within {req.position_tolerance:g} mm. "
+                       f"The nearest matching wall is offset by {offset:.6g} mm. "
+                       f"If this is the intended hole, shift it {move} mm"), data
     if abs(error) > req.tolerance + 1e-9:
         return False, (f"{label} measures {diameter:.6g} mm across (error {error:+.6g} mm). "
                        f"Cut {req.diameter:g} mm diameter within ±{req.tolerance:g} mm"), data
@@ -416,22 +424,37 @@ def _cylinder_min(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     box = shape.bounding_box()
     lo, hi = box.min, box.max
     what = f"the pocket in '{part.name}' ({d:g} mm diameter, {h:g} mm deep)"
-    if (x - radius < lo.X or x + radius > hi.X or
-            y - radius < lo.Y or y + radius > hi.Y or
-            z < lo.Z or z + h - eps > hi.Z):
-        return False, f"{what} extends outside the part at the stated floor centre", data
+    over = []
+    for axis, start, end, low, high in (
+        ("X", x - radius, x + radius, lo.X, hi.X),
+        ("Y", y - radius, y + radius, lo.Y, hi.Y),
+        ("Z", z, z + h - eps, lo.Z, hi.Z),
+    ):
+        if start < low or end > high:
+            over.append(f"{axis} bounds {low:.5g}..{high:.5g} mm")
+    if over:
+        return False, (f"{what} extends outside the part at ({x:g}, {y:g}, {z:g}) mm. "
+                       f"Check {', '.join(over)}"), data
 
     # The complete path, not just the final position. Even a lip well above
     # the stated depth must let the disc pass.
     path = Solid.make_cylinder(radius, hi.Z - z + 1, Plane((x, y, z + eps)))
-    if _pocket_solids(path, shape, common=True):
-        return False, f"{what} is too narrow or blocked on the way in from above", data
+    obstacles = _pocket_solids(path, shape, common=True)
+    if obstacles:
+        hit = max(obstacles, key=lambda s: abs(s.volume)).bounding_box()
+        data["obstruction_bounds"] = [list(hit.min), list(hit.max)]
+        return False, (f"{what} is too narrow or blocked on the way in from above. "
+                       f"Check material at Z {hit.min.Z:.5g}..{hit.max.Z:.5g} mm"), data
 
     # A thin disc just below the floor must be wholly material. A ring alone,
     # a lower shelf somewhere below or a single contact point cannot support it.
     floor = Solid.make_cylinder(radius, eps, Plane((x, y, z - 2 * eps)))
-    if _pocket_solids(floor, shape, common=False):
-        return False, f"{what} lacks a solid floor under the full disc at z={z:g} mm", data
+    gaps = _pocket_solids(floor, shape, common=False)
+    if gaps:
+        gap = max(gaps, key=lambda s: abs(s.volume)).bounding_box()
+        data["missing_floor_bounds"] = [list(gap.min), list(gap.max)]
+        return False, (f"{what} lacks a solid floor under the full disc at z={z:g} mm. "
+                       f"Check X {gap.min.X:.5g}..{gap.max.X:.5g}, Y {gap.min.Y:.5g}..{gap.max.Y:.5g} mm"), data
 
     slab = Solid.make_box(box.size.X + 2, box.size.Y + 2, h - 2 * eps,
                           Plane((lo.X - 1, lo.Y - 1, z + eps)))

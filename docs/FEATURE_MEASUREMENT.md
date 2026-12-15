@@ -62,6 +62,11 @@ The contract row preserves the expected values and reports `measured_center`
 at the requested axial station, `measured_diameter`, `offset_mm` and
 `diameter_error_mm` when a candidate wall exists. The measured centre's axial
 coordinate is the evaluation plane. It does not locate the ends of a cut.
+An off-axis surface can supply a suggested adjustment only when its diameter
+is within tolerance and its axial span overlaps the requested straight run.
+This avoids treating an unrelated small groove as a shifted hole. Confirm
+the intended feature before applying an offset to a multi-hole part.
+
 On further checks the row reports `through`, `wall_complete`, and bounds for
 an obstruction or missing material when available. A missing field leaves
 that step unverified.

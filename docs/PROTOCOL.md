@@ -1222,7 +1222,11 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   bounds. A narrow opening, an internal rib, a hole through the floor or a break in the
   rim fails. A square pocket that holds the cylinder qualifies. Use `cavity_min` for a
   rectangular object. This check concerns only the named open part. A separate lid,
-  friction and printer accuracy need their own verification.
+  friction and printer accuracy need their own verification. On failure, the
+  check reports the relevant part bounds or the location of the largest
+  obstruction (`obstruction_bounds`) or unsupported floor region
+  (`missing_floor_bounds`), when available. Each region is an XYZ bounding
+  box in assembled millimetres with the minimum corner first.
 
   The probe is inset 0.005 mm on each side and at the floor. The slab is inset
   0.005 mm at each end of the depth. The supporting layer extends from 0.005 to

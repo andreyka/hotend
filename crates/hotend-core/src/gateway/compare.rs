@@ -306,20 +306,21 @@ impl Gateway {
                 preserve: &preserve,
                 targeted: true,
             };
-            let candidate = async |i: usize| {
+            let edits = |i: usize| {
                 if candidates[i].get("code").is_some() {
                     return Err(invalid());
                 }
-                let edit = serde_json::from_value(
-                    json!({"version":number,"edits":candidates[i]["edits"]}),
-                )
-                .map_err(|_| invalid())?;
-                self.modeler.feature_candidate(&scope, p, chat, edit).await
+                serde_json::from_value(candidates[i]["edits"].clone()).map_err(|_| invalid())
             };
-            let ((a, _), (b, _)) =
-                tokio::try_join!(Box::pin(candidate(0)), Box::pin(candidate(1)))?;
             self.modeler
-                .preview_pair(&scope, p, chat, [&a, &b], Some(base), &session.design)
+                .preview_feature_pair(
+                    &scope,
+                    p,
+                    chat,
+                    base,
+                    [edits(0)?, edits(1)?],
+                    &session.design,
+                )
                 .await?
         } else {
             if args.get("preserve_parts").is_some()

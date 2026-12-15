@@ -43,6 +43,9 @@ fn params(out: &mut String, values: &BTreeMap<String, f64>, specs: &BTreeMap<Str
             if let (Some(min), Some(max)) = (spec.min, spec.max) {
                 let _ = write!(out, " [{}..{}]", num(min), num(max));
             }
+            if *value != spec.default {
+                let _ = write!(out, " (active override, keep default {})", spec.default);
+            }
         }
         out.push(';');
     }
@@ -1895,7 +1898,7 @@ mod tests {
             })),
         };
         let text = build_report(&report, None);
-        assert!(text.contains("parameters: cable=8 mm [2..15];"));
+        assert!(text.contains("parameters: cable=8 mm [2..15] (active override, keep default 6);"));
         assert!(text.contains(
             "\nInput sources (declared): guessed offset, radius | measured cable | style wall\n"
         ));

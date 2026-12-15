@@ -49,10 +49,18 @@ fn a_new_brief_can_use_estimates_without_overwriting_a_working_path_with_a_known
         let mut old = tray(kind, "guessed");
         old.param_specs.get_mut("width").unwrap().provenance = "guessed".into();
         old.checks[0].status = CheckStatus::Warn;
-        let blocked = change(&old, json!({"met":false}));
+        let mut blocked = change(&old, json!({"met":false}));
+        blocked.checks[0].message = format!(
+            "{}\nblocked at z=49.5 mm\n{}",
+            "x".repeat(130),
+            "y".repeat(500)
+        );
         let failure = check(1, &old, &blocked, None, Some(&brief)).unwrap_err();
         assert_eq!(failure.code(), "design_conflict");
         assert!(failure.to_string().contains("room"));
+        assert!(failure.to_string().contains("blocked at z=49.5 mm"));
+        assert!(!failure.to_string().contains('\n'));
+        assert!(!failure.to_string().contains(&"y".repeat(290)));
         let unknown = change(&old, json!({"met":null}));
         check(1, &old, &unknown, None, Some(&brief)).unwrap();
         check(1, &old, &blocked, Some("width"), Some(&brief)).unwrap();
@@ -463,12 +471,28 @@ fn dimension_rules_survive_rewrites_and_need_fresh_named_maker_permission() {
     let mut narrower = slider.clone();
     narrower.param_specs.get_mut("width").unwrap().min = Some(43.);
     rejects(&slider, &narrower);
+    let mut linked = slider.clone();
+    let mut other = linked.checks[0].clone();
+    other.data["law"] = json!("depth");
+    linked.checks.push(other);
+    let reason = validate(4, &linked, &narrower, None)
+        .unwrap_err()
+        .to_string();
+    assert!(reason.contains(r#""room" (restore "width" to 40..55"#));
+    assert!(reason.contains(r#""depth" (restore missing rule)"#));
+    assert!(!reason.contains("ask the maker"));
     let mut removed = old.clone();
     removed.checks.clear();
     let weaker = change(&old, json!({}));
     validate(4, &old, &old, None).unwrap();
     rejects(&old, &removed);
     rejects(&old, &weaker);
+    assert!(
+        validate(4, &old, &weaker, None)
+            .unwrap_err()
+            .to_string()
+            .contains("original formula")
+    );
     let edit = |new: &EngineResult, msg: &str| {
         let turn = DesignTurn::for_maker(msg).with_pending(vec!["remove law room".into()]);
         check(4, &old, new, None, Some(&turn))

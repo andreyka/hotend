@@ -6,6 +6,11 @@ the dimension rules in Proof. A warning includes an example of a slider setting
 that fails. A rejected edit leaves the current version intact. Review a proposed
 setting in Sizes and rebuild before relying on it.
 
+Start with a working model. Derive a simple offset such as the thickness
+of a floor directly in the script. Use a rule when a relationship needs to
+survive edits, such as the minimum clearance across two adjustable parts.
+Label an estimated device size as guessed so it can be replaced later.
+
 To compare possible settings before saving, ask Hotend to
 [plan the design](DESIGN_PLANNING.md). The installed `read_docs` query
 `dimension rules` finds a working divider tray. This smaller worker example uses
@@ -113,7 +118,12 @@ setting. The worker records `range_scope` as `exact_arithmetic` and, for rules
 using derived values, reports `cad_inputs_met` with `cad_inputs_scope` set to
 `nominal`.
 
-When a setting fails, a local Z3 solver checks the rules together. It prefers
+The worker checks the current settings with exact arithmetic. Sometimes one
+bound settles the question. For example, if the widest allowed tray meets
+every rule, there is no need to search for a wider one. The worker also
+recognizes a contradiction that no editable input affects. For a joint
+search, such as trading width against wall thickness, it loads Z3 locally.
+The solver prefers
 fewer changed sliders. For ties, it minimizes the sum of the fractions of
 slider travel used, then the largest individual fraction. Moving 0.5 mm on
 a 4 mm range uses less travel than moving 5 mm on a 10 mm range.

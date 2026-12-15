@@ -151,7 +151,7 @@ def test_a_guessed_size_gets_the_widest_range_the_design_survives() -> None:
     for rule in (
         "Declare `min` and `max` only as wide as the design survives",
         ("A guessed size gets the widest range the design survives, because the true value is "
-         "unknown; never a narrow band around the guess."),
+         "unknown. Never use a narrow band around the guess."),
     ):
         assert rule in text, rule
 
@@ -268,7 +268,13 @@ def test_the_working_rules_are_all_there() -> None:
         "A build whose status is `ok` ends with Hotend's standard views",
         "A `skipped` check proved nothing",
         "at most about six sliders",
-        "narrow the declared range where a check fails",
+        "Only for unprotected choices, narrow the declared range where a check fails",
+        "Use ctx.thing and its pocket for the whole object in its intended pose.",
+        "For a stand check loaded stability too.",
+        "Derive simple offsets directly in code.",
+        "Saved rules protect formulas, inputs and style ranges.",
+        "Resolve your own estimates without asking.",
+        "Apply new measurements, dependent requirements and geometry in one edit.",
         'Say "checked", never "guaranteed"',
         # the print-preparation summary is read and acted on
         "Read all of its answer",

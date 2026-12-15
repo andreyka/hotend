@@ -4,7 +4,7 @@ build's material family and each need as far as a check reads it (grips from a h
 requirement's row, removable from the pocket's row; the others not checked). A script without
 `USE` builds as it did; one whose needs contradict its pockets is a model error.
 
-Invented shapes, the invented sample_phone and the device_stand and device_case recipes only."""
+Invented shapes, the invented sample_phone and the cable_slot and device_case recipes only."""
 
 from __future__ import annotations
 
@@ -89,9 +89,9 @@ def jobs(tmp_path_factory):
     job = prepare_job(root / "holds", request("PLA"))
     (job / "model.py").write_text(tray({**USE, "holds": "nothing_here"}), encoding="utf-8")
     specs["holds"] = (job, False)
-    job = prepare_job(root / "stand", request("PLA"))
-    shutil.copy(RECIPES / "device_stand.py", job / "model.py")
-    specs["stand"] = (job, False)
+    job = prepare_job(root / "cable_slot", request("PLA"))
+    shutil.copy(RECIPES / "cable_slot.py", job / "model.py")
+    specs["cable_slot"] = (job, False)
     # Grips and a loose pocket for `holds`; a loose pocket for another.
     job = prepare_job(root / "grips_loose", request("PLA"))
     (job / "model.py").write_text(tray(USE, pocket="loose"), encoding="utf-8")
@@ -166,7 +166,7 @@ def test_holds_names_what_the_build_used(jobs):
 def test_a_script_without_use_builds_as_before(jobs):
     """An old recipe without USE builds ok, with no brief and no row about it: its
     warnings are the one it always had (the loose gap no card proves)."""
-    result = jobs["stand"].result
+    result = jobs["cable_slot"].result
     assert result["status"] == "ok", result.get("error")
     assert "use_brief" not in result
     warns = [(c["id"], c["data"].get("kind", "")) for c in result["checks"]

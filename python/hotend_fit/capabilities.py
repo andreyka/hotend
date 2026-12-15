@@ -34,8 +34,8 @@ def reference_objects() -> dict:
     check proves the room is free all round and that the thing goes in and out along the
     pocket's `direction`; name a lid in `removable`. The reference is shown as a ghost in
     the viewer and is never exported or printed. State it in CONTRACT as kind
-    `reference_fit`. The result's `questions` ask about the file's size and a guessed
-    room: pass them on. Returns the pocket shapes and fits.
+    `reference_fit`. Disclose guessed sizes and offer optional checks without pausing.
+    Returns the pocket shapes and fits.
     """
     from .reference import POCKET_FITS, SHAPES
 
@@ -83,8 +83,8 @@ def declared_things() -> dict:
         pocket = phone.reference.pocket("hold", ctx=ctx, name="phone")
 
     Each size is a parameter NAME: its provenance (measured, guessed, web with its note, or
-    standard) is the size's standing and its question. These sizes do not count against the
-    few sliders. `edge_radius=None` leaves the edge rounding unknown (asked for, never zero).
+    standard) records the source. Estimate missing sizes and keep them editable. They do not
+    count against the few sliders. `edge_radius=None` means unknown rounding, never zero.
     The thing is a component: its pockets are checked by reference_fit, and the check rebuilds
     it from the same parameters. Returns the sizes and their bounds in mm.
     """

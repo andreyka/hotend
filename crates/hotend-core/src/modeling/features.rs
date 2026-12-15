@@ -3,8 +3,8 @@
 use std::collections::VecDeque;
 
 use super::{
-    BuildReport, DesignTurn, EngineLimits, EngineRequest, EngineResult, JobFile, JobScope,
-    MAX_CODE_BYTES, Modeler, ModelingError, Mutex, Version, sha256_hex, turn,
+    BuildReport, DesignTurn, EngineLimits, EngineRequest, EngineResult, JobFile, JobScope, Modeler,
+    ModelingError, Mutex, Version, sha256_hex, turn,
 };
 use crate::engine::{CheckSeverity, CheckStatus, FeatureChange, FeatureIndex, FeaturesRequest};
 use serde::Deserialize;
@@ -124,7 +124,7 @@ pub(crate) struct EditRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Replacement {
+pub(crate) struct Replacement {
     kind: String,
     name: String,
     replacement: Option<String>,
@@ -134,25 +134,30 @@ fn invalid(why: &str) -> ModelingError {
     ModelingError::Invalid(why.into())
 }
 
+/// Read and verify the immutable script once. Every worker response is still
+/// checked against this version's digest and its exact source bytes.
+struct Source {
+    version: Version,
+    code: String,
+}
+
 impl Modeler {
-    fn feature_source(&self, version: &Version) -> Result<String, ModelingError> {
-        let code = self.read_code(version)?;
-        if code.len() > MAX_CODE_BYTES || sha256_hex(code.as_bytes()) != version.code_sha256 {
-            return Err(invalid("Stored source does not match its version."));
-        }
-        Ok(code)
+    fn feature_source(&self, version: Version) -> Result<Source, ModelingError> {
+        let code = self.read_code(&version)?;
+        Ok(Source { version, code })
     }
 
     async fn indexed_source(
         &self,
         scope: &JobScope,
-        code: &str,
+        source: &Source,
         edits: Vec<FeatureChange>,
         restore: Option<String>,
     ) -> Result<FeatureIndex, ModelingError> {
-        let hash = sha256_hex(code.as_bytes());
+        let code = &source.code;
+        let hash = source.version.code_sha256.as_str();
         let editing = !edits.is_empty();
-        if !editing && let Some(index) = self.feature_cache.lookup(&hash) {
+        if !editing && let Some(index) = self.feature_cache.lookup(hash) {
             return Ok(index);
         }
         let mut inputs = vec![("model.py", JobFile::Bytes(code.as_bytes().to_vec()))];
@@ -192,38 +197,65 @@ impl Modeler {
         Ok(*index)
     }
 
+    async fn indexed_version(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        chat_id: &str,
+        base: Option<Base<'_>>,
+    ) -> Result<(Source, FeatureIndex), ModelingError> {
+        let version = self.current_version(project_id, chat_id)?;
+        if let Some(base) = base {
+            base.verify(Some(version.number))?;
+        }
+        let source = self.feature_source(version)?;
+        let index = self.indexed_source(scope, &source, vec![], None).await?;
+        Ok((source, index))
+    }
+
     pub(crate) async fn feature_index(
         &self,
         scope: &JobScope,
         project_id: &str,
         chat_id: &str,
     ) -> Result<(Version, FeatureIndex), ModelingError> {
-        let version = self.current_version(project_id, chat_id)?;
-        let index = self
-            .indexed_source(scope, &self.feature_source(&version)?, vec![], None)
+        let (source, index) = self
+            .indexed_version(scope, project_id, chat_id, None)
             .await?;
-        Ok((version, index))
+        Ok((source.version, index))
     }
 
-    pub(crate) async fn feature_candidate(
+    /// Index the checked base once before launching independent patch jobs.
+    /// The preview rechecks the base under the project lock.
+    pub(crate) async fn preview_feature_pair(
         &self,
         scope: &JobScope,
         project_id: &str,
         chat_id: &str,
-        edit: EditRequest,
+        base: Base<'_>,
+        [left, right]: [Vec<Replacement>; 2],
+        design: &DesignTurn,
+    ) -> Result<[super::preview::Candidate; 2], ModelingError> {
+        let (source, index) = self
+            .indexed_version(scope, project_id, chat_id, Some(base))
+            .await?;
+        let patch = |edits| Box::pin(self.feature_candidate(scope, &source, &index, edits, None));
+        let ((a, _), (b, _)) = tokio::try_join!(patch(left), patch(right))?;
+        self.preview_pair(scope, project_id, chat_id, [&a, &b], Some(base), design)
+            .await
+    }
+
+    async fn feature_candidate(
+        &self,
+        scope: &JobScope,
+        source: &Source,
+        index: &FeatureIndex,
+        edits: Vec<Replacement>,
+        restore: Option<String>,
     ) -> Result<(String, String), ModelingError> {
-        let base = Base {
-            number: edit.version,
-            preserve: &edit.preserve_parts,
-            targeted: true,
-        };
-        let version = self.current_version(project_id, chat_id)?;
-        base.verify(Some(version.number))?;
-        let code = self.feature_source(&version)?;
-        let index = self.indexed_source(scope, &code, vec![], None).await?;
         let mut changes = Vec::new();
         let mut names = Vec::new();
-        for r in edit.edits {
+        for r in edits {
             let item = index
                 .items
                 .iter()
@@ -242,7 +274,7 @@ impl Modeler {
                     }
                     value
                 }
-                None if edit.restore_from.is_some() => Value::Null,
+                None if restore.is_some() => Value::Null,
                 None => return Err(invalid("Supply a replacement or restore_from.")),
             };
             names.push(format!("{} {}", r.kind, r.name));
@@ -253,28 +285,52 @@ impl Modeler {
                 value,
             });
         }
+        let candidate = self
+            .indexed_source(scope, source, changes, restore)
+            .await?
+            .code
+            .ok_or_else(|| invalid("The edit produced no model."))?;
+        if source.code == candidate {
+            return Err(invalid("The feature edit changes nothing."));
+        }
+        Ok((candidate, names.join(", ")))
+    }
+
+    pub(crate) async fn edit_features(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        chat_id: &str,
+        edit: EditRequest,
+        design: &DesignTurn,
+    ) -> Result<BuildReport, ModelingError> {
+        let base = Base {
+            number: edit.version,
+            preserve: &edit.preserve_parts,
+            targeted: true,
+        };
+        let (source, index) = self
+            .indexed_version(scope, project_id, chat_id, Some(base))
+            .await?;
         let restore = if let Some(n) = edit.restore_from {
-            if !changes.iter().any(|c| c.value.is_null())
-                || n >= version.number
+            if !edit.edits.iter().any(|item| item.replacement.is_none())
+                || n >= edit.version
                 || !self.store.chat_line(project_id, chat_id)?.contains(&n)
             {
                 return Err(invalid(
                     "Restore an omitted replacement from an earlier version on this chat's line.",
                 ));
             }
-            Some(self.feature_source(&self.store.version(project_id, n)?)?)
+            Some(
+                self.feature_source(self.store.version(project_id, n)?)?
+                    .code,
+            )
         } else {
             None
         };
-        let candidate = self
-            .indexed_source(scope, &code, changes, restore)
-            .await?
-            .code
-            .ok_or_else(|| invalid("The edit produced no model."))?;
-        if code == candidate {
-            return Err(invalid("The feature edit changes nothing."));
-        }
-        let mut note = names.join(", ");
+        let (candidate, mut note) = self
+            .feature_candidate(scope, &source, &index, edit.edits, restore)
+            .await?;
         if let Some(n) = edit.restore_from {
             note.push_str(&format!(" (restore from v{n})"));
         }
@@ -283,26 +339,6 @@ impl Modeler {
             note.push_str(&edit.note);
         }
         let note = crate::util::truncate(&note, 450);
-        Ok((candidate, note))
-    }
-
-    pub(crate) async fn edit_features(
-        &self,
-        scope: &JobScope,
-        project_id: &str,
-        chat_id: &str,
-        mut edit: EditRequest,
-        design: &DesignTurn,
-    ) -> Result<BuildReport, ModelingError> {
-        let preserve = std::mem::take(&mut edit.preserve_parts);
-        let base = Base {
-            number: edit.version,
-            preserve: &preserve,
-            targeted: true,
-        };
-        let (candidate, note) = self
-            .feature_candidate(scope, project_id, chat_id, edit)
-            .await?;
         self.build_version_as(
             scope,
             project_id,

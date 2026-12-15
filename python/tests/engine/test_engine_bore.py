@@ -105,6 +105,23 @@ def test_diameter_is_independent_of_position_tolerance(diameter, expected):
         assert str(diameter) in row.message and "4.5 mm" in row.message
 
 
+def test_unrelated_flutes_and_recesses_do_not_supply_a_bore_correction():
+    block = Box(36, 24, 8)
+    fluted = block - Pos(9, 12, 0) * Cylinder(1, 10)
+    recess = block - Pos(7, 0, 3.5) * Cylinder(2.25, 1.5)
+    for solid in (fluted, recess):
+        row = check(solid, length=4)
+        assert row.status == "fail" and row.data["met"] is False
+        assert "no matching straight cylindrical wall" in row.message
+        assert "measured_center" not in row.data and "offset_mm" not in row.data
+
+    # A distant but real shifted hole must not be hidden by a nearer,
+    # off-axis pilot hole of another diameter.
+    row = check(plate(2) - Pos(9, 0, 0) * Cylinder(.5, 10))
+    assert row.status == "fail" and row.data["offset_mm"] == pytest.approx(6)
+    assert row.data["measured_center"] == [2, 0, 0]
+
+
 def test_a_blind_hole_and_a_hidden_web_block_the_full_path():
     blind = Box(36, 24, 6) - Pos(8, 0, 1.1) * Cylinder(2.25, 6)
     bridge = plate() + Pos(8, 0, 2.73) * Box(7, .4, .02)

@@ -21,8 +21,9 @@ _MODEL = (
 )
 _CONFLICT = (
     "Hotend rejected the latest edit. The previous version remains current. Restore the "
-    "protected requirement and measured inputs identified by the gateway. Change the "
-    "geometry to meet them, keeping all unrelated features intact."
+    "protected requirement and inputs identified by the gateway. Keep saved rules, slider "
+    "bounds and active values. Apply linked fixes together. Resolve your own estimates "
+    "without asking the maker to change a rule or supply measurements."
 )
 _FOLLOW_UP = (
     " Work only within the maker's request. Never weaken a check or invent a measurement. "

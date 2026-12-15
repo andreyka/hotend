@@ -162,7 +162,8 @@ def test_the_report_says_what_was_sampled():
     assert report["skipped_checks"] == ["fit_pairs", "parts_do_not_intersect"]
     assert report["fits"] == {"declared": False, "proven": False, "unproven_settings": 0,
                               "example": None}
-    assert "declares no fits" in report["message"]
+    assert "No printed fit pairs were checked." in report["message"]
+    assert "declares no fits" not in report["message"]
 
 
 def test_the_same_seed_gives_the_same_report_and_another_seed_other_samples():
@@ -233,7 +234,7 @@ def test_corners_are_capped_counts_stay_whole_and_build_errors_are_failures(tmp_
     assert not (high == 4 and report["passed_ranges"]["d"][1] > 2.5)
     assert_no_failing_setting_in_the_reported_ranges(report)
     assert report["checks"] == ["valid_solid", "fits_build_volume"]
-    assert report["fits"]["proven"] is False and "fits were not checked" in report["message"]
+    assert report["fits"]["proven"] is False and "fit pairs were not checked" in report["message"]
     # Only the two parameters that are involved were looked at for a cut: a, b and c, which
     # have nothing to do with the failure, keep their whole range.
     assert set(report["clamped"]) <= {"d", "holes"} and report["clamped"]
