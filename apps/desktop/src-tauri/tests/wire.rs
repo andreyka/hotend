@@ -226,16 +226,34 @@ fn arg<W: Serialize>(mirror: W) -> Value {
 
 /// A result with every field the engine may write (generated and kept current by the core's
 /// `engine_result_contract` test), so a field the core accepts and the mirror does not know
-/// is noticed without a build that produces it. The report of a `sweep` is the one part
-/// that never reaches the window: it is the answer to a tool of the assistant.
+/// is noticed without a build that produces it. Sweep samples and candidate
+/// feature edits are private tool results. The job reader rejects a feature
+/// payload on a build before a version or its desktop response can exist.
 #[test]
 fn the_mirror_of_the_engine_s_result_has_every_field_of_it() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../crates/hotend-core/tests/fixtures/engine_result_example.json");
     let mut example: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert!(example.as_object_mut().unwrap().remove("sweep").is_some());
+    for field in ["sweep", "features"] {
+        assert!(
+            example.as_object_mut().unwrap().remove(field).is_some(),
+            "{field}"
+        );
+    }
     let typed: hotend_core::EngineResult = serde_json::from_value(example).unwrap();
     same_through::<w::EngineResult>("the example", &serde_json::to_value(typed).unwrap());
+}
+
+#[test]
+fn review_quota_notice_round_trips_in_the_desktop_summary() {
+    for fix_provider_quota in [false, true] {
+        let summary = hotend_core::review_cycle::Summary {
+            end: "fix_failed".to_owned(),
+            fix_provider_quota,
+            ..Default::default()
+        };
+        same_through::<w::CycleSummary>("review limit", &serde_json::to_value(summary).unwrap());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -389,8 +389,7 @@ impl Core {
             .as_ref()
             .and_then(|detail| detail.result.use_brief.as_deref());
         let mut summary = state.summary;
-        summary.end = end.code().to_owned();
-        summary.sentence = end.sentence();
+        summary.set_end(&end);
         summary.to = inner
             .modeler
             .current_version(&new.project_id, &new.chat_id)
@@ -866,6 +865,13 @@ impl Core {
                 stop_reason: StopReason::Cancelled,
                 ..
             }) => Fixed::Stopped,
+            Some(RunEvent::Finished {
+                stop_reason: StopReason::Error,
+                error: Some(error),
+            }) if cycle::quota_refusal(&error) => {
+                state.summary.fix_provider_quota = true;
+                Fixed::Failed
+            }
             Some(RunEvent::Finished { .. }) if cut => Fixed::Cut,
             Some(RunEvent::Finished {
                 stop_reason: StopReason::Budget,

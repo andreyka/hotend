@@ -3066,6 +3066,9 @@ pub struct CycleSummary {
     /// Why it ended, as a code and as the sentence to show.
     pub end: String,
     pub sentence: String,
+    /// The provider stopped an automatic correction at its usage limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fix_provider_quota: bool,
     /// The version it started with and the one the chat has at its end.
     pub from: u32,
     pub to: u32,

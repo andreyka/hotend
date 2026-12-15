@@ -154,6 +154,9 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
         eprintln!("HOTEND_ANSWER_CUT=1");
     }
     if let Some(summary) = &outcome.review {
+        if summary["reason"] == "provider_quota" {
+            eprintln!("{}", hotend_core::review_cycle::FIX_PROVIDER_QUOTA);
+        }
         eprintln!("HOTEND_REVIEW_JSON={summary}");
     }
     match outcome.end {
@@ -305,7 +308,7 @@ async fn stream(
     })
 }
 
-/// Emit counts only. The maker can read the actual doubts in their project.
+/// Emit counts and known status codes only. The maker can read the actual doubts in their project.
 fn review_json(
     step: Option<&hotend_core::review_cycle::Step>,
 ) -> Result<serde_json::Value, CliError> {
@@ -321,6 +324,9 @@ fn review_json(
                 "input_tokens":summary.input_tokens,"output_tokens":summary.output_tokens,
                 "open": summary.open.len(), "questions":summary.questions.len()
             });
+            if summary.fix_provider_quota {
+                value["reason"] = json!("provider_quota");
+            }
             if let Some(cents) = summary.cents {
                 value["cents"] = json!(cents);
             }
@@ -336,6 +342,22 @@ mod tests {
     use super::*;
     use hotend_core::review_cycle::{Step, Summary, Waits};
     use serde_json::json;
+
+    #[test]
+    fn quota_failure_reports_only_the_code() {
+        let step = Step::Ended {
+            summary: Box::new(Summary {
+                end: "fix_failed".into(),
+                sentence: "private".into(),
+                fix_provider_quota: true,
+                ..Summary::default()
+            }),
+        };
+        let record = review_json(Some(&step)).unwrap();
+        assert_eq!(record["end"], "fix_failed");
+        assert_eq!(record["reason"], "provider_quota");
+        assert!(!record.to_string().contains("private"));
+    }
 
     #[test]
     fn the_review_record_reports_usage_without_the_makers_or_reviewers_words() {

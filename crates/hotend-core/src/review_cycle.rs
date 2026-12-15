@@ -36,6 +36,9 @@ pub const STOP_WAIT: Duration = Duration::from_secs(20);
 /// The most answers of the designer to a reviewer that may start on one installation in 24
 /// hours; a review counts against [`review::REVIEWS_PER_DAY`].
 pub const FIX_RUNS_PER_DAY: usize = 45;
+/// Fixed wording for the chat and CLI. Never include the provider's response.
+pub const FIX_PROVIDER_QUOTA: &str = "The AI provider stopped the automatic correction at its \
+                                      usage limit. Check your provider's usage settings.";
 /// The audit kind of a cycle: its entries have the cycle's id as their run, `started` first
 /// and the [`End`]'s code last.
 pub const CYCLE_KIND: &str = "review_cycle";
@@ -500,12 +503,24 @@ pub fn fails(checks: &[CheckResult]) -> bool {
     checks.iter().any(|check| check.status == CheckStatus::Fail)
 }
 
+/// agent.run has no structured refusal status. Only trust the known prefix
+/// from runner.model_error_text. Never copy the provider's text into a summary.
+pub(crate) fn quota_refusal(error: &str) -> bool {
+    error.starts_with(
+        "The AI provider answered with an error (HTTP 400): \
+                       You have reached your specified API usage limits.",
+    )
+}
+
 /// What a cycle did, for the maker and the audit.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     /// [`End::code`] and [`End::sentence`].
     pub end: String,
     pub sentence: String,
+    /// A correction reached the provider's usage limit. Independent of any rollback.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fix_provider_quota: bool,
     /// The version the cycle started with, and the one the chat has at its end.
     pub from: u32,
     pub to: u32,
@@ -536,6 +551,15 @@ pub struct Summary {
 }
 
 impl Summary {
+    pub(crate) fn set_end(&mut self, end: &End) {
+        self.end = end.code().to_owned();
+        self.sentence = match (self.fix_provider_quota, end) {
+            (true, End::FixFailed) => FIX_PROVIDER_QUOTA.to_owned(),
+            (true, _) => format!("{} {FIX_PROVIDER_QUOTA}", end.sentence()),
+            _ => end.sentence(),
+        };
+    }
+
     /// The summary as the chat shows and keeps it.
     pub fn text(&self) -> String {
         let count = |n: u32, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });

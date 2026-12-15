@@ -683,6 +683,8 @@ export type CycleSummary = {
 	/**  Why it ended, as a code and as the sentence to show. */
 	end: string,
 	sentence: string,
+	/**  The provider stopped an automatic correction at its usage limit. */
+	fix_provider_quota?: boolean,
 	/**  The version it started with and the one the chat has at its end. */
 	from: number,
 	to: number,

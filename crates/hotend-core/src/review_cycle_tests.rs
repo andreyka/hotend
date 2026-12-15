@@ -239,10 +239,39 @@ fn no_end_approves_the_part() {
 }
 
 #[test]
+fn quota_failure_during_a_fix_is_specific_and_keeps_provider_text_private() {
+    let error = "The AI provider answered with an error (HTTP 400): You have reached your \
+                 specified API usage limits. Private https://example.com/sk-secret";
+    let mut summary = Summary {
+        fix_provider_quota: quota_refusal(error),
+        ..Summary::default()
+    };
+    summary.set_end(&End::FixFailed);
+    assert_eq!(summary.end, "fix_failed");
+    assert_eq!(summary.sentence, FIX_PROVIDER_QUOTA);
+    assert!(!json!(summary).to_string().contains("Private"));
+    assert!(!quota_refusal(
+        "The AI provider answered with an error (HTTP 400): Invalid request."
+    ));
+    assert!(!quota_refusal(&format!("Model output: {error}")));
+
+    let rollback = End::Worse {
+        says: "Thin wall".into(),
+        dropped: 2,
+        back_to: 1,
+    };
+    summary.set_end(&rollback);
+    assert_eq!(summary.end, "worse");
+    assert!(summary.sentence.starts_with(&rollback.sentence()));
+    assert!(summary.sentence.ends_with(FIX_PROVIDER_QUOTA));
+}
+
+#[test]
 fn the_summary_says_what_was_done_and_what_is_left() {
     let summary = Summary {
         end: "round_limit".to_owned(),
         sentence: End::RoundLimit(2).sentence(),
+        fix_provider_quota: false,
         from: 3,
         to: 5,
         reviews: 3,

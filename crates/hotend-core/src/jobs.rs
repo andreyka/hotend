@@ -1546,6 +1546,25 @@ mod tests {
     }
 
     #[test]
+    fn only_a_feature_job_can_return_candidate_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("result.json");
+        for op in ["features", "build"] {
+            let response = serde_json::json!({
+                "protocol":0, "op":op, "status":"ok",
+                "features":{"source_sha256":"a".repeat(64), "items":[], "code":"x = 1"}
+            });
+            std::fs::write(&path, response.to_string()).unwrap();
+            let result = read_result(tmp.path(), op);
+            if op == "features" {
+                assert!(result.unwrap().features.is_some());
+            } else {
+                assert_eq!(result.unwrap_err().code(), "malformed_result");
+            }
+        }
+    }
+
+    #[test]
     fn a_missing_oversized_or_malformed_result_is_a_typed_error() {
         let tmp = tempfile::tempdir().unwrap();
         let missing = read_result(tmp.path(), "build").unwrap_err();
