@@ -148,6 +148,23 @@
     ],
     "total_contact_mm2": 100.0
   },
+  "features": {
+    "code": "lid",
+    "items": [
+      {
+        "dependencies": [
+          "lid"
+        ],
+        "end": 1,
+        "kind": "function",
+        "name": "lid",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "signature": "lid(p)",
+        "start": 0
+      }
+    ],
+    "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
   "gauges": [
     {
       "args": {

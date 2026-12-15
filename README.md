@@ -101,6 +101,17 @@ Estimated dimensions can be wrong. A small test piece can help check an uncertai
 fit before using more filament. Failed geometry checks, incompatible printer
 settings and final print confirmation still apply.
 
+## Changing just one feature
+
+In the development build, try “Add a shallow label recess to the lid and
+keep the box exactly as it is.” Hotend can compare two options, check the
+box against the original solid and save the chosen lid. You can leave the
+depth to Hotend. Ask to restore an earlier lid to keep other changes,
+such as your new box width. Use version history to see the change in 3D.
+
+See [how feature edits work](docs/MODULAR_DESIGN.md) for an example and
+the limits of the geometry check.
+
 ## Working with measurements
 
 In the development build, Prepare shows unresolved measurements and missed requirements

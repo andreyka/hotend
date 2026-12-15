@@ -283,21 +283,55 @@ impl Gateway {
         args: &Value,
         detail: &mut Value,
     ) -> Result<ToolOutcome, ModelingError> {
-        let code = |index: usize| {
-            args["candidates"][index]["code"]
-                .as_str()
-                .unwrap_or_default()
-        };
-        let pair = self
-            .modeler
-            .preview_pair(
-                &session.scope(),
-                &session.project_id,
-                &session.chat_id,
-                [code(0), code(1)],
-                &session.design,
+        use crate::modeling::features::Base;
+        let scope = session.scope();
+        let p = session.project_id.as_str();
+        let chat = session.chat_id.as_str();
+        let candidates = &args["candidates"];
+        let invalid = || {
+            ModelingError::Invalid(
+                "Give two complete scripts, or a version and two sets of edits with replacements."
+                    .into(),
             )
-            .await?;
+        };
+        let pair = if let Some(number) = args["version"].as_u64() {
+            let preserve: Vec<String> = args["preserve_parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.as_str().map(str::to_owned))
+                .collect();
+            let base = Base {
+                number: number as u32,
+                preserve: &preserve,
+                targeted: true,
+            };
+            let candidate = async |i: usize| {
+                if candidates[i].get("code").is_some() {
+                    return Err(invalid());
+                }
+                let edit = serde_json::from_value(
+                    json!({"version":number,"edits":candidates[i]["edits"]}),
+                )
+                .map_err(|_| invalid())?;
+                self.modeler.feature_candidate(&scope, p, chat, edit).await
+            };
+            let ((a, _), (b, _)) =
+                tokio::try_join!(Box::pin(candidate(0)), Box::pin(candidate(1)))?;
+            self.modeler
+                .preview_pair(&scope, p, chat, [&a, &b], Some(base), &session.design)
+                .await?
+        } else {
+            if args.get("preserve_parts").is_some()
+                || (0..2).any(|i| candidates[i].get("edits").is_some())
+            {
+                return Err(invalid());
+            }
+            let code = |i: usize| candidates[i]["code"].as_str().ok_or_else(invalid);
+            self.modeler
+                .preview_pair(&scope, p, chat, [code(0)?, code(1)?], None, &session.design)
+                .await?
+        };
         let scores = pair
             .each_ref()
             .map(|c| assess(&c.result, c.conflict.is_some()));
@@ -307,7 +341,7 @@ impl Gateway {
         detail["excluded"] = json!(scores.each_ref().map(|s| s.excluded));
         detail["preference"] = json!(decision);
         let mut out = ToolOutcome::text(format!(
-            "Comparison only. No version saved. {decision}\n{change}Compare questions first, then unresolved USE characteristics, then warnings. Verify both against the maker's brief. Cite a visible tradeoff for each design. Inspect openings, proportions, silhouette and seams against the brief before saving the choice with write_model_code. No slice or physical fit test."
+            "Comparison only. No version saved. {decision}\n{change}Compare questions first, then unresolved USE characteristics, then warnings. Verify both against the maker's brief. Cite a visible tradeoff for each design. Inspect openings, proportions, silhouette and seams against the brief before saving the choice with write_model_code or edit_features. No slice or physical fit test."
         ));
         for ((label, candidate), score) in ["A", "B"].into_iter().zip(&pair).zip(&scores) {
             let mut text = report(

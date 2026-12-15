@@ -10,33 +10,35 @@
 //!   Anything else leaves the project untouched.
 //! - Artefacts are stored under names the core chooses; a result that reports any other
 //!   path for them is refused.
-//! - Builds of one project never overlap.
+//! - Version builds are serialized per project. Read-only variants can run together.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::engine::{
-    Artifacts, BuildOrient, BuildRequest, CheckOptions, DocEntry, DocsRequest, EngineContext,
-    EngineLimits, EngineRequest, EngineResult, EngineStatus, ExportFormat, ExportRequest,
-    MeasureRequest, Outputs, Section, VIEW_NAMES, ViewsRequest,
+    BuildOrient, BuildRequest, CheckOptions, DocEntry, DocsRequest, EngineContext, EngineLimits,
+    EngineRequest, EngineResult, EngineStatus, ExportFormat, ExportRequest, MeasureRequest,
+    Outputs, Section, VIEW_NAMES, ViewsRequest,
 };
 use crate::jobs::{FinishedJob, JobError, JobFile, JobRunner, JobScope};
 use crate::paths::{DataDir, PathError};
 use crate::settings::{SETTINGS_KEY, Settings};
-use crate::store::{NewAudit, NewVersion, Store, StoreError, Version, VersionStatus};
+use crate::store::{Store, StoreError, Version};
 use crate::util::{is_model_name, sha256_hex};
 
 mod baseline;
 mod export;
+pub(crate) mod features;
 mod plan;
 pub(crate) mod planner;
 mod plates;
 mod preview;
 mod printability;
+mod publication;
 pub(crate) mod readback;
 pub mod summary_text;
 pub mod test_pieces;
@@ -266,8 +268,7 @@ impl BuiltFor {
 /// The outcome of a build that was meant to become a version.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BuildReport {
-    /// The new version; `None` when the model script failed (`result.status` is
-    /// `model_error` and `result.error` says why).
+    /// No version when the model failed or a targeted edit failed verification.
     pub version: Option<Version>,
     /// The engine's validated result.
     pub result: EngineResult,
@@ -358,6 +359,7 @@ pub struct Modeler {
     store: Arc<Store>,
     jobs: JobRunner,
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    feature_cache: features::IndexCache,
     /// The installed slicer, for the verdict's dry run of a plan's settings.
     slicer: SlicerHandle,
     verdict: VerdictOptions,
@@ -382,8 +384,8 @@ impl std::fmt::Debug for PrinterHandle {
 fn settings_check(
     settings: &Settings,
     print_settings: hotend_settings::PrintSettings,
-) -> crate::gateway::SettingsCheck {
-    crate::gateway::SettingsCheck {
+) -> crate::slicer::SettingsCheck {
+    crate::slicer::SettingsCheck {
         printer_id: settings.printer_id.clone(),
         slicer_executables: settings.slicer_executables.clone(),
         print_settings,
@@ -392,7 +394,7 @@ fn settings_check(
 
 /// The installed slicer of a [`Modeler`], if any.
 #[derive(Default)]
-struct SlicerHandle(std::sync::RwLock<Option<Arc<dyn crate::gateway::SliceBackend>>>);
+struct SlicerHandle(std::sync::RwLock<Option<Arc<dyn crate::slicer::SliceBackend>>>);
 
 impl std::fmt::Debug for SlicerHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -413,6 +415,7 @@ impl Modeler {
             store,
             jobs,
             locks: Mutex::new(HashMap::new()),
+            feature_cache: Default::default(),
             slicer: SlicerHandle::default(),
             verdict: VerdictOptions::default(),
             printer: PrinterHandle::default(),
@@ -441,12 +444,12 @@ impl Modeler {
         self
     }
 
-    /// Installs the slicer the build's verdict holds a plan's settings against.
-    pub fn set_slice_backend(&self, backend: Arc<dyn crate::gateway::SliceBackend>) {
+    /// One registration for print verdicts, plate slicing and project exports.
+    pub fn set_slice_backend(&self, backend: Arc<dyn crate::slicer::SliceBackend>) {
         *self.slicer.0.write().unwrap_or_else(|p| p.into_inner()) = Some(backend);
     }
 
-    fn slice_backend(&self) -> Option<Arc<dyn crate::gateway::SliceBackend>> {
+    pub(crate) fn slice_backend(&self) -> Option<Arc<dyn crate::slicer::SliceBackend>> {
         self.slicer
             .0
             .read()
@@ -753,7 +756,7 @@ impl Modeler {
         note: &str,
     ) -> Result<BuildReport, ModelingError> {
         self.build_version_as(
-            scope, project_id, chat_id, code, params, origin, note, false, None,
+            scope, project_id, chat_id, code, params, origin, note, false, None, None,
         )
         .await
     }
@@ -797,6 +800,7 @@ impl Modeler {
                 design,
                 parameter: None,
             }),
+            None,
         )
         .await
     }
@@ -862,6 +866,7 @@ impl Modeler {
         note: &str,
         require_use: bool,
         edit: Option<turn::Edit<'_>>,
+        base: Option<features::Base<'_>>,
     ) -> Result<BuildReport, ModelingError> {
         if code.len() > MAX_CODE_BYTES {
             return Err(ModelingError::Invalid(format!(
@@ -871,6 +876,9 @@ impl Modeler {
         let lock = self.project_lock(project_id);
         let _guard = lock.lock().await;
         let parent = self.store.chat(project_id, chat_id)?.current_version;
+        if let Some(base) = base {
+            base.verify(parent)?;
+        }
         let settings = self.settings()?;
         let built_for = BuiltFor::of(
             &settings,
@@ -881,6 +889,10 @@ impl Modeler {
                 .join(format!("{}.json", settings.printer_id)),
         );
         let (context, mut files) = self.context()?;
+        let preserve = base.map_or(&[][..], |b| b.preserve);
+        if let Some(b) = base {
+            b.stage_inputs(self, project_id, &mut files)?;
+        }
         files.push(("model.py", JobFile::Bytes(code.as_bytes().to_vec())));
         // No picture: no caller of a build reads one. Pictures are rendered on request
         // from the stored geometry (`render_views`), for the assistant's look among
@@ -893,6 +905,7 @@ impl Modeler {
         let request = EngineRequest::Build(BuildRequest {
             model_path: "model.py".to_owned(),
             params,
+            preserve_parts: preserve.to_vec(),
             saved_parameters,
             context,
             outputs,
@@ -909,7 +922,9 @@ impl Modeler {
             ..BuildRequest::default()
         });
         let mut job = self.jobs.run(scope, &request, files).await?;
-        if job.result.status == EngineStatus::ModelError {
+        if job.result.status == EngineStatus::ModelError
+            || (base.is_some_and(|b| b.targeted) && job.result.status != EngineStatus::Ok)
+        {
             return Ok(BuildReport {
                 version: None,
                 result: job.result.clone(),
@@ -918,6 +933,7 @@ impl Modeler {
                 print_rows: None,
             });
         }
+        features::require_preserved(preserve, &job.result)?;
         // Still under the project lock. Check both script and parameter writes before
         // creating a version, changing the active pointer, or computing a new print plan.
         if let Some(edit) = edit {
@@ -933,105 +949,21 @@ impl Modeler {
         let printability =
             Box::pin(self.verdict_timed(scope, project_id, &settings, orientations, facts)).await;
 
-        let staging = self
-            .data
-            .versions_dir(project_id)?
-            .join(format!(".staging-{}", job.id));
-        let code_owned = code.to_owned();
-        let design_record = turn::record(&job.result, parent, scope.run_id.as_deref(), edit);
-        let staged_dir = staging.clone();
-        let kept_verdict = printability.clone();
-        let staged = tokio::task::spawn_blocking(move || {
-            let outcome = stage_version(
-                &job,
-                &staged_dir,
-                &code_owned,
-                &built_for,
-                Some(&kept_verdict),
-                &requested_views,
-                &design_record,
-            );
-            if outcome.is_err() {
-                let _ = std::fs::remove_dir_all(&staged_dir);
-            }
-            outcome
-        })
-        .await
-        .map_err(|e| ModelingError::Io {
-            path: staging.clone(),
-            source: std::io::Error::other(e),
-        })
-        .and_then(|outcome| outcome);
-        let staged = match staged {
-            Ok(staged) => staged,
-            Err(error) => {
-                // The job itself was audited as finished; record that its files were refused.
-                let _ = self.store.audit(NewAudit {
-                    project_id: Some(project_id.to_owned()),
-                    run_id: scope.run_id.clone(),
-                    kind: "version",
-                    name: origin.to_owned(),
-                    args_sha256: Some(sha256_hex(code.as_bytes())),
-                    outcome: error.code().to_owned(),
-                    detail: json!({"error": crate::util::truncate(&error.to_string(), 2000)}),
-                });
-                return Err(error);
-            }
-        };
-
-        let new = NewVersion {
+        Box::pin(self.publish_build(publication::Publication {
+            scope,
+            project_id,
+            chat_id,
+            code,
+            note,
+            origin,
             parent,
-            origin: origin.to_owned(),
-            note: note.to_owned(),
-            status: if staged.status == EngineStatus::Ok {
-                VersionStatus::Ok
-            } else {
-                VersionStatus::CheckError
-            },
-            code_sha256: sha256_hex(code.as_bytes()),
-            params: staged.params.clone(),
-        };
-        let version = match self
-            .store
-            .create_version(&self.data, project_id, chat_id, &staging, new)
-        {
-            Ok(version) => version,
-            Err(error) => {
-                let _ = std::fs::remove_dir_all(&staging);
-                return Err(error.into());
-            }
-        };
-        if version.status == VersionStatus::Ok
-            && let Some(edit) = edit
-        {
-            edit.design.remember(version.number);
-        }
-        let _ = self.store.audit(NewAudit {
-            project_id: Some(project_id.to_owned()),
-            run_id: scope.run_id.clone(),
-            kind: "version",
-            name: origin.to_owned(),
-            args_sha256: Some(version.code_sha256.clone()),
-            outcome: "ok".to_owned(),
-            detail: json!({"version": version.number, "status": staged.status.as_str()}),
-        });
-        let verdict_rows = verdict_text::with_guesses(
-            verdict_text::rows(&printability).unwrap_or_default(),
-            &self.guesses_of(project_id, version.number, &staged).0,
-        );
-        // A new version is not sliced yet: the verdict's rows, then the row that says so.
-        let print_rows = summary_text::PrintRows::compose(
-            Vec::new(),
-            &verdict_rows,
-            summary_text::no_slice_row(),
-        );
-        Ok(BuildReport {
-            version: Some(version),
-            result: staged,
-            verdict_rows,
-            print_rows,
-            printability: Some(printability),
-        })
+            edit,
+            built_for,
+            requested_views,
+            job,
+            printability,
+        }))
+        .await
     }
 
     /// The print verdict of a build's orient stage, recorded in the timeline as the `plan`
@@ -1095,7 +1027,7 @@ impl Modeler {
         basis: &PlanBasis,
         verdict: Verdict,
     ) -> Printability {
-        use crate::gateway::SettingsAnswer;
+        use crate::slicer::SettingsAnswer;
         let Verdict {
             mut printability,
             computed,
@@ -1108,7 +1040,7 @@ impl Modeler {
             let asked = settings_check(settings, plan_settings);
             printability.slicer_check = match backend.check_settings(asked.clone()).await {
                 Ok(SettingsAnswer::Checked { refused })
-                    if crate::gateway::SettingRefusal::all_kept(&refused) =>
+                    if crate::slicer::SettingRefusal::all_kept(&refused) =>
                 {
                     SlicerCheck::Checked { refused }
                 }
@@ -1125,7 +1057,7 @@ impl Modeler {
                     {
                         Ok(Ok(true)) => match backend.check_settings(asked).await {
                             Ok(SettingsAnswer::Checked { refused })
-                                if crate::gateway::SettingRefusal::all_kept(&refused) =>
+                                if crate::slicer::SettingRefusal::all_kept(&refused) =>
                             {
                                 SlicerCheck::Checked { refused }
                             }
@@ -1159,9 +1091,9 @@ impl Modeler {
         settings: &Settings,
         basis: &PlanBasis,
         printability: &Printability,
-        backend: Option<&dyn crate::gateway::SliceBackend>,
+        backend: Option<&dyn crate::slicer::SliceBackend>,
     ) -> Option<String> {
-        use crate::gateway::SettingsAnswer;
+        use crate::slicer::SettingsAnswer;
         let plate = printability
             .plate_type
             .as_deref()
@@ -1179,7 +1111,7 @@ impl Modeler {
                     Ok(SettingsAnswer::Checked { refused }) => refused.is_empty(),
                     // Not checkable: the plan alone decides.
                     Ok(SettingsAnswer::NotRead | SettingsAnswer::NotApplicable)
-                    | Err(crate::gateway::SliceError::NotConfigured) => true,
+                    | Err(crate::slicer::SliceError::NotConfigured) => true,
                     Err(_) => false,
                 },
             };
@@ -1199,8 +1131,8 @@ impl Modeler {
         &self,
         scope: &JobScope,
         project_id: &str,
-        backend: Arc<dyn crate::gateway::SliceBackend>,
-        request: crate::gateway::SettingsCheck,
+        backend: Arc<dyn crate::slicer::SliceBackend>,
+        request: crate::slicer::SettingsCheck,
     ) -> tokio::task::JoinHandle<bool> {
         let store = Arc::clone(&self.store);
         let project_id = project_id.to_owned();
@@ -1271,6 +1203,7 @@ impl Modeler {
                 design,
                 parameter: Some(name),
             }),
+            Some(features::Base::slider(current.number)),
         )
         .await
     }
@@ -1292,6 +1225,7 @@ impl Modeler {
         let request = EngineRequest::Build(BuildRequest {
             model_path: "model.py".to_owned(),
             params: current.params,
+            preserve_parts: vec![],
             saved_parameters: BTreeMap::new(),
             context,
             outputs: Outputs::none(),
@@ -1587,135 +1521,6 @@ fn read_verdict(dir: &Path) -> Option<Printability> {
     }
     let verdict: Printability = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
     verdict.within_bounds().then_some(verdict)
-}
-
-/// Copies a finished build into a staging folder laid out as a version folder and returns
-/// the result as it is stored (artefacts limited to what was copied). The print verdict, when
-/// there is one, is kept beside it.
-///
-/// The reported views must equal the requested views (`requested_views`, the build's
-/// `outputs.views`): a sandboxed job never puts a file nobody asked for into a version.
-/// No view is copied: a version keeps none, and pictures are rendered on request.
-fn stage_version(
-    job: &FinishedJob,
-    staging: &Path,
-    code: &str,
-    built_for: &BuiltFor,
-    printability: Option<&Printability>,
-    requested_views: &[String],
-    design_record: &Value,
-) -> Result<EngineResult, ModelingError> {
-    let reported_views: BTreeSet<&str> = job
-        .result
-        .artifacts
-        .views
-        .keys()
-        .map(String::as_str)
-        .collect();
-    let requested: BTreeSet<&str> = requested_views.iter().map(String::as_str).collect();
-    if reported_views != requested {
-        return Err(JobError::MalformedResult {
-            reason: format!(
-                "the build reported the views {reported_views:?}, not the views it was asked \
-                 for {requested:?}"
-            ),
-        }
-        .into());
-    }
-    let io = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| ModelingError::Io { path, source }
-    };
-    std::fs::create_dir_all(staging).map_err(io(staging))?;
-    let reported = &job.result.artifacts;
-    let mut stored = Artifacts::default();
-
-    for (path, slot, max, required) in [
-        ("model.step", &reported.step, MAX_GEOMETRY_BYTES, true),
-        ("model.brep", &reported.brep, MAX_GEOMETRY_BYTES, true),
-        (
-            "model.parts.json",
-            &reported.parts_index,
-            MAX_INDEX_BYTES,
-            true,
-        ),
-        ("mesh.json", &reported.mesh, MAX_GEOMETRY_BYTES, false),
-        // The regions the script declared to print alone first, when one passed its checks.
-        (
-            TEST_PIECES_BREP,
-            &reported.test_pieces,
-            MAX_GEOMETRY_BYTES,
-            false,
-        ),
-        (
-            TEST_PIECES_INDEX,
-            &reported.test_pieces_index,
-            MAX_INDEX_BYTES,
-            false,
-        ),
-    ] {
-        if expect_path(slot.as_ref(), path, required)? {
-            job.copy_artifact(path, &staging.join(path), max)?;
-        }
-    }
-    // Both test piece files or neither.
-    if reported.test_pieces.is_some() != reported.test_pieces_index.is_some() {
-        return Err(JobError::MalformedResult {
-            reason: "the build reported one of the two test piece files".to_owned(),
-        }
-        .into());
-    }
-    stored.step = reported.step.clone();
-    stored.brep = reported.brep.clone();
-    stored.parts_index = reported.parts_index.clone();
-    stored.mesh = reported.mesh.clone();
-    stored.test_pieces = reported.test_pieces.clone();
-    stored.test_pieces_index = reported.test_pieces_index.clone();
-
-    let mut result = job.result.clone();
-    result.artifacts = stored;
-    let write = |name: &str, bytes: Vec<u8>| {
-        let path = staging.join(name);
-        std::fs::write(&path, bytes).map_err(io(&path))
-    };
-    // A value that cannot be written is an error, never an empty file.
-    let json_error = |error: serde_json::Error| io(staging)(std::io::Error::other(error));
-    let to_json = |value: Value| serde_json::to_vec_pretty(&value).map_err(json_error);
-    write("model.py", code.as_bytes().to_vec())?;
-    write("params.json", to_json(json!(result.params))?)?;
-    // Compact: for a design around a device indenting adds about 40 % (97 kB for 70 kB), and
-    // the bounds of `EngineResult` count compact text. Readers parse it, old files included.
-    let compact = serde_json::to_vec(&result).map_err(json_error)?;
-    write("result.json", compact)?;
-    write("design.json", to_json(design_record.clone())?)?;
-    write(BuiltFor::FILE, to_json(json!(built_for))?)?;
-    if let Some(printability) = printability {
-        let value = serde_json::to_value(printability).map_err(json_error)?;
-        write(VERDICT_FILE, to_json(value)?)?;
-    }
-    seal(staging);
-    Ok(result)
-}
-
-/// Marks every file of a version folder read-only. Best effort: immutability is enforced by
-/// the store offering no way to change a version, this only guards against accidents.
-fn seal(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(metadata) = entry.metadata() else {
-            continue;
-        };
-        if metadata.is_dir() {
-            seal(&path);
-        } else {
-            let mut permissions = metadata.permissions();
-            permissions.set_readonly(true);
-            let _ = std::fs::set_permissions(&path, permissions);
-        }
-    }
 }
 
 fn export_files(

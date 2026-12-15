@@ -12,8 +12,8 @@ from agent_canned import PROVIDERS, reply
 from agent_fake_core import LlmReply, in_process, run_params, text_outcome
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 
+from hotend_agent.history import STOPPED_CALL
 from hotend_agent.runner import (
-    STOPPED_CALL,
     Session,
     dump_history,
     with_stopped_calls_answered,

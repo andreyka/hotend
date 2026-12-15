@@ -39,10 +39,9 @@ use super::{
     SliceDeclaration, confirmation, delivery_error, job_name, layout_time, open_error_text,
     opener_audit, rejection, shown_review,
 };
-use crate::gateway::{
-    MAX_SLICE_BYTES, PROJECT_DIR, ProjectExportSummary, ProjectKeys, ProjectPlan, SliceSummary,
-};
 use crate::import;
+use crate::slicer::{ProjectExportSummary, ProjectKeys, SliceSummary};
+use crate::slicing::{MAX_SLICE_BYTES, PROJECT_DIR, ProjectPlan};
 use crate::store::{NewAudit, ProjectExportRecord, SliceRecord};
 use crate::util::{new_id, now_ms, sha256_hex, truncate};
 

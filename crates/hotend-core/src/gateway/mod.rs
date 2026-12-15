@@ -9,8 +9,7 @@
 //! 3. caps the size of the arguments and validates them against the tool's JSON Schema;
 //! 4. applies the tool's own cap per run;
 //! 5. checks state preconditions (the project exists, there is a current version);
-//! 6. executes the tool through [`crate::modeling::Modeler`] or the injected
-//!    [`SliceBackend`];
+//! 6. executes the tool through [`crate::modeling::Modeler`] or [`crate::slicing`];
 //! 7. writes one audit entry with the SHA-256 of the canonical arguments and the outcome,
 //!    whether the call was executed, refused, cancelled with its run or abandoned.
 //!
@@ -32,13 +31,11 @@
 mod compare;
 mod planner;
 pub mod render;
-pub mod slice;
-pub mod summary;
+mod slicing;
 pub mod tools;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -46,6 +43,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+// Preserve the original gateway paths for embedders.
+pub use crate::slicer as slice;
+use crate::slicing::Slicing;
+pub use crate::slicing::{
+    PROJECT_DIR, ReviewSentence, STAND_IN_WARNING, SliceFailure, SliceOutcome, summary,
+};
 pub use slice::{
     CatalogueEntry, ChosenPrograms, FilamentUse, HOTEND_MADE_PREVIEWS, PlacedPiece, PlateRenders,
     ProjectExportSummary, ProjectKeys, SUPPORTS_AT_EDGE, SettingRefusal, SettingsAnswer,
@@ -57,17 +60,11 @@ pub use tools::{CHECK_IDS, RECORD_SOURCE, ToolSpec, WEB_FETCH, WEB_SEARCH};
 use crate::search::run::ServiceGrant;
 
 use crate::engine::Section;
-use crate::import;
 use crate::jobs::JobScope;
-use crate::modeling::{BuildReport, DesignTurn, Modeler, ModelingError, Preparation};
-use crate::settings::PreviewsMode;
-use crate::store::{
-    NewAudit, OTHER, PendingAudit, PendingPrintJob, SliceRecord, Step, StepKind, VersionStatus,
-};
-use crate::util::{canonical_json, json_hash, now_ms, sha256_hex, truncate};
+use crate::modeling::{BuildReport, DesignTurn, Modeler, ModelingError};
+use crate::store::{NewAudit, OTHER, PendingAudit, Step, StepKind};
+use crate::util::{canonical_json, sha256_hex, truncate};
 
-/// Largest sliced file the gateway will hash and record.
-pub(crate) const MAX_SLICE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// Longest search text the engine's `docs` op accepts (`docs.query`), in characters.
 pub const MAX_DOCS_QUERY_CHARS: usize = 400;
 
@@ -398,7 +395,7 @@ pub struct Gateway {
     modeler: Arc<Modeler>,
     tools: Vec<Tool>,
     policy: GatewayPolicy,
-    slicer: RwLock<Option<Arc<dyn SliceBackend>>>,
+    slicing: Arc<Slicing>,
 }
 
 impl std::fmt::Debug for Gateway {
@@ -412,6 +409,13 @@ impl std::fmt::Debug for Gateway {
 impl Gateway {
     /// Builds the gateway and compiles every tool schema.
     pub fn new(modeler: Arc<Modeler>, policy: GatewayPolicy) -> Result<Self, String> {
+        Self::with_slicing(Arc::new(Slicing::new(modeler)), policy)
+    }
+
+    pub(crate) fn with_slicing(
+        slicing: Arc<Slicing>,
+        policy: GatewayPolicy,
+    ) -> Result<Self, String> {
         let tools = tools::tool_specs()
             .into_iter()
             .chain([tools::research_tool_spec()])
@@ -422,10 +426,10 @@ impl Gateway {
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            modeler,
+            modeler: Arc::clone(slicing.modeler()),
             tools,
             policy,
-            slicer: RwLock::new(None),
+            slicing,
         })
     }
 
@@ -467,19 +471,6 @@ impl Gateway {
             })
             .map(|tool| &tool.spec)
             .collect()
-    }
-
-    /// Installs the slicer that `slice` and `propose_print` use.
-    pub fn set_slice_backend(&self, backend: Arc<dyn SliceBackend>) {
-        *self.slicer.write().unwrap_or_else(|p| p.into_inner()) = Some(backend);
-    }
-
-    fn slice_backend(&self) -> Result<Arc<dyn SliceBackend>, SliceError> {
-        self.slicer
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
-            .ok_or(SliceError::NotConfigured)
     }
 
     /// The limits this gateway applies.
@@ -777,23 +768,64 @@ impl Gateway {
         match name {
             tools::PLAN_DESIGN => Box::pin(self.plan_design(session, &args, detail)).await,
             tools::COMPARE_DESIGNS => Box::pin(self.compare_designs(session, &args, detail)).await,
-            "write_model_code" => {
+            "list_features" => {
+                let (version, index) = self
+                    .modeler
+                    .feature_index(&scope, project_id, chat_id)
+                    .await?;
+                detail["version"] = json!(version.number);
+                detail["items"] = json!(index.items.len());
+                let mut summary = format!(
+                    "Version {}. Editable features (direct dependencies only). Values: {}\n",
+                    version.number,
+                    json!(version.params)
+                );
+                for item in index.items {
+                    let label = if item.kind == "function" {
+                        &item.signature
+                    } else {
+                        &item.name
+                    };
+                    summary.push_str(&format!("{} {}", item.kind, label));
+                    if !item.dependencies.is_empty() {
+                        summary.push_str(&format!(" uses {}", item.dependencies.join(", ")));
+                    }
+                    summary.push('\n');
+                }
+                if detail["items"] == 0 {
+                    summary
+                        .push_str("No editable features. Use write_model_code for a new design.");
+                }
+                Ok(ToolOutcome::text(crate::util::truncate(&summary, 16_000)))
+            }
+            "write_model_code" | "edit_features" => {
                 // The version that is replaced: what its parameters were says which numbers
                 // are new.
                 let before =
                     current.and_then(|number| self.modeler.version_detail(project_id, number).ok());
-                // The assistant's script: its USE must be the use contract.
-                let mut report = self
-                    .modeler
-                    .write_in_turn(
+                let mut report = if name == "edit_features" {
+                    let edit = serde_json::from_value(args.clone())
+                        .map_err(|_| ModelingError::Invalid("Invalid feature edit.".into()))?;
+                    Box::pin(self.modeler.edit_features(
                         &scope,
                         project_id,
                         chat_id,
-                        &text("code"),
-                        &text("note"),
-                        turn,
-                    )
-                    .await?;
+                        edit,
+                        &session.design,
+                    ))
+                    .await?
+                } else {
+                    self.modeler
+                        .write_in_turn(
+                            &scope,
+                            project_id,
+                            chat_id,
+                            &text("code"),
+                            &text("note"),
+                            turn,
+                        )
+                        .await?
+                };
                 detail["status"] = json!(report.result.status.as_str());
                 detail["version"] = json!(report.version.as_ref().map(|v| v.number));
                 session.counts().look_pending = looks_for(&report);
@@ -962,11 +994,14 @@ impl Gateway {
                 let plate = args.get("plate").and_then(Value::as_u64).map(|p| p as u32);
                 let number = current.ok_or(ModelingError::NoCurrentVersion)?;
                 match self
+                    .slicing
                     .slice_current(&scope, project_id, number, &text("profile"), plate, None)
                     .await
                 {
                     Ok(outcome) => {
-                        let summary = self.print_summary(project_id, outcome.record.version);
+                        let summary = self
+                            .slicing
+                            .print_summary(project_id, outcome.record.version);
                         Ok(ToolOutcome::text(render::slice_report(
                             &outcome,
                             summary.block.as_deref(),
@@ -975,7 +1010,7 @@ impl Gateway {
                     Err(error) => Ok(error.into()),
                 }
             }
-            "propose_print" => match self.propose_print(
+            "propose_print" => match self.slicing.propose_print(
                 project_id,
                 current.ok_or(ModelingError::NoCurrentVersion)?,
                 &text("note"),
@@ -1014,8 +1049,7 @@ impl Gateway {
             tools::LIST_PRINT_PROFILES => {
                 let settings = self.modeler.settings().map_err(ModelingError::from)?;
                 let catalogue = self
-                    .slice_backend()
-                    .ok()
+                    .slice_backend_handle()
                     .and_then(|backend| backend.catalogue(&settings.printer_id));
                 Ok(ToolOutcome::text(render::catalogue_report(
                     &settings,
@@ -1150,958 +1184,6 @@ impl Gateway {
         lines
     }
 
-    /// The injected slicer backend, if there is one.
-    pub fn slice_backend_handle(&self) -> Option<Arc<dyn SliceBackend>> {
-        self.slice_backend().ok()
-    }
-
-    /// Slices one plate of version `number` (the caller's chat's current version) with the
-    /// injected backend and records the result. The version is laid out on plates first (print preparation) unless it already
-    /// is for the printer and material in the settings; the slicer reads the plate's 3MF.
-    /// The sliced file is hashed here; a backend that reports a different hash or a file
-    /// outside its output folder is refused.
-    ///
-    /// The plate's print plan is computed (or its stored record checked) first. A plan that
-    /// is not blocked gives the slicer Hotend's print settings and its hash goes into the
-    /// slice's folder name and record. A blocked plan is refused with its code and sentence,
-    /// except by the stand-in slicer, which slices with its own profiles and whose file can
-    /// never become a print.
-    ///
-    /// With `test_piece` the version's test piece of that name is laid out on its own
-    /// (`prepare-test/<name>/`) and sliced into a folder of its own; its record names the
-    /// piece (`job.test_piece`). The layout and the slices of the whole version stay.
-    pub async fn slice_current(
-        &self,
-        scope: &JobScope,
-        project_id: &str,
-        number: u32,
-        profile: &str,
-        plate: Option<u32>,
-        test_piece: Option<&str>,
-    ) -> Result<SliceOutcome, SliceFailure> {
-        let started = std::time::Instant::now();
-        let mut known = SliceAuditFacts::default();
-        // On the heap: the slice's state is large, and a caller's stack need not hold it.
-        let result = Box::pin(self.slice_plate(
-            scope, project_id, number, profile, plate, test_piece, false, &mut known,
-        ))
-        .await;
-        self.audit_slice(project_id, plate.unwrap_or(1), &known, &result);
-        let store = self.modeler.store();
-        let version = match &result {
-            Ok(done) => Some(done.record.version),
-            Err(_) => known.version,
-        };
-        // The slicer's proof is a step of its own, recorded only for a slice that was used.
-        if let Ok(done) = &result
-            && let Some(proof_ms) = done.summary.proof_ms
-        {
-            store.timeline_record(
-                Step::new(
-                    project_id,
-                    StepKind::Proof,
-                    "proof",
-                    std::time::Duration::from_millis(proof_ms),
-                )
-                .run(scope.run_id.as_deref())
-                .version(version),
-            );
-        }
-        store.timeline_record(
-            Step::new(project_id, StepKind::Slice, "slice", started.elapsed())
-                .run(scope.run_id.as_deref())
-                .version(version)
-                .ok(result.is_ok()),
-        );
-        result
-    }
-
-    /// Writes the one `slice` audit entry of a slice: identifiers, hashes and the slicer,
-    /// never a path, a file's contents or the slicer's words.
-    fn audit_slice(
-        &self,
-        project_id: &str,
-        plate: u32,
-        known: &SliceAuditFacts,
-        result: &Result<SliceOutcome, SliceFailure>,
-    ) {
-        let mut detail = json!({
-            "project_id": project_id,
-            "version": known.version,
-            "plate": plate,
-            "slice_id": known.slice_id,
-            "profile_hash": known.slice_id,
-            "plan_sha256": known.plan_sha256,
-            "slicer": null,
-            "slicer_version": null,
-            "previews_added_by_hotend": null,
-            "sha256": null,
-        });
-        let (outcome, args_sha256) = match result {
-            Ok(done) => {
-                detail["version"] = json!(done.record.version);
-                detail["slice_id"] = json!(done.record.profile_hash);
-                detail["profile_hash"] = json!(done.record.profile_hash);
-                detail["slicer"] = json!(truncate(&done.summary.slicer.name, 64));
-                detail["slicer_version"] = json!(truncate(&done.summary.slicer.version, 64));
-                detail["previews_added_by_hotend"] = json!(
-                    done.summary
-                        .warnings
-                        .iter()
-                        .any(|warning| warning.code == HOTEND_MADE_PREVIEWS)
-                );
-                detail["sha256"] = json!(done.summary.sha256.to_ascii_lowercase());
-                ("ok", Some(done.summary.sha256.to_ascii_lowercase()))
-            }
-            Err(error) => {
-                detail["error"] = json!(truncate(error.code(), 64));
-                ("failed", None)
-            }
-        };
-        let _ = self.modeler.store().audit(NewAudit {
-            project_id: Some(project_id.to_owned()),
-            run_id: None,
-            kind: "slice",
-            name: "slice".to_owned(),
-            args_sha256,
-            outcome: outcome.to_owned(),
-            detail,
-        });
-    }
-
-    /// [`Gateway::slice_current`]; `relaid` after the version was laid out again for a
-    /// wider brim. `known` collects what the audit entry names, as it becomes known.
-    #[allow(clippy::too_many_arguments)]
-    async fn slice_plate(
-        &self,
-        scope: &JobScope,
-        project_id: &str,
-        number: u32,
-        profile: &str,
-        plate: Option<u32>,
-        test_piece: Option<&str>,
-        relaid: bool,
-        known: &mut SliceAuditFacts,
-    ) -> Result<SliceOutcome, SliceFailure> {
-        let backend = self.slice_backend()?;
-        let version = self
-            .modeler
-            .store()
-            .version(project_id, number)
-            .map_err(ModelingError::from)?;
-        known.version = Some(version.number);
-        printable(&version)?;
-        let settings = self.modeler.settings().map_err(ModelingError::from)?;
-        let result = self
-            .modeler
-            .version_detail(project_id, version.number)?
-            .result;
-        let piece = match test_piece {
-            None => None,
-            Some(name) => Some(
-                crate::modeling::test_pieces::offered_piece(&result, name)
-                    .map(crate::modeling::test_pieces::piece_ref)
-                    .ok_or_else(|| {
-                        ModelingError::Invalid(format!(
-                            "version {} offers no test piece `{}`",
-                            version.number,
-                            truncate(name, 40)
-                        ))
-                    })?,
-            ),
-        };
-        let preparation = self
-            .modeler
-            .prepared_for_print(scope, project_id, version.number, test_piece)
-            .await?;
-        let plate = plate.unwrap_or(1);
-        let no_plate = || SliceFailure::NoPlate {
-            plate,
-            plates: preparation.plates.len(),
-            why: match preparation.unplaced.first() {
-                Some(piece) if preparation.plates.is_empty() => format!(
-                    "nothing could be placed: `{}` does not fit ({})",
-                    truncate(&piece.name, 80),
-                    truncate(&piece.reason, 400)
-                ),
-                _ => "pick a plate of the preparation".to_owned(),
-            },
-        };
-        let layout = preparation
-            .plates
-            .iter()
-            .find(|candidate| candidate.index == plate)
-            .ok_or_else(no_plate)?;
-        let plate_file = preparation.plate_file(plate).ok_or_else(no_plate)?;
-        // The plate's print settings. A plan whose brim needs more room than the layout
-        // kept lays the version out again first, once.
-        let plate_plan =
-            self.modeler
-                .plate_plan_timed(scope.run_id.as_deref(), &preparation, plate)?;
-        let room = preparation.clearance_mm.unwrap_or(0.0);
-        if crate::modeling::required_clearance(&plate_plan.computed.plan) > room + 1e-9 {
-            if relaid {
-                return Err(SliceError::Failed {
-                    code: "brim_does_not_fit".to_owned(),
-                    message: format!(
-                        "the brim of plate {plate} needs more room round its pieces than the \
-                         layout could keep; make the pieces smaller or print fewer per plate"
-                    ),
-                }
-                .into());
-            }
-            let options = preparation.options.clone();
-            self.modeler
-                .prepare(scope, project_id, Some(version.number), options)
-                .await?;
-            return Box::pin(self.slice_plate(
-                scope,
-                project_id,
-                number,
-                profile,
-                Some(plate),
-                test_piece,
-                true,
-                known,
-            ))
-            .await;
-        }
-        let blocked = plate_plan.blocked();
-        // A blocked plan goes on only to the stand-in, or to a backend that has no slicer
-        // to run at all (it then fails with its own, more basic reason); a real slicer is
-        // refused here with the plan's code.
-        if let Some(notice) = &blocked
-            && self.slicers_in_use(&backend, &settings).await == SlicersInUse::Real
-        {
-            return Err(SliceError::Failed {
-                code: notice.code.clone(),
-                message: format!(
-                    "Hotend has no print settings for plate {plate} yet: {}",
-                    notice.sentence
-                ),
-            }
-            .into());
-        }
-        let plan_sha256 = blocked
-            .is_none()
-            .then(|| plate_plan.computed.sha256.clone());
-        let nozzle_diameter_mm = plate_plan.basis.nozzle_diameter_mm;
-        let nozzle_size_set = plate_plan.basis.nozzle_size_set;
-        let pieces: Vec<PlacedPiece> = layout
-            .items
-            .iter()
-            .map(|item| PlacedPiece {
-                name: item.name.clone(),
-                nozzle_id: item.nozzle_id,
-                min: item.bbox.min,
-                max: item.bbox.max,
-            })
-            .collect();
-        // Hotend-made plate previews, unless the person chose the slicer's own, when the
-        // layout drew both renders: its thumbnails when it drew them (a layout made before
-        // them has the two views only). Without them the slicer's own previews (if any)
-        // are all.
-        let plate_previews = match settings.previews_effective() {
-            PreviewsMode::Slicer => None,
-            PreviewsMode::HotendMade => preparation
-                .plate_view(plate, "iso")
-                .zip(preparation.plate_view(plate, "top"))
-                .map(|(iso, top)| PlateRenders {
-                    iso,
-                    top,
-                    thumbnails: preparation.plate_thumbnails(plate),
-                }),
-        };
-        // A changed plan, or another nozzle, is another slice in a folder of its own; so is
-        // a slice with Hotend-made previews (the hash of a slice without them is unchanged).
-        let mut identity = json!({
-            "profile": profile,
-            "plate": plate,
-            "plan_sha256": plan_sha256,
-            "nozzle_diameter_mm": nozzle_diameter_mm,
-        });
-        if let Some(renders) = &plate_previews {
-            identity["previews"] = json!("hotend_made");
-            // Pictures drawn as thumbnails, in a colour, are another slice than the scaled
-            // views of an older layout.
-            if renders.thumbnails.is_some() {
-                identity["thumbnail_colour"] = json!(preparation.thumbnail_colour);
-            }
-        }
-        // A test piece is another slice, in a folder of its own; a slice of the whole version
-        // keeps the hash it always had.
-        if let Some(piece) = &piece {
-            identity["test_piece"] = json!(piece.name);
-        }
-        let profile_hash = json_hash(&identity)[..16].to_owned();
-        known.slice_id = Some(profile_hash.clone());
-        known.plan_sha256.clone_from(&plan_sha256);
-        let version_dir = self
-            .modeler
-            .data()
-            .version_dir(project_id, version.number)
-            .map_err(ModelingError::from)?;
-        let output_dir = version_dir.join("slice").join(&profile_hash);
-        std::fs::create_dir_all(&output_dir).map_err(|source| ModelingError::Io {
-            path: output_dir.clone(),
-            source,
-        })?;
-        // The nozzle sizes the slice is made for, by nozzle id: the fitted size of the
-        // settings (0.4 mm while it is assumed), one size for every nozzle of the printer in
-        // this version. A print job is checked against these, not against a later value.
-        let nozzles: Vec<Value> = crate::profiles::printer_profile(&settings.printer_id)
-            .map(|printer| printer.nozzles)
-            .unwrap_or_default()
-            .iter()
-            .map(|nozzle| json!({"id": nozzle.id, "diameter_mm": nozzle_diameter_mm}))
-            .collect();
-        let plate_type = settings.plate_type.clone();
-        let mut job = json!({
-            "plate": plate,
-            "printer_id": settings.printer_id,
-            "material": {"id": settings.material.id, "family": settings.material.family},
-            // The build plate the person chose, once the slicer has confirmed it (below);
-            // `null` for a slice made without a choice, which cannot become a print.
-            "plate_type": null,
-            "nozzles": nozzles,
-            "pieces": pieces.iter().map(|piece| piece.name.as_str()).collect::<Vec<_>>(),
-            // Which layout was sliced: a version laid out again needs a new slice.
-            "prepared_at_ms": preparation.created_at_ms,
-            // Which print settings: the plan's hash, or `null` when the plan was blocked
-            // and the stand-in sliced with its own profiles. A changed plan needs a new
-            // slice.
-            "plan_sha256": plan_sha256,
-            "plan_blocked": blocked.as_ref().map(|notice| notice.code.clone()),
-            // Where the plan put the spool (`1` to `16`, `external_main`); `null` without a
-            // plan. The review reads it: a job planned on an outside holder is not matched
-            // against the AMS.
-            "spool": plate_plan
-                .computed
-                .plan
-                .value(hotend_settings::model::Field::Spool)
-                .and_then(|slot| serde_json::to_value(slot).ok()),
-            // The fitted nozzle size, and whether the person set it or it was assumed.
-            "nozzle_diameter_mm": nozzle_diameter_mm,
-            "nozzle_size_set": nozzle_size_set,
-            // Where the plate previews were asked to come from: a slice made before
-            // Hotend-made previews were switched on is told apart from one made after.
-            "previews": settings.previews,
-            // What the slice was made for, by the verdict's one function: its print
-            // summary is shown only while the settings still give the same.
-            "made_for": self.modeler.made_for(&settings).ok(),
-            // What the printer reported loaded when the plan was made (FEED-2), or `null`:
-            // the checks that this slice is still the plate's plan go by it (with `null`,
-            // without a reading whatever the printer reports later; with one, the spools
-            // reported at the check at this reading's time).
-            "reading": plate_plan.basis.reading,
-        });
-        // Which test piece was sliced, when it is one: the record says so, and so the job
-        // proposed from it and its review.
-        if let Some(piece) = &piece {
-            job["test_piece"] = json!(piece);
-        }
-        let summary = backend
-            .slice(SliceRequest {
-                project_id: project_id.to_owned(),
-                version: version.number,
-                plate_file,
-                pieces,
-                output_dir: output_dir.clone(),
-                profile: profile.to_owned(),
-                plate,
-                printer_id: settings.printer_id,
-                material: settings.material,
-                plate_type: plate_type.clone(),
-                slicer_executables: settings.slicer_executables,
-                print_settings: plate_plan.computed.plan.settings.clone(),
-                nozzle_diameter_mm,
-                plate_previews,
-            })
-            .await?;
-        // A blocked plan reaches a slicer only when it is the stand-in. A backend that turns
-        // out to be a real slicer has made a file without Hotend's settings: not used.
-        if let Some(notice) = &blocked
-            && !summary
-                .warnings
-                .iter()
-                .any(|warning| warning.code == STAND_IN_WARNING)
-        {
-            return Err(SliceError::Failed {
-                code: notice.code.clone(),
-                message: format!(
-                    "Hotend has no print settings for plate {plate} yet, and the slicer is \
-                     not the stand-in; the file is not used: {}",
-                    notice.sentence
-                ),
-            }
-            .into());
-        }
-        // The plate. A backend that sliced for another plate than the chosen one did not
-        // do what was asked; its file would heat the bed for a plate that is not there.
-        if let (Some(chosen), Some(bed)) = (&plate_type, &summary.bed) {
-            if bed.id != *chosen {
-                return Err(SliceError::Failed {
-                    code: "bed_type_not_applied".to_owned(),
-                    message: format!(
-                        "the settings name the build plate `{}`, but the slicer reports a \
-                         file sliced for `{}`; the file is not used",
-                        truncate(chosen, 64),
-                        truncate(&bed.id, 64)
-                    ),
-                }
-                .into());
-            }
-            job["plate_type"] = json!(chosen);
-        }
-        let output = summary.output.clone();
-        let (output_path, hashed) = tokio::task::spawn_blocking(move || {
-            let path = import::resolve_inside(&output_dir, &output, MAX_SLICE_BYTES)
-                .map_err(|e| e.to_string())?;
-            let hash = import::sha256_file(&path).map_err(|e| e.to_string())?;
-            Ok::<_, String>((path, hash))
-        })
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|result| result)
-        .map_err(|message| SliceError::Failed {
-            code: "unusable_output".to_owned(),
-            message,
-        })?;
-        if !hashed.eq_ignore_ascii_case(&summary.sha256) {
-            return Err(SliceError::Failed {
-                code: "hash_mismatch".to_owned(),
-                message: "the sliced file does not have the hash the slicer reported".to_owned(),
-            }
-            .into());
-        }
-        let record = SliceRecord {
-            project_id: project_id.to_owned(),
-            version: version.number,
-            profile_hash,
-            profile: profile.to_owned(),
-            summary: json!(summary),
-            job,
-            created_at_ms: now_ms(),
-        };
-        self.modeler
-            .store()
-            .put_slice(&record)
-            .map_err(ModelingError::from)?;
-        let (summary_rows, print_rows) = self.outcome_rows(project_id, version.number);
-        let test_piece_offer = match test_piece {
-            None => offer_of(
-                &result,
-                &self
-                    .modeler
-                    .guesses_of(project_id, version.number, &result)
-                    .0,
-                &preparation,
-                plate,
-                &summary,
-            ),
-            Some(_) => None,
-        };
-        Ok(SliceOutcome {
-            record,
-            summary,
-            preparation,
-            output_path,
-            summary_rows,
-            print_rows,
-            test_piece_offer,
-        })
-    }
-
-    /// Which programs the injected backend would run: the stand-in only, at least one real
-    /// slicer, or none it can use. Asked only for a plate whose plan is blocked.
-    async fn slicers_in_use(
-        &self,
-        backend: &Arc<dyn SliceBackend>,
-        settings: &crate::settings::Settings,
-    ) -> SlicersInUse {
-        let (backend, executables) = (Arc::clone(backend), settings.slicer_executables.clone());
-        let rows = tokio::task::spawn_blocking(move || backend.installations(&executables))
-            .await
-            .unwrap_or_default();
-        let usable: Vec<&SlicerInstallation> = rows.iter().filter(|row| row.usable).collect();
-        if usable.is_empty() {
-            SlicersInUse::None
-        } else if usable.iter().all(|row| row.stand_in) {
-            SlicersInUse::StandIn
-        } else {
-            SlicersInUse::Real
-        }
-    }
-
-    /// The newest stored slice of the whole version, with the preparation it was made from;
-    /// `None` when the version was not sliced or its files are gone. A test piece's slice is
-    /// never this one.
-    pub fn stored_slice(
-        &self,
-        project_id: &str,
-        version: u32,
-    ) -> Result<Option<SliceOutcome>, ModelingError> {
-        let Some((record, preparation)) = self.slice_of_the_layout(project_id, version, None)?
-        else {
-            return Ok(None);
-        };
-        let Ok(summary) = serde_json::from_value::<SliceSummary>(record.summary.clone()) else {
-            return Ok(None);
-        };
-        let output_dir = self
-            .modeler
-            .data()
-            .version_dir(project_id, version)?
-            .join("slice")
-            .join(&record.profile_hash);
-        let Ok(output_path) = import::resolve_inside(&output_dir, &summary.output, MAX_SLICE_BYTES)
-        else {
-            return Ok(None);
-        };
-        let (summary_rows, print_rows) = self.outcome_rows(project_id, version);
-        let plate = record.job["plate"]
-            .as_u64()
-            .and_then(|plate| u32::try_from(plate).ok())
-            .unwrap_or(1);
-        let test_piece_offer = self
-            .modeler
-            .version_detail(project_id, version)
-            .ok()
-            .and_then(|detail| {
-                let open = self
-                    .modeler
-                    .guesses_of(project_id, version, &detail.result)
-                    .0;
-                offer_of(&detail.result, &open, &preparation, plate, &summary)
-            });
-        Ok(Some(SliceOutcome {
-            record,
-            summary,
-            preparation,
-            output_path,
-            summary_rows,
-            print_rows,
-            test_piece_offer,
-        }))
-    }
-
-    /// The newest slice of a version of one kind, together with the layout it was sliced
-    /// from: of the whole version when `test_piece` is `None`, else of that test piece. This
-    /// is the one rule for which slice is proposed and shown: a slice of the other kind is
-    /// never taken, however new (`job.test_piece` of the record says which kind it is), and
-    /// a slice is held to the preparation of its own kind. A slice of an earlier layout (the
-    /// version or the piece was prepared again since) does not count: what would be printed
-    /// is no longer what the preparation shows.
-    fn slice_of_the_layout(
-        &self,
-        project_id: &str,
-        version: u32,
-        test_piece: Option<&str>,
-    ) -> Result<Option<(SliceRecord, Preparation)>, ModelingError> {
-        let Some(record) = self
-            .modeler
-            .store()
-            .slices_of(project_id, version)?
-            .into_iter()
-            .find(|record| crate::modeling::test_pieces::sliced_piece(&record.job) == test_piece)
-        else {
-            return Ok(None);
-        };
-        let Some(preparation) = self
-            .modeler
-            .preparation_of(project_id, version, test_piece)?
-        else {
-            return Ok(None);
-        };
-        if record.job["prepared_at_ms"].as_i64() != Some(preparation.created_at_ms) {
-            return Ok(None);
-        }
-        // A slice made with Hotend's print settings counts only while they are still the
-        // plate's plan: settings changed since give another plan, and a new slice.
-        if let Some(sliced_with) = record.job["plan_sha256"].as_str() {
-            let plate = record.job["plate"]
-                .as_u64()
-                .and_then(|plate| u32::try_from(plate).ok())
-                .unwrap_or(1);
-            let reading = crate::modeling::slice_reading(&record.job);
-            let current = self
-                .modeler
-                .sliced_plate_plan(&preparation, plate, reading.as_ref())?;
-            if current.blocked().is_some() || current.computed.sha256 != sliced_with {
-                return Ok(None);
-            }
-        }
-        Ok(Some((record, preparation)))
-    }
-
-    /// Creates a pending print job from the newest slice of version `number` (the caller's
-    /// chat's current version): of the whole version, or of the test piece `test_piece` ([`Self::slice_of_the_layout`]).
-    /// This only writes a record for the user to review.
-    pub fn propose_print(
-        &self,
-        project_id: &str,
-        number: u32,
-        note: &str,
-        test_piece: Option<&str>,
-    ) -> Result<PendingPrintJob, SliceFailure> {
-        self.slice_backend()?;
-        let version = self
-            .modeler
-            .store()
-            .version(project_id, number)
-            .map_err(ModelingError::from)?;
-        printable(&version)?;
-        let store = self.modeler.store();
-        let (record, _) = self
-            .slice_of_the_layout(project_id, version.number, test_piece)?
-            .ok_or(SliceFailure::NoSlice {
-                version: version.number,
-            })?;
-        let sha256 = record
-            .summary
-            .get("sha256")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let job = store
-            .create_pending_print(&record, &sha256, note)
-            .map_err(ModelingError::from)?;
-        store.timeline_record(
-            Step::new(
-                project_id,
-                StepKind::Proposal,
-                "proposal",
-                std::time::Duration::ZERO,
-            )
-            .version(Some(version.number)),
-        );
-        Ok(job)
-    }
-
-    /// What the editable Bambu Studio project of one plate of version `number` (the caller's
-    /// chat's current version) is made from: the backend's request, for the current layout and the plate's current print
-    /// plan, and the slice of that plan by a real slicer. Refused with the stand-in slicer
-    /// or no slicer (`stand_in_slicer`, `slicer_not_installed`), for a blocked plan (the
-    /// plan's code), and while there is no slice of the same plan of the same layout made
-    /// by a real slicer (`no_slice`): the caller checks that slice's file with the G-code
-    /// check before anything is made, so a plan whose file the check refuses never becomes
-    /// a project. The request's folder is `versions/<n>/slicer-project/<plate>-<first 16
-    /// hex digits of the plan's hash>/`.
-    pub(crate) async fn project_plan(
-        &self,
-        project_id: &str,
-        number: u32,
-        plate: Option<u32>,
-    ) -> Result<ProjectPlan, SliceFailure> {
-        let backend = self.slice_backend()?;
-        let version = self
-            .modeler
-            .store()
-            .version(project_id, number)
-            .map_err(ModelingError::from)?;
-        printable(&version)?;
-        let settings = self.modeler.settings().map_err(ModelingError::from)?;
-        let plate = plate.unwrap_or(1);
-        let failed = |code: &str, message: String| {
-            SliceFailure::Slice(SliceError::Failed {
-                code: code.to_owned(),
-                message,
-            })
-        };
-        match self.slicers_in_use(&backend, &settings).await {
-            SlicersInUse::Real => {}
-            SlicersInUse::StandIn => {
-                return Err(failed(
-                    "stand_in_slicer",
-                    "an editable Bambu Studio project is made by the real Bambu Studio only, \
-                     and the slicer in use is Hotend's stand-in, whose files cannot be printed. \
-                     Install Bambu Studio (or choose its program in the settings), slice the \
-                     plate with it and make the project again"
-                        .to_owned(),
-                ));
-            }
-            SlicersInUse::None => {
-                return Err(failed(
-                    "slicer_not_installed",
-                    "an editable Bambu Studio project is made by the real Bambu Studio, and no \
-                     slicer Hotend can run was found. Install Bambu Studio or choose its \
-                     program in the settings"
-                        .to_owned(),
-                ));
-            }
-        }
-        let no_slice = || {
-            failed(
-                "no_slice",
-                format!(
-                    "plate {plate} of version {} has not been sliced by the real slicer with \
-                     its current print plan and layout. Slice it first and let the G-code \
-                     check pass; the editable project is made only from a plan whose sliced \
-                     file passed the check",
-                    version.number
-                ),
-            )
-        };
-        let preparation = self
-            .modeler
-            .preparation(project_id, version.number)?
-            .ok_or_else(no_slice)?;
-        let no_plate = || SliceFailure::NoPlate {
-            plate,
-            plates: preparation.plates.len(),
-            why: "pick a plate of the preparation".to_owned(),
-        };
-        let layout = preparation
-            .plates
-            .iter()
-            .find(|candidate| candidate.index == plate)
-            .ok_or_else(no_plate)?;
-        let plate_file = preparation.plate_file(plate).ok_or_else(no_plate)?;
-        let plate_plan = self.modeler.plate_plan(&preparation, plate)?;
-        if let Some(notice) = plate_plan.blocked() {
-            return Err(failed(
-                &notice.code,
-                format!(
-                    "Hotend has no print settings for plate {plate} yet, so there is no \
-                     editable project to make: {}",
-                    notice.sentence
-                ),
-            ));
-        }
-        let print_settings = plate_plan.computed.plan.settings.clone().ok_or_else(|| {
-            failed(
-                "print_settings_missing",
-                format!("the print plan of plate {plate} holds no print settings"),
-            )
-        })?;
-        let plan_sha256 = plate_plan.computed.sha256.clone();
-        let slice = self
-            .modeler
-            .store()
-            .slices_of(project_id, version.number)
-            .map_err(ModelingError::from)?
-            .into_iter()
-            .filter(|record| crate::modeling::test_pieces::sliced_piece(&record.job).is_none())
-            .find(|record| {
-                let stand_in = record
-                    .summary
-                    .get("warnings")
-                    .and_then(Value::as_array)
-                    .is_some_and(|warnings| {
-                        warnings
-                            .iter()
-                            .any(|warning| warning["code"].as_str() == Some(STAND_IN_WARNING))
-                    });
-                record.job["plate"].as_u64() == Some(u64::from(plate))
-                    && record.job["plan_sha256"].as_str() == Some(plan_sha256.as_str())
-                    && record.job["prepared_at_ms"].as_i64() == Some(preparation.created_at_ms)
-                    && !stand_in
-            })
-            .ok_or_else(no_slice)?;
-        let version_dir = self
-            .modeler
-            .data()
-            .version_dir(project_id, version.number)
-            .map_err(ModelingError::from)?;
-        let output_dir = version_dir
-            .join(PROJECT_DIR)
-            .join(format!("{plate}-{}", &plan_sha256[..16]));
-        std::fs::create_dir_all(&output_dir).map_err(|source| ModelingError::Io {
-            path: output_dir.clone(),
-            source,
-        })?;
-        let pieces = layout
-            .items
-            .iter()
-            .map(|item| PlacedPiece {
-                name: item.name.clone(),
-                nozzle_id: item.nozzle_id,
-                min: item.bbox.min,
-                max: item.bbox.max,
-            })
-            .collect();
-        let request = SliceRequest {
-            project_id: project_id.to_owned(),
-            version: version.number,
-            plate_file,
-            pieces,
-            output_dir,
-            profile: slice.profile.clone(),
-            plate,
-            printer_id: settings.printer_id,
-            material: settings.material,
-            plate_type: settings.plate_type,
-            slicer_executables: settings.slicer_executables,
-            print_settings: Some(print_settings),
-            nozzle_diameter_mm: plate_plan.basis.nozzle_diameter_mm,
-            // An editable project is sliced again by Bambu Studio, which draws its own.
-            plate_previews: None,
-        };
-        Ok(ProjectPlan {
-            request,
-            slice,
-            plan_sha256,
-        })
-    }
-
-    /// Has the backend make the editable project of `plan` and checks what it answers: not
-    /// a stand-in's, proven, for the chosen plate, and both files (the project and its test
-    /// slice) regular files inside the request's folder with the hashes the backend
-    /// reported.
-    pub(crate) async fn export_project(
-        &self,
-        plan: &ProjectPlan,
-    ) -> Result<ProjectExportSummary, SliceFailure> {
-        let backend = self.slice_backend()?;
-        let output_dir = plan.request.output_dir.clone();
-        let summary = backend.export_project(plan.request.clone()).await?;
-        let failed = |code: &str, message: &str| {
-            SliceFailure::Slice(SliceError::Failed {
-                code: code.to_owned(),
-                message: message.to_owned(),
-            })
-        };
-        if summary.stand_in
-            || summary
-                .slice
-                .warnings
-                .iter()
-                .any(|warning| warning.code == STAND_IN_WARNING)
-        {
-            return Err(failed(
-                "stand_in_slicer",
-                "the slicer's answer is a stand-in's project, which is never handed over; an \
-                 editable project is made by the real Bambu Studio only",
-            ));
-        }
-        if summary.proof != "passed" {
-            return Err(failed(
-                "proof_failed",
-                "the project, sliced on its own, did not pass the proof of Hotend's print \
-                 settings; it is not used",
-            ));
-        }
-        if summary.slice.bed.as_ref().map(|bed| bed.id.as_str())
-            != plan.request.plate_type.as_deref()
-        {
-            return Err(failed(
-                "bed_type_not_applied",
-                "the project's test slice is not for the build plate chosen in the settings; \
-                 it is not used",
-            ));
-        }
-        let (project, test_slice) = (summary.project.clone(), summary.slice.output.clone());
-        let (project_hash, slice_hash) = tokio::task::spawn_blocking(move || {
-            let name = project.to_ascii_lowercase();
-            if !name.ends_with(".3mf") || name.ends_with(".gcode.3mf") {
-                return Err("the project is not a .3mf project file".to_owned());
-            }
-            let hash = |relative: &str| {
-                let path = import::resolve_inside(&output_dir, relative, MAX_SLICE_BYTES)
-                    .map_err(|e| e.to_string())?;
-                import::sha256_file(&path).map_err(|e| e.to_string())
-            };
-            Ok((hash(&project)?, hash(&test_slice)?))
-        })
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|hashed| hashed)
-        .map_err(|message| failed("unusable_output", &message))?;
-        if !project_hash.eq_ignore_ascii_case(&summary.sha256)
-            || !slice_hash.eq_ignore_ascii_case(&summary.slice.sha256)
-        {
-            return Err(failed(
-                "hash_mismatch",
-                "a file of the editable project does not have the hash the slicer reported",
-            ));
-        }
-        Ok(summary)
-    }
-
-    /// Whether `plan_sha256` is, now, the plan of plate `plate` of the stored layout of a
-    /// version under the current settings and proven baseline, and the plan is not blocked.
-    /// The review and the confirmation of a print job, and of an editable project, are
-    /// refused when it is not.
-    /// The plate's current plan as a job is held to it: its hash, and its sentence on
-    /// supports when it switches them on (why, and that they add filament and time and are
-    /// removed after printing). `None` without a preparation or for a blocked plan.
-    /// `test_piece` names the test piece the job was sliced from, whose own layout it is
-    /// held to.
-    pub fn plan_state(
-        &self,
-        project_id: &str,
-        version: u32,
-        plate: u32,
-        test_piece: Option<&str>,
-        reading: Option<&crate::modeling::ReadingRecord>,
-    ) -> Result<Option<(String, Vec<ReviewSentence>)>, ModelingError> {
-        let Some(preparation) = self
-            .modeler
-            .preparation_of(project_id, version, test_piece)?
-        else {
-            return Ok(None);
-        };
-        let current = self
-            .modeler
-            .sliced_plate_plan(&preparation, plate, reading)?;
-        if current.blocked().is_some() {
-            return Ok(None);
-        }
-        // What the print review shows of the plan, in this order: that supports are on, and
-        // the note on a flexible material whose hardness is not stated.
-        let plan = &current.computed.plan;
-        let supports = plan
-            .decision(hotend_settings::model::Field::SupportsEnabled)
-            .filter(|decision| decision.value == hotend_settings::model::Value::Flag(true))
-            .map(|decision| ("supports_on", decision.sentence.clone()));
-        let hardness = plan
-            .notes
-            .iter()
-            .find(|note| note.code == "flexible_hardness_unstated")
-            .map(|note| (note.code, note.sentence.clone()));
-        let shown = supports.into_iter().chain(hardness).collect();
-        Ok(Some((current.computed.sha256.clone(), shown)))
-    }
-
-    /// The sticking settings (the fields a proven baseline holds, by name) of plate `plate`'s
-    /// plan of the stored layout of a version, or of its test piece `test_piece`, when that
-    /// plan is, now, the plan `plan_sha256` and is not blocked; `None` otherwise.
-    pub fn sticking_of(
-        &self,
-        project_id: &str,
-        version: u32,
-        plate: u32,
-        test_piece: Option<&str>,
-        plan_sha256: &str,
-        reading: Option<&crate::modeling::ReadingRecord>,
-    ) -> Result<Option<std::collections::BTreeMap<String, Value>>, ModelingError> {
-        let Some(preparation) = self
-            .modeler
-            .preparation_of(project_id, version, test_piece)?
-        else {
-            return Ok(None);
-        };
-        let current = self
-            .modeler
-            .sliced_plate_plan(&preparation, plate, reading)?;
-        if current.blocked().is_some() || current.computed.sha256 != plan_sha256 {
-            return Ok(None);
-        }
-        let plan = &current.computed.plan;
-        Ok(Some(
-            hotend_settings::inputs::Baseline::FIELDS
-                .iter()
-                .map(|field| {
-                    let value = plan
-                        .value(*field)
-                        .and_then(|value| serde_json::to_value(value).ok())
-                        .unwrap_or(Value::Null);
-                    (field.as_str().to_owned(), value)
-                })
-                .collect(),
-        ))
-    }
-
     /// Keeps of the sources of a build's brief only the research notes of the project
     /// ([`crate::purpose::resolve_from_store`]) and returns the ids it dropped, for the
     /// report; none when the notes cannot be read.
@@ -2124,24 +1206,7 @@ impl Gateway {
         let (_, proven) = self.modeler.guesses_of(project_id, number, result);
         crate::outcomes::proven_questions(result, &proven)
     }
-
-    pub fn plan_is_current(
-        &self,
-        project_id: &str,
-        version: u32,
-        plate: u32,
-        plan_sha256: &str,
-    ) -> Result<bool, ModelingError> {
-        // With the proven baseline, as every other plan of the plate is computed, and
-        // without a printer's reading.
-        Ok(self
-            .plan_state(project_id, version, plate, None, None)?
-            .is_some_and(|(sha256, _)| sha256 == plan_sha256))
-    }
 }
-
-/// A sentence of the plan the print review shows: its code and its text.
-pub type ReviewSentence = (&'static str, String);
 
 /// The settings of a `sweep_parameters` call, checked against the current version's
 /// parameters: every name declared, every value finite, inside the declared range and whole
@@ -2288,162 +1353,6 @@ pub(crate) fn sweep_settings(
         return Err("name at least one value to try".to_owned());
     }
     Ok(settings)
-}
-
-/// The folder below a version's folder that holds its editable slicer projects.
-pub const PROJECT_DIR: &str = "slicer-project";
-
-/// What the editable project of one plate is made from ([`Gateway::project_plan`]).
-#[derive(Debug, Clone)]
-pub(crate) struct ProjectPlan {
-    /// The backend's request; its `output_dir` is the project's folder.
-    pub request: SliceRequest,
-    /// The slice of the same plan and layout, by a real slicer.
-    pub slice: SliceRecord,
-    /// The plate's print plan, by its hash.
-    pub plan_sha256: String,
-}
-
-/// The programs a slice backend would run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SlicersInUse {
-    /// Hotend's stand-in only.
-    StandIn,
-    /// At least one real slicer.
-    Real,
-    /// None it can use: a slice fails with the backend's own reason.
-    None,
-}
-
-/// The warning code by which the stand-in slicer labels every result.
-pub const STAND_IN_WARNING: &str = "fake_slicer";
-
-impl SliceOutcome {
-    /// Whether the stand-in slicer made this file (estimates only, not printable).
-    pub fn is_stand_in(&self) -> bool {
-        self.summary
-            .warnings
-            .iter()
-            .any(|warning| warning.code == STAND_IN_WARNING)
-    }
-
-    /// Which settings the slice was made with, in words: "Hotend's print settings, plan
-    /// <first 16 hex digits of its hash>", or the slicer's own profiles.
-    pub fn settings_source(&self) -> String {
-        let job = &self.record.job;
-        let words = crate::modeling::settings_source(
-            job["plan_sha256"].as_str(),
-            job["plan_blocked"].as_str(),
-        );
-        if self.is_stand_in() {
-            format!("{words} (sliced by Hotend's stand-in slicer: not printable)")
-        } else {
-            words
-        }
-    }
-}
-
-/// The test piece offered next to the review of a slice of the whole version: from the
-/// slice's own filament and the sliced plate of its layout, for the guesses `open`
-/// no report of a print proves.
-fn offer_of(
-    result: &crate::engine::EngineResult,
-    open: &[crate::guesses::Guess],
-    preparation: &Preparation,
-    plate: u32,
-    summary: &SliceSummary,
-) -> Option<crate::modeling::TestPieceOffer> {
-    let layout = preparation
-        .plates
-        .iter()
-        .find(|layout| layout.index == plate)?;
-    let grams = summary.filament.iter().map(|use_| use_.grams).sum();
-    crate::modeling::test_pieces::offer(result, open, layout, grams)
-}
-
-/// A version goes towards the printer only if every error-severity check passed.
-fn printable(version: &crate::store::Version) -> Result<(), SliceFailure> {
-    match version.status {
-        VersionStatus::Ok => Ok(()),
-        VersionStatus::CheckError => Err(SliceFailure::FailedChecks {
-            version: version.number,
-        }),
-    }
-}
-
-/// What a slice's audit entry names, collected while the slice runs: a slice that fails
-/// part-way records what was known by then.
-#[derive(Debug, Default)]
-struct SliceAuditFacts {
-    version: Option<u32>,
-    /// The slice's folder name (`slice/<id>`), the hash of its identity.
-    slice_id: Option<String>,
-    plan_sha256: Option<String>,
-}
-
-/// A finished slice: the stored record, the slicer's summary and the preparation it used.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SliceOutcome {
-    pub record: SliceRecord,
-    pub summary: SliceSummary,
-    pub preparation: Preparation,
-    /// The sliced file.
-    pub output_path: PathBuf,
-    /// A test piece offered next to the review of this slice of the whole version
-    /// ([`crate::modeling::test_pieces`]); `None` for a test piece's own slice, and when none
-    /// is offered.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub test_piece_offer: Option<crate::modeling::TestPieceOffer>,
-    /// The print summary of the version alone, as people read it ([`Gateway::print_summary`]):
-    /// its rows while a slice of it is current, otherwise empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub summary_rows: Vec<crate::modeling::VerdictRow>,
-    /// What the core shows of the version ([`crate::modeling::summary_text::PrintRows`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub print_rows: Option<crate::modeling::summary_text::PrintRows>,
-}
-
-/// Why a slice or a print proposal failed.
-#[derive(Debug, thiserror::Error)]
-pub enum SliceFailure {
-    #[error(transparent)]
-    Slice(#[from] SliceError),
-    #[error(transparent)]
-    Modeling(#[from] ModelingError),
-    /// The current version has not been sliced.
-    #[error(
-        "version {version} has not been sliced as it is now laid out on the plate; slice it \
-         first"
-    )]
-    NoSlice { version: u32 },
-    /// The preparation has no such plate.
-    #[error("there is no plate {plate}: the version was laid out on {plates} plate(s); {why}")]
-    NoPlate {
-        plate: u32,
-        plates: usize,
-        /// Why not, in words: the first piece that fits no plate, when nothing was placed.
-        why: String,
-    },
-    /// The current version failed a check of severity `error`.
-    #[error(
-        "version {version} failed its checks and cannot be sliced or printed; run the checks, \
-         fix what they report and build a new version first"
-    )]
-    FailedChecks { version: u32 },
-}
-
-impl SliceFailure {
-    /// A short stable code.
-    pub fn code(&self) -> &str {
-        match self {
-            Self::Slice(SliceError::NotConfigured) => "not_configured",
-            Self::Slice(SliceError::Failed { code, .. }) => code,
-            Self::Modeling(error) => error.code(),
-            Self::NoSlice { .. } => "no_slice",
-            Self::NoPlate { .. } => "no_plate",
-            Self::FailedChecks { .. } => "failed_checks",
-        }
-    }
 }
 
 impl From<SliceFailure> for ToolOutcome {

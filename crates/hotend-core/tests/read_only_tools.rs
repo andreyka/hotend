@@ -21,7 +21,8 @@ use sha2::{Digest, Sha256};
 /// read-only and is called by the test below; a new tool lands in one list or the other on
 /// purpose. (`web_search` and `web_fetch` are read-only too, but exist only in a run with
 /// web research through a search service, and store nothing.)
-const CHANGING: [&str; 5] = [
+const CHANGING: [&str; 6] = [
+    "edit_features",
     "write_model_code",
     "set_parameter",
     "slice",
@@ -29,7 +30,8 @@ const CHANGING: [&str; 5] = [
     // Writes a snapshot's name and nothing else: no version, no file (tested below).
     "snapshot_model",
 ];
-const READ_ONLY: [&str; 12] = [
+const READ_ONLY: [&str; 13] = [
+    "list_features",
     "plan_design",
     "compare_designs",
     "sweep_parameters",
@@ -46,6 +48,7 @@ const READ_ONLY: [&str; 12] = [
 
 fn arguments(tool: &str) -> Value {
     match tool {
+        "list_features" => json!({}),
         "plan_design" => json!({"adjust":["span"],"sizes_only":true,"code":r#"
 PARAMS = {"span":{"default":40, "min":20, "max":80, "provenance":"style"}}
 LAWS = {"require":{"room":"span >= 42 * mm"}}

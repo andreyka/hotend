@@ -66,6 +66,26 @@ flowchart TB
 The command line and the window are two faces of the same core, which is how the end-to-end
 tests run headless.
 
+## Inside the Rust core
+
+The desktop and command line enter through [Core](crates/hotend-core/src/core.rs).
+The agent enters through the [gateway](crates/hotend-core/src/gateway/mod.rs), which
+limits tools, checks arguments and records calls. Both entry points use the same
+modeling and print preparation services.
+
+| Responsibility | Owner | Boundary |
+| --- | --- | --- |
+| Conversation | [Turn coordinator](crates/hotend-core/src/core/turn/mod.rs) | Holds the project reservation, grants access for one run and hands a finished design to review. Dropping a turn closes provider access even when startup fails. |
+| Context and history | [Context](crates/hotend-core/src/core/turn/context.rs), [events](crates/hotend-core/src/core/turn/events.rs) and [record](crates/hotend-core/src/core/turn/record.rs) | Context adds current design facts to the next message. Events stream to the window and capture the transcript. The record checks history for unretained web content, replaces pictures with markers and saves usage. |
+| Model versions | [Modeler](crates/hotend-core/src/modeling.rs) | Serializes builds for a project, validates artifacts and stores versions. The same registered [slicer backend](crates/hotend-core/src/slicer.rs) serves both the model's settings check and actual slicing. |
+| Print preparation | [Slicing](crates/hotend-core/src/slicing/mod.rs) | Uses the plate layout and print plan, checks the sliced file, records pending proposals and supplies the review summary. [Plan checks](crates/hotend-core/src/slicing/plan.rs) detect changes since slicing. [Editable projects](crates/hotend-core/src/slicing/project.rs) require a matching slice. |
+| Print delivery | [Print service](crates/hotend-core/src/printing.rs) | Checks the job and consumes a confirmation from the native dialog or terminal. The agent can only propose a job. |
+
+A desktop slice goes straight to the slicing service. An agent's `slice` call passes
+through tool policy before reaching that service. The resulting file, summary and
+plan checks are shared. The gateway's earlier slicer API remains available as a
+compatibility adapter.
+
 ## Trust boundaries
 
 Three rules explain most of the code.
@@ -158,8 +178,9 @@ sequenceDiagram
   allows only the chosen provider's host and paths, adds the key itself, and caps the
   requests and bytes of a run and the output tokens of each request. A local Ollama is
   reached over loopback without a key.
-- **Tools** are requests to the core's tool gateway, which executes them: `write_model_code`,
-  `set_parameter`, `sweep_parameters`, `run_checks`, `render_views`, `measure`, `read_docs`,
+- **Tools** are requests to the core's [tool registry](crates/hotend-core/src/gateway/tools.rs).
+  They include `write_model_code`, `list_features`, `edit_features`, `plan_design`,
+  `compare_designs`, `set_parameter`, `sweep_parameters`, `run_checks`, `render_views`, `measure`, `read_docs`,
   `list_cards`, `list_components`, `list_kinds`, `list_print_profiles`, `print_plan`, `slice`,
   `propose_print`, `snapshot_model`, `record_source`, `web_search` and `web_fetch`. Each call
   is checked against its JSON Schema and against policy, and written to the audit log with
@@ -169,9 +190,10 @@ sequenceDiagram
 
 ## From a sentence to a part
 
-1. **Contract.** The agent states what the part must do: its parts and requirements, each
-   with where the number came from. Guesses become questions for you, or research. The
-   printer and material come from your settings and are recorded with every version. The
+1. **Contract.** The agent records what each part must do and where each number
+   came from. Missing dimensions become adjustable estimates. You can supply
+   measurements at any time or keep those estimates through print review.
+   The printer and material come from your settings and are recorded with every version. The
    use contract says what kind of thing the part is (a kind card lists the ways such a thing
    is known to fail) and ties each thing the part must do to one proof: a requirement Hotend
    checks, a test piece, a size to measure, or a stated "cannot check". Each row's state comes
@@ -183,9 +205,10 @@ sequenceDiagram
    Either way the core caps searches and fetches per message and per project. The agent
    records each source it relies on, and a size that came from the web keeps that label
    until you confirm it.
-3. **Model script.** The agent writes parametric build123d code. Fits are not typed as
-   numbers: they are declared through feature cards (snap lid, peg and hole, screw boss),
-   and the fit resolver takes clearances from the printer's calibration table.
+3. **[Model script](docs/MODULAR_DESIGN.md).** The agent writes parametric build123d code. It can inspect named
+   features and propose related edits together against a specific version. The engine
+   rebuilds and checks the resulting model. Feature cards describe fits such as snap lids,
+   pegs and screw bosses. The fit resolver uses printer calibration when available.
 4. **Build.** The core starts a fresh engine process in the sandbox for this one job. The
    engine runs the script and writes exact geometry (STEP and BREP) and a mesh for the
    viewer. A build renders no picture: PNG views are rendered on request from the stored

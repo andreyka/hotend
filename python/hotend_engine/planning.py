@@ -4,8 +4,12 @@ A request cannot expand the model's slider ranges or vary a fixed input.
 The caller must independently build and verify the resulting geometry.
 """
 
+from pathlib import Path
+
 from .checks.design_laws import preflight, propose
-from .model import build_params, law_params, merge_params
+from .context import resolve_inside
+from .errors import ModelError
+from .model import build_params, law_params, load_model, merge_params, rule_error
 
 
 def solve_dimensions(model, request):
@@ -44,3 +48,21 @@ def solve_dimensions(model, request):
     if any(row.status == "fail" for row in rows):
         raise ValueError("The proposed settings failed independent numeric replay.")
     return candidate, rows
+
+
+def run_plan(request, job_dir: Path, result: dict) -> dict:
+    """Propose settings without running a line of model code. CAD needs a separate job."""
+    try:
+        model = load_model(resolve_inside(job_dir, request.model_path, "model_path"),
+                           declarations_only=request.sizes_only)
+        result["param_specs"] = model.param_specs
+        try:
+            params, rows = solve_dimensions(model, request)
+        except (ValueError, ArithmeticError) as exc:
+            raise rule_error(model, "PlanError", str(exc),
+                             model.declaration_lines.get("LAWS", model.params_line)) from None
+        result["params"] = dict(params)
+        result["checks"] = [row.to_json() for row in rows]
+    except ModelError as exc:
+        result["status"], result["error"] = "model_error", exc.to_json()
+    return result

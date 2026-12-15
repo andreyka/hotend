@@ -1,0 +1,349 @@
+//! Targeted authoring. Parse only in the worker, keep the script as the single source
+//! of truth and send candidates through the regular verified build/commit path.
+use std::collections::VecDeque;
+
+use super::{
+    BuildReport, DesignTurn, EngineLimits, EngineRequest, EngineResult, JobFile, JobScope,
+    MAX_CODE_BYTES, Modeler, ModelingError, Mutex, Version, sha256_hex, turn,
+};
+use crate::engine::{CheckSeverity, CheckStatus, FeatureChange, FeatureIndex, FeaturesRequest};
+use serde::Deserialize;
+use serde_json::Value;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Base<'a> {
+    pub number: u32,
+    pub preserve: &'a [String],
+    pub targeted: bool,
+}
+
+impl Base<'_> {
+    pub fn slider(number: u32) -> Self {
+        Self {
+            number,
+            preserve: &[],
+            targeted: false,
+        }
+    }
+
+    /// Both candidate previews and final builds compare with the same sealed inputs.
+    pub fn stage_inputs(
+        self,
+        modeler: &Modeler,
+        project_id: &str,
+        files: &mut super::JobFiles,
+    ) -> Result<(), ModelingError> {
+        if !self.preserve.is_empty() {
+            let dir = modeler.data.version_dir(project_id, self.number)?;
+            files.push(("prior.brep", JobFile::Copy(dir.join("model.brep"))));
+            files.push((
+                "prior.parts.json",
+                JobFile::Copy(dir.join("model.parts.json")),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn verify(self, current: Option<u32>) -> Result<(), ModelingError> {
+        if current != Some(self.number) {
+            return Err(ModelingError::DesignConflict(format!(
+                "Version {} is no longer current. Refresh with list_features before editing. No change saved.",
+                self.number
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn measured_match(row: &crate::engine::CheckResult) -> bool {
+    const TOLERANCE: f64 = 1e-5;
+    row.status == CheckStatus::Pass
+        && row.severity == CheckSeverity::Error
+        && row.data["tolerance_mm3"].as_f64() == Some(TOLERANCE)
+        && ["added_mm3", "removed_mm3"].iter().all(|field| {
+            row.data[field]
+                .as_f64()
+                .is_some_and(|v| (0.0..=TOLERANCE).contains(&v))
+        })
+}
+
+pub(super) fn require_preserved(
+    parts: &[String],
+    result: &EngineResult,
+) -> Result<(), ModelingError> {
+    for part in parts {
+        let mut checks = result
+            .checks
+            .iter()
+            .filter(|c| c.id == "preserved_part" && c.part.as_ref() == Some(part));
+        if !checks.next().is_some_and(measured_match)
+            || checks.next().is_some()
+            || !result.parts.iter().any(|p| p.name == *part)
+        {
+            return Err(ModelingError::DesignConflict(format!(
+                "No independent geometry match for {part}. No change saved."
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Default)]
+pub(super) struct IndexCache(Mutex<VecDeque<FeatureIndex>>);
+
+/// Only metadata of immutable source. A cache hit conveys no authority over a version.
+impl IndexCache {
+    fn lookup(&self, hash: &str) -> Option<FeatureIndex> {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .find(|i| i.source_sha256 == hash)
+            .cloned()
+    }
+
+    fn remember(&self, index: &FeatureIndex) {
+        let mut entries = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        entries.truncate(15);
+        entries.push_front(index.clone());
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EditRequest {
+    pub version: u32,
+    edits: Vec<Replacement>,
+    #[serde(default)]
+    preserve_parts: Vec<String>,
+    #[serde(default)]
+    restore_from: Option<u32>,
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Replacement {
+    kind: String,
+    name: String,
+    replacement: Option<String>,
+}
+
+fn invalid(why: &str) -> ModelingError {
+    ModelingError::Invalid(why.into())
+}
+
+impl Modeler {
+    fn feature_source(&self, version: &Version) -> Result<String, ModelingError> {
+        let code = self.read_code(version)?;
+        if code.len() > MAX_CODE_BYTES || sha256_hex(code.as_bytes()) != version.code_sha256 {
+            return Err(invalid("Stored source does not match its version."));
+        }
+        Ok(code)
+    }
+
+    async fn indexed_source(
+        &self,
+        scope: &JobScope,
+        code: &str,
+        edits: Vec<FeatureChange>,
+        restore: Option<String>,
+    ) -> Result<FeatureIndex, ModelingError> {
+        let hash = sha256_hex(code.as_bytes());
+        let editing = !edits.is_empty();
+        if !editing && let Some(index) = self.feature_cache.lookup(&hash) {
+            return Ok(index);
+        }
+        let mut inputs = vec![("model.py", JobFile::Bytes(code.as_bytes().to_vec()))];
+        if let Some(old) = restore {
+            inputs.push(("restore.py", JobFile::Bytes(old.into_bytes())));
+        }
+        let request = EngineRequest::Features(FeaturesRequest {
+            edits,
+            limits: EngineLimits {
+                wall_seconds: 15,
+                ..Default::default()
+            },
+        });
+        let mut job = self.jobs.run(scope, &request, inputs).await?;
+        let Some(index) = job.result.features.take() else {
+            let reason = job
+                .result
+                .error
+                .as_ref()
+                .map_or("No feature index available.", |e| &e.message);
+            return Err(invalid(reason));
+        };
+        if index.source_sha256 != hash || index.code.is_some() != editing {
+            return Err(invalid("Inconsistent source identity in feature result."));
+        }
+        for item in &index.items {
+            if code
+                .get(item.start..item.end)
+                .is_none_or(|s| sha256_hex(s.as_bytes()) != item.sha256)
+            {
+                return Err(invalid("Invalid source span in feature result."));
+            }
+        }
+        if !editing {
+            self.feature_cache.remember(&index);
+        }
+        Ok(*index)
+    }
+
+    pub(crate) async fn feature_index(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Result<(Version, FeatureIndex), ModelingError> {
+        let version = self.current_version(project_id, chat_id)?;
+        let index = self
+            .indexed_source(scope, &self.feature_source(&version)?, vec![], None)
+            .await?;
+        Ok((version, index))
+    }
+
+    pub(crate) async fn feature_candidate(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        chat_id: &str,
+        edit: EditRequest,
+    ) -> Result<(String, String), ModelingError> {
+        let base = Base {
+            number: edit.version,
+            preserve: &edit.preserve_parts,
+            targeted: true,
+        };
+        let version = self.current_version(project_id, chat_id)?;
+        base.verify(Some(version.number))?;
+        let code = self.feature_source(&version)?;
+        let index = self.indexed_source(scope, &code, vec![], None).await?;
+        let mut changes = Vec::new();
+        let mut names = Vec::new();
+        for r in edit.edits {
+            let item = index
+                .items
+                .iter()
+                .find(|i| i.name == r.name && i.kind == r.kind)
+                .ok_or_else(|| {
+                    invalid("Unknown or ambiguous feature. Refresh with list_features.")
+                })?;
+            let value = match r.replacement {
+                Some(text) if r.kind == "function" => Value::String(text),
+                Some(text) => {
+                    let value: Value = serde_json::from_str(&text).map_err(|_| {
+                        invalid("Give a complete JSON object for a parameter or requirement.")
+                    })?;
+                    if !value.is_object() {
+                        return Err(invalid("Expected a complete JSON object."));
+                    }
+                    value
+                }
+                None if edit.restore_from.is_some() => Value::Null,
+                None => return Err(invalid("Supply a replacement or restore_from.")),
+            };
+            names.push(format!("{} {}", r.kind, r.name));
+            changes.push(FeatureChange {
+                kind: r.kind,
+                name: r.name,
+                sha256: item.sha256.clone(),
+                value,
+            });
+        }
+        let restore = if let Some(n) = edit.restore_from {
+            if !changes.iter().any(|c| c.value.is_null())
+                || n >= version.number
+                || !self.store.chat_line(project_id, chat_id)?.contains(&n)
+            {
+                return Err(invalid(
+                    "Restore an omitted replacement from an earlier version on this chat's line.",
+                ));
+            }
+            Some(self.feature_source(&self.store.version(project_id, n)?)?)
+        } else {
+            None
+        };
+        let candidate = self
+            .indexed_source(scope, &code, changes, restore)
+            .await?
+            .code
+            .ok_or_else(|| invalid("The edit produced no model."))?;
+        if code == candidate {
+            return Err(invalid("The feature edit changes nothing."));
+        }
+        let mut note = names.join(", ");
+        if let Some(n) = edit.restore_from {
+            note.push_str(&format!(" (restore from v{n})"));
+        }
+        if !edit.note.is_empty() {
+            note.push_str(" — ");
+            note.push_str(&edit.note);
+        }
+        let note = crate::util::truncate(&note, 450);
+        Ok((candidate, note))
+    }
+
+    pub(crate) async fn edit_features(
+        &self,
+        scope: &JobScope,
+        project_id: &str,
+        chat_id: &str,
+        mut edit: EditRequest,
+        design: &DesignTurn,
+    ) -> Result<BuildReport, ModelingError> {
+        let preserve = std::mem::take(&mut edit.preserve_parts);
+        let base = Base {
+            number: edit.version,
+            preserve: &preserve,
+            targeted: true,
+        };
+        let (candidate, note) = self
+            .feature_candidate(scope, project_id, chat_id, edit)
+            .await?;
+        self.build_version_as(
+            scope,
+            project_id,
+            chat_id,
+            &candidate,
+            Default::default(),
+            "edit_features",
+            &note,
+            true,
+            Some(turn::Edit {
+                design,
+                parameter: None,
+            }),
+            Some(base),
+        )
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::CheckResult;
+    use serde_json::json;
+
+    #[test]
+    fn a_pass_without_both_bounded_volume_measurements_is_insufficient() {
+        let mut row = CheckResult {
+            id: "preserved_part".into(),
+            status: CheckStatus::Pass,
+            severity: CheckSeverity::Error,
+            message: String::new(),
+            part: Some("box".into()),
+            data: json!({"tolerance_mm3":1e-5,"added_mm3":0}),
+        };
+        assert!(!measured_match(&row));
+        row.data["removed_mm3"] = json!(1e-5);
+        assert!(measured_match(&row));
+        row.data["removed_mm3"] = json!(0.02);
+        assert!(!measured_match(&row));
+        row.data["tolerance_mm3"] = json!(1);
+        assert!(!measured_match(&row));
+    }
+}

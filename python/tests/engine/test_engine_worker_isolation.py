@@ -288,7 +288,10 @@ def test_a_script_that_ends_the_interpreter_is_a_crash_with_its_exit_code(jobs):
     assert "exit code 7" in job.stderr
 
 
-def test_the_worker_module_has_no_way_to_run_a_script():
+@pytest.mark.parametrize("module", [
+    "worker", "print_jobs", "calibration_jobs", "planning", "features", "checks/preservation",
+])
+def test_the_worker_module_has_no_way_to_run_a_script(module):
     """Static guard: the trusted side may parse a script (`model.load_model`), but the only
     module that executes one is the model process's."""
     import ast
@@ -297,7 +300,7 @@ def test_the_worker_module_has_no_way_to_run_a_script():
     import hotend_engine
 
     package = Path(hotend_engine.__file__).parent
-    worker = ast.parse((package / "worker.py").read_text(encoding="utf-8"))
+    worker = ast.parse((package / f"{module}.py").read_text(encoding="utf-8"))
     calls = [node.func for node in ast.walk(worker) if isinstance(node, ast.Call)]
     called = {f.id for f in calls if isinstance(f, ast.Name)}
     called |= {f.attr for f in calls if isinstance(f, ast.Attribute)}

@@ -28,5 +28,5 @@ def build(p, ctx):
         post = cards.screw_boss("M3", height=p.height - WALL, plate=2.4, ctx=ctx)
         inset = post.boss_diameter / 2 - WALL / 2
         at = Pos(sx * (p.width / 2 - inset), sy * (p.depth / 2 - inset), p.height)
-        box, lid = post.apply_a(box, at=at), post.apply_b(lid, at=at)
+        box, lid = post.apply_pair(box, lid, at=at)
     return {"box": box, "lid": lid}

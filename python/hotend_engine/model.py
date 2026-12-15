@@ -237,11 +237,21 @@ def merge_params(specs: dict[str, dict], given: dict[str, Any]) -> Params:
 
 def load_model(path: Path, *, declarations_only: bool = False) -> LoadedModel:
     """Read, parse and statically validate a model script without running it."""
-    filename = path.name
+    return parse_model(path, read_source(path), declarations_only=declarations_only)[0]
+
+
+def read_source(path: Path) -> bytes:
+    """Keep original bytes, including the line endings used by a feature edit."""
     try:
-        raw = path.read_bytes()
+        with path.open("rb") as source:
+            return source.read(MAX_SOURCE_BYTES + 1)
     except OSError as exc:
-        raise ModelError("ModelNotFound", f"cannot read the model script {filename}: {exc}") from exc
+        raise ModelError("ModelNotFound", f"cannot read the model script {path.name}: {exc}") from exc
+
+
+def parse_model(path: Path, raw: bytes, *, declarations_only: bool = False) -> tuple[LoadedModel, ast.Module]:
+    """The same static checks for a stored script and an in-memory candidate."""
+    filename = path.name
     if len(raw) > MAX_SOURCE_BYTES:
         raise ModelError("ModelTooLarge", f"the model script is larger than {MAX_SOURCE_BYTES} bytes")
     try:
@@ -298,7 +308,7 @@ def load_model(path: Path, *, declarations_only: bool = False) -> LoadedModel:
         )
     loaded = LoadedModel(path, filename, source, code, specs, node.lineno, builds[-1].lineno if builds else 0)
     _load_declarations(loaded, tree)
-    return loaded
+    return loaded, tree
 
 
 # name in the script -> (attribute of LoadedModel, error type, parser in hotend_fit.contract)

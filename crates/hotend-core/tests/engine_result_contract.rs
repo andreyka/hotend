@@ -20,10 +20,10 @@ use std::path::PathBuf;
 
 use hotend_core::engine::{
     Artifacts, BBox, CalibrationChange, CheckResult, ComponentUse, DocEntry, EngineError,
-    EngineRequest, EngineResult, Gauge, GaugeClearance, GaugeDimension, Orientation, ParamSpec,
-    PartSummary, PictureOut, Plate, PlateItem, PlateLayout, Question, SweepFailure, SweepReport,
-    SweepRequirement, SweepSample, TestPiece, Unplaced, UseBrief, UseCaveat, UseCharacteristic,
-    UseMaterial, UseNeed, UseProof,
+    EngineRequest, EngineResult, FeatureIndex, FeatureItem, Gauge, GaugeClearance, GaugeDimension,
+    Orientation, ParamSpec, PartSummary, PictureOut, Plate, PlateItem, PlateLayout, Question,
+    SweepFailure, SweepReport, SweepRequirement, SweepSample, TestPiece, Unplaced, UseBrief,
+    UseCaveat, UseCharacteristic, UseMaterial, UseNeed, UseProof,
 };
 use hotend_settings::facts::{FitAtBed, InnerLoop, OverhangRegion, PieceFacts, PlateFacts};
 use serde::de::DeserializeOwned;
@@ -205,6 +205,8 @@ fn readers() -> Vec<(&'static str, Reader)> {
         ("gauge_dimension", reads::<GaugeDimension>),
         ("gauge_clearance", reads::<GaugeClearance>),
         ("change", reads::<CalibrationChange>),
+        ("feature_index", reads::<FeatureIndex>),
+        ("feature_item", reads::<FeatureItem>),
         ("sweep", reads::<SweepReport>),
         ("sweep_sample", reads::<SweepSample>),
         ("sweep_failure", reads::<SweepFailure>),
@@ -394,6 +396,7 @@ fn entry(path: &str, value: Value, n: usize) -> Value {
     let mut value = value;
     match path {
         "result.components" => value["id"] = json!(format!("c{n}")),
+        "feature_index.items" => value["name"] = json!(format!("feature{n}")),
         "result.parts" => value["name"] = json!(format!("p{n}")),
         // A source is the id of a research note.
         "use_brief.sources" => value = json!(format!("r{}", n + 1)),
@@ -529,6 +532,7 @@ fn op(request: &EngineRequest) -> &'static str {
         EngineRequest::Calibrate(_) => "calibrate",
         EngineRequest::Sweep(_) => "sweep",
         EngineRequest::Plan(_) => "plan",
+        EngineRequest::Features(_) => "features",
         EngineRequest::Picture(_) => "picture",
         EngineRequest::ReadBack(_) => "readback",
     }
@@ -551,6 +555,7 @@ fn the_listed_ops_are_the_ones_the_core_requests() {
             "calibrate",
             "sweep",
             "plan",
+            "features",
             "picture",
             "readback"
         ]

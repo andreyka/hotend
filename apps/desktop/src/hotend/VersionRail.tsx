@@ -62,6 +62,7 @@ function Card({
   offLine,
   locked,
   onLook,
+  onCompare,
   onUse,
   onNewChat,
 }: {
@@ -80,6 +81,7 @@ function Card({
   locked: string | null;
   /** `byKey`: the button was pressed from the keyboard, so the focus needs a place to go. */
   onLook(byKey: boolean): void;
+  onCompare(number: number): void;
   onUse(): void;
   /** Starts a chat from this version, when the window can. */
   onNewChat?: () => void;
@@ -110,6 +112,16 @@ function Card({
         </>
       ) : (
         <>
+          {version.origin === "edit_features" && before ? (
+            <div className="flex gap-2" role="group" aria-label={S.rail.compare}>
+              {[before, version].map((entry) => (
+                <Button key={entry.number} variant="outline" size="sm" aria-pressed={onStage === entry.number}
+                  onClick={() => onCompare(entry.number)}>
+                  {entry === before ? S.rail.before(entry.number) : S.rail.after(entry.number)}
+                </Button>
+              ))}
+            </div>
+          ) : null}
           {diff.sizes.map((size) => (
             <p key={size.name} className="t-ui num flex justify-between gap-3">
               <span className="min-w-0 truncate text-app-text-2">{size.label}</span>
@@ -121,6 +133,8 @@ function Card({
           {/* A pair of values is never broken: one row for the size, one for the weight. */}
           {diff.parts.flatMap((part) =>
             [
+              part.change ? { key: `${part.name}:change`, label: part.name, value: part.change } : null,
+              part.volume ? { key: `${part.name}:volume`, label: S.rail.partVolume(part.name), value: part.volume } : null,
               part.size ? { key: `${part.name}:size`, label: S.rail.partSize(part.name), value: part.size } : null,
               part.mass ? { key: `${part.name}:mass`, label: S.rail.partWeight(part.name), value: part.mass } : null,
             ]
@@ -383,7 +397,7 @@ export function VersionRail({
 
       {card && shown ? (
         <div className="absolute bottom-full z-30 max-w-[calc(100%-16px)] pb-2" style={{ left: card.left, width: CARD_WIDTH }}>
-          <div className="app-popup p-3">
+          <div className="app-popup app-scroll max-h-[60vh] overflow-y-auto p-3">
             <Card
               version={shown}
               before={shownBefore}
@@ -403,6 +417,7 @@ export function VersionRail({
                     }
                   : undefined
               }
+              onCompare={(number) => void lookAt(number)}
               onLook={(byKey) => {
                 focusStage.current = byKey;
                 void lookAt(shown.number);

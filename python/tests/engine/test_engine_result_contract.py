@@ -56,7 +56,7 @@ MADE_ELSEWHERE = {
 }
 # A call an object is handed to, by the name called, and why it writes nothing unseen.
 HANDED_TO = {
-    "_write_plates": "scanned for `result` and `plate`",
+    "write_plates": "scanned for `result` and `plate`",
     "_write_result": "writes the file",
     "dumps": "the JSON text",
 }
@@ -66,7 +66,7 @@ KNOWN_USES: dict[tuple[str, str], str] = {
     ("run_build", "result['artifacts'] = artifacts"): "artifacts: scanned under its own name",
     ("_references_report", "references.append(entry)"): "opaque JSON to the core",
     ("_references_report", "components.append(entry)"): "component: `entry` is scanned",
-    ("_write_plates", "plates.append(plate)"): "plate: `plate` is scanned",
+    ("write_plates", "plates.append(plate)"): "plate: `plate` is scanned",
     ("run_prepare", "result['orientations'].append(entry)"): "orientation: `entry` is scanned",
     ("run_gauge", "result['gauges'].append(entry)"): "gauge: `entry` is scanned",
     ("run_gauge", "owners.append((entry, name))"): "read back as MADE_ELSEWHERE says",
@@ -84,8 +84,8 @@ KNOWN_USES: dict[tuple[str, str], str] = {
 # looked for: the function, the exact text, and why.
 OTHER_VALUES: dict[tuple[str, str], str] = {
     ("export_formats", "artifacts['stl'][part.name]"): "a map by part name, not an object",
-    ("_write_plates", "plate['views'][view]"): "a map by view name, not an object",
-    ("_write_plates", "plate['thumbnails'][name]"): "a map by thumbnail name, not an object",
+    ("write_plates", "plate['views'][view]"): "a map by view name, not an object",
+    ("write_plates", "plate['thumbnails'][name]"): "a map by thumbnail name, not an object",
 }
 
 
@@ -332,11 +332,14 @@ def worker_result_keys() -> set[str]:
     """Every key any op the core requests writes into the result itself."""
     never = set(contract()["ops_the_core_never_requests"])
     keys: set[str] = set()
-    for node in ast.walk(_tree(ENGINE / "worker.py")):
-        if isinstance(node, ast.FunctionDef) and node.name.removeprefix("run_") not in never:
-            keys |= written(node, "result")
+    for module in ("worker.py", "print_jobs.py", "calibration_jobs.py"):
+        for node in ast.walk(_tree(ENGINE / module)):
+            if isinstance(node, ast.FunctionDef) and node.name.removeprefix("run_") not in never:
+                keys |= written(node, "result")
     picture = _functions(ENGINE / "picture.py", "run_picture")[0]
-    return keys | returned(_worker("_base_result")) | written(picture, "result")
+    plan = _functions(ENGINE / "planning.py", "run_plan")[0]
+    return (keys | returned(_worker("_base_result")) | written(picture, "result")
+            | written(plan, "result"))
 
 
 def scanned() -> dict[str, set[str]]:
@@ -357,7 +360,9 @@ def scanned() -> dict[str, set[str]]:
             if isinstance(node, ast.FunctionDef) and node.name == "gauge_dimensions":
                 gauge_dimensions |= dicts_with(node, "drawn")
     gauge_dimensions |= dicts_with(one(FIT / "reference.py", "Pocket.gauge_set"), "drawn")
-    gauge = _worker("run_gauge")
+    print_jobs = ENGINE / "print_jobs.py"
+    gauge = one(ENGINE / "calibration_jobs.py", "run_gauge")
+    plates = one(print_jobs, "write_plates")
     brief = one(ENGINE / "use_brief.py", "use_brief")
     use_rows = one(ENGINE / "use_contract.py", "contract_rows")
     boxes = set().union(*(returned(f) for f in _functions(ENGINE / "parts.py", "bbox_json")))
@@ -367,6 +372,8 @@ def scanned() -> dict[str, set[str]]:
                   | subscripted(_worker("run_build"), "result", "error")
                   | subscripted(_worker("run_sweep"), "result", "error")),
         "param_spec": set(engine_model.SPEC_KEYS),
+        "feature_index": returned(one(ENGINE / "features.py", "edit_features")),
+        "feature_item": returned(one(ENGINE / "features.py", "_item")),
         "bbox": boxes,
         "part": returned(one(ENGINE / "parts.py", "summarize")),
         "check": returned(one(ENGINE / "checks" / "base.py", "CheckResult.to_json")),
@@ -381,9 +388,9 @@ def scanned() -> dict[str, set[str]]:
         # The other `entry` of the function describes a reference file (opaque to the core).
         "component": (returned(one(components, "Component.report"))
                       | (written(_worker("_references_report"), "entry") - {"pockets", "used"})),
-        "orientation": returned(choice) | written(_worker("run_prepare"), "entry"),
-        "plate": written(_worker("_write_plates"), "plate"),
-        "layout": subscripted(_worker("_write_plates"), "plate", "layout"),
+        "orientation": returned(choice) | written(one(print_jobs, "run_prepare"), "entry"),
+        "plate": written(plates, "plate"),
+        "layout": subscripted(plates, "plate", "layout"),
         "plate_item": returned(placed),
         "unplaced": appended(one(prepare, "_shelf"), "unplaced"),
         "gauge": written(gauge, "entry"),

@@ -67,10 +67,11 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
 use crate::agent::RunEvent;
-use crate::gateway::{MAX_SLICE_BYTES, SliceSummary};
 use crate::import;
 use crate::paths::DataDir;
 use crate::settings::{PreviewsMode, SETTINGS_KEY, Settings};
+use crate::slicer::SliceSummary;
+use crate::slicing::MAX_SLICE_BYTES;
 use crate::store::{NewAudit, PendingPrintJob, Store, StoreError};
 use crate::util::truncate;
 
@@ -1030,13 +1031,13 @@ fn hotend_made_previews(summary: &SliceSummary) -> bool {
     summary
         .warnings
         .iter()
-        .any(|warning| warning.code == crate::gateway::HOTEND_MADE_PREVIEWS)
+        .any(|warning| warning.code == crate::slicer::HOTEND_MADE_PREVIEWS)
 }
 
 /// The warning that support material reaches the edge of the reach, when the slice says
 /// so: the person sees, before confirming, that the slicer may have cut supports off.
 fn supports_at_edge(summary: &SliceSummary) -> Option<LintFinding> {
-    slice_notice(summary, crate::gateway::SUPPORTS_AT_EDGE)
+    slice_notice(summary, crate::slicer::SUPPORTS_AT_EDGE)
 }
 
 /// A warning of the slice, by its code, as a finding of the review.

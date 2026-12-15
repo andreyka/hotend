@@ -15,7 +15,7 @@
     "core cuts it. JSON inside `any` and `object` is bounded by its field's max_json_bytes, or",
     "by the whole file alone (checks[].data, results, candidates, gauge args)."
   ],
-  "ops": ["build", "measure", "export", "views", "docs", "prepare", "gauge", "calibrate", "sweep", "plan", "picture", "readback"],
+  "ops": ["build", "measure", "export", "views", "docs", "prepare", "gauge", "calibrate", "sweep", "plan", "features", "picture", "readback"],
   "ops_the_core_never_requests": ["references"],
   "objects": {
     "result": {
@@ -47,6 +47,7 @@
       "table": "object|null?",
       "changes": "[@change]?",
       "entry_provenance": "one_of:measured,standard,calibrated,guessed,style|null?",
+      "features": "@feature_index|null?",
       "sweep": "@sweep|null?",
       "test_pieces": "[@test_piece]?",
       "use_brief": "@use_brief|null?",
@@ -297,6 +298,20 @@
       "sigma": "number",
       "readings": "count"
     },
+    "feature_index": {
+      "source_sha256": "text",
+      "items": "[@feature_item]",
+      "code": "text|null?"
+    },
+    "feature_item": {
+      "kind": "text",
+      "name": "text",
+      "sha256": "text",
+      "start": "count",
+      "end": "count",
+      "signature": "text",
+      "dependencies": "[text]"
+    },
     "sweep": {
       "protocol": "count",
       "builds": "count",
@@ -362,6 +377,8 @@
     }
   },
   "max_items": {
+    "feature_index.items": 192,
+    "feature_item.dependencies": 64,
     "result.timings": 32,
     "result.params": 64,
     "result.param_specs": 64,
@@ -423,6 +440,11 @@
     "piece_facts.fit_at_bed": "the size of all facts"
   },
   "examples": {
+    "feature_index.source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "feature_item.sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "feature_item.kind": "function",
+    "feature_item.start": 0,
+    "feature_item.signature": "lid(p)",
     "sweep_sample.geometry_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "picture.normal": "normal.jpg",
     "picture.fine": "fine.jpg",

@@ -236,6 +236,10 @@ export function workLine(run: RunState): string {
   const running = [...run.tools].reverse().find((tool) => tool.state === "running");
   if (!running) return S.work.thinking;
   switch (running.name) {
+    case "list_features":
+      return S.work.inspectingFeatures;
+    case "edit_features":
+      return S.work.editingFeatures;
     case "write_model_code":
       return S.work.writing(oneLine(running.note));
     case "set_parameter":
@@ -291,6 +295,12 @@ function liveSteps(run: RunState): { id: string; text: string }[] {
     const after = tool.after;
     let text: string;
     switch (tool.name) {
+      case "list_features":
+        text = ok ? S.steps.readFeatures : S.steps.readFeaturesFailed;
+        break;
+      case "edit_features":
+        text = ok ? S.steps.editedFeatures(after?.version) : S.steps.editFeaturesFailed;
+        break;
       case "write_model_code":
         text = ok && after?.version !== undefined ? S.steps.wrote(after.version) : ok ? S.steps.wrote(null) : S.steps.wroteFailed;
         break;

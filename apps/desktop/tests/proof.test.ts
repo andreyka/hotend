@@ -507,3 +507,22 @@ describe("the version comparison", () => {
     ]);
   });
 });
+
+describe("comparing feature edits", () => {
+  it("distinguishes an interior cut from added and removed parts", () => {
+    const [box, lid] = v2.result.parts ?? [];
+    if (!box || !lid) throw new Error("Expected two cable box parts");
+    const result = { ...v2.result, parts: [
+      { ...box, volume: box.volume - 23.4 },
+      { ...lid, name: "clip" },
+    ] };
+    const next = { ...v2.version, number: 3, parent: 2, origin: "edit_features" };
+    const diff = diffVersions(v2, { version: next, result });
+    expect(diff.parts).toMatchObject([
+      { name: "box", volume: "-23.4 mm³" },
+      { name: "clip", change: "Added" },
+      { name: "lid", change: "Removed" },
+    ]);
+    expect(diffVersions({ version: v2.version, result: null }, { version: next, result }).parts).toEqual([]);
+  });
+});

@@ -14,7 +14,7 @@
 
 use serde_json::Value;
 
-use super::{Gateway, STAND_IN_WARNING, SliceSummary};
+use super::{STAND_IN_WARNING, SliceSummary, Slicing};
 use crate::modeling::summary_text::{self, Planned, PrintRows, Proof, SlicedPlate, SlotUse};
 use crate::modeling::{MadeFor, Preparation, VerdictRow};
 use crate::store::SliceRecord;
@@ -32,7 +32,7 @@ const MAX_LAYERS: u32 = 100_000;
 /// The most metres or grams of one slot read back.
 const MAX_AMOUNT: f64 = 100_000.0;
 
-/// The print summary of a version, as [`Gateway::print_summary`] gives it.
+/// The print summary of a version, before merging the model verdict.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PrintSummary {
     /// The rows people read while a slice of the version is current; empty otherwise.
@@ -54,7 +54,7 @@ enum SliceState {
     NoSlice,
 }
 
-impl Gateway {
+impl Slicing {
     /// What the core shows of `version`, given its verdict's rows as `version_get` gives them
     /// ([`PrintRows::compose`]).
     pub fn print_rows(

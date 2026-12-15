@@ -196,6 +196,24 @@ pub const FIX_TOOLS: [&str; 10] = [
     LIST_KINDS,
 ];
 
+fn edits_schema() -> Value {
+    json!({"type":"array","minItems":1,"maxItems":8,"items":{
+        "type":"object","additionalProperties":false,"required":["kind","name"],
+        "properties":{
+            "kind":{"type":"string","enum":["function","parameter","requirement"]},
+            "name":{"type":"string","pattern":"^[a-z_][a-z0-9_]{0,63}$"},
+            "replacement":{"type":"string","minLength":1,"maxLength":64000,
+                "description":"Complete def with identical signature, or a complete JSON object as text for a PARAMS spec or CONTRACT requirement. Omit for restore."}
+        }
+    }})
+}
+
+fn preserve_schema() -> Value {
+    json!({"type":"array","minItems":1,"maxItems":16,"uniqueItems":true,
+                    "items":{"type":"string","pattern":"^[a-z][a-z0-9_]{0,31}$"},
+                    "description":"Names of solids which must remain unchanged. Checked against the prior geometry."})
+}
+
 /// Every tool, in the order of the protocol table.
 pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
@@ -474,13 +492,15 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             description: "Read-only. Compare two distinct, complete scripts A and B with the same measured \
                 CONTRACT and USE goal. Runs sandbox checks, gives sizes, volumes, warnings and iso, \
                 top and front views when available. No version is saved. Judge fit and access before \
-                finish. Submit the chosen script using write_model_code.",
+                finish. Give code for each, or give a shared version from list_features and two sets of edits as in edit_features. Submit the winner separately.",
             input_schema: object(
                 json!({
                     "candidates": {"type": "array", "minItems": 2, "maxItems": 2,
                         "items": {"type":"object", "additionalProperties":false,
-                            "properties":{"code":{"type":"string", "minLength":1, "maxLength":100_000}},
-                            "required":["code"]}}
+                            "properties":{"code":{"type":"string", "minLength":1, "maxLength":100_000},
+                                "edits":edits_schema()}}},
+                    "version":{"type":"integer","minimum":1,"maximum":4294967295_u64},
+                    "preserve_parts":preserve_schema()
                 }),
                 &["candidates"],
             ),
@@ -507,6 +527,31 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             needs_current_version: false,
             requires_any_of: &[],
         },
+        ToolSpec {
+            name: "list_features",
+            description: "Read the current version, parameters and editable names, signatures and direct dependencies. No source code. Use before editing an existing model.",
+            input_schema: object(json!({}), &[]),
+            max_calls_per_run: 12,
+            needs_current_version: true,
+            requires_any_of: &[],
+        },
+        ToolSpec {
+            name: "edit_features",
+            description: "Edit named features together on the exact version from list_features. Rebuild and verify the whole model. A failed edit leaves the current version unchanged. To undo selected features, omit their replacement and set restore_from to an earlier version in this chat.",
+            input_schema: object(
+                json!({
+                    "version":{"type":"integer","minimum":1,"maximum":4294967295_u64},
+                    "edits": edits_schema(),
+                    "preserve_parts": preserve_schema(),
+                    "restore_from":{"type":"integer","minimum":1,"maximum":4294967295_u64},
+                    "note":{"type":"string","maxLength":300}
+                }),
+                &["version", "edits"],
+            ),
+            max_calls_per_run: 20,
+            needs_current_version: true,
+            requires_any_of: &[],
+        },
     ]
 }
 
@@ -516,7 +561,7 @@ mod tests {
 
     /// Every tool an agent can ever be offered (the registry, the research tool and the two
     /// web tools), and whether it changes anything. A new tool must be added here on purpose.
-    const ALL_TOOLS: [(&str, bool); 20] = [
+    const ALL_TOOLS: [(&str, bool); 22] = [
         ("write_model_code", false),
         ("set_parameter", false),
         ("sweep_parameters", true),
@@ -534,6 +579,8 @@ mod tests {
         ("snapshot_model", false),
         ("compare_designs", true),
         ("plan_design", true),
+        ("list_features", true),
+        ("edit_features", false),
         ("record_source", false),
         ("web_search", true),
         ("web_fetch", true),
@@ -566,6 +613,7 @@ mod tests {
                 "slice",
                 "propose_print",
                 "snapshot_model",
+                "edit_features",
                 "record_source"
             ]
         );
@@ -645,11 +693,13 @@ mod tests {
             "slice",               // makes the file of a print
             "propose_print",       // asks the person for a confirmation
             "snapshot_model",      // only on the maker's wish
-            "plan_design",         // design study before review
-            "compare_designs",     // the designer chooses a concept before review
-            "record_source",       // web research
-            "web_search",          // the network
-            "web_fetch",           // the network
+            "list_features",       // interactive editing only
+            "edit_features",
+            "plan_design",     // design study before review
+            "compare_designs", // the designer chooses a concept before review
+            "record_source",   // web research
+            "web_search",      // the network
+            "web_fetch",       // the network
         ];
         for (name, _) in ALL_TOOLS {
             assert!(

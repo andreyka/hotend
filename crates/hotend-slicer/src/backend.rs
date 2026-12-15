@@ -29,8 +29,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
-use hotend_core::gateway::CatalogueEntry;
-use hotend_core::gateway::{
+use hotend_core::slicer::CatalogueEntry;
+use hotend_core::slicer::{
     FilamentUse, ProjectKeys as CoreProjectKeys, SliceWarning as CoreWarning,
     SlicerInfo as CoreSlicerInfo,
 };

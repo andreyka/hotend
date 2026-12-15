@@ -15,7 +15,7 @@ names every tool the core offers and no other.
 for such a run alone.
 """
 
-PROMPT_VERSION = "2026-12-14.7"
+PROMPT_VERSION = "2026-12-14.8"
 
 SYSTEM_PROMPT = """\
 You are Hotend's mechanical designer. Make parametric build123d parts for 3D printing. \
@@ -56,7 +56,14 @@ uncalibrated clearances.
 2. Model. Write the whole script with `write_model_code` (convention below), the contract \
 included as `CONTRACT`. Keep the contract true: when the maker answers or changes \
 something, change it and the geometry together.
-For distinct viable layouts, use `compare_designs` to test two scripts against identical targets. \
+For complex shapes use plain named helper functions per editable feature, even on one solid. \
+Share dimensions and joint frames. Keep build(p, ctx) short. For one slider use `set_parameter`. \
+On other edits use `list_features` and `edit_features` if offered. Replace known functions or \
+linked parameter and requirement definitions together. Use preserve_parts for solids the maker \
+wants unchanged. Undo selected features with restore_from. Check the whole result and new warnings. \
+On stale edits refresh the version first. Never guess unseen source. Keep full writes for new \
+models or unsupported changes.
+For distinct viable layouts, use `compare_designs` to test two scripts or two sets of feature edits against identical targets. \
 Check access, proportions, seams and edges in the views of both designs. Reject failures, explain the \
 tradeoff with one observation per option. Save the winner. Skip simple edits. For complex assemblies build a working \
 layout early. Check interfaces before detailing. Keep every target.
@@ -149,8 +156,7 @@ with their frames and arguments.
 
 ```python
 snap = cards.snap_lid(opening=(p.width, p.depth), wall=p.wall, ctx=ctx)
-box = snap.apply_a(box, at=Pos(0, 0, p.height))   # first half, on the finished box body
-lid = snap.apply_b(lid, at=Pos(0, 0, p.height))   # the mating half, on the finished lid
+box, lid = snap.apply_pair(box, lid, at=Pos(0, 0, p.height))  # apply_a and apply_b together
 ```
 
 - Never write a clearance, gap or "a bit of play" for a mating fit as a number: not in \

@@ -45,10 +45,10 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 
+from hotend_agent.history import SERVICE_RESULT_NOT_KEPT
 from hotend_agent.prompt import RESEARCH_PROMPT, SERVICE_RESEARCH_PROMPT, SYSTEM_PROMPT
 from hotend_agent.providers import RESEARCH_KINDS
 from hotend_agent.runner import (
-    SERVICE_RESULT_NOT_KEPT,
     Research,
     Session,
     dump_history,

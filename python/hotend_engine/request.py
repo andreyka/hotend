@@ -179,8 +179,15 @@ class SavedParameter(_Strict):
     label: str
 
 
+ModelName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+
+
 class BuildRequest(_Request):
     op: Literal["build"]
+    # Omitted on ordinary builds. Each requested part must match the prior solid.
+    preserve_parts: tuple[ModelName, ...] = Field(
+        default=(), min_length=1, max_length=16, exclude_if=lambda names: not names,
+    )
     saved_parameters: dict[str, SavedParameter] = {}
     model_path: str = "model.py"
     params: dict[str, Any] = {}
@@ -193,6 +200,12 @@ class BuildRequest(_Request):
     # as a `prepare` request of stage `orient` with the same options would. Absent: the
     # build answers as before.
     orient: BuildOrient | None = None
+
+    @model_validator(mode="after")
+    def _distinct_preserved_parts(self) -> BuildRequest:
+        if len(self.preserve_parts) != len(set(self.preserve_parts)):
+            raise ValueError("each part to preserve must be named once")
+        return self
 
 
 class MeasureRequest(_Request):
@@ -436,7 +449,6 @@ class ReferencesRequest(_Request):
     limits: Limits = Limits()
 
 
-ModelName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 Text = Annotated[str, Field(max_length=300)]
 
 
@@ -473,6 +485,24 @@ class SweepReport(_Strict):
     truncated: bool
     checks: tuple[str, ...] = Field(max_length=16)
     samples: tuple[SweepSample, ...] = Field(min_length=1, max_length=16)
+
+
+class FeatureEdit(_Strict):
+    """Replace one node identified by its key and the hash of its current bytes."""
+
+    kind: Literal["function", "parameter", "requirement"]
+    name: str = Field(pattern=r"^[a-z_][a-z0-9_]{0,63}$")
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    # Null selects the same node from the earlier version staged as restore.py.
+    value: str | dict[str, Any] | None
+
+
+class FeaturesRequest(_Request):
+    """Inspect the fixed model.py, optionally returning a candidate without executing it."""
+
+    op: Literal["features"]
+    edits: tuple[FeatureEdit, ...] = Field(default=(), max_length=8)
+    limits: Limits = Limits()
 
 
 class PlanRequest(_Request):
@@ -515,7 +545,7 @@ class SweepRequest(_Request):
 Request = Annotated[
     BuildRequest | MeasureRequest | ExportRequest | ViewsRequest | DocsRequest
     | PrepareRequest | GaugeRequest | CalibrateRequest | ReferencesRequest | SweepRequest
-    | PictureRequest | ReadBackRequest | PlanRequest,
+    | PictureRequest | ReadBackRequest | PlanRequest | FeaturesRequest,
     Field(discriminator="op"),
 ]
 

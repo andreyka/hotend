@@ -8,7 +8,7 @@ or opens a second provider session itself.
 
 ## When a retry can occur
 
-Only the latest `write_model_code` or `set_parameter` call in the current message
+Only the latest `write_model_code`, `edit_features` or `set_parameter` call in the current message
 can trigger a correction. Hotend reads the core's leading status and success flag.
 The model's answer, a previous message, a sweep, a read-only comparison or a failed
 web lookup cannot supply a failure status.

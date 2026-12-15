@@ -863,7 +863,7 @@ describe("what a report changes for the versions the window holds", () => {
       changing(now, {
         slice_run: vi.fn(() =>
           Promise.resolve({
-            record: { project_id: PROJECT, version: 2, profile_hash: "h", profile: "p", summary: null, job: {}, created_at_ms: 1 },
+            record: { project_id: PROJECT, version: 2, profile_hash: "h", profile: "demo-0.20mm", summary: null, job: { plate: 1 }, created_at_ms: 1 },
             summary: { status: "ok", output: "a.gcode.3mf", sha256: "s", time_s: 60, filament: [], layers: 4, warnings: [], slicer: { name: "x", version: "1" } },
             preparation: null,
             output_path: "/data/a.gcode.3mf",

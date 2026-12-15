@@ -22,7 +22,7 @@ use serde_json::Value;
 use super::ModelingError;
 use super::plan::{ComputedPlan, FirstPlan, PLATE_TYPES_TRIED, PlanBasis};
 use crate::engine::Orientation;
-use crate::gateway::SettingRefusal;
+use crate::slicer::SettingRefusal;
 use crate::util::is_model_name;
 
 /// Whether the parts were judged, and how.

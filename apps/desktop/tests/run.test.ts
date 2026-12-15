@@ -93,6 +93,9 @@ describe("a run as it streams", () => {
       run = reduceRun(run, agent({ type: "tool_end", name, tool_call_id: "c1", ok, summary: "", images: 0 }));
       return [live, finishedSteps(run)[0]?.text];
     };
+    expect(step("list_features", true)).toEqual(["Reading model features…", "Read model features"]);
+    expect(step("edit_features", true)).toEqual(["Editing model features…", "Edited model features"]);
+    expect(step("edit_features", false)).toEqual(["Editing model features…", "Could not edit the selected features"]);
     expect(step("plan_design", true)).toEqual(["Checking possible dimensions…", "Explored dimensions without saving"]);
     expect(step("plan_design", false)).toEqual(["Checking possible dimensions…", "Could not explore dimensions"]);
     expect(step("compare_designs", true)).toEqual(["Comparing two designs…", "Compared two designs without saving"]);

@@ -32,6 +32,7 @@ pub enum EngineRequest {
     Calibrate(CalibrateRequest),
     Sweep(SweepRequest),
     Plan(PlanRequest),
+    Features(FeaturesRequest),
     Picture(PictureRequest),
 }
 
@@ -50,6 +51,7 @@ impl EngineRequest {
             Self::Calibrate(_) => "calibrate",
             Self::Sweep(_) => "sweep",
             Self::Plan(_) => "plan",
+            Self::Features(_) => "features",
             Self::Picture(_) => "picture",
         }
     }
@@ -68,6 +70,7 @@ impl EngineRequest {
             Self::Calibrate(r) => r.limits.wall_seconds,
             Self::Sweep(r) => r.limits.wall_seconds,
             Self::Plan(r) => r.limits.wall_seconds,
+            Self::Features(r) => r.limits.wall_seconds,
             Self::Picture(r) => r.limits.wall_seconds,
         }
     }
@@ -93,6 +96,21 @@ pub struct SavedParameter {
     pub label: String,
 }
 
+/// Static analysis and replacement of selected nodes in model.py. Never runs the script.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct FeaturesRequest {
+    pub edits: Vec<FeatureChange>,
+    pub limits: EngineLimits,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FeatureChange {
+    pub kind: String,
+    pub name: String,
+    pub sha256: String,
+    pub value: Value,
+}
+
 /// Solve declarations in a fresh job that never executes the script.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlanRequest {
@@ -107,6 +125,9 @@ pub struct PlanRequest {
 /// Run a model script and produce geometry, checks and views.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct BuildRequest {
+    /// Compare named solids to the prior version during a targeted edit.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub preserve_parts: Vec<String>,
     /// The script, relative to the job folder.
     pub model_path: String,
     /// Values that override the script's defaults.

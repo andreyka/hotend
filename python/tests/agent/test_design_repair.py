@@ -238,3 +238,14 @@ def test_no_print_or_rewrite_authority_added_by_the_retry() -> None:
     assert core.tool_calls == [WRITE]
     _, core = run(["Which profile?", WRITE, slicing, proposal, DONE], [OK], request="Slice it.")
     assert core.tool_calls == [slicing]
+
+
+@pytest.mark.parametrize("kind", PROVIDERS)
+def test_feature_edit_recovery_uses_the_same_budget_and_only_one_more_write(kind: str) -> None:
+    index = ("list_features", {})
+    patch = ("edit_features", {"version": 1, "edits": [
+        {"kind": "function", "name": "lid", "replacement": "def lid(p): return p.height"},
+    ]})
+    _, core = run([patch, DONE, index, patch, WRITE, DONE],
+                  [CHECK, text_outcome("Version 1. function lid(p)"), OK], kind=kind)
+    assert core.tool_calls == [patch, index, patch]

@@ -536,8 +536,8 @@ fn decided(
 pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use crate::gateway::SettingRefusal;
     use crate::modeling::printability::{Blocked, Brim, PartBlocked, PartLine};
+    use crate::slicer::SettingRefusal;
 
     fn judged(supports: Supports, level: i64) -> Judged {
         Judged {

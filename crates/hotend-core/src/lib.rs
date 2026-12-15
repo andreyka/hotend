@@ -13,6 +13,8 @@
 //! | [`engine`] | The engine's request and result as strict Rust types |
 //! | [`modeling`] | A version exists only for a build that finished; artefacts are stored under names the core chooses |
 //! | [`gateway`] | Every agent tool call is schema-validated, policy-checked, audited and executed here; there is no print-start tool |
+//! | [`slicer`] | Backend contract for checking settings and slicing prepared plates |
+//! | [`slicing`] | Shared print preparation, checked slices, pending proposals and plan validation |
 //! | [`agent`] | The agent child is sandboxed, speaks JSON-RPC over stdio and is stopped when its run ends |
 //! | [`egress`] | Model requests leave only for the chosen provider's API, with the key attached here and caps per run |
 //! | [`secrets`] | Provider keys are write-only from outside this crate |
@@ -83,6 +85,8 @@ pub mod runtime;
 pub mod search;
 pub mod secrets;
 pub mod settings;
+pub mod slicer;
+pub mod slicing;
 pub mod snapshot;
 mod spare;
 pub mod store;
@@ -113,12 +117,7 @@ pub use crate::engine::{
     CalibrationChange, CardRef, EngineResult, EngineStatus, ExportFormat, Gauge, GaugeFeature,
     GaugeReading, Orientation, Plate, Question, Unplaced,
 };
-pub use crate::gateway::{
-    ContentItem, GatewayPolicy, HOTEND_MADE_PREVIEWS, PlacedPiece, PlateRenders,
-    ProjectExportSummary, ProjectKeys, SUPPORTS_AT_EDGE, SettingRefusal, SettingsAnswer,
-    SettingsCheck, SliceBackend, SliceBed, SliceError, SliceOutcome, SliceRequest, SliceSummary,
-    SlicerCatalogue, SlicerInstallation, ToolOutcome, ToolSpec,
-};
+pub use crate::gateway::{ContentItem, GatewayPolicy, ToolOutcome, ToolSpec};
 pub use crate::jobs::JobConfig;
 pub use crate::modeling::{
     BaselineFields, BaselineRemoval, BuildReport, Calibration, CalibrationUpdate, ExportedFile,
@@ -127,6 +126,12 @@ pub use crate::modeling::{
     RenderedView, VersionDetail,
 };
 pub use crate::pictures::{PersonPicture, ReportPicture};
+pub use crate::slicer::{
+    HOTEND_MADE_PREVIEWS, PlacedPiece, PlateRenders, ProjectExportSummary, ProjectKeys,
+    SUPPORTS_AT_EDGE, SettingRefusal, SettingsAnswer, SettingsCheck, SliceBackend, SliceBed,
+    SliceError, SliceRequest, SliceSummary, SlicerCatalogue, SlicerInstallation,
+};
+pub use crate::slicing::SliceOutcome;
 /// Suggestions from one look for printers on the local network (`Core::printer_discover`).
 pub mod printer_discovery {
     pub use hotend_printer::Serial;

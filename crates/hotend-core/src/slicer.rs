@@ -1,6 +1,6 @@
-//! The seam between the gateway and a slicer. `hotend-core` defines the contract;
+//! The core defines the slicer contract here.
 //! `hotend-slicer` (or a test double) implements it and is injected with
-//! [`crate::gateway::Gateway::set_slice_backend`]. Until then the `slice` and
+//! [`crate::Core::set_slice_backend`]. Until then the `slice` and
 //! `propose_print` tools answer with the typed error code `not_configured`.
 
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ pub struct PlacedPiece {
     pub max: [f64; 3],
 }
 
-/// What the gateway asks a slicer to do for one plate of a prepared version.
+/// What the core asks a slicer to do for one plate of a prepared version.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SliceRequest {
     pub project_id: String,
@@ -159,7 +159,7 @@ pub struct SliceSummary {
     pub status: String,
     /// The sliced file, relative to [`SliceRequest::output_dir`].
     pub output: String,
-    /// SHA-256 of the sliced file. The gateway recomputes it and refuses a mismatch.
+    /// SHA-256 of the sliced file. The core recomputes it and refuses a mismatch.
     pub sha256: String,
     pub time_s: f64,
     pub filament: Vec<FilamentUse>,
@@ -268,7 +268,7 @@ impl SlicerCatalogue {
 /// Why slicing failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SliceError {
-    /// No slicer backend has been injected into the gateway.
+    /// No slicer backend has been installed in the core.
     #[error("slicing is not configured in this build: no slicer backend is installed")]
     NotConfigured,
     /// The slicer ran and failed, or could not run.
@@ -276,7 +276,7 @@ pub enum SliceError {
     Failed { code: String, message: String },
 }
 
-/// A slicer the gateway can call.
+/// A slicer the core can call.
 ///
 /// Implementations run the vendor slicer inside the sandbox themselves and must write only
 /// below `request.output_dir`. Write the method as

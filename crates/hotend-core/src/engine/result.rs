@@ -679,6 +679,71 @@ pub struct CalibrationChange {
     pub readings: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureIndex {
+    pub source_sha256: String,
+    pub items: Vec<FeatureItem>,
+    pub code: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureItem {
+    pub kind: String,
+    pub name: String,
+    pub sha256: String,
+    pub start: usize,
+    pub end: usize,
+    pub signature: String,
+    pub dependencies: Vec<String>,
+}
+
+impl FeatureIndex {
+    fn validate(&self) -> Result<(), InvalidResult> {
+        let digest = |s: &str| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit());
+        let identifier = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 64
+                && !s.as_bytes()[0].is_ascii_digit()
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        };
+        if !digest(&self.source_sha256)
+            || self.items.len() > 192
+            || self
+                .code
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.len() > crate::modeling::MAX_CODE_BYTES)
+        {
+            return invalid("feature response exceeds limits");
+        }
+        let mut seen = BTreeSet::new();
+        for item in &self.items {
+            if !matches!(item.kind.as_str(), "function" | "parameter" | "requirement")
+                || !identifier(&item.name)
+                || !seen.insert((&item.kind, &item.name))
+                || !digest(&item.sha256)
+                || item.start >= item.end
+                || item.end > crate::modeling::MAX_CODE_BYTES
+                || item.signature.len() > 256
+                || !item
+                    .signature
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_(), */".contains(&b))
+                || item.dependencies.len() > 64
+                || item
+                    .dependencies
+                    .iter()
+                    .any(|dep| !identifier(dep.strip_prefix("p.").unwrap_or(dep)))
+            {
+                return invalid("invalid feature entry");
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The worker's result for any op. Fields an op does not produce keep their defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -760,6 +825,10 @@ pub struct EngineResult {
     pub changes: Vec<CalibrationChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_provenance: Option<String>,
+
+    // Static feature operation only. The patched script is local to a candidate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<Box<FeatureIndex>>,
 
     // sweep
     /// The range sampler's report of a `sweep` request: what the model process claims,
@@ -1046,6 +1115,9 @@ impl EngineResult {
             doc.module = truncate(&doc.module, 200);
             doc.signature = truncate(&doc.signature, MAX_DOC_TEXT);
             doc.doc = truncate(&doc.doc, MAX_DOC_TEXT);
+        }
+        if let Some(index) = &self.features {
+            index.validate()?;
         }
         self.sanitize_sweep()?;
         self.sanitize_test_pieces()?;

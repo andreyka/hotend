@@ -95,8 +95,8 @@ def to_model_content(outcome: Any) -> tuple[bool, ToolResult, int]:
     return True, parts, images
 
 
-#: Look review: the views Hotend renders after every build (`write_model_code` or
-#: `set_parameter`) whose status is `ok`, and the text that comes with them. The text never changes, so it costs the prompt cache
+#: Look review: the views Hotend renders after every build (`write_model_code`,
+#: `edit_features` or `set_parameter`) whose status is `ok`, and the text that comes with them. The text never changes, so it costs the prompt cache
 #: nothing; `LOOKED_AT` is what the model's answer must then contain.
 STANDARD_VIEWS = ("iso", "front", "top")
 VIEWS_HEADER = (
@@ -107,7 +107,7 @@ VIEWS_HEADER = (
     "A finish detail must preserve functional dimensions and mating faces. "
     "Then write one line that begins \"looked at:\" and says what you checked.")
 LOOKED_AT = re.compile(r"looked at:", re.IGNORECASE)
-_BUILD_TOOLS = frozenset({"write_model_code", "set_parameter"})
+_BUILD_TOOLS = frozenset({"write_model_code", "set_parameter", "edit_features"})
 _STATUS_OK = re.compile(r"status: ok\b")
 
 
@@ -154,6 +154,8 @@ class RunClock:
     def estimate(self, name: str, args: dict[str, Any]) -> float:
         if name == "sweep_parameters":
             return max(8.0, self.build_seconds) * self.settings(args)
+        if name == "edit_features":
+            return max(8.0, self.build_seconds) + 2
         if name == "plan_design":
             return 3.0 if args.get("sizes_only") is True else 3 * max(20.0, self.build_seconds)
         if name == "compare_designs":
@@ -164,7 +166,7 @@ class RunClock:
 class ToolProxy:
     """Sends tool calls of one run to the core and reports them as `agent.event`s.
 
-    With `look`, a build (`write_model_code` or `set_parameter`) whose status is `ok` is
+    With `look`, a build (`write_model_code`, `edit_features` or `set_parameter`) whose status is `ok` is
     followed by one `render_views` call of Hotend's own for `STANDARD_VIEWS`, and its pictures
     are added to the end of that tool's result: new content at the end of the conversation, so
     nothing sent before changes. The call carries `auto: true` in its `tool.call` params: the
@@ -192,6 +194,10 @@ class ToolProxy:
         # is not counted as an executed gateway call. Record the reason in the history.
         if self._repair and (reason := self._repair.denied(name)):
             return f"Skipped by Hotend, nothing was changed. {reason}"
+        if self._target and name == "edit_features":
+            # A fragment lacks its imports and globals. This export policy needs a complete AST.
+            return ("This source export has restrictions. Use write_model_code so Hotend "
+                    "can check the entire script. Nothing was saved.")
         if (self._target and name == "write_model_code"
                 and (issue := self._target.conflict(args.get("code")))):
             if self._repair:

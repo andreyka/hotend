@@ -16,7 +16,6 @@ import {
   type FixRequest,
   type PersonPicture,
   type Preparation,
-  type PrepareOptions,
   type PreviewsMode,
   type PrinterInfo,
   type PrintJob,
@@ -37,6 +36,7 @@ import { pendingCommands } from "@/lib/core/pending";
 import { calibrationState, type CalibrationState } from "./calibration";
 import { currentOf, rememberChat, rememberedChat } from "./chats";
 import { isMessage, type CycleState } from "./cycle";
+import { createPreparationController, currentSlice, emptyPreparation, slicedPlate, testPieceOf, type PreparationState } from "./preparation";
 import type { PrinterLanView } from "./printerLan";
 import { rulesOf, type DimensionRule } from "./formal";
 import { duration, sized, weight } from "./format";
@@ -85,7 +85,9 @@ export type NotApplied = { name: string; value: number; unit?: string };
 
 export const ACTIVE_JOB = new Set(["starting", "printing"]);
 
-export type HotendState = {
+export { currentSlice, slicedPlate, testPieceOf };
+
+export type HotendState = PreparationState & {
   /** Null until the list was read. */
   projects: Project[] | null;
   projectsError: ApiError | null;
@@ -149,21 +151,6 @@ export type HotendState = {
   refused: Refused | null;
   rebuildError: RebuildError | null;
   notApplied: NotApplied | null;
-
-  preparation: Preparation | null;
-  preparing: boolean;
-  prepareError: ApiError | null;
-  /** The plate on the stage, from 1. */
-  plate: number;
-  quality: string;
-  slice: SliceOutcome | null;
-  /** The layout changed after `slice` was made. */
-  sliceStale: boolean;
-  /** While a test piece's slice is in view: the current slice of the whole version the core
-   *  holds (`slice_get`), to go back to without slicing; null when it holds none. */
-  wholeSlice: SliceOutcome | null;
-  slicing: boolean;
-  sliceError: ApiError | null;
 
   /**
    * What was measured on this printer, read when a project opens; null for a printer that
@@ -253,18 +240,6 @@ export type HotendState = {
   clearRefused(): void;
   clearNotApplied(): void;
 
-  enterPrepare(materialId: string): Promise<void>;
-  layOut(change: { copies?: Record<string, number>; orientations?: Record<string, string> }): Promise<void>;
-  setPlate(plate: number): void;
-  setQuality(profile: string): void;
-  sliceNow(): Promise<void>;
-  /** Slices the version's test piece `name` (a region of a part, laid out on its own) and
-   *  puts it in view; true when it was sliced. */
-  sliceTestPiece(name: string): Promise<boolean>;
-  /** From a test piece back to the whole part: its current slice when the core holds one,
-   *  shown without slicing; otherwise the whole part is sliced. */
-  showWholePart(): Promise<void>;
-
   enterPrint(): Promise<void>;
   setDelivery(kind: DeliveryKind): Promise<void>;
   pickFolder(title: string): Promise<void>;
@@ -326,15 +301,7 @@ const EMPTY_PROJECT = {
   refused: null,
   rebuildError: null,
   notApplied: null,
-  preparation: null,
-  preparing: false,
-  prepareError: null,
-  plate: 1,
-  slice: null,
-  sliceStale: false,
-  wholeSlice: null,
-  slicing: false,
-  sliceError: null,
+  ...emptyPreparation,
   jobs: [],
   jobPreparation: null,
   jobSlice: null,
@@ -350,16 +317,6 @@ const EMPTY_PROJECT = {
 export function versionOf(detail: ProjectDetail | null, number: number | null): Version | null {
   if (detail === null || number === null) return null;
   return detail.versions.find((version) => version.number === number) ?? null;
-}
-
-/** The slice of the current version, if it still matches the layout and the quality. */
-export function currentSlice(state: Pick<HotendState, "slice" | "sliceStale" | "quality" | "project" | "preparation">): SliceOutcome | null {
-  const { slice } = state;
-  if (!slice || state.sliceStale) return null;
-  if (slice.record.version !== currentOf(state.project)) return null;
-  if (slice.record.profile !== state.quality) return null;
-  if (state.preparation && state.preparation.created_at_ms > slice.record.created_at_ms) return null;
-  return slice;
 }
 
 /**
@@ -382,20 +339,6 @@ export function slicedBeforePreviews(slice: SliceOutcome | null, previews: Previ
   if (!slice || previews !== "hotend_made") return false;
   if (slice.record.job.previews === "hotend_made") return false;
   return !slice.summary.warnings.some((warning) => warning.code === "hotend_made_previews");
-}
-
-/** The test piece a slice is of (`job.test_piece`), by name; null for a slice of the whole
- *  version. */
-export function testPieceOf(slice: SliceOutcome | null): string | null {
-  return slice?.record.job.test_piece?.name ?? null;
-}
-
-/**
- * The plate of the version's layout a slice is of, from 1, as the core recorded it when
- * it sliced; null without a slice. Never the plate that happens to be on the stage.
- */
-export function slicedPlate(slice: SliceOutcome | null): number | null {
-  return slice?.record.job.plate ?? null;
 }
 
 /** The newest job that was sent somewhere, or is waiting for a review. */
@@ -634,16 +577,6 @@ export function createHotendStore(client: CoreClient): HotendStore {
       const detail = await client.version_get(projectId, number).catch(() => null);
       if (detail && isOpen(projectId)) set((state) => ({ results: { ...state.results, [number]: detail.result } }));
     };
-    // The rows the core gives for a version now: after a slice or a new layout, what it shows
-    // may have changed. A failure leaves the rows as they were.
-    const readRows = async (projectId: string, number: number) => {
-      const detail = await client.version_get(projectId, number).catch(() => null);
-      if (detail && isOpen(projectId))
-        set((state) => ({
-          printRows: { ...state.printRows, [number]: detail.print_rows ?? null },
-          proven: { ...state.proven, [number]: detail.proven ?? [] },
-        }));
-    };
     // One rule for the views of every held version: replaced whenever they may have changed
     // for all versions at once (a saved report, kept sticking settings, the settings changed
     // while the project was left), so no version shows a claim the core no longer makes.
@@ -692,29 +625,19 @@ export function createHotendStore(client: CoreClient): HotendStore {
       if (isOpen(projectId)) set((state) => ({ meshes: { ...state.meshes, [number]: text } }));
     };
 
-    const readLayout = async (projectId: string) => {
-      const version = currentOf(get().project);
-      if (version === null) {
-        set({ preparation: null, slice: null, sliceStale: false, wholeSlice: null });
-        return;
-      }
-      const [preparation, slice] = await Promise.all([
-        client.preparation_get(projectId, version),
-        client.slice_get(projectId, version),
-      ]);
-      if (!isOpen(projectId) || currentOf(get().project) !== version) return;
-      set((state) => ({
-        preparation,
-        // A slice made in this session stays on screen, marked as changed, when the
-        // layout moved on; the core no longer counts it.
-        slice: slice ?? (state.slice?.record.version === version ? state.slice : null),
-        sliceStale: slice === null && state.slice?.record.version === version,
-        wholeSlice: null,
-        quality: slice?.record.profile ?? state.quality,
-      }));
-      // What the core shows of the version follows its layout and slices: read again with
-      // them, after the person's step or the assistant's (a slice, a new layout, a run's end).
-      await readRows(projectId, version);
+    const preparation = createPreparationController(client, set, get);
+    const { readLayout } = preparation;
+    // Opening another project (even back to the same id) or another revision retires
+    // pending work before publishing the new current version to subscribers.
+    let opening = 0;
+    let viewRequest = 0;
+    let reviewRequest = 0;
+    let refreshing = 0;
+    const resetLayout = () => {
+      viewRequest++;
+      reviewRequest++;
+      preparation.invalidate();
+      return { ...emptyPreparation, review: null, reviewing: false, reviewError: null, reviewNote: null, wantReview: false };
     };
 
     // The mesh and the layout of the version the newest print is of (see `jobPreparation`).
@@ -748,16 +671,20 @@ export function createHotendStore(client: CoreClient): HotendStore {
     // the open project are kept.
     const refresh = async (projectId: string) => {
       try {
+        if (!isOpen(projectId)) return;
+        const request = ++refreshing;
         const before = get().project;
         const chatId = chatFor(projectId);
         const detail = await client.project_get(projectId, chatId);
         // Closed, or another chat asked for since.
-        if (!isOpen(projectId) || chatFor(projectId) !== chatId) return;
+        if (request !== refreshing || !isOpen(projectId) || chatFor(projectId) !== chatId) return;
+        const changed = currentOf(detail) !== currentOf(before) || detail.chat.id !== before?.chat.id;
         const knew = new Set(before?.versions.map((version) => version.number));
         const made = detail.versions.some((version) => !knew.has(version.number));
         const added = detail.versions.filter((version) => !knew.has(version.number)).map((version) => version.number);
         set((state) => ({
           project: detail,
+          ...(changed ? resetLayout() : {}),
           // A new version ends the trail of undone versions.
           redo: made && before ? [] : state.redo,
         }));
@@ -767,12 +694,8 @@ export function createHotendStore(client: CoreClient): HotendStore {
         await Promise.all([
           ...detail.versions.map((version) => readResult(projectId, version.number)),
           ...(current === null ? [] : [readMesh(projectId, current)]),
+          ...(changed ? [readLayout(projectId), readJobView(projectId)] : []),
         ]);
-        if (current !== currentOf(before)) {
-          set({ plate: 1, review: null, reviewError: null, reviewNote: null, prepareError: null, sliceError: null });
-          await readLayout(projectId);
-          await readJobView(projectId);
-        }
       } catch (thrown) {
         fail(thrown);
       }
@@ -803,7 +726,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
       const detail = state.project;
       if (!run || !detail) return;
       const made = detail.versions.filter((version) => version.number > knownVersions).at(-1);
-      if (name === "write_model_code" && made) {
+      if ((name === "write_model_code" || name === "edit_features") && made) {
         putRun(run.projectId, withStepAfter(run, toolCallId, { version: made.number }));
       } else if (name === "set_parameter" && made) {
         const change = sizeChanges(versionOf(detail, made.parent), made, state.results[made.number])[0];
@@ -915,31 +838,36 @@ export function createHotendStore(client: CoreClient): HotendStore {
     // Makes sure one pending job exists for the current slice, and reads its review.
     const review = async (projectId: string) => {
       const slice = currentSlice(get());
-      if (!slice) return;
+      if (!slice || !isOpen(projectId) || get().preparing || get().slicing) return;
+      const request = ++reviewRequest;
+      const current = () => request === reviewRequest && currentSlice(get()) === slice && !get().preparing && !get().slicing;
       set({ reviewing: true, reviewError: null });
       try {
         const jobs = await readJobs(projectId);
+        if (!current()) return;
         const sha = slice.summary.sha256;
         const pending = jobs.filter((job) => job.status === "pending");
         let job = pending.find((candidate) => candidate.slice_sha256 === sha) ?? null;
         // At most one pending job per project: an older one is withdrawn.
         for (const old of pending) {
           if (old.id !== job?.id) await client.print_cancel(old.id);
+          if (!current()) return;
         }
         // The job is of the slice in view: of the whole version, or of its test piece.
         job ??= await client.print_propose(projectId, slice.record.version, "", testPieceOf(slice));
+        if (!current()) return;
         const delivery = deliveryChoice() ?? { kind: "simulated_printer" };
         const answer = await client.print_review(job.id, delivery);
         await readJobs(projectId);
-        if (isOpen(projectId)) set({ review: answer });
+        if (current()) set({ review: answer });
       } catch (thrown) {
         const error = toApiError(thrown);
-        if (isOpen(projectId)) {
+        if (current()) {
           set({ review: null, reviewError: error });
           await afterRefusal(projectId, error);
         }
       } finally {
-        if (isOpen(projectId)) set({ reviewing: false });
+        if (request === reviewRequest) set({ reviewing: false });
       }
     };
 
@@ -1017,6 +945,9 @@ export function createHotendStore(client: CoreClient): HotendStore {
       },
 
       async openProject(projectId) {
+        const request = ++opening;
+        refreshing++;
+        preparation.invalidate();
         if (!isOpen(projectId)) {
           // A run that is going, or one that ended badly, is there again; a run that ended
           // well is in the stored conversation.
@@ -1035,14 +966,17 @@ export function createHotendStore(client: CoreClient): HotendStore {
             kept !== null && !kept.chat.archived
               ? kept
               : await client.project_get(projectId, kept?.project.active_chat ?? get().projects?.find((project) => project.id === projectId)?.active_chat ?? projectId);
+          if (request !== opening) return;
           showing.set(projectId, detail.chat.id);
           takeCycle(projectId, detail);
           if (detail.chat.id !== remembered) rememberChat(projectId, detail.chat.id);
           markRead(projectId, detail.chat.id);
           const taken = get().run ?? (await resumed(projectId, detail));
+          if (request !== opening) return;
           const asked = taken ? (detail.transcript.findLast((entry) => entry.run_id === taken.runId && entry.role === "user")?.text ?? null) : null;
           set((state) => ({
             project: detail,
+            ...resetLayout(),
             run: taken,
             runs: taken ? { ...state.runs, [projectId]: taken } : state.runs,
             lastMessage: state.lastMessage ?? asked,
@@ -1116,6 +1050,9 @@ export function createHotendStore(client: CoreClient): HotendStore {
       },
 
       closeProject() {
+        opening++;
+        refreshing++;
+        preparation.invalidate();
         const detail = get().project;
         if (detail) seenVersions[detail.project.id] = new Set(detail.versions.map((version) => version.number));
         if (detail) showing.delete(detail.project.id);
@@ -1199,8 +1136,9 @@ export function createHotendStore(client: CoreClient): HotendStore {
         if (!detail) return;
         const current = currentOf(detail);
         const look = version === current ? null : version;
+        const request = ++viewRequest;
         if (look !== null) await readMesh(detail.project.id, look);
-        set({ look });
+        if (request === viewRequest && isOpen(detail.project.id)) set({ look });
       },
 
       async useVersion(version) {
@@ -1258,123 +1196,16 @@ export function createHotendStore(client: CoreClient): HotendStore {
         set({ notApplied: null });
       },
 
-      async enterPrepare(materialId) {
-        const detail = get().project;
-        const version = currentOf(detail);
-        if (!detail || version === null || get().preparing) return;
-        const projectId = detail.project.id;
-        const stored = get().preparation;
-        if (stored?.version === version && stored.material_id === materialId) return;
-        set({ preparing: true, prepareError: null });
-        try {
-          let preparation = await client.preparation_get(projectId, version);
-          if (!preparation || preparation.material_id !== materialId) {
-            preparation = await client.prepare_run(projectId, version, stored?.options ?? { copies: {}, orientations: {} });
-          }
-          if (isOpen(projectId)) set({ preparation });
-          await readLayout(projectId);
-        } catch (thrown) {
-          if (isOpen(projectId)) set({ prepareError: toApiError(thrown) });
-        } finally {
-          if (isOpen(projectId)) set({ preparing: false });
-        }
-      },
-
-      async layOut(change) {
-        const projectId = openId();
-        const stored = get().preparation;
-        if (projectId === undefined || !stored || get().preparing) return;
-        const options: PrepareOptions = {
-          copies: { ...stored.options.copies, ...change.copies },
-          orientations: { ...stored.options.orientations, ...change.orientations },
-        };
-        set({ preparing: true, prepareError: null });
-        try {
-          const preparation = await client.prepare_run(projectId, stored.version, options);
-          if (isOpen(projectId)) {
-            set((state) => ({
-              preparation,
-              plate: Math.min(state.plate, Math.max(1, preparation.plates.length)),
-              sliceStale: state.slice !== null,
-              review: null,
-            }));
-            await readRows(projectId, preparation.version);
-          }
-        } catch (thrown) {
-          if (isOpen(projectId)) set({ prepareError: toApiError(thrown) });
-        } finally {
-          if (isOpen(projectId)) set({ preparing: false });
-        }
-      },
-
-      setPlate(plate) {
-        set({ plate });
-      },
-
-      setQuality(profile) {
-        set({ quality: profile, review: null });
-      },
-
-      async sliceNow() {
-        const projectId = openId();
-        const version = currentOf(get().project);
-        if (projectId === undefined || version === null || get().slicing) return;
-        set({ slicing: true, sliceError: null });
-        try {
-          const slice = await client.slice_run(projectId, version, get().quality, get().plate, null);
-          if (isOpen(projectId)) {
-            set({ slice, sliceStale: false, wholeSlice: null, preparation: slice.preparation, review: null, wantReview: true });
-            await readRows(projectId, slice.record.version);
-          }
-        } catch (thrown) {
-          if (isOpen(projectId)) set({ sliceError: toApiError(thrown) });
-        } finally {
-          if (isOpen(projectId)) set({ slicing: false });
-        }
-      },
-
-      async sliceTestPiece(name) {
-        const projectId = openId();
-        const version = currentOf(get().project);
-        if (projectId === undefined || version === null || get().slicing) return false;
-        set({ slicing: true, sliceError: null });
-        try {
-          // The piece has a layout of its own; the version's layout stays in view.
-          const slice = await client.slice_run(projectId, version, get().quality, 1, name);
-          // The whole part's current slice, if the core holds one: the way back needs no slice.
-          const wholeSlice = await client.slice_get(projectId, version).catch(() => null);
-          if (isOpen(projectId)) set({ slice, sliceStale: false, wholeSlice, review: null, wantReview: true });
-          return true;
-        } catch (thrown) {
-          if (isOpen(projectId)) set({ sliceError: toApiError(thrown) });
-          return false;
-        } finally {
-          if (isOpen(projectId)) set({ slicing: false });
-        }
-      },
-
-      async showWholePart() {
-        const projectId = openId();
-        const version = currentOf(get().project);
-        if (projectId === undefined || version === null || get().slicing) return;
-        // Asked again: the slice the button named may have gone since (a new layout).
-        const whole = await client.slice_get(projectId, version).catch(() => null);
-        if (!isOpen(projectId)) return;
-        if (whole === null) {
-          await get().sliceNow();
-          return;
-        }
-        // The version's own layout never left the view (a test piece has its own).
-        set({ slice: whole, sliceStale: false, wholeSlice: null, review: null, wantReview: true });
-        await readRows(projectId, whole.record.version);
-      },
+      ...preparation.actions,
 
       async enterPrint() {
         const projectId = openId();
         if (projectId === undefined || entering || get().reviewing || get().confirming) return;
         entering = true;
         try {
+          const version = currentOf(get().project);
           const jobs = await readJobs(projectId);
+          if (!isOpen(projectId) || version !== currentOf(get().project)) return;
           void readPrinters();
           const newest = newestJob(jobs);
           if (newest && ACTIVE_JOB.has(newest.status)) return;

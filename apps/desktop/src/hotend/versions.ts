@@ -2,12 +2,12 @@
 // come from the versions' params; parts and proof need both engine results.
 import type { EngineResult, PartSummary, ProvenGuess, Version } from "@/lib/core";
 
-import { dimensions, sized, weight } from "./format";
+import { dimensions, plain, sized, weight } from "./format";
 import { countsText, proofOf, reviewChecks, standing, statusLine, type Proof } from "./proof";
 import { S } from "./strings";
 
 export type SizeChange = { name: string; label: string; unit: string; from: number; to: number };
-export type PartChange = { name: string; size: string | null; mass: string | null };
+export type PartChange = { name: string; size: string | null; mass: string | null; volume?: string; change?: string };
 
 export type VersionDiff = {
   sizes: SizeChange[];
@@ -46,9 +46,15 @@ function extent(part: PartSummary): number[] {
 }
 
 function partChanges(before: readonly PartSummary[], after: readonly PartSummary[]): PartChange[] {
-  return after.flatMap((part) => {
-    const old = before.find((candidate) => candidate.name === part.name);
-    if (!old) return [];
+  const prior = new Map(before.map((part) => [part.name, part]));
+  const changes: PartChange[] = [];
+  for (const part of after) {
+    const old = prior.get(part.name);
+    prior.delete(part.name);
+    if (!old) {
+      changes.push({ name: part.name, change: S.rail.added, size: dimensions(extent(part)), mass: null });
+      continue;
+    }
     const was = dimensions(extent(old));
     const now = dimensions(extent(part));
     const size = was === now ? null : `${was.replace(/ mm$/, "")} → ${now}`;
@@ -58,8 +64,17 @@ function partChanges(before: readonly PartSummary[], after: readonly PartSummary
       massWas === null || massNow === null || massWas === massNow
         ? null
         : `${massWas.replace(/ g$/, "")} → ${massNow}`;
-    return size === null && mass === null ? [] : [{ name: part.name, size, mass }];
-  });
+    // A hole or cutout can change the part without changing its outside size
+    // or its displayed weight. Equal summaries alone cannot prove equal solids.
+    const delta = Number((part.volume - old.volume).toFixed(2));
+    const volume = !size && !mass && delta ? `${delta > 0 ? "+" : ""}${plain(delta)} mm³` : undefined;
+    const moved = part.bbox.min.some((v, i) => Math.abs(v - (old.bbox.min[i] ?? v)) > 0.001);
+    const changed = part.faces !== old.faces || Math.abs(part.area - old.area) > 0.01;
+    const change = size || mass || volume ? undefined : moved ? S.rail.moved : changed ? S.rail.shape : undefined;
+    if (size || mass || volume || change) changes.push({ name: part.name, size, mass, volume, change });
+  }
+  for (const name of prior.keys()) changes.push({ name, change: S.rail.removed, size: null, mass: null });
+  return changes;
 }
 
 function proofChanges(before: Proof, after: Proof): { nowPasses: string[]; nowFails: string[] } {
@@ -87,7 +102,7 @@ export function diffVersions(
   const same = changes.nowPasses.length === 0 && changes.nowFails.length === 0 && incomplete.length === 0;
   return {
     sizes: sizeChanges(before.version, after.version, after.result, before.result),
-    parts: partChanges(before.result?.parts ?? [], after.result?.parts ?? []),
+    parts: before.result && after.result ? partChanges(before.result.parts ?? [], after.result.parts ?? []) : [],
     ...changes,
     incomplete,
     sameProof: same && after.result ? S.rail.sameProof(countsText(afterProof.counts)) : null,
@@ -100,6 +115,7 @@ export function versionOrigin(
   parent: Version | null | undefined,
   result?: EngineResult | null,
 ): string {
+  if (version.origin === "edit_features") return S.marker.featureEdit;
   if (version.origin !== "set_parameter") return S.marker.written;
   const change = sizeChanges(parent, version, result)[0];
   if (change) return S.marker.sizeSet(change.label, sized(change.to, change.unit));
@@ -143,7 +159,7 @@ export function markerLines(
 
 /** The accessible name of a dot on the rail. */
 export function dotName(version: Version, result: EngineResult | null | undefined): string {
-  const how = version.origin === "set_parameter" ? S.rail.dotSize : S.rail.dotWritten;
+  const how = version.origin === "edit_features" ? S.rail.dotFeatureEdit : version.origin === "set_parameter" ? S.rail.dotSize : S.rail.dotWritten;
   const proof = result ? proofOf(result) : null;
   const state = proof && proof.problems > 0 ? `, ${S.rail.dotProblems(proof.problems)}` : "";
   return S.rail.dotName(version.number, how) + state;

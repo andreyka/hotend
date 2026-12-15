@@ -21,6 +21,8 @@ PLAN = "tests/engine/test_engine_planning.py"
 RELEASE = "tests/fit/test_fit_release.py"
 FIT = "tests/fit/test_fit_resolver.py"
 ESTIMATED = "crates/hotend-core/tests/estimated_print.rs"
+FEATURES = "crates/hotend-core/tests/feature_edits.rs"
+BOX = "docs/examples/modular_cable_box.py"
 STUDY = "crates/hotend-core/tests/read_only_tools.rs"
 FLOW = "crates/hotend-core/src/review_cycle_flow_tests.rs"
 
@@ -122,6 +124,10 @@ def evaluate() -> dict[str, list[str]]:
     for target, group, test in (
         ("read_only_tools", "cad_study",
          "plan_design_rebuilds_independent_extent_counterexamples_without_saving"),
+        ("feature_edits", "features",
+         "a_lid_edit_preserves_the_body_and_slider_and_can_be_undone_in_isolation"),
+        ("feature_edits", "linked_edits",
+         "linked_parameter_and_requirement_updates_are_atomic"),
         ("estimated_print", "estimates",
          "estimated_dimensions_reach_a_pending_print_without_another_answer"),
     ):
@@ -145,7 +151,7 @@ def main() -> None:
     fixtures = [PYTHON / name for name in (STEAMER, FAMILY, MOTION, LAWS, PLAN, RELEASE, FIT,
                 "tests/scenarios/scenario_harness.py",
                 "tests/models/scenarios/dumpling-steamer/model.py",
-                "tests/models/scenarios/dumpling-steamer/reference.json")] + [ROOT / FLOW, ROOT / STUDY, ROOT / ESTIMATED]
+                "tests/models/scenarios/dumpling-steamer/reference.json")] + [ROOT / name for name in (FLOW, STUDY, ESTIMATED, FEATURES, BOX)]
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures}
     passed = evaluate()
     print(json.dumps({"suite": "product-v1", "fixture_sha256": hashes, "passed": passed,

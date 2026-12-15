@@ -1283,6 +1283,9 @@ fn read_result(dir: &Path, op: &str) -> Result<EngineResult, JobError> {
         .map_err(|e| malformed(e.to_string()))?;
     let result: EngineResult =
         serde_json::from_slice(&bytes).map_err(|e| malformed(truncate(&e.to_string(), 300)))?;
+    if result.features.is_some() != (op == "features" && result.status == EngineStatus::Ok) {
+        return Err(malformed("unexpected or missing feature response".into()));
+    }
     result.sanitize(op).map_err(|e| malformed(e.0))
 }
 

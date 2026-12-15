@@ -536,7 +536,9 @@ async fn gateway_policy_slicing_and_print_proposals() {
             "propose_print",
             "snapshot_model",
             "compare_designs",
-            "plan_design"
+            "plan_design",
+            "list_features",
+            "edit_features"
         ]
     );
     let wire = serde_json::to_value(core.tool_specs()).unwrap();
@@ -1132,6 +1134,10 @@ fn authority() -> &'static hotend_core::ConfirmationAuthority {
 /// so that the test below keeps covering every tool.
 fn valid_arguments(tool: &str, code: &str) -> Value {
     match tool {
+        "list_features" => json!({}),
+        "edit_features" => {
+            json!({"version":1, "edits":[{"kind":"parameter", "name":"depth", "replacement":json!({"default":61.0,"min":30.0,"max":200.0,"unit":"mm","provenance":"style","label":"Depth"}).to_string()}]})
+        }
         "write_model_code" => json!({"code": code, "note": "again"}),
         "set_parameter" => json!({"name": "width", "value": 41}),
         "run_checks" => json!({}),
@@ -1250,9 +1256,17 @@ async fn no_tool_of_the_gateway_can_start_or_confirm_a_print() {
     assert!(!specs.is_empty());
     let session = RunSession::new("run-print-attempt", &project.id, &project.id);
     for spec in &specs {
-        let outcome = gateway
-            .call(&session, spec.name, valid_arguments(spec.name, &code))
-            .await;
+        let mut args = valid_arguments(spec.name, &code);
+        if spec.name == "edit_features" {
+            args["version"] = json!(
+                core.project_get(&project.id, None)
+                    .await
+                    .unwrap()
+                    .project
+                    .current_version
+            );
+        }
+        let outcome = gateway.call(&session, spec.name, args).await;
         // `write_model_code` made a new version that is not laid out yet; the read-only
         // `print_plan` says so instead of laying it out.
         let refused = outcome.error.as_ref().map(|error| error.code.as_str());
@@ -1577,7 +1591,7 @@ async fn preparation_questions_gauges_and_calibration_through_the_facade() {
 }
 
 /// `record_source` exists only for a run with web research. For every other run the tool
-/// list is the registry's seventeen tools.
+/// list is the registry's nineteen tools.
 #[tokio::test]
 async fn record_source_exists_only_for_a_run_with_web_research() {
     let test = "record_source_exists_only_for_a_run_with_web_research";
@@ -1589,11 +1603,11 @@ async fn record_source_exists_only_for_a_run_with_web_research() {
     let args = json!({"key": "width", "label": "Width", "value": 80.5, "unit": "mm",
         "url": "https://maker.example/specs", "quote": "Width: 80.5 mm"});
 
-    assert_eq!(gateway.tool_specs().len(), 17);
-    assert_eq!(gateway.tool_specs_for(false).len(), 17);
+    assert_eq!(gateway.tool_specs().len(), 19);
+    assert_eq!(gateway.tool_specs_for(false).len(), 19);
     let with = gateway.tool_specs_for(true);
-    assert_eq!(with.len(), 18);
-    assert_eq!(with[17].name, "record_source");
+    assert_eq!(with.len(), 20);
+    assert_eq!(with[19].name, "record_source");
 
     // Without research the tool is unknown, like any made-up name, and counts as a refusal.
     let plain = RunSession::new("run-plain", &project.id, &project.id);

@@ -4,10 +4,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::core::CoreError;
-use crate::gateway::SliceFailure;
 use crate::jobs::JobError;
 use crate::modeling::ModelingError;
 use crate::printing::{LintFinding, NotImportableReason, PrintError};
+use crate::slicing::SliceFailure;
 use crate::store::StoreError;
 use crate::util::truncate;
 
@@ -582,8 +582,8 @@ mod tests {
         data::<crate::modeling::GaugeExport>();
         data::<crate::modeling::Calibration>();
         data::<crate::modeling::CalibrationUpdate>();
-        data::<crate::gateway::SlicerInstallation>();
-        data::<crate::gateway::SliceOutcome>();
+        data::<crate::slicer::SlicerInstallation>();
+        data::<crate::slicing::SliceOutcome>();
         data::<crate::settings::Settings>();
         data::<crate::printing::PrinterInfo>();
         data::<crate::printing::PrintJob>();

@@ -2416,7 +2416,7 @@ Historical: this says how the facts were checked when the document was written, 
 core of that time. Commands, counts and times have changed since.
 
 - **What the core can do**: the public methods of `crates/hotend-core/src/core.rs` and the
-  types of `printing.rs`, `modeling/plates.rs`, `engine/result.rs`, `gateway/slice.rs`,
+  types of `printing.rs`, `modeling/plates.rs`, `engine/result.rs`, `slicer.rs`,
   `settings.rs`, `api.rs` and `store.rs`, with `docs/PROTOCOL.md` sections 1 to 9, in
   November 2026. Section 8 of the protocol and `core.rs` say what is true now.
 - **Rebuild time and check results**: `target/debug/hotend --data-dir <scratch> build

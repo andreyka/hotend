@@ -109,8 +109,8 @@ How the core (`hotend-core`) keeps this:
   artefacts out of the job folder under the fixed names above (it never uses a name the engine
   chose), into a staging folder, and renames that folder to `<n>` inside the database transaction
   that inserts the row. Version rows cannot be updated or deleted (SQLite triggers). Each version
-  records its `parent` (the version that was current) and its `origin` (`write_model_code` or
-  `set_parameter`). A version build always asks for STEP, BREP, the mesh and the `iso` view.
+  records its `parent` (the version that was current) and its `origin` (`write_model_code`, `edit_features`
+  or `set_parameter`). A version build asks for STEP, BREP and the mesh. Views render on demand.
 - Importing a job is hostile-input handling: `result.json` is size-capped (4 MB) and parsed with
   unknown fields rejected; every artefact path must be the fixed path of section 3 for that
   artefact, relative, without `..`, not a symbolic link at any component, not a hard link, inside
@@ -246,7 +246,12 @@ report or settings sent in, and every other input refuse an unknown field as bef
 
 ## 2. Model script
 
-A model is one Python file. The agent writes it; the engine imports it inside the sandbox.
+A model travels as one Python file. The engine imports it inside the sandbox.
+For complex models, keep `build(p, ctx)` as the assembly step and give each
+editable operation a plain top-level helper with a stable name and signature.
+Several helpers can shape the same part. Share a frame across both sides of
+a joint, for example with `card.apply_pair`. Existing scripts remain valid.
+See [Editing one feature](MODULAR_DESIGN.md).
 
 ```python
 from build123d import *
@@ -276,7 +281,7 @@ Rules the engine enforces:
   unit is `mm`. A `count` is a whole number and reaches `build` as an `int`. Use `g` for
   mass, including fractional grams. Every dimension of a `ctx.thing` must use `mm`.
   Unknown keys are rejected.
-- For `write_model_code`, `saved_parameters` can carry nondefault values from the
+- For `write_model_code`, `edit_features` and comparisons, `saved_parameters` can carry nondefault values from the
   current chat version. Both worker processes apply them only when name, label, unit,
   provenance, source and declared default still match. Explicit `params` take precedence.
   A new range excluding a carried size produces a parameter error.
@@ -523,8 +528,8 @@ gets the results it always got:
 - `require_use`: the build is of a script the assistant just wrote. Its `USE` must be the use
   contract with at least one characteristic, and a kind with a card must declare all the
   card requires (section 4.1, "The use contract"); otherwise a `model_error` of type
-  `UseError`. The core sets it on `write_model_code` only; a person's own script, a
-  parameter change, rebuilds of stored versions, slider moves and sweeps leave it off.
+  `UseError`. The core sets it on `write_model_code`, `edit_features` and
+  `compare_designs`. A person's own script, a parameter change, rebuilds of stored versions, slider moves and sweeps leave it off.
 
 `model.parts.json` is `{"protocol": 0, "parts": [{"name", "color"}], "print": {"orientations":
 {part: [x, y, z]}, "fits": [...]}}`. `print` is what print preparation needs besides the solids:
@@ -601,6 +606,22 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
   `components`: the full report of each named component with `envelope` and `rules` (every
   number with value, tolerance, provenance, confidence, source URL); `available_components`:
   the ids of this installation; `material`: the facts of `context.material` (section 4.8).
+- `features` parses `model.py` without running it. The request carries `edits`
+  and `limits`. An empty edit list returns the source index. Each change gives
+  `kind`, `name`, the original span's `sha256` and a `value` (a function string,
+  an object, or null to take the same feature from `restore.py`). Targets must
+  be distinct and unambiguous. An edited function must be one plain definition
+  with the same name, arguments, defaults and annotations.
+  The result's `features` holds `source_sha256`, `items` and optional `code`
+  for an edited candidate. Each item gives `kind`, `name`, `sha256`, half-open
+  UTF-8 byte offsets `start` and `end`, `signature` and direct `dependencies`.
+  The core checks the source and span hashes against the original bytes.
+- A `build` with `preserve_parts` reads `prior.brep` and `prior.parts.json`
+  before model execution. Each requested name needs one passing `preserved_part`
+  result at error severity. The core requires both `added_mm3` and `removed_mm3`
+  within [0, 0.00001] and `tolerance_mm3` equal to 0.00001. The worker measures
+  both solid differences in the assembly frame. Missing or uncertain evidence
+  cannot satisfy a preservation request.
 - `plan` accepts `model_path` (default `model.py`), `adjust` (1 to 6 distinct
   bounded style parameter names), `goal` (`nearest` by default, `min` or `max` on
   the first name), `sizes_only` (default false), `saved_parameters`, optional fixed
@@ -1643,7 +1664,7 @@ double quotes, with every double quote in it turned into a single one.
   characteristic(s), <n> open, <n> assumption(s)`, with no text of the model; while a design
   review of the version is shown (section 8.2, "The design review") and read well (`ok`), the
   line goes on `, <n> reviewer doubt(s)`, a count and no doubt's words.
-- The assistant's build report (`write_model_code`, `set_parameter`), after the check table:
+- The assistant's build report (`write_model_code`, `edit_features`, `set_parameter`), after the check table:
   `use: none declared; add USE (read_docs "use contract")` without `USE`, otherwise
   `use: <kind> for "<purpose>"`, then for a `USE` with needs (the older form)
   `; needs: <need> <state>, ...` (`not checked yet`, `met as drawn, rests on a guess`,
@@ -2428,7 +2449,7 @@ Agent -> core
   files). A failure of the model's own work (a script that raises, a failed check) is `ok: true`
   with a text the model can act on; `ok: false` is for calls the gateway refused or could not
   run. `"auto": true` (only with `render_views`) marks the look review's own call after a build
-  (`write_model_code` or `set_parameter`) whose status is `ok`: the core answers with its own
+  (`write_model_code`, `edit_features` or `set_parameter`) whose status is `ok`: the core answers with its own
   standard views (iso, front, top at 512 x 512) of the current version, once per such build, and
   `not_offered` at any other time. Such a call counts against no cap of the model and is never a
   refusal; it is audited as `render_views` with `auto: true`.
@@ -2527,9 +2548,11 @@ with `denied`):
 | Tool | Args | Effect |
 | --- | --- | --- |
 | `write_model_code` | `code`, `note` | Builds the script with checks and saves a version if accepted. Returns status, errors with line numbers, check results, part summary |
+| `list_features` | none | Lists the current version, parameter values, editable names, signatures and direct dependencies. Omits function bodies |
+| `edit_features` | `version`, `edits` (1–8), optional `restore_from`, `preserve_parts` (1–16), `note` | Replaces selected features together and checks the complete model before saving one new version |
 | `set_parameter` | `name`, `value` | Rebuilds the current version with one parameter changed |
 | `plan_design` | `code`, `adjust`, `goal?`, `sizes_only?` | Read-only. Solves dimension rules before saving. Unless sizes_only, rebuilds candidates with the normal product checks in fresh sandboxes. See [planning](DESIGN_PLANNING.md). |
-| `compare_designs` | `candidates` (exactly two `{code}` objects, each a different complete script of up to 100,000 characters) | Read-only. Builds A and B with the same inputs and returns checks, part sizes and volumes, plus the change in overall dimensions and labelled `iso`, `top` and `front` views when available. Works before the first version |
+| `compare_designs` | `candidates` (two distinct `{code}` scripts of up to 100,000 characters each, or two `{edits}` objects with a shared `version` and optional `preserve_parts`) | Read-only. Returns checks, part sizes and volumes, overall dimensional changes and labelled `iso`, `top` and `front` views when available. Scripts work before the first version |
 | `sweep_parameters` | `params` (1 to 6 of `{name}` (current setting once and both limits of each named slider, corners only with `combine`), `{name, values}` or `{name, from, to, steps?}`), `combine?` | Read-only. Builds the current version at up to 16 settings (one parameter at a time, the others as the version has them, or every combination with `combine`) through the engine's `sweep` op (section 3.2: the range sampler of section 4.5 in the model process) and returns per setting whether it builds and passes the error checks, the failed checks, every contract requirement (met, NOT met, not checkable, resting on a guess) and the part sizes, then per parameter the values that passed and failed. Stores nothing and creates no version. Refused (`invalid_sweep`, not a refusal) for an unknown parameter, one without a range, a value outside the declared range, a count that is not whole, or more than 16 settings |
 | `run_checks` | `checks?` | Runs checks on the current version. It does not run the range sampler (`sweep_parameters` does) |
 | `render_views` | `views`, `section?` | Returns PNGs of the current version |
@@ -2549,7 +2572,7 @@ consent, the research settings, the other settings, the calibration or a key: th
 `gateway::tools::tests::the_agent_has_no_tool_that_prints_or_changes_what_only_the_person_decides`
 asserts the full list of tools an agent can be offered (the registry, `record_source`,
 `web_search`, `web_fetch`) and which of them change anything (`write_model_code`,
-`set_parameter`, `slice`, `propose_print`, `snapshot_model`, `record_source`).
+`edit_features`, `set_parameter`, `slice`, `propose_print`, `snapshot_model`, `record_source`).
 `snapshot_model` writes a snapshot's row and, for a printed version, the kept copy of the
 print's file only; `tests/read_only_tools.rs` holds a scripted conversation with it against
 every file of the project, its versions and its current version, and
@@ -2578,7 +2601,7 @@ counted and the run is under 200 calls, refused ones included (`rate_limited`); 
 (`unknown_tool`); the arguments are at most 256 kB as JSON (`arguments_too_large`); they match
 the schema (`invalid_arguments`, with the failing paths); the tool is under its own cap per run
 (`rate_limited`; 40 for `write_model_code`, `set_parameter`, `measure`, `read_docs`; 20 for
-`run_checks`, `render_views`; 10 for `list_cards`, `list_components`, `list_kinds`, `list_print_profiles`, `print_plan`,
+`run_checks`, `render_views`, `edit_features`; 12 for `list_features`; 10 for `list_cards`, `list_components`, `list_kinds`, `list_print_profiles`, `print_plan`,
 `slice`;
 8 for `sweep_parameters`, 3 for `propose_print`, `snapshot_model` and `plan_design`, 2 for `compare_designs`); the project
 has a current version where the tool needs one (`no_current_version`). The first four are
@@ -2604,7 +2627,7 @@ as `- NOT CHECKABLE contract [part]: Not checkable: ...` with the reason, apart 
 `render_views` returns one text item and one image item per view. `measure` returns one numbered
 line of JSON per query.
 
-A build made for a version (`write_model_code`, `set_parameter`) runs the checks with the
+A build made for a version (`write_model_code`, `edit_features`, `set_parameter`) runs the checks with the
 product options of section 3.2: the `contract` check, overhangs judged in the orientation the
 part will be printed in, and joints drawn without a feature card reported by `fit_pairs`.
 `contract` is also a name `run_checks` accepts. When the engine result carries `questions`
@@ -2685,6 +2708,14 @@ Use web evidence only when enabled and available. Unknown inputs and dependent
 requirements stay `guessed`. The designer explains the key values, uncertainty
 and optional edits. Proceeding with a guess never confirms it.
 
+A new maker turn can revise a guessed space requirement. For script and
+feature edits, the core also compares the old and new evidence for a named
+cavity, envelope, cylindrical pocket, keep-out or bore. If the old geometry
+met the target and its replacement demonstrably misses its own revised
+target, Hotend keeps the working version and returns the measured conflict
+for repair. An unknown fit does not trigger this rule. Direct slider edits
+retain their existing checks.
+
 A live design run can retry a premature request for measurements once within the
 same turn and time limits. The retry uses fixed feedback. It is restricted to a
 recognizable request for work and never grants additional print authority. Advice,
@@ -2706,6 +2737,15 @@ general infeasibility. Saving requires a separate checked write.
 
 #### Comparing alternatives
 
+For `edit_features`, supply the exact version from `list_features`. Each edit
+names a `kind` (`function`, `parameter` or `requirement`), a `name` and a
+`replacement` string containing a complete helper or a complete JSON object
+for that parameter or requirement. To undo selected changes, omit their
+replacements and give a shared `restore_from` version earlier on the chat's
+line. The core rechecks the current version at publication. A stale edit or
+failed check leaves the current model in place. Comparisons require explicit
+replacements and cannot restore features.
+
 `compare_designs` is available to the designer before review. It runs separate sandbox
 jobs with the same saved parameters and project inputs. It excludes candidates with
 design conflicts, failed builds or checks, invalid solids, missing or unmet `USE`,
@@ -2714,7 +2754,7 @@ Two eligible candidates need matching targets, provenance, confirmed inputs, dev
 sizes, sampled paths and use goals for a ranking. The comparison favours fewer open questions, then
 fewer unresolved `USE` characteristics, then fewer warnings. A tie remains a tie.
 Inspect the views for access, seams, edges and proportions. This is a preview with
-no slice, print or saved version. Submit the chosen script with `write_model_code`
+no slice, print or saved version. Submit the chosen script with `write_model_code` or the edits with `edit_features`
 for its own checked build.
 
 ### 5.2 The agent process (`hotend_agent`)

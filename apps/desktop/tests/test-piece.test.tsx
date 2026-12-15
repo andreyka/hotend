@@ -395,7 +395,9 @@ describe("the Print review of a test piece", () => {
 
 describe("Prepare", () => {
   it("lists the other test pieces the core would offer, each with its own button", async () => {
-    const slice_run = vi.fn(() => Promise.resolve(slice({ piece: true })));
+    const port = slice({ piece: true });
+    port.record.job.test_piece = OFFER.others[0];
+    const slice_run = vi.fn(() => Promise.resolve(port));
     await open(<PreparePanel />, { slice: slice({ offer: OFFER }), preparation: plates(), quality: "demo-0.20mm" }, { slice_run: slice_run as never });
     const list = screen.getByTestId("other-test-pieces");
     expect(list.textContent).toContain("USB-C port");
@@ -404,6 +406,6 @@ describe("Prepare", () => {
       await settled();
     });
     expect(slice_run).toHaveBeenCalledWith(PROJECT, 2, "demo-0.20mm", 1, "port");
-    expect(screen.getByTestId("slice-test-piece").textContent).toBe("Test piece: only the camera opening region of 'case', not the whole part.");
+    expect(screen.getByTestId("slice-test-piece").textContent).toBe("Test piece: only the USB-C port region of 'case', not the whole part.");
   });
 });

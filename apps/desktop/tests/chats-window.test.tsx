@@ -224,6 +224,29 @@ describe("the versions rail", () => {
     expect(dots()).toEqual([1]);
   });
 
+  it("compares a feature edit with its parent in 3D without changing the current version", async () => {
+    const store = await open(chatsClient(), () => <VersionRail stage="design" projectId={PROJECT} />);
+    const project = store.getState().project;
+    if (!project) throw new Error("Project did not open");
+    act(() => store.setState({ project: {
+      ...project,
+      versions: project.versions.map((v) => v.number === 2 ? { ...v, origin: "edit_features", note: "Edited lid and clip" } : v),
+    } }));
+    fireEvent.mouseEnter(screen.getByTestId("dot-2"));
+    const card = screen.getByTestId("version-card");
+    expect(card.textContent).toContain("Feature edit");
+    expect(card.textContent).toContain("Edited lid and clip");
+    const before = within(card).getByRole("button", { name: "Before · v1" });
+    const after = within(card).getByRole("button", { name: "After · v2" });
+    await act(async () => { fireEvent.click(before); await settled(); });
+    expect(store.getState().look).toBe(1);
+    expect(before.getAttribute("aria-pressed")).toBe("true");
+    expect(store.getState().project?.chat.current_version).toBe(2);
+    await act(async () => { fireEvent.click(after); await settled(); });
+    expect(store.getState().look).toBeNull();
+    expect(after.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("has no switch when the line holds every version", async () => {
     await open(chatsClient(), () => <VersionRail stage="design" projectId={PROJECT} />);
     expect(dots()).toEqual([1, 2]);

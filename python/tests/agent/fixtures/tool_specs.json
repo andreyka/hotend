@@ -383,7 +383,7 @@
     "name": "snapshot_model"
   },
   {
-    "description": "Read-only. Compare two distinct, complete scripts A and B with the same measured CONTRACT and USE goal. Runs sandbox checks, gives sizes, volumes, warnings and iso, top and front views when available. No version is saved. Judge fit and access before finish. Submit the chosen script using write_model_code.",
+    "description": "Read-only. Compare two distinct, complete scripts A and B with the same measured CONTRACT and USE goal. Runs sandbox checks, gives sizes, volumes, warnings and iso, top and front views when available. No version is saved. Judge fit and access before finish. Give code for each, or give a shared version from list_features and two sets of edits as in edit_features. Submit the winner separately.",
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -396,16 +396,62 @@
                 "maxLength": 100000,
                 "minLength": 1,
                 "type": "string"
+              },
+              "edits": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "function",
+                        "parameter",
+                        "requirement"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "pattern": "^[a-z_][a-z0-9_]{0,63}$",
+                      "type": "string"
+                    },
+                    "replacement": {
+                      "description": "Complete def with identical signature, or a complete JSON object as text for a PARAMS spec or CONTRACT requirement. Omit for restore.",
+                      "maxLength": 64000,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 8,
+                "minItems": 1,
+                "type": "array"
               }
             },
-            "required": [
-              "code"
-            ],
             "type": "object"
           },
           "maxItems": 2,
           "minItems": 2,
           "type": "array"
+        },
+        "preserve_parts": {
+          "description": "Names of solids which must remain unchanged. Checked against the prior geometry.",
+          "items": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "version": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": [
@@ -458,5 +504,89 @@
       "type": "object"
     },
     "name": "plan_design"
+  },
+  {
+    "description": "Read the current version, parameters and editable names, signatures and direct dependencies. No source code. Use before editing an existing model.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "name": "list_features"
+  },
+  {
+    "description": "Edit named features together on the exact version from list_features. Rebuild and verify the whole model. A failed edit leaves the current version unchanged. To undo selected features, omit their replacement and set restore_from to an earlier version in this chat.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "edits": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "function",
+                  "parameter",
+                  "requirement"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "pattern": "^[a-z_][a-z0-9_]{0,63}$",
+                "type": "string"
+              },
+              "replacement": {
+                "description": "Complete def with identical signature, or a complete JSON object as text for a PARAMS spec or CONTRACT requirement. Omit for restore.",
+                "maxLength": 64000,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array"
+        },
+        "note": {
+          "maxLength": 300,
+          "type": "string"
+        },
+        "preserve_parts": {
+          "description": "Names of solids which must remain unchanged. Checked against the prior geometry.",
+          "items": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "restore_from": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "version": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "edits"
+      ],
+      "type": "object"
+    },
+    "name": "edit_features"
   }
 ]

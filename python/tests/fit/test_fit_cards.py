@@ -32,6 +32,21 @@ def snap_box(r, opening=(80.0, 60.0), wall=2.0, height=30.0):
     return {"box": card.apply_a(box, at=rim), "lid": card.apply_b(lid, at=rim)}, card
 
 
+def test_apply_pair_records_both_or_neither():
+    card = cards.snap_lid(opening=(80, 60), wall=2, ctx=resolver())
+    rim = Pos(0, 0, 30)
+    box = Box(84, 64, 30, align=BOTTOM) - Pos(0, 0, 2) * Box(80, 60, 30, align=BOTTOM)
+    lid = rim * Box(84, 64, 2, align=BOTTOM)
+    with pytest.raises(CardError):
+        card.apply_pair(box, Pos(200, 0, 0) * lid, at=rim)
+    actual = card.apply_pair(box, lid, at=rim)
+    expected, _ = snap_box(resolver())
+    for solid, name in zip(actual, ("box", "lid"), strict=True):
+        assert solid.volume == pytest.approx(expected[name].volume)
+    with pytest.raises(CardError, match="already applied"):
+        card.apply_pair(box, lid, at=rim)
+
+
 def snap_box_turned(r):
     return snap_box(r, opening=(40.0, 70.0))
 

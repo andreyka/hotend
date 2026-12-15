@@ -689,7 +689,7 @@ impl Settings {
     pub fn settle_material(
         &mut self,
         current: &Settings,
-        catalogue: Option<&crate::gateway::SlicerCatalogue>,
+        catalogue: Option<&crate::slicer::SlicerCatalogue>,
         source: FamilySource,
     ) -> Result<Option<String>, String> {
         let id_changed = self.material.id != current.material.id;
@@ -778,7 +778,7 @@ impl Settings {
     /// backend has no table for) there is nothing to check against and the id is accepted.
     pub fn validate_material(
         &self,
-        catalogue: Option<&crate::gateway::SlicerCatalogue>,
+        catalogue: Option<&crate::slicer::SlicerCatalogue>,
     ) -> Result<(), String> {
         let Some(catalogue) = catalogue else {
             return Ok(());
@@ -1397,7 +1397,7 @@ mod tests {
 
     #[test]
     fn the_family_is_settled_by_the_table_and_given_without_one() {
-        use crate::gateway::{CatalogueEntry, SlicerCatalogue};
+        use crate::slicer::{CatalogueEntry, SlicerCatalogue};
         let entry = |id: &str, family: &str| CatalogueEntry {
             id: id.to_owned(),
             aliases: Vec::new(),
@@ -1504,7 +1504,7 @@ mod tests {
 
     #[test]
     fn a_material_the_slicer_has_no_profile_for_is_refused_with_the_known_ones() {
-        use crate::gateway::{CatalogueEntry, SlicerCatalogue};
+        use crate::slicer::{CatalogueEntry, SlicerCatalogue};
         let entry = |id: &str| CatalogueEntry {
             id: id.to_owned(),
             aliases: Vec::new(),

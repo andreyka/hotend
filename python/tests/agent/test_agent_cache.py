@@ -43,13 +43,12 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 
-from hotend_agent import runner
+from hotend_agent import history, runner
+from hotend_agent.history import picture_count, pictures_to_drop
 from hotend_agent.prompt import SYSTEM_PROMPT
 from hotend_agent.runner import (
     LOOK_NUDGE,
     Session,
-    picture_count,
-    pictures_to_drop,
     with_pictures_capped,
     without_oversized_service_results,
     without_unkept_web_results,
@@ -689,8 +688,8 @@ def test_a_long_project_is_cut_once_per_block_through_real_runs(monkeypatch) -> 
     """The same rule inside runs: a conversation with more pictures than the cap is cut
     before a request, the cut is kept in what is stored, and the requests between two cuts
     only grow."""
-    monkeypatch.setattr(runner, "MAX_KEPT_PICTURES", 8)
-    monkeypatch.setattr(runner, "KEPT_AFTER_DROP", 2)
+    monkeypatch.setattr(history, "MAX_KEPT_PICTURES", 8)
+    monkeypatch.setattr(history, "KEPT_AFTER_DROP", 2)
     messages = []
     for number in range(4):
         messages.append((f"change {number}", [

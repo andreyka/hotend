@@ -14,18 +14,19 @@ pub(crate) use result::MAX_PARTS;
 pub use request::{
     Anchor, BuildOrient, BuildRequest, CalibrateRequest, CardRef, CheckOptions, CheckOrientation,
     DocsRequest, EngineContext, EngineLimits, EngineRequest, ExportFormat, ExportRequest,
-    GaugeFeature, GaugeReading, GaugeRequest, Keepout, MAX_KEEPOUTS, MAX_SWEEP_SETTINGS,
-    MaterialContext, MeasureRequest, NozzleContext, Outputs, PlanRequest, PrepareRequest,
-    PrepareStage, PrinterContext, Reach, ReadBackRequest, SavedParameter, Section, SectionPlane,
-    SweepRequest, THUMBNAIL_NAMES, UpHint, VIEW_NAMES, ViewsRequest,
+    FeatureChange, FeaturesRequest, GaugeFeature, GaugeReading, GaugeRequest, Keepout,
+    MAX_KEEPOUTS, MAX_SWEEP_SETTINGS, MaterialContext, MeasureRequest, NozzleContext, Outputs,
+    PlanRequest, PrepareRequest, PrepareStage, PrinterContext, Reach, ReadBackRequest,
+    SavedParameter, Section, SectionPlane, SweepRequest, THUMBNAIL_NAMES, UpHint, VIEW_NAMES,
+    ViewsRequest,
 };
 pub use result::{
     Artifacts, BBox, CalibrationChange, CheckResult, CheckSeverity, CheckStatus, ComponentUse,
-    DocEntry, EngineError, EngineResult, EngineStatus, Gauge, GaugeClearance, GaugeDimension,
-    InvalidResult, Orientation, ParamSpec, PartSummary, Plate, PlateItem, PlateLayout, Question,
-    SweepFailure, SweepReport, SweepRequirement, SweepSample, TEST_PIECE_LABEL_CHARS, TestPiece,
-    USE_FAMILIES, USE_KINDS, USE_NEEDS, USE_STATES, USE_TEXT_CHARS, USE_WAYS, Unplaced, UseBrief,
-    UseMaterial, UseNeed,
+    DocEntry, EngineError, EngineResult, EngineStatus, FeatureIndex, FeatureItem, Gauge,
+    GaugeClearance, GaugeDimension, InvalidResult, Orientation, ParamSpec, PartSummary, Plate,
+    PlateItem, PlateLayout, Question, SweepFailure, SweepReport, SweepRequirement, SweepSample,
+    TEST_PIECE_LABEL_CHARS, TestPiece, USE_FAMILIES, USE_KINDS, USE_NEEDS, USE_STATES,
+    USE_TEXT_CHARS, USE_WAYS, Unplaced, UseBrief, UseMaterial, UseNeed,
 };
 pub use result::{
     CAVEAT_ANSWERS, CHARACTERISTIC_STATES, PROOF_KINDS, USE_ASPECTS, UseCaveat, UseCharacteristic,

@@ -257,6 +257,21 @@ class Card:
             )
         return self._apply("b", part, at, *self._solids_b())
 
+    def apply_pair(self, a: Any, b: Any, at: Any = None) -> tuple[Any, Any]:
+        """Apply both sides of this joint in one shared frame. Return both finished parts.
+
+        Neither placement is recorded if one side fails. For an exploded view use
+        apply_a and apply_b separately with the respective frames.
+        """
+        if self.half_b is None:
+            raise CardError(f"{self.kind} has a single half. Use apply_a only.")
+        frame = as_location(at)
+        left = self._apply_shape("a", a, frame, *self._solids_a())
+        right = self._apply_shape("b", b, frame, *self._solids_b())
+        self._record_half("a", frame)
+        self._record_half("b", frame)
+        return left, right
+
     def checks(self) -> list[FitPair]:
         """The fit pairs the engine verifies for this joint."""
         return list(self._pairs)
@@ -349,6 +364,12 @@ class Card:
     # ---- internals ------------------------------------------------------------------
 
     def _apply(self, half: str, part: Any, at: Any, add: Any, cut: Any) -> Any:
+        frame = as_location(at)
+        result = self._apply_shape(half, part, frame, add, cut)
+        self._record_half(half, frame)
+        return result
+
+    def _apply_shape(self, half: str, part: Any, frame: Any, add: Any, cut: Any) -> Any:
         from build123d import Part
 
         if half in self._applied:
@@ -357,7 +378,6 @@ class Card:
                 "joint, so make one card for each joint"
             )
         shape = as_shape(part)
-        frame = as_location(at)
         try:
             result = _combine(shape, frame, add, cut)
         except _Detached:
@@ -373,13 +393,15 @@ class Card:
             value = getattr(shape, attribute, None)
             if value:
                 setattr(result, attribute, value)
+        return result
+
+    def _record_half(self, half: str, frame: Any) -> None:
         self._applied[half] = frame
         for pair in self._pairs:
             if half == "a":
                 pair.frame_a = frame
             else:
                 pair.frame_b = frame
-        return result
 
 
 class _Detached(Exception):

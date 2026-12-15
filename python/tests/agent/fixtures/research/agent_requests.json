@@ -158,6 +158,20 @@
      }
     },
     {
+     "name": "list_features",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
+     "name": "edit_features",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
      "name": "record_source",
      "description": "(a description)",
      "input_schema": {
@@ -354,6 +368,20 @@
      }
     },
     {
+     "name": "list_features",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
+     "name": "edit_features",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
      "name": "record_source",
      "description": "(a description)",
      "input_schema": {
@@ -543,6 +571,20 @@
     },
     {
      "name": "plan_design",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
+     "name": "list_features",
+     "description": "(a description)",
+     "input_schema": {
+      "type": "object"
+     }
+    },
+    {
+     "name": "edit_features",
      "description": "(a description)",
      "input_schema": {
       "type": "object"

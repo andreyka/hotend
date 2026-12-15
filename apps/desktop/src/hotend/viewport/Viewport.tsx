@@ -6,11 +6,11 @@ import {
   Display,
   Viewer,
   type QuaternionTuple,
-  type Shapes,
   type Vector3Tuple,
 } from "three-cad-viewer";
 import "three-cad-viewer/css";
 
+import { GeometryCache } from "./geometryCache";
 import { checkScene, colourNumber, mixColours, namedParts, partOfPath, type MeshDocument } from "./mesh";
 import { coloured, type SceneDocument } from "./scene";
 import "./viewport.css";
@@ -689,6 +689,7 @@ export function Viewport({
   // (DESIGN_SPEC 10.2).
   const cameras = useRef(new Map<string, Camera>());
   const [webgl] = useState(webglWorks);
+  const [geometry] = useState(() => new GeometryCache());
   // Without WebGL the stage says so in its own words (Stage.tsx); nothing is drawn here.
 
   useEffect(() => {
@@ -747,7 +748,7 @@ export function Viewport({
       () => undefined,
     );
     viewer.render(
-      drawn as unknown as Shapes,
+      geometry.resolve(drawn),
       {
         metalness: 0,
         roughness: 0.85,
@@ -863,7 +864,7 @@ export function Viewport({
       container.removeAttribute("data-theme");
       document.body.removeAttribute("data-theme");
     };
-  }, [sceneDocument, cameraKey, theme, webgl, plate]);
+  }, [sceneDocument, cameraKey, theme, webgl, plate, geometry]);
 
   // Parts hidden by name: neither their faces nor their edges are drawn.
   useEffect(() => {

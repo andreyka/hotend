@@ -21,6 +21,7 @@ impl Modeler {
         project_id: &str,
         chat_id: &str,
         scripts: [&str; 2],
+        base: Option<super::features::Base<'_>>,
         design: &DesignTurn,
     ) -> Result<[Candidate; 2], ModelingError> {
         if scripts
@@ -35,9 +36,15 @@ impl Modeler {
         let lock = self.project_lock(project_id);
         let _guard = lock.lock().await;
         let parent = self.store.chat(project_id, chat_id)?.current_version;
-        let (context, inputs) = self.context()?;
+        let (context, mut inputs) = self.context()?;
+        if let Some(b) = base {
+            b.verify(parent)?;
+            b.stage_inputs(self, project_id, &mut inputs)?;
+        }
+        let preserve = base.map_or(&[][..], |b| b.preserve);
         let request = EngineRequest::Build(BuildRequest {
             model_path: "model.py".into(),
+            preserve_parts: preserve.to_vec(),
             saved_parameters: self.saved_parameters(project_id, parent)?,
             context,
             outputs: Outputs {
@@ -60,6 +67,7 @@ impl Modeler {
             let job = self.jobs.run(scope, &request, files).await?;
             let mut conflict = None;
             if job.result.status == EngineStatus::Ok {
+                super::features::require_preserved(preserve, &job.result)?;
                 match self.validate_candidate(project_id, chat_id, &job.result, design) {
                     Ok(()) => {}
                     Err(ModelingError::DesignConflict(reason)) => conflict = Some(reason),
@@ -70,8 +78,8 @@ impl Modeler {
                 .await
                 .map_err(|e| ModelingError::Invalid(format!("preview import interrupted: {e}")))
         };
-        let a = build(scripts[0]).await?;
-        let b = build(scripts[1]).await?;
+        // The existing job semaphore bounds concurrency, including on a single-slot engine.
+        let (a, b) = tokio::try_join!(Box::pin(build(scripts[0])), Box::pin(build(scripts[1])))?;
         if self.store.chat(project_id, chat_id)?.current_version != parent {
             return Err(ModelingError::DesignConflict(
                 "The model changed during comparison. Compare again on the latest version.".into(),

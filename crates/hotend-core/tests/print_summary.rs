@@ -156,6 +156,67 @@ fn verdict_then(verdict: &[VerdictRow], row: Option<VerdictRow>) -> PrintRows {
     }
 }
 
+/// Install through the old gateway API after configuring the facade. A stale
+/// registration would check the model with one backend and slice with another.
+#[tokio::test]
+async fn the_model_verdict_and_slice_share_the_replaced_backend() {
+    use hotend_core::modeling::SlicerCheck;
+    use hotend_core::slicer::{SettingsAnswer, SettingsCheck};
+
+    struct Replacement(Figures);
+
+    impl SliceBackend for Replacement {
+        fn check_settings(
+            &self,
+            _: SettingsCheck,
+        ) -> BoxFuture<'_, Result<SettingsAnswer, SliceError>> {
+            Box::pin(async { Ok(SettingsAnswer::Checked { refused: vec![] }) })
+        }
+
+        fn slice(&self, request: SliceRequest) -> BoxFuture<'_, Result<SliceSummary, SliceError>> {
+            self.0.slice(request)
+        }
+    }
+
+    let test = "the_model_verdict_and_slice_share_the_replaced_backend";
+    let Some((t, original)) = opened(test, "original").await else {
+        return;
+    };
+    let core = &t.core;
+    let gateway = core.gateway();
+    assert!(Arc::ptr_eq(
+        &gateway.slice_backend_handle().unwrap(),
+        &(original as Arc<dyn SliceBackend>),
+    ));
+    gateway.set_slice_backend(Arc::new(Replacement(Figures {
+        warning: "replacement",
+    })));
+    let (project, version) = built(core, "plain_block.py", BTreeMap::new()).await;
+    let detail = core.version_get(&project, version).await.unwrap();
+    assert!(matches!(
+        detail.printability.unwrap().slicer_check,
+        SlicerCheck::Checked { refused } if refused.is_empty()
+    ));
+    let sliced = core
+        .slice_run(&project, Some(version), "standard", None, None)
+        .await
+        .unwrap();
+    assert_eq!(sliced.summary.warnings[0].code, "replacement");
+    let from_core = core
+        .slice_get(&project, Some(version))
+        .await
+        .unwrap()
+        .unwrap();
+    let from_gateway = gateway.stored_slice(&project, version).unwrap().unwrap();
+    assert_eq!(from_core, from_gateway);
+    assert_eq!(from_core.summary.sha256, sliced.summary.sha256);
+    assert_eq!(
+        gateway.print_summary(&project, version).rows,
+        sliced.summary_rows
+    );
+    assert!(core.print_jobs(&project).await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_current_slice_gives_the_summary_and_otherwise_the_verdict_and_one_slice_row() {
     let test = "a_current_slice_gives_the_summary_and_otherwise_the_verdict_and_one_slice_row";

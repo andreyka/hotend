@@ -35,9 +35,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::gateway::{MAX_SLICE_BYTES, SliceSummary};
 use crate::import;
 use crate::paths::DataDir;
+use crate::slicer::SliceSummary;
+use crate::slicing::MAX_SLICE_BYTES;
 use crate::store::{PendingPrintJob, Snapshot, Store, StoreError};
 
 /// The manifest an export writes next to the files.

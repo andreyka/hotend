@@ -459,7 +459,7 @@ pub struct Version {
     pub created_at_ms: i64,
     /// The version this one was derived from, if any.
     pub parent: Option<u32>,
-    /// What created it: `write_model_code`, `set_parameter` or `parameter_set`.
+    /// What created it: `write_model_code`, `edit_features`, `set_parameter` or `parameter_set`.
     pub origin: String,
     pub note: String,
     pub status: VersionStatus,
@@ -816,6 +816,20 @@ impl Store {
         staged: &Path,
         new: NewVersion,
     ) -> Result<Version, StoreError> {
+        self.publish(data, project_id, chat_id, staged, new, false)
+    }
+
+    /// Builds may race a revert while the worker is running. A derived edit can only
+    /// advance its original head. Historical imports can still use create_version.
+    pub(crate) fn publish(
+        &self,
+        data: &DataDir,
+        project_id: &str,
+        chat_id: &str,
+        staged: &Path,
+        new: NewVersion,
+        require_head: bool,
+    ) -> Result<Version, StoreError> {
         let mut connection = self.lock();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let known: Option<i64> = transaction
@@ -828,6 +842,12 @@ impl Store {
         }
         let chat = chats::chat_in(&transaction, project_id, chat_id)?;
         chats::writable(&chat)?;
+        if require_head && new.parent != chat.current_version {
+            return Err(StoreError::Invalid(
+                "The design changed before publication. Refresh the current version and retry."
+                    .into(),
+            ));
+        }
         if let Some(parent) = new.parent
             && !chats::line_in(&transaction, &chat)?.contains(&parent)
         {
@@ -1838,6 +1858,35 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_delayed_edit_cannot_replace_a_newer_head_with_the_same_script_hash() {
+        let (_temp, data, store) = fixture();
+        let id = store.create_project("p").unwrap().id;
+        let first = store
+            .create_version(&data, &id, &id, &staged(&data, "one"), new_version("first"))
+            .unwrap();
+        let mut slider = new_version("width");
+        slider.parent = Some(first.number);
+        slider.params.insert("width".into(), 127.0);
+        let current = store
+            .publish(&data, &id, &id, &staged(&data, "two"), slider, true)
+            .unwrap();
+        assert_eq!(current.code_sha256, first.code_sha256);
+        let mut delayed = new_version("label");
+        delayed.parent = Some(first.number);
+        let staging = staged(&data, "delayed");
+        assert!(matches!(
+            store.publish(&data, &id, &id, &staging, delayed, true),
+            Err(StoreError::Invalid(_))
+        ));
+        assert!(staging.is_dir());
+        assert_eq!(
+            store.chat(&id, &id).unwrap().current_version,
+            Some(current.number)
+        );
+        assert!(store.version(&id, 3).is_err());
     }
 
     #[test]

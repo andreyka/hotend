@@ -127,19 +127,19 @@ class RepairGate:
         if self._estimated and (
             (name == "slice" and (not self._prepare or self._sliced))
             or (name == "propose_print" and (not self._queue or self._finished))
-            or (name in ("write_model_code", "set_parameter") and (not self._design or self._sliced))
+            or (name in ("write_model_code", "set_parameter", "edit_features") and (not self._design or self._sliced))
             or name == "snapshot_model"
         ):
             return "This step is outside the original request. Keep to the requested work."
         if not self._active:
             return None
-        if name in ("write_model_code", "set_parameter"):
+        if name in ("write_model_code", "set_parameter", "edit_features"):
             if self._attempted:
                 return "The automatic repair already used its one edit. Report the outcome."
             self._attempted = True
         elif self.failure and name not in (
             "render_views", "measure", "read_docs", "run_checks", "sweep_parameters",
-            "list_components", "list_cards", "list_kinds", "compare_designs", "plan_design",
+            "list_components", "list_cards", "list_kinds", "compare_designs", "plan_design", "list_features",
         ):
             return "Repair the geometry before continuing. If blocked, explain what failed."
         return None
@@ -152,7 +152,7 @@ class RepairGate:
             self._sliced = ok
         if name in ("slice", "propose_print", "snapshot_model") and ok:
             self._disabled = True
-        if name not in ("write_model_code", "set_parameter"):
+        if name not in ("write_model_code", "set_parameter", "edit_features"):
             return
         self._edited = True
         self._built = ok and status == "status: ok"

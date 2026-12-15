@@ -255,44 +255,45 @@ def load_print_notes(job_dir: Path) -> dict:
     return notes
 
 
-def load_parts(job_dir: Path) -> list[NamedPart]:
-    """Read model.brep and model.parts.json back. Raises BadRequest when they do not match."""
+def load_parts(job_dir: Path, *, brep_name: str = BREP_NAME,
+               index_name: str = INDEX_NAME) -> list[NamedPart]:
+    """Read the paired B-rep and index of a build. Raise BadRequest on mismatch."""
     from build123d import import_brep
 
-    brep, index_path = job_dir / BREP_NAME, job_dir / INDEX_NAME
+    brep, index_path = job_dir / brep_name, job_dir / index_name
     for path in (brep, index_path):
         if path.is_symlink() or not path.is_file():
             raise BadRequest(
-                f"this op needs {BREP_NAME} and {INDEX_NAME} from a finished build in the job "
+                f"this op needs {brep_name} and {index_name} from a finished build in the job "
                 f"folder; {path.name} is missing"
             )
     if index_path.stat().st_size > MAX_INDEX_BYTES:
-        raise BadRequest(f"{INDEX_NAME} is too large")
+        raise BadRequest(f"{index_name} is too large")
     try:
         index = json.loads(index_path.read_text(encoding="utf-8"))
         entries = [(str(e["name"]), str(e["color"])) for e in index["parts"]]
     except (ValueError, KeyError, TypeError) as exc:
-        raise BadRequest(f"{INDEX_NAME} is malformed: {exc}") from exc
+        raise BadRequest(f"{index_name} is malformed: {exc}") from exc
     if any(not NAME_RE.match(name) for name, _ in entries) or len(
         {name for name, _ in entries}
     ) != len(entries):
-        raise BadRequest(f"{INDEX_NAME} has invalid or repeated part names")
+        raise BadRequest(f"{index_name} has invalid or repeated part names")
     if not 1 <= len(entries) <= MAX_PARTS:
-        raise BadRequest(f"{INDEX_NAME} must name 1 to {MAX_PARTS} parts")
+        raise BadRequest(f"{index_name} must name 1 to {MAX_PARTS} parts")
     if any(not COLOR_RE.match(color) for _, color in entries):
-        raise BadRequest(f"{INDEX_NAME} has a colour that is not #rrggbb")
+        raise BadRequest(f"{index_name} has a colour that is not #rrggbb")
     try:
         children = list(import_brep(brep))
     except Exception as exc:  # OCCT raises several unrelated types
-        raise BadRequest(f"{BREP_NAME} cannot be read: {exc}") from exc
+        raise BadRequest(f"{brep_name} cannot be read: {exc}") from exc
     if len(children) != len(entries):
         raise BadRequest(
-            f"{BREP_NAME} holds {len(children)} parts but {INDEX_NAME} names {len(entries)}"
+            f"{brep_name} holds {len(children)} parts but {index_name} names {len(entries)}"
         )
     parts = []
     for (name, color), child in zip(entries, children, strict=True):
         if not child.solids():
-            raise BadRequest(f"part {name!r} in {BREP_NAME} holds no solid")
+            raise BadRequest(f"part {name!r} in {brep_name} holds no solid")
         parts.append(NamedPart(name, _flatten(child), color))
     return parts
 

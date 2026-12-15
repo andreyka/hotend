@@ -37,6 +37,37 @@ fn rejects(old: &EngineResult, new: &EngineResult) {
 }
 
 #[test]
+fn a_new_brief_can_use_estimates_without_overwriting_a_working_path_with_a_known_collision() {
+    let brief = DesignTurn::for_maker("Widen the cable exit a little");
+    for kind in [
+        "keepout_box",
+        "through_bore",
+        "cavity_min",
+        "cylinder_min",
+        "outer_max",
+    ] {
+        let mut old = tray(kind, "guessed");
+        old.param_specs.get_mut("width").unwrap().provenance = "guessed".into();
+        old.checks[0].status = CheckStatus::Warn;
+        let blocked = change(&old, json!({"met":false}));
+        let failure = check(1, &old, &blocked, None, Some(&brief)).unwrap_err();
+        assert_eq!(failure.code(), "design_conflict");
+        assert!(failure.to_string().contains("room"));
+        let unknown = change(&old, json!({"met":null}));
+        check(1, &old, &unknown, None, Some(&brief)).unwrap();
+        check(1, &old, &blocked, Some("width"), Some(&brief)).unwrap();
+        check(
+            1,
+            &old,
+            &change(&old, json!({"met":true})),
+            None,
+            Some(&brief),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
 fn cavity_and_envelope_limits_hold_axis_by_axis() {
     for source in ["guessed", "measured", "standard", "calibrated"] {
         let mut old = tray("cavity_min", source);

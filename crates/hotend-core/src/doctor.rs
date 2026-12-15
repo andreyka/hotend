@@ -18,10 +18,10 @@ use crate::agent::{AgentCommand, RunEvent, StopReason};
 use crate::core::{Core, CoreConfig, SecretBackend};
 use crate::egress::ProviderKind;
 use crate::engine::EngineStatus;
-use crate::gateway::{SliceBackend, SlicerInstallation};
 use crate::runtime::PythonRuntime;
 use crate::secrets::{FileSecretStore, MemorySecretStore, SecretStore, provider_key_name};
 use crate::settings::{ProviderSettings, Settings};
+use crate::slicer::{SliceBackend, SlicerInstallation};
 
 const SELFTEST_MODEL: &str = include_str!("../assets/selftest_model.py");
 const SELFTEST_SCRIPT: &str = include_str!("../assets/selftest_agent_script.json");

@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
 
-use super::{Modeler, ModelingError, VersionStatus};
+use super::{Modeler, ModelingError};
 use crate::engine::{CheckResult, CheckStatus, EngineResult, EngineStatus};
 use crate::purpose::quoted;
+use crate::store::VersionStatus;
 
 /// A version number is enough. The immutable result belongs to the core, and the
 /// modeler reads and advances this number under the project's build lock.
@@ -489,10 +490,30 @@ fn check(
                 a["requirement_kind"].as_str(),
                 Some("cavity_min" | "outer_max" | "cylinder_min" | "keepout_box" | "through_bore")
             );
+        let id = &a["requirement"];
+        // A fresh brief can revise an estimate. If the new solid demonstrably
+        // blocks its own stated path, repair that mismatch before replacing a
+        // working design. Unknown fit and direct slider exploration stay open.
+        if space
+            && maker.is_some()
+            && parameter.is_none()
+            && a["met"] == true
+            && let Some(blocked) = requirements(after).find(|row| {
+                row.data["requirement"] == *id
+                    && row.data["requirement_kind"] == a["requirement_kind"]
+                    && row.data["met"] == false
+            })
+        {
+            return Err(ModelingError::DesignConflict(format!(
+                "No version was saved. The new geometry misses its own space requirement {}. {} \
+                 Adjust the geometry and its estimate together, then rebuild. No measurement is required.",
+                quoted(id.as_str().unwrap_or_default()),
+                quoted(&blocked.message)
+            )));
+        }
         if !pinned(source) && (!space || maker.is_some()) {
             continue;
         }
-        let id = &a["requirement"];
         if !requirements(after).any(|next| {
             next.data["requirement"] == *id
                 && (preserves(before, old, next)

@@ -55,7 +55,7 @@ VOCABULARY = (
     | {name for model in REQUIREMENTS for name in model.model_fields}
     | {word for spec in TOOL_SPECS for word in _schema_words(spec["input_schema"])}
     # result statuses, and names of the script convention that are not data of any module
-    | {"ok", "check_error", "model_error", "skipped", "at", "apply_a", "apply_b", "hole_delta",
+    | {"ok", "check_error", "model_error", "skipped", "at", "apply_a", "apply_b", "apply_pair", "hole_delta",
        "peg_delta", "hotend_fit", "bd_warehouse", "w_in"}
     # the shipped components, by id
     | set(list_components())
@@ -157,7 +157,7 @@ def test_a_guessed_size_gets_the_widest_range_the_design_survives() -> None:
 
 
 def test_the_prompt_names_every_tool_in_the_registry_and_no_other() -> None:
-    assert len(OFFERED) == len(TOOL_SPECS) == 17
+    assert len(OFFERED) == len(TOOL_SPECS) == 19
     assert not OFFERED & VOCABULARY, "a tool shares its name with another word of the prompt"
     quoted = set(re.findall(r"`([a-z][a-z0-9_]*)`", SYSTEM_PROMPT))
     # A quoted lower-case name is a tool unless the engine, the fit library or a tool's own
@@ -187,7 +187,7 @@ def test_every_check_fit_class_and_card_is_named() -> None:
         assert named(fit_class), fit_class
     for card in cards.CARDS:
         assert named(card), card
-    for word in ("apply_a", "apply_b", "ctx.fit.clearance(fit_class, nominal)", ".hole_delta",
+    for word in ("apply_pair", "apply_a", "apply_b", "ctx.fit.clearance(fit_class, nominal)", ".hole_delta",
                  ".peg_delta"):
         assert word in SYSTEM_PROMPT, word
 

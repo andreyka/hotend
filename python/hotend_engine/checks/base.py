@@ -32,8 +32,8 @@ class CheckResult:
             "severity": self.severity,
             "message": self.message,
             "part": self.part,
-            # A rounded-up proposed slider value could violate the very rule it repairs.
-            "data": self.data if self.id == "design_laws" else round_floats(self.data),
+            # Rounding can violate a slider rule or hide a preservation failure below 0.0001 mm³.
+            "data": self.data if self.id in ("design_laws", "preserved_part") else round_floats(self.data),
         }
 
 

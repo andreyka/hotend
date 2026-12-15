@@ -472,7 +472,7 @@ fn measured_coverage(out: &mut String, result: &EngineResult) {
     }
 }
 
-/// The result of `write_model_code` and `set_parameter`.
+/// The result of a script, feature or parameter build.
 pub fn build_report(report: &BuildReport, current_before: Option<u32>) -> String {
     build_report_with(report, current_before, &BTreeSet::new(), &[])
 }

@@ -9,8 +9,9 @@ the build becomes `check_error` and the version is not offered for printing) and
 otherwise, with `data.could_not_run` true and the exception in `data.exception`, never in
 the sentence the user reads. The other checks still run.
 
-`run_checks` is the only entry point the worker uses. `CHECK_IDS` is the list, in order, of
-the checks every build runs. `OPTIONAL_CHECK_IDS` are run only when the request asks:
+`run_checks` runs the standard checks. A targeted edit can also request preservation of
+named parts. The worker checks this separately, regardless of filters on the standard
+checks. `CHECK_IDS` is the list, in order, of the checks every build runs. `OPTIONAL_CHECK_IDS` are run only when the request asks:
 `contract` gives no result at all unless `checks.contract` is set or `checks.only` names it.
 `CONDITIONAL_CHECK_IDS` run in every build but report only when the model has what they
 judge. `motion` applies to MOTION paths, `design_laws` to LAWS and `reference_fit` to
