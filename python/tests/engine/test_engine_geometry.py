@@ -193,7 +193,11 @@ def test_select_parts():
 
 
 def test_exports_are_written_under_export(tmp_path):
+    import locale
+
+    before = locale.setlocale(locale.LC_ALL)
     artifacts, notes = export_formats(_parts()[:1], ("step", "3mf", "stl"), tmp_path)
+    assert locale.setlocale(locale.LC_ALL) == before
     assert artifacts == {"step": "export/model.step", "threemf": "export/model.3mf",
                          "stl": {"box": "export/box.stl"}}
     assert notes == []

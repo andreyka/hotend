@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import io
+import locale
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
@@ -88,7 +89,14 @@ def write_3mf(parts: list[NamedPart], path: Path) -> list[str]:
             mesher.add_shape(
                 _labelled(part), linear_deflection_for(part.shape), ANGULAR_DEFLECTION
             )
-    mesher.write(path)
+    # lib3mf can leave LC_ALL set to C. The worker may still need to read
+    # model code, dimensions and part labels in its original encoding.
+    previous = locale.setlocale(locale.LC_ALL)
+    try:
+        mesher.write(path)
+    finally:
+        if locale.setlocale(locale.LC_ALL) != previous:
+            locale.setlocale(locale.LC_ALL, previous)
     return [f"3mf: {w.message}" for w in caught]
 
 
