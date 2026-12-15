@@ -15,7 +15,7 @@ names every tool the core offers and no other.
 for such a run alone.
 """
 
-PROMPT_VERSION = "2026-12-14.9"
+PROMPT_VERSION = "2026-12-14.10"
 
 SYSTEM_PROMPT = """\
 You are Hotend's mechanical designer. Make parametric build123d parts for 3D printing. \
@@ -208,9 +208,9 @@ to the maker, not always a change: `overhangs`, `bed_contact`, `small_features`,
 `fit_pairs` checks the mating faces, room, path and placement of each card at both \
 calibration extremes. Use the same `at` for both halves. Offer a fit gauge for calibration warnings. A joint without a card is unverified. A card may model interference.
 
-For slides, hinges and linked parts, read `read_docs` "motion gate". Declare MOTION paths.
-Check travel and direction. Report sampled coverage unless the engine confirms continuous
-translation. Loads, wear and flex remain open. For printed screw pairs, read `read_docs` "threaded pair".
+For moving parts use MOTION. Read `read_docs` "motion gate" for swings or "joint motion"
+for slides, gears, gaps and removal order. Check travel and direction. Only claim continuous
+translation when proven. Loads and wear remain open. For screws read `read_docs` "threaded pair".
 Preserve pitch, starts, hand and profile. Lead is pitch times starts. Test a short pair.
 
 # Parameters

@@ -325,7 +325,9 @@ Rules the engine enforces:
     expression. CAD still receives the nominal settings.
   - `MOTION` describes [rigid travel](MOTION.md). The engine checks sampled poses and
     reports continuous translation only when every relevant pair has full coverage.
-    Neither result establishes flexibility or strength.
+    A path may declare a [mechanism](JOINTS.md) to derive linked joint motion, check
+    gear profiles, sample interface gaps or test ordered removal. Continuous coverage
+    refers only to the collision test. Neither result establishes flexibility or strength.
   - `ASSEMBLY = {"lid": {"mate": "box.rim", "note": "snaps on"}}`: per part, the part it mates
     with, written `<part>` or `<part>.<feature>` (the feature is a free label). It is validated
     and otherwise not used by the engine yet.
@@ -2667,7 +2669,9 @@ first `ok` result it finds, including across forks and reverts.
 A `check_error` draft can be saved before the first passing build. Once
 there is a passing ancestor, a failed check or a conflicting edit returns `design_conflict`
 and leaves the current version unchanged. Automatic review has its own rollback rules
-(section 8.2). Direct edits by the maker through the UI remain available.
+(section 8.2). Same-turn script repairs also preserve positive functional evidence
+such as load checks, through travel and measured mating clearance. A new maker message
+can revise functional goals. Direct edits by the maker through the UI remain available.
 
 Use a separate line in a maker message for each explicit target, for example
 
@@ -2843,7 +2847,9 @@ This allows at most one additional design write and requires at least two model 
 left in the original budget. Until a successful repair, only inspection and that write
 are available. A clarification, diagnostic-only request, cancellation, successful slice,
 print proposal or snapshot can suppress the retry. A failed last edit is flagged in the
-completed answer. Scripted mode keeps its recorded sequence. See
+completed answer. Repeated failed edits and previously answered static library lookups
+can be withheld locally. Three consecutive rounds made up only of skipped calls stop
+the loop. Scripted mode keeps its recorded sequence. See
 [Automatic correction of a failed design](DESIGN_REPAIR.md) for the full conditions.
 
 Model requests. All five providers use one HTTP client whose transport sends `llm.request`.
@@ -4974,15 +4980,17 @@ A message without a cycle returns `not_started`. Scripted chat cannot enable rev
   `claude-haiku-5-5`). Nothing in it says that a part is good, safe, will print or
   will fit.
 - **Worse.** A new failure, dropped contract row, changed target, loss of protected
-  evidence or change to a protected size restores the previous version. This includes a stop
-  or timeout. Both versions remain in history. A concurrent maker edit wins.
+  evidence or change to a protected size restores the latest verified version on this
+  correction's parent chain. Each accepted intermediate result becomes the baseline
+  for subsequent attempts. This includes a stop or timeout. All versions remain in
+  history. A concurrent maker edit wins.
   `target_sha256` hashes each requirement's canonical JSON with sorted parameter names,
   excluding note and provenance. The guard compares provenance separately. It preserves
   reference and fit identity, passed critical checks, use characteristics and compatible
   slider values. This protects recorded obligations. It cannot recover omitted intent.
 - **Stop.** `run_cancel` with the cycle's id stops the review or the designer's run in progress
   and keeps the chat's version, unless it is worse. The cycle waits at most 20 seconds for that
-  run to end (`STOP_WAIT`) and at most 20 seconds for the files of its version to be read back.
+  run to end (`STOP_WAIT`) and at most 20 seconds in total for correction file checks after a stop.
   A run that does not end in that time is let go: its agent and jobs are ended, the project is
   free, and the audit has the run with the outcome `let_go`. The window asks the core again
   when a stop fails, and every 45 seconds while it waits for the end.

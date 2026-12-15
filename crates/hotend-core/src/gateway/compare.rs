@@ -66,7 +66,14 @@ fn goal(result: &EngineResult) -> Value {
         .checks
         .iter()
         .filter(|c| c.id == "motion")
-        .map(|c| (c.data["path"].as_str(), &c.data["moves"], &c.data["steps"]))
+        .map(|c| {
+            (
+                c.data["path"].as_str(),
+                &c.data["moves"],
+                &c.data["steps"],
+                &c.data["mechanism"],
+            )
+        })
         .collect::<Vec<_>>();
     let mut laws = result
         .checks
@@ -408,6 +415,10 @@ mod tests {
             json!({"path":"out", "steps":10, "moves":[{"part":"holder","translate":[25,0,0]}]});
         second.checks.push(slide);
         assert!(verdict(&second).starts_with("No ranking"));
+        let mut with_gap = second.clone();
+        with_gap.checks.last_mut().unwrap().data["mechanism"] =
+            json!({"interfaces":[{"parts":["holder","case"],"min_mm":0.3}]});
+        assert_ne!(goal(&second), goal(&with_gap));
         second.checks.pop();
         second.warnings.push("check edge".into());
         assert!(verdict(&second).starts_with("A has fewer"));

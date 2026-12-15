@@ -1169,13 +1169,16 @@ fn independent_evidence_distinguishes_a_seated_fit_from_safe_travel() {
     result.checks.push(row.clone());
     row.id = "motion".into();
     row.status = crate::engine::CheckStatus::Pass;
+    row.message = "Nearest gap sampled at 0.35 mm.".into();
     row.data = json!({"path":"slide","poses_checked":9,"pairs_checked":9,
+        "mechanism":{"interfaces":[{"parts":["slide","box"],"min_mm":0.3}],"raw":MARKER},
         "moves":[{"part":"slide","translate":[0,0,45],"raw":MARKER,
             "rotate":{"degrees":90,"axis":[0,1,0],"origin":[10,0,20]}}]});
     result.checks.push(row);
     let after = input_text(&result, &[], &[], &[], None);
     assert!(after.contains("Rigid insertion is obstructed"));
     assert!(after.contains("9 clear sampled poses"));
+    assert!(after.contains("Nearest gap sampled at 0.35 mm."));
     assert!(after.contains("translate (0, 0, 45) mm"));
     assert!(after.contains("rotate 90 degrees about axis (0, 1, 0) through (10, 0, 20) mm"));
     assert!(after.contains("- sampled motion:"));

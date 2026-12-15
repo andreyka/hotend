@@ -32,8 +32,10 @@ class CheckResult:
             "severity": self.severity,
             "message": self.message,
             "part": self.part,
-            # Rounding can violate a slider rule or hide a preservation failure below 0.0001 mm³.
-            "data": self.data if self.id in ("design_laws", "preserved_part") else round_floats(self.data),
+            # Keep exact targets across repairs, including sub-0.0001 clearances.
+            "data": (self.data if self.id in ("design_laws", "preserved_part")
+                     or (self.id == "motion" and "mechanism" in self.data)
+                     else round_floats(self.data)),
         }
 
 

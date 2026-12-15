@@ -282,3 +282,36 @@ def reference_fit_gauges(pocket: Any = None) -> dict:
 
         return {"height": GAUGE_HEIGHT_MM, "wall": GAUGE_WALL_MM}
     return {"dimensions": pocket.gauge_set().dimensions}
+
+
+def joint_motion() -> dict:
+    """Joint motion. Give MOTION paths a mechanism instead of moves. Derive axes
+    and missing sizes from your model, disclose estimates and keep working.
+
+        MOTION = {"paths": [{"id": "mesh", "steps": 8, "mechanism": {
+            "joints": {
+                "pinion": {"kind": "revolute", "axis": [0,0,1],
+                           "origin": [0,0,0], "travel": 30},
+                "wheel": {"kind": "revolute", "axis": [0,0,1],
+                          "origin": [36.2,0,0]}},
+            "links": [{"kind": "spur", "driver": "pinion", "follower": "wheel",
+                       "teeth": [12,24], "module_mm": 2, "offset_mm": 0.2}]
+        }}]}
+
+    Wheel turns -15 degrees. Set its travel too to assert the target. Place
+    origins in one plane through both tooth faces. Check at least 4 intervals
+    per tooth pitch. Phase teeth against gaps. A shaft link needs just kind,
+    driver and follower with coaxial joints. Attachment and torque are unproven.
+
+    For a slide use this mechanism in a path. Nearest gap is sampled in mm.
+
+        {"joints": {"tray": {"kind": "prismatic", "axis": [0,1,0],
+                             "travel": 40, "limits": [0,45]}},
+         "interfaces": [{"parts": ["tray","rail"], "min_mm": 0.2}]}
+
+    For removal replace interfaces with "removal": 1. Number successive
+    removal paths from 1. Slide each part fully outside. Reverse to install.
+    """
+    from .mechanism import Mechanism
+
+    return Mechanism.model_json_schema()

@@ -12,7 +12,8 @@ from itertools import combinations
 
 from .base import ERROR, FAIL, PASS, CheckEnv, CheckResult
 from .intersect import OVERLAP_TOLERANCE_MM3, _boxes_overlap, boolean_solids
-from .translation import coverage
+from .mechanism import check_links, findings, sample_gaps
+from .translation import coverage, outside_assembly
 
 # Across all paths together, including broad-phase rejections and both endpoints.
 MAX_PAIR_TESTS = 512
@@ -72,6 +73,9 @@ def _path_result(path, shapes, boxes, pairs) -> CheckResult:
         "pairs_per_pose": len(pairs), "pairs_checked": 0, "solid_intersections": 0,
         "overlap_tolerance_mm3": OVERLAP_TOLERANCE_MM3,
     }
+    mechanism = path.mechanism
+    if mechanism:
+        data["mechanism"] = mechanism.model_dump(mode="json", exclude_none=True)
     moves = {move.part: move for move in path.moves}
     # Match the actual floating-point transform used by the kernel. An
     # irrational extremum can round to exactly the next scheduled sample.
@@ -108,6 +112,16 @@ def _path_result(path, shapes, boxes, pairs) -> CheckResult:
                 return _collision(data, a, b, fraction, volume, step)
         if replay == fraction:
             raise ValueError("box sweep and sampled solids disagree")
+        if mechanism:
+            # First rule out actual collisions at rest. The two deliberately
+            # misphased probes below are not poses on the requested path.
+            problem = None
+            if step == 0 and mechanism.links:
+                problem = check_links(mechanism, placed, data, _overlap)
+            problem = problem or sample_gaps(mechanism, placed, data, step)
+            if problem:
+                return CheckResult("motion", FAIL, ERROR,
+                                   f"On path '{path.id}', {problem}", data=data)
         data["poses_checked"] += 1
     if data["continuous"]:
         message = (
@@ -120,6 +134,15 @@ def _path_result(path, shapes, boxes, pairs) -> CheckResult:
             f"sampled positions of '{path.id}'. Travel between samples remains unverified "
             f"for {data['sampled_only_pairs']} of {len(pairs)} pairs. Physical fit is unverified."
         )
+    if mechanism and mechanism.removal:
+        part = path.moves[0].part
+        if not outside_assembly(path.moves[0], shapes):
+            return CheckResult("motion", FAIL, ERROR,
+                               f"Removal {mechanism.removal} leaves '{part}' within the assembly "
+                               "bounds. Increase travel until the part is fully outside.", data=data)
+        message = f"Removal {mechanism.removal} takes '{part}' outside the remaining parts. {message}"
+    if summary := findings(data):
+        message = f"{summary} {message}"
     return CheckResult("motion", PASS, ERROR, message, data=data)
 
 
@@ -138,14 +161,25 @@ def check_motion(env: CheckEnv) -> list[CheckResult]:
     if len(shapes) < 2 or len(shapes) != len(env.parts):
         return refuse("Provide at least two distinct named parts.")
     total = 0
+    removed = 0
     for path in env.motion.paths:
         moving = {move.part for move in path.moves}
-        if not moving.issubset(shapes):
+        required = set(moving)
+        if path.mechanism:
+            required.update(part for gap in path.mechanism.interfaces for part in gap.parts)
+            total += 2 * sum(link.kind == "spur" for link in path.mechanism.links)
+        if not required.issubset(shapes):
             return refuse(f"Path '{path.id}' names a missing part.")
         # Count before enumerating. A model with many stationary bodies
         # must not send the broad phase through quadratically many pairs.
         m = len(moving)
-        total += (path.steps + 1) * (m * (len(shapes) - m) + m * (m - 1) // 2)
+        n = len(shapes)
+        if path.mechanism and path.mechanism.removal:
+            n -= removed
+            if n < 2:
+                return refuse("Leave at least one part in place as the base for assembly.")
+            removed += 1
+        total += (path.steps + 1) * (m * (n - m) + m * (m - 1) // 2)
     if total > MAX_PAIR_TESTS:
         return refuse(f"The paths need {total} pair tests, above the {MAX_PAIR_TESTS} limit. "
                       "Reduce the number of paths, moving parts or steps.")
@@ -157,8 +191,18 @@ def check_motion(env: CheckEnv) -> list[CheckResult]:
             return refuse(f"Part '{name}' needs a positive finite volume.")
     boxes = {name: _bounds(shape) for name, shape in shapes.items()}
     rows = []
+    remaining = shapes.copy()
     for path in env.motion.paths:
+        # Only earlier successful removals change the scene, and only for
+        # later removals. Ordinary motion always tests the complete assembly.
+        stage = path.mechanism and path.mechanism.removal
+        scene = remaining if stage else shapes
         moving = {move.part for move in path.moves}
-        pairs = [(a, b) for a, b in combinations(shapes, 2) if a in moving or b in moving]
-        rows.append(_path_result(path, shapes, boxes, pairs))
+        pairs = [(a, b) for a, b in combinations(scene, 2) if a in moving or b in moving]
+        row = _path_result(path, scene, boxes, pairs)
+        rows.append(row)
+        if stage:
+            if row.status != PASS:
+                break
+            del remaining[path.moves[0].part]
     return rows

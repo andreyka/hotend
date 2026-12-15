@@ -30,6 +30,19 @@ def _enclosure(shape) -> Bounds:
                  for lo, hi in zip(box.CornerMin().Coord(), box.CornerMax().Coord(), strict=True))
 
 
+def outside_assembly(move, shapes) -> bool:
+    """A removed part must pass the rest and keep separating along the ray."""
+    current = _enclosure(shapes[move.part])
+    others = [_enclosure(s) for part, s in shapes.items() if part != move.part]
+    for i, offset in enumerate(move.translate):
+        lo, hi = current[i]
+        if offset > 0 and all(lo + Fraction(offset) > b[i][1] for b in others):
+            return True
+        if offset < 0 and all(hi + Fraction(offset) < b[i][0] for b in others):
+            return True
+    return False
+
+
 def _box(shape) -> Bounds | None:
     """Certify a rectangular solid. Never infer this from volume or bounds alone.
 

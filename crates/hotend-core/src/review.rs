@@ -388,6 +388,13 @@ fn independent_evidence(out: &mut String, result: &EngineResult) {
         } else {
             out.push_str(&format!("Rigid path {id}: {poses} clear sampled poses, {count} pair tests. No continuous sweep or load test.\n"));
         }
+        if path["mechanism"].is_object() {
+            out.push_str(&format!(
+                "  Joint check ({:?}, quoted). {} Do not infer torque, wear or printed fit.\n",
+                row.status,
+                quoted_to(&row.message, 560)
+            ));
+        }
         for movement in motion_moves(path) {
             out.push_str(&format!("  {movement}.\n"));
         }

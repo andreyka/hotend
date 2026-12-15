@@ -41,7 +41,9 @@ and orientation. A small test piece can help check a critical interface.
   try settings without saving, and measure the finished part against a locked size.
 - **Geometry checks.** Hotend checks solids, watertightness, build volume and
   unintended overlap in the modelled position. Declare [motion paths](docs/MOTION.md)
-  to check slides and hinges. Hotend reports when the check covers the whole
+  to check slides and hinges. [Joint checks](docs/JOINTS.md) also measure running
+  gaps, derive gear motion, probe engagement and test assembly order.
+  Hotend reports when the check covers the whole
   translation and when it covers sampled poses. Deformation and performance under
   load still need verification. Hotend samples wall thickness and reports warnings
   for overhangs, bed contact and small features.

@@ -35,27 +35,25 @@ from __future__ import annotations
 import re
 import typing
 import unicodedata
+from functools import cached_property
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, model_validator
+from pydantic import ConfigDict, Field, StrictFloat, model_validator
 
 from . import PROTOCOL_VERSION
+from ._schema import Name, _Strict
+from ._schema import Vector as _MotionVector
 from .calibration import Provenance
 from .fit import FitClass
+from .mechanism import Mechanism
 
 PROVENANCES = ("measured", "standard", "calibrated", "guessed", "style")
 # The cards that make a fit between two parts (vent_grid and port_cutout shape one part).
 CARD_NAMES = ("snap_lid", "peg_hole", "screw_boss", "snap_hook", "standoff")
 
-_NAME = r"^[a-z][a-z0-9_]{0,31}$"
-Name = Annotated[str, Field(pattern=_NAME)]
 Size3 = tuple[
     Annotated[float, Field(gt=0)], Annotated[float, Field(gt=0)], Annotated[float, Field(gt=0)]
 ]
-
-
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
 class _Requirement(_Strict):
@@ -463,10 +461,6 @@ def parse_contract(raw: Any) -> Contract:
 
 
 # MOTION uses world coordinates, read from source before model code runs.
-_MotionNumber = Annotated[StrictFloat, Field(ge=-100_000, le=100_000)]
-_MotionVector = tuple[_MotionNumber, _MotionNumber, _MotionNumber]
-
-
 class Rotation(_Strict):
     """Right-handed rotation about a line in the initial assembly frame."""
 
@@ -496,12 +490,23 @@ class RigidMove(_Strict):
 
 
 class TravelPath(_Strict):
+    model_config = ConfigDict(serialize_by_alias=True)
     id: Name
     steps: int = Field(default=16, strict=True, ge=2, le=64, multiple_of=2)
-    moves: tuple[RigidMove, ...] = Field(min_length=1, max_length=8)
+    explicit_moves: tuple[RigidMove, ...] = Field(
+        alias="moves", default=(), min_length=1, max_length=8, exclude_if=lambda v: not v)
+    mechanism: Mechanism | None = None
+
+    @cached_property
+    def moves(self) -> tuple[RigidMove, ...]:
+        if self.mechanism is None:
+            return self.explicit_moves
+        return tuple(RigidMove.model_validate(m) for m in self.mechanism.resolve(self.steps))
 
     @model_validator(mode="after")
     def _path(self) -> TravelPath:
+        if bool(self.explicit_moves) == bool(self.mechanism):
+            raise ValueError("give a path either moves or a mechanism")
         if len({move.part for move in self.moves}) != len(self.moves):
             raise ValueError("only one move per part in a path")
         if any(m.rotate and abs(m.rotate.degrees) > 45 * self.steps for m in self.moves):
@@ -523,7 +528,8 @@ class Motion(_Strict):
     Rotations and unresolved pairs are sampled only. Choose closely spaced
     samples near thin obstacles. Contact is allowed. More than 0.001 mm³ of
     overlap fails. Test physical fit separately.
-    Search read_docs for "motion gate" for a complete sampled rotation.
+    Search read_docs for "motion gate" for a complete sampled rotation,
+    or "joint motion" for derived gear travel and sampled clearance limits.
     """
 
     paths: tuple[TravelPath, ...] = Field(min_length=1, max_length=4)
@@ -532,10 +538,20 @@ class Motion(_Strict):
     def _unique(self) -> Motion:
         if len({path.id for path in self.paths}) != len(self.paths):
             raise ValueError("motion path ids must be unique")
+        removed = set()
+        for path in self.paths:
+            if path.mechanism and path.mechanism.removal:
+                if path.mechanism.removal != len(removed) + 1 or path.moves[0].part in removed:
+                    raise ValueError("number removals in path order from 1, once per part")
+                removed.add(path.moves[0].part)
         return self
 
     def parts_named(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(m.part for path in self.paths for m in path.moves))
+        named = [m.part for path in self.paths for m in path.moves]
+        for path in self.paths:
+            if path.mechanism:
+                named.extend(part for gap in path.mechanism.interfaces for part in gap.parts)
+        return tuple(dict.fromkeys(named))
 
 
 def parse_motion(raw: Any) -> Motion:

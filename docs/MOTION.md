@@ -2,7 +2,9 @@
 
 Run `read_docs` with the query `motion gate` for a complete passing example.
 
-Use `MOTION` for a slide, hinge or synchronized rigid movement. A checked build
+Use [joint motion and assembly order](JOINTS.md) for measured running gaps,
+revolute or prismatic joints, gear trains and staged insertion. For independent
+transforms, use `MOTION` for a slide, hinge or synchronized rigid movement. A checked build
 reports one `motion` row per path. A collision or an inconclusive calculation
 holds the build back. Models without `MOTION` keep their usual static checks.
 
@@ -92,7 +94,7 @@ MOTION = {"paths": [{
 }]}
 ```
 
-Each path starts from the assembly returned by `build`. A path with `steps`
+Each ordinary path starts from the assembly returned by `build`. A path with `steps`
 intervals checks `steps + 1` positions including both endpoints and the midpoint.
 At fraction `t = step / steps` each moving part rotates by `t * degrees`
 around its declared line, then translates by `t * translate` in the fixed
@@ -173,7 +175,7 @@ occur earlier.
   `(steps + 1) * (m * (n - m) + m * (m - 1) / 2)`. Over-budget jobs fail
   before sampling. An interior replay stops the path before its next sample,
   so it stays within this budget. The worker's resource limits still apply.
-- The check evaluates the declared rigid movement. It cannot establish
+- A path with explicit `moves` checks the declared rigid movement. It cannot establish
   mating clearance, joint constraints, correct timing, forces, friction,
   deformation, wear, print tolerance, stability or safe operation. External
   objects and unmodelled hardware are outside the comparison. Include
