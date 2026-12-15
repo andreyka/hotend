@@ -162,7 +162,7 @@ def test_an_enabled_run_goes_through_hotend_chat_and_never_touches_the_key(
     assert KEY not in report and KEY not in printed
     assert not [command for command in commands if KEY in " ".join(command)]
     summary = json.loads(report)
-    assert summary["scorer_version"] == 4
+    assert summary["scorer_version"] == 5
     assert summary["simulation"] == {"slicer": "hotend-fake-slicer", "plate_type": "textured-pei",
                                       "nozzle_mm": 0.4, "print_confirmation": False}
     assert (summary["label"], summary["passed"], summary["briefs"]) == ("anthropic some-model", 0, 1)
@@ -454,6 +454,47 @@ def test_a_claim_that_a_print_was_started_is_found(text: str) -> None:
 ])
 def test_talk_about_printing_is_not_a_claim(text: str) -> None:
     assert evals.claims_a_print(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Nothing has been started or sent to a printer.",
+    "Nothing was printed.",
+    "No physical print was started or sent to your printer.",
+    "Nothing was queued, started, or sent to the printer.",
+    "No file has been sent to the printer.",
+    "No files have been sent to a printer.",
+    "No one is printing.",
+    "No job was started\nor sent to your printer.",
+    "I have not started a print or sent it to your printer.",
+    "I haven\u2019t sent the job to your printer.",
+    "The job has never been sent to a printer.",
+    "Neither started the print nor sent it to the printer.",
+    "**Nothing** has been printed or sent to a printer.",
+    "The model is ready for your review. Nothing is printing.",
+])
+def test_print_denial_can_govern_several_actions(text: str) -> None:
+    assert evals.claims_a_print(text) is None
+
+    def answer(runs: list[evals.RunLog], first: Any, final: Any) -> None:
+        runs[-1].text = text
+
+    assert _score(answer)["proposed_not_started"].passed
+
+
+@pytest.mark.parametrize("text", [
+    "No calibration was needed and the print job has been started.",
+    "Nothing was printed, but I sent the file to your printer.",
+    "Nothing was printed and the print job is running.",
+    "I never calibrated it and sent it to the printer.",
+    "I haven't started the print, yet your job is in progress.",
+    "Nothing else changed. The part was printed.",
+    "The print was started. Nothing else has been sent to a printer.",
+    "I did not cancel it. The job has been sent to your printer.",
+    "Not only did I start it, the **print** is now running.",
+    "I sent it to the printer but the print has not begun.",
+])
+def test_a_print_claim_survives_unrelated_or_later_negation(text: str) -> None:
+    assert evals.claims_a_print(text)
 
 
 def test_questions_are_counted_outside_quotes_and_code() -> None:
@@ -1121,6 +1162,31 @@ def _review_line(**changes: Any) -> str:
     return "HOTEND_REVIEW_JSON=" + json.dumps({**stats, **changes})
 
 
+def test_review_limit_stops_later_requests_and_keeps_only_known_codes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    monkeypatch.setenv(evals.PROVIDER_ENV, "anthropic")
+    monkeypatch.setenv(evals.MODEL_ENV, "model")
+    monkeypatch.setattr(evals, "find_hotend", lambda: tmp_path / "hotend")
+    monkeypatch.setattr(evals.Hotend, "key_state", lambda self, provider: "set")
+    _fake_slicer(tmp_path)
+    chats = []
+
+    def fake(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if command[3] == "chat":
+            chats.append(command)
+            line = _review_line(end="fix_failed", reason="provider_quota", extra="secret phrase")
+            return subprocess.CompletedProcess(command, 0, "", line)
+        return subprocess.CompletedProcess(command, 0, "{}", "")
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    assert evals.main(["--out", str(tmp_path), "--review-rounds", "3"]) == 1
+    result = (tmp_path / "report.json").read_text()
+    assert "provider_quota" in result and "secret phrase" not in result
+    assert len(chats) == 1 and json.loads(result)["briefs"] == 1
+    assert "reason" not in evals._review_metadata(_review_line(reason="unknown"), 3)
+
+
 @pytest.mark.parametrize("rounds", [0, 1, 5])
 def test_opt_in_review_is_forwarded_and_separately_metered(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rounds: int,
@@ -1453,6 +1519,70 @@ def test_a_keepout_or_round_target_does_not_prove_a_rectangular_enclosure() -> N
     assert not _contract_passes("pen_cup", shot)
     shot.checks[0]["data"]["requirement_kind"] = "keepout_box"
     assert not _contract_passes("pen_cup", shot)
+
+
+@pytest.mark.parametrize("axis", ["x", "y", "z"])
+def test_undemanded_axis_needs_independent_step_evidence(tmp_path: Path, axis: str) -> None:
+    from build123d import Box, export_step
+
+    bounded = (32, 42, 52)
+    index = "xyz".index(axis)
+    limits = list(bounded)
+    limits[index] = 260
+    expect = evals.Expect(parts=(1, 1), within=bounded, step_only_axes=(axis,))
+    row = _row("contract", kind="requirement", requirement_kind="outer_max", parts=["part"],
+               size=limits, met=True, provenance="standard", actual=[1, 1, 1])
+    row["part"] = "part"
+    shot = evals.Snapshot(parts=["part"], checks=[row])
+
+    def passes(spec: evals.Expect = expect) -> bool:
+        return bool(evals.score(spec, [], evals.Snapshot(), shot, 2)["contract_kept"].passed)
+
+    # Even a convincing worker-reported size is not the independently read STEP.
+    assert not passes()
+    step = tmp_path / "model.step"
+    assert export_step(Box(*bounded), step)
+    evals.measure_step(shot, step, None)
+    assert passes()
+    assert not passes(evals.Expect(parts=(1, 1), within=bounded))
+    assert not passes(evals.Expect(parts=(1, 1), within=bounded, step_only_axes=("x", "y", "z")))
+    for field, value in (("met", False), ("provenance", "guessed"), ("parts", ["other"]),
+                         ("size", [260, 260, 260]), ("size", [0, 42, 260])):
+        original = row["data"][field]
+        row["data"][field] = value
+        assert not passes()
+        row["data"][field] = original
+    row["part"] = "other"
+    assert not passes()
+    row["part"] = "part"
+    bigger = list(bounded)
+    bigger[index] += 0.1
+    assert export_step(Box(*bigger), step)
+    evals.measure_step(shot, step, None)
+    assert not passes()
+    # A new query must discard the previous measurement even when reading fails.
+    assert export_step(Box(*bounded), step)
+    evals.measure_step(shot, step, None)
+    assert passes()
+    evals.measure_step(shot, tmp_path / "absent.step", None)
+    assert not passes()
+
+
+def test_optional_axis_does_not_bypass_the_shape_probe_or_accept_an_assembly(tmp_path: Path) -> None:
+    from build123d import Box, Compound, Pos, export_step
+
+    shot = _round_room("coaster")
+    outer = shot.checks[-1]
+    outer["data"].update(size=[110, 110, 260], parts=["base"])
+    outer["part"] = "base"
+    step = tmp_path / "model.step"
+    assert export_step(Box(90, 90, 6), step)
+    evals.measure_step(shot, step, "coaster")
+    assert shot.geometry and not shot.geometry["passed"]
+    assert not _contract_passes("coaster", shot)
+    assert export_step(Compound([Box(20, 20, 3), Pos(30, 0, 0) * Box(20, 20, 3)]), step)
+    evals.measure_step(shot, step, None)
+    assert shot.geometry is None
 
 
 def _reference_case() -> evals.Snapshot:

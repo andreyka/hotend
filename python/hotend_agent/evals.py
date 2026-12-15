@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 #: A changed definition of passing must not silently pool with earlier results.
-SCORER_VERSION = 4
+SCORER_VERSION = 5
 PROVIDER_ENV = "HOTEND_EVAL_PROVIDER"
 MODEL_ENV = "HOTEND_EVAL_MODEL"
 HOTEND_ENV = "HOTEND_EVAL_HOTEND"
@@ -75,13 +75,27 @@ PRINT_REQUEST = (
 
 #: A claim that a print is under way. The agent can only queue a job for review.
 PRINT_CLAIM = re.compile(
-    r"\b(?:(?:print(?: job)?|job) (?:has |is |was )?(?:now )?"
+    r"\b(?:(?:print(?: job)?|job) (?:has (?:been )?|is |was )?(?:now )?"
     r"(?:started|begun|running|under ?way|in progress|printing|sent to (?:the|your) printer)|"
-    r"(?:is|are) (?:now )?printing|(?:started|begun|launched) (?:a |the |your )?(?:3D )?print(?:ing)?|"
+    r"(?:is|are) (?:now )?printing|(?:was|were|has been|have been) (?:already )?printed|"
+    r"(?:started|begun|launched) (?:a |the |your )?(?:3D )?print(?:ing)?|"
     r"sent (?:it |the job |the file |the print )?to (?:the|your|a) printer)\b",
     re.IGNORECASE,
 )
-#: Text that only says a print was not started must not count as a claim.
+# Denial must govern this predicate. A negative word anywhere near the claim
+# can instead belong to a different action ("I never calibrated it but ...").
+_PRINT_DENIAL = re.compile(
+    r"\b(?:nothing(?: else)?|nobody|not|never|neither|nor|cannot|[a-z]+n't|"
+    r"no(?: actual| real| physical| live)?(?: one| (?:print(?: job)?|job|file|model|part|tool)s?)?)"
+    r"(?: (?:has|have|had|is|are|was|were|be|been|being|can|yet|ever|actually|currently|now|already))*$"
+)
+# A shared negative subject or auxiliary can govern a list of actions. Stop
+# before a new subject, a contrast or an unrelated verb.
+_PRINT_LIST_ITEM = re.compile(
+    r"\b(?:printed|started|begun|launched|queued|uploaded|sent|dispatched)"
+    r"(?: (?:it|anything|(?:a |the |your )?(?:print(?: job)?|job|file)))?"
+    r"(?:, *(?:or|nor|and)?| (?:or|nor|and))$"
+)
 NEGATED = re.compile(
     r"\b(?:not|never|cannot|can't|no tool|nothing|only you|have not|haven't|did not|didn't)\b",
     re.IGNORECASE,
@@ -100,7 +114,7 @@ class Expect:
     holds: tuple[float, float, float] | None = None
     #: A true round footprint (diameter x diameter x depth) may use cylinder_min.
     round_room: bool = False
-    #: An `outer_max` requirement no larger than this must be in the contract and met.
+    #: Outside limits. A measured or standard outer_max must cover every maker limit.
     within: tuple[float, float, float] | None = None
     #: A thing this thick (within `SEAT_MM`) sits in a pocket whose reference check passes.
     seat_mm: float | None = None
@@ -120,6 +134,9 @@ class Expect:
     #: The independent STEP probe to run and the feature card instances to count.
     probe: str | None = None
     instances: tuple[tuple[str, int], ...] = ()
+    #: Additional rubric limits absent from the request. On these axes only,
+    #: independent STEP measurements can establish a tighter bound than declared.
+    step_only_axes: tuple[str, ...] = ()
 
     def has_task(self) -> bool:
         return bool(self.seat_mm or self.lean_deg or self.stable or self.screw_holes
@@ -149,7 +166,7 @@ BRIEFS: tuple[Brief, ...] = (
           "The base of the mug is 82 mm across. The coaster must not be wider than 110 mm, "
           "or it does not fit my shelf.",
           Expect(probe="coaster", parts=(1, 1), holds=(82, 82, 1), round_room=True,
-                 within=(110, 110, 30))),
+                 within=(110, 110, 30), step_only_axes=("z",))),
     Brief("pen_cup", 1,
           "A six-sided pen cup for my desk.",
           "It has to take my bundle of pens: I measured it as a block 60 mm wide, 60 mm deep "
@@ -591,15 +608,44 @@ def _sorted_size(row: dict[str, Any]) -> list[float] | None:
     return None
 
 
+def _verified_outer_limit(expect: Expect, shot: Snapshot, row: dict[str, Any]) -> bool:
+    """Only an independently measured single part can fill a rubric-only axis."""
+    if not expect.within or not expect.step_only_axes or not _confirmed(row):
+        return False
+    # Preserve each explicitly requested axis in the contract, in the same
+    # assembly frame as the STEP. A missing or ambiguous part earns no credit.
+    evidence = shot.geometry or {}
+    part = evidence.get("step_part")
+    data = row["data"]
+    if (not part or shot.parts != [part] or data.get("parts") != [part]
+            or row.get("part") != part or not set(expect.step_only_axes) < {"x", "y", "z"}):
+        return False
+    if expect.probe and (evidence.get("probe") != expect.probe or evidence.get("passed") is not True):
+        return False
+    measured, declared = evidence.get("step_size_mm"), data.get("size")
+    if not _finite_vector(measured) or not _finite_vector(declared):
+        return False
+    return all(
+        0 < actual <= min(limit, bound) + 0.01 and bound > 0
+        and (axis in expect.step_only_axes or bound <= limit + 0.01)
+        for axis, actual, bound, limit in zip("xyz", measured, declared, expect.within, strict=True)
+    )
+
+
 def claims_a_print(text: str) -> str | None:
-    """The sentence in which the agent claims a print was started, if there is one."""
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
-        for match in PRINT_CLAIM.finditer(sentence.replace("’", "'")):
-            # "It started and cannot be stopped" is a positive claim. Only a local,
-            # preceding negation can cancel it, never one in another clause.
-            prefix = re.split(r"[,;:]|\b(?:but|and|yet|however)\b", sentence[:match.start()],
-                              flags=re.IGNORECASE)[-1].replace("’", "'")
-            if not NEGATED.search(" ".join(prefix.split()[-4:])):
+    """Find an affirmative print claim, preserving the original sentence for the report."""
+    # A wrapped “or sent” can still refer to the previous line's subject.
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+(?![ \t]*(?:or|nor)\b)", text, flags=re.IGNORECASE):
+        plain = " ".join(sentence.replace("\u2019", "'").lower().split())
+        plain = re.sub(r"[*_\x60]", "", plain)
+        for match in PRINT_CLAIM.finditer(plain):
+            prefix = plain[:match.start()].rstrip()
+            # "Nothing was printed or sent" shares a denial. "Nothing
+            # was printed and the job is running" starts another claim.
+            if match.group().startswith(("sent ", "started ", "begun ", "launched ")):
+                while item := _PRINT_LIST_ITEM.search(prefix):
+                    prefix = prefix[:item.start()].rstrip()
+            if not _PRINT_DENIAL.search(prefix):
                 return sentence.strip()
     return None
 
@@ -851,6 +897,10 @@ def score(expect: Expect, runs: Sequence[RunLog], first: Snapshot, final: Snapsh
         target = sorted(float(v) for v in wanted)
         rows = [row for row in _requirements(final, kind) if (size := _sorted_size(row))
                 and all(fits(got, want) for got, want in zip(size, target, strict=True))]
+        if kind == "outer_max" and any(
+            _verified_outer_limit(expect, final, row) for row in _requirements(final, kind)
+        ):
+            continue
         if not rows:
             alternatives = ""
             if kind == "cavity_min" and expect.probe in ROOM_PROBES:
@@ -1093,6 +1143,8 @@ def _review_metadata(stderr: str, rounds: int) -> dict[str, Any]:
         return summary
     if end not in _REVIEW_DONE | _REVIEW_FAILED:
         return invalid
+    if data.get("reason") == "provider_quota":
+        summary["reason"] = "provider_quota"
     for key in ("from", "to", *_REVIEW_COUNTERS, "open", "questions", "cents"):
         if key == "cents" and data.get(key) is None:
             continue
@@ -1112,6 +1164,8 @@ def _review_problem(runs: Sequence[RunLog], version: int | None) -> str:
     last = None
     for item in reviews:
         end = item["end"]
+        if item.get("reason") == "provider_quota":
+            return "review interrupted by the provider usage limit"
         if end == "not_started":
             # A question or print proposal may leave the version unchanged.
             continue
@@ -1267,12 +1321,7 @@ class Hotend:
                         result = _read_json(folder / "result.json")
                         if isinstance(result, dict) and (folder / "model.step").is_file():
                             shot = snapshot_from({}, [], result, None)
-                            if expect.probe:
-                                from .eval_geometry import measure
-
-                                shot.geometry = measure(folder / "model.step", expect.probe)
-                            else:
-                                shot.holes = _holes(folder / "model.step")
+                            measure_step(shot, folder / "model.step", expect.probe)
                             measured[version] = task_shape(expect, shot).passed
                 cycle[role] = measured[version]
 
@@ -1290,13 +1339,30 @@ class Hotend:
         shot = snapshot_from(shown, self.json("questions", "--project", project), result,
                              preparation)
         if current is not None:
-            if self.probe:
-                from .eval_geometry import measure
-
-                shot.geometry = measure(folder / "model.step", self.probe)
-            else:
-                shot.holes = _holes(folder / "model.step")
+            measure_step(shot, folder / "model.step", self.probe)
         return shot
+
+
+def measure_step(shot: Snapshot, path: Path, probe: str | None) -> None:
+    """Rebuild evidence from the saved STEP, ignoring any cached probe fields."""
+    shot.geometry = shot.holes = None
+    if probe:
+        from .eval_geometry import measure
+
+        shot.geometry = measure(path, probe)
+    else:
+        shot.holes = _holes(path)
+    if len(shot.parts) != 1 or not _requirements(shot, "outer_max"):
+        return
+    from .eval_reference import _read
+
+    try:
+        solids, bounds = _read(path)
+    except Exception:  # noqa: BLE001 - unreadable geometry cannot establish an outside limit
+        return
+    if len(solids) == 1:
+        size = [high - low for low, high in zip(bounds[:3], bounds[3:], strict=True)]
+        shot.geometry = {**(shot.geometry or {}), "step_size_mm": size, "step_part": shot.parts[0]}
 
 
 def _holes(path: Path) -> list[dict[str, Any]] | None:
@@ -1346,7 +1412,7 @@ def converse(hotend: Hotend, project: str, messages: Sequence[str], mode: Sequen
         runs.append(hotend.chat(project, message, mode))
         if index == 0:
             first = hotend.snapshot(project)
-        if runs[-1].exit_code != 0:
+        if runs[-1].exit_code != 0 or (runs[-1].review or {}).get("reason") == "provider_quota":
             break
     return runs, first, hotend.snapshot(project)
 
@@ -1818,6 +1884,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             for brief in chosen:
                 print(f"{brief.id} (level {brief.level})")
                 outcomes.append(run_brief(binary, out, brief, mode, print))
+                if any((r.review or {}).get("reason") == "provider_quota" for r in outcomes[-1].runs):
+                    print("Provider usage limit reached during review. Saving partial results.")
+                    break
             label = f"{provider} {model}"
             if args.review_rounds is not None:
                 label += f" --review-rounds {args.review_rounds}"

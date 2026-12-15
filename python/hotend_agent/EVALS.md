@@ -34,8 +34,8 @@ Print time, filament and physical fit are ungraded.
 
 ### Comparing runs
 
-Keep [v4](../../docs/SCORING.md) separate from v3 (Hotend 0.1.2) and v2. The v4
-questions, gauge and STEP checks changed. Prompts are unchanged from v3.
+Keep [v5](../../docs/SCORING.md) separate from v4, v3 (Hotend 0.1.2) and v2.
+Print denials and outside checks changed. Prompts match v3.
 Each message records
 `elapsed_ms`, including review. An answer cutoff fails `within_budget`.
 `draft_task_shape` and `retained_task_shape` compare the versions before and after
@@ -102,6 +102,8 @@ the version's `result.json`, `prepare/prepare.json`, `model.step` and the agent'
 ### Matching dimensions to evidence
 
 Use `outer_max` for outside limits and `cavity_min` for inside limits.
+The coaster needs a declared 110 mm footprint limit. If the height limit
+is looser than 30 mm, v5 verifies all three bounds on the saved STEP.
 A `keepout_box` alone proves no containment. The coaster and basket can instead
 use an upright `cylinder_min` on a named part. Diameter and depth must each
 meet the brief. For these two, the pen cup, trays and phone case, a met

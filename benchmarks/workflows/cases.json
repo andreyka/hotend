@@ -1,0 +1,68 @@
+[
+  {
+    "id": "lid_recess",
+    "title": "Resize a box and edit only its lid",
+    "messages": [
+      "Make a plain rectangular parts box, 90 mm wide, 50 mm deep and 25 mm tall on the outside, with 2 mm walls and floor. I want square corners and an open top. Add a separate flat 3 mm thick lid that just rests on the rim, flush with the outside edges. Show it in place. Make the outside width adjustable.",
+      "Use the width slider to make the box 100 mm wide. The lid should follow. Keep the other sizes.",
+      "Add a centered 30 by 12 mm label recess, 0.5 mm deep, to the top of the lid. Keep the corners of the recess square and change nothing else. Leave the box exactly where it is."
+    ]
+  },
+  {
+    "id": "tea_light",
+    "title": "Start from an estimate and apply a measurement",
+    "messages": [
+      "Make a small round holder for one battery LED tea light. I don't know its size yet. Please choose a sensible starting diameter for the light, make that size adjustable and tell me what you've assumed. Use one solid with a centered round flat-bottomed pocket on top and at least 2 mm of floor.",
+      "I measured the light at 38.2 mm across. Allow 0.4 mm of clearance on each side and make the pocket 7 mm deep. Keep at least 2 mm of floor."
+    ]
+  },
+  {
+    "id": "cable_exit",
+    "title": "Change one of two cable notches",
+    "messages": [
+      "Make a little open cable tray for my desk. Outside size 90 mm along X, 45 mm along Y, 28 mm high. Use plain square corners, 2 mm walls and a 2 mm floor. In the middle of each short end cut a rectangular notch 10 mm wide and 12 mm down from the rim, all the way through the wall.",
+      "My larger cable needs the notch at the positive X end widened to 14 mm. Keep it centered. Leave the other notch and everything else exactly as they are."
+    ]
+  },
+  {
+    "id": "flower_charm",
+    "title": "Preserve a decorative silhouette",
+    "messages": [
+      "Make a small flat six-petal flower charm, about 50 mm across and 4 mm thick. Give it six clearly rounded lobes with a visible dip between each pair. Use one solid with a plain flat face and back. No holes yet.",
+      "Now cut a single 6 mm diameter round hole straight through the center of the flower. Keep the petal outline and all other geometry unchanged."
+    ]
+  },
+  {
+    "id": "coaster_restore",
+    "title": "Undo a change on just one part",
+    "messages": [
+      "I need two plain round coaster blanks, one 80 mm and one 95 mm in diameter. Make each a flat solid disc 5 mm thick, no bevels or decorations. Lay them out flat next to each other.",
+      "Add a circular flat-bottom recess in the top center of both coasters, 55 mm across and 1 mm deep, with straight walls. No other changes.",
+      "Actually, put just the smaller coaster back to the original plain disc. Keep the recess on the larger one exactly as it is."
+    ]
+  },
+  {
+    "id": "ring_stand",
+    "title": "Adjust assembly clearance without changing the shaft",
+    "messages": [
+      "Design a small tabletop ring stand. A round 50 mm diameter, 5 mm thick base and a centered 12 mm diameter straight peg rising 30 mm above it should be one piece. Add a separate plain ring, 28 mm outside diameter and 8 mm thick, sitting flat around the peg on the base. Give it 0.3 mm radial clearance from the peg. Show the assembled pair.",
+      "I'd like more room to lift the ring off. Change the radial clearance to 0.6 mm by opening up the ring bore only. Keep the stand and the ring's outside unchanged."
+    ]
+  },
+  {
+    "id": "desk_wedge",
+    "title": "Change a slope while retaining the footprint",
+    "messages": [
+      "Make a single plain wedge to level a desktop organizer. It's 80 mm long, 32 mm wide, 2 mm high at one end and 10 mm high at the other. Give it a flat bottom, straight ramp, vertical sides and square ends.",
+      "The tall end needs to be 14 mm high instead. Keep the thin end, footprint and straight ramp."
+    ]
+  },
+  {
+    "id": "shelf_spacer",
+    "title": "Reduce material under mounting constraints",
+    "messages": [
+      "Make a solid rectangular shelf spacer 100 mm long, 40 mm wide and 8 mm thick, square corners. It has two straight 5 mm diameter holes through its thickness, on the width centerline and 10 mm in from each end. No other cutouts yet.",
+      "Save at least 25% of the material by cutting a window or windows right through. Keep it one piece with the same outside dimensions and mounting holes. Leave a continuous solid rim at least 3 mm wide and keep a solid 5 mm band of material around each hole."
+    ]
+  }
+]
