@@ -88,17 +88,66 @@ describe("a size the maker chooses", () => {
     expect(parseFloat(screen.getByTestId("tick-height").style.left)).toBeCloseTo(25.93, 1);
   });
 
-  it("names where a number comes from and asks for a measurement of a guess", async () => {
+  it("shows the estimate and lets the maker print without measuring", async () => {
     await open(cableBoxClient());
     // The first row is the first thing Hotend asked about, and it is open.
-    expect(screen.getByTestId("measure-width").textContent).toContain("Hotend's guess");
+    expect(screen.getByTestId("measure-width").textContent).toContain("Estimate");
     expect(screen.getByTestId("use-measurement-width")).toBeTruthy();
     // It says what to measure, in the window's words.
     expect(screen.getByTestId("measure-ask-width").textContent).toBe(
-      "Measure the thing that goes inside the box: the long side, left to right (120 mm now), at its largest. Hotend adds the wall around it.",
+      "For the item inside the box, use the long side, left to right (120 mm now) at its widest. Hotend adds the wall around it.",
     );
-    expect(screen.getByTestId("sizes").textContent).toContain("To measure");
+    expect(screen.getByTestId("sizes").textContent).toContain("Estimates");
+    expect(screen.getByTestId("sizes").textContent).toContain("You can print with estimates. Fit may vary.");
     expect(screen.getByTestId("sizes").textContent).toContain("Your choices");
+  });
+
+  it("rebuilds a changed estimate only on request and keeps its guessed source without a key or chat turn", async () => {
+    const settings = await cableBoxClient().settings_get();
+    const client = cableBoxClient({
+      message_send: vi.fn(),
+      settings_get: vi.fn().mockResolvedValue({ ...settings, provider: { kind: "openai", model: "offline" } }),
+      provider_key_status: vi.fn().mockResolvedValue(false),
+    });
+    const store = await open(client);
+    expect(screen.getByTestId<HTMLButtonElement>("use-measurement-width").disabled).toBe(true);
+    const input = screen.getByTestId("measure-width").querySelector("input") as HTMLInputElement;
+    expect(screen.queryByTestId("update-estimate-width")).toBeNull();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "127" } });
+    fireEvent.blur(input);
+    expect(screen.getByTestId("measure-width").textContent).toContain("The model still uses 120 mm");
+    expect(client.parameter_set).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Update estimate" }));
+      await settled();
+      await settled();
+    });
+    expect(client.parameter_set).toHaveBeenCalledExactlyOnceWith(PROJECT, PROJECT, "width", 127);
+    expect(client.message_send).not.toHaveBeenCalled();
+    const state = store.getState();
+    expect(state.project?.project.current_version).toBe(3);
+    expect(state.results[3]?.param_specs?.width?.provenance).toBe("guessed");
+    expect(proofOf(state.results[3]).guesses.find((guess) => guess.param === "width")?.value).toBe("127 mm");
+    expect(screen.queryByTestId("update-estimate-width")).toBeNull();
+  });
+
+  it("keeps the saved estimate if a new value violates a check", async () => {
+    const client = cableBoxClient({ parameter_set: vi.fn().mockResolvedValue({
+      version: null, result: { ...v2.result, status: "model_error", error: { message: "The wall needs more room." } },
+    }) });
+    const store = await open(client);
+    const input = screen.getByTestId("measure-width").querySelector("input") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "61" } });
+    fireEvent.blur(input);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Update estimate" }));
+      await settled();
+    });
+    expect(screen.getByTestId("estimate-refused").textContent).toContain("The wall needs more room. Still at 120 mm");
+    expect(store.getState().project?.project.current_version).toBe(2);
+    expect(client.message_send).not.toHaveBeenCalled();
   });
 
   it("keeps requirement evidence and input provenance separate and shows changes after reopening", async () => {
@@ -106,11 +155,11 @@ describe("a size the maker chooses", () => {
     const store = await open(client);
     fireEvent.click(screen.getByRole("button", { name: /requirements ·/ }));
     const inside = screen.getByTestId("requirement-holds_power_strip");
-    expect(inside.textContent).toContain("Needs measurement");
-    expect(inside.textContent).toContain("Inside width · 120 mm · Hotend's guess");
+    expect(inside.textContent).toContain("Uses an estimate");
+    expect(inside.textContent).toContain("Inside width · 120 mm · Estimate");
     expect(inside.textContent).toContain("Height · 40 mm · Design choice");
     expect(screen.getByTestId("requirement-lid_snaps").textContent).toContain("Try the fit gauge");
-    fireEvent.click(screen.getByRole("button", { name: "Measure Inside depth" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review Inside depth" }));
     expect(screen.getByTestId("measure-depth").querySelector("input")).toBe(document.activeElement);
     await act(async () => {
       store.getState().setSize("height", 46);
@@ -136,7 +185,7 @@ describe("a size the maker chooses", () => {
     });
     const review = requirementReview(result("new", "measured"), [], result("old", "guessed"));
     expect(review.changes).toContainEqual({ label: "holds power strip", detail: "Target changed" });
-    expect(review.changes).toContainEqual({ label: "Inside width", detail: "120 mm · Hotend's guess → 120 mm · Measured input" });
+    expect(review.changes).toContainEqual({ label: "Inside width", detail: "120 mm · Estimate → 120 mm · Measured input" });
     const inside = review.entries.find((entry) => entry.id === "holds_power_strip");
     expect(inside?.inputs.filter((input) => input.measure).map((input) => input.size.name)).toEqual(["depth"]);
     expect(sourceName("web", "r1")).toBe("From the web · r1");
@@ -272,7 +321,7 @@ describe("a size the maker chooses", () => {
     });
     const hint = screen.getByTestId("measure-beyond-width");
     expect(hint.textContent).toBe(
-      "Outside the range Hotend chose for this guess (60 to 200 mm). Use my measurement asks Hotend to apply it and widen the range.",
+      "The estimate range is 60 to 200 mm. Ask Hotend to widen it or use your measurement.",
     );
     // A hint, not a refusal: the ask's caption style, no alert.
     expect(hint.getAttribute("role")).toBeNull();
@@ -284,6 +333,7 @@ describe("a size the maker chooses", () => {
     }
     // Nothing is built from the window; the measurement can still go to Hotend.
     expect(client.parameter_set).not.toHaveBeenCalled();
+    expect(screen.getByTestId<HTMLButtonElement>("update-estimate-width").disabled).toBe(true);
     expect(message_send).not.toHaveBeenCalled();
     expect((screen.getByTestId("use-measurement-width") as HTMLButtonElement).disabled).toBe(false);
     // Back inside the range, the sentence goes.
@@ -298,7 +348,7 @@ describe("a size the maker chooses", () => {
 
   it("writes a range in degrees with no space before the sign", () => {
     expect(S.sizes.beyondGuess("12.5", "45", "°")).toBe(
-      "Outside the range Hotend chose for this guess (12.5 to 45°). Use my measurement asks Hotend to apply it and widen the range.",
+      "The estimate range is 12.5 to 45°. Ask Hotend to widen it or use your measurement.",
     );
     expect(S.sizes.outOfRange("Angle", "0", "60", "°")).toBe("Angle goes from 0 to 60°. Ask Hotend if you need more.");
     expect(S.sizes.outOfRange("Slots", "1", "5", "")).toBe("Slots goes from 1 to 5. Ask Hotend if you need more.");

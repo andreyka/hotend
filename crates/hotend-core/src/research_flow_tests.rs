@@ -514,9 +514,12 @@ async fn a_fetched_pdf_is_not_kept_and_a_refusing_provider_switches_research_off
         .to_owned();
     assert!(
         notes.contains(
-            "a page on maker.example was a PDF and was not kept (its page read counted): do \
-             not fetch it again, ask the maker for the number"
+            "A PDF on maker.example was not kept. Its page read counted. Do not fetch it again."
         ),
+        "{notes}"
+    );
+    assert!(
+        notes.ends_with(crate::research::ESTIMATE_FALLBACK),
         "{notes}"
     );
     assert!(

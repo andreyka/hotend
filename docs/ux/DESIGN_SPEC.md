@@ -13,7 +13,7 @@ works today.
 Words used throughout: the **maker** is the user. **Hotend** is the app and also the name
 the AI goes by. A **version** is one immutable build of the model (`v2`). A **problem** is a
 failed check of severity `error`; a **note** is a warning; a **guess** is a number
-Hotend assumed and the maker should measure. The **core** is `hotend-core`; the **shell** is
+Hotend estimates and the maker can keep or adjust. The **core** is `hotend-core`; the **shell** is
 the Rust side of `apps/desktop` (`src-tauri`), which owns the native dialog and file pickers.
 
 ## 1. Decision record
@@ -47,7 +47,7 @@ and nothing that ever opens over the part.
 3. **Words come from the AI, numbers come from the engine.** AI prose appears only in the
    conversation. Every number, mark, tag and button is drawn by the app from typed data the
    core returned. Nothing the AI writes can look like proof or like a control.
-4. **Sizes grouped by where the number comes from**: "To measure", "Your choices", "Fixed".
+4. **Sizes grouped by where the number comes from**: "Estimates", "Your choices", "Fixed".
 5. **A size that fails a check stays on screen with Undo**; only a value the engine cannot
    build snaps back. (Studio specified only the second case.)
 6. **Version markers in the conversation and one live work line** with "Show steps", instead
@@ -57,7 +57,7 @@ and nothing that ever opens over the part.
    closed, a machine without a keychain is a designed state, and "Open the example" works
    without a key.
 8. **Proof groups in the maker's words**, skipped checks listed last, and the sentence
-   "Meets the guess. Not proven until you measure it."
+   "Meets the estimated size in CAD. Actual fit may vary."
 9. **Error anatomy**: what happened, what to do, one button. Never a toast that disappears.
 10. **An ellipsis only on a button that asks something more before anything happens**: a
     confirmation, a system picker, a popover of choices.
@@ -216,7 +216,7 @@ Marks are computed on every change of the project and never stored.
 | none | No version yet | Not sliced yet | No print job |
 | ◌ busy (`loader-circle`) | Hotend is working, or a rebuild is running | Laying out or slicing | A print is starting or printing |
 | × problem (`circle-x`, `fail`) | A problem | A piece fits no plate, or the last slice failed | The last job was refused, did not start, or failed |
-| ! needs you (`circle-question-mark` for a number to measure, else `triangle-alert`; `warn`) | A number is still a guess, or there are notes | The slice is out of date | A print waits for your review |
+| ! worth reviewing (`circle-question-mark` for an estimate, else `triangle-alert`; `warn`) | A number is still a guess, or there are notes | The slice is out of date | A print waits for your review |
 | ✓ done (`circle-check`, `ok`) | No problem, no guess, no notes | The current version has a current slice | The newest job of the current version finished, was saved or was handed over |
 
 A segment is never disabled. A stage that cannot do its job yet shows the part, an empty
@@ -257,14 +257,17 @@ Design stage:
 | 6 | The last size change could not be built | `circle-x` | Height 80 mm does not build. Still at 46 mm. | | |
 | 7 | A problem, and the current version came from a size change | `circle-x` | Wall thickness 0.5 mm gives 1 problem: Wall too thin | Undo that change | Ask Hotend to fix it |
 | 8 | A problem | `circle-x` | 1 problem: Wall too thin (or "2 problems to fix") | Ask Hotend to fix it | Show me |
-| 9 | Numbers to measure | `circle-question-mark` | The first guess by name: "Camera width 60 mm and 2 more are guesses" (or "Camera width 60 mm is a guess"); "3 numbers are guesses" when the first guess has no size | Measure them (or "Measure it") | Prepare anyway |
+| 9 | Estimates with checks complete | `circle-question-mark` | "Camera width 60 mm and 2 more are estimates" or "Camera width 60 mm is an estimate". If the first has no size, "3 unverified details". | Prepare with estimates | Review estimates |
 | 10 | Notes only | `triangle-alert` | Ready to print, with 1 note | Prepare | Read it |
 | 11 | Everything passes | `circle-check` | Ready to print | Prepare | |
 
+Incomplete checks take priority over row 9. They offer `Review checks` first and
+`Prepare anyway` second. Blocking problems still take priority over both.
+
 Row 6 stays until the next change of any size or the next message. "Prepare" and "Prepare
-anyway" go to the Prepare stage. "Ask Hotend to fix it" sends the problem to the AI as a
-message the maker can read (5.2). "Measure them" scrolls to the first row of "To measure",
-opens it and puts the caret in its field. The sentences of rows 4, 6 and 7 are put together by
+with estimates" go to the Prepare stage. "Ask Hotend to fix it" sends the problem to the AI as a
+message the maker can read (5.2). "Review estimates" focuses the first estimated size
+or opens its Proof line if it has no field. The sentences of rows 4, 6 and 7 are put together by
 the window from the size's label, its value and unit, and the title of the first failing
 Proof line (5.2); row 7 with several problems reads "Wall thickness 0.5 mm gives 2 problems".
 
@@ -326,8 +329,8 @@ stage switch with its marks, and the printer chip with its "Simulated" tag.
 
 ## 4. Screens and states
 
-Marks in the wireframes: `(ok)` pass, `(!)` note, `(x)` problem, `(?)` needs a measurement or
-an answer, `(..)` busy; in the title bar the same five are drawn short as `✓ ! × ? ◌`.
+Marks in the wireframes: `(ok)` pass, `(!)` note, `(x)` problem, `(?)` estimate or
+optional question, `(..)` busy; in the title bar the same five are drawn short as `✓ ! × ? ◌`.
 `[name]` is an icon by its lucide name (`[*]` Settings, `[<|]` and `[|>]` the two column
 buttons, `[↑]` send, `[■]` stop, `[#]` a colour swatch), `[ Label ]` a button, `( Label )` the
 selected segment, `v` a menu, `(●)` the ring on the rail. Frames are drawn at 1280 x 800.
@@ -483,7 +486,7 @@ switched on silently.
 │  ┌──────────────────┐                                                                              │
 │  │    (picture)     │                                                                              │
 │  │ Cable box (exam… │                                                                              │
-│  │ (?) 3 to measure │                                                                              │
+│  │ (?) 3 estimates │                                                                              │
 │  │ 3 Nov            │                                                                              │
 │  └──────────────────┘                                                                              │
 └────────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -508,7 +511,7 @@ switched on silently.
 | --- | --- |
 | No version | Nothing built yet |
 | Problems | `(x)` 2 problems · v1 |
-| Numbers to measure | `(?)` 3 to measure · v2 |
+| Estimates | `(?)` 3 estimates · v2 |
 | Notes | `(!)` Ready, 1 note · v1 |
 | All pass | `(ok)` Ready · v1 |
 | A print is starting or printing | `(..)` Printing 42 % (and the `sim` tag "Simulated") |
@@ -533,9 +536,9 @@ switched on silently.
 │ [house] [<|]  Cable box v         ( Design ! )   Prepare   Print    [flask] X2D Simulated [|>] [*] │
 ├─────────────────────────┬──────────────────────────────────────────────────┬───────────────────────┤
 │You                      │ ┌────────────────────────────────────────────┐   │SIZES                  │
-│ A box that hides a power│ │ (?) 3 numbers are guesses [ Measure them ] │   │To measure             │
+│ A box that hides a power│ │ (?) 3 estimates [ Prepare with estimates ] │   │Estimates              │
 │ strip, with a snap-on   │ └────────────────────────────────────────────┘   │(?) Inside width       │
-│ lid                     │                      [scan] [box] [scissors]     │    Hotend's guess    │
+│ lid                     │                      [scan] [box] [scissors]     │    Estimate          │
 │Hotend                  │                                                  │    [ 120 ] mm         │
 │ Here is the plan: a box │               ┌───────────┐                      │   [Use my measurement]│
 │ and a lid that snaps on…│              ╱           ╱│                      │(?) Inside depth  60 mm│
@@ -551,9 +554,9 @@ switched on silently.
 │                         │                                                  │PROOF         10 of 15 │
 │                         │                                                  │What it must do 2 of 5 │
 │                         │ ╵z                       (o) box  (o) lid        │(?) Room inside the box│
-│                         │ └─x  10 mm    124 × 64 × 42.4 mm · 81 g solid    │    Does not meet the  │
-│┌───────────────────────┐│──────────────────────────────────────────────────│    guess. Measure it  │
-││ Ask for a change…  [↑]││ ●──(●)   v2 · Hotend · 2 min ago                │    first.            v│
+│                         │ └─x  10 mm    124 × 64 × 42.4 mm · 81 g solid    │    Meets the estimated│
+│┌───────────────────────┐│──────────────────────────────────────────────────│    size in CAD. Actual│
+││ Ask for a change…  [↑]││ ●──(●)   v2 · Hotend · 2 min ago                │    fit may vary.     v│
 │└───────────────────────┘│                                                  │(more below)           │
 └─────────────────────────┴──────────────────────────────────────────────────┴───────────────────────┘
 ```
@@ -606,7 +609,7 @@ rule with a label and up to three lines:
 - Proof lines that changed state ("Now passes: Walls thick enough, Wall of the box", "Now
   fails: Too big for the printer"); if neither changed: "Same sizes, same proof." The first
   version has nothing to compare with and shows its verdict in the words of a card's status
-  line (4.2): "2 problems", "3 to measure", "Ready".
+  line (4.2): "2 problems", "3 estimates", "Ready".
 
 For a version the AI wrote, its `note` is shown in quotes as the first line. Clicking a
 marker puts that version on the stage (5.5).
@@ -669,7 +672,7 @@ both: the rows of Sizes in 5.3 and 5.4, the lines of Proof in 5.2.
 | Ready, or ready with notes | The part; verdict rows 10 or 11 | | Sizes, Proof |
 | A problem | The part; verdict rows 7 or 8 | If the AI left a version with a problem, nothing extra: the verdict bar carries "Ask Hotend to fix it" | The failing lines first, open |
 | A size could not be built | The last good part stays; verdict row 6 | | The row is back at its last good value and says why (6.1) |
-| Measurements needed | The part; verdict row 9 | | "To measure" first (5.4) |
+| Estimates | The part; verdict row 9 | | "Estimates" first (5.4) |
 | An older version on the stage | That version; verdict row 5 | The caption above the composer | That version's sizes and proof, read-only |
 | The run failed | Unchanged | An error card as the last item (4.3.5) | Unchanged |
 | Opening a project | Stage background and grid at once; the part appears when its mesh is read, with no fade and no spinner in the centre | The stored text and markers at once | Sizes and Proof from the stored result at once |
@@ -701,7 +704,7 @@ both: the rows of Sizes in 5.3 and 5.4, the lines of Proof in 5.2.
 │ [house] [<|]  Cable box v         ( Design ◌ )   Prepare   Print    [flask] X2D Simulated [|>] [*] │
 ├─────────────────────────┬──────────────────────────────────────────────────┬───────────────────────┤
 │You                      │ ┌────────────────────────────────────────────┐   │SIZES                  │
-│ Make it 6 mm taller and │ │ (..) Hotend is working: writing  [ Stop ] │   │To measure             │
+│ Make it 6 mm taller and │ │ (..) Hotend is working: writing  [ Stop ] │   │Estimates              │
 │ round the corners       │ └────────────────────────────────────────────┘   │(?) Inside width 120 mm│
 │Hotend                  │                      [scan] [box] [scissors]     │(?) Inside depth  60 mm│
 │ I will raise the box to │                                                  │(?) Cable slot    12 mm│
@@ -1064,8 +1067,8 @@ test piece offer's own `Test first`, which slices it as a test piece always is (
 nothing). A report of a real print with defects, a failure or a fit too tight or too loose is
 followed by "Ask the assistant for a fix", one `caption` line on what it does, and `Ask for a
 fix`; when a wrong fit rests on a guessed size that was not measured, a question line above
-says measuring it or printing its test piece beats a guess, and the button is the outline
-kind. The button opens the core's message in full, in a bordered read-only block under "This
+offers an optional measurement or test print. The maker can still ask for a fix.
+The button opens the core's message in full, in a bordered read-only block under "This
 message goes to the assistant, and with it to your AI provider:", with `Send` and `Cancel`;
 only `Send` sends it, unchanged, through the chat's own send, and a refusal shows in the inline
 error style with the message still open (never in the chat's message box or its error card). A
@@ -1077,8 +1080,8 @@ settings as proven", the printer, plate and material, the proven settings it wou
 when there are some, and `Keep as proven`. Under the newest job, up to three earlier prints of
 a real printer without a report get one compact row each ("v1, 2026-12-01, saved to a folder",
 `Report`, `Not printed`); `Report` opens the same form there, and `Not printed` says it never
-was. Guesses a report of a print proves leave the guesses of the Print review and the sizes to
-measure in Sizes, and are listed apart in one fixed line each: "Proven by a print: Camera
+was. Guesses a report of a print proves leave the guesses of the Print review and the Estimates
+group in Sizes, and are listed apart in one fixed line each: "Proven by a print: Camera
 width 60 mm (your own report of the whole part, 2026-12-01)". Nothing of this stops or allows
 a print. The Print stage shows them under the newest job, saving a report with the window
 command `print_outcome_record` and keeping the settings with `baseline_keep`; the test piece
@@ -1163,12 +1166,12 @@ Three counts decide the verdict (3.4), the Design mark (3.3) and the status line
 (4.2):
 
 - **problems**: the Proof lines (5.2) whose status is fail;
-- **numbers to measure**: the parameters whose provenance is `guessed`, plus each Proof line
+- **estimates**: the parameters whose provenance is `guessed`, plus each Proof line
   of a requirement that rests on a guess, names no parameter and is not a fit (5.2);
 - **notes**: every other Proof line whose status is warn. A requirement whose guess is
   already counted through its parameters is not counted again.
 
-Worst first: problems, then numbers to measure, then notes, then "Ready to print". The words are
+Worst first: problems, then estimates, then notes, then "Ready to print". The words are
 "checked", "passes" and "as drawn for this printer", never "guaranteed", "certified" or
 "safe".
 
@@ -1176,7 +1179,7 @@ Worst first: problems, then numbers to measure, then notes, then "Ready to print
 
 Header: "PROOF" and a count, "10 of 15": the lines that pass out of the lines shown. Each
 group's header carries its own count the same way ("2 of 5"). Where the header says how
-many there are to measure, it says the number of 5.1, the verdict's, for every version. A line
+many estimates there are, it says the number of 5.1, the verdict's, for every version. A line
 that asks for a measurement whose guesses a report of a print all proves is a note: "Proven by
 a print.", in the words of Sizes. The engine returns one result per check per part (38 for
 the two-part cable box); the list shows one line per kind of check, in three groups, failing
@@ -1239,34 +1242,34 @@ part's name and the engine's sentence. A failing line adds two buttons:
 **Requirements that rest on a guess.** The engine never passes them: the result warns and
 carries a `question`. Under its title the line shows the question's own text (what to
 measure, and from where), made readable as in "Details"; with `met` true it follows "Meets the
-guess." The fixed sentences below stand in only where the question has no text. A
-requirement Hotend cannot check (`data.not_checkable`) is never a note, whatever its kind.
+estimated size in CAD. Actual fit may vary." If `met` is false, the unmet requirement takes
+priority. A requirement Hotend cannot check (`data.not_checkable`) is never a note.
 
 | The result | Icon | Fixed sentence | Counts as |
 | --- | --- | --- | --- |
-| The question names guessed parameters, `met` is true | `(?)` | Meets the guess. Not proven until you measure it. | Nothing more: its parameters are already in "To measure" |
-| The same, `met` is false | `(?)` | Does not meet the guess. Measure it first. | The same |
-| The same, `met` is null | `(?)` | Hotend cannot measure this on the part. | The same |
+| The question names guessed parameters, `met` is true | `(?)` | Meets the estimated size in CAD. Actual fit may vary. | Nothing more: its parameters are already in "Estimates" |
+| `met` is false | `(x)` | The problem with the part as built (e.g. insufficient space). | A problem |
+| Guessed parameters, `met` is null | `(?)` | This estimate is unverified. You can update it in Sizes. | Already counted |
 | No guessed parameter, `requirement_kind` is `fit`, checkable | `(!)` | Goes together as drawn. Not proven on this printer. | A note |
-| No guessed parameter, any other kind | `(?)` | As the first three rows, by `met` | One number to measure; the line carries `Tell Hotend what you measured` (5.4) |
+| No guessed parameter, any other kind | `(?)` | Hotend cannot measure this on the part. | One optional question with `Add a measurement` (5.4) |
 
 Under the fixed sentence of the first three rows, each guessed parameter is named as a quiet
 link ("Inside width") that opens its row in Sizes.
 
-**A bought device's numbers to measure.** A `reference_fit` result of `data.kind` provenance
+**A bought device's estimates.** A `reference_fit` result of `data.kind` provenance
 that warns gives one `(?)` line per question in its `data.questions`, titled with the
-question, each counted as one number to measure, never a note. "To measure" counts every guess
+question, each counted as one unverified detail, never a note. The verdict counts every guess
 once: the guesses a requirement rests on in the contract's order, then the device's
 questions, then the guessed sizes no requirement lists: the core's order
 (`hotend_core::guesses`), which the Print review, the confirmation and the CLI keep.
 
 **The recorded example.** The cable box of `example_open`, as the core builds it today, gives
 these fifteen lines (38 results: 32 pass, 5 warn, 1 skipped), so "PROOF 10 of 15", no
-problem, three numbers to measure (Inside width, Inside depth, Cable slot) and three notes:
+problem, three estimates (Inside width, Inside depth, Cable slot) and three notes:
 
 | Group | Lines |
 | --- | --- |
-| What it must do · 2 of 5 | `(?)` Room inside the box (does not meet the guess) · `(?)` A named size of the box (cannot be measured) · `(!)` Fit between the box and the lid (snap lid) · `(ok)` Fit between the box and the lid (screw boss) · `(ok)` Wall of the box |
+| What it must do · 2 of 5 | `(?)` Room inside the box (meets the estimated size in CAD) · `(?)` A named size of the box (cannot be measured) · `(!)` Fit between the box and the lid (snap lid) · `(ok)` Fit between the box and the lid (screw boss) · `(ok)` Wall of the box |
 | How parts fit · 3 of 4 | `(!)` Fits not proven on this printer · `(ok)` No unintended overlap in this position · `(ok)` Snap lid: goes together, gaps as drawn · `(ok)` Screw post: goes together, gaps as drawn |
 | How it prints · 5 of 6 | `(!)` Needs support (the box, 48 mm² on 2 faces) · `(ok)` the other five |
 
@@ -1315,9 +1318,9 @@ is kept. Labels are the model's `label`.
 
 | Group | Provenance | Tag under the row | Control |
 | --- | --- | --- | --- |
-| To measure | `guessed` | `circle-question-mark` "Hotend's guess", in `warn` on `--app-warn-wash` | A number field and `Use my measurement` (5.4). No slider: a measurement is typed, not dragged |
+| Estimates | `guessed` | `circle-question-mark` "Estimate", in `warn` on `--app-warn-wash` | A number field with `Update estimate` after an edit and `Use my measurement` (5.4) |
 | Your choices | `style` | The range: "26 to 80" in `--app-text-3` | A slider with a number field when the model gives `min` and `max`; a number field alone when it does not. A `count` is a stepper |
-| Fixed (closed, with a count: "Fixed · 2") | `measured` | `ruler` "You measured" | The value and `Change`, which turns it into a number field for one edit |
+| Fixed (closed, with a count: "Fixed · 2") | `measured` | `ruler` "Measured input" | The value and `Change`, which turns it into a number field for one edit |
 | | `standard` | `book-marked` "Standard part" | Read-only |
 | | `calibrated` | `gauge` "From your printer" | Read-only |
 
@@ -1337,44 +1340,43 @@ by a thin space ("7 918 mm²"). Sizes are joined with "×". Time is "1 h 42 min"
 and one decimal under it; the review and the dialog keep one decimal (4.5). Units are always
 written. Every number uses tabular figures.
 
-### 5.4 A guessed number is a question
+### 5.4 Keep or adjust an estimate
 
 A guess is never shown as a fact with a caveat. Each guessed number is a row of the first
 group of Sizes, and one row is open at a time:
 
 ```
 ┌────────────────────────────────────────────┐
-│To measure                                  │
-│(?) Inside width           Hotend's guess  │
+│Estimates                                   │
+│(?) Inside width                  Estimate  │
 │    [ 120 ] mm   [ Use my measurement ]     │
 │(?) Inside depth                     60 mm  │
 │(?) Cable slot                       12 mm  │
-│Measure it and type what you read. Hotend  │
-│rebuilds the part around it.                │
+│You can print with estimates. Fit may vary. │
+│Change a value here or enter a measurement  │
+│if you have one.                            │
 └────────────────────────────────────────────┘
 ```
 
 - A closed row shows `(?)`, the label and the value. A click, Enter on the row or the verdict
-  bar's `Measure them` opens it and closes the one that was open. The first row is open when
+  bar's `Review estimates` opens it and closes the one that was open. The first row is open when
   the project opens.
-- The open row shows the tag "Hotend's guess", a field holding the guess (selected when it
-  gets the caret, steps of 0.1 mm), the unit and `Use my measurement`. Enter in the field is
-  the same as the button. Under the group, once: "Measure it and type what you read. Hotend
-  rebuilds the part around it."
+- The open row shows "Estimate", the value, unit and `Use my measurement`. Editing the value
+  reveals `Update estimate`. Selecting it for an in-range value rebuilds locally without an AI
+  key and keeps the estimate label. Until it succeeds the model keeps its previous value.
 - `Use my measurement` sends this message, visible in the conversation as the maker's: "I
   measured (label): (value) (unit). Use this value and mark it as measured." Hotend
-  rebuilds the part; when the new version arrives the row moves to "Fixed" as "You
-  measured", the requirement in Proof is judged for real, and the verdict moves on. In this
-  milestone this takes an AI turn, so the button is disabled without a key or while a run is
-  going, with the reason as its tooltip (14 has the command that removes the AI turn).
+  rebuilds the part. If the new version records the measurement, the row moves to "Fixed"
+  as "Measured input" and the requirement is checked again. This takes an AI turn, so the
+  button is disabled without a key or while a run is going, with the reason as its tooltip.
 - A question that names no parameter has no row. Its Proof line carries the quiet button
-  `Tell Hotend what you measured`, which puts "I measured " in the composer and the caret
-  after it.
-- Nothing here locks anything. A part whose numbers are still guesses can be prepared and
-  printed; the verdict bar offers "Prepare anyway", and the Review section of 4.5 repeats,
-  above its button, one line per guess as the confirmation dialog writes it: "Guess: Inside
-  width 120 mm, measure the real thing it stands for, or change it in Sizes", with ". Note:
-  <note>" after it when the requirement has one, and "To measure: <question>" for a question
+  `Add a measurement`, which fills the composer with "I measured " without sending it.
+- `Prepare with estimates` needs no measurement or reply. Prepare and Review flag the
+  uncertainty. `Edit estimates in Design` in Prepare and `Review estimates` in Review lead
+  back to Design. Blocking checks and print confirmation still apply.
+  Review and the confirmation dialog repeat the same lines, including "Guess: Inside
+  width 120 mm, use this estimate or adjust it in Sizes", with ". Note:
+  <note>" after it when the requirement has one, and "Optional check: <question>" for a question
   with no size behind it, such as a bought device's number (six at most, then "Guess: and N
   more"; past six, the lines take turns between the questions with no size behind them and
   the guessed sizes a requirement rests on, the device's question first, and the sizes no
@@ -2028,17 +2030,17 @@ first line, so that translation is possible later.
 | 8 | Setup, leaving | `Start designing` · "Open the example instead (no key needed)" · "Save an AI key to start, or open the example." |
 | 9 | Home | "What do you want to make?" · placeholder "Describe it, with the sizes you know" · "Projects" · "Your projects will appear here." · "Open the example: a cable box with a snap-on lid" · "Add an AI key to start." |
 | 10 | Suggestions | "A box that hides a power strip, with a snap-on lid" · "A wall hook for a 32 mm pipe, held by two screws" · "A drawer divider for cutlery, 300 mm long" |
-| 11 | Card status | "Nothing built yet" · "1 problem" · "3 to measure" · "Ready, 1 note" · "Ready" · "Printing 42 %" |
+| 11 | Card status | "Nothing built yet" · "1 problem" · "3 estimates" · "Ready, 1 note" · "Ready" · "Printing 42 %" |
 | 12 | Empty stage | "Nothing here yet. Describe what you want to make." · "Bambu Lab X2D · plate 256 × 256 mm · Simulated" |
 | 13 | Composer | "Describe what you want to make" · "Ask for a change…" · "Hotend is working" · "Messages change v2, the current version." · "Add an AI key to talk to Hotend." |
 | 14 | Work line | "Thinking…" · "Writing the model: …" · "Changing Height…" · "Checking it…" · "Looking at it…" · "Measuring…" · "Reading the manual…" · "Slicing…" · "Getting a print ready for you to review…" · "Show steps (3)" · "9 steps · 38k tokens" |
 | 15 | Finished steps | "Wrote the model · v3" · "The model did not build, trying again" · "Set Height to 46 mm · v3" · "Checked it" · "Looked at 2 views" · "Measured it" · "Sliced: 59 min, 28 g" · "Could not slice" |
-| 16 | Version markers | "v2 · Hotend" · "v3 · Height set to 46 mm" · "Now passes: Walls thick enough, Wall of the box" · "Now fails: Too big for the printer" · "Same sizes, same proof." · "2 problems" · "3 to measure" |
+| 16 | Version markers | "v2 · Hotend" · "v3 · Height set to 46 mm" · "Now passes: Walls thick enough, Wall of the box" · "Now fails: Too big for the printer" · "Same sizes, same proof." · "2 problems" · "3 estimates" |
 | 17 | Proposed print | "Hotend prepared a print for you to review." · `Go to Print` |
-| 18 | Verdict, Design | "Ready to print" · "Ready to print, with 1 note" · "3 numbers are guesses" · "1 number is a guess" · "1 problem: Wall too thin" · "2 problems to fix" · "Wall thickness 0.5 mm gives 1 problem: Wall too thin" · "Height 80 mm does not build. Still at 46 mm." · "Rebuilding with Height 46 mm" · "… taking longer than usual" · "Looking at v1 of 2" · "Hotend is working: …" |
-| 19 | Verdict buttons | `Prepare` · `Prepare anyway` · `Read it` · `Measure them` · `Measure it` · `Ask Hotend to fix it` · `Show me` · `Undo that change` · `Back to v2` · `Use v1` · `Stop` · `Go to Design` · `Go to Prepare` · `Slice` · `Slice again` · `Review print` · `Review again` · `Print again` · `Open Settings` |
-| 20 | Proof | The titles of 5.2 · "Meets the guess. Not proven until you measure it." · "Does not meet the guess. Measure it first." · "Hotend cannot measure this on the part." · "Goes together as drawn. Not proven on this printer." · "Hotend uses general values for fits until your printer is calibrated. Calibration comes in a later version; until then, print one and try the fit." · "Hotend has not written down what this product must do." · `Ask Hotend to write it down` · `Tell Hotend what you measured` |
-| 21 | Sizes | "To measure" · "Your choices" · "Fixed · 2" · "Hotend's guess" · "You measured" · "Standard part" · "From your printer" · "60 to 200" · `Use my measurement` · `Change` · "Measure it and type what you read. Hotend rebuilds the part around it." · "Hotend is working on this" |
+| 18 | Verdict, Design | "Ready to print" · "Ready to print, with 1 note" · "Inside width 120 mm and 2 more are estimates" · "Inside width 120 mm is an estimate" · "1 problem: Wall too thin" · "2 problems to fix" · "Wall thickness 0.5 mm gives 1 problem: Wall too thin" · "Height 80 mm does not build. Still at 46 mm." · "Rebuilding with Height 46 mm" · "… taking longer than usual" · "Looking at v1 of 2" · "Hotend is working: …" |
+| 19 | Verdict buttons | `Prepare` · `Prepare with estimates` · `Read it` · `Review estimates` · `Review checks` · `Prepare anyway` · `Ask Hotend to fix it` · `Show me` · `Undo that change` · `Back to v2` · `Use v1` · `Stop` · `Go to Design` · `Go to Prepare` · `Slice` · `Slice again` · `Review print` · `Review again` · `Print again` · `Open Settings` |
+| 20 | Proof | The titles of 5.2 · "Meets the estimated size in CAD. Actual fit may vary." · "This estimate is unverified. You can update it in Sizes." · "Hotend cannot measure this on the part." · "Goes together as drawn. Not proven on this printer." · "Hotend uses general values for fits until your printer is calibrated. Calibration comes in a later version; until then, print one and try the fit." · "Hotend has not written down what this product must do." · `Ask Hotend to write it down` · `Add a measurement` |
+| 21 | Sizes | "Estimates" · "Your choices" · "Fixed · 2" · "Estimate" · "Measured input" · "Standard part" · "From your printer" · "60 to 200" · `Update estimate` · `Use my measurement` · `Change` · "You can print with estimates. Fit may vary. Change a value here or enter a measurement if you have one." · "Hotend is working on this" |
 | 22 | Messages the window sends for the maker | "Fix this: (the engine's sentence)" · "I measured Inside width: 118 mm. Use this value and mark it as measured." · "Continue." |
 | 23 | Size refused | "Height 80 mm does not build: (the engine's sentence). Still at 46 mm." |
 | 24 | Stop | `Stop` · "Stopping…" · "Stopped. v2 is still here." · "Stopped. Nothing was made." · "Hotend will not remember this part of the conversation." |
@@ -2046,7 +2048,7 @@ first line, so that translation is possible later.
 | 26 | Prepare | "PLATE 1 of 1" · `Turn…` · "How should the lid lie on the plate?" · "no support" · "support under 7 630 mm²" · "288 mm² on the bed" · "10.4 mm tall" · "Does not fit" · "Change in Settings" · "Standard · 0.20 mm" · "Fine · 0.12 mm" · "Not sliced yet." · "Changed since this slice." · "Sliced before Hotend drew plate previews. Slice again to hand it to Bambu Connect." · "not stated by the slicer" |
 | 27 | Verdict, Prepare | "Laying out the plate" · "Fits on one plate." · "Fits on 2 plates. Showing plate 1." · "The lid does not fit on a plate. Turn it, or make it smaller." · "Slicing plate 1" · "Sliced: 59 min · 28 g" · "Changed since the last slice." · "Sliced before Hotend drew plate previews." · "No slicer is set up, so there is no time or weight yet." · "Fix 1 problem in Design first." · "Nothing to prepare yet." · `Test the camera opening first (about 4 g)` · "Test piece of the camera opening sliced: 12 min · 4 g" · `Back to the whole part` · `Slice the whole part` |
 | 28 | Slice tags | "Stand-in slicer: rough numbers, no printable file" · "Generic profile, not tuned for this printer" · "This slicer version is not fully tested with Hotend" · "The slicer did not confirm the nozzle's reach" · "X2D limits not confirmed on a real printer" |
-| 29 | Review | "Read from the sliced file." · "not stated" · "A simulated print. Nothing is made." · "Hotend saves the file. You open it there and start it; Hotend does not control the print." · `Choose a folder…` · `Start print…` · `Save for Bambu Connect…` · `Save file…` · "The stand-in slicer makes no printable file." · "Guess: Inside width 120 mm, measure the real thing it stands for, or change it in Sizes" · "To measure: <question>" · "Guess: and 2 more" |
+| 29 | Review | "Read from the sliced file." · "not stated" · "A simulated print. Nothing is made." · "Hotend saves the file. You open it there and start it; Hotend does not control the print." · `Choose a folder…` · `Start print…` · `Save for Bambu Connect…` · `Save file…` · "The stand-in slicer makes no printable file." · "Guess: Inside width 120 mm, use this estimate or adjust it in Sizes" · "Optional check: <question>" · "Guess: and 2 more" |
 | 30 | Review, blocked | "Hotend stopped this file before it reached the printer." · "The job needs PLA on the main nozzle. No loaded spool matches." · "The sliced file has changed since it was made. Slice it again." · `Back to Prepare` |
 | 31 | Confirmation (drawn by the shell) | "Start this print?" · "SIMULATED PRINTER. Nothing will be printed." · "These numbers were read from the sliced file." · `Cancel` · `Start print` · "Save this file for Bambu Connect?" · `Save` · "Save this file?" · `Save` · "Start this test piece?" · "Save this test piece for Bambu Connect?" · "Save this test piece?" · "Test piece: only the camera opening region of 'case', not the whole part." |
 | 32 | After the dialog | "Waiting for your answer in the Hotend dialog" · "That took longer than two minutes, so nothing was started. Review it again." |
@@ -2059,8 +2061,8 @@ first line, so that translation is possible later.
 | 39 | The 3D view | "This version has no 3D view." · "This computer cannot show 3D here." |
 | 40 | Home, failure | "Hotend could not open its project folder." · `Try again` |
 
-Plurals follow the count ("1 note", "2 notes"; "1 problem", "2 problems"; "1 number is a
-guess", "3 numbers are guesses"). Counts above nine are still written as digits.
+Plurals follow the count ("1 note", "2 notes"; "1 problem", "2 problems"; "1 estimate",
+"3 estimates"). Counts above nine are still written as digits.
 
 ## 12. What each screen reads and does
 
@@ -2093,10 +2095,9 @@ Facts about the data that the design relies on:
   <unit>. That range is Hotend's own choice for a guess: ask Hotend to widen it." In Sizes, a
   slider's typed value outside its range is refused before any build with "<label> goes from
   <min> to <max> <unit>. Ask Hotend if you need more."; the open row of a guessed size, under
-  a typed measurement outside the range, shows a hint in the caption style of its ask (no
-  alert): "Outside the range Hotend chose for this guess (<min> to <max> <unit>). Use my
-  measurement asks Hotend to apply it and widen the range." It builds nothing and leaves
-  `Use my measurement` enabled, the way through. Degrees are written with no space before
+  a typed value outside the range, shows "The estimate range is <min> to <max> <unit>.
+  Ask Hotend to widen it or use your measurement." `Update estimate` stays disabled outside
+  the range. Degrees are written with no space before
   the sign ("12.5 to 45°"). The range itself is never loosened: nothing outside it is
   built.
 - The stored conversation is text only (`role`, `text`, `at_ms`, `remembered`). Tool steps
@@ -2137,7 +2138,7 @@ frames of section 4 draw the first two, so a screenshot can be held against its 
 
 | Fixture | Recorded from | What it gives |
 | --- | --- | --- |
-| Cable box (example) | `example_open` | v1: no problem, 3 numbers to measure (Inside width 120 mm, Inside depth 60 mm, Cable slot 12 mm), 3 notes, "PROOF 10 of 15"; sizes Height 40 mm (26 to 80) and Wall thickness 2 mm (1.6 to 3); box and lid, 124 × 64 × 42.4 mm, 81 g solid |
+| Cable box (example) | `example_open` | v1: no problem, 3 estimates (Inside width 120 mm, Inside depth 60 mm, Cable slot 12 mm), 3 notes, "PROOF 10 of 15"; sizes Height 40 mm (26 to 80) and Wall thickness 2 mm (1.6 to 3); box and lid, 124 × 64 × 42.4 mm, 81 g solid |
 | Cable box | The core's scripted agent with the conversation `hotend demo` replays | v1 with 2 problems (Wall too thin, Wall of the box), v2 as the example; the layout (box as modelled, lid upside down); a stand-in slice of 59 min, 28 g, 200 layers with three warnings; a pending print job; its review (no temperature stated, the warning "no moves"); the job running and finished on the simulated printer |
 | Plain box | `python/tests/models/box.py` with Wall thickness as `style` | "Ready to print", "PROOF 6 of 6", no contract, one part |
 | Bracket | `python/tests/models/bracket.py` with Thickness as `style` | "Ready to print, with 1 note": Needs support |
@@ -2210,7 +2211,7 @@ Accept:
   projects will appear here." and the example link, centred; no grid.
 - `home-projects`: the five fixture projects, four cards in the first row and one in the
   second, with the status lines "Printing 42 %" and the `sim` tag (Cable box), "1 problem ·
-  v2" (Cup), "Ready, 1 note · v1" (Bracket), "Ready · v1" (Plain box) and "3 to measure ·
+  v2" (Cup), "Ready, 1 note · v1" (Bracket), "Ready · v1" (Plain box) and "3 estimates ·
   v1" (Cable box (example)), each with its own icon shape; a picture on the cards whose
   version was on the stage, the `box` icon on the others.
 - `home-no-key`: the line "Add an AI key to start." and `Open Settings` under a prompt that
@@ -2226,13 +2227,13 @@ comparison card and looking at an older version (5.5).
 
 Accept:
 - `design-example` (Cable box, v2; the frame of 4.3): three columns at 360, 580 and 340 px;
-  the verdict bar "3 numbers are guesses" in the `circle-question-mark` shape with `Measure
-  them` as the only filled button and `Prepare anyway`; Design marked `!`; "To measure" as
-  the first group with Inside width open (the field, "Hotend's guess", `Use my
+  the verdict bar "Inside width 120 mm and 2 more are estimates" with `circle-question-mark`,
+  `Prepare with estimates` filled and `Review estimates` quiet. Design marked `!`, "Estimates" as
+  the first group with Inside width open (the field, "Estimate", `Use my
   measurement`) and Inside depth and Cable slot closed; "Your choices" with Height (26 to
   80) and Wall thickness (1.6 to 3); "PROOF 10 of 15" with the group counts "2 of 5", "3 of
-  4" and "5 of 6"; "Room inside the box" first, with `(?)` and "Does not meet the guess.
-  Measure it first."; part chips "box" and "lid"; "124 × 64 × 42.4 mm · 81 g solid"; the
+  4" and "5 of 6"; "Room inside the box" first, with `(?)` and "Meets the estimated
+  size in CAD. Actual fit may vary."; part chips "box" and "lid"; "124 × 64 × 42.4 mm · 81 g solid"; the
   rail with two dots, the first in `fail`, the ring on the second.
 - `design-ready` (Plain box): the verdict "Ready to print" in the `circle-check` shape with
   `Prepare`; Design marked `✓`; four sliders under "Your choices"; "PROOF 6 of 6"; the grey
@@ -2422,7 +2423,7 @@ core of that time. Commands, counts and times have changed since.
   python/tests/models/cable_box.py` took 6 to 12 s and returned 38
   check results: 32 pass, 5 warn, 1 skipped, and three questions. Read by the rules of 5.1
   and 5.2 that is the list of 5.2: 10 of 15 lines pass, three numbers are guesses, three
-  notes. That is why "3 numbers are guesses" is the first verdict the example shows, why a
+  notes. That is why the first verdict names Inside width and two more estimates, why a
   product with a fit cannot reach a note-free "Ready to print" before calibration exists,
   and why the design assumes seconds, not milliseconds.
 - **The fixtures of section 12**: `target/debug/hotend demo --out <scratch>` (45 s, exit 0)

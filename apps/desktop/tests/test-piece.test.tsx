@@ -256,13 +256,14 @@ describe("the whole design in Prepare", () => {
   it("keeps the first unproven dimension in view, even after a slice, using only this version's reports", async () => {
     const store = await open(<PreparePanel />, { preparation: plates(), look: 1, proven: { 1: reports } });
     const box = screen.getByTestId("prepare-advice");
-    expect(box.textContent).toContain("Inside width 120 mm and 2 more are guesses");
-    expect(screen.getByRole("link", { name: "Measure in Design" }).getAttribute("href")).toBe(`/hotend/p/${PROJECT}/design`);
+    expect(box.textContent).toContain("Inside width 120 mm and 2 more are estimates");
+    expect(box.textContent).toContain("You can slice with these estimates. Actual fit may vary.");
+    expect(screen.getByRole("link", { name: "Edit estimates in Design" }).getAttribute("href")).toBe(`/hotend/p/${PROJECT}/design`);
     const state = () => ({ ...store.getState(), canTalk: true, now: 1_000_000 });
     expect(prepareVerdict(state())).toMatchObject({ icon: "question", primary: { action: { do: "slice" } } });
     expect(stageMarks(state()).prepare).toBe("measure");
     act(() => store.setState({ proven: { 2: reports.slice(0,1) }, slice: slice({ offer: OFFER }) }));
-    expect(box.textContent).toContain("Inside depth 60 mm and 1 more are guesses");
+    expect(box.textContent).toContain("Inside depth 60 mm and 1 more are estimates");
     expect(prepareVerdict(state())).toMatchObject({ icon: "question", quiet: { action: { do: "test-piece" } } });
     expect(stageMarks(state()).prepare).toBe("measure");
     act(() => store.setState({ proven: { 2: reports } }));

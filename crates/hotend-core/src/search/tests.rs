@@ -1243,6 +1243,7 @@ async fn a_run_keeps_to_its_caps_and_a_failure_tells_the_model_what_to_do() {
     web.search("one").await.unwrap();
     let capped = web.search("two").await.unwrap_err();
     assert_eq!(capped.code, "research_message_cap_reached");
+    assert!(capped.message.contains(crate::research::ESTIMATE_FALLBACK));
     assert_eq!(seen.lock().unwrap().len(), 1);
 
     let limited = Reply {
@@ -1255,6 +1256,7 @@ async fn a_run_keeps_to_its_caps_and_a_failure_tells_the_model_what_to_do() {
     let web = grant(&base, &store, &project, spec());
     let error = web.search("three").await.unwrap_err();
     assert_eq!(error.code, "search_rate_limited");
+    assert!(error.message.contains(crate::research::ESTIMATE_FALLBACK));
     assert!(
         error.message.contains("free keyless limit"),
         "{}",

@@ -50,7 +50,8 @@ fn the_instructions_are_pinned() {
         "You never approve a part. Never say that it is good, safe, will print or will fit;",
         "When you find nothing more that is worth a change for this use, answer nothing_more",
         "Do not look for small things to keep it going.",
-        "it goes to the maker and nobody else answers it",
+        "Accept clearly labeled, plausible estimates",
+        "Reserve goal questions for contradictory explicit instructions",
         "At most 8 findings",
         "A purely aesthetic preference is not a defect.",
         "Check that edge rounding preserves working space.",
@@ -60,7 +61,7 @@ fn the_instructions_are_pinned() {
     }
 }
 
-const PROMPT_SHA256: &str = "0a9d4f9259338b87990ca2b7ced2f0d74628aa4fb8fc53ab9c3915b0cb8ce026";
+const PROMPT_SHA256: &str = "78d4bf879e754e0d1cdaf8c33ec29e22ec40db42d525378508629cbcf30fca2d";
 
 /// Every kind card Hotend ships is read for its views and look-for lines, and every view it
 /// names is one Hotend can draw; a part of no kind gets the default views and no lines.

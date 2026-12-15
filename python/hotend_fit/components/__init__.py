@@ -1349,8 +1349,7 @@ class Component:
         if unproven_body:
             requirement = self.id[:32]
             text = (f"The size of the {self.said_name} is not verified "
-                    f"({', '.join(d.path for d in unproven_body)}). Measure it with a "
-                    "caliper before printing.")
+                    f"({', '.join(d.path for d in unproven_body)}). An optional caliper check can refine the fit.")
             if device:
                 asked.append({"requirement": requirement, "text": text, "guessed_params": [],
                               "quoted": True})

@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::egress::{ResearchKind, ResearchSink, ResearchUse};
 use crate::research::{
-    CleanUrl, RESULT_WRAPPER_BYTES, StoreSink, clean_url, display_host, is_hidden, plain,
+    CleanUrl, ESTIMATE_FALLBACK, RESULT_WRAPPER_BYTES, StoreSink, clean_url, display_host,
+    is_hidden, plain,
 };
 use crate::store::Store;
 
@@ -360,7 +361,7 @@ impl ServiceGrant {
                 message: error.to_string(),
             })?;
         let raise = format!(
-            ", and tell them {} raises this project's cap",
+            " The maker can raise this project's cap in {}.",
             crate::research::RAISE_IN_SETTINGS
         );
         let (spent, tools, raise) = if row.result_bytes >= self.spec.result_bytes_cap {
@@ -390,9 +391,8 @@ impl ServiceGrant {
         failure(
             "research_cap_reached",
             format!(
-                "this project has used its web research allowance: {spent}. Do not call \
-                 {tools} again in this message. Go on with what you found and ask the maker \
-                 for what is missing{raise}"
+                "this project has used its web research allowance because {spent}. Do not call \
+                 {tools} again in this message. {ESTIMATE_FALLBACK}{raise}"
             ),
         )
     }
@@ -432,13 +432,13 @@ impl ServiceGrant {
             | SearchError::NeedsKey { .. }
             | SearchError::KeyRejected { .. }
             | SearchError::OutOfCredits { .. } => {
-                "Do not call web_search or web_fetch again in this message; go on without \
-                 them and tell the maker this sentence."
+                "Do not call web_search or web_fetch again in this message. Tell the maker \
+                 why research stopped."
             }
             SearchError::PageUnavailable { .. } => {
-                "Do not retry this page; use another search result or ask the maker."
+                "Do not retry this page. Use another available search result if it helps."
             }
-            _ => "Do not retry it more than once; go on without it if it fails again.",
+            _ => "Do not retry it more than once. Continue without it if it fails again.",
         };
         let counts = if counted {
             format!(" {}", counted_words(kind, self.label()))
@@ -447,7 +447,8 @@ impl ServiceGrant {
         };
         failure(
             error.code(),
-            self.client.redact(&format!("{error}. {next}{counts}")),
+            self.client
+                .redact(&format!("{error}. {next} {ESTIMATE_FALLBACK}{counts}")),
         )
     }
 
@@ -464,8 +465,8 @@ impl ServiceGrant {
         failure(
             "url_not_allowed",
             format!(
-                "{} read this page at another address, and {reason}: its text was not used. \
-                 Do not retry this page; use another search result or ask the maker. {}",
+                "{} read this page at another address, and {reason}. Its text was not used. \
+                 Do not retry this page. {ESTIMATE_FALLBACK} {}",
                 self.label(),
                 counted_words(ResearchKind::Fetch, self.label())
             ),
@@ -483,8 +484,7 @@ impl ServiceGrant {
             return failure(
                 MESSAGE_CAP_CODE,
                 format!(
-                    "this message has used its {} web searches; go on with what you found or \
-                     ask the maker",
+                    "This message has used its {} web searches. {ESTIMATE_FALLBACK}",
                     self.spec.searches_per_run
                 ),
             );
@@ -614,10 +614,7 @@ impl ServiceGrant {
         if let Some(reason) = model_sharing(&url) {
             return failure(
                 "url_not_allowed",
-                format!(
-                    "{reason}; use another search result, or ask the maker to describe what \
-                     matters or to paste the text"
-                ),
+                format!("{reason}. Use another allowed result if available. {ESTIMATE_FALLBACK}"),
             );
         }
         if !self.site_allowed(&url.host) {
@@ -640,8 +637,7 @@ impl ServiceGrant {
             return failure(
                 MESSAGE_CAP_CODE,
                 format!(
-                    "this message has used its {} page reads; go on with what you found or ask \
-                     the maker",
+                    "This message has used its {} page reads. {ESTIMATE_FALLBACK}",
                     self.spec.fetches_per_run
                 ),
             );

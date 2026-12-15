@@ -54,7 +54,7 @@ def test_requirements_resting_on_guessed_numbers_become_questions():
                                  "size": [300, 80, 5], "provenance": "style"})
     questions = open_questions(parse_contract(data))
     assert [q.requirement for q in questions] == ["holds_power_strip", "lid_snaps"]
-    assert "250 x 55 x 40" in questions[0].text and "measure" in questions[0].text
+    assert "250 x 55 x 40" in questions[0].text and "use this estimate" in questions[0].text
     assert "fit gauge" in questions[1].text and "'box' and 'lid'" in questions[1].text
 
 
@@ -87,11 +87,10 @@ def test_a_note_says_what_to_measure_and_an_unlisted_guess_is_asked_last():
                        "provenance": "guessed"}}
     listed, lip, slots = open_questions(contract, specs, {"lip": 3.5})
     assert listed.requirement == "holds_power_strip"
-    assert listed.text.endswith(". Please measure it. Note: the power strip, at its widest")
+    assert listed.text.endswith(". You can use this estimate or refine it. Note: the power strip, at its widest")
     # In the order of PARAMS, after every requirement; the value built with, else the default.
     assert (lip.requirement, lip.guessed_params) == ("param_lip", ("lip",))
-    assert lip.text == ("Lip 3.5 mm is Hotend's guess. Measure the real thing it stands for, "
-                        "or change it in Sizes.")
+    assert lip.text == ("Lip 3.5 mm is Hotend's guess. Use this estimate or adjust it in Sizes.")
     assert slots.text.startswith("Slots 4 is Hotend's guess.")
     # Degrees as the sign; "deg" is only the stored unit's name.
     tilt = {"tilt": {"default": 15, "unit": "deg", "label": "Tilt", "provenance": "guessed"}}
@@ -101,8 +100,7 @@ def test_a_note_says_what_to_measure_and_an_unlisted_guess_is_asked_last():
     (mass,) = unlisted_questions(None, load, {"mass": 105.25})
     assert mass.text.startswith("Load 105.25 g is Hotend's guess.")
     (asked,) = unlisted_questions(None, tilt)
-    assert asked.text == ("Tilt 15\N{DEGREE SIGN} is Hotend's guess. Measure the real thing it "
-                          "stands for, or change it in Sizes.")
+    assert asked.text == ("Tilt 15\N{DEGREE SIGN} is Hotend's guess. Use this estimate or adjust it in Sizes.")
     assert [q.requirement for q in open_questions(contract, specs, unlisted=False)] == [
         "holds_power_strip"]
 

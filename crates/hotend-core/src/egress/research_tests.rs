@@ -988,6 +988,10 @@ async fn a_pdf_or_an_oversized_result_is_never_sent_again() {
             let (result, _) = send(&f.egress, request(&run, &token, "/v1/messages", &body)).await;
             let message = result.unwrap_err().to_string();
             assert!(message.contains(expected), "{message}");
+            assert!(
+                message.contains(crate::research::ESTIMATE_FALLBACK),
+                "{message}"
+            );
         }
     }
     assert!(f.upstream.seen().is_empty());

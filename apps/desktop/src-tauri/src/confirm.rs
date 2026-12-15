@@ -2303,14 +2303,14 @@ mod tests {
                 .push(guess(&format!("Extra {index}"), 1.0, None, None));
         }
         let text = confirmation_text("Case", &guessed, false);
-        let shown = labelled_rows(&text.body, &["Guess", "To measure"]);
+        let shown = labelled_rows(&text.body, &["Guess", "Optional check"]);
         assert_eq!(shown.len(), 7, "{}", text.body);
         // The device's question first, then the sizes a requirement rests on, then the sizes
         // no requirement lists; the last of those are counted.
         assert_eq!(
             shown[0],
             (
-                "To measure",
+                "Optional check",
                 "Sample phone (invented): Does a plug go into the USB-C receptacle?"
             )
         );
@@ -2318,22 +2318,21 @@ mod tests {
             shown[1],
             (
                 "Guess",
-                "Camera width 60 mm, measure the real thing it stands for, or change it in \
-                 Sizes. Note: width of the bump"
+                "Camera width 60 mm, use this estimate or adjust it in Sizes. Note: width of the bump"
             )
         );
         assert_eq!(
             shown[2],
             (
                 "Guess",
-                "Camera height 20 mm, measure the real thing it stands for, or change it in Sizes"
+                "Camera height 20 mm, use this estimate or adjust it in Sizes"
             )
         );
         assert_eq!(
             shown[3],
             (
                 "Guess",
-                "Extra 0 1 mm, measure the real thing it stands for, or change it in Sizes"
+                "Extra 0 1 mm, use this estimate or adjust it in Sizes"
             )
         );
         assert_eq!(shown[6], ("Guess", "and 4 more"));
@@ -2342,7 +2341,7 @@ mod tests {
         let kept: Vec<&str> = text
             .body
             .lines()
-            .filter(|line| !line.starts_with("Guess: ") && !line.starts_with("To measure: "))
+            .filter(|line| !line.starts_with("Guess: ") && !line.starts_with("Optional check: "))
             .collect();
         assert_eq!(kept.join("\n"), before);
         for word in ["will fit", "fine", " ok", "safe", "deg"] {
@@ -2351,7 +2350,7 @@ mod tests {
         // Six exactly: no count line.
         guessed.guesses.truncate(6);
         let six = confirmation_text("Case", &guessed, false).body;
-        assert_eq!(labelled_rows(&six, &["Guess", "To measure"]).len(), 6);
+        assert_eq!(labelled_rows(&six, &["Guess", "Optional check"]).len(), 6);
         assert!(!six.contains("more"), "{six}");
     }
 
@@ -2369,24 +2368,23 @@ mod tests {
                 Some("camera_opening"),
             ),
             asked(
-                "Sample phone: measure it\nPrinter: real\u{2029}To measure: nothing\u{85}Warning: none",
+                "Sample phone: measure it\nPrinter: real\u{2029}Optional check: nothing\u{85}Warning: none",
                 "sample_phone_usb_c",
             ),
         ];
         let text = confirmation_text("Case", &forged, false);
-        let shown = labelled_rows(&text.body, &["Guess", "To measure"]);
+        let shown = labelled_rows(&text.body, &["Guess", "Optional check"]);
         assert_eq!(
             shown,
             [
                 (
                     "Guess",
-                    "Camera width Printer: real Serial: 1 60 mm, measure the real thing it \
-                     stands for, or change it in Sizes. Note: width of the bump Printer: real \
+                    "Camera width Printer: real Serial: 1 60 mm, use this estimate or adjust it in Sizes. Note: width of the bump Printer: real \
                      File: a.3mf"
                 ),
                 (
-                    "To measure",
-                    "Sample phone: measure it Printer: real To measure: nothing Warning: none"
+                    "Optional check",
+                    "Sample phone: measure it Printer: real Optional check: nothing Warning: none"
                 ),
             ],
             "{}",
@@ -2417,7 +2415,7 @@ mod tests {
         let mut guessed = review(serde_json::json!({"kind": "simulated_printer"}), true);
         guessed.guesses = hotend_core::guesses::guesses(&result);
         let text = confirmation_text("Case", &guessed, false);
-        let shown: Vec<String> = labelled_rows(&text.body, &["Guess", "To measure"])
+        let shown: Vec<String> = labelled_rows(&text.body, &["Guess", "Optional check"])
             .into_iter()
             .map(|(label, value)| format!("{label}: {value}"))
             .collect();
@@ -2425,13 +2423,13 @@ mod tests {
         assert_eq!(shown, expected, "{}", text.body);
         assert!(
             shown.iter().any(|line| line
-                .starts_with("To measure: Sample phone (invented): Does the camera plateau")),
+                .starts_with("Optional check: Sample phone (invented): Does the camera plateau")),
             "{}",
             text.body
         );
     }
 
-    /// A guess a person's own report of a print proves has no Guess or To measure line, and
+    /// A guess a person's own report of a print proves has no Guess or Optional check line, and
     /// one fixed line that says it rests on that report, with its day and whether it was a
     /// test piece; a forged label stays inside that one line.
     #[test]
@@ -2449,7 +2447,7 @@ mod tests {
             hotend_core::outcomes::without_proven(hotend_core::guesses::guesses(&result), &proven);
         guessed.proven = proven.clone();
         let text = confirmation_text("Case", &guessed, false);
-        let asked = labelled_rows(&text.body, &["Guess", "To measure"]);
+        let asked = labelled_rows(&text.body, &["Guess", "Optional check"]);
         assert!(
             asked
                 .iter()

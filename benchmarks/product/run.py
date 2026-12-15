@@ -20,6 +20,7 @@ LAWS = "tests/engine/test_engine_design_laws.py"
 PLAN = "tests/engine/test_engine_planning.py"
 RELEASE = "tests/fit/test_fit_release.py"
 FIT = "tests/fit/test_fit_resolver.py"
+ESTIMATED = "crates/hotend-core/tests/estimated_print.rs"
 STUDY = "crates/hotend-core/tests/read_only_tools.rs"
 FLOW = "crates/hotend-core/src/review_cycle_flow_tests.rs"
 
@@ -118,12 +119,17 @@ def evaluate() -> dict[str, list[str]]:
     if "SKIPPED" in output or f"test result: ok. {len(turns)} passed" not in output:
         raise SystemExit(f"Missing or skipped conversation\n{output[-2000:]}")
     results["multi_turn"] = turns
-    study = "plan_design_rebuilds_independent_extent_counterexamples_without_saving"
-    output = run(["cargo", "test", "--offline", "--locked", "-p", "hotend-core",
-                  "--test", "read_only_tools", "--", "--exact", "--nocapture", study], ROOT)
-    if "SKIPPED" in output or "test result: ok. 1 passed" not in output or study not in output:
-        raise SystemExit(f"Missing or skipped CAD study\n{output[-2000:]}")
-    results["cad_study"] = [study]
+    for target, group, test in (
+        ("read_only_tools", "cad_study",
+         "plan_design_rebuilds_independent_extent_counterexamples_without_saving"),
+        ("estimated_print", "estimates",
+         "estimated_dimensions_reach_a_pending_print_without_another_answer"),
+    ):
+        output = run(["cargo", "test", "--offline", "--locked", "-p", "hotend-core",
+                      "--test", target, "--", "--exact", "--nocapture", test], ROOT)
+        if "SKIPPED" in output or "test result: ok. 1 passed" not in output or test not in output:
+            raise SystemExit(f"Missing or skipped {target} test\n{output[-2000:]}")
+        results[group] = [test]
     return results
 
 
@@ -139,7 +145,7 @@ def main() -> None:
     fixtures = [PYTHON / name for name in (STEAMER, FAMILY, MOTION, LAWS, PLAN, RELEASE, FIT,
                 "tests/scenarios/scenario_harness.py",
                 "tests/models/scenarios/dumpling-steamer/model.py",
-                "tests/models/scenarios/dumpling-steamer/reference.json")] + [ROOT / FLOW, ROOT / STUDY]
+                "tests/models/scenarios/dumpling-steamer/reference.json")] + [ROOT / FLOW, ROOT / STUDY, ROOT / ESTIMATED]
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures}
     passed = evaluate()
     print(json.dumps({"suite": "product-v1", "fixture_sha256": hashes, "passed": passed,

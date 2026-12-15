@@ -201,10 +201,8 @@ def _design_turns() -> list[dict[str, Any]]:
                 "confirms that a 120 x 60 x 36 mm block goes in as built (the screw sits "
                 "in a post outside the inside), but that only proves my guess, not your "
                 "power strip. Your printer's fits have not been measured either.\n\n"
-                "So I have three questions for you, one at a time. The first: how long, "
-                "how wide and how high is your power strip with the plugs in? A ruler is "
-                "enough. The cable slot and the lid's snap fit come after that, before "
-                "the first print."
+                "You can use these estimates as drawn. A longer strip or thicker cable may "
+                "need more space. You can adjust the box and slot in Sizes before the first print."
             ),
         },
     ]
@@ -218,8 +216,7 @@ def build() -> dict:
         "description": (
             "Offline demo: a desk cable box with a snap lid and one screw. The first version "
             "has a wall that is too thin; the agent reads the failed check, fixes it, looks "
-            "at the views and ends with what is checked, what is guessed and its first "
-            "question for the maker."
+            "at the views and explains its adjustable estimates."
         ),
         "user_messages": [USER_MESSAGES[0]],
         "turns": _design_turns(),
@@ -251,13 +248,11 @@ def build_print() -> dict:
             }}],
         },
         {
-            "expect": ["status: ok", "checks: 0 fail", "questions for the user (2"],
+            "expect": ["status: ok", "checks: 0 fail", "optional fit checks (2"],
             "say": (
                 "It builds, and the contract check now confirms that a 180 x 50 x 35 mm "
-                "block goes into the box. Two questions are left. The next one: how thick "
-                "is the thickest cable that has to pass through the slot? Measure it at "
-                "its widest point, with a ruler or calipers. The slot is 12 mm wide and "
-                "12 mm high now, which is my guess."
+                "block goes into the box. The 12 mm square cable slot is my guess. "
+                "Use it as drawn or adjust the slot in Sizes for a thicker cable."
             ),
         },
         # -- the maker answers the second question and asks for a slice ----------------------
@@ -273,11 +268,10 @@ def build_print() -> dict:
             }}],
         },
         {
-            "expect": ["status: ok", "checks: 0 fail", "questions for the user (1",
+            "expect": ["status: ok", "checks: 0 fail", "optional fit checks (1",
                        "NOT CHECKABLE contract [box]"],
             "say": (
-                "One question is left, about the lid's snap fit; I will come to it after "
-                "the slice. The contract check cannot measure a slot (it reports that "
+                "The snap fit is still an estimate. The contract check cannot measure a slot (it reports that "
                 "requirement as not checkable, which proves nothing), so I am measuring it "
                 "myself: how far the nearest wall of the slot is from the centre of a "
                 "9 mm cable lying in it. Then I am slicing with the 0.20 mm demo profile."
@@ -324,16 +318,15 @@ def build_print() -> dict:
                 "One thing I cannot design away: printed flat, the lid's snap rails "
                 "stand upright, across the layers, which is their weaker direction. Push "
                 "the lid on gently.\n\n"
-                "That leaves my last question, and it is about your printer, not the "
-                "box. Nobody has measured how a snap fit comes out on it, so its fit "
+                "The printer is uncalibrated, so the snap fit "
                 "numbers are still guesses: on a printer at the tight end the lid could "
                 "bind, at the loose end it would not hold. Before the whole box, I "
                 "suggest printing the fit gauge: four small pieces, a short piece of the "
                 "snap joint and the screw boss with its plate. You export it from "
                 "Hotend (`hotend gauge` on the command line) and record what you "
                 "measure with calipers (`hotend calibrate`); then I rebuild the box so "
-                "that its clearances follow your printer. Would you like to print the "
-                "gauge first, or shall I queue the box for your review as it is?"
+                "that its clearances follow your printer. You can also keep the current "
+                "estimates and skip the gauge."
             ),
         },
         # -- the maker decides ----------------------------------------------------------------
@@ -444,7 +437,7 @@ class Replay:
 def _tool_returns(data_dir: Path) -> list[dict[str, Any]]:
     """The tool results in the conversation the core stored (Pydantic AI's message list)."""
     with sqlite3.connect(data_dir / "hotend.db") as store:
-        (history,) = store.execute("SELECT history_json FROM messages").fetchone()
+        (history,) = store.execute("SELECT history_json FROM chat_messages").fetchone()
     results = []
     for message in json.loads(history):
         for part in message.get("parts", []):

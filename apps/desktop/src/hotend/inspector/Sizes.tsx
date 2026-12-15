@@ -255,8 +255,13 @@ export function ChoiceRow({ size, locked, rules = [] }: RowProps & { rules?: rea
   );
 }
 
-/** A guessed number: a question the maker answers with a measurement. */
-export function MeasureRow({ size, locked, open, span }: RowProps & { open: boolean; span: SizeSpan | null }) {
+/** An estimate can be updated locally while retaining its source. Only an explicit
+ * measurement goes to chat. Web values and post-print reports keep their own flow. */
+export function MeasureRow({ size, locked, open, span, updateEstimate }: RowProps & {
+  open: boolean;
+  span: SizeSpan | null;
+  updateEstimate?: (value: number) => void;
+}) {
   const openRow = useStudioUi((state) => state.openSizeRow);
   const setDimension = useStudioUi((state) => state.setDimension);
   const focusTick = useStudioUi((state) => state.focusSize);
@@ -265,10 +270,12 @@ export function MeasureRow({ size, locked, open, span }: RowProps & { open: bool
   const clearNotApplied = useHotend((state) => state.clearNotApplied);
   const [value, setValue] = useState<number | null>(size.value);
   const row = useRef<HTMLDivElement>(null);
+  const refused = useHotend((state) => state.refused?.name === size.name ? state.refused : null);
+  const failed = useHotend((state) => state.rebuildError?.name === size.name ? state.rebuildError : null);
   const wrong = value !== null && value <= 0;
-  // A typed value outside the range Hotend chose for the guess: a hint, not a refusal, and
-  // nothing is built from the row. "Use my measurement" is the way through: Hotend applies
-  // it and widens the range.
+  const editing = updateEstimate && value !== null && value !== size.value;
+  const canUpdate = editing && !wrong && !outOfRange(value, size) && (size.unit !== "count" || Number.isInteger(value));
+  // A local estimate must stay in range. An actual measurement can still go to chat.
   const beyond = value !== null && !wrong && size.min !== null && size.max !== null && outOfRange(value, size);
   const focused = useRef(focusTick);
 
@@ -363,6 +370,17 @@ export function MeasureRow({ size, locked, open, span }: RowProps & { open: bool
           invalid={wrong}
         />
         <span className="t-ui-strong text-app-text-2">{unitLabel(size.unit)}</span>
+        {editing ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!canUpdate}
+            data-testid={`update-estimate-${size.name}`}
+            onClick={() => { if (canUpdate) updateEstimate(value); }}
+          >
+            {S.sizes.updateEstimate}
+          </Button>
+        ) : null}
         <Tooltip label={locked} wrap>
           <Button
             variant="outline"
@@ -377,6 +395,15 @@ export function MeasureRow({ size, locked, open, span }: RowProps & { open: bool
           </Button>
         </Tooltip>
       </div>
+      {updateEstimate && refused ? (
+        <p role="alert" className="t-caption pt-1 pl-6 text-app-fail" data-testid="estimate-refused">
+          {S.sizes.refused(size.label, sized(refused.value, size.unit), refused.reason, sized(size.value, size.unit))}
+        </p>
+      ) : updateEstimate && failed ? (
+        <ApiErrorCard error={failed.error} />
+      ) : editing ? (
+        <p role="status" className="t-caption pt-1 pl-6 text-app-text-2">{S.sizes.estimateDraft(sized(size.value, size.unit))}</p>
+      ) : null}
       {wrong ? (
         <p className="t-caption pt-1 pl-6 text-app-fail" role="alert" data-testid="measure-wrong">
           {S.sizes.moreThanZero}
@@ -496,7 +523,10 @@ export function Sizes({
   const web = sizes.filter((size) => size.provenance === "web");
   const fixed = sizes.filter((size) => size.group === "fixed" && size.provenance !== "web");
   const locked = chatLocked ?? (running ? S.sizes.working : readOnly !== null ? S.sizes.readOnly(readOnly) : null);
-  const measureLocked = locked ?? (talk ? null : S.sizes.needsKey);
+  const setSize = useHotend((state) => state.setSize);
+  const rebuilding = useHotend((state) => state.rebuild !== null);
+  const editLocked = locked ?? (rebuilding ? S.sizes.working : null);
+  const measureLocked = editLocked ?? (talk ? null : S.sizes.needsKey);
   // The first row is open when the project opens; after that the maker's choice holds.
   const notApplied = useHotend((state) => readOnly === null ? state.notApplied : null);
   const clearNotApplied = useHotend((state) => state.clearNotApplied);
@@ -531,6 +561,7 @@ export function Sizes({
               size={size}
               locked={measureLocked}
               open={open === size.name}
+              updateEstimate={editLocked === null ? (value) => setSize(size.name, value) : undefined}
               span={readOnly === null ? spanOf(size, result) : null}
             />
           ))}

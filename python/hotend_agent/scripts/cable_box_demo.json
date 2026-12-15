@@ -1,7 +1,7 @@
 {
  "protocol": 0,
  "name": "cable_box_demo",
- "description": "Offline demo: a desk cable box with a snap lid and one screw. The first version has a wall that is too thin; the agent reads the failed check, fixes it, looks at the views and ends with what is checked, what is guessed and its first question for the maker.",
+ "description": "Offline demo: a desk cable box with a snap lid and one screw. The first version has a wall that is too thin; the agent reads the failed check, fixes it, looks at the views and explains its adjustable estimates.",
  "user_messages": [
   "A box that hides a power strip on my desk, with a lid that snaps on. Show me a first version before I measure anything."
  ],
@@ -79,7 +79,7 @@
    "expect": [
     "views of version"
    ],
-   "say": "Your cable box is ready to look at: a box with 120 x 60 mm of room inside, 40 mm high, with 2 mm walls, a cable slot at both ends and a lid that snaps on and takes one M3 screw.\n\nChecked: both parts are valid solids, fit the printer, have no wall under 0.8 mm and do not collide, and every clearance of the snap lid and the screw is drawn as your printer's calibration asks. One warning: the flat top of each cable slot hangs over and would need a little support. I will deal with that when we come to printing.\n\nNot settled: the inside size and the cable slot are my guesses. The check confirms that a 120 x 60 x 36 mm block goes in as built (the screw sits in a post outside the inside), but that only proves my guess, not your power strip. Your printer's fits have not been measured either.\n\nSo I have three questions for you, one at a time. The first: how long, how wide and how high is your power strip with the plugs in? A ruler is enough. The cable slot and the lid's snap fit come after that, before the first print."
+   "say": "Your cable box is ready to look at: a box with 120 x 60 mm of room inside, 40 mm high, with 2 mm walls, a cable slot at both ends and a lid that snaps on and takes one M3 screw.\n\nChecked: both parts are valid solids, fit the printer, have no wall under 0.8 mm and do not collide, and every clearance of the snap lid and the screw is drawn as your printer's calibration asks. One warning: the flat top of each cable slot hangs over and would need a little support. I will deal with that when we come to printing.\n\nNot settled: the inside size and the cable slot are my guesses. The check confirms that a 120 x 60 x 36 mm block goes in as built (the screw sits in a post outside the inside), but that only proves my guess, not your power strip. Your printer's fits have not been measured either.\n\nYou can use these estimates as drawn. A longer strip or thicker cable may need more space. You can adjust the box and slot in Sizes before the first print."
   }
  ]
 }

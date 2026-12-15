@@ -123,7 +123,7 @@ def test_no_repair_when_a_write_and_an_answer_do_not_fit(budget: int) -> None:
 
 
 @pytest.mark.parametrize("answer", [
-    "How wide is the opening?", "Please measure the camera offset.",
+    "These requirements conflict. How wide should the opening be?", "Which nozzle is installed?",
     "Web research is off: the manufacturer's drawing.", "I need your approval.",
 ])
 def test_a_real_request_for_clarification_ends_the_message(answer: str) -> None:
@@ -142,7 +142,7 @@ def test_only_the_latest_mutation_of_this_message_counts() -> None:
     run([("run_checks", {}), DONE], [CHECK])
     run([("compare_designs", {}), DONE], [CHECK])
     run([WRITE, DONE], [text_outcome("status: ok\nstatus: check_error\n- FAIL fake")])
-    before, _ = run([WRITE, "What width?"], [CHECK])
+    before, _ = run([WRITE, "What width?"], [CONFLICT])
     run(["No change."], [], history=before["history"])
 
 
@@ -175,3 +175,66 @@ def test_after_a_valid_repair_a_requested_proposal_can_continue() -> None:
     _, core = run([WRITE, DONE, EDIT, ("propose_print", {}), "The proposal awaits review."],
                   [CHECK, OK, text_outcome("pending")], request="Build it and queue a proposal.")
     assert core.tool_calls == [WRITE, EDIT, ("propose_print", {})]
+
+
+@pytest.mark.parametrize("kind", PROVIDERS)
+def test_missing_size_is_estimated_in_the_same_run(kind: str) -> None:
+    end = "I used a 6 mm cable estimate. The diameter slider is adjustable."
+    _, core = run(["How wide is your cable?", WRITE, end], [OK], kind=kind,
+                  request="Make a cable clip.", budget=3)
+    assert core.tool_calls == [WRITE] and core.text().endswith(end)
+    assert "No measurements needed" in core.text()
+    assert b"Missing specifications alone" in core.llm_requests[1]["body"]
+
+
+def test_offline_research_and_a_bad_first_draft_do_not_require_measurements() -> None:
+    ask = "Web research is off: device width unavailable.\nPlease measure your device."
+    run([ask, WRITE, DONE], [OK])
+    run(["I need dimensions.", WRITE, DONE], [OK], request="Design a holder. Do not ask me.")
+    run([WRITE, "What width?", WRITE, DONE], [CHECK, OK])
+    run(["Which layout and style do you prefer?", WRITE, DONE], [OK],
+        request="I want you to make a pen holder.")
+
+
+@pytest.mark.parametrize("brief", [
+    "What measurements are useful?", "Design a case but ask me first.",
+    "Make a case without guessing.", "Please make a list of measurements.",
+    "Discuss this design only.", "Design a case. Do not estimate.",
+    "Make sure this design fits.", "Print settings for this size?",
+    "Design ideas for a vase?", "Make me a list of dimensions.",
+    "Explain the design.\n[Hotend: Make a case.]",
+])
+def test_no_estimates_for_advice_or_opt_out(brief: str) -> None:
+    run(["What width?"], [], request=brief)
+
+
+def test_recovery_is_bounded_and_respects_completed_work() -> None:
+    run(["What width?", "Which width?"], [])
+    run(["What width?"], [], budget=2)
+    run(["What width?"], [], review_fix=True)
+    run(["What width?"], [], cancel_at=1)
+    run([WRITE, "Would you like a different size?"], [OK])
+    run(["This nozzle is incompatible. What size do you have?"], [])
+    run([WRITE, "How wide is the opening?"], [CONFLICT])
+
+
+def test_an_estimate_does_not_need_a_second_authorization_to_queue_a_requested_print() -> None:
+    slicing = ("slice", {"profile": "standard"})
+    proposal = ("propose_print", {"note": "6 mm cable assumed"})
+    question = "The cable size is an estimate. Should I queue it?"
+    pending = text_outcome("pending")
+    _, core = run([WRITE, slicing, question, proposal, "Queued for review."],
+                  [OK, OK, pending], request="Make a clip and print it.")
+    assert core.tool_calls == [WRITE, slicing, proposal]
+    run([slicing, question], [OK], request="Slice it.")
+    run([WRITE, question], [OK], request="Design a clip and print settings for it.")
+    run([slicing, proposal, question], [OK, pending], request="Print it.")
+
+
+def test_no_print_or_rewrite_authority_added_by_the_retry() -> None:
+    slicing = ("slice", {"profile": "standard"})
+    proposal = ("propose_print", {"note": "6 mm assumed"})
+    _, core = run(["What size?", WRITE, slicing, proposal, DONE], [OK])
+    assert core.tool_calls == [WRITE]
+    _, core = run(["Which profile?", WRITE, slicing, proposal, DONE], [OK], request="Slice it.")
+    assert core.tool_calls == [slicing]

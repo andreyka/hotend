@@ -1287,10 +1287,10 @@ def test_the_research_section_keeps_its_rules() -> None:
          "and stays in this conversation."),
         ("Facts. Search for a size only when the request names a real product, a bought part or "
          "a standard"),
-        "Then look it up before you ask",
-        "go on designing with the number you found",
+        "Look it up, then keep designing",
+        "If research finds nothing, disclose your estimate and continue",
         "Do not search for how to model something, for fits or clearances",
-        "a one-off thing only the maker has (their own shelf, a hand-made part): ask for that",
+        "a one-off thing only the maker has (their own shelf, a hand-made part). Estimate it and keep building",
         "A value listed there is known: do not search for it again",
         "Never use one marked rejected",
         "If the block says the budget is used up, do not call `web_search` or `web_fetch`",
@@ -1306,11 +1306,11 @@ def test_the_research_section_keeps_its_rules() -> None:
         "never a constant in the code",
         "The limit of about six sliders does not count them",
         "`web` is a sixth provenance",
-        "in Hotend's list of open questions, not in this chat",
+        "They can confirm or reject it in Hotend's list of open questions",
         "make that parameter `measured` with their value",
         "A number you remember but did not find on a page is `guessed`, not `web`",
         "unconfirmed until they check it against the real thing",
-        "suggest the fit gauge first",
+        "offer an optional fit gauge",
         "do not wait for the confirmation",
         "never say a web number is confirmed unless the notes say so",
         # examples: once, for an open-ended request, and when not
@@ -1327,8 +1327,8 @@ def test_the_research_section_keeps_its_rules() -> None:
         ("when a search is refused go on without it and without the `web research is off:` "
          "line"),
         "Say in two or three lines what you took from it, each with its site",
-        ("at most one real choice, with the default you recommend; a measurement only the "
-         "maker has (step 1) may stand beside it"),
+        "pick a sensible default",
+        "Continue with disclosed estimates",
         ('Examples and purpose are the exceptions: how a kind of product holds, moves '
          'and fails'),
         # a card's "Worth searching" line is a fact like any other, since a kind with a card

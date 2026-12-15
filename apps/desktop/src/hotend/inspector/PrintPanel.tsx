@@ -889,7 +889,21 @@ function ReviewPanel() {
           <span className="min-w-0 flex-1">{sentence(title)}</span>
         </p>
       ))}
-      <Guesses review={review} />
+      {review.guesses?.length ? (
+        <div className="t-ui space-y-1" data-testid="review-estimates">
+          <p>{S.print.estimateHelp}</p>
+          <Guesses review={review} />
+          {proof.guesses.length > 0 && current === review.job.version ? (
+            <Link
+              to={`/hotend/p/${review.job.project_id}/design`}
+              state={{ inspectPreparation: current, estimatesOnly: true }}
+              className="inline-flex min-h-7 items-center rounded-tag text-app-accent underline-offset-2 hover:underline"
+            >
+              {S.verdict.reviewEstimates}
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
       <ProvenGuesses proven={review.proven ?? []} />
       <UseAndFits review={review} />
       <DesignReviewSection review={review} />

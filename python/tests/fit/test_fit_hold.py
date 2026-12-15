@@ -249,8 +249,8 @@ def test_3_the_margin_depends_on_the_family(tmp_path, overlap, pla, tpu):
         assert grip.status == "warn", grip.message
         if expected == "short":
             assert (f"the lip reaches past the loosest gap by {overlap:.2f} mm on +x and -x, under "
-                    f"the {margin:g} mm margin, which is a guess; print the lip test piece to try "
-                    "it") in grip.message
+                    f"the {margin:g} mm margin, which is a guess. An optional lip test piece "
+                    "can check the fit") in grip.message
             assert grip.data["met"] is None and not grip.data.get("not_checkable")
 
 
@@ -284,8 +284,8 @@ def test_4_a_verified_held_lip_is_met_on_a_guess_never_a_pass(tmp_path):
     grip = row(results, "contract", "requirement")
     assert grip.status == "warn" and grip.data["met"] is True
     assert "is met" in grip.message and "It rests on a guess: The 0.3 mm the lip must reach past " \
-        "the gap is a guess for PLA. Print the lip test piece and say whether the thing stays " \
-        "in, is too tight or too loose." in grip.message
+        "the gap is a guess for PLA. An optional lip test piece can show whether the fit is too tight " \
+        "or too loose." in grip.message
     assert grip.data["question"]["guessed_params"] == ["lip"]
     for words in ("will hold", "will fit"):
         assert words not in grip.message
@@ -305,7 +305,7 @@ def test_5_a_guessed_outline_is_a_question_held_or_not(tmp_path, overlap):
     words = "two opposite sides (+x and -x)" if overlap > 0 else \
         "neither two opposite sides nor all four corners"
     assert (f"The thing's outline is a guess, so the lip cannot be judged yet: as drawn it holds on "
-            f"{words}. Measure the thing, or print the lip test piece.") in grip.message
+            f"{words}. An optional lip test piece can check the fit.") in grip.message
 
 
 # --- 6 to 9j. the trapped verdict and the spring cuts -------------------------------------------

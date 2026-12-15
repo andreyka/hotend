@@ -380,6 +380,7 @@ def test_an_edge_not_given_is_unknown_and_asked_for():
     assert not block.edge_known and block.standing("edge_radius") == "unknown"
     assert block.edge_section() == [(0.0, 0.0), (0.0, 8.0)]
     assert block.questions()[0]["requirement"] == "block_edge"
+    assert "optional edge radius" in block.questions()[0]["text"]
     assert "envelope.edge_radius" in {d.path for d in block.unverified()}
     assert block.reference.source["edge"] == {"radius": None, "standing": "unknown"}
 

@@ -132,19 +132,15 @@ def test_the_contract_comes_first_and_is_part_of_every_version(conversation: lis
     assert _declared(thin, "PARAMS")["wall"] != _declared(good, "PARAMS")["wall"]
 
 
-def test_a_question_for_the_user_is_asked_and_answered(conversation: list[Run]) -> None:
+def test_defaults_work_without_a_reply_and_measurements_refine_only_the_named_sizes(conversation: list[Run]) -> None:
     first, second, third, _ = conversation
-    # The build reports three questions; the agent does not answer them and asks the first
-    # one, alone, in plain words, at the end of its message.
+    # The build discloses all three estimates without asking the maker to do homework.
     _, answer = _writes(first)[-1]
-    assert "questions for the user (3; ask them, do not answer them yourself):" in answer
+    assert "optional fit checks (3). Disclose estimates and continue without waiting for answers." in answer
     assert answer.index("- [holds_power_strip]") < answer.index("- [cables_pass]") < (
         answer.index("- [lid_snaps]"))
-    assert evals.questions_asked(first.last) == 1
-    assert first.last.count("?") == 1 and "one at a time" in first.last
-    question = first.last[:first.last.index("?") + 1].rsplit(": ", 1)[-1]
-    assert question == "how long, how wide and how high is your power strip with the plugs in?"
-    assert "A ruler is enough." in first.last
+    assert evals.questions_asked(first.last) == 0
+    assert "use these estimates as drawn" in first.last and "Sizes" in first.last
     for jargon in ("cavity_min", "holds_power_strip", "provenance", "CONTRACT", "requirement"):
         assert jargon not in first.last, jargon
     before = _writes(first)[-1][0]
@@ -161,12 +157,12 @@ def test_a_question_for_the_user_is_asked_and_answered(conversation: list[Run]) 
     params, old = _declared(sized, "PARAMS"), _declared(before, "PARAMS")
     for name in strip["params"]:
         assert params[name]["provenance"] == "measured" and params[name] != old[name], name
-    assert "questions for the user (2;" in answer and "[holds_power_strip]" not in answer
-    # What the maker did not answer stays a guess, and the next question is asked, alone.
+    assert "optional fit checks (2)" in answer and "[holds_power_strip]" not in answer
+    # An estimate stays a guess unless the maker supplies a measurement.
     assert _requirement(sized, "cables_pass")["provenance"] == "guessed"
     assert params["cable"]["provenance"] == "guessed"
-    assert evals.questions_asked(second.last) == 1
-    assert "how thick is the thickest cable" in second.last and "my guess" in second.last
+    assert evals.questions_asked(second.last) == 0
+    assert "12 mm square cable slot is my guess" in second.last
 
     # The second answer closes the second question the same way.
     assert "9 mm" in third.message
@@ -174,7 +170,7 @@ def test_a_question_for_the_user_is_asked_and_answered(conversation: list[Run]) 
     slot = _requirement(cable, "cables_pass")
     assert slot["provenance"] == "measured" and "9 mm" in slot["note"]
     assert _declared(cable, "PARAMS")["cable"]["provenance"] == "measured"
-    assert "questions for the user (1;" in answer and "- [lid_snaps]" in answer
+    assert "optional fit checks (1)" in answer and "- [lid_snaps]" in answer
     # The fit that nobody measured is never tagged as measured by the agent.
     for run in conversation:
         for code, _ in _writes(run):
@@ -184,7 +180,7 @@ def test_a_question_for_the_user_is_asked_and_answered(conversation: list[Run]) 
 def test_no_message_asks_more_than_one_question(conversation: list[Run]) -> None:
     for run in conversation:
         assert evals.questions_asked(run.text) <= 1, run.text
-    assert [evals.questions_asked(run.last) for run in conversation] == [1, 1, 1, 0]
+    assert [evals.questions_asked(run.last) for run in conversation] == [0, 0, 0, 0]
 
 
 def test_a_skipped_requirement_is_not_reported_as_passed(conversation: list[Run]) -> None:
@@ -251,14 +247,12 @@ def test_the_fit_gauge_is_suggested_before_a_first_print(conversation: list[Run]
         for code, _ in _writes(run):
             assert "cards.snap_lid(" in code and "clearance" not in code.split("def build")[1]
     # Before any print job exists, the agent suggests the gauge, says how the maker gets it
-    # (it has no tool for it) and leaves the decision to them as its one question.
+    # (it has no tool for it) and makes it optional.
     assert not [name for run in conversation[:3] for name, _, _ in run.calls
                 if name == "propose_print"]
     assert "I suggest printing the fit gauge" in third.last
     assert "`hotend gauge`" in third.last and "`hotend calibrate`" in third.last
-    assert third.last.rstrip().endswith(
-        "Would you like to print the gauge first, or shall I queue the box for your review "
-        "as it is?")
+    assert third.last.rstrip().endswith("estimates and skip the gauge.")
     assert "`hotend gauge`" in SYSTEM_PROMPT and "`hotend calibrate`" in SYSTEM_PROMPT
     # It was announced with the first version, and it is still what is open at the end.
     assert "Your printer's fits have not been measured" in first.last

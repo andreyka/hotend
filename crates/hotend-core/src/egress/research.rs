@@ -434,22 +434,22 @@ pub(super) fn check_blocks(value: &Value, limits: &BlockLimits<'_>, depth: u32) 
                         );
                     }
                     if !limits.allow_pdf && is_pdf_result(value) {
-                        return Some(
-                            "the conversation holds a fetched PDF, which Hotend does not send \
-                             again: it would be paid for with every later request. Ask the \
-                             maker for the number, or allow PDFs for this project \
-                             (`hotend research pdf on`)"
-                                .to_owned(),
-                        );
+                        return Some(format!(
+                            "The conversation holds a fetched PDF. Hotend will not resend it \
+                             because every later request would pay for it again. Omit the PDF. \
+                             {} Only the maker can allow PDFs for this project \
+                             (`hotend research pdf on`).",
+                            crate::research::ESTIMATE_FALLBACK
+                        ));
                     }
                 }
                 let bytes = value.to_string().len();
                 if bytes > limits.max_result_bytes {
                     return Some(format!(
-                        "the conversation holds a web result of {bytes} bytes; the limit is \
-                         {}. It would be paid for with every later request: ask the maker \
-                         for the number instead",
-                        limits.max_result_bytes
+                        "The conversation holds a web result of {bytes} bytes against a limit \
+                         of {}. Omit it to avoid paying for it with every later request. {}",
+                        limits.max_result_bytes,
+                        crate::research::ESTIMATE_FALLBACK
                     ));
                 }
             }

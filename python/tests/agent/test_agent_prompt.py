@@ -251,17 +251,11 @@ def test_the_working_rules_are_all_there() -> None:
         "the contract included as `CONTRACT`",
         "Keep the contract true",
         "never loosen the contract to pass one",
-        # facts Hotend can get are not the maker's problem: a component, then research, and
-        # only then the maker, saying why (see test_facts_come_from_the_harness_first)
-        "never make a fact Hotend can get the maker's problem",
-        ("in this order: a component (see Bought devices); web research, when this run has it; "
-        "only then the maker"),
-        # questions for the user: real choices, few, each with a recommendation
-        "Ask the maker two kinds of question only: their real choices",
-        "at most three in a message, each with the option you recommend",
-        '"go with your suggestion" is a full answer',
-        "The answers are the maker's, never yours",
-        "tag it `measured` in `PARAMS` and `CONTRACT`, and rebuild",
+        "Own the specification.",
+        "No reply, measurements or approval of assumptions required.",
+        "Select a sensible style and layout.",
+        "Accepting an estimate does not turn it into a measurement.",
+        "tag it `measured` in `PARAMS` and `CONTRACT` and rebuild",
         # fits and checks
         "comes from a feature card",
         "Never write a clearance",
@@ -284,15 +278,14 @@ def test_the_working_rules_are_all_there() -> None:
         "Little of it lies on the bed: add a flat",
         "A piece did not fit: make it smaller or split it",
         "A changed model needs a new `slice`",
-        # the gauge before a first print on a guessed calibration
-        "Fit gauge first",
-        "suggest printing the fit gauge before the first print of anything that mates",
+        "A fit gauge or small test piece is optional.",
+        "choose a compatible general-purpose profile from the list",
         # a print is proposed, never started and never claimed
         "`propose_print` only queues the latest slice as a job for the maker to review",
-        "Do not call it while a question for the user is open",
+        "proceed through slicing and `propose_print` with estimates, even with open fit questions",
         "You cannot start a print",
         "Never say that a print was started, is running or was sent to a printer",
-        "what is still a guess or not verified and how it gets settled before the first print",
+        "the main estimates with values, why you chose them, fit risk",
         # a snapshot names the state the maker wants to keep (how, in the tool's description)
         "Call `snapshot_model` when the maker wants to keep a state",
         # the docs and the script's output are tools to use
@@ -315,7 +308,7 @@ def test_assembly_layout_precedes_detail_and_preserves_targets() -> None:
 
 def test_measurements_stay_separate_from_design_allowances() -> None:
     before_model = " ".join(SYSTEM_PROMPT.split("2. Model.", 1)[0].split())
-    assert "Check declared input sources against earlier answers before asking again" in before_model
+    assert "Check declared input sources against earlier answers" in before_model
     assert ("keep 6 mm as the diameter and derive the slot width with the fit resolver"
             in before_model)
     assert "Never tag added room as measured" in before_model
@@ -323,47 +316,27 @@ def test_measurements_stay_separate_from_design_allowances() -> None:
 
 
 def test_facts_come_from_the_harness_first() -> None:
-    """The rule: Hotend helps to find the numbers and does not make them the maker's
-    problem. A component comes first, web research second, the maker last and only with the
-    reason; questions are real choices with a recommendation."""
+    """A missing fact never turns a design request into mandatory homework."""
     text = " ".join(SYSTEM_PROMPT.split())
-    component, research, maker = (text.index(word) for word in (
-        "a component (see Bought devices)", "web research, when this run has it",
-        "only then the maker"))
-    assert component < research < maker
+    component, research, estimate = (text.index(word) for word in (
+        "a component (see Bought devices)", "web research when enabled",
+        "then a plausible estimate"))
+    assert component < research < estimate
     for rule in (
-        # research that is off is said in one line the runner recognises, with the reason
-        # the run's note gives
-        ("write one line that begins `web research is off:` and names what you would look up "
-        "and why it is off (Hotend's note on the maker's message says why)"),
-        "Hotend puts the matching button next to your message",
-        # what is the maker's to give, and that they are told why
-        ("A number is the maker's to give only when it is a one-off thing only they have "
-        "(their shelf, a hand-made part), or when no component has it and research is off or "
-        "found nothing; say which"),
-        # such a number is asked, one at a time, and the build waits for it
-        ("Ask for such a critical number and stop: one at a time, in plain words, saying what "
-        "to measure and how, and build only when it is answered"),
-        ("If the maker asks to see something first, or the number is not critical, go on with "
-        "a guess, tag it `guessed`, make it a parameter and say so; never guess silently"),
-        # every number keeps its source
-        ("Every number keeps its source in the contract: the component, the page and quote, or "
-        "the maker"),
-        # step 5 allows those measurements next to the choices, and says why they are theirs
-        "and a measurement step 1 leaves to them, one per message, saying why it is theirs",
-        # "rather than a ruler" is for a component's unverified numbers only
-        ("For an unverified number of a component, say what it means for the fit and offer the "
-        "cheapest check (research, a test print of that area or the fit gauge) rather than a "
-        "ruler; a guessed number only the maker has is a measurement as in step 1"),
-        # the summary ends with what is asked now, whichever kind
-        ("then end with what you ask now (the one measurement, or the choices, each with your "
-        "recommendation), or say that nothing is open"),
+        "build a useful first version in this message even when the maker gives no sizes",
+        "Honor requests to discuss only, ask first or avoid guesses",
+        "Even for a one-off shelf or an unknown device, choose realistic adjustable defaults",
+        "Label estimates `guessed` in PARAMS and dependent CONTRACT requirements",
+        "optional edit in Sizes or chat",
+        "Never end by requiring measurements",
     ):
         assert rule in text, rule
-    # Step 5 does not contradict step 1: no "choices only", and the ruler rule is scoped.
-    assert "real choices only" not in text
-    assert text.count("rather than a ruler") == 1
-    assert "the choices you are asking about" not in text
+    for prompt in (SYSTEM_PROMPT, RESEARCH_PROMPT):
+        plain = " ".join(prompt.split())
+        for gate in ("ask for such a critical number and stop", "build only when it is answered",
+                     "only then ask", "ask the maker for the number", "ask if none",
+                     "do not call it while a question for the user is open"):
+            assert gate not in plain.lower()
     # The marker the prompt asks for is the one the runner reads.
     from hotend_agent.runner import RESEARCH_OFF
 
@@ -416,7 +389,7 @@ def test_the_prompt_tells_the_agent_that_components_exist() -> None:
     research = " ".join(RESEARCH_PROMPT.split())
     assert "A device `list_components` lists is known: use the component and do not search " \
         "for its size" in research
-    assert "if research finds nothing, say so and only then ask" in research
+    assert "If research finds nothing, disclose your estimate and continue" in research
 
 
 def test_the_component_listing_names_the_sample_phone_with_its_sources() -> None:
@@ -587,7 +560,7 @@ def test_the_prompt_reads_the_gateways_words() -> None:
     from agent_demo_script import recorded
 
     answers = "\n".join(result["text"] for result in recorded())
-    for phrase in ("status:", "questions for the user", "orientation on the plate:",
+    for phrase in ("status:", "optional fit checks", "orientation on the plate:",
                    "plate check"):
         assert f"`{phrase}`" in SYSTEM_PROMPT and phrase in answers, phrase
     for phrase in ("needs support", "lies flat on the bed", "NOT CHECKABLE contract",

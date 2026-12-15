@@ -153,12 +153,12 @@
     "Proven by a print: Strap slot of case (12 mm) was guessed. Please measure it. (your own report of a test piece, 2026-12-02)"
   ],
   "lines": [
-    "To measure: Strap slot of case (12 mm) was guessed. Please measure it.",
-    "Guess: Camera width 60 mm, measure the real thing it stands for, or change it in Sizes. Note: width of the bump, to where the back is flat",
-    "To measure: Nobody has measured the snug fit (snap lid) between case and lid on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.",
-    "Guess: Button width 9 mm, measure the real thing it stands for, or change it in Sizes",
-    "To measure: Sample phone (invented): Does the camera plateau fit the case's opening? Its 60 × 20 mm top face, the shape of its ends and the blend around it are estimates; its height (2.5 mm) and what is on it are stated. Print the opening alone first, or measure the plateau with a caliper.",
-    "Guess: Port width 12 mm, measure the real thing it stands for, or change it in Sizes",
+    "Optional check: Strap slot of case (12 mm) was guessed. Please measure it.",
+    "Guess: Camera width 60 mm, use this estimate or adjust it in Sizes. Note: width of the bump, to where the back is flat",
+    "Optional check: Nobody has measured the snug fit (snap lid) between case and lid on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.",
+    "Guess: Button width 9 mm, use this estimate or adjust it in Sizes",
+    "Optional check: Sample phone (invented): Does the camera plateau fit the case's opening? Its 60 × 20 mm top face, the shape of its ends and the blend around it are estimates; its height (2.5 mm) and what is on it are stated. Print the opening alone first, or measure the plateau with a caliper.",
+    "Guess: Port width 12 mm, use this estimate or adjust it in Sizes",
     "Guess: and 5 more"
   ],
   "picks": [

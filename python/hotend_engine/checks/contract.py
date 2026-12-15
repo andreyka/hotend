@@ -569,7 +569,7 @@ def _held(requirement, report, data: dict) -> tuple[bool | None, str, dict]:
                     default=0.0)
         return None, (f"the lip reaches past the loosest gap by {reach:.2f} mm on "
                       f"{' and '.join(touching)}, under the {margin:g} mm margin, which is a "
-                      f"guess; print the lip test piece to try it{slope}"
+                      f"guess. An optional lip test piece can check the fit{slope}"
                       f"{_openings_note(openings)}"), data
     if verdict == "not_held":
         said = "; ".join(_side_words(row, held) for row in sides) or "no side was found"
@@ -582,7 +582,7 @@ def _held(requirement, report, data: dict) -> tuple[bool | None, str, dict]:
             return None, text + _openings_note(openings), data
         return False, text, data
     return None, (f"The thing's outline is a guess, so the lip cannot be judged yet: as drawn "
-                  f"it holds on {words}. Measure the thing, or print the lip test piece."), data
+                  f"it holds on {words}. An optional lip test piece can check the fit."), data
 
 
 def _side_words(row: dict, held: dict) -> str:
@@ -624,8 +624,8 @@ def hold_question(env: CheckEnv, requirement) -> str:
     facts = resolver.material
     family = facts.family or resolver.material_family or "this material"
     return (f"The {hold_margin(facts.flexible):g} mm the lip must reach past the gap is a guess "
-            f"for {family}. Print the lip test piece and say whether the thing stays in, is "
-            "too tight or too loose.")
+            f"for {family}. An optional lip test piece can show whether the fit is too tight "
+            "or too loose.")
 
 
 def _first_hit(solid, origin: np.ndarray, direction: np.ndarray, reach: float) -> float | None:
@@ -1001,7 +1001,7 @@ _MEASURES = {"keepout_box": _keepout_box, "cavity_min": _cavity_min, "cylinder_m
 
 
 def contract_questions(env: CheckEnv) -> list[dict]:
-    """The questions for the user that the contract leaves open (result `questions`)."""
+    """The optional checks that the contract leaves open (result `questions`)."""
     from hotend_fit.contract import open_questions, unlisted_questions
 
     if env.contract is None:
@@ -1026,12 +1026,10 @@ def contract_questions(env: CheckEnv) -> list[dict]:
             continue
         if requirement.kind == "fit":
             text = (f"This printer has not been calibrated, so {requirement.subject()} is "
-                    "drawn with guessed clearances. Print the fit gauge and say whether it "
-                    "works, is too tight or too loose.")
+                    "drawn with guessed clearances. An optional fit gauge can test how tight it feels.")
         else:
             text = (f"Nobody has tried {requirement.subject()} with the real thing yet. "
-                    "Print the ring gauge and say whether the thing goes in the way you "
-                    "want, is too tight or too loose.")
+                    "An optional ring gauge can test the fit.")
         questions.append({"requirement": requirement.id, "text": text, "guessed_params": []})
     # The guesses no requirement lists come last, so a list of guesses says first those a
     # requirement rests on, in the contract's order.

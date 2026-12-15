@@ -87,7 +87,7 @@ def gateway_answer(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return text_outcome(
             "status: ok\nversion 1 created\nparts: case 83.3 x 133.5 x 13.2 mm\n"
             "components: sample_phone (Sample phone (invented)), 31 numbers not verified\n"
-            "questions for the user (2; ask them, do not answer them yourself):\n"
+            "optional fit checks (2). Disclose estimates and continue without waiting for answers.\n"
             "- sample_phone_camera_plateau: What is the outline of the camera plateau?\n"
             "- sample_phone_flash: How much room does the flash need?\n")
     return text_outcome(f"error (unexpected_tool): {name}")

@@ -186,7 +186,7 @@ def test_a_requirement_that_rests_on_a_guess_is_a_question_for_the_user(builds):
     question = {
         "requirement": "tray_walls", "guessed_params": ["wall"],
         "text": "The wall of 'tray' of at least 1.2 mm depends on a value that was guessed "
-                "(wall). Please measure it.",
+                "(wall). You can use this estimate or refine it.",
     }
     # Met, and still only a warning: a guess that holds proves nothing.
     assert walls["status"] == "warn" and walls["data"]["question"] == question
@@ -241,8 +241,7 @@ def test_nothing_changes_for_a_request_that_does_not_ask(builds):
                if spec["provenance"] == "guessed"]
     assert guessed and [q["requirement"] for q in asked["questions"]] == [
         f"param_{name}" for name in guessed]
-    assert all(q["text"].endswith("is Hotend's guess. Measure the real thing it stands for, "
-                                  "or change it in Sizes.") for q in asked["questions"])
+    assert all(q["text"].endswith("is Hotend's guess. Use this estimate or adjust it in Sizes.") for q in asked["questions"])
 
 
 def env_for(shapes: dict, requirements: list[dict], specs: dict | None = None, **options):
@@ -325,8 +324,7 @@ def test_a_guessed_size_no_requirement_lists_is_asked_by_its_own_name():
     env.params = {"cam_w": 60.0, "wall": 2.0}
     assert contract_questions(env) == [{
         "requirement": "param_cam_w", "guessed_params": ["cam_w"],
-        "text": "Camera width 60 mm is Hotend's guess. Measure the real thing it stands for, "
-                "or change it in Sizes."}]
+        "text": "Camera width 60 mm is Hotend's guess. Use this estimate or adjust it in Sizes."}]
     # The value is the one the version was built with, not the default.
     env.params = {"cam_w": 67.5, "wall": 2.0}
     (question,) = contract_questions(env)
@@ -347,7 +345,7 @@ def test_a_guessed_dimension_says_what_to_measure_before_it_says_not_checkable()
     (row,) = run_checks(env)
     question = row.data["question"]
     # The note is the assistant's own words, after Hotend's sentence: never "To measure:".
-    assert question["text"].endswith(". Please measure it. Note: width of the bump")
+    assert question["text"].endswith(". You can use this estimate or refine it. Note: width of the bump")
     assert "To measure" not in question["text"]
     assert question["guessed_params"] == ["cam_w"]
     assert row.status == "warn" and row.data["not_checkable"] is True

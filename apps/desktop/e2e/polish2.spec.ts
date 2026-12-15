@@ -51,11 +51,11 @@ test("Requirements follows the saved parent, measurement and remaining question 
     if (reload) await page.reload();
     const requirements = page.getByTestId("requirements");
     await requirements.getByRole("button").first().click();
-    await expect(requirements.getByTestId("requirement-changes")).toContainText("120 mm · Hotend's guess → 120 mm · Measured input");
+    await expect(requirements.getByTestId("requirement-changes")).toContainText("120 mm · Estimate → 120 mm · Measured input");
     const inside = requirements.getByTestId("requirement-holds_power_strip");
     await expect(inside).toContainText("Inside width · 120 mm · Measured input");
     await expect(page.getByTestId("measure-width")).toHaveCount(0);
-    await inside.getByRole("button", { name: "Measure Inside depth" }).click();
+    await inside.getByRole("button", { name: "Review Inside depth" }).click();
     await expect(page.getByTestId("measure-depth").locator("input").first()).toBeFocused();
     await inside.getByRole("button", { name: "Review holds power strip in Proof" }).click();
     await expect(page.locator('[data-key="contract:holds_power_strip"] button').first()).toBeFocused();
@@ -156,16 +156,45 @@ test("A rule links to a hidden slider and back to its evidence without editing",
   expect(edits).toBe(0);
 });
 
+test("the default estimates reach print review without a reply and can still be corrected", async ({ page, bridge, violations }) => {
+  void violations;
+  const projectId = await buildCableBox(bridge);
+  await openDesign(page, bridge, projectId);
+  const primary = page.getByTestId("verdict-primary");
+  await expect(primary).toHaveText("Prepare with estimates");
+  await primary.click();
+  await expect(primary).toHaveText("Slice", { timeout: MINUTE });
+  await primary.click();
+  await expect(primary).toHaveText("Review print", { timeout: MINUTE });
+  await primary.click();
+  await expect(page.getByTestId("start-print")).toBeEnabled({ timeout: MINUTE });
+  const estimates = page.getByTestId("review-estimates");
+  await expect(estimates).toContainText("Measurements are optional.");
+  await expect(estimates).toContainText("Guess: Inside width 120 mm");
+  await estimates.getByRole("link", { name: "Review estimates" }).click();
+  const width = page.getByTestId("measure-width").locator("input").first();
+  await expect(width).toBeFocused();
+  await width.fill("127");
+  await page.getByTestId("update-estimate-width").click();
+  await expect(page.getByTestId("dot-2")).toBeVisible({ timeout: MINUTE });
+  await expect(page.getByTestId("verdict-sentence")).toContainText("Inside width 127 mm");
+  await expect(primary).toHaveText("Prepare with estimates");
+  await page.reload();
+  await expect(width).toHaveValue("127");
+  await expect(page.getByTestId("measure-width")).toContainText("Estimate");
+});
+
 test("Prepare opens the measurement it names without starting a slice", async ({ page, bridge, violations }) => {
   void violations;
   const projectId = await buildCableBox(bridge);
   await openDesign(page, bridge, projectId);
   await page.getByTestId("measure-cable").click();
-  await page.getByTestId("stage-prepare").click();
+  await expect(page.getByTestId("verdict-primary")).toHaveText("Prepare with estimates");
+  await page.getByTestId("verdict-primary").click();
   const advice = page.getByTestId("prepare-advice");
   await expect(advice).toContainText("Inside width 120 mm");
   await expect(page.getByTestId("verdict-primary")).toHaveText("Slice", { timeout: MINUTE });
-  await advice.getByRole("link", { name: "Measure in Design" }).click();
+  await advice.getByRole("link", { name: "Edit estimates in Design" }).click();
   await expect(page.getByTestId("stage-design")).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("measure-width").locator("input").first()).toBeFocused();
   await page.getByTestId("stage-prepare").click();
@@ -201,7 +230,7 @@ test("Prepare opens the insertion note while Design still opens the size to meas
   await expect(note.getByTestId("proof-summary")).toBeInViewport();
   await note.getByTestId("proof-details").click();
   await expect(note.getByTestId("proof-entry")).toContainText(message);
-  await page.getByTestId("verdict-primary").click();
+  await page.getByTestId("verdict-quiet").click();
   await expect(page.getByTestId("measure-width").locator("input").first()).toBeFocused();
 });
 

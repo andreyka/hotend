@@ -25,9 +25,8 @@
 //! - A value is written with at most three decimals; degrees as "°", a count or a ratio with
 //!   no unit word ([`Guess::words`]). "deg" is only the stored unit's name.
 //! - The line of an entry is the same in the native confirmation, the Print review and the
-//!   CLI ([`Guess::line_with`]): "Guess: <label> <value> <unit>, measure the real thing it
-//!   stands for, or change it in Sizes", then ". Note: <note>" when the requirement has one;
-//!   "To measure: <question>" for an entry with no size.
+//!   CLI ([`Guess::line_with`]): "Guess: <label> <value> <unit>, use this estimate or adjust it in Sizes", then ". Note: <note>" when the requirement has one;
+//!   "Optional check: <question>" for an entry with no size.
 //! - A list that is shown is bounded: at most [`GUESS_LINES`] lines, then one line that
 //!   counts the rest. Which entries get a line is decided here only ([`shown`]; the window's
 //!   `shownGuesses` mirrors it, the shared fixture pins both): a list of [`GUESS_LINES`] or
@@ -51,11 +50,11 @@ pub const NOTE_CHARS: usize = 200;
 /// The longest question with no size behind it, in characters.
 pub const QUESTION_CHARS: usize = 300;
 /// What to do about a guessed size: the fixed sentence's ask, after the size.
-pub const MEASURE: &str = "measure the real thing it stands for, or change it in Sizes";
+pub const MEASURE: &str = "use this estimate or adjust it in Sizes";
 /// The label of a line of a guessed size, and of the line that counts the rest.
 pub const GUESS_LABEL: &str = "Guess";
 /// The label of a line of a question with no size behind it.
-pub const ASKED_LABEL: &str = "To measure";
+pub const ASKED_LABEL: &str = "Optional check";
 /// What follows the range of a guessed size a person set outside it: the range is Hotend's
 /// choice, not a limit of the real thing (the window's measure row gives a hint of its own,
 /// `S.sizes.beyondGuess`, since there "Use my measurement" is the way through).
@@ -499,16 +498,14 @@ mod tests {
         );
         assert_eq!(found[1].note, None);
         assert_eq!(found[2].requirement, None);
-        // The lines: the fixed ask after the size, the note after it, never "To measure:".
+        // The lines: the fixed ask after the size, the note after it, never "Optional check:".
         assert_eq!(
             lines(&found),
             [
-                "Guess: Camera height 21.5 mm, measure the real thing it stands for, or change \
-                 it in Sizes. Note: the bump, to where the back is flat. Then",
-                "Guess: Camera width 60 mm, measure the real thing it stands for, or change it \
-                 in Sizes",
-                "Guess: Slots 4, measure the real thing it stands for, or change it in Sizes",
-                "Guess: Lip 2 mm, measure the real thing it stands for, or change it in Sizes",
+                "Guess: Camera height 21.5 mm, use this estimate or adjust it in Sizes. Note: the bump, to where the back is flat. Then",
+                "Guess: Camera width 60 mm, use this estimate or adjust it in Sizes",
+                "Guess: Slots 4, use this estimate or adjust it in Sizes",
+                "Guess: Lip 2 mm, use this estimate or adjust it in Sizes",
             ]
         );
     }

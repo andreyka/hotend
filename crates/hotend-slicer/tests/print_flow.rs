@@ -1566,7 +1566,7 @@ async fn the_phone_case_in_tpu_is_planned_for_the_outside_holder_and_its_review_
     // The first question with no size behind it: a line and a row of its own.
     let asked = review.guesses.iter().find(|g| g.value.is_none()).unwrap();
     assert!(
-        shown.contains(&format!("To measure: {}", asked.label)),
+        shown.contains(&format!("Optional check: {}", asked.label)),
         "{shown:#?}"
     );
     assert!(questions.contains(&asked.label.as_str()), "{questions:#?}");

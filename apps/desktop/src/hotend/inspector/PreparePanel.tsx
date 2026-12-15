@@ -483,6 +483,7 @@ export function PreparePanel() {
           <StatusIcon kind={advice.icon} label={S.proof.status[advice.icon]} className="mt-px" />
           <div className="min-w-0 flex-1 break-words">
             <p>{sentence(advice.text)}</p>
+            {advice.icon === "question" ? <p className="text-app-text-2">{S.prepare.useEstimates}</p> : null}
             <Link
               to={`/hotend/p/${project.project.id}/design`}
               state={{ inspectPreparation: current }}

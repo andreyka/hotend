@@ -162,7 +162,7 @@ def _raw(declared: dict, resolved: dict) -> dict:
                 else "a guess")
         return {"value": value, "source": parameter, "provenance": "guessed",
                 "confidence": "unverified", "tolerance": GUESS_TOLERANCE_MM,
-                "note": f"{size} ({parameter}) is {said}: measure it"}
+                "note": f"{size} ({parameter}) is {said}. A measurement can refine it."}
 
     envelope = {size: number(size, resolved[size][1]) for size in ("width", "height", "depth")}
     corner = resolved["corner_radius"]
@@ -211,18 +211,17 @@ class DeclaredThing(Component):
             # Unknown, not zero: a number with no value that is never proven.
             found.append(Datum("envelope.edge_radius", None, "mm", 0.0,
                                self.declaration["name"], None, "guessed", "unverified",
-                               "the rounding of the edges was not given: measure it"))
+                               "the edge rounding is unknown"))
         return found
 
     def questions(self, used: Any = None) -> list[dict]:
-        """A guessed size is asked about through its parameter; the thing itself asks only
-        for an edge rounding that was not given."""
+        """Only flag missing edge rounding. Each estimated size has its own parameter."""
         if self.edge_known:
             return []
         return [{"requirement": f"{self.id}_edge"[:32],
-                 "text": (f"The rounding of the edges of the {self.name} is not known: it was "
-                          "not given, and it decides how far a lip reaches over the edge. "
-                          "Measure it and give it as a size of the thing."),
+                 "text": (f"The edge rounding of the {self.name} is unknown. It affects how "
+                          "far the lip reaches over the edge. An optional edge radius can "
+                          "refine the retention check."),
                  "guessed_params": []}]
 
     @property

@@ -653,7 +653,7 @@ impl Gateway {
                     format!(
                         "this message has used all {cap} of its {name} calls, refused ones \
                          included. Do not call {name} again in this message; go on with what \
-                         you found and ask the maker for what is missing"
+                         you found. Label missing dimensions as estimates and continue"
                     ),
                 );
             }

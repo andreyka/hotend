@@ -15,7 +15,7 @@ Guarantees:
 - `open_questions` lists every requirement that rests on a guessed number, either because the
   requirement itself is tagged `guessed` or because it names a model parameter that is, and
   then every guessed model parameter that no requirement lists (`param_<name>`). Those are
-  what the user is asked before the first print. Nothing else is ever asked.
+  optional checks. They keep uncertainty visible without requiring a reply.
 
 This module is data and validation only. The engine's `contract` check
 (`hotend_engine.checks.contract`) measures the requirements on the built solids.
@@ -450,7 +450,7 @@ class Contract(_Strict):
 
 
 class Question(_Strict):
-    """One thing to ask the user before the first print."""
+    """An assumption to disclose, with an optional way to refine it."""
 
     requirement: str
     text: str
@@ -903,7 +903,7 @@ def unlisted_questions(contract: Contract | None, param_specs: dict[str, dict] |
     return [
         Question(requirement=f"param_{name}",
                  text=(f"{guess_words(name, spec, values.get(name))} is Hotend's guess. "
-                       "Measure the real thing it stands for, or change it in Sizes."),
+                       "Use this estimate or adjust it in Sizes."),
                  guessed_params=(name,))
         for name, spec in (param_specs or {}).items()
         if spec.get("provenance") == "guessed" and name not in listed
@@ -913,7 +913,7 @@ def unlisted_questions(contract: Contract | None, param_specs: dict[str, dict] |
 def open_questions(contract: Contract, param_specs: dict[str, dict] | None = None,
                    params: dict[str, Any] | None = None, *,
                    unlisted: bool = True) -> list[Question]:
-    """What must be asked of the user: every requirement resting on a guessed number, in the
+    """Optional checks: every requirement resting on a guessed number, in the
     contract's order, then (with `unlisted`) every guessed parameter no requirement lists
     (`unlisted_questions`).
 
@@ -938,14 +938,11 @@ def open_questions(contract: Contract, param_specs: dict[str, dict] | None = Non
             continue
         if isinstance(requirement, Fit):
             text = (
-                f"Nobody has measured {requirement.subject()} on this printer yet. Print the "
-                "fit gauge and say whether it works, is too tight or too loose."
+                f"Nobody has measured {requirement.subject()} on this printer yet. An optional fit gauge can test how tight it feels."
             )
         elif isinstance(requirement, ReferenceFit):
             text = (
-                f"Nobody has tried {requirement.subject()} with the real thing yet. Print "
-                "the ring gauge and say whether the thing goes in the way you want, is too "
-                "tight or too loose."
+                f"Nobody has tried {requirement.subject()} with the real thing yet. An optional ring gauge can test the fit."
             )
         elif guessed or unknown:
             labels = ", ".join(
@@ -953,10 +950,10 @@ def open_questions(contract: Contract, param_specs: dict[str, dict] | None = Non
             )
             text = (
                 f"{_capital(requirement.subject())} depends on a value that was guessed "
-                f"({labels}). Please measure it."
+                f"({labels}). You can use this estimate or refine it."
             )
         else:
-            text = f"{_capital(requirement.subject())} was guessed. Please measure it."
+            text = f"{_capital(requirement.subject())} was guessed. You can use this estimate or refine it."
         if requirement.note.strip():
             text = f"{text} Note: {requirement.note.strip()}"
         questions.append(

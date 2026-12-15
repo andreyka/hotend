@@ -168,7 +168,7 @@ describe("Turn on web research", () => {
     await showAction(standInPending({ research_source_options: vi.fn(() => Promise.resolve(options)), research_consent_ask: ask }));
     await click(screen.getByTestId("research-turn-on-here"));
     expect(ask).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toBe("Web research is on. Send your message again and Hotend will look it up.");
+    expect(screen.getByRole("status").textContent).toBe("Web research is on. You can ask Hotend to check these details online.");
     expect(screen.queryByTestId("where")).toBeNull();
   });
 
@@ -361,6 +361,9 @@ describe("the conversation", () => {
     const live = screen.getByTestId("live-run");
     const action = screen.getByTestId("research-action");
     expect(live.contains(action)).toBe(true);
+    expect(action.textContent).toContain("Web research is optional.");
+    expect(ask).not.toHaveBeenCalled();
+    expect((document.getElementById("hotend-composer") as HTMLTextAreaElement).disabled).toBe(false);
     await click(screen.getByTestId("research-turn-on-here"));
     expect(ask).toHaveBeenCalledWith("keenable");
   });

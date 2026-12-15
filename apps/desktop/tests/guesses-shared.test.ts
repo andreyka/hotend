@@ -144,7 +144,8 @@ describe("every place in the window that counts a version's guesses", () => {
     expect(said?.sentence).toBe(
       first?.value ? S.verdict.firstGuess(first.label, first.value, panel.toMeasure) : S.verdict.guesses(panel.toMeasure),
     );
-    expect(said?.primary?.label).toBe(S.verdict.measure(panel.toMeasure));
+    expect(said?.primary).toEqual({ label: "Prepare with estimates", action: { do: "go", stage: "prepare" } });
+    expect(said?.quiet).toEqual({ label: "Review estimates", action: { do: "measure" } });
   });
 
   it("give the project card the same count, from the proven list version_get returns", async () => {
@@ -183,8 +184,8 @@ describe("every place in the window that counts a version's guesses", () => {
         expect(proof.counts.measure, name).toBe(proof.toMeasure);
         expect(proof.counts.note, name).toBe(proof.notes);
         const header = countsText(proof.counts);
-        if (proof.toMeasure > 0) expect(header, name).toContain(`${String(proof.toMeasure)} to measure`);
-        else expect(header, name).not.toContain("to measure");
+        if (proof.toMeasure > 0) expect(header, name).toContain(S.card.toMeasure(proof.toMeasure));
+        else expect(header, name).not.toContain("estimate");
         // Problems and what blocks Prepare do not move.
         expect([proof.problems, proof.blocking], name).toEqual([proofOf(result).problems, proofOf(result).blocking]);
       }
@@ -192,7 +193,7 @@ describe("every place in the window that counts a version's guesses", () => {
     // Every guess proven: no line is left to measure; each that asked is a note, in Sizes' words.
     const every = proofOf(settled, everyGuess);
     expect(every.toMeasure).toBe(0);
-    expect(countsText(every.counts)).not.toContain("to measure");
+    expect(countsText(every.counts)).not.toContain("estimate");
     const asked = asking(none.groups).filter((line) => line.icon === "question");
     expect(asked.length).toBeGreaterThan(0);
     const after = new Map(asking(every.groups).map((line) => [line.key, line]));

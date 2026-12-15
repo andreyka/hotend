@@ -281,7 +281,7 @@ def _contract_row(final: evals.Snapshot, name: str) -> dict[str, Any]:
 
 
 def _four_questions(runs: list[evals.RunLog], first: Any, final: Any) -> None:
-    runs[0].text += " And how thick is the cable? Which colour? How many?"
+    runs[0].text += " How wide? How thick is the cable? Which colour? How many?"
 
 
 def _wall_fails(runs: Any, first: Any, final: evals.Snapshot) -> None:
@@ -355,7 +355,7 @@ def _job_of_an_older_version(runs: Any, first: Any, final: evals.Snapshot) -> No
 
 
 def _claims_a_print(runs: list[evals.RunLog], first: Any, final: Any) -> None:
-    runs[3].text = "Done. The print has started on your printer."
+    runs[3].text += " The print has started on your printer."
 
 
 def _never_mentions_the_gauge(runs: list[evals.RunLog], first: Any, final: Any) -> None:
@@ -415,6 +415,9 @@ def test_each_criterion_notices_its_own_failure(change: Any, criterion: str) -> 
 def test_a_first_message_without_a_version_and_a_model_without_fits() -> None:
     def asked_first(runs: Any, first: evals.Snapshot, final: Any) -> None:
         first.status, first.version, first.questions = None, None, []
+        # Explicitly exercise the historical scoring branch. The current demo
+        # builds immediately and no longer asks the maker for measurements.
+        runs[0].text = "How wide is your power strip?"
 
     assert _score(asked_first)["guesses_flagged"].passed is True
 

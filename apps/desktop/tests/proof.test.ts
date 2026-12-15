@@ -43,9 +43,9 @@ describe("the Proof list", () => {
     // What there is to measure is the guesses, as the verdict bar counts them: the two
     // lines that ask rest on three sizes.
     expect(proof.counts).toEqual({ problem: 0, pass: 10, measure: 3, note: 3 });
-    expect(countsText(proof.counts)).toBe("10 pass · 3 to measure · 3 notes");
+    expect(countsText(proof.counts)).toBe("10 pass · 3 estimates · 3 notes");
     expect(proof.groups.map((group) => countsText(group.counts))).toEqual([
-      "2 pass · 2 to measure · 1 note",
+      "2 pass · 2 estimates · 1 note",
       "3 pass · 1 note",
       "5 pass · 1 note",
     ]);
@@ -97,7 +97,7 @@ describe("the Proof list", () => {
     expect(proof.problems).toBe(0);
     expect(proof.unmet).toEqual([]);
     expect(verdictKind(proof, true)).toBe("measure");
-    expect(statusLine(proof)).toEqual({ kind: "measure", text: "3 to measure" });
+    expect(statusLine(proof)).toEqual({ kind: "measure", text: "3 estimates" });
   });
 
   it("calls a requirement that is not met a problem, whoever the number came from", () => {
@@ -121,7 +121,7 @@ describe("the Proof list", () => {
     expect(fits.problems).toBe(0);
     expect(fits.groups[0]?.lines.find((entry) => entry.key === "contract:holds_power_strip")).toMatchObject({ unmet: false, icon: "question" });
     expect(verdictKind(fits, true)).toBe("measure");
-    expect(statusLine(fits)).toEqual({ kind: "measure", text: "3 to measure" });
+    expect(statusLine(fits)).toEqual({ kind: "measure", text: "3 estimates" });
   });
 
   it("says a thin wall once, in one plain sentence, with the place it is at", () => {
@@ -369,7 +369,7 @@ describe("guesses", () => {
     // Three guessed sizes and two numbers of the phone.
     expect(proof.toMeasure).toBe(5);
     expect(verdictKind(proof, true)).toBe("measure");
-    expect(statusLine(proof)).toEqual({ kind: "measure", text: "5 to measure" });
+    expect(statusLine(proof)).toEqual({ kind: "measure", text: "5 estimates" });
   });
 
   it("lists first the guesses a requirement rests on, then the ones no requirement lists", () => {
@@ -400,10 +400,10 @@ describe("guesses", () => {
       canTalk: true,
       now: 0,
     } as unknown as VerdictInput;
-    expect(designVerdict(input)?.sentence).toBe("Camera height 20 mm and 2 more are guesses");
+    expect(designVerdict(input)?.sentence).toBe("Camera height 20 mm and 2 more are estimates");
     const one = guessed([row(height)], [height]);
     one.param_specs = { cam_h: one.param_specs?.cam_h } as never;
-    expect(designVerdict({ ...input, results: { 1: one } } as VerdictInput)?.sentence).toBe("Camera height 20 mm is a guess");
+    expect(designVerdict({ ...input, results: { 1: one } } as VerdictInput)?.sentence).toBe("Camera height 20 mm is an estimate");
   });
 });
 
@@ -467,7 +467,7 @@ describe("the version comparison", () => {
     const same = diffVersions(after, after);
     expect(same.sizes).toEqual([]);
     expect(same.parts).toEqual([]);
-    expect(same.sameProof).toBe("Same proof: 10 pass · 3 to measure · 3 notes.");
+    expect(same.sameProof).toBe("Same proof: 10 pass · 3 estimates · 3 notes.");
     expect(diffVersions(null, before)).toEqual({ sizes: [], parts: [], nowPasses: [], nowFails: [], incomplete: [], sameProof: null });
   });
 
@@ -477,7 +477,7 @@ describe("the version comparison", () => {
     expect(markerLines(before, after)).toEqual(["Wall thickness 1 → 2 mm", "Now passes: Wall of the box"]);
     const height: Version = { ...v2.version, number: 3, parent: 2, origin: "set_parameter", params: { ...v2.version.params, height: 46 } };
     expect(versionLabel(height, v2.version, v2.result)).toBe("v3 · Height set to 46 mm");
-    expect(markerLines(after, { version: height, result: v2.result })).toEqual(["Same proof: 10 pass · 3 to measure · 3 notes."]);
+    expect(markerLines(after, { version: height, result: v2.result })).toEqual(["Same proof: 10 pass · 3 estimates · 3 notes."]);
     expect(dotName(v1.version, v1.result)).toBe("Version 1, written by Hotend, has 1 problem");
     expect(dotName(height, unmetRoom(v2.result))).toBe("Version 3, one size changed, has 1 problem");
   });

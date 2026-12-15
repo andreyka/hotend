@@ -188,7 +188,9 @@ export function Studio() {
 
   // `?v=4` while an older version is being looked at: read once, then written.
   // Do not restore an old version over a jump from the current preparation.
-  const inspectVersion = (location.state as { inspectPreparation?: unknown } | null)?.inspectPreparation;
+  const inspection = location.state as { inspectPreparation?: unknown; estimatesOnly?: boolean } | null;
+  const inspectVersion = inspection?.inspectPreparation;
+  const estimatesOnly = inspection?.estimatesOnly === true;
   const wanted = search.get("v");
   const applied = useRef<string | null>(null);
   useEffect(() => {
@@ -233,9 +235,10 @@ export function Studio() {
       void store.getState().lookAt(null);
       return;
     }
-    inspectAdvice(proofOf(currentResult, provenOf[current]));
+    const proof = proofOf(currentResult, provenOf[current]);
+    inspectAdvice(proof, estimatesOnly ? measurementAdvice(proof) : prepareAdvice(proof));
     void navigate(location.pathname, { replace: true, state: null });
-  }, [stage, loaded, currentResult, current, inspectVersion, look, store, provenOf, navigate, location.pathname]);
+  }, [stage, loaded, currentResult, current, inspectVersion, estimatesOnly, look, store, provenOf, navigate, location.pathname]);
 
   // The verdict bar asks the inspector to show what it speaks about.
   useEffect(() => {

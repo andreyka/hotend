@@ -315,9 +315,8 @@ def reference_questions(ctx: Any, contract: Any = None) -> list[dict]:
             questions.append({
                 "requirement": f"reference_{reference.name}"[:64],
                 "text": (f"'{reference.name}' was measured from {where}{scaled}: {size} mm."
-                         f"{left_out} Is that the thing you have, at the size you print or "
-                         "bought it? Measure its widest width and its height with a caliper "
-                         "to confirm."),
+                         f"{left_out} Hotend uses this size. An optional caliper check of "
+                         "the real object's width and height can catch a scale mismatch."),
                 "guessed_params": [],
             })
         guessed = [p for p in pockets if p.reference is reference
@@ -329,9 +328,8 @@ def reference_questions(ctx: Any, contract: Any = None) -> list[dict]:
                 "requirement": first.name,
                 "text": (f"The {first.fit} fit around '{reference.name}' aims for {how} "
                          f"{abs(first.clearance.target):.2f} mm per side once printed. That "
-                         "figure is a guess until it is tried: print the ring gauge and say "
-                         "whether the thing goes in the way you want, is too tight or too "
-                         "loose."),
+                         "figure is an estimate. An optional ring gauge can show whether "
+                         "the fit is too tight or too loose."),
                 "guessed_params": [],
             })
     return questions

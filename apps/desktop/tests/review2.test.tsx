@@ -661,15 +661,17 @@ describe("the guesses before a print (the review said only how many numbers were
     // The device's question first, then the sizes a requirement rests on, then the sizes no
     // requirement lists; the last of those are counted.
     expect(lines).toEqual([
-      "To measure: Sample phone (invented): Does a plug go into the USB-C receptacle?",
-      "Guess: Camera width 60 mm, measure the real thing it stands for, or change it in Sizes. Note: width of the bump, to where the back is flat",
-      "Guess: Camera height 20.5 mm, measure the real thing it stands for, or change it in Sizes",
-      "Guess: Tilt 15°, measure the real thing it stands for, or change it in Sizes",
-      "Guess: Extra 0 1 mm, measure the real thing it stands for, or change it in Sizes",
-      "Guess: Extra 1 1 mm, measure the real thing it stands for, or change it in Sizes",
+      "Optional check: Sample phone (invented): Does a plug go into the USB-C receptacle?",
+      "Guess: Camera width 60 mm, use this estimate or adjust it in Sizes. Note: width of the bump, to where the back is flat",
+      "Guess: Camera height 20.5 mm, use this estimate or adjust it in Sizes",
+      "Guess: Tilt 15°, use this estimate or adjust it in Sizes",
+      "Guess: Extra 0 1 mm, use this estimate or adjust it in Sizes",
+      "Guess: Extra 1 1 mm, use this estimate or adjust it in Sizes",
       "Guess: and 2 more",
     ]);
-    // Nothing blocks: the button that starts the print is there as before.
+    // The estimates need no response, while the existing start button still opens the native dialog.
+    expect(screen.getByTestId("review-estimates").textContent).toContain("Measurements are optional.");
+    expect(screen.getByTestId<HTMLButtonElement>("start-print").disabled).toBe(false);
     expect(screen.getByTestId("start-print").textContent).toBe("Start simulated print…");
     for (const word of [/will fit/i, /\bfine\b/i, /\bok\b/i, /\bsafe\b/i]) {
       expect(screen.getByTestId("review").textContent).not.toMatch(word);
@@ -690,6 +692,7 @@ describe("the guesses before a print (the review said only how many numbers were
   it("shows no guess line for a version without guesses", async () => {
     await open({}, <PrintPanel />, { slice: slice(1), preparation: plates(1), review: review([]), wantReview: true });
     expect(screen.queryByTestId("review-guesses")).toBeNull();
+    expect(screen.queryByTestId("review-estimates")).toBeNull();
   });
 
   it("marks the review's verdict with the question mark while a guess a requirement rests on is open", async () => {

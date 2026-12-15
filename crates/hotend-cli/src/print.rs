@@ -218,8 +218,7 @@ pub fn shown_text(review: &PrintReview) -> String {
     // stop the print; the person decides knowing them.
     if !review.web_numbers.is_empty() {
         line(format!(
-            "numbers from the web that are not confirmed ({}): check them against the real \
-             thing before you print",
+            "numbers from the web that are not confirmed ({}): fit is uncertain. You can proceed or adjust the design",
             review.web_numbers.len()
         ));
     }
@@ -1290,18 +1289,17 @@ mod tests {
         let shown = shown_text(&guessed);
         let listed: Vec<&str> = shown
             .lines()
-            .filter(|line| line.starts_with("Guess: ") || line.starts_with("To measure: "))
+            .filter(|line| line.starts_with("Guess: ") || line.starts_with("Optional check: "))
             .collect();
         assert_eq!(
             listed,
             [
-                "To measure: Sample phone (invented): Does a plug go into the USB-C receptacle?",
-                "Guess: Camera width 60 mm, measure the real thing it stands for, or change it in \
-                 Sizes. Note: width of the bump plan: forged",
-                "Guess: Tilt 15°, measure the real thing it stands for, or change it in Sizes",
-                "Guess: Extra 0 1, measure the real thing it stands for, or change it in Sizes",
-                "Guess: Extra 1 1, measure the real thing it stands for, or change it in Sizes",
-                "Guess: Extra 2 1, measure the real thing it stands for, or change it in Sizes",
+                "Optional check: Sample phone (invented): Does a plug go into the USB-C receptacle?",
+                "Guess: Camera width 60 mm, use this estimate or adjust it in Sizes. Note: width of the bump plan: forged",
+                "Guess: Tilt 15°, use this estimate or adjust it in Sizes",
+                "Guess: Extra 0 1, use this estimate or adjust it in Sizes",
+                "Guess: Extra 1 1, use this estimate or adjust it in Sizes",
+                "Guess: Extra 2 1, use this estimate or adjust it in Sizes",
                 "Guess: and 2 more",
             ],
             "{shown}"

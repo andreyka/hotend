@@ -5,6 +5,7 @@ import { count, duration } from "./format";
 
 const problems = (n: number) => count(n, "problem", "problems");
 const notes = (n: number) => count(n, "note", "notes");
+const estimates = (n: number) => count(n, "estimate", "estimates");
 /** The end of a range with its unit as people write it: "200 mm", "45°" (no space before the
  *  degree sign), "5" without a unit. */
 const rangeEnd = (max: string, unit: string) => (unit === "°" ? `${max}°` : unit ? `${max} ${unit}` : max);
@@ -21,7 +22,7 @@ export const S = {
   printerTag: "Simulated",
   home: {
     question: "What do you want to make?",
-    placeholder: "Describe it, with the sizes you know",
+    placeholder: "Describe it. Sizes are optional.",
     send: "Start designing",
     projects: "Projects",
     empty: "Your projects will appear here.",
@@ -29,7 +30,7 @@ export const S = {
     exampleTitle: "Cable box with a snap-on lid",
     exampleLine: "Open it to look around",
     // What is true of the example as it opens.
-    exampleUnder: "Two parts · 3 sizes to measure",
+    exampleUnder: "Two parts · 3 estimated sizes",
     exampleName: "Cable box (example)",
     exampleNote: "The bundled example: a cable box with a snap-on lid",
     exampleBuilding: "Building the example…",
@@ -50,7 +51,7 @@ export const S = {
   card: {
     nothing: "Nothing built yet",
     problems: (n: number) => problems(n),
-    toMeasure: (n: number) => `${n} to measure`,
+    toMeasure: estimates,
     notes: (n: number) => `${notes(n)} to review`,
     ready: "Ready",
     printing: (percent: number | null) => (percent === null ? "Printing" : `Printing ${percent}\u00a0%`),
@@ -64,7 +65,7 @@ export const S = {
     busy: "working",
     problem: (n: number) => problems(n),
     problemPlain: "a problem",
-    measure: "numbers to measure",
+    measure: "uses estimates",
     attention: "needs you",
     done: "done",
     sim: "simulated, nothing made",
@@ -189,11 +190,12 @@ export const S = {
     showMe: "Show me",
     showAll: "Show all parts",
     problem: (n: number, title: string) => (n === 1 ? `1 problem: ${title}` : `${problems(n)} to fix`),
-    guesses: (n: number) => (n === 1 ? "1 number is a guess" : `${n} numbers are guesses`),
-    // The first guess by name: "Camera width 67 mm is a guess".
+    guesses: (n: number) => count(n, "unverified detail", "unverified details"),
+    // The first estimate also names the dimension and current value.
     firstGuess: (label: string, value: string, n: number) =>
-      n === 1 ? `${label} ${value} is a guess` : `${label} ${value} and ${n - 1} more are guesses`,
-    measure: (n: number) => (n === 1 ? "Measure it" : "Measure them"),
+      n === 1 ? `${label} ${value} is an estimate` : `${label} ${value} and ${n - 1} more are estimates`,
+    reviewEstimates: "Review estimates",
+    prepareEstimates: "Prepare with estimates",
     prepareAnyway: "Prepare anyway",
     readyNotes: (n: number) => `${notes(n)} to review before printing`,
     readIt: "Read it",
@@ -304,9 +306,9 @@ export const S = {
     // Next to an answer that would have looked something up with web research off.
     research: {
       turnOn: "Turn on web research",
-      why: (lookup: string) => (lookup ? `Hotend would look up: ${lookup}` : "Hotend would look this up on the web."),
-      on: "Web research is on. Send your message again and Hotend will look it up.",
-      declined: "Web research stays off.",
+      why: (lookup: string) => lookup ? `Web research is optional. Hotend could look up ${lookup}` : "Web research is optional.",
+      on: "Web research is on. You can ask Hotend to check these details online.",
+      declined: "Web research stays off. You can continue with estimates.",
       asking: "Hotend is asking you in a window of its own. If you do not see it, look behind this one.",
       chooseSource: "Choose a web research source",
       settings: "Web research settings",
@@ -473,22 +475,22 @@ export const S = {
     source: "Source changed",
     checked: "Checked in CAD",
     needsCheck: "Needs review",
-    needsMeasure: "Needs measurement",
+    needsMeasure: "Uses an estimate",
     needsTest: "Check the fit",
     unmet: "Not met",
     gauge: "Try the fit gauge for this printer.",
     print: "Print evidence",
-    measure: (label: string) => `Measure ${label}`,
+    measure: (label: string) => `Review ${label}`,
     titleFor: (id: string) => `Review ${id} in Proof`,
     min: (target: string) => `At least ${target}`,
     max: (target: string) => `At most ${target}`,
     sizeSource: (name: string, value: string, source: string) => `${name} · ${value} · ${source}`,
-    count: (total: number, toMeasure: number) => `${total} ${total === 1 ? "requirement" : "requirements"}${toMeasure ? ` · ${toMeasure} to measure` : ""}`,
+    count: (total: number, toMeasure: number) => `${total} ${total === 1 ? "requirement" : "requirements"}${toMeasure ? ` · ${estimates(toMeasure)}` : ""}`,
   },
   sizes: {
     title: "Sizes",
-    groups: { measure: "To measure", choices: "Your choices", fixed: (n: number) => `Fixed · ${n}` },
-    guess: "Hotend's guess",
+    groups: { measure: "Estimates", choices: "Your choices", fixed: (n: number) => `Fixed · ${n}` },
+    guess: "Estimate",
     measured: "Measured input",
     standard: "Standard part",
     web: "From the web",
@@ -501,8 +503,10 @@ export const S = {
     calibrated: "From your printer",
     range: (min: string, max: string) => `${min} to ${max}`,
     useMeasurement: "Use my measurement",
+    updateEstimate: "Update estimate",
+    estimateDraft: (current: string) => `The model still uses ${current}. Updating an estimate rebuilds the part.`,
     change: "Change",
-    measureHelp: "Measure it and type what you read. Hotend rebuilds the part around it.",
+    measureHelp: "You can print with estimates. Fit may vary. Change a value here or enter a measurement if you have one.",
     provenTitle: "Proven by a print",
     // What to measure for a guessed size, by what the requirement behind it is about.
     // Which side of the thing: named in words and drawn on the part, never "this way across".
@@ -511,15 +515,15 @@ export const S = {
     ask: {
       inside: (part: string | null, side: string | null) =>
         side === null
-          ? `Measure the thing that goes inside ${part ? `the ${part}` : "the part"}, at its largest. Hotend adds the wall around it.`
-          : `Measure the thing that goes inside ${part ? `the ${part}` : "the part"}: ${side}, at its largest. Hotend adds the wall around it.`,
+          ? `Use the largest size of the item that goes inside ${part ? `the ${part}` : "the part"}. Hotend adds the wall around it.`
+          : `For the item inside ${part ? `the ${part}` : "the part"}, use ${side} at its widest. Hotend adds the wall around it.`,
       outside: (part: string | null, side: string | null) =>
         side === null
-          ? `Measure the space ${part ? `the ${part}` : "the part"} must fit into. Hotend keeps the outside within it.`
-          : `Measure the space ${part ? `the ${part}` : "the part"} must fit into: ${side}. Hotend keeps the outside within it.`,
+          ? `Use the available space for ${part ? `the ${part}` : "the part"}. Hotend keeps the outside within it.`
+          : `For the space around ${part ? `the ${part}` : "the part"}, use ${side}. Hotend keeps the outside within it.`,
       opening: (part: string | null) =>
-        `Measure what must pass through or sit in this opening${part ? ` of the ${part}` : ""}, at its thickest.`,
-      other: () => "Measure the real thing this size stands for, and type what you read.",
+        `Use the thickest point of the item that passes through this opening${part ? ` in the ${part}` : ""}.`,
+      other: () => "Use the best estimate you have. Only mark it as measured if you measured it.",
     },
     moreThanZero: "A measurement is more than 0.",
     notApplied: (still: string) => `Not applied: the part is still ${still}. Send it again or ask Hotend why.`,
@@ -531,7 +535,7 @@ export const S = {
      *  not a refusal; "Use my measurement" is the way through. (`param set` says the core's
      *  `hotend_core::guesses::range_refusal`.) */
     beyondGuess: (min: string, max: string, unit: string) =>
-      `Outside the range Hotend chose for this guess (${min} to ${rangeEnd(max, unit)}). Use my measurement asks Hotend to apply it and widen the range.`,
+      `The estimate range is ${min} to ${rangeEnd(max, unit)}. Ask Hotend to widen it or use your measurement.`,
     rebuildFailed: (label: string, value: string, still: string) => `${label} ${value} was not built. Still at ${still}.`,
     openComputer: "Open This computer",
     working: "Hotend is working on this",
@@ -542,7 +546,7 @@ export const S = {
     refusedLess: "Less",
     showAll: (n: number) => `Show all ${n} sizes`,
     showFewer: "Show fewer",
-    needsKey: "Add an AI key first: Hotend rebuilds the part around your measurement.",
+    needsKey: "Add an AI key to record a measurement.",
     measuredMessage: (label: string, value: string) =>
       `I measured ${label}: ${value}. Use this value and mark it as measured.`,
     none: "This model has no sizes to change.",
@@ -624,7 +628,7 @@ export const S = {
       [
         counts.problem > 0 ? problems(counts.problem) : null,
         counts.pass > 0 ? `${counts.pass} pass` : null,
-        counts.measure > 0 ? `${counts.measure} to measure` : null,
+        counts.measure > 0 ? estimates(counts.measure) : null,
         counts.note > 0 ? notes(counts.note) : null,
       ]
         .filter((part): part is string => part !== null)
@@ -632,7 +636,7 @@ export const S = {
     problems: (n: number) => problems(n),
     passNumber: (n: number) => `${n} pass`,
     rest: (measure: number, note: number) =>
-      [measure > 0 ? `${measure} to measure` : null, note > 0 ? notes(note) : null]
+      [measure > 0 ? estimates(measure) : null, note > 0 ? notes(note) : null]
         .filter((part): part is string => part !== null)
         .join(" · "),
     busy: "…",
@@ -676,9 +680,9 @@ export const S = {
         card === null ? `Fit between the ${a} and the ${b}` : `Fit between the ${a} and the ${b} (${card})`,
     },
     guess: {
-      met: "Meets the guess. Not proven until you measure it.",
+      met: "Meets the estimated size in CAD. Actual fit may vary.",
       unknown: "Hotend cannot measure this on the part.",
-      notChecked: "Not checked yet: measure it and type what you read above.",
+      notChecked: "This estimate is unverified. You can update it in Sizes.",
       fit: "Goes together as drawn. Not proven on this printer.",
     },
     unmet: {
@@ -718,11 +722,11 @@ export const S = {
     noContract: "Hotend has not written down what this part must do.",
     askContract: "Ask Hotend to add it",
     askContractText: "Write down what this product must do.",
-    tellMeasured: "Tell Hotend what you measured",
+    tellMeasured: "Add a measurement",
     tellMeasuredText: "I measured ",
     fixMessage: (sentence: string) => `Fix this: ${sentence}`,
     skipped: "Not checked",
-    status: { ok: "Passes", note: "Note", problem: "Problem", question: "To measure", skipped: "Not checked", busy: "Checking" },
+    status: { ok: "Passes", note: "Note", problem: "Problem", question: "Unverified estimate", skipped: "Not checked", busy: "Checking" },
     noRun: "Add an AI key to ask Hotend.",
     whileRun: "Hotend is working on this",
   },
@@ -837,7 +841,8 @@ export const S = {
   prepare: {
     // The core names its stand-in a "fake slicer"; the window's word is stand-in (11).
     standInName: "Hotend's stand-in slicer",
-    measureInDesign: "Measure in Design",
+    measureInDesign: "Edit estimates in Design",
+    useEstimates: "You can slice with these estimates. Actual fit may vary.",
     inspectInDesign: "Review in Design",
     plate: (n: number, of: number) => `Plate ${n} of ${of}`,
     plateButton: (n: number) => `Show plate ${n}`,
@@ -1058,10 +1063,11 @@ export const S = {
     // The guesses as the confirmation dialog lists them (`hotend_core::guesses`): a guessed
     // size with the fixed ask and the requirement's note; a question with no size behind it.
     testPiece: (label: string, part: string) => `Test piece: only the ${lowerFirst(label)} region of '${part}', not the whole part.`,
+    estimateHelp: "Measurements are optional. You can print with these estimates, but actual fit may vary.",
     guess: {
       sized: (words: string, note: string | null) =>
-        note ? `Guess: ${words}, measure the real thing it stands for, or change it in Sizes. Note: ${note}` : `Guess: ${words}, measure the real thing it stands for, or change it in Sizes`,
-      asked: (question: string) => `To measure: ${question}`,
+        note ? `Guess: ${words}, use this estimate or adjust it in Sizes. Note: ${note}` : `Guess: ${words}, use this estimate or adjust it in Sizes`,
+      asked: (question: string) => `Optional check: ${question}`,
       more: (n: number) => `Guess: and ${n} more`,
     },
     aiNote: "Hotend's note",
@@ -1118,7 +1124,7 @@ export const S = {
       measuredOnly: (label: string, measured: string) => `${label}: measured ${measured}`,
       simulated: "On the simulated printer: nothing was printed.",
       followup: (label: string, answer: string) => `${label} was ${answer.toLowerCase()}.`,
-      followupHelp: "Measure the size it rests on and use your measurement, or test its region first.",
+      followupHelp: "A measurement or a small test print can help refine the fit.",
       keepTitle: "Keep these sticking settings as proven",
       keepUnder: (printer: string, plate: string, material: string) =>
         `For ${printer}, ${plate}, ${material}. Later plans on these are never less careful than this print.`,
@@ -1150,7 +1156,7 @@ export const S = {
       fix: {
         title: "Ask the assistant for a fix",
         help: "Hotend writes one message with this report and asks for one change in the class of what went wrong. You see it before it is sent.",
-        measureFirst: "A fit here rests on a guessed size you have not measured. Measuring it, or printing its test piece, beats a guess: try that first if you can.",
+        measureFirst: "This fit uses an estimate. You can ask for a fix now or refine it with a measurement or test print.",
         ask: "Ask for a fix",
         preview: "This message goes to the assistant, and with it to your AI provider:",
         send: "Send",

@@ -32,11 +32,28 @@ original sequence. Corrections requested by the independent reviewer already hav
 their own limits and rollback policy. The core sets `review_fix: true` on these
 `agent.run` requests to prevent a nested correction.
 
-The gate also skips a retry when the agent asks for clarification or needs research
-that is off, and when the maker has asked for a diagnostic only. These text checks
+The gate skips correction for a diagnostic-only request. A question about an
+omitted dimension can still lead to a correction. Other clarifications and a
+research-off notice can suppress correction of a failed write. These text checks
 recognize question punctuation and common English phrases and cannot cover all
 languages or phrasings. A successful slice, pending proposal or snapshot in this
 message disables the correction to avoid invalidating that output.
+
+## When the assistant stops for a measurement
+
+Missing information alone should never require a reply. On an explicit request
+to design or prepare a print, Hotend can remind the assistant once to use
+adjustable estimates and explain them. The instructions apply in all languages.
+The additional fallback recognizes common English requests and may miss other
+phrasings. The same request and time limits apply. The reminder can use
+additional model calls within those limits.
+
+A design request alone gives this retry no printing tools. A slice request alone
+cannot become a queue request. After a successful slice a request to print can
+continue to a pending proposal without a second decision on the estimates.
+An explicit request to wait or avoid guesses, an incompatible printer setup or a
+conflict with a locked value needs a different response. The maker retains the
+final print confirmation.
 
 ## During correction
 

@@ -148,7 +148,7 @@ pub enum ResearchState {
     Off,
     /// On, but the person has not yet agreed that queries leave this computer.
     NeedsConsent,
-    /// The project's allowance is used up. The assistant is told to ask instead.
+    /// The project's allowance is used up. Design continues with disclosed estimates.
     BudgetUsed,
     /// Used well past the allowance: the next message gets no web tools at all.
     Stopped,
@@ -497,6 +497,10 @@ pub fn raised_cap_cost(
 /// Where the person raises a project's caps, as the notes block and the status name it.
 pub(crate) const RAISE_IN_SETTINGS: &str = "Settings (AI model, Web research)";
 
+/// Missing dimensions can remain uncertain. Keep the estimates distinct from sources.
+pub(crate) const ESTIMATE_FALLBACK: &str = "Continue with adjustable estimates for unknown sizes. \
+    Mark them `guessed` and disclose them. Keep supplied sizes fixed. Never invent sources or safety limits.";
+
 /// The fee of `searches` billed searches with a provider, in millionths of a dollar.
 fn search_fee(provider: Option<ProviderKind>, searches: u32) -> u64 {
     provider
@@ -686,8 +690,8 @@ pub fn status_with_key_state(
             ResearchState::BudgetUsed,
             format!(
                 "This project has used its web research allowance: {spent} ({} of \
-                 {searches_cap} searches, {} of {} kB of web results). The assistant does not \
-                 search any more and asks you instead. {}",
+                 {searches_cap} searches, {} of {} kB of web results). Research stops here. \
+                 Design can continue with clearly labelled estimates. {}",
                 row.searches,
                 row.result_bytes / 1024,
                 bytes_cap / 1024,
@@ -1491,10 +1495,15 @@ pub struct RecordError {
 }
 
 fn record_error<T>(code: &'static str, message: impl Into<String>) -> Result<T, RecordError> {
-    Err(RecordError {
+    let mut message = message.into();
+    if matches!(
         code,
-        message: message.into(),
-    })
+        "unknown_source" | "value_not_in_quote" | "quote_not_found" | "rejected_by_maker"
+    ) {
+        message.push(' ');
+        message.push_str(ESTIMATE_FALLBACK);
+    }
+    Err(RecordError { code, message })
 }
 
 impl From<StoreError> for RecordError {
@@ -1855,8 +1864,8 @@ pub(crate) fn record(store: &Store, project_id: &str, args: &Value) -> Result<St
                 "quote_not_found",
                 format!(
                     "Hotend holds the text of {} and this quote is not in it. Quote the \
-                     page word for word (one sentence or table row is enough), or ask the \
-                     maker for the number.",
+                     page word for word (one sentence or table row is enough). If no passage \
+                     supports this claim, leave it out.",
                     url.shown
                 ),
             );
@@ -1890,8 +1899,8 @@ pub(crate) fn record(store: &Store, project_id: &str, args: &Value) -> Result<St
         return record_error(
             "rejected_by_maker",
             format!(
-                "the maker rejected this value before (note {}). Do not use it; ask the \
-                 maker for the right number.",
+                "The maker rejected this value before (note {}). Do not reuse it, even as \
+                 an estimate.",
                 rejected.id
             ),
         );
@@ -2003,8 +2012,9 @@ pub(crate) fn record(store: &Store, project_id: &str, args: &Value) -> Result<St
     );
     if evidence == "none" {
         answer.push_str(
-            " If a fit depends on this number, read the page once with web_fetch and record \
-             it again so the quote can be checked, or ask the maker to measure.",
+            " If a fit depends on this number and web_fetch is available, read the page \
+             once and record it again to check the quote. Otherwise keep this value tagged \
+             `web`, disclose the unverified fit and continue without a measurement.",
         );
     }
     Ok(answer)
@@ -2035,8 +2045,8 @@ fn date_text(at_ms: i64) -> String {
 /// own words and this address-free block may be put into one.
 ///
 /// With the project's allowance used up (`state`), or its page reads alone (`spent`), a line
-/// says which cap ran out, tells the model not to call the web tools it covers and to ask
-/// the maker, and gives the model the place the maker raises a cap.
+/// names the exhausted budget, affected tools and where the maker can raise the cap.
+/// A single fallback covers all missing sizes, even with multiple blocked PDFs.
 pub fn notes_block(
     notes: &[ResearchNote],
     state: ResearchState,
@@ -2071,36 +2081,37 @@ pub fn notes_block(
             tail
         ));
     }
+    let evidence_lines = lines.len();
     for host in blocked {
         lines.push(format!(
-            "a page on {host} was a PDF and was not kept (its page read counted): do not \
-             fetch it again, ask the maker for the number"
+            "A PDF on {host} was not kept. Its page read counted. Do not fetch it again."
         ));
     }
-    let tell = format!("tell them {RAISE_IN_SETTINGS} raises this project's cap");
+    let settings = format!("The maker can raise this project's cap in {RAISE_IN_SETTINGS}.");
     if matches!(state, ResearchState::BudgetUsed | ResearchState::Stopped) {
         lines.push(match spent {
             Some(SpentCap::StoredResults(kb)) => format!(
-                "web research budget for this project is used up: its {kb} kB of stored web \
-                 results are full. Do not call web_search or web_fetch; ask the maker for what \
-                 is missing, and tell them {RAISE_IN_SETTINGS} raises the room for kept web \
-                 results"
+                "The project has used all {kb} kB of storage for web results. Do not call \
+                 web_search or web_fetch. The maker can raise the storage cap in {RAISE_IN_SETTINGS}."
             ),
             Some(SpentCap::Searches(cap)) => format!(
-                "web research budget for this project is used up: all {cap} of its searches \
-                 are spent. Do not call web_search or web_fetch; ask the maker for what is \
-                 missing, and {tell}"
+                "The web research budget for this project is used up because all {cap} of its \
+                 searches are spent. Do not call web_search or web_fetch. {settings}"
             ),
             _ => format!(
-                "web research budget for this project is used up. Do not call web_search or \
-                 web_fetch; ask the maker for what is missing, and {tell}"
+                "The project's web research budget is used up. Do not call web_search or \
+                 web_fetch. {settings}"
             ),
         });
     } else if let (ResearchState::On, Some(SpentCap::PageReads(cap))) = (state, spent) {
         lines.push(format!(
-            "page reads for this project are used up: all {cap} are spent, searches are \
-             left. Do not call web_fetch; ask the maker for what a page would say, and {tell}"
+            "The project has used all {cap} of its page reads. Searches remain available. \
+             Do not call web_fetch. {settings}"
         ));
+    }
+    if let Some(line) = lines[evidence_lines..].last_mut() {
+        line.push(' ');
+        line.push_str(ESTIMATE_FALLBACK);
     }
     if lines.is_empty() {
         return String::new();
@@ -2314,8 +2325,8 @@ pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNum
                 with_unit(&number_text(note.value), &note.unit)
             );
             text.push_str(if note.state == "unconfirmed" {
-                " If the number is yours or you have checked it against the real thing, \
-                 confirm it; if not, reject it and give the assistant the right one."
+                " You can leave it unconfirmed or reject it. Confirm it only if you know \
+                 it is correct."
             } else {
                 " You confirmed it."
             });
@@ -2398,11 +2409,11 @@ pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNum
             });
         } else if note.state == "unconfirmed" {
             text.push_str(
-                " Nobody has confirmed it: check it against the real thing, then confirm or \
-                 reject it.",
+                " Nobody has confirmed it. You can leave it unconfirmed or check it against \
+                 the real thing and confirm or reject it.",
             );
             if has_fit && !params.is_empty() {
-                text.push_str(" If a fit depends on it, print the fit gauge before the part.");
+                text.push_str(" If a fit depends on it, consider printing a fit gauge first.");
             }
         } else {
             text.push_str(" You confirmed it.");
@@ -2446,8 +2457,8 @@ pub fn web_numbers(notes: &[ResearchNote], result: &EngineResult) -> (Vec<WebNum
         }
         problems.push(match note.map(|n| n.state.as_str()) {
             Some("rejected") => format!(
-                "Parameter `{name}` still uses a web value you rejected (note {source}). Give \
-                 the assistant the right number."
+                "Parameter `{name}` still uses a web value you rejected (note {source}). \
+                 Replace it with a different estimate or a verified value before relying on it."
             ),
             Some(state) => format!(
                 "Parameter `{name}` is tagged as a web value, but its note {source} is \
@@ -2971,7 +2982,13 @@ mod tests {
     #[test]
     fn a_number_is_recorded_only_from_a_page_that_was_seen_and_a_quote_that_holds_it() {
         let (_tmp, store, project) = researched();
-        let code = |args: Value| record(&store, &project, &args).unwrap_err().code;
+        let code = |args: Value| {
+            let rejected = record(&store, &project, &args).unwrap_err();
+            assert!(rejected.message.contains("adjustable estimates"));
+            assert!(rejected.message.contains("`guessed`"));
+            assert!(!rejected.message.contains("ask the maker"));
+            rejected.code
+        };
         let quote = "Basket inner diameter: 58.5 mm";
 
         // A page nobody saw, an address that is not one, a number that is not in the quote,
@@ -3151,7 +3168,8 @@ mod tests {
             "{}",
             bore.text
         );
-        assert!(bore.text.ends_with("print the fit gauge before the part."));
+        assert!(bore.text.contains("leave it unconfirmed"));
+        assert!(bore.text.ends_with("consider printing a fit gauge first."));
         let number = bore.web.as_ref().unwrap();
         assert_eq!((number.built, number.value), (Some(58.5), 58.5));
         assert_eq!(number.url, PAGE);
@@ -3326,6 +3344,12 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(again.code, "rejected_by_maker");
+        assert!(
+            again
+                .message
+                .contains("Do not reuse it, even as an estimate")
+        );
+        assert!(again.message.ends_with(ESTIMATE_FALLBACK));
         assert!(again.message.contains("r1"), "{}", again.message);
         // Another unit is another value; a value the page's own text shows is still taken
         // (the quote is checked), and says so.
@@ -3553,6 +3577,10 @@ mod tests {
         let notes_of = |store: &Arc<Store>, project: &str| {
             let planned = plan(store, &on, project, "run1").unwrap();
             let notes = planned.agent["notes"].as_str().unwrap().to_owned();
+            if planned.status.spent().is_some() {
+                assert!(notes.ends_with(ESTIMATE_FALLBACK), "{notes}");
+                assert!(!notes.contains("ask the maker"), "{notes}");
+            }
             (planned.status, notes)
         };
 
@@ -3563,10 +3591,9 @@ mod tests {
         assert_eq!(status.state, ResearchState::BudgetUsed);
         assert_eq!(status.spent(), Some(SpentCap::Searches(40)));
         assert!(
-            notes.ends_with(
-                "web research budget for this project is used up: all 40 of its searches are \
-                 spent. Do not call web_search or web_fetch; ask the maker for what is missing, \
-                 and tell them Settings (AI model, Web research) raises this project's cap"
+            notes.contains(
+                "all 40 of its searches are spent. Do not call web_search or web_fetch. \
+                 The maker can raise this project's cap in Settings (AI model, Web research)."
             ),
             "{notes}"
         );
@@ -3590,11 +3617,10 @@ mod tests {
         assert_eq!(status.state, ResearchState::BudgetUsed);
         assert_eq!(status.spent(), Some(SpentCap::StoredResults(768)));
         assert!(
-            notes.ends_with(
-                "web research budget for this project is used up: its 768 kB of stored web \
-                 results are full. Do not call web_search or web_fetch; ask the maker for what \
-                 is missing, and tell them Settings (AI model, Web research) raises the room \
-                 for kept web results"
+            notes.contains(
+                "The project has used all 768 kB of storage for web results. Do not call \
+                 web_search or web_fetch. The maker can raise the storage cap in \
+                 Settings (AI model, Web research)."
             ),
             "{notes}"
         );
@@ -3621,11 +3647,10 @@ mod tests {
         assert_eq!(status.state, ResearchState::BudgetUsed);
         assert_eq!(status.spent(), Some(SpentCap::StoredResults(768)));
         assert!(
-            notes.ends_with(
-                "web research budget for this project is used up: its 768 kB of stored web \
-                 results are full. Do not call web_search or web_fetch; ask the maker for what \
-                 is missing, and tell them Settings (AI model, Web research) raises the room \
-                 for kept web results"
+            notes.contains(
+                "The project has used all 768 kB of storage for web results. Do not call \
+                 web_search or web_fetch. The maker can raise the storage cap in \
+                 Settings (AI model, Web research)."
             ),
             "{notes}"
         );
@@ -3654,7 +3679,7 @@ mod tests {
         assert_eq!(status.state, ResearchState::Stopped);
         assert_eq!(status.spent(), Some(SpentCap::StoredResults(768)));
         assert!(
-            notes.contains("768 kB of stored web results are full"),
+            notes.contains("used all 768 kB of storage for web results"),
             "{notes}"
         );
         assert!(
@@ -3673,10 +3698,10 @@ mod tests {
         assert!(status.search && !status.fetch);
         assert_eq!(status.spent(), Some(SpentCap::PageReads(30)));
         assert!(
-            notes.ends_with(
-                "page reads for this project are used up: all 30 are spent, searches are left. \
-                 Do not call web_fetch; ask the maker for what a page would say, and tell them \
-                 Settings (AI model, Web research) raises this project's cap"
+            notes.contains(
+                "The project has used all 30 of its page reads. Searches remain available. \
+                 Do not call web_fetch. The maker can raise this project's cap in \
+                 Settings (AI model, Web research)."
             ),
             "{notes}"
         );
@@ -3730,8 +3755,8 @@ mod tests {
         let notes = second.agent["notes"].as_str().unwrap();
         assert!(
             notes.contains(
-                "budget for this project is used up: all 40 of its searches are spent. Do not \
-                 call web_search or web_fetch"
+                "budget for this project is used up because all 40 of its searches are spent. \
+                 Do not call web_search or web_fetch"
             ),
             "{notes}"
         );
@@ -4139,6 +4164,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("no page"), "{text}");
+        assert!(text.contains("leave it unconfirmed"), "{text}");
         assert_eq!(unconfirmed_in_use(&notes, &version).len(), 1);
         // The model is not handed it back as a value found on the web.
         assert_eq!(notes_block(&notes, ResearchState::On, None, &[]), "");
@@ -4295,7 +4321,8 @@ mod tests {
                 // maker's message, once. Here it holds the line on the allowance.
                 let notes = planned.agent["notes"].as_str().unwrap();
                 assert_eq!(notes.lines().count(), 2, "{notes}");
-                assert!(notes.ends_with("raises this project's cap"), "{notes}");
+                assert!(notes.contains("raise this project's cap"), "{notes}");
+                assert!(notes.ends_with(ESTIMATE_FALLBACK), "{notes}");
                 first["notes"] = json!(notes);
             }
             assert_eq!(planned.agent, first, "{what}");

@@ -147,7 +147,7 @@ export function designVerdict(input: VerdictInput): Verdict | null {
     };
   }
   if (input.rebuildError) {
-    // The size is not what failed: the computer or the core is. The row under "To measure"
+    // The size is not what failed: the computer or the core is. The row under "Estimates"
     // says what and what to do.
     const { unit, still } = input.rebuildError;
     return {
@@ -189,18 +189,18 @@ export function designVerdict(input: VerdictInput): Verdict | null {
       about: "problem",
     };
   }
-  if (kind === "measure") {
-    // The first guess by name: the one a requirement rests on first.
+  if (kind === "measure" && proof.incomplete.length === 0 && proof.shown > 0) {
+    // Preparation keeps the saved estimates. Editing one is always optional.
     const first = proof.guesses[0];
     return {
       icon: "question",
       sentence: first?.value ? S.verdict.firstGuess(first.label, first.value, proof.toMeasure) : S.verdict.guesses(proof.toMeasure),
-      primary: { label: S.verdict.measure(proof.toMeasure), action: { do: "measure" } },
-      quiet: { label: S.verdict.prepareAnyway, action: { do: "go", stage: "prepare" } },
+      primary: { label: S.verdict.prepareEstimates, action: { do: "go", stage: "prepare" } },
+      quiet: { label: S.verdict.reviewEstimates, action: { do: "measure" } },
       about: "measure",
     };
   }
-  if (kind === "notes") {
+  if (kind === "notes" || kind === "measure") {
     if (proof.shown === 0) return { icon: "note", sentence: S.proof.noChecks, about: "note" };
     const incomplete = proof.incomplete[0];
     if (incomplete) {
@@ -280,7 +280,7 @@ export function prepareAdvice(proof: Proof) {
   return measurementAdvice(proof);
 }
 
-/** Design's Measure action always targets a guess, even with a fit note in Prepare. */
+/** Design's review action always targets an estimate, even with a fit note in Prepare. */
 export function measurementAdvice(proof: Proof) {
   const first = proof.guesses[0];
   if (!first) return null;

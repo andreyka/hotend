@@ -257,7 +257,7 @@ pub fn web_number_lines(number: &WebNumber, indent: &str) -> String {
         ));
     } else if number.state == "unconfirmed" {
         line(format!(
-            "after checking it against the real thing: `hotend research confirm {0}` or \
+            "optional after checking it against the real thing: `hotend research confirm {0}` or \
              `hotend research reject {0}`",
             number.note
         ));
@@ -770,7 +770,7 @@ pub async fn run(command: ResearchCommand, data_dir: Option<PathBuf>) -> Result<
             }
             if notes.iter().any(|note| note.state == "unconfirmed") {
                 println!(
-                    "check an unconfirmed number against the real thing, then `hotend research \
+                    "optional after checking a web value: `hotend research \
                      confirm <id>` or `hotend research reject <id>`"
                 );
             }

@@ -353,17 +353,16 @@ def test_a_flexible_part_prints_only_on_the_main_nozzle(jobs):
     assert check["data"]["main_nozzle_id"] == 1 and check["data"]["provenance"] == "guessed"
 
 
-def test_a_build_fitted_to_a_reference_file_asks_about_its_guesses_by_itself(jobs):
-    """No contract, no hand-written note: the result of a build around a reference file
-    asks whether the file is the real thing at its real size, and whether the guessed
-    room suits it."""
+def test_a_reference_build_uses_the_file_size_and_offers_optional_fit_checks(jobs):
+    """Use the file scale and disclose the estimated gap even without a contract."""
     result = ok(jobs["basket"])
     questions = result["questions"]
     assert all(set(question) == QUESTION_KEYS for question in questions)
     assert [question["requirement"] for question in questions] == ["reference_figure", "pocket_1"]
     size = " x ".join(f"{value:.1f}" for value in result["references"][0]["size"])
     assert "figure.stl" in questions[0]["text"] and size in questions[0]["text"]
-    assert "caliper" in questions[0]["text"]
+    assert "Hotend uses this size. An optional caliper check" in questions[0]["text"]
+    assert "optional ring gauge" in questions[1]["text"]
     assert "cradle" in questions[1]["text"] and "ring gauge" in questions[1]["text"]
     gap = result["references"][0]["pockets"][0]["gap"]
     assert f"{gap:.2f} mm per side" in questions[1]["text"]

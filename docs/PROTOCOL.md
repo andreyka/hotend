@@ -1129,7 +1129,7 @@ checkable promise. It is a pydantic model in `hotend_fit.contract` (`parse_contr
 ```
 
 Every number has a provenance (`measured`, `standard`, `calibrated`, `guessed`, `style`). A
-requirement whose numbers are `guessed` is shown to the user as a question before the first print.
+requirement whose numbers are `guessed` appears as an optional check in print review.
 
 Requirement kinds (`kind` selects the fields; unknown keys are rejected): `cavity_min` and
 `outer_max` (`part`, `size` [x, y, z]),
@@ -1161,13 +1161,12 @@ Every requirement has `id` (unique, `[a-z][a-z0-9_]{0,31}`), `provenance`, and
 optionally `params` (names of the model's PARAMS its numbers come from) and `note`. Parts named
 by a requirement must be listed in `parts`.
 
-`open_questions(contract, param_specs, params)` returns what to ask the user: every requirement
+`open_questions(contract, param_specs, params)` lists assumptions for review. It includes every requirement
 tagged `guessed`, and every requirement that names a parameter whose PARAMS provenance is
 `guessed` (or that the model does not define), in the contract's order; a requirement's `note`
 is the assistant's free text and ends the question as "Note: <note>" (never as what to
 measure). Then every guessed parameter that no requirement lists, in the order of PARAMS, with
-the id `param_<name>` and the text "<label> <value> <unit> is Hotend's guess. Measure the real
-thing it stands for, or change it in Sizes." (the value the version was built with; degrees
+the id `param_<name>` and the text "<label> <value> <unit> is Hotend's guess. Use this estimate or adjust it in Sizes." (the value the version was built with; degrees
 as "°", no unit word for a `count` or a `ratio`; `deg` is only the stored unit's name). Each
 question has `requirement`, `text` and `guessed_params`.
 
@@ -2610,7 +2609,7 @@ product options of section 3.2: the `contract` check, overhangs judged in the or
 part will be printed in, and joints drawn without a feature card reported by `fit_pairs`.
 `contract` is also a name `run_checks` accepts. When the engine result carries `questions`
 (requirements of the contract that rest on a guess, what is not verified about a device), the
-result text ends with `questions for the user (N; ask them, do not answer them yourself):`, N
+result text ends with `optional fit checks (N). Disclose estimates and continue without waiting for answers.`, N
 being all of them, and one line `- [<requirement>] <text>` per question: first those a fit
 depends on (of a bought device or a reference file, whether the contract's rows are in the
 result or not; of `fit`, `reference_fit`, `cavity_min`, `cylinder_min`, `keepout_box`,
@@ -2677,6 +2676,23 @@ must keep their original digest. A later maker message can resolve guesses. New
 `design.json` records (schema 1) include the parent, run, status, parameter values and
 sources, selected requirement fields and parsed instructions when applicable. The core
 uses the immutable engine result for validation, so older versions need no migration.
+
+#### Defaults and optional refinements
+
+The maker can start with a purpose alone. The designer supplies a specification,
+respects supplied constraints and prior answers, and looks up relevant components.
+Use web evidence only when enabled and available. Unknown inputs and dependent
+requirements stay `guessed`. The designer explains the key values, uncertainty
+and optional edits. Proceeding with a guess never confirms it.
+
+A live design run can retry a premature request for measurements once within the
+same turn and time limits. The retry uses fixed feedback. It is restricted to a
+recognizable request for work and never grants additional print authority. Advice,
+explicit requests to wait and contradictory constraints must be respected.
+Review considers plausible estimates acceptable and checks the model against them.
+The stored `questions` list remains available for optional verification.
+A requested print may proceed to a pending proposal with unanswered checks.
+Real build errors, machine compatibility and explicit print confirmation still apply.
 
 #### Planning a design
 
@@ -2826,10 +2842,10 @@ order. The agent never sends them; a script whose count differs is refused.
 Two scripts are shipped. `builtin:cable_box_demo` (one message) designs
 `python/tests/models/cable_box.py`: it lists the cards, writes a version whose wall is too
 thin, reads the failed `min_wall` check, writes the fixed version, renders an outside view and
-a section, and ends with a summary whose last sentence is the first question for the user.
+a section, and ends by explaining the defaults and optional size edits.
 `builtin:cable_box_print_demo` (four messages) begins with the same five turns and goes on:
-the user answers that question and the contract and parameters follow (`measured`), a second
-question is asked and answered, the agent measures the cable slot, slices (`slice` with the
+the user volunteers two measurements and the contract and parameters follow (`measured`).
+The agent measures the cable slot, slices (`slice` with the
 profile `demo-0.20mm`), turns the flat top of the slot into a roof because the plate summary
 says it needs support, slices again, suggests printing the fit gauge first and, when the user
 asks for it, calls `propose_print`. It needs a slicer for the two `slice` calls (the tests and
@@ -5209,7 +5225,7 @@ at most, the rest counted), lists the version's guesses as the dialog and `hoten
 review` do (`PrintReview.guesses`, `hotend_core::guesses`, the window's own list of guesses
 entry for entry): "Guess: <label> <value> <unit>, measure the real thing it stands for, or
 change it in Sizes", then ". Note: <note>" when the requirement has a note, for a guessed
-size; "To measure: <question>" for an open question with no size behind it (its `value` is
+size; "Optional check: <question>" for an open question with no size behind it (its `value` is
 `null`). The full list keeps the engine's order: those a requirement or a device rests on
 first, then the guessed sizes no requirement lists. Six or fewer are shown whole, in that
 order. A longer list gets six lines, picked by one rule in the core

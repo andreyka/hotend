@@ -201,7 +201,7 @@ def test_the_real_engine_says_what_the_recorded_answers_say(tmp_path: Path) -> N
                 if _not_checkable(check):
                     mark = "NOT CHECKABLE"
                 assert f"- {mark} {check['id']}" in text and check["message"][:100] in text
-        assert f"questions for the user ({len(result['questions'])};" in text
+        assert f"optional fit checks ({len(result['questions'])})" in text
         for question in result["questions"]:
             assert f"- [{question['requirement']}] {question['text']}" in text
 

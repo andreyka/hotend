@@ -24,8 +24,9 @@ Checks on the exact geometry decide whether the result is a valid solid that fit
 printer, with fits taken from your printer's calibration. A vendor slicer turns it into a
 print job. You, never the AI, confirm the print.
 
-Physical fit depends on the measurements, material, printer and orientation. Confirm
-critical dimensions on the object and test a mating feature before printing the whole part.
+Start with a description. Sizes and specifications are optional. Hotend can build
+with adjustable estimates. Actual fit depends on the object, material, printer
+and orientation. A small test piece can help check a critical interface.
 
 ## What makes it different
 
@@ -80,6 +81,25 @@ requirements check. None passed every step through a pending print proposal. You
 [inspect the solids and download STEP files](https://hotend.dev/benchmarks/gallery/)
 or [download the per-case results](https://hotend.dev/benchmarks/results.json).
 The separate geometry trials on that page use hand-authored parts.
+
+## Start with an idea
+
+Try “Make me a clip for my charging cable.” You can leave the diameter, style
+and other design decisions to Hotend. It can start with an estimated 6 mm
+diameter, check the modeled opening and explain how a thicker cable might fit.
+Add a measurement or preference whenever you like.
+
+- **Use the estimates.** Choose **Prepare with estimates** or ask Hotend to prepare
+  a print. The print review keeps the uncertain sizes visible. You still decide
+  whether to start the printer.
+- **Change an estimate.** Edit it in **Sizes**. This rebuilds the design locally
+  and keeps the value labeled as estimated. No AI key is needed for the edit.
+- **Supply a measurement.** Tell Hotend the actual diameter, for example
+  “My cable measures 7.5 mm.” Hotend can rebuild around that measurement.
+
+Estimated dimensions can be wrong. A small test piece can help check an uncertain
+fit before using more filament. Failed geometry checks, incompatible printer
+settings and final print confirmation still apply.
 
 ## Working with measurements
 
@@ -152,7 +172,7 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   the window asks for a report of it, prefilled with what the printer said; the printer's word
   is a hint, and the report is yours.
 - Guesses named at the decision to print: a size or an opening that rests on a guess is
-  listed in the print review and the confirmation, with what to measure. Nothing is blocked.
+  listed in the print review and the confirmation. Estimates are advisory.
 - Devices of your own: a device you own can be described in a file in the `devices` folder
   of Hotend's data folder. Hotend checks the file before it is used.
 - What a product is for, the use contract: a script says what kind of thing the product is

@@ -83,7 +83,7 @@ async fn a_case_for_a_shipped_device_goes_through_the_core_to_plates_files_and_g
         told.starts_with("status: ok\nversion: 1 created and now current\n"),
         "{told}"
     );
-    assert!(told.contains("questions for the user ("), "{told}");
+    assert!(told.contains("optional fit checks ("), "{told}");
     assert!(told.contains("reference_fit: Not fully proven"), "{told}");
 
     // The stored version has the device, as the window reads it.

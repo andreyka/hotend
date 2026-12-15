@@ -161,7 +161,7 @@ describe("a size change and the problems of the part (the change was blamed for 
   it("offers to undo the change only when the change made the problem", async () => {
     // The recorded v2 meets its inside size: no problem, its guesses to measure.
     const base = await input();
-    expect(designVerdict(base)?.primary?.label).toBe("Measure them");
+    expect(designVerdict(base)?.primary?.label).toBe("Prepare with estimates");
     // A v2 whose box is too small inside.
     const small: EngineResult = {
       ...v2.result,

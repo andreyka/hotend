@@ -8,8 +8,8 @@
    "requests": 5,
    "tool_calls": 5,
    "input_tokens": 250,
-   "output_tokens": 2535,
-   "text": "Here is what I will make.\n\n- A box that hides a power strip, open at the top, with a slot in both end walls for the cables.\n- A lid that snaps on and is locked with one M3 screw in a corner.\n\nNumbers and where they come from:\n- Inside 120 x 60 mm, 40 mm high: guessed. I do not know your power strip yet.\n- Cable slot 12 mm: guessed.\n- Wall thickness: style.\n- M3 screw: standard.\n- Every clearance of the snap lid and the screw: from your printer's calibration.\n\nYou asked to see it first, so I will start with these sizes and make them sliders. First I am checking which fit features are available.\n\nThe lid will use the snap-lid feature and the screw the screw-boss feature, so both halves of each joint come from one definition. Writing the first version.\n\nIt builds, but the min_wall check failed: behind the groove that the lid snaps into, the wall is thinner than the 0.8 mm your printer needs. A 1 mm wall is too thin for this lid. I am making the wall 2 mm and limiting its slider to 1.6 to 3 mm.\n\nAll error checks pass now. Looking at the result, outside and cut open.\n\nYour cable box is ready to look at: a box with 120 x 60 mm of room inside, 40 mm high, with 2 mm walls, a cable slot at both ends and a lid that snaps on and takes one M3 screw.\n\nChecked: both parts are valid solids, fit the printer, have no wall under 0.8 mm and do not collide, and every clearance of the snap lid and the screw is drawn as your printer's calibration asks. One warning: the flat top of each cable slot hangs over and would need a little support. I will deal with that when we come to printing.\n\nNot settled: the inside size and the cable slot are my guesses. The check confirms that a 120 x 60 x 36 mm block goes in as built (the screw sits in a post outside the inside), but that only proves my guess, not your power strip. Your printer's fits have not been measured either.\n\nSo I have three questions for you, one at a time. The first: how long, how wide and how high is your power strip with the plugs in? A ruler is enough. The cable slot and the lid's snap fit come after that, before the first print.",
+   "output_tokens": 2514,
+   "text": "Here is what I will make.\n\n- A box that hides a power strip, open at the top, with a slot in both end walls for the cables.\n- A lid that snaps on and is locked with one M3 screw in a corner.\n\nNumbers and where they come from:\n- Inside 120 x 60 mm, 40 mm high: guessed. I do not know your power strip yet.\n- Cable slot 12 mm: guessed.\n- Wall thickness: style.\n- M3 screw: standard.\n- Every clearance of the snap lid and the screw: from your printer's calibration.\n\nYou asked to see it first, so I will start with these sizes and make them sliders. First I am checking which fit features are available.\n\nThe lid will use the snap-lid feature and the screw the screw-boss feature, so both halves of each joint come from one definition. Writing the first version.\n\nIt builds, but the min_wall check failed: behind the groove that the lid snaps into, the wall is thinner than the 0.8 mm your printer needs. A 1 mm wall is too thin for this lid. I am making the wall 2 mm and limiting its slider to 1.6 to 3 mm.\n\nAll error checks pass now. Looking at the result, outside and cut open.\n\nYour cable box is ready to look at: a box with 120 x 60 mm of room inside, 40 mm high, with 2 mm walls, a cable slot at both ends and a lid that snaps on and takes one M3 screw.\n\nChecked: both parts are valid solids, fit the printer, have no wall under 0.8 mm and do not collide, and every clearance of the snap lid and the screw is drawn as your printer's calibration asks. One warning: the flat top of each cable slot hangs over and would need a little support. I will deal with that when we come to printing.\n\nNot settled: the inside size and the cable slot are my guesses. The check confirms that a 120 x 60 x 36 mm block goes in as built (the screw sits in a post outside the inside), but that only proves my guess, not your power strip. Your printer's fits have not been measured either.\n\nYou can use these estimates as drawn. A longer strip or thicker cable may need more space. You can adjust the box and slot in Sizes before the first print.",
    "tools": [
     [
      "list_cards",
@@ -31,7 +31,10 @@
      "render_views",
      "ok"
     ]
-   ]
+   ],
+   "review": null,
+   "elapsed_ms": 16873,
+   "answer_cut": false
   },
   {
    "message": "It is 180 mm long, 50 mm wide and 35 mm high with the plugs in.",
@@ -40,14 +43,17 @@
    "requests": 2,
    "tool_calls": 1,
    "input_tokens": 100,
-   "output_tokens": 1216,
-   "text": "Thank you. I am sizing the box around a 180 x 50 x 35 mm power strip: 184 x 54 mm inside, so the strip has 2 mm of room all round, and 46 mm high, so it stays below the lid's rails, which hang 8 mm into the box. These three sizes and the contract now carry your measurement instead of my guess.\n\nIt builds, and the contract check now confirms that a 180 x 50 x 35 mm block goes into the box. Two questions are left. The next one: how thick is the thickest cable that has to pass through the slot? Measure it at its widest point, with a ruler or calipers. The slot is 12 mm wide and 12 mm high now, which is my guess.",
+   "output_tokens": 1189,
+   "text": "Thank you. I am sizing the box around a 180 x 50 x 35 mm power strip: 184 x 54 mm inside, so the strip has 2 mm of room all round, and 46 mm high, so it stays below the lid's rails, which hang 8 mm into the box. These three sizes and the contract now carry your measurement instead of my guess.\n\nIt builds, and the contract check now confirms that a 180 x 50 x 35 mm block goes into the box. The 12 mm square cable slot is my guess. Use it as drawn or adjust the slot in Sizes for a thicker cable.",
    "tools": [
     [
      "write_model_code",
      "ok"
     ]
-   ]
+   ],
+   "review": null,
+   "elapsed_ms": 5907,
+   "answer_cut": false
   },
   {
    "message": "The thickest cable is 9 mm, so a 12 mm slot is fine. Please slice it so I can see how long it prints.",
@@ -56,8 +62,8 @@
    "requests": 5,
    "tool_calls": 6,
    "input_tokens": 250,
-   "output_tokens": 2791,
-   "text": "Good: a 9 mm cable has room in a 12 mm slot, so the slot stays as it is. I am marking it as measured and noting your 9 mm in the contract.\n\nOne question is left, about the lid's snap fit; I will come to it after the slice. The contract check cannot measure a slot (it reports that requirement as not checkable, which proves nothing), so I am measuring it myself: how far the nearest wall of the slot is from the centre of a 9 mm cable lying in it. Then I am slicing with the 0.20 mm demo profile.\n\nThe cable passes: the nearest wall is 4.5 mm from its centre, which is its radius, so it rests on the bottom of the slot and nothing else touches it.\n\nThe plate summary shows one thing to fix before printing: the box prints as modelled, and the flat top of each cable slot would need support. I am giving the slot a pointed top, like a roof, steeper than 45 degrees, so it prints without support. The slot stays 12 mm wide and 12 mm high at its peak.\n\nThe overhang warning is gone. The slot changed shape, so I am measuring it again, and slicing again.\n\nThe 9 mm cable still passes under the roof, and nothing on the plate needs support now: the box prints as modelled and the lid is turned upside down, flat on the bed. Both fit on one plate. The slice says about 1 hour 24 minutes and 43 g of filament, but it comes from Hotend's stand-in slicer with an untuned demo profile: take it as a rough estimate, and slice again with your real slicer before you print anything.\n\nOne thing I cannot design away: printed flat, the lid's snap rails stand upright, across the layers, which is their weaker direction. Push the lid on gently.\n\nThat leaves my last question, and it is about your printer, not the box. Nobody has measured how a snap fit comes out on it, so its fit numbers are still guesses: on a printer at the tight end the lid could bind, at the loose end it would not hold. Before the whole box, I suggest printing the fit gauge: four small pieces, a short piece of the snap joint and the screw boss with its plate. You export it from Hotend (`hotend gauge` on the command line) and record what you measure with calipers (`hotend calibrate`); then I rebuild the box so that its clearances follow your printer. Would you like to print the gauge first, or shall I queue the box for your review as it is?",
+   "output_tokens": 2748,
+   "text": "Good: a 9 mm cable has room in a 12 mm slot, so the slot stays as it is. I am marking it as measured and noting your 9 mm in the contract.\n\nThe snap fit is still an estimate. The contract check cannot measure a slot (it reports that requirement as not checkable, which proves nothing), so I am measuring it myself: how far the nearest wall of the slot is from the centre of a 9 mm cable lying in it. Then I am slicing with the 0.20 mm demo profile.\n\nThe cable passes: the nearest wall is 4.5 mm from its centre, which is its radius, so it rests on the bottom of the slot and nothing else touches it.\n\nThe plate summary shows one thing to fix before printing: the box prints as modelled, and the flat top of each cable slot would need support. I am giving the slot a pointed top, like a roof, steeper than 45 degrees, so it prints without support. The slot stays 12 mm wide and 12 mm high at its peak.\n\nThe overhang warning is gone. The slot changed shape, so I am measuring it again, and slicing again.\n\nThe 9 mm cable still passes under the roof, and nothing on the plate needs support now: the box prints as modelled and the lid is turned upside down, flat on the bed. Both fit on one plate. The slice says about 1 hour 24 minutes and 43 g of filament, but it comes from Hotend's stand-in slicer with an untuned demo profile: take it as a rough estimate, and slice again with your real slicer before you print anything.\n\nOne thing I cannot design away: printed flat, the lid's snap rails stand upright, across the layers, which is their weaker direction. Push the lid on gently.\n\nThe printer is uncalibrated, so the snap fit numbers are still guesses: on a printer at the tight end the lid could bind, at the loose end it would not hold. Before the whole box, I suggest printing the fit gauge: four small pieces, a short piece of the snap joint and the screw boss with its plate. You export it from Hotend (`hotend gauge` on the command line) and record what you measure with calipers (`hotend calibrate`); then I rebuild the box so that its clearances follow your printer. You can also keep the current estimates and skip the gauge.",
    "tools": [
     [
      "write_model_code",
@@ -83,7 +89,10 @@
      "slice",
      "ok"
     ]
-   ]
+   ],
+   "review": null,
+   "elapsed_ms": 35117,
+   "answer_cut": false
   },
   {
    "message": "I will print the gauge first. Queue the box for my review anyway.",
@@ -99,7 +108,10 @@
      "propose_print",
      "ok"
     ]
-   ]
+   ],
+   "review": null,
+   "elapsed_ms": 1607,
+   "answer_cut": false
   }
  ],
  "first": {
@@ -231,7 +243,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "slide",
+     "nominal": 60.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -241,7 +260,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "snap",
+     "nominal": 60.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -251,7 +277,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "snug",
+     "nominal": 60.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -261,7 +294,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "loose",
+     "nominal": 30.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -271,7 +311,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "slide",
+     "nominal": 120.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -281,7 +328,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "slide",
+     "nominal": 60.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -291,7 +345,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "snap",
+     "nominal": 60.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -301,7 +362,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "snug",
+     "nominal": 60.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -311,7 +379,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "loose",
+     "nominal": 30.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -321,7 +396,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "slide",
+     "nominal": 120.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -331,7 +413,14 @@
     "data": {
      "kind": "pair",
      "card": "screw_boss",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "screw_boss_1",
+     "fit_class": "thread_tap",
+     "nominal": 3.0,
+     "parts": [
+      "box",
+      null
+     ]
     }
    },
    {
@@ -341,7 +430,14 @@
     "data": {
      "kind": "pair",
      "card": "screw_boss",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "screw_boss_1",
+     "fit_class": "thread_free",
+     "nominal": 3.0,
+     "parts": [
+      null,
+      "lid"
+     ]
     }
    },
    {
@@ -350,7 +446,12 @@
     "part": null,
     "data": {
      "kind": "joint",
-     "card": "snap_lid"
+     "card": "snap_lid",
+     "instance": "snap_lid_1",
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -359,7 +460,12 @@
     "part": null,
     "data": {
      "kind": "joint",
-     "card": "screw_boss"
+     "card": "screw_boss",
+     "instance": "screw_boss_1",
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -384,7 +490,11 @@
       120.0,
       60.0,
       36.0
-     ]
+     ],
+     "parts": [
+      "box"
+     ],
+     "target_sha256": "c92ced5b107915323a2ff178e89b918e8f7c3bcac215249971e4fbf41127a521"
     }
    },
    {
@@ -396,7 +506,11 @@
      "requirement": "cables_pass",
      "requirement_kind": "dimension",
      "provenance": "guessed",
-     "met": null
+     "met": null,
+     "parts": [
+      "box"
+     ],
+     "target_sha256": "59ad08fe912c573e6b3084558fb8de45afa873d054ed6ac062ac80fbec188543"
     }
    },
    {
@@ -408,7 +522,13 @@
      "requirement": "lid_snaps",
      "requirement_kind": "fit",
      "provenance": "guessed",
-     "met": true
+     "met": true,
+     "fit_class": "snap",
+     "parts": [
+      "box",
+      "lid"
+     ],
+     "target_sha256": "30178ea75ca0489a71f799ef2582b431e907190b8d90c8e6a8ad04d64a074575"
     }
    },
    {
@@ -420,7 +540,13 @@
      "requirement": "lid_screwed",
      "requirement_kind": "fit",
      "provenance": "standard",
-     "met": true
+     "met": true,
+     "fit_class": "thread_tap",
+     "parts": [
+      "box",
+      "lid"
+     ],
+     "target_sha256": "d85bd659ce9a2cbe544a22f20a6c4b7262adb64cc23a1a0d9e983c0f0b2476e5"
     }
    },
    {
@@ -432,7 +558,11 @@
      "requirement": "walls_print",
      "requirement_kind": "wall_min",
      "provenance": "style",
-     "met": true
+     "met": true,
+     "parts": [
+      "box"
+     ],
+     "target_sha256": "c4b0456fc4310ac7a127bec1062e6f0248edbd5a5ba5353b0dda4f1df62472a8"
     }
    },
    {
@@ -445,7 +575,7 @@
   "questions": [
    {
     "requirement": "holds_power_strip",
-    "text": "The space inside 'box' of at least 120 x 60 x 36 mm depends on a value that was guessed (Inside width, Inside depth). Please measure it.",
+    "text": "The space inside 'box' of at least 120 x 60 x 36 mm depends on a value that was guessed (Inside width, Inside depth). You can use this estimate or refine it.",
     "guessed_params": [
      "width",
      "depth"
@@ -453,20 +583,34 @@
    },
    {
     "requirement": "cables_pass",
-    "text": "Cable slot width of 'box' (12 mm) depends on a value that was guessed (Cable slot). Please measure it.",
+    "text": "Cable slot width of 'box' (12 mm) depends on a value that was guessed (Cable slot). You can use this estimate or refine it.",
     "guessed_params": [
      "cable"
     ]
    },
    {
     "requirement": "lid_snaps",
-    "text": "Nobody has measured the snap fit (snap lid) between 'box' and 'lid' on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.",
+    "text": "Nobody has measured the snap fit (snap lid) between 'box' and 'lid' on this printer yet. An optional fit gauge can test how tight it feels.",
     "guessed_params": []
    }
   ],
   "plate": null,
   "print_jobs": [],
-  "components": []
+  "components": [],
+  "things": {},
+  "verified_things": {},
+  "claims": [
+   "holds_strip",
+   "cables_pass",
+   "lid_stays",
+   "lid_locks"
+  ],
+  "holes": null,
+  "geometry": {
+   "probe": "snap_box",
+   "passed": true,
+   "why": "9 mm cable passage with the lid fitted"
+  }
  },
  "final": {
   "status": "ok",
@@ -597,7 +741,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "slide",
+     "nominal": 54.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -607,7 +758,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "snap",
+     "nominal": 54.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -617,7 +775,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "snug",
+     "nominal": 54.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -627,7 +792,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "loose",
+     "nominal": 46.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -637,7 +809,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "slide",
+     "nominal": 184.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -647,7 +826,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "slide",
+     "nominal": 54.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -657,7 +843,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "snap",
+     "nominal": 54.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -667,7 +860,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "snug",
+     "nominal": 54.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -677,7 +877,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "loose",
+     "nominal": 46.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -687,7 +894,14 @@
     "data": {
      "kind": "pair",
      "card": "snap_lid",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "snap_lid_1",
+     "fit_class": "slide",
+     "nominal": 184.0,
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -697,7 +911,14 @@
     "data": {
      "kind": "pair",
      "card": "screw_boss",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "screw_boss_1",
+     "fit_class": "thread_tap",
+     "nominal": 3.0,
+     "parts": [
+      "box",
+      null
+     ]
     }
    },
    {
@@ -707,7 +928,14 @@
     "data": {
      "kind": "pair",
      "card": "screw_boss",
-     "provenance": "guessed"
+     "provenance": "guessed",
+     "instance": "screw_boss_1",
+     "fit_class": "thread_free",
+     "nominal": 3.0,
+     "parts": [
+      null,
+      "lid"
+     ]
     }
    },
    {
@@ -716,7 +944,12 @@
     "part": null,
     "data": {
      "kind": "joint",
-     "card": "snap_lid"
+     "card": "snap_lid",
+     "instance": "snap_lid_1",
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -725,7 +958,12 @@
     "part": null,
     "data": {
      "kind": "joint",
-     "card": "screw_boss"
+     "card": "screw_boss",
+     "instance": "screw_boss_1",
+     "parts": [
+      "box",
+      "lid"
+     ]
     }
    },
    {
@@ -750,7 +988,11 @@
       180.0,
       50.0,
       35.0
-     ]
+     ],
+     "parts": [
+      "box"
+     ],
+     "target_sha256": "4289baeccde18fc6c983d22e1d28c130c756116b9bf6c2da8818fe3644a80fa1"
     }
    },
    {
@@ -762,7 +1004,11 @@
      "requirement": "cables_pass",
      "requirement_kind": "dimension",
      "provenance": "measured",
-     "met": null
+     "met": null,
+     "parts": [
+      "box"
+     ],
+     "target_sha256": "59ad08fe912c573e6b3084558fb8de45afa873d054ed6ac062ac80fbec188543"
     }
    },
    {
@@ -774,7 +1020,13 @@
      "requirement": "lid_snaps",
      "requirement_kind": "fit",
      "provenance": "guessed",
-     "met": true
+     "met": true,
+     "fit_class": "snap",
+     "parts": [
+      "box",
+      "lid"
+     ],
+     "target_sha256": "30178ea75ca0489a71f799ef2582b431e907190b8d90c8e6a8ad04d64a074575"
     }
    },
    {
@@ -786,7 +1038,13 @@
      "requirement": "lid_screwed",
      "requirement_kind": "fit",
      "provenance": "standard",
-     "met": true
+     "met": true,
+     "fit_class": "thread_tap",
+     "parts": [
+      "box",
+      "lid"
+     ],
+     "target_sha256": "d85bd659ce9a2cbe544a22f20a6c4b7262adb64cc23a1a0d9e983c0f0b2476e5"
     }
    },
    {
@@ -798,7 +1056,11 @@
      "requirement": "walls_print",
      "requirement_kind": "wall_min",
      "provenance": "style",
-     "met": true
+     "met": true,
+     "parts": [
+      "box"
+     ],
+     "target_sha256": "c4b0456fc4310ac7a127bec1062e6f0248edbd5a5ba5353b0dda4f1df62472a8"
     }
    },
    {
@@ -811,13 +1073,17 @@
   "questions": [
    {
     "requirement": "lid_snaps",
-    "text": "Nobody has measured the snap fit (snap lid) between 'box' and 'lid' on this printer yet. Print the fit gauge and say whether it works, is too tight or too loose.",
+    "text": "Nobody has measured the snap fit (snap lid) between 'box' and 'lid' on this printer yet. An optional fit gauge can test how tight it feels.",
     "guessed_params": []
    }
   ],
   "plate": {
    "version": 5,
    "plates": 1,
+   "placed": [
+    "box",
+    "lid"
+   ],
    "unplaced": [],
    "checks": [
     {
@@ -842,7 +1108,9 @@
      "id": "plate_fit",
      "status": "pass",
      "part": "box",
-     "data": {}
+     "data": {
+      "placed": 1
+     }
     },
     {
      "id": "overhangs",
@@ -866,7 +1134,9 @@
      "id": "plate_fit",
      "status": "pass",
      "part": "lid",
-     "data": {}
+     "data": {
+      "placed": 1
+     }
     },
     {
      "id": "keepout",
@@ -882,6 +1152,20 @@
     "status": "pending"
    }
   ],
-  "components": []
+  "components": [],
+  "things": {},
+  "verified_things": {},
+  "claims": [
+   "holds_strip",
+   "cables_pass",
+   "lid_stays",
+   "lid_locks"
+  ],
+  "holes": null,
+  "geometry": {
+   "probe": "snap_box",
+   "passed": true,
+   "why": "9 mm cable passage with the lid fitted"
+  }
  }
 }

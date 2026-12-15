@@ -852,11 +852,16 @@ class Session:
         """
         if (self._repair is None or self._cancel.cancelled or ctx.partial_output
                 or ctx.retry >= ctx.max_retries or ctx.usage.requests + 2 > self._max_turns
-                or (self._clock and self._clock.remaining < 90 + self._clock.build_seconds)
-                or RESEARCH_OFF.search(answer)):
+                or (self._clock and self._clock.remaining < 90 + self._clock.build_seconds)):
             return answer
         if (ctx.messages and isinstance(ctx.messages[-1], ModelResponse)
                 and ctx.messages[-1].finish_reason in ("length", "content_filter")):
+            return answer
+        if feedback := self._repair.estimate_feedback(answer, {tool.name for tool in self._tools}):
+            self._emit_text("text_delta", "\n\nNo measurements needed to continue. "
+                            "Hotend will use adjustable estimates.\n\n")
+            raise ModelRetry(feedback)
+        if RESEARCH_OFF.search(answer):
             return answer
         if feedback := self._repair.feedback(answer):
             log.info("run %s: unfinished design, requesting one bounded repair", self.run_id)

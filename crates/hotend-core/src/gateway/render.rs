@@ -319,7 +319,7 @@ const FIT_REQUIREMENTS: [&str; 9] = [
     "dimension",
 ];
 
-/// What the engine wants the user asked (requirements that rest on a guess, what is not
+/// Uncertainties for the designer to disclose (requirements that rest on a guess, what is not
 /// verified about a device): one line per question in the order of [`question_rank`]. At
 /// most [`MAX_SHOWN_QUESTIONS`] lines and `room` bytes; what does not fit is counted in a
 /// last line, with how many of them a fit may depend on.
@@ -337,7 +337,7 @@ fn questions(result: &EngineResult, room: usize, proven: &BTreeSet<String>) -> S
     ordered.sort_by_key(|(rank, _)| *rank);
     let _ = writeln!(
         out,
-        "questions for the user ({}; ask them, do not answer them yourself):",
+        "optional fit checks ({}). Disclose estimates and continue without waiting for answers.",
         questions.len()
     );
     let mut shown = 0;
@@ -784,7 +784,7 @@ pub fn components_report(docs: &[DocEntry], device_ids: &[String]) -> String {
         .collect();
     if entries.is_empty() {
         return "this installation ships no components: there is no bought device whose data \
-                Hotend has; use web research if it is on, otherwise ask the maker\n"
+                Hotend has; use web research if it is on, otherwise use labeled estimates and continue\n"
             .to_owned();
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1545,7 +1545,10 @@ mod tests {
         for none in [vec![], vec![found[1].clone(), found[2].clone()]] {
             let text = components_report(&none, &[]);
             assert!(text.contains("ships no components"), "{text}");
-            assert!(text.contains("otherwise ask the maker"), "{text}");
+            assert!(
+                text.contains("otherwise use labeled estimates and continue"),
+                "{text}"
+            );
         }
     }
 
@@ -2189,11 +2192,11 @@ mod tests {
         let text = checks_report(&value(&asked, String::new()), 1);
         let lines: Vec<&str> = text
             .lines()
-            .skip_while(|l| !l.starts_with("questions for the user"))
+            .skip_while(|l| !l.starts_with("optional fit checks"))
             .collect();
         assert_eq!(
             lines[0],
-            "questions for the user (25; ask them, do not answer them yourself):"
+            "optional fit checks (25). Disclose estimates and continue without waiting for answers."
         );
         assert_eq!(lines[1], "- [sample_phone_usb_c] how wide is the port?");
         assert_eq!(lines[2], "- [holds_it] how wide is the thing?");
@@ -2249,7 +2252,7 @@ mod tests {
             );
             let mut top: Vec<&str> = text
                 .lines()
-                .skip_while(|l| !l.starts_with("questions for the user"))
+                .skip_while(|l| !l.starts_with("optional fit checks"))
                 .skip(1)
                 .take(5)
                 .map(|l| l.split(']').next().unwrap().trim_start_matches("- ["))
@@ -2307,7 +2310,10 @@ mod tests {
                 .collect();
             rows.push(row("holds_it", kind));
             let text = said(json!(rows));
-            assert!(text.contains("yourself):\n- [holds_it] "), "{kind}: {text}");
+            assert!(
+                text.contains("without waiting for answers.\n- [holds_it] "),
+                "{kind}: {text}"
+            );
             assert!(text.contains("- and 5 more, not listed here (none of them about a fit)"));
         }
         // More questions about a fit than lines: the last line says how many are hidden.
@@ -2332,7 +2338,7 @@ mod tests {
             .map(|n| ask(&format!("look_{n}"), &"word ".repeat(300)))
             .collect();
         let text = checks_report(&value(&long, "x\n".repeat(9000)), 1);
-        let from = text.find("questions for the user").unwrap();
+        let from = text.find("optional fit checks").unwrap();
         assert!(
             text.len() - from < MAX_QUESTIONS_TEXT + 200,
             "{}",
@@ -2355,7 +2361,7 @@ mod tests {
         );
         let text = checks_report(&flooded, 1);
         assert!(text.ends_with(
-            "questions for the user (1; ask them, do not answer them yourself):\n\
+            "optional fit checks (1). Disclose estimates and continue without waiting for answers.\n\
              - [holds_it] how wide?\n"
         ));
         assert!(text.contains("[truncated]") && text.len() <= MAX_RESULT_TEXT + 40);
@@ -2370,7 +2376,7 @@ mod tests {
             "checks": checks, "questions": long}),
         );
         let text = checks_report(&both, 1);
-        let from = text.find("questions for the user").unwrap();
+        let from = text.find("optional fit checks").unwrap();
         assert!(text.contains("- FAIL min_wall: too thin"), "{text}");
         assert!(from > 8_500, "the check table got {from} bytes");
         assert!((5..16).contains(&text[from..].matches("\n- [").count()));
