@@ -54,6 +54,15 @@ python3 benchmarks/benchcad/run_public.py --benchcad "$B" \
 
 The default preview checks local files without contacting a provider. A missing snapshot produces an access notice. With the snapshot present, the launcher verifies the dataset metadata, pinned manifest and SHA-256 hashes. Continue after it confirms the selected trial count.
 
+To check every instruction and attachment before starting Harbor, build the tasks with the official Python environment and run Hotend's input adapter on the staged agent files. This reports aggregate counts and checks image and message limits. It requires no model, Docker job or access to answers by the agent.
+
+```bash
+"$B/.venv/bin/python" benchmarks/benchcad/public_tasks.py --benchcad "$B" \
+  --data "$PUBLIC_DATA" --out "$RUNS/public-inputs/tasks"
+python/.venv/bin/python benchmarks/benchcad/check_inputs.py \
+  --tasks "$RUNS/public-inputs/tasks"
+```
+
 Use a fresh output directory for each run. This simulation sends scripted responses through the official meter with a dummy key. It tests the workflow without paid inference.
 
 ```bash
