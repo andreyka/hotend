@@ -117,7 +117,7 @@ settings and final print confirmation still apply.
 
 ## Changing just one feature
 
-In the development build, try “Add a shallow label recess to the lid and
+Try “Add a shallow label recess to the lid and
 keep the box exactly as it is.” Hotend can compare two options, check the
 box against the original solid and save the chosen lid. You can leave the
 depth to Hotend. Ask to restore an earlier lid to keep other changes,
@@ -128,7 +128,7 @@ the limits of the geometry check.
 
 ## Working with measurements
 
-In the development build, Prepare shows unresolved measurements and missed requirements
+Prepare shows unresolved measurements and missed requirements
 before slicing. Follow the advisory back to the relevant size or design check. You can
 still make a test piece. Confirming one dimension of a fit keeps the other dimensions
 open until you have evidence for them. A part can fit in its final position and
@@ -342,6 +342,7 @@ downgrades and uninstall still need testing on Windows.
 | v0.1.0 pre-release | Database schema 9 adds chats. Builds supporting only older schemas refuse it. Older settings readers may discard fields on save. |
 | v0.1.1 pre-release | Same database schema. Existing camera sharing needs a fresh opt-in. The message budget is capped at 100 requests. New export comparisons ignore old cache entries and recompute on demand. |
 | v0.1.2 pre-release | Existing version history remains readable. New builds record protected measurements in `design.json`. Back up before updating. Older engines cannot build scripts using `through_bore`. |
+| v0.1.3 pre-release | Back up before updating. Earlier builds may not recognize new feature edits, gear recipes or motion checks. Keep the newer version for projects that use them. |
 | Earlier projects | Saved scripts and reports remain in history. Older fit records with a different identity hash may reopen a question. Verify the fit again before relying on it. |
 
 ## Install on Windows
@@ -356,12 +357,12 @@ You need:
   `wsl --install --no-distribution` installs it and `wsl --update` updates it;
 - about 8 GB free on the drive of your user folder, and an internet connection.
 
-Download the [v0.1.2 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.2).
+Download the [v0.1.3 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.3).
 The installer is unsigned. Before
 running it, compare the following result with the SHA-256 shown on the release page.
 
 ```powershell
-Get-FileHash .\Hotend-Setup-0.1.2.exe -Algorithm SHA256
+Get-FileHash .\Hotend-Setup-0.1.3.exe -Algorithm SHA256
 ```
 
 What Setup does step by step, how to update and uninstall, where your key is kept, what to do
