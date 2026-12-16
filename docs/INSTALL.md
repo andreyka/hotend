@@ -1,7 +1,7 @@
 # Installing Hotend on Windows
 
 Hotend's Setup for Windows installs Hotend for one person, without administrator rights. The
-file is about 340 MB. It is built from this repository (`scripts/installer/hotend-setup.iss`,
+file is about 380 MB. It is built from this repository (`scripts/installer/hotend-setup.iss`,
 after `scripts/installer/build-payload.sh`) and is available on the
 [v0.1.3 pre-release page](https://github.com/andreyka/hotend/releases/tag/v0.1.3).
 The installer contains the tagged code. Later development changes require a source build.
