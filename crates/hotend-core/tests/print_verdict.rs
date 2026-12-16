@@ -316,8 +316,8 @@ const LEFT_OUT: [&str; 13] = [
 
 /// How many models the equality test judges: every other test model, the other scenario and
 /// every recipe.
-// Includes the motion gate and threaded pair recipes.
-const JUDGED: usize = 43;
+// Includes the bevel pair and spur train alongside the motion gate and threaded pair.
+const JUDGED: usize = 45;
 
 /// Every model of the test models, the scenarios and the recipes, with whether the
 /// equality test leaves it out.
