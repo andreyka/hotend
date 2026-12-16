@@ -72,6 +72,10 @@ before grading. The earlier release used a different model and test setup.
 [inspect the source snapshots](https://hotend.dev/benchmarks/#results).
 The separate [BenchCAD 2.1 sample check](https://hotend.dev/benchmarks/#benchcad)
 averaged 0.5743 across nine bundled examples. Neither Core nor Public was run.
+The [BenchCAD Harbor adapter](benchmarks/benchcad/README.md) supports separate
+Public and Core workflows. The [CADGenBench runner](benchmarks/cadgenbench/README.md)
+prepares 49 drawing tasks and 32 STEP edits. Both include scripted integration
+checks. Only trials with real model responses can measure modeling quality.
 
 The [December 14 results](https://hotend.dev/benchmarks/#release) cover Hotend 0.1.2 with
 Claude Fable 5.2 and automatic review enabled. We ran each task once.

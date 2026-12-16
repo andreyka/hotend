@@ -294,6 +294,8 @@ pub struct Egress {
     runs: Mutex<HashMap<String, RunState>>,
     /// Replaces the table's origin. Only the test constructor can set it.
     origin_override: Option<String>,
+    #[cfg(feature = "benchcad")]
+    pub(crate) meter: Option<crate::core::benchcad::Meter>,
 }
 
 impl std::fmt::Debug for Egress {
@@ -379,6 +381,8 @@ impl Egress {
             limits,
             runs: Mutex::new(HashMap::new()),
             origin_override,
+            #[cfg(feature = "benchcad")]
+            meter: None,
         })
     }
 
@@ -647,6 +651,11 @@ impl Egress {
         };
         let checked = self.check_body(rule, route, path, run, &body, allowance)?;
         let (body, max_tokens) = (checked.body, checked.max_tokens);
+        #[cfg(feature = "benchcad")]
+        let body = match &self.meter {
+            Some(meter) => meter.prepare(provider, path, body)?,
+            None => body,
+        };
         facts.max_tokens = max_tokens;
         let mut charge = None;
         {
@@ -788,6 +797,14 @@ impl Egress {
             &self.direct
         } else {
             &self.client
+        };
+        // Only a dedicated Harbor instance can have a meter. The ordinary route and
+        // provider checks above still run. No proxy, redirects or fallback provider.
+        #[cfg(feature = "benchcad")]
+        let (client, url) = if let Some(meter) = &self.meter {
+            (&self.direct, meter.endpoint()?)
+        } else {
+            (client, url)
         };
         let sent = client
             .request(method, url)

@@ -4053,6 +4053,8 @@ fn history_key<'a>(
     Ok((printer_id, plate_type, material_id))
 }
 
+#[cfg(feature = "benchcad")]
+pub(crate) mod benchcad;
 mod camera_ops;
 mod cycle_ops;
 mod files_ops;
