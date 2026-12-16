@@ -18,6 +18,8 @@ const base = new URL('/benchmarks/', process.argv[2]);
     };
     const data = await (await get('results.json')).json();
     const manifest = await (await get('baseline-step/index.json')).json();
+    const comparison = await (await get('comparison.json')).json();
+    const {cad_bench: study, benchcad_samples: sample} = comparison;
     const latest = await (await get('latest.json')).json();
     const files = await (await get('latest-step/index.json')).json();
     const {internal, cad_bench:cad} = latest;
@@ -52,7 +54,21 @@ const base = new URL('/benchmarks/', process.argv[2]);
     for (const width of [390,1366]) {
       await page.setViewportSize({width,height:860});
       await page.goto(base.href);
-      assert.equal(await page.locator('time').getAttribute('datetime'),latest.date);
+      assert.equal(await page.locator('#release time').getAttribute('datetime'),latest.date);
+      assert.equal(await page.locator('#results time').getAttribute('datetime'),comparison.date);
+      assert.equal(await page.locator('.control-score strong').textContent(),study.builds[0].mean.toFixed(4)+' / 1');
+      assert.equal(await page.locator('#benchcad strong').textContent(),sample.mean.toFixed(4));
+      assert.equal(await page.locator('.run-matrix tbody tr').count(),3);
+      for (const [i,b] of study.builds.entries()) {
+        const tr = page.locator('.run-matrix tbody tr').nth(i);
+        assert.deepEqual(await tr.locator('td').allTextContents(),
+          [...b.runs.map(x=>x.score),b.mean].map(x=>x.toFixed(4)));
+        assert.equal(await tr.locator('a').getAttribute('href'),'https://github.com/andreyka/hotend/commit/'+b.commit);
+      }
+      await page.locator('#comparison-method summary').click();
+      assert.ok(await page.locator('#comparison-method p').first().isVisible());
+      assert.equal(await page.locator('#results a[download]').getAttribute('href'),'comparison.json');
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       assert.deepEqual(await page.locator('.headline-score').allTextContents(),[
         internal.cases.filter(c=>c.passed).length+' / 11',cad.benchmark_score.toFixed(3)+' / 1'
       ]);
@@ -70,7 +86,7 @@ const base = new URL('/benchmarks/', process.argv[2]);
         assert.ok(await row.locator('.evidence').isVisible());
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       }
-      assert.equal(await page.locator('tbody tr').count(),data.cases.length);
+      assert.equal(await page.locator('#baseline tbody tr').count(),data.cases.length);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       for (const {id,model,criteria,estimated_usd,all_passed} of data.cases) {
         const row = page.locator('tbody tr#'+id);

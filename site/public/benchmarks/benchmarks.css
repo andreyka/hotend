@@ -138,3 +138,60 @@ table,tbody,th,td{display:block;width:100%}thead{display:none}table{margin-top:2
 .methodology code{display:inline;font-size:.92em;color:inherit}
 .evidence .model-links{display:flex;align-items:center;gap:12px 25px;flex-wrap:wrap;font-size:15px;font-weight:600}
 .case-list details:target>summary{background:#e0e8eb}
+
+/* Supervised comparison. Keep the release runs and their gallery separate. */
+.comparison{display:grid;grid-template-columns:minmax(300px,1fr) 2fr;gap:clamp(24px,3vw,48px);align-items:center}
+.control-score{border-radius:14px;padding:clamp(22px,2.4vw,36px);background:#1b2122;color:white}
+.control-score h2{font:580 clamp(20px,1.7vw,26px)/1.18 var(--display);letter-spacing:-.035em;margin:0}
+.control-score strong{display:block;font:720 clamp(56px,5.3vw,80px)/1.06 var(--display);letter-spacing:-.06em;margin:19px 0 10px;white-space:nowrap}
+.control-score small{font-size:.5em;color:#ff895c;font-weight:510;letter-spacing:-.03em}
+.control-score p,.rounds p{font-size:clamp(16px,1.2vw,18px);line-height:1.45;text-wrap:pretty}
+.control-score p{max-width:35ch;color:#e1e5e3}
+.rounds{min-width:0}
+.rounds p{margin-top:19px;color:#404849}
+.run-matrix{margin:0;font-variant-numeric:tabular-nums}
+.run-matrix th,.run-matrix td{padding:15px 9px;text-align:right}
+.run-matrix th:first-child{text-align:left;padding-left:0}
+.run-matrix td{font:400 clamp(15px,1.35vw,19px)/1.4 var(--mono)}
+.run-matrix td:last-child{font-weight:500;color:#214c63;background:#e0e8eb;text-align:center}
+.run-matrix thead th:last-child{text-align:center;padding-right:9px}
+.run-matrix a{display:inline-block;font-size:clamp(15px,1.2vw,18px);white-space:nowrap}
+.run-matrix a:hover,.sample-note a:hover,.rowend a:hover{color:#a43209}
+.run-matrix tbody tr:first-child td:last-child{border-radius:7px 7px 0 0}
+.run-matrix tbody tr:last-child td:last-child{border-radius:0 0 7px 7px}
+.run-intro .explain{padding:0 22px}
+.run-intro .explain summary{display:flex;justify-content:space-between;padding-block:18px;letter-spacing:0}
+.run-intro .explain summary::after{content:"+";font:500 22px/1 var(--mono)}
+.run-intro .explain[open] summary::after{content:"−"}
+.run-intro .explain p{margin:0 0 18px;max-width:85ch}
+.sample-note{display:grid;grid-template-columns:1fr 2fr;gap:clamp(20px,3vw,48px);padding:32px 0 20px}
+.sample-note h2{font:620 clamp(22px,2vw,30px)/1.18 var(--display);letter-spacing:-.04em;margin:0}
+.sample-note p{color:#404849;line-height:1.58}
+.sample-note a,.run-intro .explain a{text-decoration:underline;text-underline-offset:3px}
+.release-tests{padding-top:clamp(40px,4vw,64px)}
+.release-tests h2#release-title{font:700 clamp(34px,4.4vw,60px)/1 var(--display);letter-spacing:-.055em;margin:0}
+.release-tests .intro-line{grid-template-columns:1fr 2fr;gap:clamp(20px,3vw,48px);margin:14px 0 24px}
+.release-tests .intro-line p{max-width:68ch;font-size:clamp(16px,1.26vw,19px)}
+.release-tests .rowend{border-bottom:1px solid var(--hair)}
+@media(max-width:1050px){
+  .comparison{grid-template-columns:1fr;gap:16px}
+  .control-score{display:grid;grid-template-columns:1fr 1fr;align-items:center;column-gap:32px}
+  .control-score p{grid-column:2;grid-row:1/3}
+  .control-score strong{margin:10px 0 0}
+}
+@media(max-width:760px){
+  .comparison{gap:10px}
+  .control-score{display:block}
+  .control-score p{max-width:48ch}
+  .control-score strong{margin:10px 0}
+  .run-matrix,.run-matrix tbody{display:block}
+  .run-matrix thead{display:table-header-group;position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+  .run-matrix tbody tr{display:grid;grid-template-columns:repeat(4,1fr);gap:8px 0;padding:13px 0}
+  .run-matrix tbody th{grid-column:1/-1;grid-row:1;padding:0}
+  .run-matrix td,.run-matrix tbody tr td:last-child{grid-row:2;grid-column:auto;text-align:center;padding:6px 0;border:0;font-size:clamp(12px,3.5vw,17px);border-radius:6px}
+  .run-matrix td:first-of-type{text-align:left}
+  .run-matrix td:before{content:attr(data-round);display:block;font:500 11px/1.6 var(--mono);text-transform:uppercase;color:#52585b}
+  .sample-note{grid-template-columns:1fr;gap:10px;padding:26px 0 15px}
+  .sample-note p,.run-intro .explain{font-size:16px}
+  .rounds p{margin-top:15px}
+}

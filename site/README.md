@@ -43,7 +43,14 @@ blender --background --python studio/render.py -- section 1800
 
 ## Benchmark results
 
-The [results page](public/benchmarks/index.html) shows two different measures for
+The [results page](public/benchmarks/index.html) starts with the December 15
+[supervised comparison](public/benchmarks/comparison.json). Its per-run aggregates
+contain no case descriptions, model files or private logs. Source links identify
+the complete builds. Run the renderer after changing the data. It checks coverage
+and recomputes each mean from the three unrounded CAD-bench scores. The separate
+BenchCAD sample mean does not contribute to these scores.
+
+The [December 14 release section](public/benchmarks/index.html#release) shows two measures for
 0.1.2. The internal suite counts 11 workflows using [scorer v3](https://github.com/andreyka/hotend/blob/v0.1.2/python/hotend_agent/EVALS.md).
 The [CAD-bench adapter](../benchmarks/cad_bench/) runs the 17 public prompts.
 The weighted aggregate uses the upstream verifier's overall score. Four of the

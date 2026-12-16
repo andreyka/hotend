@@ -1,0 +1,131 @@
+{
+  "date": "2026-12-15",
+  "cad_bench": {
+    "revision": "f1084c3d345f859ba48a4bd9d5c95bccca7dcb46",
+    "metric": "benchmark_score",
+    "tasks": 17,
+    "attempts_per_task": 1,
+    "automatic_review": true,
+    "method": "Supervised ChatGPT sessions with local Hotend tools. Each full run used a separate designer. Independent reviewers were shared across groups of runs. Normal tool calls and repairs were allowed. All nine runs were sealed before scoring with the upstream verifier and metric. The coordinator had prior exposure to the public suite. Four tasks had appeared in development tests. No paid model API calls.",
+    "control": "2026-12-15.8",
+    "builds": [
+      {
+        "prompt_revision": "2026-12-15.8",
+        "commit": "d52618268f53e37552200060d922e1d16763f635",
+        "mean": 0.7304123790439284,
+        "runs": [
+          {
+            "score": 0.7262665062203997,
+            "submitted": 17,
+            "built": 17,
+            "reviewed": 17,
+            "full_credit": 10,
+            "partial_without_finding": 7,
+            "excluding_four_development_examples": 0.6703198338409818
+          },
+          {
+            "score": 0.7252819794117419,
+            "submitted": 17,
+            "built": 17,
+            "reviewed": 17,
+            "full_credit": 10,
+            "partial_without_finding": 7,
+            "excluding_four_development_examples": 0.6673508367047448
+          },
+          {
+            "score": 0.7396886514996437,
+            "submitted": 17,
+            "built": 17,
+            "reviewed": 17,
+            "full_credit": 9,
+            "partial_without_finding": 8,
+            "excluding_four_development_examples": 0.688383611309502
+          }
+        ]
+      },
+      {
+        "prompt_revision": "2026-12-15.7",
+        "commit": "c3b136536f2b9bfa10136417257602da57f17572",
+        "mean": 0.7299976888126206,
+        "runs": [
+          {
+            "score": 0.7153553333193254,
+            "submitted": 17,
+            "built": 17,
+            "reviewed": 17,
+            "full_credit": 9,
+            "partial_without_finding": 7,
+            "excluding_four_development_examples": 0.6631952493970819
+          },
+          {
+            "score": 0.749501936948538,
+            "submitted": 17,
+            "built": 17,
+            "reviewed": 17,
+            "full_credit": 10,
+            "partial_without_finding": 6,
+            "excluding_four_development_examples": 0.689624621063295
+          },
+          {
+            "score": 0.7251357961699985,
+            "submitted": 17,
+            "built": 17,
+            "reviewed": 17,
+            "full_credit": 9,
+            "partial_without_finding": 8,
+            "excluding_four_development_examples": 0.6718688469651382
+          }
+        ]
+      },
+      {
+        "prompt_revision": "2026-12-15.9",
+        "commit": "a5cef19adb22f9aa95e80f3b59fa8e437c7cb5aa",
+        "mean": 0.711495310400291,
+        "runs": [
+          {
+            "score": 0.6763661816517639,
+            "submitted": 17,
+            "built": 17,
+            "reviewed": 17,
+            "full_credit": 10,
+            "partial_without_finding": 7,
+            "excluding_four_development_examples": 0.6195974903197412
+          },
+          {
+            "score": 0.7267667202018693,
+            "submitted": 17,
+            "built": 17,
+            "reviewed": 17,
+            "full_credit": 10,
+            "partial_without_finding": 7,
+            "excluding_four_development_examples": 0.6686469413959332
+          },
+          {
+            "score": 0.7313530293472399,
+            "submitted": 17,
+            "built": 17,
+            "reviewed": 17,
+            "full_credit": 9,
+            "partial_without_finding": 8,
+            "excluding_four_development_examples": 0.6791933524255223
+          }
+        ]
+      }
+    ],
+    "order": "The .7 runs were added during the first pair before grading. Their task orders matched .8. Build .9 used staggered orders. The 13 tasks in the secondary diagnostic were also previously evaluated."
+  },
+  "benchcad_samples": {
+    "revision": "b3e96f65c015d5d83e5163eaf0bfa15197a6db2b",
+    "release": "v2.1",
+    "prompt_revision": "2026-12-15.7",
+    "examples": 9,
+    "mean": 0.574270858428514,
+    "nonzero": 9,
+    "saved_step": 5,
+    "reviewed": 2,
+    "legacy_circuit_metric": 2,
+    "core_score": null,
+    "public_score": null,
+    "method": "Arithmetic mean over bundled development examples using a custom input and output adapter and the official case scorer. The adapter bypassed the desktop attachment limit. Review was enabled. Structured submissions can finish without automatic review. No Core or Public dataset was run."
+  }
+}
