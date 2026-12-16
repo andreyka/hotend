@@ -57,11 +57,38 @@ def test_arbitrary_shaft_in_world_frame_after_brep_roundtrip(gear, tmp_path):
     export_brep(placed, path)
     shape = import_brep(path)
     for d in (direction, tuple(-x for x in direction)):
-        result = gear_profile(shape, origin, d, 16, 1)
+        result = gear_profile(shape, origin, d, 16, 1, spur_face=True)
+        assert result["spur_face"]["interval_mm"] == pytest.approx([-3, 3])
         assert result["ok"] and result["teeth"] == 16, result
         assert 0.4 <= result["tooth_fraction"] <= 0.6
         assert json.loads(json.dumps(result, allow_nan=False)) == result
         assert section_bore(shape, origin, d, 8) == pytest.approx({"diameter_mm": 4, "offset_mm": 0})
+
+
+def test_spur_face_stops_at_filled_gaps_and_ignores_extended_hub():
+    # Tooth material alone extends into the flange. The gap samples stop
+    # at its inner face, and the smaller hub never reaches pitch radius.
+    wheel = profile(15) + Pos(0, 0, 7) * Cylinder(9, 2) + Pos(0, 0, -2) * Cylinder(4, 4)
+    result = gear_profile(wheel, (0, 0, 1), (0, 0, -3), 15, 1, spur_face=True)
+    assert result["ok"]
+    assert result["spur_face"]["interval_mm"] == pytest.approx([-5, 1])
+    assert result["spur_face"]["tooth_gap_pairs"] == 8
+
+
+def test_spur_face_stops_at_first_break_in_tooth_material():
+    wheel = profile(7) - Pos(0, 0, 4) * (Cylinder(5, 1) - Cylinder(2, 2))
+    result = gear_profile(wheel, CENTER, Z, 7, 1, spur_face=True)
+    assert result["ok"]
+    assert result["spur_face"]["interval_mm"] == pytest.approx([-3, 0.5])
+    assert result["spur_face"]["tooth_gap_pairs"] == 7
+
+
+def test_ambiguous_axial_edge_does_not_invalidate_the_pitch_section(gear):
+    # A counterbore terminating exactly at pitch radius puts the axial
+    # samples on a boundary. Its edge is below the working plane.
+    wheel = gear - Pos(0, 0, 1) * Cylinder(8, 3)
+    result = gear_profile(wheel, CENTER, Z, 16, 1, spur_face=True)
+    assert result["ok"] and result["spur_face"] is None
 
 
 def test_eccentric_bore_does_not_change_the_outer_pitch_profile():

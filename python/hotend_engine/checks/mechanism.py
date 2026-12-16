@@ -11,6 +11,21 @@ from .intersect import OVERLAP_TOLERANCE_MM3
 _SHAFT_EPS_MM = 1e-5  # Same geometric resolution as the declared shaft line.
 
 
+def _face_alignment(a, b, driver_face, follower_face):
+    """Compare both sampled intervals along the follower's positive axis."""
+    if not driver_face or not follower_face:
+        return None
+    dot = math.sumprod(a.direction, b.direction)
+    offset = math.sumprod([x - y for x, y in zip(a.origin, b.origin, strict=True)], b.direction)
+    low, high = sorted(offset + dot * z for z in driver_face["interval_mm"])
+    start, end = follower_face["interval_mm"]
+    overlap = max(0.0, min(high, end) - max(low, start))
+    narrower = min(high - low, end - start)
+    return {"overlap_mm": overlap, "narrower_width_mm": narrower,
+            "fraction_of_narrower": overlap / narrower,
+            "center_follower_shift_mm": ((low - start) + (high - end)) / 2}
+
+
 def check_links(mechanism, shapes, data, overlap):
     """Check tooth patterns at the declared pitch sections, then probe for lost drive.
 
@@ -42,7 +57,8 @@ def check_links(mechanism, shapes, data, overlap):
         report["section_module_mm"] = link.module_mm
         for i, (name, joint, count) in enumerate(zip((driver, follower), (a, b), link.teeth, strict=True)):
             if name not in profiles:
-                profile = gear_profile(shapes[name], joint.origin, joint.axis, count, link.module_mm)
+                profile = gear_profile(shapes[name], joint.origin, joint.axis, count, link.module_mm,
+                                       spur_face=isinstance(link, Spur))
                 profiles[name] = profile
                 if not profile["ok"]:
                     return f"Check gear '{name}'. {profile['reason']}"
@@ -54,6 +70,10 @@ def check_links(mechanism, shapes, data, overlap):
                 report.setdefault("taper", {})[name] = taper
                 if not taper["ok"]:
                     return f"Check bevel gear '{name}'. {taper['reason']}"
+
+        if isinstance(link, Spur):
+            report["face_alignment"] = _face_alignment(
+                a, b, profiles[driver]["spur_face"], profiles[follower]["spur_face"])
 
         angle = 120.0 / link.teeth[0]
         report["locked_probe_degrees"] = angle
@@ -133,6 +153,17 @@ def findings(data):
     for link in data.get("links", ()):
         a, b = link["parts"]
         if link["kind"] in ("spur", "bevel"):
+            if face := link.get("face_alignment"):
+                shared, width = face["overlap_mm"], face["narrower_width_mm"]
+                if width - shared > _SHAFT_EPS_MM:
+                    shift = face["center_follower_shift_mm"]
+                    fit_notes.append(f"{a} and {b} share {shared:.5g} mm of a possible "
+                                     f"{width:.5g} mm at the sampled teeth. To center the faces, "
+                                     f"shift {b} by {shift:+.5g} mm along its declared axis. "
+                                     "Recheck the working plane and clearance.")
+            elif link["kind"] == "spur":
+                fit_notes.append(f"Could not measure axial tooth overlap for {a} and {b}. "
+                                 "Check face alignment.")
             notes.append(f"{a} to {b} nominal ratio {link['speed_ratio']:.5g}x on declared axes. "
                          "Pitch profiles and initial engagement probes passed.")
         else:

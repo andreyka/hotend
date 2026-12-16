@@ -60,13 +60,15 @@ fn the_instructions_are_pinned() {
         "A clear pose cannot establish a clear path",
         "Investigate a mismatch even when sampled geometry clears.",
         "A declared limit is not a tested setting.",
+        "Missing evidence alone warrants no repair.",
+        "propose a concrete change that preserves the requested function",
         "never treat missing samples alone as a defect",
     ] {
         assert!(REVIEW_PROMPT.contains(words), "{words}");
     }
 }
 
-const PROMPT_SHA256: &str = "2d34527f5c6a60e68d91669867c548d8445978b30a3539fc373d9b2ac1538528";
+const PROMPT_SHA256: &str = "298478d9cffe7e23f886e6c05b4e677e695ac186d968837ce87a2ae249f73438";
 
 /// Every kind card Hotend ships is read for its views and look-for lines, and every view it
 /// names is one Hotend can draw; a part of no kind gets the default views and no lines.
@@ -1665,4 +1667,133 @@ fn successful_and_partial_slider_samples_show_known_part_sizes_without_losing_fa
         input_with_sweep(&saved, &[], &[], &[], None, &current)
             .contains("\"width\"=220: check failed")
     );
+}
+
+#[test]
+fn a_break_between_groups_needs_a_clear_interval_across_every_modelled_part() {
+    let mut r = result();
+    assert!(interfaces::text(&r).is_empty());
+    r.parts[1].bbox.min[2] = 13.25;
+    let mut top = r.parts[1].clone();
+    top.name = "cap".into();
+    top.bbox.min[2] = 14.0;
+    top.bbox.max[2] = 20.0;
+    r.parts.push(top);
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(text.contains("gap along Z from case at 12 to lid at 13.25 mm"));
+    assert!(text.contains("running clearance or external hardware"));
+    assert!(!text.contains("unsupported"));
+    r.parts[2].bbox.min[2] = 11.8;
+    assert!(
+        interfaces::text(&r).is_empty(),
+        "a third part spans the gap"
+    );
+    r.parts.pop();
+    r.parts[1].bbox.min[2] = 12.000001;
+    assert!(interfaces::text(&r).is_empty(), "rounding noise");
+    r.parts[1].bbox.min[2] = 15.0;
+    assert!(interfaces::text(&r).is_empty(), "inverted bounds");
+}
+
+#[test]
+fn a_journal_needs_a_measured_mate_for_the_entire_run() {
+    let mut r = result();
+    r.parts[1].bbox.min[2] = 0.0;
+    let mut row = r.checks[0].clone();
+    row.id = "contract".into();
+    row.status = crate::engine::CheckStatus::Pass;
+    row.data = json!({"kind":"requirement","requirement_kind":"through_bore",
+        "parts":["case"],"met":true,"through":true,"wall_complete":true,"axis":"z",
+        "length":7,"diameter":8.5,"measured_diameter":8.4,
+        "mating_shaft":{"part":"lid","diameter":8.0,"note":MARKER}});
+    r.checks.push(row);
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(text.contains("case z bore 8.4 mm, coaxial lid diameter 8 mm over 7 mm"));
+    assert!(text.contains("CAD radial gap about 0.2 mm"));
+    assert!(!text.contains(MARKER));
+    for (key, value) in [
+        ("mating_shaft", Value::Null),
+        ("mating_shaft", json!({"part":"case","diameter":8})),
+        ("mating_shaft", json!({"part":MARKER,"diameter":8})),
+        ("mating_shaft", json!({"part":"lid","diameter":9})),
+        ("measured_diameter", Value::Null),
+        ("wall_complete", json!(false)),
+        ("met", json!(false)),
+    ] {
+        let mut bad = r.clone();
+        bad.checks.last_mut().unwrap().data[key] = value;
+        assert!(interfaces::text(&bad).is_empty(), "{key}");
+    }
+}
+
+#[test]
+fn a_contact_summary_keeps_measured_sections_and_distinguishes_prescribed_motion() {
+    let mut r = result();
+    let mut row = r.checks[0].clone();
+    row.id = "motion".into();
+    row.status = crate::engine::CheckStatus::Pass;
+    row.message = "Contact simulation summary.".into();
+    row.data = json!({"path":"spin","moves":[
+        {"part":"case","rotate":{"degrees":45,"axis":[0,0,1],"origin":[0,0,0]}},
+        {"part":"lid","rotate":{"degrees":45,"axis":[0,0,1],"origin":[0,0,4]}}
+    ]});
+    r.checks.push(row);
+    let text = interfaces::text(&r);
+    assert!(text.contains("No stationary part"));
+    assert!(text.contains("prescribed rotations alone"));
+    let path = &mut r.checks.last_mut().unwrap().data;
+    path["mechanism"] = json!({"raw":MARKER});
+    path["links"] = json!([{"kind":"shaft","parts":["case","lid"],"section_bores":{
+        "case":{"diameter_mm":5,"offset_mm":0.2},"lid":{"diameter_mm":4,"offset_mm":0},
+        "hidden":{"diameter_mm":MARKER}}}]);
+    path["interfaces"] = json!([
+        {"scope":"sampled_nearest_distance","parts":["case","lid"],"min_mm":0.2,"max_mm":0.5},
+        {"scope":"sampled_nearest_distance","parts":["case",MARKER],"min_mm":1,"max_mm":2}
+    ]);
+    path["physics"] = json!({"method":"section_contact_v1","status":"inconclusive",
+        "reason":MARKER,"assumed_coupling":true});
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(text.contains("assumed shaft coupling case to lid"));
+    assert!(text.contains("case section bore 5 mm, axis offset 0.2 mm"));
+    assert!(text.contains("lid section bore 4 mm"));
+    assert!(text.contains("sampled nearest distance 0.2 to 0.5 mm"));
+    assert!(!text.contains(MARKER) && !text.contains("prescribed rotations alone"));
+    let path = &mut r.checks.last_mut().unwrap().data;
+    path["links"] = json!([{"kind":"spur","parts":["case","lid"]}]);
+    path["links"][0]["face_alignment"] = json!({"overlap_mm":0.75,"narrower_width_mm":7.0});
+    path["profiles"] = json!({"case":{"ok":true,"teeth":18},"lid":{"ok":true,"teeth":36}});
+    path["physics"] = json!({"method":"section_contact_v1","status":"inconclusive",
+        "reason":MARKER,"solid_contacts":[{"parts":["case","lid"],"confirmed":false,
+        "backed_off_mm3":0.24,"advanced_mm3":0.52,"raw":MARKER}]});
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(text.contains("one solid probe did not confirm simulated contact"));
+    assert!(text.contains("backed off 0.24 mm3, advanced 0.52 mm3"));
+    assert!(!text.contains(MARKER));
+    let path = &mut r.checks.last_mut().unwrap().data;
+    path["physics"] = json!({"method":"section_contact_v1","status":"consistent",
+        "input_rpm":110,"input_turns":2,"outputs":[{"part":"lid","expected_rpm":-55,
+        "simulated_rpm":-54.9,"relative_error":0.002,"stalled_fraction":0,
+        "travel_ripple_deg":1.2,"travel_ripple_pitches":0.12,"ripple_step_delta_deg":0.003}]});
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(text.contains("teeth counted at pitch sections: case 18 drives lid 36"));
+    assert!(text.contains("sampled tooth face overlap 0.75 of 7 mm"));
+    assert!(text.contains("1.2 degrees (0.12 tooth pitches)"));
+    assert!(text.contains("Time-step difference 0.003 degrees"));
+    let target = &mut r.checks.last_mut().unwrap().data["physics"]["outputs"][0];
+    target["travel_ripple_pitches"] = json!(MARKER);
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(!text.contains(MARKER) && !text.contains("Travel ripple"));
+    assert!(text.contains("simulated -54.9 rpm"));
+}
+
+#[test]
+fn skipped_fit_detection_has_no_close_face_witness() {
+    let mut r = result();
+    r.checks[0].id = "fit_pairs".into();
+    r.checks[0].status = crate::engine::CheckStatus::Skipped;
+    r.checks[0].data = json!({"kind":"undeclared","parts":["case"]});
+    assert!(evidence_limits(&r).is_empty());
+    r.checks[0].status = crate::engine::CheckStatus::Warn;
+    r.checks[0].data = json!({"kind":"undeclared","parts":["case","lid"],"gap":0.25});
+    assert!(evidence_limits(&r)[0].contains("if they are meant to mate"));
 }

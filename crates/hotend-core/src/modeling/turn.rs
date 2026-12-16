@@ -106,17 +106,34 @@ impl DesignTurn {
                 // A sentence after "For example." is still an example.
                 // Do not isolate an apparent command from a condition or
                 // cancellation elsewhere in the maker's prose.
-                conditional |= line
+                let prose = line
                     .to_ascii_lowercase()
+                    .replace("don't", "do not")
+                    .replace("don\u{2019}t", "do not");
+                let words = prose
                     .split(|c: char| !c.is_ascii_alphabetic())
-                    .any(|word| {
+                    .filter(|w| !w.is_empty())
+                    .collect::<Vec<_>>();
+                conditional |= words.iter().any(|word| {
+                    matches!(
+                        *word,
+                        "if" | "unless"
+                            | "example"
+                            | "hypothetical"
+                            | "hypothetically"
+                            | "cancel"
+                            | "nevermind"
+                    )
+                }) || words
+                    .windows(2)
+                    .any(|pair| matches!(pair, ["never", "mind"] | ["scratch", "that"]))
+                    || words
+                        .windows(3)
+                        .any(|triple| matches!(triple, ["do", "not", "proceed"]))
+                    || words.windows(4).any(|w| {
                         matches!(
-                            word,
-                            "if" | "unless"
-                                | "example"
-                                | "hypothetical"
-                                | "hypothetically"
-                                | "cancel"
+                            w,
+                            ["do", "not", "apply" | "make" | "do", "this" | "that" | "it"]
                         )
                     });
                 turn.requests
@@ -125,6 +142,10 @@ impl DesignTurn {
         }
         if conditional {
             turn.requests.clear();
+            // A separate line may have parsed as a set, lock or law command.
+            // Neither syntax can override a withdrawal in this same message.
+            turn.directives.clear();
+            turn.law_edits.clear();
         }
         turn
     }
@@ -547,9 +568,12 @@ fn check(
             "No version was saved. Mixed measurement edits. Use one unambiguous correction.".into(),
         ));
     }
-    let corrections = maker
+    let mut corrections = maker
         .map(|m| Corrections::resolve(m, before))
         .unwrap_or_default();
+    if let (Some(turn), Some(key)) = (maker, parameter) {
+        corrections.direct_slider(turn, before, after, key);
+    }
     if maker.is_none()
         && parameter.is_none()
         && let Some((_, reason)) = crate::review_cycle::lost_evidence(before, after, false)
@@ -665,7 +689,10 @@ fn check(
         }
         let requested = corrections.parameter(name);
         if let Some(value) = requested
-            && after.params.get(name) != Some(&value)
+            && !after
+                .params
+                .get(name)
+                .is_some_and(|&actual| corrections.same_parameter(name, value, actual))
         {
             return Err(ModelingError::DesignConflict(format!(
                 "No version was saved. Apply the requested {} = {value} mm with its linked requirements.",
@@ -678,8 +705,10 @@ fn check(
                 && new.source == spec.source
                 && new.label == spec.label
                 && ((new.default == spec.default && after.params.get(name) == Some(&active))
-                    || requested
-                        .is_some_and(|value| new.default == spec.default || new.default == value)
+                    || requested.is_some_and(|value| {
+                        new.default == spec.default
+                            || corrections.same_parameter(name, value, new.default)
+                    })
                     || (spec.provenance == "measured"
                         && maker.is_some_and(|m| {
                             m.allows_parameter(name, &spec.unit, new.default, spec.default, after)

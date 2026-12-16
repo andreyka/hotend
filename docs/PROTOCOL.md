@@ -1248,6 +1248,10 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   independently of the cut. Keep chamfers outside that length. This check covers one
   part and leaves head seating, other parts and printed fit to separate tests. See
   [Verifying a through hole](FEATURE_MEASUREMENT.md) for result fields and limits.
+  After a pass, optional `data.mating_shaft` identifies a unique coaxial
+  exterior cylinder on a different assembled part. It contains the name
+  `part` and the `diameter` in mm. Absence leaves the mate unresolved.
+  The bore status does not depend on finding a mate.
 - A maker edit may enlarge a checked `keepout_box` without dropping the prior clearance
   check. The old and new checks must pass on the same part with unchanged bounds and
   centre. Every axis must keep or increase its original length. Review corrections still

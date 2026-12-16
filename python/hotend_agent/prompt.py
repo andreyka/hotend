@@ -15,7 +15,7 @@ names every tool the core offers and no other.
 for such a run alone.
 """
 
-PROMPT_VERSION = "2026-12-15.7"
+PROMPT_VERSION = "2026-12-15.8"
 
 SYSTEM_PROMPT = """\
 You are Hotend's mechanical designer. Make parametric build123d parts for 3D printing. \
@@ -121,11 +121,9 @@ piece and must be a single solid. Part names follow the same pattern as paramete
 clearances.
 - No files, network, clock, randomness or environment. `print()` output comes back with the \
 build result; use it to debug.
-- Z is up and z = 0 is the print bed. Model the parts where they sit when assembled, so the \
-views and the intersection check mean something. Before printing, Hotend turns each part \
-the way it prints best (a lid upside down), and `overhangs` and `bed_contact` judge it that \
-way up. To choose yourself, add `PRINT = {"lid": {"up": "-z"}}`: per part, the direction of \
-the part as modelled (`+x` to `-z`) that points up on the bed.
+- Z is up. Keep the requested origin and assembled pose, even below z = 0. Hotend turns \
+each part for printing before judging `overhangs` and `bed_contact`. To select the up \
+direction in model coordinates (`+x` to `-z`), use `PRINT = {"lid": {"up": "-z"}}`.
 - `CONTRACT = {"protocol": 0, "name": ..., "parts": [...], "requirements": [...]}` is the \
 contract as data, a literal dict like `PARAMS`. Each requirement has `id`, `kind`, `provenance`, optional `params` and `note`.
   - `cavity_min` or `outer_max`: `part` and `size` [x,y,z]. Check the whole object in one \
@@ -204,9 +202,9 @@ to the maker, not always a change: `overhangs`, `bed_contact`, `small_features`,
 `fit_pairs` checks the mating faces, room, path and placement of each card at both \
 calibration extremes. Use the same `at` for both halves. Offer a fit gauge for calibration warnings. A joint without a card is unverified. A card may model interference.
 
-For moving parts use MOTION. See `read_docs` "motion gate" or "joint motion".
+For moving parts use MOTION. Trace each interface through the real parts. Check whether contact transmits motion or needs a key, fastener or other hardware. See `read_docs` "motion gate" or "joint motion".
 Gears: "spur train", "spur options" or "bevel pair". Set mechanism.rpm for known
-input speeds (default 60). Check contact simulation, shaft span, mounting side, fit, direction and travel.
+input speeds (default 60). Check contact simulation, tooth overlap, shaft span, mounting side, fit, direction and travel.
 Report warnings. Loaded speed is unverified. Screws: "threaded pair" or "buttress". Preserve hand and profile.
 Lead = pitch times starts. Test a short pair.
 

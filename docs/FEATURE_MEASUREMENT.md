@@ -77,6 +77,31 @@ printed tolerances separately. Angled holes, blind holes and polygonal
 approximations do not satisfy this check. An extra unrequested hole needs
 a separate geometry comparison, such as [STEP verification](STEP_FIDELITY.md).
 
+## Changing the clearance around a shaft
+
+For a 7 mm shaft and a 0.2 mm **radial** gap, the bore should measure
+7.4 mm. Increasing that gap to 0.3 mm calls for a 7.6 mm bore with the
+same shaft, axis and straight length. A diametral gap already includes
+both sides. Only double a radial gap.
+
+When a bore passes, its result can include `data.mating_shaft`. Hotend
+looks for a single other part with a complete, coaxial exterior cylinder
+that covers the straight run. It uses the actual hole axis, even when that
+axis differs slightly from the drawing. A second occupant can make the
+match ambiguous. A flat, cross-hole or split surface may leave the mate
+unidentified. A successful bore check still describes the hole in its host.
+
+For a clearance change, the saved assembly can provide the shaft diameter.
+A design that prints only the sleeve can instead link the measured shaft
+diameter and the radial clearance to the bore. The old diameter must agree
+with that relationship. The new design cannot redefine the shaft to justify
+a different gap.
+
+For gears, Hotend also samples the bore at the working plane. A difference
+in diameter may be intentional on a stepped shaft. Check the shoulder and
+mounting positions. A local section alone cannot establish full engagement,
+torque transfer, or clearance along the entire joint.
+
 ## Regression tests
 
 Run `uv run pytest -q tests/engine/test_engine_bore.py` from `python/`.

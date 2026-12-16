@@ -104,6 +104,26 @@ A stale feature edit, failed model or failed design check leaves the current
 version in place. A successful edit gets a fresh print assessment. Review
 warnings and slice the new version before printing.
 
+## Correcting a dimension in conversation
+
+The maker can give an updated size in plain language. Hotend resolves a
+named dimension or slider against the last successful design. A matching
+label in a proposed replacement cannot grant permission to change a saved
+measurement. If several verified extents directly depend on one control,
+update them together and keep the original part names, axes and tolerances.
+
+For an existing model with no declared link, a direct change to a named
+measured slider can still work. Hotend requires one matching control, a
+named part and one matching outside dimension in its saved geometry.
+Rebuilding the saved program must move that dimension to the requested
+size and preserve the other two spans. A rewritten program cannot use
+this exception.
+
+Keep the current model when a request could refer to several controls or
+when a change would weaken an unrelated requirement. A change to a pocket
+depth alone gives no permission to reduce the minimum wall for the whole
+part. For running fits, see [changing shaft clearance](FEATURE_MEASUREMENT.md#changing-the-clearance-around-a-shaft).
+
 ## System boundaries
 
 - The agent owns conversation history and proposes changes. The Rust gateway

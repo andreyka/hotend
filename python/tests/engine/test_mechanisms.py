@@ -65,6 +65,8 @@ def test_worker_reloads_the_example_and_measures_both_gears(tmp_path):
     assert data["physics"]["outputs"][0]["simulated_rpm"] == pytest.approx(-30, rel=0.01)
     assert data["moves"][1]["rotate"]["degrees"] == -15
     assert data["links"][0]["speed_ratio"] == -0.5
+    assert data["links"][0]["face_alignment"]["overlap_mm"] == pytest.approx(6)
+    assert "To center the faces" not in row["message"]
     assert min(data["links"][0]["locked_overlap_mm3"]) > 0.001
     assert {k: v["teeth"] for k, v in data["profiles"].items()} == {"pinion": 12, "wheel": 24}
 
@@ -140,6 +142,31 @@ def test_wrong_phase_disconnected_teeth_and_smooth_wheel_fail(distance, phase, w
     row, = check(scene, path({"first": turn(0, 30), "second": turn(distance)},
                              links=[{**SPUR, "offset_mm": distance - 36}]))
     assert row.status == "fail" and why in row.message, row
+
+
+def test_partial_spur_face_overlap_despite_engagement_with_reversed_follower_axis():
+    scene = {"first": Pos(0, 0, -2.75) * SpurGear(2, 12, 20, 6),
+             "second": Pos(36.2, 0, 2.75) * Rot(Z=7.5) * SpurGear(2, 24, 20, 6)}
+    joints = {"first": turn(0, 30), "second": turn(36.2, axis=(0, 0, -2))}
+    row, = check(scene, path(joints, links=[{**SPUR, "offset_mm": 0.2}]))
+    mesh, = row.to_json()["data"]["links"]
+    assert min(mesh["locked_overlap_mm3"]) > 0.001
+    assert mesh["face_alignment"] == pytest.approx({
+        "overlap_mm": 0.5, "narrower_width_mm": 6, "fraction_of_narrower": 0.5 / 6,
+        "center_follower_shift_mm": 5.5})
+    assert "share 0.5 mm" in row.message
+    assert "shift second by +5.5 mm along its declared axis" in row.message
+
+
+def test_full_overlap_of_unequal_faces_needs_no_axial_correction():
+    scene = {"first": SpurGear(2, 12, 20, 6),
+             "second": Pos(36.2, 0, 0.5) * Rot(Z=7.5) * SpurGear(2, 24, 20, 4)}
+    joints = {"first": turn(0, 30), "second": turn(36.2)}
+    row, = check(scene, path(joints, links=[{**SPUR, "offset_mm": 0.2}]))
+    face = row.data["links"][0]["face_alignment"]
+    assert face["overlap_mm"] == pytest.approx(4)
+    assert face["fraction_of_narrower"] == pytest.approx(1)
+    assert "To center the faces" not in row.message
 
 
 def test_gap_is_measured_even_when_bounds_are_always_separated():

@@ -1,0 +1,237 @@
+//! Assembly evidence that a passing check count or the short motion message
+//! can hide. Use only saved part names and typed numbers from the worker.
+use serde_json::Value;
+
+use super::{CheckResult, EngineResult, bounded_lines, evidence::compact, quoted};
+use crate::engine::CheckStatus;
+
+fn pair<'a>(result: &EngineResult, a: &'a str, b: &'a str) -> Option<(&'a str, &'a str)> {
+    let known = |name: &str| {
+        crate::util::is_model_name(name) && result.parts.iter().any(|p| p.name == name)
+    };
+    (a != b && known(a) && known(b)).then_some((a, b))
+}
+
+fn parts<'a>(result: &EngineResult, row: &'a Value) -> Option<(&'a str, &'a str)> {
+    let [a, b] = row["parts"].as_array()?.as_slice() else {
+        return None;
+    };
+    pair(result, a.as_str()?, b.as_str()?)
+}
+
+/// A through bore alone establishes no mating diameter. The worker supplies
+/// a mate only for a single coaxial journal covering the entire checked run.
+fn journal(result: &EngineResult, row: &CheckResult) -> Option<String> {
+    let d = &row.data;
+    if d["met"] != true
+        || d["through"] != true
+        || d["wall_complete"] != true
+        || !matches!(row.status, CheckStatus::Pass | CheckStatus::Warn)
+    {
+        return None;
+    }
+    let mate = &d["mating_shaft"];
+    let (host, shaft) = pair(result, row.part.as_deref()?, mate["part"].as_str()?)?;
+    let bore = d["measured_diameter"].as_f64()?;
+    let diameter = mate["diameter"].as_f64()?;
+    let length = d["length"].as_f64()?;
+    let axis @ ("x" | "y" | "z") = d["axis"].as_str()? else {
+        return None;
+    };
+    if diameter <= 0.0 || diameter > bore || length <= 0.0 {
+        return None;
+    }
+    let radial = compact((bore - diameter) / 2.0);
+    Some(format!(
+        "- {host} {axis} bore {bore} mm, coaxial {shaft} diameter {diameter} mm over {length} mm. CAD radial gap about {radial} mm.\n"
+    ))
+}
+
+/// A gap in the union of projected boxes excludes even an indirect bridge
+/// made from other modelled parts. Overlapping projections say nothing about
+/// contact. Keep the largest break, even when each side has several parts.
+fn separation(result: &EngineResult) -> Option<String> {
+    let mut parts: Vec<_> = result.parts.iter().collect();
+    if parts.iter().any(|p| {
+        !p.is_valid
+            || !crate::util::is_model_name(&p.name)
+            || (0..3).any(|i| p.bbox.min[i] >= p.bbox.max[i])
+    }) {
+        return None;
+    }
+    // Part bounds in parts.py are rounded to six decimal places.
+    let mut widest = 0.000002;
+    let mut evidence = None;
+    for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
+        parts.sort_by(|a, b| a.bbox.min[i].total_cmp(&b.bbox.min[i]));
+        let mut edge = *parts.first()?;
+        for &next in parts.iter().skip(1) {
+            let (lo, hi) = (edge.bbox.max[i], next.bbox.min[i]);
+            let width = hi - lo;
+            if width.is_finite() && width > widest {
+                widest = width;
+                evidence = Some(format!(
+                    "- Saved pose: no part bounds cross the gap along {axis} from {} at {lo} to {} at {hi} mm (about {} mm). Allow for separate pieces, running clearance or external hardware.\n",
+                    edge.name,
+                    next.name,
+                    compact(width)
+                ));
+            }
+            if next.bbox.max[i] > edge.bbox.max[i] {
+                edge = next;
+            }
+        }
+    }
+    evidence
+}
+
+fn shaft(link: &Value, a: &str, b: &str) -> String {
+    let mut line = format!("assumed shaft coupling {a} to {b}.");
+    for name in [a, b] {
+        let bore = &link["section_bores"][name];
+        if let (Some(d), Some(offset)) = (bore["diameter_mm"].as_f64(), bore["offset_mm"].as_f64())
+            && d > 0.0
+            && offset >= 0.0
+            && offset < d / 2.0
+        {
+            line.push_str(&format!(
+                " {name} section bore {} mm, axis offset {} mm.",
+                compact(d),
+                compact(offset)
+            ));
+        }
+    }
+    line
+}
+
+fn motion(result: &EngineResult, path: &Value, important: &mut String, more: &mut String) {
+    let Some(id) = path["path"]
+        .as_str()
+        .filter(|n| crate::util::is_model_name(n))
+    else {
+        return;
+    };
+    let id = quoted(id);
+    let moves = path["moves"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let rotating = result
+        .parts
+        .iter()
+        .filter(|part| {
+            moves.iter().take(8).any(|m| {
+                m["part"] == part.name && m["rotate"]["degrees"].as_f64().is_some_and(|n| n != 0.0)
+            })
+        })
+        .count();
+    if rotating == result.parts.len() {
+        more.push_str(&format!("- {id} prescribes rotation for all {rotating} parts. No stationary part in this model on that path.\n"));
+    }
+    if rotating > 1 && path.get("links").is_none() {
+        more.push_str(&format!(
+            "- {id}: prescribed rotations alone give no evidence of coupling.\n"
+        ));
+    }
+    let physics = &path["physics"];
+    if physics["method"] == "section_contact_v1" && physics["status"] == "inconclusive" {
+        for probe in physics["solid_contacts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(3)
+        {
+            if probe["confirmed"] == false
+                && let Some((a, b)) = parts(result, probe)
+                && let (Some(back), Some(forward)) = (
+                    probe["backed_off_mm3"].as_f64(),
+                    probe["advanced_mm3"].as_f64(),
+                )
+                && back >= 0.0
+                && forward >= 0.0
+            {
+                important.push_str(&format!("- {id} {a} to {b}: one solid probe did not confirm simulated contact. Overlap backed off {} mm3, advanced {} mm3.\n", compact(back),compact(forward)));
+            }
+        }
+    }
+    for link in path["links"].as_array().into_iter().flatten().take(7) {
+        let Some((a, b)) = parts(result, link) else {
+            continue;
+        };
+        match link["kind"].as_str() {
+            Some("shaft") => important.push_str(&format!("- {id} {}\n", shaft(link, a, b))),
+            Some(kind @ ("spur" | "bevel")) => {
+                let face = &link["face_alignment"];
+                if kind == "spur"
+                    && let (Some(overlap), Some(width)) = (
+                        face["overlap_mm"].as_f64(),
+                        face["narrower_width_mm"].as_f64(),
+                    )
+                    && width > 0.0
+                    && (0.0..=width + 1e-5).contains(&overlap)
+                {
+                    important.push_str(&format!(
+                        "- {id} {a} to {b} sampled tooth face overlap {} of {} mm on narrower gear.\n",
+                        compact(overlap), compact(width)
+                    ));
+                }
+                let teeth = |name: &str| {
+                    let p = &path["profiles"][name];
+                    p["teeth"]
+                        .as_u64()
+                        .filter(|n| p["ok"] == true && (4..=160).contains(n))
+                };
+                if let (Some(na), Some(nb)) = (teeth(a), teeth(b)) {
+                    more.push_str(&format!("- {id} {kind}, teeth counted at pitch sections: {a} {na} drives {b} {nb} (declared link).\n"));
+                }
+            }
+            _ => {}
+        }
+    }
+    for gap in path["interfaces"].as_array().into_iter().flatten().take(8) {
+        if gap["scope"] == "sampled_nearest_distance"
+            && let Some((a, b)) = parts(result, gap)
+            && let (Some(lo), Some(hi)) = (gap["min_mm"].as_f64(), gap["max_mm"].as_f64())
+            && lo >= 0.0
+            && hi >= lo
+        {
+            more.push_str(&format!(
+                "- {id} {a} to {b}: sampled nearest distance {} to {} mm.\n",
+                compact(lo),
+                compact(hi)
+            ));
+        }
+    }
+}
+
+pub(super) fn text(result: &EngineResult) -> String {
+    if result.parts.len() < 2 {
+        return String::new();
+    }
+    let mut rows = String::new();
+    let mut more = String::new();
+    for row in result.checks.iter().filter(|r| r.id == "motion").take(4) {
+        motion(result, &row.data, &mut rows, &mut more);
+    }
+    if let Some(line) = separation(result) {
+        rows.push_str(&line);
+    }
+    for row in result
+        .checks
+        .iter()
+        .filter(|r| r.id == "contract" && r.data["requirement_kind"] == "through_bore")
+        .take(256)
+    {
+        if let Some(line) = journal(result, row) {
+            rows.push_str(&line);
+        }
+    }
+    rows.push_str(&more);
+    if rows.is_empty() {
+        return rows;
+    }
+    format!(
+        "Assembly geometry. Contact, support and torque transfer require separate evidence.\n{}",
+        bounded_lines(rows, 1050)
+    )
+}

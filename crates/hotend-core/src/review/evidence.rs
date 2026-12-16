@@ -300,6 +300,21 @@ pub(super) fn dimension_conflicts(out: &mut String, result: &EngineResult, files
     }
 }
 
+/// Keep small simulated displacements visible without padding every
+/// dimension with zeros or printing kernel noise at full precision.
+pub(super) fn compact(value: f64) -> String {
+    if value == 0.0 {
+        return "0".into();
+    }
+    if !(0.00001..1e6).contains(&value.abs()) {
+        return format!("{value:.5e}");
+    }
+    format!("{value:.6}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
 /// Show the contact model's measured speeds separately from prescribed motion.
 /// Only the engine's known method, numeric fields and saved part names belong
 /// here. A free-form reason can contain paths or text from a model.
@@ -322,6 +337,7 @@ pub(super) fn physics_text(result: &EngineResult, data: &Value) -> Option<String
     }
     let mut seen = BTreeSet::new();
     let mut ranked = Vec::new();
+    let mut has_ripple = false;
     for target in outputs {
         let part = target["part"].as_str()?;
         if !crate::util::is_model_name(part)
@@ -336,8 +352,31 @@ pub(super) fn physics_text(result: &EngineResult, data: &Value) -> Option<String
         let stalled = target["stalled_fraction"]
             .as_f64()
             .filter(|v| (0.0..=1.0).contains(v))?;
-        ranked.push((error, stalled, format!(
-            "  {part}: nominal {nominal:?} rpm, simulated {simulated:?} rpm, relative error {error:?}, stalled fraction {stalled:?}.\n"
+        let mut ripple = String::new();
+        if let (Some(angle), Some(pitches)) = (
+            target["travel_ripple_deg"].as_f64(),
+            target["travel_ripple_pitches"].as_f64(),
+        ) && angle >= 0.0
+            && pitches >= 0.0
+        {
+            has_ripple = true;
+            ripple = format!(
+                " Ripple {} degrees ({} tooth pitches).",
+                compact(angle),
+                compact(pitches)
+            );
+            if let Some(delta) = target["ripple_step_delta_deg"]
+                .as_f64()
+                .filter(|n| *n >= 0.0)
+            {
+                ripple.push_str(&format!(
+                    " Time-step difference {} degrees.",
+                    compact(delta)
+                ));
+            }
+        }
+        ranked.push((error.max(stalled), stalled, format!(
+            "  {part}: nominal {nominal:?} rpm, simulated {simulated:?} rpm, relative error {error:?}, stalled fraction {stalled:?}.{ripple}\n"
         )));
     }
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1)));
@@ -348,6 +387,9 @@ pub(super) fn physics_text(result: &EngineResult, data: &Value) -> Option<String
         ""
     };
     let mut scope = String::from("Fixed-axis sections only. Full-rig speed unverified.");
+    if has_ripple {
+        scope.push_str(" Travel ripple measures peak-to-peak deviation from uniform travel at each output's mean speed over the second input turn.");
+    }
     if data["projected_bevel"] == true {
         scope.push_str(" Bevel faces projected from a single section.");
     }

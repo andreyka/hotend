@@ -1,6 +1,8 @@
 //! Tool results as compact text written for a language model: the status first, errors with
 //! their line numbers, then the check table and the part summary. Everything is bounded.
 
+mod drive;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -221,6 +223,13 @@ pub fn check_table(out: &mut String, checks: &[CheckResult]) {
             },
             crate::research::plain(&check.message, 400)
         );
+    }
+    for check in checks
+        .iter()
+        .filter(|c| c.id == "motion" && matches!(c.status, CheckStatus::Pass | CheckStatus::Warn))
+        .take(3)
+    {
+        drive::append(out, &check.data);
     }
     let mut passed: Vec<&str> = checks
         .iter()

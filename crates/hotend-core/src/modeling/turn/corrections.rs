@@ -190,6 +190,8 @@ pub(in crate::modeling) struct Corrections {
     requirements_mm: BTreeMap<String, Target>,
     #[serde(skip)]
     maker_turn: bool,
+    #[serde(skip)]
+    derived_diameter: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -398,6 +400,80 @@ impl Corrections {
         }
     }
 
+    /// A direct slider operation runs the saved source. Some older designs
+    /// have no declared dependency for the outside size. Require the named
+    /// control and part, one matching span before, and its actual movement
+    /// after. A rewritten program cannot supply evidence for this path.
+    pub(super) fn direct_slider(
+        &mut self,
+        maker: &DesignTurn,
+        before: &EngineResult,
+        after: &EngineResult,
+        parameter: &str,
+    ) -> Option<()> {
+        let [
+            Request::Size {
+                terms: target,
+                slider: Some(control),
+                mm,
+            },
+        ] = maker.requests.as_slice()
+        else {
+            return None;
+        };
+        if !self.is_empty()
+            || !maker.directives.is_empty()
+            || control.is_empty()
+            || requirements(before).any(|r| links(r).any(|name| name == parameter))
+        {
+            return None;
+        }
+        let (name, spec) = unique(before.param_specs.iter().filter(|(name, spec)| {
+            let own = terms(&format!("{name} {}", spec.label.to_ascii_lowercase()));
+            contains_all(&own, control)
+        }))?;
+        if name != parameter
+            || spec.unit != "mm"
+            || spec.provenance != "measured"
+            || after.params.get(name) != Some(mm)
+            || before.parts.len() != after.parts.len()
+        {
+            return None;
+        }
+        // Qualifiers such as "rear" belong to the named part, even when
+        // they also occur in the label of the selected control.
+        let scope: Vec<_> = target.iter().filter(|t| !is_measure(t)).cloned().collect();
+        if scope.is_empty()
+            || !target.iter().any(|word| {
+                matches!(
+                    word.as_str(),
+                    "width" | "height" | "depth" | "length" | "thickness"
+                )
+            })
+        {
+            return None;
+        }
+        let old = unique(before.parts.iter().filter(|p| terms(&p.name) == scope))?;
+        let new = unique(after.parts.iter().filter(|p| p.name == old.name))?;
+        if ![old, new]
+            .iter()
+            .all(|p| p.is_valid && p.is_manifold && p.solids == 1)
+        {
+            return None;
+        }
+        let current = *before.params.get(name)?;
+        let span = |i: usize| old.bbox.max[i] - old.bbox.min[i];
+        let axis = unique((0..3).filter(|&i| (span(i) - current).abs() <= 1e-6))?;
+        for i in 0..3 {
+            let expected = if i == axis { *mm } else { span(i) };
+            if (new.bbox.max[i] - new.bbox.min[i] - expected).abs() > 1e-6 {
+                return None;
+            }
+        }
+        self.parameters_mm.insert(name.clone(), *mm);
+        Some(())
+    }
+
     fn dependent(&self, before: &EngineResult, old: &CheckResult) -> Option<Target> {
         let a = &old.data;
         let name = unique(links(old).filter(|key| self.parameters_mm.contains_key(*key)))?;
@@ -420,6 +496,16 @@ impl Corrections {
             }
             _ => None,
         }
+    }
+
+    /// A decimal shaft size plus two gaps can round differently from the
+    /// literal diameter. Permit only machine roundoff on the derived input.
+    pub(super) fn same_parameter(&self, name: &str, expected: f64, actual: f64) -> bool {
+        expected == actual
+            || (self.derived_diameter.as_deref() == Some(name)
+                && actual.is_finite()
+                && actual > 0.
+                && expected.to_bits().abs_diff(actual.to_bits()) <= 2)
     }
 
     pub(super) fn parameter(&self, name: &str) -> Option<f64> {

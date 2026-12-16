@@ -17,6 +17,9 @@ Kind cards. Each card of `hotend_fit.kinds` is one entry of kind `kind`, named
 `hotend_fit.kinds.<kind>`, whose name words are "kind" and the kind, so `read_docs "kind case"`
 finds it first; its `doc` is the card in plain words (`hotend_fit.kinds.card_text`), cut at
 MAX_KIND_DOC_CHARS.
+
+Guides. The query "portable" finds compact build123d examples. These are operations
+to embed in a model script, independent of the optional hotend_fit package.
 """
 
 from __future__ import annotations
@@ -171,9 +174,22 @@ def build_index() -> tuple[list[Entry], dict[str, str | None]]:
                     entries.append(entry)
             else:
                 entries += _module_entries(module, package)
+        if package_name == "build123d":
+            from .docs_portable import GUIDES
+
+            for topic, doc in GUIDES.items():
+                name = f"portable.{topic}"
+                entries.append(_text_entry(name, "guide", "hotend_engine.docs_portable", name, doc))
         if package_name == "hotend_fit":
             entries += _kind_entries()
     return entries, versions
+
+
+def _text_entry(name: str, kind: str, module: str, title: str, doc: str) -> Entry:
+    counts: dict[str, int] = {}
+    for token in tokens(doc):
+        counts[token] = counts.get(token, 0) + 1
+    return Entry(name, kind, module, "", doc, frozenset(tokens(title)), counts, _words(title))
 
 
 def _kind_entries() -> list[Entry]:
@@ -182,16 +198,8 @@ def _kind_entries() -> list[Entry]:
         from hotend_fit.kinds import card_text, cards
     except ImportError:
         return []
-    entries = []
-    for kind, card in cards().items():
-        doc = card_text(card)
-        title = f"kind {kind}"
-        counts: dict[str, int] = {}
-        for token in tokens(doc):
-            counts[token] = counts.get(token, 0) + 1
-        entries.append(Entry(f"hotend_fit.kinds.{kind}", "kind", "hotend_fit.kinds", "", doc,
-                             frozenset(tokens(title)), counts, _words(title)))
-    return entries
+    return [_text_entry(f"hotend_fit.kinds.{kind}", "kind", "hotend_fit.kinds",
+                        f"kind {kind}", card_text(card)) for kind, card in cards().items()]
 
 
 RECIPES = "hotend_fit.recipes"

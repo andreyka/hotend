@@ -105,6 +105,19 @@ are emitted by Hotend for the maker. The provider history contains the actual to
 results and retry feedback. No repair state carries into the next message.
 The core remains responsible for accepting or rejecting versions.
 
+## Exporting to a limited Python environment
+
+When the maker specifies allowed imports or built-ins, Hotend reads explicit
+lists even if they wrap over several lines. A full design write checks module
+imports and references to built-ins in Python scopes before it reaches the
+worker. Review fixes go through the same check. A fragment alone lacks scope
+information, so Hotend requests a complete script.
+
+An unsupported operation gets a diagnostic and, where possible, a suggested
+alternative. Hotend leaves the source unchanged. The alternative still needs
+a build and a check in the destination environment. Static analysis cannot
+establish runtime compatibility or replace the sandbox.
+
 ## Offline coverage
 
 From the `python` directory, run

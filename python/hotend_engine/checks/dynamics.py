@@ -78,6 +78,18 @@ def _system(mechanism, shapes, links, motor):
     return shafts, [0.0, *(1 / value for value in inertia[1:])], meshes
 
 
+def _ripple_deg(angles):
+    """Peak-to-peak departure from the observed mean rate, in degrees.
+
+    Fixed time steps, unwrapped angles and both ends of the observed interval.
+    Subtract the secant rather than the target rate so a constant ratio error
+    is measured once, in the separate mean-speed diagnostic.
+    """
+    advance = (angles[-1] - angles[0]) / (len(angles) - 1)
+    error = [(q - angles[0]) - i * advance for i, q in enumerate(angles)]
+    return math.degrees(max(error) - min(error))
+
+
 def _integrate(meshes, inverse, rpm, steps, outputs, witnesses=None):
     dt = 60 * _TURNS / (abs(rpm) * steps)
     spin = rpm * math.tau / 60
@@ -94,9 +106,15 @@ def _integrate(meshes, inverse, rpm, steps, outputs, witnesses=None):
     worst = 0.0
     stalls = [0] * len(outputs)
     initial = q.copy()
+    # Only terminal travel over the second input turn. There are at most
+    # _MAX_MESHES driven shafts and _MAX_STEPS / 2 + 1 observed poses.
+    tracks = {i: [] for _, i, _, _ in outputs}
+    driven_teeth = {pair.j: pair.teeth[1] for pair in meshes}
     for step in range(steps):
         if step == steps // 2:
             initial = q.copy()
+            for i, track in tracks.items():
+                track.append(q[i])
         prior = q
         q = [angle + drag * speed * dt for angle, speed in zip(q, omega, strict=True)]
         q[0] = (step + 1) * spin * dt
@@ -144,6 +162,8 @@ def _integrate(meshes, inverse, rpm, steps, outputs, witnesses=None):
                     witnesses[idx] = (depth, pair.sign_i * q[pair.i], pair.sign_j * q[pair.j])
         omega = [(a - b) / dt for a, b in zip(q, prior, strict=True)]
         if step >= steps // 2:
+            for i, track in tracks.items():
+                track.append(q[i])
             for k, (_, i, _, expected) in enumerate(outputs):
                 if abs(omega[i]) < 0.05 * abs(expected) * math.tau / 60:
                     stalls[k] += 1
@@ -154,6 +174,10 @@ def _integrate(meshes, inverse, rpm, steps, outputs, witnesses=None):
         values.append({"part": part, "expected_rpm": expected, "simulated_rpm": speed,
                        "relative_error": abs(speed / expected - 1),
                        "stalled_fraction": stalls[k] * 2 / steps})
+        ripple = _ripple_deg(tracks[i])
+        values[-1]["travel_ripple_deg"] = ripple
+        if i in driven_teeth:
+            values[-1]["travel_ripple_pitches"] = ripple * driven_teeth[i] / 360
     return values, contacts, worst
 
 
@@ -222,6 +246,7 @@ def simulate(mechanism, shapes, data, *, overlap=None):
         for check, v in zip(coarse, values, strict=True):
             change = abs(check["simulated_rpm"] - v["simulated_rpm"]) / abs(v["expected_rpm"])
             v["step_sensitivity"] = change
+            v["ripple_step_delta_deg"] = abs(check["travel_ripple_deg"] - v["travel_ripple_deg"])
             if change > 0.05:
                 raise _Unresolved("Changing the time step changed the speed. Check tooth contact.")
             if (check["stalled_fraction"] > 0.1) != (v["stalled_fraction"] > 0.1):

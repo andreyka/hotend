@@ -91,6 +91,56 @@ def _radial_section(shape, origin, axis, pitch, n):
     return radii, enclosed, sum(interior), first, second
 
 
+def _spur_face(shape, origin, axis, pitch, radii, u, v):
+    """Sample the axial interval of teeth and open gaps containing this section.
+
+    Probe the middle of each selected run at pitch radius. A tooth must
+    exit material in both directions. An adjacent gap entering material
+    sooner (e.g. a flange) truncates that side of the common interval.
+    """
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+    from OCP.IntCurveSurface import IntCurveSurface_In, IntCurveSurface_Out
+    from OCP.Precision import Precision
+    from OCP.TopAbs import TopAbs_IN
+
+    try:
+        probe = IntCurvesFace_ShapeIntersector()
+        probe.Load(shape.wrapped, _TOL)
+        # The radial section already established alternating tooth/gap runs.
+        material = [r >= pitch + _TOL for r in radii]
+        starts = [i for i, inside in enumerate(material) if inside != material[i - 1]]
+        teeth = len(starts) // 2
+        starts.append(starts[0] + len(radii))
+        samples = min(teeth, 8)
+        spans = [math.inf, math.inf]
+        direction = gp_Dir(*axis)
+        for k in range(samples):
+            first = 2 * (k * teeth // samples)
+            for j in (first, first + 1):
+                i = ((starts[j] + starts[j + 1] - 1) // 2) % len(radii)
+                angle = math.tau * i / len(radii)
+                x, y = pitch * math.cos(angle), pitch * math.sin(angle)
+                point = gp_Pnt(*(p + x * a + y * b for p, a, b in zip(origin, u, v, strict=True)))
+                expected = IntCurveSurface_Out if material[i] else IntCurveSurface_In
+                for side, ray in enumerate((direction.Reversed(), direction)):
+                    probe.PerformNearest(gp_Lin(point, ray), 0, Precision.Infinite_s())
+                    if not probe.IsDone() or probe.NbPnt() > _MAX_HITS:
+                        return None
+                    if not probe.NbPnt() and not material[i]:
+                        continue
+                    if (not probe.NbPnt() or probe.State(1) != TopAbs_IN
+                            or probe.Transition(1) != expected):
+                        return None
+                    distance = probe.WParameter(1)
+                    if not _TOL < distance < math.inf:
+                        return None
+                    spans[side] = min(spans[side], distance)
+        return {"interval_mm": [-spans[0], spans[1]], "tooth_gap_pairs": samples}
+    except Exception:  # noqa: BLE001 - an optional measurement cannot establish face width
+        return None
+
+
 def section_bore(shape, origin, axis, pitch):
     """Identify a round bore at a gear's working plane, without inferring a through fit."""
     from build123d import Face
@@ -182,7 +232,7 @@ def _measure(radii, pitch, teeth, module):
     return evidence, ""
 
 
-def gear_profile(shape, origin, axis, teeth, module_mm) -> dict:
+def gear_profile(shape, origin, axis, teeth, module_mm, *, spur_face=False) -> dict:
     """Test a single reloaded solid in the initial assembly frame, once per gear."""
     result = {"ok": False, "teeth": None}
     try:
@@ -199,13 +249,16 @@ def gear_profile(shape, origin, axis, teeth, module_mm) -> dict:
         pitch = module_mm * teeth / 2
         if not math.isfinite(pitch) or module_mm <= 100 * _TOL:
             return {**result, "reason": "Use a finite pitch radius and a module above the CAD resolution."}
-        radii, enclosed, hits = _section(shape, origin, tuple(v / norm for v in axis), pitch, teeth)
+        axis = tuple(v / norm for v in axis)
+        radii, enclosed, hits, u, v = _radial_section(shape, origin, axis, pitch, teeth * _SAMPLES)
         # Reject a slice running along the end face or missing part of the rim.
         if hits < len(radii) // 2 or min(radii) <= _TOL:
             return {**result, "reason": "Place the axis origin inside the toothed face at the shaft center."}
         if enclosed:
             return {**result, "reason": "Material encloses a pitch opening. Cut the tooth gaps through the outer rim."}
         evidence, reason = _measure(radii, pitch, teeth, module_mm)
+        if spur_face and not reason:
+            evidence["spur_face"] = _spur_face(shape, origin, axis, pitch, radii, u, v)
         return {**evidence, "ok": not reason,
                 "reason": reason or "Regular teeth and open gaps sampled at the declared pitch circle."}
     except Exception:  # noqa: BLE001 - a failed CAD query cannot certify a gear

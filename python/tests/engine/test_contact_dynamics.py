@@ -43,6 +43,9 @@ def test_assumed_input_has_signed_free_output_and_convergence_evidence(example):
     assert output["part"] == "driven"
     assert output["simulated_rpm"] == pytest.approx(-60 * 14 / 22, rel=0.01)
     assert output["step_sensitivity"] < 0.01
+    assert output["travel_ripple_deg"] > 0
+    assert output["travel_ripple_pitches"] == pytest.approx(output["travel_ripple_deg"] * 22 / 360)
+    assert output["ripple_step_delta_deg"] >= 0
 
 
 def test_reverse_high_speed_and_wrong_target_cannot_drive_the_output(example):
@@ -180,3 +183,18 @@ def test_optional_contact_checks_cannot_exceed_the_pair_budget(example, monkeypa
     monkeypatch.setattr(motion, "MAX_PAIR_TESTS", MOTION["paths"][0]["steps"] + 3)
     row = run(shapes, parse_motion(MOTION))
     assert row.status == "warn" and "pair budget" in row.message
+
+
+def test_equal_mean_rates_can_have_distinct_departures_from_uniform_travel():
+    import math
+
+    def ripple(degrees):
+        return dyn._ripple_deg([math.radians(x) for x in degrees])
+
+    # The second trajectory loses and regains angle over the same turn.
+    assert ripple([350, 360, 370, 380, 390]) == pytest.approx(0)
+    assert ripple([350, 358, 370, 383, 390]) == pytest.approx(5)
+    assert ripple([-350, -358, -370, -383, -390]) == pytest.approx(5)
+    # A uniform speed, even a complete stall, has no ripple.
+    assert ripple([0, 0, 0]) == 0
+    assert ripple([0, 35, 70, 105]) == pytest.approx(0)

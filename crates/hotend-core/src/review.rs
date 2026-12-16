@@ -26,6 +26,7 @@
 //!   every other model is told in tokens ([`cost_sentence`]). No price is written from memory.
 
 mod evidence;
+mod interfaces;
 pub(crate) use evidence::{record_sweep, sampled_settings};
 
 use serde::{Deserialize, Serialize};
@@ -324,11 +325,13 @@ pub(crate) fn evidence_limits(result: &EngineResult) -> Vec<&'static str> {
     if checks.iter().any(crate::gateway::render::not_checkable) {
         limits.push("At least one requested property could not be checked. Identify the missing measurement or test.");
     }
-    if checks
-        .iter()
-        .any(|row| row.id == "fit_pairs" && row.data["kind"] == "undeclared")
-    {
-        limits.push("A close pair of faces has no declared fit. Check the gap, approach and material allowance.");
+    // A skipped scan uses the same kind when no usable mesh was available.
+    if checks.iter().any(|row| {
+        row.id == "fit_pairs"
+            && row.status == crate::engine::CheckStatus::Warn
+            && row.data["kind"] == "undeclared"
+    }) {
+        limits.push("The mesh suggests close faces outside a declared fit. Check the gap, approach and material allowance if they are meant to mate.");
     }
     limits
 }
@@ -647,6 +650,7 @@ pub(crate) fn input_with_sweep(
     // sections. In particular, a long assembly must not bury the failure table.
     let blocks = [
         (motion, 900),
+        (interfaces::text(result), 500),
         (open, 550),
         (purpose, 450),
         (pictures, 320),

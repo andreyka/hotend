@@ -317,6 +317,10 @@ fn corrections_preserve_decimal_points_and_reject_conflicting_targets() {
     check(1, &before, &model(0.5), None, Some(&decimal)).unwrap();
     for message in [
         "Make the plate .5 mm wide.",
+        "Set width to 5 mm.\nCancel that.",
+        "Set width to 5 mm.\nDo not apply that change.",
+        "Make the plate 5 mm wide. Never mind.",
+        "For example.\nSet width to 5 mm.",
         "Make the plate -5 mm wide.",
         "Set width to 5 mm.\nMake it 11 mm wide.",
     ] {
@@ -453,6 +457,8 @@ fn a_named_slider_is_scoped_to_the_saved_control_and_all_its_dependents() {
         "Use the depth slider to make the caddy 76 mm deep?",
         "Do not use the depth slider to make the caddy 76 mm deep.",
         "For example. Use the depth slider to make the caddy 76 mm deep.",
+        "Use the depth slider to make the caddy 76 mm deep. Do not apply that change.",
+        "Use the depth slider to make the caddy 76 mm deep. Don't do that.",
         "Use the depth slider to make the caddy 76 mm deep. Cancel that.",
         "Use the depth slider to make the caddy 76 mm deep. Only if the cover fits.",
         "Use the depth slider to make the caddy 76 mm deep. Set the depth to 72 mm.",
@@ -562,6 +568,23 @@ fn an_explicit_bore_change_uses_only_the_saved_concentric_shaft() {
     for linked in [true, false] {
         let before = model(8.4, linked);
         let after = model(8.9, linked);
+        if linked {
+            let case = |diameter| {
+                let mut m = model(diameter, true);
+                m.checks[0].data["mating_shaft"]["diameter"] = json!(6.1);
+                m.parts[1].bbox.min[0] = -3.05;
+                m.parts[1].bbox.max[0] = 3.05;
+                m.parts[1].bbox.min[1] = -3.05;
+                m.parts[1].bbox.max[1] = 3.05;
+                m
+            };
+            let resize = msg.replace("0.45", "0.3");
+            // Decimal input 6.7 and the binary sum 6.1 + 2 * 0.3 differ by one ULP.
+            assert!(apply(&resize, &case(6.5), &case(6.7)).is_ok());
+            let mut wrong = case(6.7);
+            wrong.params.insert("bore_dia".into(), 6.7 + 1e-10);
+            assert!(apply(&resize, &case(6.5), &wrong).is_err());
+        }
         let audit = json!(apply(msg, &before, &after).unwrap());
         assert_eq!(
             record(&before, None, None, None)["requirements"][0]["mating_shaft"],
@@ -620,4 +643,77 @@ fn an_explicit_bore_change_uses_only_the_saved_concentric_shaft() {
         assert!(apply(msg, &duplicate(before.clone()), &duplicate(after.clone())).is_err());
         rejects(&before, &after);
     }
+}
+
+#[test]
+fn a_direct_control_can_prove_its_scope_with_a_unique_measured_span() {
+    let rack = |length: f64| {
+        let mut m = measured_extent("length", "Overall length", length, &["rail"], "y");
+        m.checks.clear();
+        m.parts.push(
+            serde_json::from_value(json!({
+                "name":"rail", "volume":220.*length, "area":65.*length,
+                "bbox":{"min":[-12.,-2.,4.],"max":[8.,length-2.,15.]}, "solids":1,
+                "faces":6,"is_valid":true,"is_manifold":true,"color":"#aaaabb"
+            }))
+            .unwrap(),
+        );
+        m
+    };
+    let mut before = rack(69.);
+    let mut after = rack(74.);
+    after.param_specs = before.param_specs.clone();
+    let request = DesignTurn::for_maker("Use the length slider to make the rail 74 mm long.");
+    let adjust =
+        |a: &EngineResult, b: &EngineResult| check(1, a, b, Some("length"), Some(&request));
+    assert!(adjust(&before, &after).is_ok());
+    assert!(check(1, &before, &after, None, Some(&request)).is_err());
+    assert!(check(1, &before, &after, Some("other"), Some(&request)).is_err());
+    for message in [
+        "Use the length slider to make the axle 74 mm long.",
+        "Use the length slider to make the rail 71 mm long.",
+        "Use the thickness slider to make the rail 74 mm long.",
+    ] {
+        let other = DesignTurn::for_maker(message);
+        assert!(check(1, &before, &after, Some("length"), Some(&other)).is_err());
+    }
+    for (axis, wrong) in [(0, 9.), (1, 71.), (2, 14.)] {
+        let mut bad = after.clone();
+        bad.parts[0].bbox.max[axis] = wrong;
+        assert!(adjust(&before, &bad).is_err());
+    }
+    let mut bad = after.clone();
+    bad.parts[0].is_valid = false;
+    assert!(adjust(&before, &bad).is_err());
+    let scoped = |mut m: EngineResult, resized: &str| {
+        let mut spec = m.param_specs.remove("length").unwrap();
+        spec.label = "Rear length".to_owned();
+        m.param_specs.insert("rear_length".to_owned(), spec);
+        let n = m.params.remove("length").unwrap();
+        m.params.insert("rear_length".to_owned(), n);
+        let mut rear = m.parts[0].clone();
+        rear.name = "rear_rail".into();
+        m.parts.push(rear);
+        for p in &mut m.parts {
+            if p.name != resized {
+                p.bbox.max[1] = 67.;
+            }
+        }
+        m
+    };
+    let specific = DesignTurn::for_maker("Use the length slider to make the rear rail 74 mm long.");
+    let run = |b: &EngineResult| {
+        check(
+            1,
+            &scoped(before.clone(), ""),
+            b,
+            Some("rear_length"),
+            Some(&specific),
+        )
+    };
+    assert!(run(&scoped(after.clone(), "rail")).is_err());
+    assert!(run(&scoped(after.clone(), "rear_rail")).is_ok());
+    before.parts[0].bbox.max[0] = 57.;
+    after.parts[0].bbox.max[0] = 57.;
+    assert!(adjust(&before, &after).is_err());
 }

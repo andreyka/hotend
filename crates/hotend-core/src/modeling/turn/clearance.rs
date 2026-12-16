@@ -118,6 +118,9 @@ impl Corrections {
             return None;
         }
         if let Some((key, _, gap)) = driver {
+            if !gap {
+                self.derived_diameter = Some(key.to_owned());
+            }
             self.parameters_mm
                 .insert(key.to_owned(), if gap { mm } else { diameter });
         }
