@@ -8,7 +8,8 @@
 //!   pictures of the views its kind's card names (the default set for kind other) and two
 //!   sections through its centre, the maker's own words, its use table, the look-for lines of
 //!   its card, the sizes and bore positions measured in its exported files, its check table,
-//!   its parameters and the measurements still open to the maker. No
+//!   its parameters, reported results at sampled settings of this version and the
+//!   measurements still open to the maker. No
 //!   other chat text, note, source, path, project name or print history is in it. A later round
 //!   of the same cycle adds the earlier doubts and the designer's answers ([`earlier_text`]).
 //! - The reviewer's instructions are one fixed text ([`REVIEW_PROMPT`]); every text of the
@@ -24,13 +25,16 @@
 //! - Prices are Anthropic's list prices of [`PRICES_MONTH`] for the models of [`PRICES`];
 //!   every other model is told in tokens ([`cost_sentence`]). No price is written from memory.
 
+mod evidence;
+pub(crate) use evidence::{record_sweep, sampled_settings};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::egress::ProviderKind;
 use crate::engine::{CheckResult, EngineResult, UseBrief};
 use crate::outcomes::ProvenGuess;
-use crate::purpose::{UseTable, quoted, quoted_to, use_line_with, use_table};
+use crate::purpose::{UseTable, quoted, quoted_to, reviewer_table, use_line_with};
 use crate::research::plain;
 use crate::settings::{ProviderSettings, Settings};
 use crate::store::{NewAudit, Store, StoreError, TranscriptEntry};
@@ -48,14 +52,13 @@ pub const MAX_INPUT_TEXT: usize = 14_000;
 /// The most output tokens of a review, thinking included.
 pub const REVIEW_MAX_TOKENS: u64 = 8_000;
 /// The model Google documents as Gemini 4 Neon (its public documentation, read on December 10,
-/// 2026). It takes a thinking level and no thinking budget, and needs a paid key. What Hotend
-/// has seen of it: [`SEEN`].
-pub const NEON: &str = "gemini-4-neon";
+/// 2026). It takes a thinking level and no thinking budget, and needs a paid key. Its review
+/// settings are shown beside the model name.
+pub use crate::egress::providers::NEON;
 /// The most output tokens of a review by [`NEON`], thinking included.
 pub const NEON_MAX_TOKENS: u64 = 16_000;
-/// Said beside [`NEON`]: one review of a test part, whose answer was read and held no doubt.
-pub const SEEN: &str = "Hotend made one review with this model, on December 11, 2026; its \
-                        doubts about a real part have not been seen yet.";
+/// Show the actual review budget separately from the designer's.
+pub const NEON_REVIEW_NOTE: &str = "Gemini 4 Neon reviews use medium thinking and up to 16,000 output tokens, including thinking. Designer replies use a separate limit.";
 
 /// What a review's request asks of a model: the most output tokens, thinking included, and the
 /// thinking level for a model that is told one. Every other model decides on its thinking.
@@ -178,8 +181,8 @@ fn known_view(name: &str) -> bool {
     crate::engine::VIEW_NAMES.contains(&name)
 }
 
-/// Whether reviews are offered for a provider: those that take pictures. A local Ollama
-/// model may take none.
+/// Whether to offer the designer as an implicit reviewer or camera model.
+/// Ollama requires an explicit, separate choice for design review only.
 pub fn offered(provider: ProviderKind) -> bool {
     !matches!(provider, ProviderKind::Ollama)
 }
@@ -356,9 +359,106 @@ pub(crate) fn motion_moves(path: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Contact simulation runs after all rigid poses have cleared. Its advisory
+/// warning does not undo that measurement or establish physical performance.
+pub(crate) fn measured_travel(row: &CheckResult) -> bool {
+    use crate::engine::{CheckSeverity, CheckStatus};
+
+    let path = &row.data;
+    if row.id != "motion" || path["could_not_run"] == true || !path["collision"].is_null() {
+        return false;
+    }
+    if row.status == CheckStatus::Pass {
+        return true;
+    }
+    let physics = &path["physics"];
+    let Some(samples) = path["steps"].as_u64().and_then(|n| n.checked_add(1)) else {
+        return false;
+    };
+    let pairs = path["pairs_per_pose"].as_u64().unwrap_or(0);
+    row.status == CheckStatus::Warn
+        && row.severity == CheckSeverity::Warning
+        && physics["method"] == "section_contact_v1"
+        && matches!(
+            physics["status"].as_str(),
+            Some("mismatch" | "inconclusive")
+        )
+        && samples > 1
+        && path["samples"] == samples
+        && path["poses_checked"] == samples
+        && pairs > 0
+        && pairs
+            .checked_mul(samples)
+            .is_some_and(|n| path["pairs_checked"] == n)
+}
+
 fn independent_evidence(out: &mut String, result: &EngineResult) {
     for limit in evidence_limits(result) {
         out.push_str(&format!("Engine limitation: {limit}\n"));
+    }
+    // Preserve a late failed path even when earlier successful paths have many moves.
+    let mut paths: Vec<_> = result
+        .checks
+        .iter()
+        .filter(|row| row.id == "motion")
+        .collect();
+    paths.sort_by_key(|row| {
+        // Clear geometry can still have a failed contact run. Surface it before
+        // ordinary passes if the independent review packet runs out of room.
+        let contact = match row.data["physics"]["status"].as_str() {
+            Some("mismatch") => 0,
+            Some("inconclusive") => 1,
+            _ => 2,
+        };
+        (evidence::priority(row.status), contact)
+    });
+    let mut details = String::new();
+    for row in paths.iter().take(4) {
+        let path = &row.data;
+        let id = quoted_to(path["path"].as_str().unwrap_or("unknown"), 48);
+        let poses = path["poses_checked"].as_u64().unwrap_or(0);
+        let count = path["pairs_checked"].as_u64().unwrap_or(0);
+        if !measured_travel(row) {
+            out.push_str(&format!(
+                "Rigid path {id} ({:?}): full travel was not verified.\n",
+                row.status
+            ));
+        } else if path["continuous"] == true {
+            out.push_str(&format!("Rigid path {id}: continuous translation checked for the declared moves and overlap tolerance. No load or physical clearance test.\n"));
+        } else {
+            out.push_str(&format!("Rigid path {id}: {poses} clear sampled poses, {count} pair tests. No continuous sweep or load test.\n"));
+        }
+        if paths.len() > 1 && (path["mechanism"].is_object() || path["moves"].is_array()) {
+            details.push_str(&format!("Declared motion {id}:\n"));
+        }
+        if let Some(physics) = path.get("physics") {
+            // Keep physics next to the path, ahead of the full transform list.
+            // The check table already carries the engine's short summary.
+            if let Some(text) = evidence::physics_text(result, physics) {
+                out.push_str(&text);
+            } else {
+                out.push_str("Contact simulation evidence unavailable or incomplete.\n");
+            }
+        } else if path["mechanism"].is_object() {
+            details.push_str(&format!(
+                "  Joint check ({:?}, quoted). {} Do not infer torque, wear or printed fit.\n",
+                row.status,
+                quoted_to(&row.message, 560)
+            ));
+        }
+        for movement in motion_moves(path) {
+            details.push_str(&format!("  {movement}.\n"));
+        }
+    }
+    if paths.len() > 4 {
+        out.push_str(&format!(
+            "({} more motion paths omitted)\n",
+            paths.len() - 4
+        ));
+    }
+    out.push_str(&details);
+    if paths.is_empty() && result.parts.len() > 1 {
+        out.push_str("No separate assembly motion path was sampled. Local fit checks cover only their stated range. Compare requested travel and axial engagement with the sampled span.\n");
     }
     for row in result
         .checks
@@ -370,37 +470,6 @@ fn independent_evidence(out: &mut String, result: &EngineResult) {
             "Dimension rule (arithmetic only, check the solid independently): {}\n",
             quoted_to(&row.message, 300)
         ));
-    }
-    let paths = result
-        .checks
-        .iter()
-        .filter(|row| row.id == "motion")
-        .take(4);
-    let mut sampled = false;
-    for row in paths {
-        sampled = true;
-        let path = &row.data;
-        let id = quoted_to(path["path"].as_str().unwrap_or("unknown"), 48);
-        let poses = path["poses_checked"].as_u64().unwrap_or(0);
-        let count = path["pairs_checked"].as_u64().unwrap_or(0);
-        if path["continuous"] == true {
-            out.push_str(&format!("Rigid path {id}: continuous translation checked for the declared moves and overlap tolerance. No load or physical clearance test.\n"));
-        } else {
-            out.push_str(&format!("Rigid path {id}: {poses} clear sampled poses, {count} pair tests. No continuous sweep or load test.\n"));
-        }
-        if path["mechanism"].is_object() {
-            out.push_str(&format!(
-                "  Joint check ({:?}, quoted). {} Do not infer torque, wear or printed fit.\n",
-                row.status,
-                quoted_to(&row.message, 560)
-            ));
-        }
-        for movement in motion_moves(path) {
-            out.push_str(&format!("  {movement}.\n"));
-        }
-    }
-    if !sampled && result.parts.len() > 1 {
-        out.push_str("No assembly motion path was sampled. If the maker needs movement, compare the requested travel with the available evidence.\n");
     }
 }
 
@@ -463,6 +532,18 @@ pub fn input_text(
     asked: &[String],
     files: Option<&CheckResult>,
 ) -> String {
+    input_with_sweep(result, proven, printed, asked, files, &[])
+}
+
+/// Include the same version-scoped observations in live and cached review inputs.
+pub(crate) fn input_with_sweep(
+    result: &EngineResult,
+    proven: &[ProvenGuess],
+    printed: &[crate::outcomes::PrintedRow],
+    asked: &[String],
+    files: Option<&CheckResult>,
+    samples: &[evidence::SampledSetting],
+) -> String {
     let (views, look_for) = views_for(result);
     let mut out = String::new();
     if !asked.is_empty() {
@@ -486,32 +567,42 @@ pub fn input_text(
     } else {
         out.push_str("Kind: other. The model declares no use contract.\n");
     }
-    independent_evidence(&mut out, result);
-    open_measurements(&mut out, result, proven);
+    evidence::sweep_text(&mut out, result, samples);
+    evidence::mechanical_text(&mut out, result);
+    if let Some(row) = files {
+        evidence::dimension_conflicts(&mut out, result, row);
+        evidence::stock_text(&mut out, row);
+    }
+    let mut motion = String::new();
+    independent_evidence(&mut motion, result);
+    let mut open = String::new();
+    open_measurements(&mut open, result, proven);
+    let mut purpose = String::new();
     if let Some(brief) = brief {
         let evidence = crate::purpose::use_proofs(result, proven);
-        let lines = match use_table(brief, &evidence, printed) {
+        let lines = match reviewer_table(brief, &evidence, printed) {
             Some(table) => table.lines().join("\n"),
             None => use_line_with(brief, &evidence),
         };
-        // Leave space for the pictures, file measurements and checks on a large assembly.
-        let room = MAX_INPUT_TEXT.saturating_sub(out.chars().count() + 4_000);
-        out.push_str(&bounded_lines(lines + "\n", room));
+        purpose = lines + "\n";
     }
-    out.push_str(&format!(
+    let mut pictures = format!(
         "Pictures: {}; {} and {} through the centre.\n",
         views.join(", "),
         SECTIONS[0],
         SECTIONS[1]
-    ));
+    );
     if !look_for.is_empty() {
-        out.push_str("Look for (from the kind's card):\n");
+        pictures.push_str("Look for (from the kind's card):\n");
         for line in &look_for {
-            out.push_str(&format!("- {line}\n"));
+            pictures.push_str(&format!("- {line}\n"));
         }
     }
+    let mut measured = String::new();
+    let mut bores = String::new();
     if let Some(row) = files {
-        files_text(&mut out, row);
+        files_text(&mut measured, row);
+        bore_positions(&mut bores, row);
     }
     // The files have a block of their own, so their row is not told twice.
     let checks: Vec<CheckResult> = result
@@ -520,23 +611,55 @@ pub fn input_text(
         .filter(|check| check.id != crate::modeling::readback::CHECK_ID)
         .cloned()
         .collect();
-    crate::gateway::render::check_table(&mut out, &checks);
-    if let Some(row) = files {
-        bore_positions(&mut out, row);
-    }
+    let mut verdicts = String::new();
+    crate::gateway::render::check_table(&mut verdicts, &checks);
+    let mut params = String::new();
     if !result.param_specs.is_empty() {
-        out.push_str("Parameters:\n");
+        params.push_str("Parameters:\n");
         for (name, spec) in &result.param_specs {
             let value = result.params.get(name).copied().unwrap_or(spec.default);
-            out.push_str(&format!(
-                "- {} {}: {} {} ({})\n",
+            // A sample or current value does not describe all settings the maker
+            // can select. Never infer missing limits from the settings sampled.
+            let limits = match (spec.min, spec.max) {
+                (Some(lo), Some(hi)) => format!(" [declared min {lo}, max {hi}]"),
+                (Some(lo), None) => format!(" [declared min {lo}]"),
+                (None, Some(hi)) => format!(" [declared max {hi}]"),
+                (None, None) => String::new(),
+            };
+            // The slider changes the active value without changing the script's
+            // default or its source. Don't imply that an edit measured the input.
+            let unit = plain(&spec.unit, 8);
+            let origin = if value == spec.default {
+                String::new()
+            } else {
+                format!(" [active override, script default {} {unit}]", spec.default)
+            };
+            params.push_str(&format!(
+                "- {} {}: {} {unit} ({}){limits}{origin}\n",
                 plain(name, 32),
                 quoted(&spec.label),
                 value,
-                plain(&spec.unit, 8),
                 plain(&spec.provenance, 16)
             ));
         }
+    }
+    // Let earlier sections use spare room, but reserve whole lines in later
+    // sections. In particular, a long assembly must not bury the failure table.
+    let blocks = [
+        (motion, 900),
+        (open, 550),
+        (purpose, 450),
+        (pictures, 320),
+        (measured, 1_050),
+        (verdicts, 1_500),
+        (bores, 450),
+        (params, 350),
+    ];
+    let mut reserved: usize = blocks.iter().map(|(s, n)| s.chars().count().min(*n)).sum();
+    for (text, floor) in blocks {
+        reserved -= text.chars().count().min(floor);
+        let room = MAX_INPUT_TEXT.saturating_sub(out.chars().count() + reserved);
+        out.push_str(&bounded_lines(text, room));
     }
     bounded_lines(out, MAX_INPUT_TEXT)
 }
@@ -1053,15 +1176,15 @@ pub fn shown(review: &ReviewRecord, hash_now: &str) -> bool {
     review.input_sha256 == hash_now
 }
 
-/// The provider and model that review: the reviewer's own choice in the settings, or else the
-/// designer's. `None` without one, or when its models take no pictures.
+/// An explicit reviewer always wins. Never infer picture support for a
+/// local designer, or fall back to a cloud model when local review fails.
 pub fn reviewer(settings: &Settings) -> Option<&ProviderSettings> {
-    settings
-        .review
-        .provider
-        .as_ref()
-        .or(settings.provider.as_ref())
-        .filter(|provider| offered(provider.kind))
+    settings.review.provider.as_ref().or_else(|| {
+        settings
+            .provider
+            .as_ref()
+            .filter(|provider| offered(provider.kind))
+    })
 }
 
 /// The audit kind and name of the person's answers about design reviews as a whole.
@@ -1120,6 +1243,11 @@ impl DesignReview {
 /// for a status that says nothing a person can act on. The sentence is ours alone: nothing the
 /// provider wrote is in it.
 pub fn refusal_sentence(provider: ProviderKind, status: u16) -> Option<String> {
+    if provider == ProviderKind::Ollama {
+        return Some(format!(
+            "The local Ollama server returned HTTP {status}. Check that the selected reviewer is installed and accepts images. Hotend did not switch providers."
+        ));
+    }
     let why = match status {
         400 => "refused the request; check the key, its billing and the model in Settings",
         401 => "did not accept the key; check the key in Settings",
@@ -1291,6 +1419,9 @@ fn five_cents(dollars: f64, up: bool) -> u64 {
 /// Anthropic's list prices of [`PRICES_MONTH`], for an Anthropic model of [`PRICES`]; tokens
 /// only for every other model and provider.
 pub fn cost_sentence(provider: ProviderKind, model: &str) -> String {
+    if provider == ProviderKind::Ollama {
+        return "Hotend sends the design text and pictures to the Ollama server on this computer. Choose a model that accepts images. Hotend supplies no API key.".to_owned();
+    }
     let model_words = plain(model, 64);
     let price = PRICES
         .iter()

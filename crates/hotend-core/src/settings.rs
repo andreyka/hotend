@@ -101,14 +101,9 @@ impl ReviewSettings {
         let Some(provider) = &self.provider else {
             return Ok(());
         };
-        provider.validate("review.provider")?;
-        if !crate::review::offered(provider.kind) {
-            return Err(format!(
-                "the reviewer needs a model that takes pictures; {} is not offered",
-                crate::review::provider_name(provider.kind)
-            ));
-        }
-        Ok(())
+        // Choosing a separate reviewer explicitly allows a vision-capable
+        // local model. A local designer alone never opts in to picture input.
+        provider.validate("review.provider")
     }
 }
 

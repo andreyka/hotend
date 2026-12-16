@@ -14,13 +14,8 @@ _MAX_HITS = 256
 _TOL = 1e-7
 
 
-def _section(shape, origin, axis, pitch, teeth):
-    """Return the outer radius at each angle and detect closed slots past pitch."""
-    from OCP.Bnd import Bnd_Box
-    from OCP.BRepBndLib import BRepBndLib
-    from OCP.gp import gp_Ax2, gp_Dir, gp_Lin, gp_Pnt
-    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_IN
+def _bounded_solid(shape):
+    from OCP.TopAbs import TopAbs_FACE
     from OCP.TopExp import TopExp_Explorer
 
     solid = shape.wrapped
@@ -32,6 +27,25 @@ def _section(shape, origin, axis, pitch, teeth):
     if faces.More() or len(shape.solids()) != 1:
         raise ValueError("expected one bounded solid")
 
+    return solid
+
+
+def _section(shape, origin, axis, pitch, teeth):
+    """Return the outer radius at each angle and detect closed slots past pitch."""
+    return _radial_section(shape, origin, axis, pitch, teeth * _SAMPLES)[:3]
+
+
+def _radial_section(shape, origin, axis, pitch, n):
+    """Uniform paired rays. The last two results span the frame of the first sample."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Lin, gp_Pnt
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+    from OCP.TopAbs import TopAbs_IN
+
+    if not 2 <= n <= 160 * 64 or n % 2:
+        raise ValueError("expected a bounded, even sample count")
+    solid = _bounded_solid(shape)
     bounds = Bnd_Box()
     BRepBndLib.Add_s(solid, bounds, False)
     lo, hi = bounds.CornerMin().Coord(), bounds.CornerMax().Coord()
@@ -44,7 +58,6 @@ def _section(shape, origin, axis, pitch, teeth):
     u, v = frame.XDirection().Coord(), frame.YDirection().Coord()
     probe = IntCurvesFace_ShapeIntersector()
     probe.Load(solid, _TOL)
-    n = teeth * _SAMPLES
     radii = [0.0] * n
     enclosed = False
     interior = [False] * n
@@ -69,7 +82,60 @@ def _section(shape, origin, axis, pitch, teeth):
             if r > radii[idx]:
                 radii[idx] = r
                 interior[idx] = probe.State(j) == TopAbs_IN
-    return radii, enclosed, sum(interior)
+    # Include the seam offset in the reported phase so a driven gear starts
+    # at the exact angle of the saved solid, even for unequal tooth counts.
+    phase = math.tau * offset / n
+    c, s = math.cos(phase), math.sin(phase)
+    first = tuple(c * x + s * y for x, y in zip(u, v, strict=True))
+    second = tuple(-s * x + c * y for x, y in zip(u, v, strict=True))
+    return radii, enclosed, sum(interior), first, second
+
+
+def section_bore(shape, origin, axis, pitch):
+    """Identify a round bore at a gear's working plane, without inferring a through fit."""
+    from build123d import Face
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Lin, gp_Pnt
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+    from OCP.IntCurveSurface import IntCurveSurface_In
+    from OCP.TopAbs import TopAbs_IN
+
+    from ..bores import inward_cylinder
+
+    try:
+        center = gp_Pnt(*origin)
+        frame = gp_Ax2(center, gp_Dir(*axis))
+        u, v = frame.XDirection().Coord(), frame.YDirection().Coord()
+        probe = IntCurvesFace_ShapeIntersector()
+        probe.Load(_bounded_solid(shape), _TOL)
+        # A cylindrical face alone could be a slot end or the back of a
+        # D socket. Require the same inward wall first all around the axis.
+        wall = None
+        for i in range(16):
+            angle = math.tau * (i + math.sqrt(2) - 1) / 16
+            c, s = math.cos(angle), math.sin(angle)
+            ray = gp_Dir(*(c * x + s * y for x, y in zip(u, v, strict=True)))
+            probe.PerformNearest(gp_Lin(center, ray), 0, pitch)
+            if (not probe.IsDone() or not probe.NbPnt() or probe.State(1) != TopAbs_IN
+                    or probe.Transition(1) != IntCurveSurface_In):
+                return None
+            if wall is None:
+                wall = probe.Face(1)
+            elif not wall.IsSame(probe.Face(1)):
+                return None
+        pair = inward_cylinder(Face(wall))
+        if pair is None:
+            return None
+        surface, cylinder = pair
+        line = cylinder.Axis()
+        if (surface.LastUParameter() - surface.FirstUParameter() < math.tau - _TOL
+                or not line.Direction().IsParallel(frame.Direction(), _TOL)):
+            return None
+        offset = gp_Lin(line).Distance(center)
+        if 0 <= offset < cylinder.Radius() < pitch:
+            return {"diameter_mm": 2 * cylinder.Radius(), "offset_mm": offset}
+    except Exception:  # noqa: BLE001 - an optional measurement cannot establish a coupling
+        return None
+    return None
 
 
 def _spread(values):
@@ -144,3 +210,64 @@ def gear_profile(shape, origin, axis, teeth, module_mm) -> dict:
                 "reason": reason or "Regular teeth and open gaps sampled at the declared pitch circle."}
     except Exception:  # noqa: BLE001 - a failed CAD query cannot certify a gear
         return {**result, "reason": "Could not resolve the gear section. Check the solid and simplify the tooth faces."}
+
+
+def bevel_taper(shape, origin, outward, teeth, other_count, module_mm) -> dict:
+    """Compare two sections close to the working plane, in the direction away from the apex.
+
+    The shared apex predicts dr/dz = teeth / other_count. Average over a full
+    turn so that tooth phase has less influence. This is a local taper check,
+    complementary to gear_profile, not a test of conjugate flank geometry.
+    """
+    result = {"ok": False, "measured": False}
+    try:
+        if (any(type(n) is not int or not 4 <= n <= 160 for n in (teeth, other_count))
+                or type(module_mm) not in (float, int) or not 100 * _TOL < module_mm <= 1000):
+            return {**result, "reason": "Check both tooth counts and the working module in mm."}
+        origin, outward = tuple(origin), tuple(outward)
+        if (len(origin) != 3 or len(outward) != 3
+                or not all(math.isfinite(v) for v in origin)
+                or not 0 < (norm := math.hypot(*outward)) < math.inf):
+            return {**result, "reason": "Supply a finite pitch centre and axis pointing away from the apex."}
+        axis = tuple(v / norm for v in outward)
+        expected = teeth / other_count
+        half = 0.1 * module_mm
+        if 2 * half * expected < 20 * _TOL:
+            return {**result, "reason": "The predicted taper is below CAD resolution. Check units."}
+
+        means = []
+        for offset in (-half, half):
+            center = tuple(x + offset * v for x, v in zip(origin, axis, strict=True))
+            pitch = teeth * module_mm / 2 + offset * expected
+            radii, enclosed, hits = _section(shape, center, axis, pitch, teeth)
+            if hits < len(radii) // 2 or min(radii) <= _TOL or enclosed:
+                return {**result, "reason": "Could not measure taper on both sides. Place the pitch "
+                        f"centre inside the toothed face with over {half:g} mm on each side."}
+            if _spread(radii) < 0.5 * module_mm:
+                return {**result, "reason": "Could not resolve the teeth at both taper sections. "
+                        "Check face width, hubs and tooth depth."}
+            means.append(math.fsum(radii) / len(radii))
+
+        slope = (means[1] - means[0]) / (2 * half)
+        ratio = slope / expected
+        if not math.isfinite(ratio):
+            raise ValueError("nonfinite taper")
+        result.update(measured=True, inner_mean_radius_mm=means[0], outer_mean_radius_mm=means[1],
+                      section_spacing_mm=2 * half, expected_slope=expected, observed_slope=slope,
+                      slope_ratio=ratio)
+        # The tooth envelope differs from a pitch cone. Allow profile variation
+        # while rejecting flat, reversed or grossly mismatched teeth.
+        if abs(ratio) < 0.05:
+            reason = "No appreciable taper. Use a bevel profile that widens away from the apex."
+        elif ratio < 0:
+            reason = "Reversed taper. Place the smaller end toward the shared pitch apex."
+        elif not 0.5 <= ratio <= 1.5:
+            reason = (f"The measured radial slope {slope:.4g} differs from the pitch cone "
+                      f"({expected:.4g}). Check the taper and mate tooth count.")
+        else:
+            result["ok"] = True
+            reason = "Two sections show outward taper consistent with the nominal pitch cone."
+        return {**result, "reason": reason}
+    except Exception:  # noqa: BLE001 - incomplete sections give no reliable taper evidence
+        return {"ok": False, "measured": False,
+                "reason": "Could not measure bevel taper. Check the solid and simplify tooth faces."}

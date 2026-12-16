@@ -401,8 +401,8 @@ pub(super) fn check_blocks(value: &Value, limits: &BlockLimits<'_>, depth: u32) 
             let kind = object.get("type").and_then(Value::as_str);
             if let Some(kind) = kind.filter(|kind| limits.denied_types.contains(kind)) {
                 return Some(format!(
-                    "a content block of type `{kind}` is not allowed: it belongs to a tool \
-                     the provider runs for itself, which Hotend does not use"
+                    "a content block of type `{kind}` is not allowed: Hotend cannot use \
+                     provider-side tools or saved items in this request"
                 ));
             }
             if kind == Some("server_tool_use") && !limits.server_tools.is_empty() {

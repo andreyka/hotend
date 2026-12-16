@@ -12,6 +12,8 @@ requirement becomes one result with the id `contract` and `data.kind` = `require
   the cuboid decides, and says what does fit when it does not. A boss in a corner therefore
   counts; "inside the bounding box" also counts space under a part that stands on feet, so
   the requirement is for containers.
+- `d_shaft`: sampled drive profile clearance and angular play against a nominal shaft.
+- `thread_pair`: helical motion and sampled radial clearance between mating threads.
 - `through_bore`: an axial round hole at the declared coordinates and diameter,
   open across the part with a continuous wall over the specified straight run.
 - `keepout_box`: no material of the named part in the declared box at a fixed pose.
@@ -55,6 +57,7 @@ import numpy as np
 
 from .base import ERROR, FAIL, PASS, SKIPPED, WARN, CheckEnv, CheckResult, round_floats
 from .intersect import boolean_solids as _pocket_solids
+from .mechanical_fit import d_shaft, thread_pair
 
 # The cuboid is tried this much smaller than asked (mm), so a cavity drawn exactly to size
 # counts as holding it.
@@ -255,6 +258,49 @@ def _bore_walls(env: CheckEnv, part):
     return env._bores[part.name]
 
 
+def _mating_shaft(env: CheckEnv, part, axis, position, diameter, start, end, passage):
+    """Optional witness for a clearance edit. Require one coaxial external
+    cylinder throughout the measured run. Never infer a mate from the part
+    name, the size of a bounding box, or the requested nominal diameter.
+    """
+    from ..bores import full_journals
+
+    eps = 1e-6
+    transverse = [i for i in range(3) if i != axis]
+    candidates = []
+    nearby = []
+    for other in env.parts:
+        if other is part:
+            continue
+        if other.name not in env._shaft_bounds:
+            box = other.shape.bounding_box()
+            env._shaft_bounds[other.name] = tuple(box.min), tuple(box.max)
+        lo, hi = env._shaft_bounds[other.name]
+        if (hi[axis] <= start or lo[axis] >= end or
+                any(lo[i] >= position[i] + diameter / 2 or hi[i] <= position[i] - diameter / 2
+                    for i in transverse)):
+            continue
+        nearby.append(other)
+        if (lo[axis] > start + eps or hi[axis] < end - eps or
+                any(not lo[i] < position[i] < hi[i] for i in transverse)):
+            continue
+        if other.name not in env._journals:
+            env._journals[other.name] = list(full_journals(other.shape))
+        for index, center, width, a, b in env._journals[other.name]:
+            if (index == axis and width <= diameter + eps and a <= start + eps and b >= end - eps
+                    and math.hypot(*(center[i] - position[i] for i in transverse)) <= eps):
+                candidates.append((other, width))
+    if len(candidates) != 1:
+        return None
+    mate, width = candidates[0]
+    # An intervening bushing or partial second occupant makes the relationship
+    # ambiguous, even if only the central pin has a complete cylinder.
+    if any(other is not mate and _pocket_solids(passage, other.shape, common=True)
+           for other in nearby):
+        return None
+    return {"part": mate.name, "diameter": width}
+
+
 def _through_bore(env: CheckEnv, req) -> tuple[bool | None, str, dict]:
     """Measure the analytic axis and diameter. Prove the full passage and the
     surrounding material separately. Checking a handful of cross sections can
@@ -360,6 +406,14 @@ def _through_bore(env: CheckEnv, req) -> tuple[bool | None, str, dict]:
         return False, (f"{label} lacks {req.min_wall:g} mm of surrounding material "
                        f"between {tuple(gap.min)[axis]:.5g} and {tuple(gap.max)[axis]:.5g} mm "
                        f"on {req.axis.upper()}. Restore the full straight wall"), data
+    if len(env.parts) > 1:
+        try:
+            mate = _mating_shaft(env, part, axis, position, diameter, start, end, path)
+        except (RuntimeError, ValueError, ArithmeticError):
+            # Unavailable assembly evidence must never change the bore result.
+            mate = None
+        if mate:
+            data["mating_shaft"] = mate
     return True, (f"{label} measures {diameter:.6g} mm across, offset {offset:.6g} mm. "
                   f"It clears the part with a complete {req.length:g} mm straight wall"), data
 
@@ -1018,6 +1072,7 @@ def _no_measure(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
 
 
 _MEASURES = {"keepout_box": _keepout_box, "cavity_min": _cavity_min, "cylinder_min": _cylinder_min,
+             "d_shaft": d_shaft, "thread_pair": thread_pair,
              "through_bore": _through_bore, "outer_max": _outer_max, "wall_min": _wall_min,
              "fit": _fit, "dimension": _dimension, "reference_fit": _reference_fit,
              "standoff": _standoff, "heat_limit": _heat_limit, "stability": _stability}

@@ -407,8 +407,7 @@ fn the_settings_say_what_a_review_costs_and_the_daily_limits() {
     let lines = about(&with(json!({"kind": "google", "model": "gemini-4-neon"})));
     assert_eq!(
         lines[0],
-        "Hotend made one review with this model, on December 11, 2026; its doubts about a real \
-         part have not been seen yet."
+        "Gemini 4 Neon reviews use medium thinking and up to 16,000 output tokens, including thinking. Designer replies use a separate limit."
     );
     assert!(
         lines[1].starts_with("Hotend does not know the price of gemini-4-neon")
@@ -455,6 +454,65 @@ fn at_most_forty_five_answers_start_in_a_day() {
         refused.starts_with("Hotend starts at most 45 answers to the reviewer in 24 hours"),
         "{refused}"
     );
+}
+
+#[test]
+fn contact_warnings_preserve_verified_motion_but_never_replace_missing_travel() {
+    let mut clear: EngineResult = serde_json::from_value(json!({
+        "protocol":0, "op":"build", "status":"ok"
+    }))
+    .unwrap();
+    let mut path = check("motion", None, "pass");
+    path.data = json!({
+        "scope":"sampled_rigid_motion", "path":"mesh", "steps":8, "samples":9,
+        "poses_checked":9, "pairs_per_pose":2, "pairs_checked":18,
+        "mechanism":{"driver":"wheel"}, "moves":[{"part":"wheel"}],
+        "physics":{"method":"section_contact_v1","status":"consistent"}
+    });
+    clear.checks.push(path);
+    let mut advisory = clear.clone();
+    advisory.checks[0].severity = crate::engine::CheckSeverity::Warning;
+    advisory.checks[0].status = CheckStatus::Warn;
+    for status in ["mismatch", "inconclusive"] {
+        advisory.checks[0].data["physics"]["status"] = json!(status);
+        assert_eq!(regression(&clear, &advisory), None);
+        assert_eq!(regression(&advisory, &clear), None);
+        assert_eq!(lost_evidence(&clear, &advisory, false), None);
+    }
+    let text = review::input_text(&advisory, &[], &[], &[], None);
+    assert!(text.contains("9 clear sampled poses, 18 pair tests"));
+    assert!(text.contains("Contact simulation inconclusive") && text.contains("- warn motion"));
+    let mut missing = advisory.clone();
+    missing.checks.clear();
+    assert!(regression(&advisory, &missing).is_some());
+    assert!(lost_evidence(&advisory, &missing, false).is_some());
+
+    for (field, value) in [
+        ("poses_checked", json!(8)),
+        ("pairs_checked", json!(17)),
+        ("could_not_run", json!(true)),
+        ("collision", json!({"step":4})),
+        ("physics", json!({"method":"unknown","status":"mismatch"})),
+        (
+            "physics",
+            json!({"method":"section_contact_v1","status":"unknown"}),
+        ),
+        ("physics", Value::Null),
+    ] {
+        let mut broken = advisory.clone();
+        broken.checks[0].data[field] = value;
+        assert!(regression(&advisory, &broken).is_some(), "{field}");
+        let text = review::input_text(&broken, &[], &[], &[], None);
+        assert!(text.contains("full travel was not verified"), "{field}");
+    }
+    for status in [CheckStatus::Fail, CheckStatus::Skipped] {
+        let mut broken = advisory.clone();
+        broken.checks[0].status = status;
+        assert!(regression(&advisory, &broken).is_some());
+    }
+    let mut changed = advisory.clone();
+    changed.checks[0].data["path"] = json!("other");
+    assert!(regression(&advisory, &changed).is_some());
 }
 
 #[test]
@@ -509,4 +567,24 @@ fn repair_keeps_the_declared_mechanism_but_can_remeasure_its_interfaces() {
     assert!(same_travel(&old, &revised));
     revised["mechanism"]["driver"] = json!("other");
     assert!(!same_travel(&old, &revised));
+}
+
+#[test]
+fn later_edits_preserve_measured_socket_and_thread_evidence() {
+    for kind in ["thread_pair", "d_shaft"] {
+        let mut before: EngineResult = serde_json::from_value(json!({
+            "protocol":0, "op":"build", "status":"ok"
+        }))
+        .unwrap();
+        let mut after = before.clone();
+        let mut proof = check("contract", None, "pass");
+        proof.data = json!({"kind":"requirement", "requirement":"interface",
+             "requirement_kind":kind, "target_sha256":"a", "met":true});
+        before.checks.push(proof.clone());
+        assert!(lost_evidence(&before, &after, false).is_some());
+        after.checks.push(proof);
+        assert!(lost_evidence(&before, &after, false).is_none());
+        after.checks[0].data["target_sha256"] = json!("b");
+        assert!(lost_evidence(&before, &after, false).is_some());
+    }
 }

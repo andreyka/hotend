@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from itertools import combinations
 
-from .base import ERROR, FAIL, PASS, CheckEnv, CheckResult
+from .base import ERROR, FAIL, PASS, WARN, WARNING, CheckEnv, CheckResult
 from .intersect import OVERLAP_TOLERANCE_MM3, _boxes_overlap, boolean_solids
 from .mechanism import check_links, findings, sample_gaps
 from .translation import coverage, outside_assembly
@@ -64,7 +64,7 @@ def _collision(data, a, b, fraction, volume, step=None):
     )
 
 
-def _path_result(path, shapes, boxes, pairs) -> CheckResult:
+def _path_result(path, shapes, boxes, pairs, *, probe_budget=True) -> CheckResult:
     proofs, witness = coverage(path, shapes, pairs, OVERLAP_TOLERANCE_MM3)
     data = {
         **proofs, "path": path.id,
@@ -143,6 +143,18 @@ def _path_result(path, shapes, boxes, pairs) -> CheckResult:
         message = f"Removal {mechanism.removal} takes '{part}' outside the remaining parts. {message}"
     if summary := findings(data):
         message = f"{summary} {message}"
+    if mechanism and data.get("transmissions"):
+        from .dynamics import simulate
+        from .dynamics import summary as physics_summary
+
+        if probe_budget:
+            data["physics"] = simulate(mechanism, shapes, data, overlap=_overlap)
+        else:
+            data["physics"] = {"method": "section_contact_v1", "status": "inconclusive",
+                               "reason": "No remaining pair budget for 3D contact probes."}
+        message = f"{physics_summary(data['physics'])} {message}"
+        if data["physics"]["status"] != "consistent":
+            return CheckResult("motion", WARN, WARNING, message, data=data)
     return CheckResult("motion", PASS, ERROR, message, data=data)
 
 
@@ -161,13 +173,16 @@ def check_motion(env: CheckEnv) -> list[CheckResult]:
     if len(shapes) < 2 or len(shapes) != len(env.parts):
         return refuse("Provide at least two distinct named parts.")
     total = 0
+    probes = 0
     removed = 0
     for path in env.motion.paths:
         moving = {move.part for move in path.moves}
         required = set(moving)
         if path.mechanism:
             required.update(part for gap in path.mechanism.interfaces for part in gap.parts)
-            total += 2 * sum(link.kind == "spur" for link in path.mechanism.links)
+            per_mesh = 2 * sum(link.kind in ("spur", "bevel") for link in path.mechanism.links)
+            total += per_mesh  # locked-follower engagement at rest
+            probes += per_mesh  # optional full-solid replay of simulated contact
         if not required.issubset(shapes):
             return refuse(f"Path '{path.id}' names a missing part.")
         # Count before enumerating. A model with many stationary bodies
@@ -199,7 +214,7 @@ def check_motion(env: CheckEnv) -> list[CheckResult]:
         scene = remaining if stage else shapes
         moving = {move.part for move in path.moves}
         pairs = [(a, b) for a, b in combinations(scene, 2) if a in moving or b in moving]
-        row = _path_result(path, scene, boxes, pairs)
+        row = _path_result(path, scene, boxes, pairs, probe_budget=total + probes <= MAX_PAIR_TESTS)
         rows.append(row)
         if stage:
             if row.status != PASS:

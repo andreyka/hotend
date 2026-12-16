@@ -709,3 +709,98 @@ async fn a_reviewer_of_another_provider_uses_that_provider_and_its_key_alone() {
         assert!(!request.headers.contains_key("x-api-key"));
     }
 }
+
+/// Explicit local review crosses the same agent and gateway boundary. A model
+/// that declines images cannot cause a request to the configured cloud designer.
+#[tokio::test]
+async fn local_review_needs_no_key_and_never_falls_back_to_the_designer() {
+    let Some(runtime) = sandboxed_python("local_vision_review").await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecretStore::default());
+    secrets
+        .set(
+            &provider_key_name(ProviderKind::Anthropic),
+            Secret::new(KEY),
+        )
+        .unwrap();
+    let upstream = spawn_upstream().await;
+    let config = CoreConfig {
+        data_dir: Some(tmp.path().to_path_buf()),
+        agent: Some(AgentCommand::python_module(&runtime)),
+        runtime: Some(runtime),
+        ..CoreConfig::default()
+    };
+    let core = Core::open_with_upstream_for_tests(config, secrets, &upstream.origin)
+        .await
+        .unwrap();
+    let mut settings = Settings {
+        provider: Some(ProviderSettings {
+            kind: ProviderKind::Anthropic,
+            model: "cloud".into(),
+        }),
+        ..Settings::default()
+    };
+    settings.review.provider = Some(ProviderSettings {
+        kind: ProviderKind::Ollama,
+        model: "vision".into(),
+    });
+    core.settings_set(settings).await.unwrap();
+    let project = core.project_create("design").await.unwrap().id;
+    core.model_build(&project, None, CASE, BTreeMap::new(), "")
+        .await
+        .unwrap();
+    upstream.queue(Reply {
+        status: 400,
+        content_type: "application/json",
+        chunks: vec![
+            br#"{"error": {"message": "private detail", "type": "invalid_request_error"}}"#
+                .to_vec(),
+        ],
+    });
+    let failed = core
+        .review_run(&project, 1, &crate::util::new_id())
+        .await
+        .unwrap();
+    assert_eq!(failed.outcome, "provider_error");
+    let msg = failed.lines.join(" ");
+    assert!(
+        msg.contains("accepts images")
+            && !msg.contains("billing")
+            && !msg.contains("private detail"),
+        "{msg}"
+    );
+    assert_eq!(upstream.seen().len(), 1);
+
+    let verdict = json!({"verdict":"nothing_more","findings":[]}).to_string();
+    let packet = json!({"id":"r1","model":"vision","object":"chat.completion.chunk","created":1,
+        "choices":[{"index":0,"delta":{"role":"assistant","content":verdict},"finish_reason":"stop"}]});
+    upstream.queue(Reply {
+        status: 200,
+        content_type: "text/event-stream",
+        chunks: vec![format!("data: {packet}\n\ndata: [DONE]\n\n").into_bytes()],
+    });
+    let shown = core
+        .review_run(&project, 1, &crate::util::new_id())
+        .await
+        .unwrap();
+    assert_eq!(shown.outcome, "ok");
+    assert_eq!(shown.model, "vision");
+    let seen = upstream.seen();
+    assert_eq!(seen.len(), 2);
+    for request in &seen {
+        assert_eq!(request.path, "/v1/chat/completions");
+        assert!(!request.headers.contains_key("authorization"));
+        assert!(!request.headers.contains_key("x-api-key"));
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["model"], "vision");
+        assert_eq!(body["max_tokens"], review::REVIEW_MAX_TOKENS);
+        assert!(body.get("tools").is_none());
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["content"], REVIEW_PROMPT);
+        let user = messages[1]["content"].as_array().unwrap();
+        assert!(user.iter().filter(|x| x["type"] == "image_url").count() >= 5);
+    }
+}

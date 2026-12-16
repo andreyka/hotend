@@ -574,7 +574,7 @@ fn sdk_request(provider: &str) -> (String, String, BTreeMap<String, String>, Val
 }
 
 #[tokio::test]
-async fn requests_of_the_pinned_sdks_pass_the_body_rules_unchanged() {
+async fn requests_of_the_pinned_sdks_pass_the_body_rules() {
     let f = fixture(EgressLimits::default()).await;
     f.secrets
         .set(&provider_key_name(ProviderKind::Google), Secret::new(KEY))
@@ -586,13 +586,17 @@ async fn requests_of_the_pinned_sdks_pass_the_body_rules_unchanged() {
         )
         .unwrap();
     for provider in ProviderKind::ALL {
-        let (model, path, headers, body) = sdk_request(provider.as_str());
+        let (model, path, headers, mut body) = sdk_request(provider.as_str());
         let grant = f
             .egress
             .begin_run("run", None, provider, &model, None)
             .await
             .unwrap();
         let mut req = request("run", &grant.token, &path, &body);
+        // The fixture predates the SDK configuration that opts out of storage.
+        if provider == ProviderKind::Openai {
+            body["store"] = json!(false);
+        }
         req.headers = headers;
         let before = f.upstream.seen().len();
         let (result, _) = send(&f.egress, req).await;
@@ -676,6 +680,32 @@ async fn a_run_may_only_ask_for_its_own_model() {
 }
 
 #[tokio::test]
+async fn openai_uses_local_history_and_requests_no_response_storage() {
+    let f = fixture(EgressLimits::default()).await;
+    let grant = f
+        .egress
+        .begin_run("local", None, ProviderKind::Openai, "m", None)
+        .await
+        .unwrap();
+    for (route, limit) in [
+        ("/v1/responses", "max_output_tokens"),
+        ("/v1/chat/completions", "max_completion_tokens"),
+    ] {
+        for store in [None, Some(true), Some(false)] {
+            let mut body = json!({"model":"m",limit:123});
+            if let Some(value) = store {
+                body["store"] = json!(value);
+            }
+            let (answer, _) = send(&f.egress, request("local", &grant.token, route, &body)).await;
+            answer.unwrap();
+            let seen = f.upstream.seen();
+            let sent: Value = serde_json::from_slice(&seen.last().unwrap().body).unwrap();
+            assert_eq!(sent.get("store"), Some(&json!(false)));
+        }
+    }
+}
+
+#[tokio::test]
 async fn provider_side_tools_stored_requests_and_output_multipliers_are_refused() {
     let f = fixture(EgressLimits::default()).await;
     for kind in [ProviderKind::Google, ProviderKind::Openrouter] {
@@ -736,6 +766,21 @@ async fn provider_side_tools_stored_requests_and_output_multipliers_are_refused(
             ProviderKind::Openai,
             "/v1/responses",
             json!({"max_output_tokens": 10, "prompt": {"id": "pmpt_1"}}),
+        ),
+        (
+            ProviderKind::Openai,
+            "/v1/responses",
+            json!({"max_output_tokens": 10, "previous_response_id": "resp_other"}),
+        ),
+        (
+            ProviderKind::Openai,
+            "/v1/responses",
+            json!({"max_output_tokens": 10, "conversation": {"id": "conv_other"}}),
+        ),
+        (
+            ProviderKind::Openai,
+            "/v1/responses",
+            json!({"max_output_tokens": 10, "input":[{"type":"item_reference","id":"msg_other"}]}),
         ),
         (
             ProviderKind::Openai,
@@ -919,6 +964,51 @@ async fn only_listed_beta_features_are_passed_on() {
 }
 
 #[tokio::test]
+async fn neon_output_grant_matches_enforcement_and_respects_lower_caps() {
+    for (model, configured, expected) in [
+        ("gemini-4-neon", None, 65_536),
+        ("gemini-4-neon", Some(24_000), 24_000),
+        ("gemini-4-neon", Some(128), 128),
+        ("gemini-4-neon", Some(99_000), 65_536),
+        ("gemini-4-neon-other", None, 32_000),
+        ("gemini-3-pro", None, 32_000),
+    ] {
+        let mut limits = EgressLimits::default();
+        if let Some(cap) = configured {
+            limits.max_output_tokens = cap;
+        }
+        assert_eq!(
+            limits.output_ceiling(ProviderKind::Openrouter.rule(), model),
+            32_000_u64.min(limits.max_output_tokens)
+        );
+        let f = fixture(limits).await;
+        f.secrets
+            .set(&provider_key_name(ProviderKind::Google), Secret::new(KEY))
+            .unwrap();
+        let grant = f
+            .egress
+            .begin_run("neon", None, ProviderKind::Google, model, None)
+            .await
+            .unwrap();
+        assert_eq!(grant.max_output_tokens, expected);
+        let path = format!("/v1beta/models/{model}:streamGenerateContent?alt=sse");
+        for limit in [expected + 1, expected] {
+            let body = json!({"contents": [], "generationConfig": {"maxOutputTokens": limit}});
+            let result = send(&f.egress, request("neon", &grant.token, &path, &body))
+                .await
+                .0;
+            if limit > expected {
+                assert!(result.unwrap_err().to_string().contains("ceiling"));
+                assert!(f.upstream.seen().is_empty());
+            } else {
+                result.unwrap();
+                assert_eq!(f.upstream.seen().len(), 1);
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_output_token_ceiling_holds() {
     let limits = EgressLimits {
         max_output_tokens: 2000,
@@ -980,9 +1070,18 @@ async fn the_output_token_ceiling_holds() {
     // Google: the limit is nested.
     let rule = ProviderKind::Google.rule();
     let nested = json!({"generationConfig": {"maxOutputTokens": 5000}});
-    assert!(f.egress.check_token_ceiling(rule, &nested).is_err());
+    assert!(
+        f.egress
+            .check_token_ceiling(rule, "gemini-small", &nested)
+            .is_err()
+    );
     let nested = json!({"generationConfig": {"maxOutputTokens": 500}});
-    assert_eq!(f.egress.check_token_ceiling(rule, &nested).unwrap(), 500);
+    assert_eq!(
+        f.egress
+            .check_token_ceiling(rule, "gemini-small", &nested)
+            .unwrap(),
+        500
+    );
 }
 
 #[tokio::test]

@@ -285,8 +285,9 @@ def reference_fit_gauges(pocket: Any = None) -> dict:
 
 
 def joint_motion() -> dict:
-    """Joint motion. Give MOTION paths a mechanism instead of moves. Derive axes
-    and missing sizes from your model, disclose estimates and keep working.
+    """Joint motion. Estimate axes and sizes. Disclose estimates. Use mechanism
+    instead of moves. For gear contact simulation set mechanism.rpm to input
+    speed (1 to 10000, default 60). Travel sets direction.
 
         MOTION = {"paths": [{"id": "mesh", "steps": 8, "mechanism": {
             "joints": {
@@ -298,12 +299,14 @@ def joint_motion() -> dict:
                        "teeth": [12,24], "module_mm": 2, "offset_mm": 0.2}]
         }}]}
 
-    Wheel turns -15 degrees. Set its travel too to assert the target. Place
+    Wheel turns -15 degrees. Set travel to assert this. Place
     origins in one plane through both tooth faces. Check at least 4 intervals
     per tooth pitch. Phase teeth against gaps. A shaft link needs just kind,
     driver and follower with coaxial joints. Attachment and torque are unproven.
 
-    For a slide use this mechanism in a path. Nearest gap is sampled in mm.
+    For perpendicular shafts use "bevel" without offset. Give the module at
+    mid-face and origins at those pitch centres. See recipe "bevel pair".
+    Slide with sampled gap (mm).
 
         {"joints": {"tray": {"kind": "prismatic", "axis": [0,1,0],
                              "travel": 40, "limits": [0,45]}},

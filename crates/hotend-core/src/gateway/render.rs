@@ -310,9 +310,11 @@ const MAY_FIT: u8 = 2;
 
 /// The kinds of requirement a fit or a given size depends on (`dimension` may be a mounting
 /// pattern).
-const FIT_REQUIREMENTS: [&str; 9] = [
+const FIT_REQUIREMENTS: [&str; 11] = [
     "keepout_box",
     "through_bore",
+    "d_shaft",
+    "thread_pair",
     "cylinder_min",
     "fit",
     "reference_fit",
@@ -635,18 +637,33 @@ pub fn docs_report(versions: &BTreeMap<String, Option<String>>, docs: &[DocEntry
         // MAX_KIND_DOC_CHARS and MAX_RECIPE_DOC_CHARS).
         let cut = match doc.kind.as_str() {
             "kind" => 3000,
-            "recipe" => 3300,
+            "recipe" => 5400,
             _ => 1500,
         };
-        let _ = writeln!(
-            out,
-            "\n## {} ({})\n{}{}\n{}",
+        let entry = format!(
+            "\n## {} ({})\n{}{}\n{}\n",
             doc.name,
             doc.kind,
             doc.name.rsplit('.').next().unwrap_or(""),
             truncate(&doc.signature, 600),
             truncate(doc.doc.trim(), cut)
         );
+        // Never send the start of an example without its build function.
+        // A targeted lookup returns the complete recipe within the same budget.
+        if doc.kind == "recipe"
+            && (doc.doc.trim().len() > cut || out.len() + entry.len() > MAX_RESULT_TEXT)
+        {
+            let _ = writeln!(
+                out,
+                "\nRecipe {} omitted for space. Search for its name alone.",
+                doc.name
+            );
+            continue;
+        }
+        out.push_str(&entry);
+        if out.len() >= MAX_RESULT_TEXT {
+            break;
+        }
     }
     truncate(&out, MAX_RESULT_TEXT)
 }
@@ -964,7 +981,7 @@ fn setting_text(params: &BTreeMap<String, f64>) -> String {
 }
 
 /// The result of `sweep_parameters`: one block per setting, then per parameter the values
-/// that passed and failed. Says that nothing was stored and that the numbers are the range
+/// that passed and failed. No new version is created. The numbers are the range
 /// sampler's advice.
 pub fn sweep_report(
     result: &EngineResult,
@@ -975,7 +992,7 @@ pub fn sweep_report(
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "sweep of version {version}: nothing was stored and no version was created; each \
+        "sweep of version {version}: no version was created. Failed settings may be retained for review. Each \
          setting was built from scratch with the other parameters as the version has them"
     );
     if let Some(error) = &result.error {
@@ -2036,7 +2053,7 @@ mod tests {
         let base = BTreeMap::from([("wall".to_owned(), 2.0), ("width".to_owned(), 120.0)]);
         let text = sweep_report(&result, 2, &base, &BTreeMap::new());
         assert!(
-            text.starts_with("sweep of version 2: nothing was stored"),
+            text.starts_with("sweep of version 2: no version was created"),
             "{text}"
         );
         assert!(text.contains("version 2: wall=2, width=120\n"), "{text}");
@@ -2390,6 +2407,26 @@ mod tests {
     fn long_output_is_bounded() {
         let results: Vec<Value> = (0..64).map(|_| json!({"blob": "x".repeat(5000)})).collect();
         assert!(measure_report(&results).len() <= MAX_RESULT_TEXT + 20);
+    }
+
+    #[test]
+    fn docs_do_not_cut_a_model_script_in_half() {
+        let recipe = |name: &str| DocEntry {
+            name: format!("hotend_fit.recipes.{name}"),
+            kind: "recipe".into(),
+            module: "hotend_fit.recipes".into(),
+            signature: String::new(),
+            doc: format!("start_{name}{}end_{name}", "x".repeat(5300)),
+            score: 1.0,
+        };
+        let text = docs_report(
+            &BTreeMap::new(),
+            &[recipe("one"), recipe("two"), recipe("three")],
+        );
+        assert!(text.contains("end_one") && text.contains("end_two"));
+        assert!(!text.contains("start_three"));
+        assert!(text.contains("three omitted"));
+        assert!(text.len() < MAX_RESULT_TEXT);
     }
 
     #[test]

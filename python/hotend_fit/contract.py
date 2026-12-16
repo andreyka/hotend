@@ -416,9 +416,94 @@ class Stability(_Requirement):
         return f"the stand staying up with '{self.reference}' on it"
 
 
+class _RadialFit(_Requirement):
+    axis: Literal["x", "y", "z"] = "z"
+    length: StrictFloat = Field(gt=0, le=100_000)
+    min_gap: StrictFloat = Field(default=0, ge=0)
+    max_gap: StrictFloat = Field(gt=0, le=100_000)
+
+    @model_validator(mode="after")
+    def _gap_range(self) -> _RadialFit:
+        if self.max_gap < self.min_gap:
+            raise ValueError("max_gap cannot be less than min_gap")
+        return self
+
+
+class DShaft(_RadialFit):
+    """Use d_shaft for a D-shaped drive socket. Give the center of its working
+    length, the shaft's full diameter and flat (axis-to-flat distance), all in mm.
+    The outward flat normal at flat_angle_deg=0 is +X (+Y for an X axis).
+    Positive angles follow the right-hand rule about the positive axis.
+    min_gap and max_gap bound the offset of the sampled wall from the nominal
+    arc and flat. max_play_deg limits centered free rotation to either side.
+    Exclude chamfers. This checks rigid geometry, without predicting torque.
+
+        {"id":"drive","kind":"d_shaft","part":"gear","center":[0,0,4],
+         "axis":"z","diameter":4,"flat":1.5,"length":8,"min_gap":0.02,
+         "max_gap":0.15,"max_play_deg":10,"provenance":"guessed"}
+    """
+
+    kind: Literal["d_shaft"]
+    part: Name
+    center: _MotionVector
+    diameter: StrictFloat = Field(gt=0, le=100_000)
+    flat: StrictFloat = Field(gt=0)
+    flat_angle_deg: StrictFloat = Field(default=0, ge=-360, le=360)
+    max_play_deg: StrictFloat = Field(ge=0, lt=180)
+
+    @model_validator(mode="after")
+    def _chord(self) -> DShaft:
+        if self.flat >= self.diameter / 2:
+            raise ValueError("flat must be smaller than the shaft radius")
+        return self
+
+    def parts_named(self) -> tuple[str, ...]:
+        return (self.part,)
+
+    def subject(self) -> str:
+        return f"the D-shaft clearance and rotational play of '{self.part}'"
+
+
+class ThreadPair(_RadialFit):
+    """Use thread_pair to sample mating screw motion. Give the male and female
+    parts in that order. centers are corresponding working-span midpoints on
+    their parallel axes in model coordinates. Exclude runouts and chamfers.
+    length covers at least one pitch. Travel per turn is pitch times starts.
+    phase_deg rotates the male about the positive axis before travel.
+    min_gap and max_gap bound the tightest sampled radial gap per pose in mm.
+    This checks geometry, without predicting friction, load or printed fit.
+
+        {"id":"mate","kind":"thread_pair","between":["bolt","nut"],
+         "centers":[[-14,0,4],[14,0,4]],"length":6,"pitch":1.35,"starts":2,
+         "hand":"right","min_gap":0.05,"max_gap":0.25,"provenance":"guessed"}
+    """
+
+    kind: Literal["thread_pair"]
+    between: tuple[Name, Name]
+    centers: tuple[_MotionVector, _MotionVector]
+    pitch: StrictFloat = Field(gt=0, le=100_000)
+    starts: int = Field(default=1, strict=True, ge=1, le=8)
+    hand: Literal["right", "left"] = "right"
+    phase_deg: StrictFloat = Field(default=0, ge=-360, le=360)
+
+    @model_validator(mode="after")
+    def _mating_span(self) -> ThreadPair:
+        if self.between[0] == self.between[1]:
+            raise ValueError("thread_pair needs distinct male and female parts")
+        if self.length < self.pitch:
+            raise ValueError("length must span at least one pitch")
+        return self
+
+    def parts_named(self) -> tuple[str, ...]:
+        return self.between
+
+    def subject(self) -> str:
+        return f"the screw travel and clearance between '{self.between[0]}' and '{self.between[1]}'"
+
+
 Requirement = Annotated[
     CavityMin | CylinderMin | ThroughBore | KeepoutBox | OuterMax | WallMin | Dimension | Fit
-    | ReferenceFit | Standoff | HeatLimit | Stability,
+    | ReferenceFit | Standoff | HeatLimit | Stability | DShaft | ThreadPair,
     Field(discriminator="kind")
 ]
 

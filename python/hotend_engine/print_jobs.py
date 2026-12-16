@@ -191,7 +191,7 @@ def _asked_orientations(orientations: dict) -> dict[str, tuple]:
 
 
 def _choose_orientations(parts, tessellation, nozzles, asked, preferred_by_model, features,
-                         limit, room, pinned, facts):
+                         limit, room, pinned, facts, *, checked_walls=None):
     """The orient stage of print preparation, shared by `prepare` and a build's `orient`:
     part name -> (mesh, chosen orientation, print facts of one piece or None). `room` is the
     margin plus the clearance; `facts` asks for the print facts."""
@@ -213,13 +213,14 @@ def _choose_orientations(parts, tessellation, nozzles, asked, preferred_by_model
             nozzles[part.name].reach.size, room, pinned,
         )
         piece = (printfacts.piece_facts(geometry, mesh, choice.up, limit,
-                                        features.get(part.name), choice.measures)
+                                        features.get(part.name), choice.measures,
+                                        checked_wall=(checked_walls or {}).get(part.name))
                  if facts else None)
         chosen[part.name] = (mesh, choice, piece)
     return chosen
 
 
-def build_orient(options, context, parts, tessellation, ctx, model) -> tuple[list, dict]:
+def build_orient(options, context, parts, tessellation, ctx, model, *, checks=()) -> tuple[list, dict]:
     """A build's orient stage (`BuildRequest.orient`): the `orientations` and `facts` a
     `prepare` request of stage `orient`, clearance 0, every part on the main nozzle, would
     answer with."""
@@ -241,9 +242,14 @@ def build_orient(options, context, parts, tessellation, ctx, model) -> tuple[lis
              else prepare.DEFAULT_MAX_OVERHANG_DEG)
     hints = model.print_hints.parts if model.print_hints else {}
     by_model = {name: tuple(float(c) for c in hint.vector) for name, hint in hints.items()}
+    # Only the worker's own checks on these exact meshes. A contract, a saved
+    # result or a later prepare request cannot supply a wall measurement.
+    checked_walls = {row.part: row.data["thinnest"] for row in checks
+                     if row.id == "min_wall" and row.status in ("pass", "warn", "fail")
+                     and isinstance(row.data.get("thinnest"), float)}
     chosen = _choose_orientations(parts, tessellation, {name: nozzle for name in names}, asked,
                                   by_model, prepare.fit_features(parts, ctx.fit), limit,
-                                  options.margin, False, True)
+                                  options.margin, False, True, checked_walls=checked_walls)
     orientations, pieces = [], []
     for part in parts:
         _mesh, choice, piece = chosen[part.name]

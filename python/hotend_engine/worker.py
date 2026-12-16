@@ -684,7 +684,8 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
             from .print_jobs import build_orient
 
             orientations, facts = build_orient(request.orient, request.context, parts,
-                                               tessellation, ctx, model)
+                                               tessellation, ctx, model,
+                                               checks=results if request.checks.enabled else ())
             result.update({"stage": "orient", "orientations": orientations, "facts": facts})
         except BadRequest as exc:
             result["warnings"].append(f"The parts were not judged for printing: {exc}.")

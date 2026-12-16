@@ -17,7 +17,7 @@ from build123d import (
     import_brep,
 )
 
-from hotend_engine.checks.gear_profile import gear_profile
+from hotend_engine.checks.gear_profile import gear_profile, section_bore
 
 CENTER = (0, 0, 3)
 Z = (0, 0, 1)
@@ -61,6 +61,22 @@ def test_arbitrary_shaft_in_world_frame_after_brep_roundtrip(gear, tmp_path):
         assert result["ok"] and result["teeth"] == 16, result
         assert 0.4 <= result["tooth_fraction"] <= 0.6
         assert json.loads(json.dumps(result, allow_nan=False)) == result
+        assert section_bore(shape, origin, d, 8) == pytest.approx({"diameter_mm": 4, "offset_mm": 0})
+
+
+def test_eccentric_bore_does_not_change_the_outer_pitch_profile():
+    wheel = profile(16) - Pos(0.3, -0.4, 3) * Cylinder(2, 8)
+    assert gear_profile(wheel, CENTER, Z, 16, 1)["ok"]
+    assert section_bore(wheel, CENTER, Z, 8) == pytest.approx({"diameter_mm": 4, "offset_mm": 0.5})
+
+
+def test_partial_or_missing_bores_do_not_supply_round_shaft_measurements():
+    wheel = profile(16)
+    hole = Pos(*CENTER) * Cylinder(2, 8)
+    d_socket = hole - Pos(2.5, 0, 3) * Box(2, 6, 10)
+    slot = hole + Pos(1, 0, 3) * Box(4, 1, 8)
+    for body in (wheel, wheel - d_socket, wheel - slot, wheel - Pos(4, 0, 0) * hole):
+        assert section_bore(body, CENTER, Z, 8) is None
 
 
 def test_module_and_horizontal_shaft():

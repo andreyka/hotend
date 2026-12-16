@@ -62,6 +62,7 @@ def test_worker_reloads_the_example_and_measures_both_gears(tmp_path):
                if r["id"] == "contract" and r["data"].get("met") is True}
     assert {"input", "output"}.issubset(targets)
     assert data["poses_checked"] == 9 and not data["continuous"]
+    assert data["physics"]["outputs"][0]["simulated_rpm"] == pytest.approx(-30, rel=0.01)
     assert data["moves"][1]["rotate"]["degrees"] == -15
     assert data["links"][0]["speed_ratio"] == -0.5
     assert min(data["links"][0]["locked_overlap_mm3"]) > 0.001
@@ -189,3 +190,100 @@ def test_insertion_requires_the_right_order_and_does_not_remove_operating_obstac
     assert "within the assembly" in check(scene, short)[0].message
     with pytest.raises(ValidationError, match="once per part"):
         parse_motion({"paths": [cap, path({"cap": slide(1)}, removal=2)]})
+
+
+BEVEL = {"kind": "bevel", "driver": "first", "follower": "second", "teeth": [12, 24],
+         "module_mm": 1}
+
+
+@pytest.mark.parametrize("a", [-1, 1])
+@pytest.mark.parametrize("b", [-1, 1])
+@pytest.mark.parametrize("side", [-1, 1])
+def test_bevel_sign_depends_on_both_declared_axes_and_gear_placement(a, b, side):
+    # Apex at (2, 0, 5), distances 12 and 6. Unit axis lengths are optional.
+    joints = {"first": turn(2, 30, z=17, axis=[0, 0, 2*a]),
+              "second": turn(2+6*side, z=5, axis=[3*b, 0, 0])}
+    motion = parse_motion({"paths": [path(joints, links=[BEVEL])]})
+    assert motion.paths[0].moves[1].rotate.degrees == -15 * a * b * side
+    assert parse_motion(motion.model_dump(mode="json", exclude_none=True)) == motion
+
+
+@pytest.mark.parametrize(("other", "issue"), [
+    (turn(6), "perpendicular"),
+    (turn(7, axis=[1, 0, 0]), "pitch section"),
+    (turn(0, axis=[1, 0, 0]), "pitch section"),
+    (turn(6, 15, axis=[1, 0, 0]), "must turn"),
+    ({**turn(6, axis=[1, 0, 0]), "origin": [6, 0.1, 0]}, "intersecting"),
+])
+def test_invalid_bevel_pair_fails_before_geometry(other, issue):
+    with pytest.raises(ValidationError, match=issue):
+        parse_motion({"paths": [path({"first": turn(0, 30, z=12), "second": other},
+                                     links=[BEVEL])]})
+
+
+def test_bevel_link_needs_enough_samples_and_a_real_pitch_profile():
+    joints = {"first": turn(0, 30, z=12), "second": turn(6, axis=[1, 0, 0])}
+    with pytest.raises(ValidationError, match="four intervals"):
+        fast = {**joints, "first": turn(0, 60, z=12)}
+        parse_motion({"paths": [path(fast, steps=4, links=[BEVEL])]})
+    with pytest.raises(ValidationError, match="offset_mm"):
+        parse_motion({"paths": [path(joints, links=[{**BEVEL, "offset_mm": 1}])]})
+    row, = check({"first": Pos(0, 0, 12) * Cylinder(4, 2),
+                  "second": Pos(6, 0, 0) * Cylinder(4, 2)}, path(joints, links=[BEVEL]))
+    assert row.status == "fail" and "gear 'first'" in row.message
+
+
+def test_shaft_notes_distinguish_eccentricity_from_diameter_and_unknown_fit():
+    from hotend_engine.checks.mechanism import findings
+
+    bores = {"second": {"diameter_mm": 5, "offset_mm": 0.5},
+             "third": {"diameter_mm": 5, "offset_mm": 0}}
+    data = {"links": [{"kind": "shaft", "parts": ["second", "third"], "section_bores": bores}]}
+    assert "second is 0.5 mm off" in findings(data)
+    assert "diameters differ" not in findings(data)
+    bores["second"]["offset_mm"] = 0
+    assert "bore" not in findings(data)
+    bores.clear()
+    assert "Coupling is assumed" in findings(data) and "bore" not in findings(data)
+
+
+def test_coupled_bevel_train_controls_sign_and_reports_measured_geometry():
+    from hotend_fit.recipes.bevel_pair import bevel_pair
+
+    # Two independent pitch apices, with two gears mounted on the X shaft.
+    first, second = bevel_pair((0, 0, 0), "-z", "+x", (12, 16), 2, 5, backlash=0.28)
+    third, fourth = bevel_pair((50, 0, 0), "-x", "-y", (12, 18), 1.5, 4, backlash=0.22)
+    gears = {"first": first, "second": second, "third": third, "fourth": fourth}
+    joints = {"first": turn(0, 30, z=-13.76),
+              "second": turn(10.32, axis=[1, 0, 0]),
+              "third": turn(50 - 9 * 1.29, axis=[-1, 0, 0]),
+              "fourth": {**turn(50, -15, axis=[0, 1, 0]), "origin": [50, -7.74, 0]}}
+    links = [dict(BEVEL, driver="third", follower="fourth", teeth=[12, 18], module_mm=1.29),
+             SHAFT, dict(BEVEL, teeth=[12, 16], module_mm=1.72)]
+    row, = check(gears, path(joints, steps=4, links=links))
+    assert row.status == "pass", row.message
+    assert "nominal ratio -0.5x about (0, 1, 0)" in row.message
+    data = row.to_json()["data"]
+    physics = data["physics"]
+    assert physics["status"] == "consistent" and all(physics["contact_impulses"])
+    assert physics["outputs"][0]["simulated_rpm"] == pytest.approx(-30, rel=0.01)
+    assert data["transmissions"] == [
+        {"driver": "first", "output": "fourth", "stages": 2, "ratio": -0.5,
+         "input_axis": [0, 0, 1], "output_axis": [0, 1, 0]}]
+    assert data["links"][0]["apex_mm"] == pytest.approx([50, 0, 0])
+    assert data["links"][1]["speed_ratio"] == -1
+    # A nominal speed cannot establish a straight shaft fit. This pair
+    # needs different diameters, which a stepped shaft could accommodate.
+    bores = data["links"][1]["section_bores"]
+    assert bores["second"] == pytest.approx({"diameter_mm": 5, "offset_mm": 0})
+    assert bores["third"] == pytest.approx({"diameter_mm": 4, "offset_mm": 0})
+    assert "Round bore diameters differ" in row.message and "second 5 mm, third 4 mm" in row.message
+    assert physics["assumed_coupling"]
+    assert data["links"][2]["apex_mm"] == pytest.approx([0, 0, 0])
+    assert data["poses_checked"] == 5
+    assert all(min(r["locked_overlap_mm3"]) > 0.001 for r in data["links"] if r["kind"] == "bevel")
+    assert all(data["profiles"][name]["ok"] for name in gears)
+    for link in data["links"]:
+        if link["kind"] == "bevel":
+            assert set(link["taper"]) == set(link["parts"])
+            assert all(row["ok"] for row in link["taper"].values())

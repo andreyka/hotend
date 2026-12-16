@@ -50,7 +50,7 @@ export const H = {
       ].join(" · "),
   },
   ai: {
-    intro: "Hotend designs with an AI model that you pay for directly.",
+    intro: "Choose a local model or use your own key with a cloud provider.",
     provider: "Provider",
     model: "Model",
     modelPlaceholder: "The model's id",
@@ -248,14 +248,22 @@ export const H = {
   // The design reviewer (Settings, AI model): on until the person turns it off here.
   reviews: {
     title: "Design reviewer",
-    on: "On. After a message that made a new version it looks at the design and raises doubts; the designer answers them, and it looks again.",
+    on: "On. The reviewer checks new designs. If you allow fixes, the designer can respond and revise the design.",
+    waiting: "Automatic reviews are enabled. No reviews will run until you choose a compatible model.",
     off: "Off.",
     who: "Model",
     same: "Same model as the designer",
     another: "Another model",
     receives: (provider: string) =>
       `The reviewer's provider, ${provider}, receives your messages, design checks, measured and estimated dimensions, and model images.`,
-    localDesigner: "A local model cannot review. Choose another model for the reviewer.",
+    noDefault: "No reviewer",
+    localDesigner: "Ollama designers do not review by default. Select “Another model” and enter its ID, even if you use the same model for both tasks.",
+    visionPlaceholder: "Installed vision model ID",
+    vision: "Choose an installed Ollama model that accepts image input. If a local review fails, Hotend will not switch to a cloud reviewer.",
+    localReceives: "For reviews, Hotend sends your messages, design text, checks, dimensions and model images to your configured local Ollama server.",
+    localDraft: "Enter a model ID and press Enter to save this choice.",
+    stillActive: (provider: string, model: string) => `Until you save, reviews still go to ${provider} (${model}).`,
+    designerCost: (provider: string) => `The designer still uses your ${provider} key for any replies and fixes.`,
     rounds: "Rounds",
     roundsNote: (rounds: number) =>
       `One round is one review and one more answer of the designer, like a message of yours. A message of yours then takes at most ${rounds + 1} reviews.`,

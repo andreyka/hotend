@@ -429,3 +429,25 @@ def test_blocked_continuation_preserves_the_first_requests_usage():
     assert result["stop_reason"] == "error" and "Message budget" in result["error"]
     assert result["usage"]["output_tokens"] == 2100
     assert result["usage"]["input_tokens"] == 7900
+
+
+@pytest.mark.parametrize("tool,expected", [("list_kinds", 3), ("write_model_code", 2)])
+def test_cutoff_recovery_preserves_only_completed_lookups(tool, expected):
+    async def scenario():
+        args = {} if tool == "list_kinds" else {"code": "PARAMS = {}"}
+        replies = iter([reply(PROVIDERS["anthropic"], None, (tool, args)),
+                        answer(None, "max_tokens"), answer("Done", "end_turn")])
+        async with in_process(llm=lambda _: next(replies)) as (core, channel):
+            req = run_params(core, "describe this vase", budget={"wall_seconds": 900,
+                                                                 "max_turns": 4}, look=False)
+            return await Session(channel, req).run(), core
+
+    result, core = asyncio.run(scenario())
+    assert len(core.llm_requests) == expected == result["usage"]["requests"]
+    assert len(core.tool_calls) == 1 and not core.violations
+    assert result["stop_reason"] == ("done" if expected == 3 else "error")
+    if expected == 3:
+        saved = json.dumps(result["history"])
+        assert saved.count("describe this vase") == 1
+        assert "list_kinds" in saved
+        assert "work in small steps" in saved.lower()

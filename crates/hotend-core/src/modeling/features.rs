@@ -261,7 +261,7 @@ impl Modeler {
                 .iter()
                 .find(|i| i.name == r.name && i.kind == r.kind)
                 .ok_or_else(|| {
-                    invalid("Unknown or ambiguous feature. Refresh with list_features.")
+                    invalid("Unknown or ambiguous feature. Check list_features. Only existing entries can be replaced. To add a new requirement, use write_model_code with the full source and preserve the existing targets.")
                 })?;
             let value = match r.replacement {
                 Some(text) if r.kind == "function" => Value::String(text),

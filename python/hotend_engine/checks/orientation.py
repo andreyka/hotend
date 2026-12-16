@@ -75,15 +75,21 @@ def judge_overhangs(material, part: NamedPart, mesh, how: str = "as modelled",
     area = 0.0
     faces = []
     unmeasured = 0
+    curved_overhangs = None
     for index, face in enumerate(part.shape.faces()):
         normal = _planar_normal(face)
         if normal is not None:
             on_bed = abs(float(face.center().Z) - bed_z) <= BED_TOLERANCE_MM and normal[2] < -0.999
             face_area = float(face.area) if normal[2] < threshold and not on_bed else 0.0
         elif mesh is not None and mesh.face_map_ok:
-            mask = mesh.triangle_face == index
-            normals, areas = mesh.triangle_normals_and_areas()
-            face_area = float(areas[mask & (normals[:, 2] < threshold)].sum())
+            # Normals and the overhang cutoff are the same for every curved
+            # face. Filter once, preserving triangle order for each face sum.
+            if curved_overhangs is None:
+                normals, areas = mesh.triangle_normals_and_areas()
+                down = normals[:, 2] < threshold
+                curved_overhangs = mesh.triangle_face[down], areas[down]
+            face_ids, down_areas = curved_overhangs
+            face_area = float(down_areas[face_ids == index].sum())
         else:
             unmeasured += 1
             continue

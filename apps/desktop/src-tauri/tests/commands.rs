@@ -2034,8 +2034,18 @@ async fn design_reviews_are_on_until_the_person_turns_them_off() {
                "acknowledged_provider": null, "acknowledged_model": null})
     );
     assert!(on(call(shell, "review_consent_ask", at).await));
-    // A reviewer that takes no pictures is refused and changes nothing.
-    settings["review"]["provider"] = json!({"kind": "ollama", "model": "local"});
+    // An explicit local reviewer keeps its own model and needs no cloud key.
+    settings["review"]["provider"] = json!({"kind": "ollama", "model": "vision"});
+    call(shell, "settings_set", json!({"settings": settings})).await;
+    let mut settings = call(shell, "settings_get", json!({})).await;
+    assert_eq!(settings["review"]["provider"]["model"], "vision");
+    assert!(
+        settings["review"]["about"][0]
+            .as_str()
+            .unwrap()
+            .contains("Ollama")
+    );
+    settings["review"]["provider"]["model"] = json!("");
     let error = refused(shell, "settings_set", json!({"settings": settings})).await;
     assert_eq!(kind(&error), "invalid_input", "{error:?}");
     assert_eq!(fx.prompt.times_asked(), 0);

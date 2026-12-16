@@ -101,6 +101,7 @@ def test_the_prompt_stays_short() -> None:
     assert named("plan_design") and "lock dimension" in SYSTEM_PROMPT
     assert named("design_laws") and "dimension rules" in SYSTEM_PROMPT and "LAWS" in SYSTEM_PROMPT
     assert named("motion") and "motion gate" in SYSTEM_PROMPT and "threaded pair" in SYSTEM_PROMPT
+    assert "mechanism.rpm" in SYSTEM_PROMPT and "contact simulation" in SYSTEM_PROMPT
     assert SYSTEM_PROMPT.isascii()
     assert max(len(line) for line in SYSTEM_PROMPT.splitlines()) < 1300
 
@@ -122,6 +123,8 @@ def test_the_prompt_asks_for_the_use_contract_from_the_card_and_its_docs_are_fou
     assert len(USE_SENTENCE) == 312
     assert USE_SENTENCE in SYSTEM_PROMPT
     assert "Two smaller overlapping checks cannot prove fit." in SYSTEM_PROMPT
+    assert "CONTRACT params name dependencies. Numeric targets stay fixed." in SYSTEM_PROMPT
+    assert "Set USE.holds only to a pocket reference or component ID used in the build." in SYSTEM_PROMPT
     assert "Check that changing a slider moves its intended feature." in SYSTEM_PROMPT
     # The kinds the sentence names are exactly the closed list of USE.
     named = re.search(r"kinds ((?:[a-z]+, )+)and other, which has no card", USE_SENTENCE)

@@ -47,6 +47,13 @@ describe("the design review of the Print review", () => {
     await waitFor(() => expect(act.run).toHaveBeenCalledTimes(2));
   });
 
+  it("discloses text and images without promising a price for a local model", () => {
+    render(<DesignReviewView design={null} offer={{ consented: true, model: "vision:local" }} actions={actions()} />);
+    const note = screen.getByText(/vision:local/).textContent;
+    expect(note).toContain("design text and model images");
+    expect(note).not.toContain("on your key");
+  });
+
   it("offers no button while reviews are off and says where to turn them on", () => {
     render(<DesignReviewView design={null} offer={{ consented: false, model: "m" }} actions={actions()} />);
     expect(screen.queryByTestId("design-review-run")).toBeNull();

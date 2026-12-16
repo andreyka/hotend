@@ -28,9 +28,27 @@ All lengths are in millimetres. The axis is +Z. At the bottom face a crest is ce
 * Use one to eight whole starts. The builder accepts lengths from one pitch to twelve revolutions. For a full turn of engagement allow at least one lead plus the desired travel. Longer sweeps take more time to mesh and check.
 * `wall` is the radial wall beyond the widest part of the bore. Use `loose` or `slide` clearance for two printed parts in XY. The rod loses `peg_delta` in radius and the bore gains `hole_delta`. Both the drawn radial gap and the target for the printed gap must be positive and smaller than the depth. Negative printer offsets can hide a loss of engagement if only the drawing is checked.
 
+## Asymmetric flanks and groove relief
+
+For a buttress-like profile use `flank_runs=(rise, fall)` in place of a
+custom included angle. The two entries are axial distances in mm, first
+from root to crest and then back to root, walking along +Z. Changing hand
+preserves the steeper side. With `pitch=4`, `depth=1.2`, `crest=0.8` and
+`flank_runs=(1.6, 0.4)` the root land is 1.2 mm. With two starts the
+lead is 8 mm. The [recipe](../python/hotend_fit/recipes/threaded_pair.py)
+includes the complete alternative specification.
+
+A small radial allowance can still leave a steep flank with very little
+space. Pass the same optional `flank_relief` in mm to `threaded_pair` and
+`check_pair`. It widens the groove on each side and increases axial play.
+For example, 0.05 mm per side takes 0.1 mm out of the available female
+land. Keep that land positive. Compare measured separation, radial
+engagement and play before choosing a value. Print a short sample if fit
+matters.
+
 ## What the check measures
 
-Run `check_pair` on the bare, coaxial solids before adding a head, lead-in, extra features or print spacing. It casts six radial probes per start through the actual solids at different heights. It compares the root, crest, both flanks, outer sleeve and radial gap with the requested dimensions to within 0.01 mm. This is a CAD comparison tolerance. The shortest 3D separation, measured separately, can be smaller than the radial gap on a flank. The check compares the smallest sampled rod crest radius with the largest sampled sleeve tooth radius. It rejects a loss of radial engagement or clearance in the CAD samples or after nominal printer correction, even within the profile tolerance. On success it returns sample count, largest profile error, radial gap range, sampled radial engagement and separation. A mismatch raises `ValueError`.
+Run `check_pair` on the bare, coaxial solids before adding a head, lead-in, extra features or print spacing. It probes each start at several heights and adds probes on the relieved flanks when requested. It compares the root, crest, both flanks, outer sleeve and radial gap with the requested dimensions to within 0.01 mm. This is a CAD comparison tolerance. The shortest 3D separation, measured separately, can be smaller than the radial gap on a flank. The check compares the smallest sampled rod crest radius with the largest sampled sleeve tooth radius. It rejects a loss of radial engagement or clearance in the CAD samples or after nominal printer correction, even within the profile tolerance. On success it returns sample count, largest profile error, radial gap range, sampled radial engagement and separation. A mismatch raises `ValueError`.
 
 The probes sample one pose. They do not establish continuous travel, printed fit, wear resistance or strength. Hotend keeps the unverified fit warning because no feature card covers the joint. The tests exercise a STEP round trip, a coupled rotation and translation, and incorrect geometry. Run them from `python/` with `.venv/bin/python -m pytest tests/fit/test_threads.py`.
 

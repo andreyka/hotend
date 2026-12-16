@@ -18,6 +18,7 @@ pub(crate) struct DesignTurn {
     saved: AtomicU32,
     pub(crate) export_target: Option<String>,
     directives: BTreeMap<String, Directive>,
+    requests: Vec<corrections::Request>,
     law_edits: BTreeMap<String, LawEdit>,
 }
 
@@ -63,9 +64,10 @@ impl DesignTurn {
 
     pub(crate) fn for_maker(message: &str) -> Self {
         let mut turn = Self::default();
-        // One complete line per instruction. Numbers in prose, quotes and agent
-        // output never count as consent to relax a measured target.
+        // Explicit locks are line-based. Corrections need an affirmative edit,
+        // a measured value and an unambiguous target on the saved version.
         let mut fence = None;
+        let mut conditional = false;
         for line in message.lines() {
             let trimmed = line.trim_start();
             if let Some(marker) = fence {
@@ -99,7 +101,30 @@ impl DesignTurn {
                     .entry(name)
                     .and_modify(|d| *d = Directive::Ambiguous)
                     .or_insert(directive);
+            } else if fence.is_none() && !trimmed.starts_with('>') && !line.contains(['"', '\x60'])
+            {
+                // A sentence after "For example." is still an example.
+                // Do not isolate an apparent command from a condition or
+                // cancellation elsewhere in the maker's prose.
+                conditional |= line
+                    .to_ascii_lowercase()
+                    .split(|c: char| !c.is_ascii_alphabetic())
+                    .any(|word| {
+                        matches!(
+                            word,
+                            "if" | "unless"
+                                | "example"
+                                | "hypothetical"
+                                | "hypothetically"
+                                | "cancel"
+                        )
+                    });
+                turn.requests
+                    .extend(line.split(". ").filter_map(corrections::Request::parse));
             }
+        }
+        if conditional {
+            turn.requests.clear();
         }
         turn
     }
@@ -307,7 +332,52 @@ pub(crate) fn same_reference(old: &Value, new: &Value) -> bool {
             && old["target_sha256"] == new["target_sha256"])
 }
 
-fn preserves(before: &EngineResult, old: &CheckResult, next: &CheckResult) -> bool {
+/// A larger box at the same centre contains every point of the old
+/// keep-out. Retain the original part bounds too: otherwise moving the
+/// solid away could leave the old box entirely outside its envelope.
+fn widens_clearance(
+    before: &EngineResult,
+    after: &EngineResult,
+    old: &CheckResult,
+    next: &CheckResult,
+) -> bool {
+    let (a, b) = (&old.data, &next.data);
+    let (Some(name), Some(center), Some(from), Some(to)) = (
+        old.part.as_deref(),
+        a["center"].as_array(),
+        a["size"].as_array(),
+        b["size"].as_array(),
+    ) else {
+        return false;
+    };
+    old.status == CheckStatus::Pass
+        && next.status == CheckStatus::Pass
+        && a["met"] == true
+        && b["met"] == true
+        && center.len() == 3
+        && center.iter().all(Value::is_number)
+        && a["center"] == b["center"]
+        && from.len() == 3
+        && to.len() == 3
+        && from.iter().zip(to).all(|(x, y)| bound(x, y, true))
+        && before
+            .parts
+            .iter()
+            .find(|p| p.name == name)
+            .is_some_and(|part| {
+                after
+                    .parts
+                    .iter()
+                    .any(|p| p.name == name && p.bbox == part.bbox)
+            })
+}
+
+fn preserves(
+    before: &EngineResult,
+    old: &CheckResult,
+    next: &CheckResult,
+    maker_edit: Option<&EngineResult>,
+) -> bool {
     let a = &old.data;
     let b = &next.data;
     if old.part != next.part
@@ -358,6 +428,9 @@ fn preserves(before: &EngineResult, old: &CheckResult, next: &CheckResult) -> bo
                 && bound(&a["diameter"], &b["diameter"], true)
                 && bound(&a["depth"], &b["depth"], true)
         }
+        Some("keepout_box") => {
+            unchanged || maker_edit.is_some_and(|after| widens_clearance(before, after, old, next))
+        }
         Some("wall_min") => bound(&a["value"], &b["value"], true),
         // A change to e.g. the reference or fit class has no general ordering.
         _ => unchanged,
@@ -383,6 +456,31 @@ pub(crate) fn target_summary(row: &CheckResult) -> String {
             a["tolerance"],
             a["position_tolerance"],
             a["min_wall"]
+        ),
+        "d_shaft" => format!(
+            " dia {} flat {} at {} deg, length {} at {} axis {}, gap {}..{} mm, play <= {} deg",
+            a["diameter"],
+            a["flat"],
+            a["flat_angle_deg"],
+            a["length"],
+            a["center"],
+            a["axis"],
+            a["min_gap"],
+            a["max_gap"],
+            a["max_play_deg"]
+        ),
+        "thread_pair" => format!(
+            " {} at {} axis {}, length {} pitch {} starts {} hand {} phase {} deg gap {}..{} mm",
+            a["parts"],
+            a["centers"],
+            a["axis"],
+            a["length"],
+            a["pitch"],
+            a["starts"],
+            a["hand"],
+            a["phase_deg"],
+            a["min_gap"],
+            a["max_gap"]
         ),
         "wall_min" => format!(" {} mm", a["value"]),
         // A named dimension is a target only. Older versions lack both fields.
@@ -411,9 +509,11 @@ fn validate(
     after: &EngineResult,
     parameter: Option<&str>,
 ) -> Result<(), ModelingError> {
-    check(version, before, after, parameter, None)
+    check(version, before, after, parameter, None).map(drop)
 }
 
+mod corrections;
+pub(super) use corrections::Corrections;
 mod rules;
 
 /// Only on the first successful write of a new maker turn can previously
@@ -424,7 +524,7 @@ fn check(
     after: &EngineResult,
     parameter: Option<&str>,
     maker: Option<&DesignTurn>,
-) -> Result<(), ModelingError> {
+) -> Result<Corrections, ModelingError> {
     let conflict = |reason: String| {
         ModelingError::DesignConflict(format!(
             "No version was saved. {reason} Restore the saved targets and adjust the geometry. \
@@ -432,6 +532,24 @@ fn check(
         ))
     };
     rules::protect(version, before, after, maker)?;
+    if let Some(turn) = maker
+        && !turn.requests.is_empty()
+        && turn.directives.iter().any(|(name, directive)| {
+            matches!(directive, Directive::Set { .. } | Directive::Lock { .. })
+                && before
+                    .param_specs
+                    .get(name)
+                    .is_some_and(|s| s.provenance == "measured")
+                && before.params.get(name) != after.params.get(name)
+        })
+    {
+        return Err(ModelingError::DesignConflict(
+            "No version was saved. Mixed measurement edits. Use one unambiguous correction.".into(),
+        ));
+    }
+    let corrections = maker
+        .map(|m| Corrections::resolve(m, before))
+        .unwrap_or_default();
     if maker.is_none()
         && parameter.is_none()
         && let Some((_, reason)) = crate::review_cycle::lost_evidence(before, after, false)
@@ -448,7 +566,15 @@ fn check(
         let space = source == "guessed"
             && matches!(
                 a["requirement_kind"].as_str(),
-                Some("cavity_min" | "outer_max" | "cylinder_min" | "keepout_box" | "through_bore")
+                Some(
+                    "cavity_min"
+                        | "outer_max"
+                        | "cylinder_min"
+                        | "keepout_box"
+                        | "through_bore"
+                        | "d_shaft"
+                        | "thread_pair"
+                )
             );
         let id = &a["requirement"];
         // A fresh brief can revise an estimate. If the new solid demonstrably
@@ -474,9 +600,15 @@ fn check(
         if !pinned(source) && (!space || maker.is_some()) {
             continue;
         }
+        if let Some(checked) = corrections.check(before, old, after) {
+            checked.map_err(|reason| {
+                ModelingError::DesignConflict(format!("No version was saved. {reason}"))
+            })?;
+            continue;
+        }
         if !requirements(after).any(|next| {
             next.data["requirement"] == *id
-                && (preserves(before, old, next)
+                && (preserves(before, old, next, maker.map(|_| after))
                     || maker.is_some_and(|m| m.replaces_requirement(old, next)))
         }) {
             return Err(conflict(format!(
@@ -531,12 +663,23 @@ fn check(
                 quoted(&spec.unit)
             )));
         }
+        let requested = corrections.parameter(name);
+        if let Some(value) = requested
+            && after.params.get(name) != Some(&value)
+        {
+            return Err(ModelingError::DesignConflict(format!(
+                "No version was saved. Apply the requested {} = {value} mm with its linked requirements.",
+                quoted(name)
+            )));
+        }
         if !after.param_specs.get(name).is_some_and(|new| {
             new.unit == spec.unit
                 && new.provenance == spec.provenance
                 && new.source == spec.source
                 && new.label == spec.label
                 && ((new.default == spec.default && after.params.get(name) == Some(&active))
+                    || requested
+                        .is_some_and(|value| new.default == spec.default || new.default == value)
                     || (spec.provenance == "measured"
                         && maker.is_some_and(|m| {
                             m.allows_parameter(name, &spec.unit, new.default, spec.default, after)
@@ -552,7 +695,7 @@ fn check(
             )));
         }
     }
-    Ok(())
+    Ok(corrections)
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -832,7 +975,7 @@ impl Modeler {
         parent: Option<u32>,
         after: &EngineResult,
         edit: Edit<'_>,
-    ) -> Result<(), ModelingError> {
+    ) -> Result<Corrections, ModelingError> {
         edit.design.explicit(after)?;
         let mut cursor = parent;
         while let Some(n) = cursor {
@@ -870,7 +1013,7 @@ impl Modeler {
             }
             cursor = base.parent;
         }
-        Ok(())
+        Ok(Corrections::default())
     }
 }
 
@@ -911,6 +1054,7 @@ pub(super) fn record(
                 "size",
                 "center",
                 "diameter",
+                "mating_shaft",
                 "depth",
                 "axis",
                 "length",
@@ -918,6 +1062,16 @@ pub(super) fn record(
                 "tolerance",
                 "position_tolerance",
                 "min_wall",
+                "flat",
+                "flat_angle_deg",
+                "min_gap",
+                "max_gap",
+                "max_play_deg",
+                "centers",
+                "pitch",
+                "starts",
+                "hand",
+                "phase_deg",
             ] {
                 if let Some(value) = row.data.get(key) {
                     item.insert(key.to_owned(), value.clone());

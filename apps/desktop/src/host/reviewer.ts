@@ -3,7 +3,7 @@
 import type { ProviderSettings, Settings, Value } from "@/lib/core";
 
 export interface Reviewer {
-  /** The reviewer's own provider and model; null for the designer's. */
+  /** The reviewer's own provider and model; null follows a compatible designer. */
   provider: ProviderSettings | null;
   on: boolean;
   /** Off because the person turned design reviews off before this setting existed. */
@@ -34,9 +34,19 @@ export function reviewerOf(settings: Settings): Reviewer {
   };
 }
 
-/** The stored reviewer settings with another reviewer: null for the designer's own model. */
+/** A local designer alone never opts into image review. An incomplete explicit
+ * choice also stays inactive, even if a cloud designer is available. */
+export function reviewReceiver(reviewer: Reviewer, designer: ProviderSettings | null): ProviderSettings | null {
+  if (!reviewer.on) return null;
+  const receiver = reviewer.provider ?? (designer?.kind === "ollama" ? null : designer);
+  return typeof receiver?.model === "string" && receiver.model.trim() ? receiver : null;
+}
+
+/** Drop the previous model's computed prices and limits until the core refreshes them. */
 export function withReviewer(settings: Settings, provider: ProviderSettings | null): Value {
-  return { ...fields(settings), provider: provider === null ? null : { kind: provider.kind, model: provider.model } };
+  const review = { ...fields(settings) };
+  delete review.about;
+  return { ...review, provider: provider === null ? null : { kind: provider.kind, model: provider.model } };
 }
 
 /** The stored reviewer settings with another number of rounds. */

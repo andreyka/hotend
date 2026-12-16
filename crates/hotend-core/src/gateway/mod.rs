@@ -1042,8 +1042,20 @@ impl Gateway {
                 detail["settings"] = json!(settings.len());
                 let result = self
                     .modeler
-                    .sweep_version(&scope, version.version, settings)
+                    .sweep_version(&scope, version.version, settings.clone())
                     .await?;
+                if let Some(report) = &result.sweep {
+                    // Losing optional review evidence must not discard the sweep result.
+                    let _ = crate::review::record_sweep(
+                        self.modeler.store(),
+                        project_id,
+                        number,
+                        &session.run_id,
+                        &settings,
+                        report,
+                        &version.result,
+                    );
+                }
                 detail["status"] = json!(result.status.as_str());
                 Ok(ToolOutcome::text(render::sweep_report(
                     &result,

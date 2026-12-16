@@ -32,7 +32,7 @@ OK = text_outcome("status: ok\nversion: 2 created and now current")
 
 
 def run(turns: list[Any], outcomes: list[dict[str, Any]], *, kind: str = "anthropic",
-        request: str = "Please design the case.", budget: int = 16,
+        request: str = "Please design the case.", budget: int = 16, seconds: int = 0,
         history: list[Any] | None = None, cancel_at: int = 0, look: bool = False,
         review_fix: bool = False, exhausted: bool = False,
         ) -> tuple[dict[str, Any], FakeCore]:
@@ -53,7 +53,7 @@ def run(turns: list[Any], outcomes: list[dict[str, Any]], *, kind: str = "anthro
         async with in_process(llm=llm, tools=tools) as (core, channel):
             session = Session(channel, run_params(
                 core, request, provider=case.provider, history=history or [],
-                budget={"max_turns": budget}, look=look, review_fix=review_fix,
+                budget={"max_turns": budget, "wall_seconds": seconds}, look=look, review_fix=review_fix,
             ))
             if cancel_at:
                 emit = session._emit
@@ -153,10 +153,28 @@ def test_a_second_failed_write_stops_and_a_fresh_message_gets_its_own_gate() -> 
     assert second["history"][:len(first["history"])] == first["history"]
 
 
-def test_a_successful_repair_is_shown_and_rechecked_just_like_any_other_edit() -> None:
+def standard_views() -> dict[str, Any]:
     image = text_outcome("standard views")
     image["content"].append({"type": "image", "path": "views/iso.png",
                              "media_type": "image/png", "data_b64": "ZmFrZQ=="})
+    return image
+
+
+def test_no_retries_keeps_the_views_but_skips_the_visual_follow_up() -> None:
+    _, core = run([WRITE, DONE], [OK, standard_views()], look=True,
+                  request="Make a case. No retries.")
+    assert core.tool_calls[-1][0] == "render_views" and core.auto_flags[-1]
+    assert len(core.llm_requests) == 2
+
+
+def test_review_fix_returns_to_its_existing_reviewer_after_showing_views() -> None:
+    _, core = run([WRITE, DONE], [OK, standard_views()], look=True, review_fix=True)
+    assert core.tool_calls[-1][0] == "render_views" and core.auto_flags[-1]
+    assert len(core.llm_requests) == 2
+
+
+def test_a_successful_repair_is_shown_and_rechecked_just_like_any_other_edit() -> None:
+    image = standard_views()
     _, core = run([WRITE, DONE, EDIT, DONE, "looked at: the camera opening."],
                   [CHECK, OK, image], request="Widen the case. Do not change the camera cutout.",
                   look=True, budget=5)
@@ -166,9 +184,7 @@ def test_a_successful_repair_is_shown_and_rechecked_just_like_any_other_edit() -
 
 
 def test_a_rejected_edit_does_not_prompt_for_stale_views() -> None:
-    image = text_outcome("standard views")
-    image["content"].append({"type": "image", "path": "views/iso.png",
-                             "media_type": "image/png", "data_b64": "ZmFrZQ=="})
+    image = standard_views()
     run([WRITE, EDIT, "Which size should I use?"], [OK, image, CONFLICT], look=True)
 
 
@@ -207,6 +223,83 @@ def test_offline_research_and_a_bad_first_draft_do_not_require_measurements() ->
 ])
 def test_no_estimates_for_advice_or_opt_out(brief: str) -> None:
     run(["What width?"], [], request=brief)
+
+
+@pytest.mark.parametrize("request_text", [
+    "Make a case. Do not estimate missing dimensions.",
+    "Make a plate. Use exact dimensions only.",
+    "Make a phone stand without guessing.",
+])
+def test_repair_preserves_a_makers_opt_out_of_estimates(request_text: str) -> None:
+    _, core = run([WRITE, "The first build failed.", EDIT, DONE], [CHECK, OK],
+                  request=request_text, kind="openai", seconds=1800)
+    initial = core.llm_requests[0]["body"]
+    assert b"Do not estimate missing sizes or mounting sides" in initial
+    assert b"Estimate missing sizes and mounting sides" not in initial
+    retry = core.llm_requests[2]["body"]
+    assert b"Do not estimate missing sizes" in retry
+    assert b"Use labeled estimates for missing sizes" not in retry
+
+
+@pytest.mark.parametrize("limit", [
+    "Do not print.", "Do not slice.", "No printing.", "No slicing.", "Don't queue a job.",
+])
+def test_manufacturing_opt_out_keeps_sizing_but_never_grants_recovery_tools(limit: str) -> None:
+    request = f"Design a clip. Estimate missing sizes. {limit}"
+    # Preserve the conservative fallback when the model asks for specifications.
+    run(["What size?"], [], request=request)
+    _, core = run([WRITE, DONE, EDIT, ("slice", {"profile": "standard"}),
+                   ("propose_print", {"note": "6 mm assumed"}), DONE],
+                  [CHECK, OK], request=request, seconds=1800)
+    initial = core.llm_requests[0]["body"]
+    assert b"Estimate missing sizes and mounting sides" in initial
+    assert b"Do not estimate missing sizes" not in initial
+    retry = json.loads(core.llm_requests[2]["body"])["messages"][-1]
+    assert "Use labeled estimates for missing sizes" in json.dumps(retry)
+    assert core.tool_calls == [WRITE, EDIT]
+
+
+@pytest.mark.parametrize("limit", ["No retries.", "Try only once.", "Do not repair."])
+def test_retry_opt_out_still_permits_first_pass_sizing(limit: str) -> None:
+    request = f"Design a clip. Estimate missing sizes. {limit}"
+    _, core = run(["What size?"], [], request=request, seconds=1800)
+    initial = core.llm_requests[0]["body"]
+    assert b"Estimate missing sizes and mounting sides" in initial
+    assert b"Do not estimate missing sizes" not in initial
+    run([WRITE, DONE], [CHECK], request=request)
+
+
+@pytest.mark.parametrize("limit", ["Ask first.", "No guessing.", "Use exact measurements only."])
+def test_sizing_opt_out_wins_even_with_other_limits(limit: str) -> None:
+    request = f"Design a clip. Estimate missing sizes. {limit} No retries. Do not print."
+    _, core = run(["What width?"], [], request=request, seconds=1800)
+    initial = core.llm_requests[0]["body"]
+    assert b"Do not estimate missing sizes or mounting sides" in initial
+    assert b"Estimate missing sizes and mounting sides" not in initial
+
+
+def test_a_requested_slice_remains_available_without_print_or_retry_consent() -> None:
+    slicing = ("slice", {"profile": "standard"})
+    _, core = run([slicing, "Should I queue the estimated size?"], [OK],
+                  request="Slice it. Do not print.")
+    assert core.tool_calls == [slicing]
+    run([slicing, "Should I queue the estimated size?"], [OK], request="Print it. No retries.")
+
+
+@pytest.mark.parametrize("request_text", [
+    "Make a box and print out its dimensions.",
+    "Design a box and print a list of materials.",
+    "Create a desk organizer and print the measurements.",
+])
+def test_printing_information_never_requests_a_job(request_text: str) -> None:
+    # The follow-up should end normally after a build. A missing size alone
+    # still permits a design attempt, without scope for slicing or queueing.
+    run([WRITE, "Would you like different dimensions?"], [OK],
+        request=request_text, kind="openai")
+    _, core = run(["What size?", WRITE, ("slice", {"profile": "standard"}),
+                   ("propose_print", {"note": "6 mm assumed"}), DONE],
+                  [OK], request=request_text, kind="openai")
+    assert core.tool_calls == [WRITE]
 
 
 def test_recovery_is_bounded_and_respects_completed_work() -> None:
@@ -336,3 +429,8 @@ def test_repeating_a_stopped_attempt_never_invites_a_different_edit() -> None:
     result, _ = run([WRITE, WRITE, DONE], [MODEL], request="Try once. Do not retry.")
     history = json.dumps(result["history"])
     assert "Stop here and report" in history and "Change the operation" not in history
+
+
+def test_timed_brief_keeps_estimates_available_without_an_opt_out() -> None:
+    _, core = run([WRITE, DONE], [OK], kind="openai", seconds=1800)
+    assert b"Estimate missing sizes and mounting sides" in core.llm_requests[0]["body"]

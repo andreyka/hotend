@@ -42,6 +42,8 @@ fn a_new_brief_can_use_estimates_without_overwriting_a_working_path_with_a_known
     for kind in [
         "keepout_box",
         "through_bore",
+        "d_shaft",
+        "thread_pair",
         "cavity_min",
         "cylinder_min",
         "outer_max",
@@ -599,4 +601,91 @@ fn a_rewrite_keeps_the_proof_for_an_estimated_fit() {
     assert!(crate::review_cycle::regression(&old, &next).is_some());
     next.use_brief = None;
     rejects(&old, &next);
+}
+
+#[test]
+fn mechanical_fit_keeps_the_complete_target_and_stores_motion_limits() {
+    for (kind, fields, snippet) in [
+        (
+            "d_shaft",
+            json!({"diameter":4,"flat":1.5,"flat_angle_deg":90,"max_play_deg":10, "center":[0,0,4]}),
+            "play <= 10 deg",
+        ),
+        (
+            "thread_pair",
+            json!({ "centers":[[0,0,4],[0,0,8]],"pitch":1.35,"starts":2,"hand":"right","phase_deg":30}),
+            "pitch 1.35",
+        ),
+    ] {
+        for source in ["guessed", "measured", "standard"] {
+            let mut model = change(&tray(kind, source), fields.clone());
+            let row = &mut model.checks[0].data;
+            row["target_sha256"] = json!("original");
+            row["min_gap"] = json!(0.02);
+            row["max_gap"] = json!(0.15);
+            let audit = record(&model, None, None, None);
+            let saved = &audit["requirements"][0];
+            for (field, value) in fields.as_object().unwrap() {
+                assert_eq!(saved[field], *value);
+            }
+            assert_eq!(saved["max_gap"], json!(0.15));
+            assert!(target_summary(&model.checks[0]).contains(snippet));
+            rejects(&model, &change(&model, json!({"max_gap":0.4})));
+            if source != "guessed" {
+                let maker = DesignTurn::for_maker("Change the radial clearance to 0.4 mm");
+                assert!(
+                    check(
+                        1,
+                        &model,
+                        &change(&model, json!({"max_gap":0.4})),
+                        None,
+                        Some(&maker)
+                    )
+                    .is_err()
+                );
+            }
+        }
+    }
+}
+
+#[path = "turn/correction_tests.rs"]
+mod correction_tests;
+
+#[test]
+fn a_maker_can_widen_a_verified_opening_without_weakening_its_position_or_depth() {
+    let mut old = tray("keepout_box", "measured");
+    old.checks[0].data["center"] = json!([44, 0, 22]);
+    old.checks[0].data["size"] = json!([2, 10, 12]);
+    old.parts.push(
+        serde_json::from_value(json!({
+            "name":"tray","volume":12500.0,"area":13000.0,"mass_estimate_g":null,
+            "bbox":{"min":[-45,-22.5,0],"max":[45,22.5,28]},"solids":1,"faces":16,
+            "is_valid":true,"is_manifold":true,"color":"#999999"
+        }))
+        .unwrap(),
+    );
+    let brief =
+        DesignTurn::for_maker("Widen just the centered opening on the positive X end to 14 mm.");
+    let accepts = |new: &EngineResult| check(1, &old, new, None, Some(&brief)).is_ok();
+    let wider = change(&old, json!({"size":[2,14,12]}));
+    assert!(accepts(&wider));
+    rejects(&old, &wider); // No automatic relaxation during a reviewer correction.
+    for fields in [
+        json!({"size":[2,14,11]}),
+        json!({"size":[2,9,12]}),
+        json!({"size":[2,14]}),
+        json!({"center":[43,0,22]}),
+        json!({"parts":["lid"]}),
+        json!({"met":null}),
+        json!({"params":[]}),
+        json!({"provenance":"style"}),
+    ] {
+        assert!(!accepts(&change(&wider, fields)));
+    }
+    let mut moved = wider.clone();
+    moved.parts[0].bbox.max[0] = 40.0;
+    assert!(!accepts(&moved));
+    let mut skipped = wider;
+    skipped.checks[0].status = CheckStatus::Skipped;
+    assert!(!accepts(&skipped));
 }

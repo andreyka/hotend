@@ -327,7 +327,11 @@ Rules the engine enforces:
     reports continuous translation only when every relevant pair has full coverage.
     A path may declare a [mechanism](JOINTS.md) to derive linked joint motion, check
     gear profiles, sample interface gaps or test ordered removal. Continuous coverage
-    refers only to the collision test. Neither result establishes flexibility or strength.
+    refers only to the collision test. Geared paths that pass geometry checks also
+    return `data.physics` with method, status, input speed and assumptions, output
+    speeds, stall fractions and convergence diagnostics when available. A mismatch
+    or inconclusive solve returns a motion warning. The optional `mechanism.rpm`
+    defaults to an assumed 60 rpm. These checks do not establish torque or strength.
   - `ASSEMBLY = {"lid": {"mate": "box.rim", "note": "snaps on"}}`: per part, the part it mates
     with, written `<part>` or `<part>.<feature>` (the feature is a free label). It is validated
     and otherwise not used by the engine yet.
@@ -1244,6 +1248,10 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   independently of the cut. Keep chamfers outside that length. This check covers one
   part and leaves head seating, other parts and printed fit to separate tests. See
   [Verifying a through hole](FEATURE_MEASUREMENT.md) for result fields and limits.
+- A maker edit may enlarge a checked `keepout_box` without dropping the prior clearance
+  check. The old and new checks must pass on the same part with unchanged bounds and
+  centre. Every axis must keep or increase its original length. Review corrections still
+  preserve the original target.
 - `keepout_box` evaluates clearance at one specified position. The engine intersects
   the named assembled solid with an axis-aligned rectangular volume inset by 0.005 mm
   per face. A box entirely outside the part bounds fails. Any solid intersection fails,
@@ -2521,8 +2529,10 @@ with `denied`):
   `x-request-id`, `x-should-retry`.
 - Every request body must be a JSON object (`invalid_request` otherwise). A generating request,
   except for `ollama`, must carry one of the provider's token fields with a whole number no
-  higher than the ceiling (32 000 by default); otherwise `denied`. So the agent must always set
-  an output-token limit.
+  higher than its grant. The default ceiling is 65 536 for Google's exact
+  `gemini-4-neon` model and 32 000 for all others. Lower configured ceilings
+  still apply. The core checks both the grant and the outgoing request.
+  A missing or excessive limit gives `denied`.
 - The body is checked against the provider's body rule (`BodyRule` in the provider table;
   `denied` otherwise), so that the user's key pays for one answer of the chosen model and for
   nothing the provider would run on its own servers:
@@ -2530,13 +2540,20 @@ with `denied`):
   | Provider | Model | `tools` entries | Refused fields | Must be 1 if present |
   | --- | --- | --- | --- | --- |
   | `anthropic` | body `model` | no `type`, or `type: "custom"` | `mcp_servers`, `container` | |
-  | `openai`, `ollama` | body `model` | `type: "function"` | `web_search_options`, `prompt` | `n` |
+  | `openai` | body `model` | `type: "function"` | `web_search_options`, `prompt`, `conversation`, `previous_response_id`, `item_reference` blocks | `n` |
+  | `ollama` | body `model` | `type: "function"` | `web_search_options`, `prompt` | `n` |
   | `openrouter` | body `model` | `type: "function"` | `web_search_options`, `prompt`, `plugins`, `models`, `route` | `n` |
   | `google` | the `<model>` of the path | an object with only `functionDeclarations` | `cachedContent`; any key with an underscore at the top level or in `generationConfig` | `generationConfig.candidateCount` |
 
   The model must equal `provider.model` of `agent.run`, also on `count_tokens`. A `null` value
   counts as absent. The body sent to the provider is the parsed JSON written out again, so a key
   that was given twice reaches the provider with the one value that was checked.
+- Hotend replays chat history locally for OpenAI. The SDK sets `store: false` and the core
+  enforces that value on both OpenAI routes. This requests no stored response object. It
+  makes no guarantee about provider retention. A review uses a separate request with no
+  designer tool history. The OpenAI SDK has retries disabled so each attempted request
+  stays visible to the core. A dropped stream before the terminal event is an error,
+  even when a complete-looking tool call or review appears before the disconnect.
 - `anthropic-beta` is a comma-separated list; only features whose name starts with
   `interleaved-thinking-`, `fine-grained-tool-streaming-`, `token-efficient-tools-`,
   `prompt-caching-`, `extended-cache-ttl-`, `context-management-`, `compact-` or
@@ -2559,7 +2576,7 @@ with `denied`):
 | `set_parameter` | `name`, `value` | Rebuilds the current version with one parameter changed |
 | `plan_design` | `code`, `adjust`, `goal?`, `sizes_only?` | Read-only. Solves dimension rules before saving. Unless sizes_only, rebuilds candidates with the normal product checks in fresh sandboxes. See [planning](DESIGN_PLANNING.md). |
 | `compare_designs` | `candidates` (two distinct `{code}` scripts of up to 100,000 characters each, or two `{edits}` objects with a shared `version` and optional `preserve_parts`) | Read-only. Returns checks, part sizes and volumes, overall dimensional changes and labelled `iso`, `top` and `front` views when available. Scripts work before the first version |
-| `sweep_parameters` | `params` (1 to 6 of `{name}` (current setting once and both limits of each named slider, corners only with `combine`), `{name, values}` or `{name, from, to, steps?}`), `combine?` | Read-only. Builds the current version at up to 16 settings (one parameter at a time, the others as the version has them, or every combination with `combine`) through the engine's `sweep` op (section 3.2: the range sampler of section 4.5 in the model process) and returns per setting whether it builds and passes the error checks, the failed checks, every contract requirement (met, NOT met, not checkable, resting on a guess) and the part sizes, then per parameter the values that passed and failed. Stores nothing and creates no version. Refused (`invalid_sweep`, not a refusal) for an unknown parameter, one without a range, a value outside the declared range, a count that is not whole, or more than 16 settings |
+| `sweep_parameters` | `params` (1 to 6 of `{name}` (current setting once and both limits of each named slider, corners only with `combine`), `{name, values}` or `{name, from, to, steps?}`), `combine?` | Read-only. Builds the current version at up to 16 settings (one parameter at a time, the others as the version has them, or every combination with `combine`) through the engine's `sweep` op (section 3.2: the range sampler of section 4.5 in the model process) and returns per setting whether it builds and passes the error checks, the failed checks, every contract requirement (met, NOT met, not checkable, resting on a guess) and the part sizes, then per parameter the values that passed and failed. Creates no version and saves no sampled geometry. A local `review_sweep` audit entry tracks up to 16 recent failed settings of this version for the reviewer, using only requested parameter values and failure categories. A successful retest can clear the corresponding setting. A sweep cannot change a build verdict. Refused (`invalid_sweep`, not a refusal) for an unknown parameter, one without a range, a value outside the declared range, a count that is not whole, or more than 16 settings |
 | `run_checks` | `checks?` | Runs checks on the current version. It does not run the range sampler (`sweep_parameters` does) |
 | `render_views` | `views`, `section?` | Returns PNGs of the current version |
 | `measure` | `queries` | Exact measurements on the current version |
@@ -2690,9 +2707,25 @@ must match exactly and the solid must measure between 79.9 and 80.1 mm.
 A later line such as
 `set width to 95 mm` authorises that exact correction to an existing measured parameter
 in the same unit. To revise the cavity target, repeat its `lock` line with the new size.
-Each correction leaves other constraints in force. The core parses these instructions
-from the maker's own text. General prose and model-generated suggestions do not grant
-permission to change a protected value. Lines inside fenced code are ignored.
+For a saved design the core also recognizes specific maker requests in millimetres
+such as `Change the outside width to 100 mm.` It resolves targets against the previous
+design. A recognized change may update a linked measurement or bore when the new
+geometry verifies it. Other constraints stay in force. Ambiguous targets, quoted
+examples, fenced code and suggestions from the model cannot authorize changes.
+The version records recognized changes in `design.json` under `maker_corrections`.
+
+A pocket request leaves the minimum wall for the entire part in force. Only a
+direct request such as `Set the minimum wall for the lid to 2.5 mm.` can revise
+that floor. A sampled wall alone cannot establish the location of a pocket.
+
+For a D-shaped drive, `d_shaft` tests the full-length nominal shaft for interference
+and samples profile clearance and centered free rotation in both directions. For
+a bolt and nut, `thread_pair` takes the external part first and checks thread
+starts, hand, lead, engagement and radial clearance during sampled screw travel.
+Use corresponding working-span centers and exclude lead-ins and runouts. Samples
+can miss localized defects. Printer tolerance, material deformation, torque and
+load capacity require separate evidence. Unknown allowances stay guesses. See
+[the contract definitions](../python/hotend_fit/contract.py) for examples.
 
 An explicit lock survives clarifying questions and unsuccessful attempts in the
 same chat. Only remembered maker messages since its last successful build contribute
@@ -2780,8 +2813,20 @@ argument, a result or a model's text.
 - `budget.max_turns` is the number of model requests the run may make (1 to 100, default 24).
   The run ends with `stop_reason: "budget"` when the next request would exceed it; the returned
   history holds everything up to and including the last tool results, and the next message
-  continues from there. Optional `budget.max_output_tokens` (default 16 000, capped at 32 000)
-  is the output limit sent with every model request.
+  continues from there. The agent sends `budget.max_output_tokens` with each model
+  request, bounded by the model ceiling in section 5. If omitted it uses 16 000.
+  Reviewer requests have their own, smaller limits.
+- When the model exhausts the output limit before producing an answer, the designer
+  can try once more within the original request and time limits. The retry requires
+  at least 120 seconds left and no cancellation, visible answer, research or edit.
+  Only completed local catalog and documentation lookups may precede it. The
+  designer retains those results, discards incomplete reasoning and includes
+  the failed attempt in usage. A maker instruction to avoid retries still applies.
+- A CAD build timeout does not trigger an automatic repair. If a timed-out script
+  used a twisted extrusion, the tool response can suggest a helical sweep for
+  threads within the remaining budget. The time limit and checks stay in force.
+- Restricted portable exports expose the full source writer and hide `edit_features`.
+  The gateway still validates each attempted export.
 - `history` is Pydantic AI's message list as JSON (`ModelMessagesTypeAdapter`), with one
   change: an image in a tool result is replaced by the text `[image <path>: shown to the model
   when it was made]`, so the stored history holds no pixels. The system prompt is sent as
@@ -2928,6 +2973,8 @@ included, with the thinking level `medium`), and a description of the version an
 
 The description includes the kind of product, its card, the use contract rows from
 `purpose::use_table` and up to six unresolved measurements, selected as in print review.
+The reviewer sees each characteristic ID and each prefixed caveat ID beside its row.
+Feature names may repeat and never replace these IDs. The print table keeps its usual wording.
 For a guessed number it includes the quoted parameter name, label, value and unit.
 For a question without a parameter it includes a generic marker. Requirement IDs must
 match a contract check. Free-form question text and notes stay out.
@@ -2937,7 +2984,15 @@ from parent chats up to the version each new chat started from. The core keeps t
 message, then the newest that fit within 4 000 characters, one plain line each, and
 counts omissions (`Store::asked_entries` and `review::maker_asked`). It includes STEP
 and 3MF measurements, up to 12 individual bore spans with available centres, axes and
-lengths, check names and outcomes, and parameters. Views include the card's 768 × 768
+lengths, check names and outcomes, and parameters. When available, the reviewer
+compares dimension targets to STEP extents, sees sampled drive or thread results
+and sees recent slider results for this version. Failed settings take priority. The
+review includes up to four known part extents per successful build, distinguishing
+incomplete contract evidence from measured targets. Thread evidence distinguishes
+radial engagement from the declared axial check span, pitch and sampled travel. Long assembly reports give
+priority to failed checks and reserve space for STEP measurements and bores. STEP volume divided
+by bounding-box volume helps identify changes in stock. A low ratio alone cannot
+establish missing material, especially for curved or open shapes. Views include the card's 768 × 768
 pixel images and two sections through the middle, XZ from the front and YZ from the left.
 Project names, private notes, scripts, files, research notes, raw tool results, newer
 messages and unrelated project data stay out. The text is limited to
@@ -4886,22 +4941,26 @@ below, and on the person's click in the Print review
 Its doubts are another model's words: they mark nothing as checked, change no row, check or
 gate, and stop no print.
 
-- Offered for a provider whose models take pictures (not Ollama). On until the person turns it
-  off in Settings (`settings.review.automatic`); nothing asks before the first review. The
-  first-start page and the chat of the first cycle say once that the reviewer is on, what it
-  sends and that it spends on the person's key. Who turned design reviews off in an earlier
-  build finds the reviewer off.
-- The window offers `gemini-4-neon` for the reviewer only, with the day its name was read in
-  Google's public documentation, and says what Hotend has seen of it (`review::SEEN`).
+- Reviews are on until turned off in Settings (`settings.review.automatic`). Hotend preserves an
+  earlier opt-out. The reviewer follows the cloud designer by default. First use explains
+  which data the selected reviewer receives and that cloud calls can incur charges.
+- A local designer alone never enables image review. Choose an installed Ollama model that
+  accepts images explicitly in Settings or run
+  `hotend settings set --reviewer-provider ollama --reviewer-model MODEL_ID --reviews on`.
+  Hotend sends that review to the local Ollama server without an API key. It never switches
+  reviewers on failure. A cloud designer can still incur charges for responding to findings.
+  `hotend settings set --reviewer-same` clears the explicit choice.
+- For `gemini-4-neon` the reviewer settings show its separate thinking and output limit
+  (`review::NEON_REVIEW_NOTE`).
 - The cost sentence (`settings.review.about`): for Anthropic's models, from the list prices of December 2026 (per
   million tokens in and out: `claude-fable-5-2` 8 and 40 dollars, `claude-opus-5-5` 4 and 20,
   `claude-sonnet-5-5` 2 and 10, `claude-haiku-5-5` 0.10 and 0.50) for 8 000 to 12 000 tokens
   in and 2 000 to 5 000 out, at most 8 000 out: "One review costs about <low> to <high> cents, at
   most <max>, at Anthropic's list prices of December 2026 for <model>, paid to Anthropic on
-  your key." For any other model: "Hotend does not know the price of <model>: one review
+  your key." For any other cloud model: "Hotend does not know the price of <model>: one review
   sends about 12000 tokens and receives at most <its limit>, paid to <provider> on your key."
-- `review_run(project_id, version, run_id)` refuses while reviews are off, without a key for the
-  reviewer's provider, and when 60 reviews started on this installation in the last 24 hours
+- `review_run(project_id, version, run_id)` refuses while reviews are off, when the selected provider
+  requires a key and none is available, or when 60 reviews started on this installation in the last 24 hours
   (audit entries of kind `review_start`, of any project and outcome; `review::ceiling`):
   "Hotend starts at most 60 design reviews in 24 hours on this computer, and <n> started in
   the last 24 hours. The next one is possible in <wait>." `run_id` must be a new UUID. It
@@ -4945,7 +5004,7 @@ on stderr. It reports the end, versions, counts, tokens and known cost in cents,
 A message without a cycle returns `not_started`. Scripted chat cannot enable review.
 
 - **Start.** Never after a slider, an edit, a revert or the cycle's own messages. It needs the
-  reviewer on, a model that can review and its key, no failed check, and a passing
+  reviewer on, a model that can review, any required key, no failed check and a passing
   comparison of the exported files. Missing or incomplete comparisons block automatic
   review. Manual review also requires a completed comparison. Otherwise nothing is sent and the step `waiting
   {why, line}` says why in one sentence (`failed_checks`, `failed_files`, `no_reviewer`,

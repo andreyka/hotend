@@ -130,7 +130,8 @@ def check_egress(case: ProviderCase, request: dict[str, Any]) -> str | None:
             if not isinstance(value, int) or isinstance(value, bool):
                 return "the output token limit is not a whole number"
             limits.append(value)
-    if limits and max(limits) > TOKEN_CEILING:
+    neon = case.kind == "google" and case.model == "gemini-4-neon"
+    if limits and max(limits) > (65_536 if neon else TOKEN_CEILING):
         return f"the request asks for {max(limits)} output tokens"
     if not limits and case.require_token_limit:
         return "the request sets no output token limit"

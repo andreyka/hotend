@@ -859,6 +859,7 @@ impl Modeler {
                 parameter: None,
             },
         )
+        .map(drop)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -943,9 +944,9 @@ impl Modeler {
         features::require_preserved(preserve, &job.result)?;
         // Still under the project lock. Check both script and parameter writes before
         // creating a version, changing the active pointer, or computing a new print plan.
-        if let Some(edit) = edit {
-            self.protect_design(project_id, parent, &job.result, edit)?;
-        }
+        let corrections = edit
+            .map(|edit| self.protect_design(project_id, parent, &job.result, edit))
+            .transpose()?;
         // The orient stage's fields feed the verdict and are not stored with the version:
         // its result is what it was before the print verdict.
         let orientations = std::mem::take(&mut job.result.orientations);
@@ -965,6 +966,7 @@ impl Modeler {
             origin,
             parent,
             edit,
+            corrections,
             built_for,
             requested_views,
             job,

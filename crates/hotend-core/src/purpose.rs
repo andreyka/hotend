@@ -800,6 +800,33 @@ pub fn use_table(
     proven: &[ProvenGuess],
     printed: &[crate::outcomes::PrintedRow],
 ) -> Option<UseTable> {
+    build_use_table(brief, proven, printed, false)
+}
+
+/// Use exactly the same evidence and ordering as print review. Only the reviewer
+/// needs the wire IDs to return a finding about a particular row. Feature names
+/// can be reused by several rows, and are not valid substitutes for these IDs.
+pub(crate) fn reviewer_table(
+    brief: &UseBrief,
+    proven: &[ProvenGuess],
+    printed: &[crate::outcomes::PrintedRow],
+) -> Option<UseTable> {
+    build_use_table(brief, proven, printed, true)
+}
+
+fn build_use_table(
+    brief: &UseBrief,
+    proven: &[ProvenGuess],
+    printed: &[crate::outcomes::PrintedRow],
+    include_row_ids: bool,
+) -> Option<UseTable> {
+    let label = |text: String, prefix: &str, id: &str| {
+        if include_row_ids {
+            format!("{text} [row {}]", quoted(&format!("{prefix}{id}")))
+        } else {
+            text
+        }
+    };
     if brief.characteristics.is_empty() {
         return None;
     }
@@ -839,7 +866,7 @@ pub fn use_table(
                 id: plain(&row.id, 32),
                 state,
                 open,
-                line,
+                line: label(line, "", &row.id),
             }
         })
         .collect();
@@ -859,16 +886,26 @@ pub fn use_table(
         .caveats
         .iter()
         .filter(|caveat| caveat.answer == "not_declared")
-        .map(|caveat| format!("{}: not answered in the model", quoted(&caveat.what)));
+        .map(|caveat| {
+            label(
+                format!("{}: not answered in the model", quoted(&caveat.what)),
+                "caveat:",
+                &caveat.id,
+            )
+        });
     let handled = brief
         .caveats
         .iter()
         .filter(|caveat| caveat.answer == "handled_by")
         .map(|caveat| {
-            format!(
-                "{}: handled by {}",
-                quoted(&caveat.what),
-                what_of(caveat.reference.as_deref().unwrap_or_default())
+            label(
+                format!(
+                    "{}: handled by {}",
+                    quoted(&caveat.what),
+                    what_of(caveat.reference.as_deref().unwrap_or_default())
+                ),
+                "caveat:",
+                &caveat.id,
             )
         });
     let assumptions: Vec<String> = brief
@@ -876,10 +913,14 @@ pub fn use_table(
         .iter()
         .filter(|caveat| caveat.answer == "accepted")
         .map(|caveat| {
-            format!(
-                "{}: assumed, because {}",
-                quoted(&caveat.what),
-                quoted(caveat.why.as_deref().unwrap_or_default())
+            label(
+                format!(
+                    "{}: assumed, because {}",
+                    quoted(&caveat.what),
+                    quoted(caveat.why.as_deref().unwrap_or_default())
+                ),
+                "caveat:",
+                &caveat.id,
             )
         })
         .collect();

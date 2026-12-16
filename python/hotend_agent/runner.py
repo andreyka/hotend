@@ -87,6 +87,8 @@ from pydantic_ai.usage import RunUsage, UsageLimits
 
 from .attachments import Attachments, BadAttachments
 from .channel import Channel, ChannelClosed
+from .design_policy import available_tools
+from .design_policy import brief as design_brief
 from .history import (
     WEB_TOOLS,
     dump_history,
@@ -346,7 +348,8 @@ class Session:
         self._max_turns = min(turns, MAX_TURNS)
         seconds = budget.get("wall_seconds")
         self._clock = RunClock(seconds) if maker and type(seconds) is int and seconds > 0 else None
-        self._settings = model_settings(budget.get("max_output_tokens"))
+        self._settings = model_settings(budget.get("max_output_tokens"),
+                                        provider=params.get("provider"))
         provider_kind = (params.get("provider") or {}).get("kind") if isinstance(
             params.get("provider"), dict) else None
         # A scripted run talks to no provider and has no web research.
@@ -383,13 +386,12 @@ class Session:
         brief = params.get("brief")
         if isinstance(brief, str) and brief:
             self._user_text = f"{self._user_text}\n\n{brief[:_MAX_BRIEF_CHARS]}"
-        if self._clock:
-            self._user_text += (
-                f"\n\n[Hotend: {seconds}s for this message. For complex work save a small "
-                "working layout early, keeping all known targets. Prioritize critical "
-                "checks. Leave time to report what remains unverified.]"
-            )
-        self._tool_specs = params.get("tools")
+        target = SourceTarget.parse(params.get("export_target"))
+        self._tool_specs = available_tools(params.get("tools"), target)
+        if self._clock and self._repair:
+            self._user_text += "\n\n" + design_brief(
+                self._max_turns, seconds, target, allow_estimates=self._repair.allow_estimates)
+        self._lookups: list[ModelMessage] = []
 
         self._cancel = CancellationToken()
         self._text_started = False
@@ -406,9 +408,11 @@ class Session:
         self._look = look if isinstance(look, bool) else script is None
         self._proxy = ToolProxy(channel, self.run_id, self._emit, look=self._look,
                                 repair=self._repair, clock=self._clock,
-                                target=SourceTarget.parse(params.get("export_target")))
+                                target=target)
+        if self._clock:
+            self._proxy.progress.limit = self._max_turns
         try:
-            self._tools = self._proxy.tools(params.get("tools"))
+            self._tools = self._proxy.tools(self._tool_specs)
         except BadToolSpecs as error:
             raise BadRunParams(str(error)) from error
 
@@ -628,6 +632,13 @@ class Session:
                             "Skipped edits and checks did not run.")
             raise UsageLimitExceeded("Repeated tool rounds made no progress.")
         messages = with_pictures_capped(messages)
+        # Keep the last complete read-only exchange, never an incomplete stream.
+        if self._proxy.calls and self._proxy.progress.only_lookups and messages:
+            if isinstance(messages[-1], ModelRequest) and any(
+                    isinstance(p, ToolReturnPart) for p in messages[-1].parts):
+                self._lookups = list(messages)
+        else:
+            self._lookups = []
         if self._research.search:
             messages = self._kept_web_results(messages)
         if (not self._entries_changed and messages and isinstance(messages[-1], ModelRequest)
@@ -670,7 +681,8 @@ class Session:
             tools=self._tools,
             model_settings=self._settings,
             capabilities=self._capabilities,
-            retries=2,
+            # Honor a one-attempt request even on SDK-level validation errors.
+            retries=0 if self._repair and not self._repair.permits_retry else 2,
         )
         if self._repair:
             agent.output_validator(self._validate_design)
@@ -678,15 +690,17 @@ class Session:
         usage = RunUsage()
         with capture_run_messages() as captured:
             try:
-                # Retry only a first response that ran out of space before doing
-                # anything. No partial reasoning or duplicate user turn enters history.
+                # A single recovery may reuse completed documentation calls.
+                # Never replay an edit, research request or visible answer.
+                prior = history
                 continuation = ""
                 while True:
                     with capture_run_messages() as captured:
                         try:
                             result = await agent.run(
-                                self._attachments.prompt(self._user_text + continuation),
-                                message_history=history,
+                                (continuation if continuation and self._lookups else
+                                 self._attachments.prompt(self._user_text + continuation)),
+                                message_history=prior,
                                 usage=usage,
                                 usage_limits=UsageLimits(request_limit=self._max_turns),
                                 cancellation_token=self._cancel,
@@ -697,12 +711,17 @@ class Session:
                             if (continuation or not self._clock or self._clock.remaining < 120
                                     or not self._repair or not self._repair.permits_retry
                                     or self._cancel.cancelled or self._text_started
-                                    or self._proxy.calls or self._web_started or self._web_ended
-                                    or self._research.search or not 1 == usage.requests < self._max_turns
+                                    or self._web_started or self._web_ended or self._research.search
+                                    or not 1 <= usage.requests < self._max_turns
+                                    or not self._proxy.progress.only_lookups
+                                    or (self._proxy.calls and not self._lookups)
+                                    or (not self._proxy.calls and usage.requests != 1)
                                     or "before any response was generated" not in error.message):
                                 raise
                             self._emit_usage(usage)
-                            log.info("run %s: empty first answer cut off, retrying once", self.run_id)
+                            if self._lookups:
+                                prior = without_any_thinking(self._lookups)
+                            log.info("run %s: empty response cut off, retrying once", self.run_id)
                             continuation = (
                                 "\n\n[Hotend: the previous request exhausted the output limit. "
                                 "Work in small steps. If design work was requested, make a minimal "
@@ -713,8 +732,12 @@ class Session:
                 messages = result.all_messages()
                 usage = result.usage
                 cut = ended_cut(messages[len(history):])
-                if (self.missing_look_line(messages) and usage.requests < self._max_turns
-                        and (not self._clock or self._clock.remaining >= 60)):
+                # A review fix is already checked by the core. A scripted run owns its
+                # turns. Never reopen finished work for a missing sentence.
+                if (self._repair and self._repair.permits_retry and not cut
+                        and usage.requests < self._max_turns and not self._cancel.cancelled
+                        and (not self._clock or self._clock.remaining >= 60)
+                        and self.missing_look_line(messages)):
                     # Asked once, appended as a new message: nothing sent before changes,
                     # except thinking when the web tool entries may differ (see
                     # `_entries_may_change`; `_kept_history` then leaves it out).

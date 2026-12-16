@@ -77,7 +77,9 @@ class CheckEnv:
     _turned: dict = field(default_factory=dict, repr=False)
     _fit_features: Any = field(default=None, repr=False)
 
-    # Inward cylindrical surfaces in model coordinates, shared by a hole pattern.
+    # Part bounds and axial cylinders in assembly coordinates, shared by a hole pattern.
+    _shaft_bounds: dict = field(default_factory=dict, repr=False)
+    _journals: dict = field(default_factory=dict, repr=False)
     _bores: dict = field(default_factory=dict, repr=False)
 
     def prepared(self, part: NamedPart,

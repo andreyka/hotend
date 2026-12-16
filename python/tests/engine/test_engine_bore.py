@@ -258,3 +258,40 @@ def test_independent_dimensions_detect_each_moved_bore(
     assert len(shifted) == moved
     assert all(row.status == "fail" and row.data["offset_mm"] == abs(edited - nominal)
                for row in shifted)
+
+
+def assembly_bore(plate_shape, *others, **changes):
+    parts = [NamedPart(name, shape, "#4c78a8") for name, shape in
+             zip(["plate", "rotor", "spacer"], [plate_shape, *others])]
+    env = CheckEnv(parts, BuildContext(None, None, None), CheckOptions(contract=True),
+                   contract=promise(**changes))
+    row, = contract(env)
+    assert row.status == "pass", row.message
+    return row.data
+
+
+@pytest.mark.parametrize("axis", ["x", "y", "z"])
+def test_clearance_witness_uses_actual_bore_axis_and_outer_journal(axis):
+    direction = tuple(-float(i == axis) for i in "xyz")
+    center = [9, 2, -30]
+    start = tuple(v - 10 * d for v, d in zip(center, direction, strict=True))
+    base = Plane(start, z_dir=direction)
+    body = Pos(*center) * Box(16, 16, 16) - Solid.make_cylinder(2.25, 20, base)
+    shaft = Solid.make_cylinder(1.9, 20, base)
+    nominal = center.copy()
+    nominal["yzx".index(axis)] += .02
+    row = assembly_bore(body, shaft, axis=axis, center=nominal, length=16, position_tolerance=.05)
+    assert row["mating_shaft"] == {"part": "rotor", "diameter": 3.8}
+
+
+def test_clearance_witness_does_not_credit_partial_offset_or_ambiguous_surfaces():
+    pin = Cylinder(1.5, 10)
+    for shapes in [
+        [Cylinder(1.5, 5.9)], [Pos(.05, 0, 0) * pin], [Rot(0, 2, 0) * pin],
+        [pin - Pos(2, 0, 0) * Box(2, 4, 12)], [pin - Rot(90, 0, 0) * Cylinder(.35, 6)],
+        [pin, Cylinder(2, 8) - Cylinder(1.6, 10)],
+        [pin, Cylinder(2, 3) - Cylinder(1.6, 10)],
+        [Box(9, 9, 9) - Cylinder(1.5, 11)], [Cylinder(2.3, 9)],
+    ]:
+        row = assembly_bore(plate(), *(Pos(8, 0, 0) * shape for shape in shapes))
+        assert "mating_shaft" not in row

@@ -195,7 +195,8 @@ def plate_facts(family: str | None, pieces: list[dict]) -> dict:
 
 
 def piece_facts(geometry: PartGeometry, mesh: PartMesh | None, up: Any, limit_deg: float,
-                fit: PartFit | None = None, measures: dict | None = None) -> dict:
+                fit: PartFit | None = None, measures: dict | None = None, *,
+                checked_wall: float | None = None) -> dict:
     """The facts of one piece printed with `up` pointing away from the bed (module doc).
 
     `measures` are the piece's `PartGeometry.measure` for the same direction, when the
@@ -263,7 +264,7 @@ def piece_facts(geometry: PartGeometry, mesh: PartMesh | None, up: Any, limit_de
         "overhang_regions": hanging,
         "inner_loops": loops,
         "fit_at_bed": _fit_at_bed(faces, edges, mating, set(bed), up, low, usable),
-        "min_wall_mm": _thinnest_wall(geometry.part, mesh),
+        "min_wall_mm": _thinnest_wall(geometry.part, mesh, checked_wall),
     }
 
 
@@ -295,21 +296,27 @@ def _slenderness(height: float, contact: float, regions: list[dict]) -> float:
     return min(height / footing, MAX_SLENDERNESS) if footing > 1e-9 else MAX_SLENDERNESS
 
 
-def _thinnest_wall(part: Any, mesh: PartMesh | None) -> float | None:
+def _thinnest_wall(part: Any, mesh: PartMesh | None,
+                   checked_wall: float | None = None) -> float | None:
     """The thinnest wall the `min_wall` check samples on the piece, or None when it cannot
     sample one. The check's own limit plays no part: only its measurement is used. A mesh
     of more than `MAX_WALL_TRIANGLES` is not sampled: the time grows with the square of
     the count, and a preparation that runs out of time gives no plate at all."""
     if mesh is None or not 0 < len(mesh.triangles) <= MAX_WALL_TRIANGLES:
         return None
-    from .checks.base import CheckEnv
-    from .checks.min_wall import min_wall
-    from .request import CheckOptions
-    from .tessellate import Tessellation
+    # Sampling is deterministic in the original mesh frame. A build already
+    # cast these rays during the checks. Reuse its measurement even when its
+    # threshold differed, but keep the preparation triangle budget above.
+    thinnest = checked_wall
+    if thinnest is None or not math.isfinite(thinnest):
+        from .checks.base import CheckEnv
+        from .checks.min_wall import min_wall
+        from .request import CheckOptions
+        from .tessellate import Tessellation
 
-    env = CheckEnv([part], None, CheckOptions(),  # type: ignore[arg-type]
-                   Tessellation({}, {part.name: mesh}, len(mesh.triangles), 0.0))
-    thinnest = min_wall(env, part).data.get("thinnest")
+        env = CheckEnv([part], None, CheckOptions(),  # type: ignore[arg-type]
+                       Tessellation({}, {part.name: mesh}, len(mesh.triangles), 0.0))
+        thinnest = min_wall(env, part).data.get("thinnest")
     if not isinstance(thinnest, float) or not math.isfinite(thinnest):
         return None
     return round(min(max(thinnest, 0.0), 1000.0), _LENGTH_DIGITS)

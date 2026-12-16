@@ -25,12 +25,12 @@ _MODEL = (
 _CONFLICT = (
     "Hotend rejected the latest edit. The previous version remains current. Restore the "
     "protected requirement and inputs identified by the gateway. Keep saved rules, slider "
-    "bounds and active values. Apply linked fixes together. Resolve your own estimates "
-    "without asking the maker to change a rule or supply measurements."
+    "bounds and active values. Apply linked fixes together. Never ask the maker to "
+    "relax a rule to make your proposed edit work."
 )
 _FOLLOW_UP = (
     " Work only within the maker's request. Never weaken a check or invent a measurement. "
-    "Use labeled estimates for missing sizes. If blocked, state why. Otherwise rebuild once "
+    "{sizes} If blocked, state why. Otherwise rebuild once "
     "and verify the result before answering. Resume any requested downstream steps only "
     "after success. Report any remaining failure explicitly."
 )
@@ -42,13 +42,15 @@ _ASKING = re.compile(
     r"choice|decision|permission|answer)|let me know|before I (?:continue|proceed))\b",
     re.IGNORECASE,
 )
-_STOP = re.compile(
+_STOP_RETRY = re.compile(
     r"\b(?:(?:do not|don['’]t|never|without|no) (?:try again|attempt a repair|fix|repair|"
     r"(?:auto(?:matic(?:ally)?)?[- ]?)?retr(?:y|ies)|rebuild|auto[- ]?repair)\w*|"
-    r"(?:try|attempt) (?:only )?once|(?:report|inspect|review|diagnose) only|"
+    r"(?:try|attempt) (?:only )?once|stop (?:on|after|if)|one attempt only)\b", re.IGNORECASE,
+)
+_READ_ONLY = re.compile(
+    r"\b(?:(?:report|inspect|review|diagnose) only|"
     r"(?:do not|don['’]t|never|without|no) (?:edit|change|modify)\w*"
-    r"(?=[.!?,]|$| (?:the (?:model|design)|anything|it)\b)|"
-    r"stop (?:on|after|if)|one attempt only)\b", re.IGNORECASE,
+    r"(?=[.!?,]|$| (?:the (?:model|design)|anything|it)\b))\b", re.IGNORECASE,
 )
 
 
@@ -65,14 +67,22 @@ _DESIGN = re.compile(
 )
 _PRINT = re.compile(
     r"\b(?:print(?![- ](?:profiles?|settings|quality|times?|advice|tips?|estimates?)\b)"
+    # Showing information in chat is not a request to prepare a physical job.
+    r"(?!\s+(?:out\s+)?(?:(?:me|us)\s+)?(?:(?:a|an|the|its|my|our|these|those)\s+)?"
+    r"(?:lists?|dimensions?|measurements?|sizes?|reports?|summar(?:y|ies)|specs?|"
+    r"specifications?|settings|profiles?|estimates?|instructions|costs?|times?)\b)"
     r"|queue\b.*\b(?:job|print)|propose a print)\b", re.IGNORECASE,
 )
 _PREPARE = re.compile(r"\b(?:slice|prepare\b.*\bprint)\b", re.IGNORECASE)
+_NO_PRINT = re.compile(
+    r"\b(?:don['’]t|do not|never|no|without) (?:print(?:ing)?|slic(?:e|ing)|"
+    r"queu(?:e|e?ing)|propos(?:e|ing|als?))\b", re.IGNORECASE,
+)
 _STOP_ESTIMATING = re.compile(
     r"\b(?:wait|hold off|before (?:you|we)|ask (?:me|first)|discuss|only explain|"
     r"questions? first|check with me|no changes|approval first|until I confirm|"
-    r"(?:don['\u2019]t|do not|never|no|without) (?:make|build|design|generate|print|slice|"
-    r"queue|propose|estimat\w*|guess\w*|assum\w*|using estimates|making assumptions)|"
+    r"(?:don['’]t|do not|never|no|without) (?:make|build|design|generate|"
+    r"estimat\w*|guess\w*|assum\w*|using estimates|making assumptions)|"
     r"exact (?:measurements?|dimensions?) only|(?:need|want|require) my approval)\b", re.IGNORECASE,
 )
 _SPEC = re.compile(
@@ -98,9 +108,25 @@ _ESTIMATE = (
 
 
 BUILD_TOOLS = frozenset({"write_model_code", "set_parameter", "edit_features"})
+_PRINT_TOOLS = frozenset({"slice", "propose_print"})
+_MUTATIONS = BUILD_TOOLS | _PRINT_TOOLS | {"snapshot_model"}
 # Only installed, version-independent reference text is safe to reuse. Even a
 # read-only sweep or plan can depend on the current project or printer state.
 _REFERENCES = frozenset({"read_docs", "list_cards", "list_kinds", "list_components"})
+
+
+def _estimate_scope(brief: str) -> frozenset[str]:
+    """Limit a measurement follow-up to a leading command and explicit design follow-ons."""
+    scope = BUILD_TOOLS if _DESIGN.match(brief) else frozenset()
+    action = re.sub(_PREFIX, "", brief, flags=re.IGNORECASE)
+    commands = re.split(r"\b(?:and|then)\s+", action, flags=re.IGNORECASE)
+    if not scope:
+        commands = commands[:1]
+    if any(_PRINT.match(c) for c in commands):
+        return scope | _PRINT_TOOLS
+    if any(_PREPARE.match(c) for c in commands):
+        return scope | {"slice"}
+    return scope
 
 
 def _key(name: str, args: dict[str, Any]) -> bytes:
@@ -117,20 +143,19 @@ class RepairGate:
     def __init__(self, request: str) -> None:
         self.failure: str | None = None
         self.checked_version: str | None = None
-        self._disabled = bool(_STOP.search(request))
+        # Sizing guidance also applies on the first pass. Neither a retry limit
+        # nor a restriction on manufacturing is an objection to estimated sizes.
+        brief = request.split("\n[", 1)[0]
+        limits = re.sub(r"\b(?:don['’]t|do not|never) ask me\b", "", brief, flags=re.IGNORECASE)
+        read_only = bool(_READ_ONLY.search(request))
+        self.allow_estimates = not read_only and not _STOP_ESTIMATING.search(limits)
+        self._disabled = read_only or bool(_STOP_RETRY.search(request))
+        self._no_print = bool(_NO_PRINT.search(limits))
+        self._scope = (_estimate_scope(brief)
+                       if self.allow_estimates and not self._disabled and not self._no_print
+                       else frozenset())
         self._active = False
         self._attempted = False
-        brief = request.split("\n[", 1)[0]
-        exceptions = re.sub(r"\b(?:don['\u2019]t|do not|never) ask me\b", "", brief, flags=re.IGNORECASE)
-        allowed = not self._disabled and not _STOP_ESTIMATING.search(exceptions)
-        self._design = allowed and bool(_DESIGN.match(brief))
-        # Only a leading command or an explicit follow-on step counts.
-        action = re.sub(_PREFIX, "", brief, flags=re.IGNORECASE)
-        commands = re.split(r"\b(?:and|then)\s+", action, flags=re.IGNORECASE)
-        if not self._design:
-            commands = commands[:1]
-        self._queue = allowed and any(_PRINT.match(c) for c in commands)
-        self._prepare = self._queue or (allowed and any(_PREPARE.match(c) for c in commands))
         self._edited = False
         self._built = False
         self._sliced = False
@@ -162,11 +187,12 @@ class RepairGate:
 
     def denied(self, name: str, args: dict[str, Any]) -> str | None:
         """Only permit one more design write. Other mutations must wait until it passes."""
-        if self._estimated and (
-            (name == "slice" and (not self._prepare or self._sliced))
-            or (name == "propose_print" and (not self._queue or self._finished))
-            or (name in BUILD_TOOLS and (not self._design or self._sliced))
-            or name == "snapshot_model"
+        if self._active and self._no_print and name in _PRINT_TOOLS:
+            return "Keep this repair to the design. Do not slice or propose a print."
+        if self._estimated and name in _MUTATIONS and (
+            name not in self._scope
+            or (name != "propose_print" and self._sliced)
+            or (name == "propose_print" and self._finished)
         ):
             return "This step is outside the original request. Keep to the requested work."
         if self._active and self._attempted and name in BUILD_TOOLS:
@@ -234,6 +260,16 @@ class RepairGate:
             self._failed.clear()
             self._diagnosis = None
             self._same_issue = False
+            # A timed-out build saves nothing. Offer a different representation
+            # in the current tool result without launching a repair or replay.
+            if (not ok and not self._disabled and not self._active
+                    and name == "write_model_code" and status.startswith("error (timeout):")
+                    and isinstance(code := args.get("code"), str)
+                    and "extrude_linear_with_rotation" in code):
+                return ("A long twisted solid can be expensive to check. If this is a thread "
+                        "and time permits, sweep a closed tooth profile along a helix with a "
+                        "Frenet frame and overlap the core slightly. Keep the requested pitch, "
+                        "starts, hand, diameters and working length. Preserve all checks.")
             return None
         # A failed check can itself create a version. Never carry older
         # fingerprints across a changed base. A rejected edit saves nothing.
@@ -261,13 +297,14 @@ class RepairGate:
                 or (self._edited and not self._built) or _NO_OVERRIDE.search(answer)
                 or not _SPEC.search(answer) or not _STALLED.search(answer)):
             return None
+        available = self._scope & tools
         if self._sliced:
-            if not self._queue or "propose_print" not in tools:
+            if "propose_print" not in available:
                 return None
             step = " If the slice is ready, include the estimates in the requested pending proposal."
-        elif self._design and not self._edited and "write_model_code" in tools:
+        elif not self._edited and "write_model_code" in available:
             step = " Build and check the requested model now using write_model_code."
-        elif self._prepare and "slice" in tools:
+        elif "slice" in available:
             step = " Continue only the requested print preparation with the checked model."
         else:
             return None
@@ -279,9 +316,11 @@ class RepairGate:
                 or self._same_issue or self._idle_turns >= 2):
             return None
         if _ASKING.search(answer) and not (
-            self._design and self.failure != _CONFLICT
+            "write_model_code" in self._scope and self.failure != _CONFLICT
             and _SPEC.search(answer) and not _NO_OVERRIDE.search(answer)
         ):
             return None
         self._active = True
-        return self.failure + _FOLLOW_UP
+        sizes = ("Use labeled estimates for missing sizes." if self.allow_estimates
+                 else "Do not estimate missing sizes. Respect any request to ask first.")
+        return self.failure + _FOLLOW_UP.format(sizes=sizes)

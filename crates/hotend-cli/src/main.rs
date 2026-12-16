@@ -648,10 +648,11 @@ struct SettingsSet {
     /// dimensions, and model images.
     #[arg(long, value_enum, requires = "reviewer_model")]
     reviewer_provider: Option<ProviderArg>,
-    /// The design reviewer's model.
+    /// Choose a reviewer that accepts images. For Ollama, name an installed vision model.
     #[arg(long, requires = "reviewer_provider", value_name = "MODEL")]
     reviewer_model: Option<String>,
-    /// Review with the designer's own model again, in a conversation of its own.
+    /// Clear the separate reviewer. Cloud designers can review in a fresh conversation.
+    /// An Ollama reviewer must be selected explicitly.
     #[arg(long, conflicts_with = "reviewer_provider")]
     reviewer_same: bool,
     /// Turn design reviews on or off.

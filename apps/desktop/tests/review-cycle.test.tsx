@@ -348,7 +348,7 @@ describe("the reviewer in the settings", () => {
     });
     expect(saved()).toMatchObject({ fix_rounds: 2, provider: { kind: "anthropic" } });
     const own = screen.getByTestId("reviewer-model");
-    expect(own.textContent).not.toContain(H.providers.ollama);
+    expect(own.textContent).toContain(H.providers.ollama);
     await act(async () => {
       fireEvent.click(screen.getByText(H.providers.google));
       await settled();
@@ -399,13 +399,77 @@ describe("the reviewer in the settings", () => {
     expect(firstModel("google", true)).toBe("gemini-4-neon");
   });
 
-  it("says that a local designer cannot review, and shows nothing more when it is off", async () => {
-    await settingsWith({}, { kind: "ollama", model: "local" });
+  it("keeps an Ollama designer out of review until a vision model is explicitly saved", async () => {
+    const { saved, settings_set } = await settingsWith({ fix_rounds: 0 }, { kind: "ollama", model: "designer" });
     expect(screen.getByTestId("reviewer-local").textContent).toBe(H.reviews.localDesigner);
+    expect(screen.getByTestId("design-reviews-state").textContent).toBe(H.reviews.waiting);
     expect(screen.queryByTestId("reviewer-receives")).toBeNull();
-    cleanup();
-    await settingsWith({ automatic: false });
+    expect(screen.getByTestId("reviewer-about").textContent).not.toContain(H.reviews.spends);
+    fireEvent.click(screen.getByText(H.reviews.another));
+    await wait();
+    const input = screen.getByTestId<HTMLInputElement>("model-field");
+    expect(input.value).toBe("");
+    expect(input.placeholder).toBe(H.reviews.visionPlaceholder);
+    expect(screen.getByTestId("reviewer-model").textContent).toContain("accepts image input");
+    expect(screen.getByTestId("reviewer-draft").textContent).toContain("configured local Ollama server");
+    expect(screen.queryByTestId("key-field")).toBeNull();
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.blur(input);
+    await wait();
+    expect(settings_set).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "  vision-local:7b  " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await wait();
+    expect(settings_set).toHaveBeenCalledTimes(1);
+    expect(saved()).toMatchObject({ provider: { kind: "ollama", model: "vision-local:7b" }, fix_rounds: 0 });
+    expect(screen.queryByTestId("reviewer-draft")).toBeNull();
+    expect(screen.getByTestId("reviewer-receives").textContent).toBe(H.reviews.localReceives);
+    expect(screen.getByTestId("design-reviews-state").textContent).toBe(H.reviews.on);
+    expect(screen.getByTestId("reviewer-about").textContent).not.toContain("key");
+    fireEvent.click(screen.getByText(H.reviews.noDefault));
+    await wait();
+    expect(saved().provider).toBeNull();
+    expect(screen.queryByTestId("reviewer-receives")).toBeNull();
+  });
+
+  it("keeps a previous cloud recipient visible until the Ollama model is saved", async () => {
+    const { saved, settings_set } = await settingsWith({
+      provider: { kind: "google", model: "cloud-reviewer" }, about: ["Previous provider price"], fix_rounds: 2,
+    });
+    fireEvent.click(screen.getByText(H.providers.ollama));
+    await wait();
+    expect(screen.queryByTestId("key-field")).toBeNull();
+    expect(screen.getByTestId("reviewer-draft").textContent).toContain(H.reviews.stillActive("Google", "cloud-reviewer"));
+    expect(screen.getByTestId("reviewer-receives").textContent).toBe(H.reviews.receives("Google"));
+    expect(settings_set).not.toHaveBeenCalled();
+    const input = screen.getByTestId("model-field");
+    fireEvent.change(input, { target: { value: "vision:latest" } });
+    fireEvent.blur(input);
+    await wait();
+    expect(saved().provider).toEqual({ kind: "ollama", model: "vision:latest" });
+    expect(screen.getByTestId("reviewer-receives").textContent).toBe(H.reviews.localReceives);
+    const details = screen.getByTestId("reviewer-about").textContent;
+    expect(details).not.toContain(H.reviews.spends);
+    expect(details).not.toContain("Previous provider price");
+    expect(details).toContain(H.reviews.designerCost("Anthropic"));
+  });
+
+  it("retains an explicit Ollama reviewer across the off switch without enabling it in the background", async () => {
+    const provider = { kind: "ollama", model: "local:vision" };
+    const { saved, settings_set } = await settingsWith({ automatic: false, provider, fix_rounds: 0 });
     expect(screen.getByTestId("design-reviews-state").textContent).toBe(H.reviews.off);
+    expect(screen.queryByTestId("reviewer-model")).toBeNull();
     expect(screen.queryByTestId("reviewer-about")).toBeNull();
+    expect(screen.queryByTestId("reviewer-receives")).toBeNull();
+    expect(settings_set).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("design-reviews-switch"));
+    await wait();
+    expect(saved()).toMatchObject({ automatic: true, provider });
+    expect(screen.getByTestId("reviewer-receives").textContent).toBe(H.reviews.localReceives);
+    expect(screen.getByTestId("reviewer-about").textContent).not.toContain("key");
+    fireEvent.click(screen.getByTestId("design-reviews-switch"));
+    await wait();
+    expect(saved()).toMatchObject({ automatic: false, provider });
+    expect(screen.queryByTestId("reviewer-receives")).toBeNull();
   });
 });

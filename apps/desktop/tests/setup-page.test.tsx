@@ -143,6 +143,17 @@ describe("Set up Hotend", () => {
     expect(calls.research_consent_ask).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("shows a saved local reviewer on setup only when enabled (%s)", async (automatic) => {
+    const base = await cableBoxClient({}).settings_get();
+    const review = { automatic, provider: { kind: "ollama", model: "vision-local" } };
+    const { client, calls } = await firstStart({
+      settings_get: vi.fn(() => Promise.resolve({ ...base, provider: null, review })),
+    });
+    await open(client);
+    expect(screen.queryByTestId("setup-reviewer")?.textContent ?? null).toBe(automatic ? H.reviews.localReceives : null);
+    expect(calls.settings_set).not.toHaveBeenCalled();
+  });
+
   it("stores the provider with the AI key, stays open, and the research card becomes usable", async () => {
     const { client, calls } = await firstStart();
     await open(client);

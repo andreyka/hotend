@@ -867,6 +867,57 @@ fn the_demo_runs_the_job_on_the_simulated_printer_only_after_yes_at_a_terminal()
 }
 
 #[test]
+fn a_missing_chat_in_a_replay_keeps_the_saved_provider_and_limits() {
+    if !ready("a_missing_chat_in_a_replay_keeps_the_saved_provider_and_limits") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().to_str().unwrap();
+    let saved = json_of(hotend(&[
+        "--data-dir",
+        data,
+        "settings",
+        "set",
+        "--json",
+        "--provider",
+        "openai",
+        "--model",
+        "gpt-5.1",
+        "--max-turns",
+        "24",
+        "--max-message-requests",
+        "8",
+        "--reviews",
+        "on",
+        "--review-rounds",
+        "3",
+    ]));
+    let failed = run(hotend(&[
+        "--data-dir",
+        data,
+        "chat",
+        "Cable box",
+        "Try this",
+        "--script",
+        "builtin:cable_box_demo",
+        "--chat",
+        "missing-chat",
+        "--max-turns",
+        "2",
+        "--max-message-requests",
+        "1",
+    ]));
+    assert_eq!(failed.code, 2, "{}", failed.stderr);
+    assert!(
+        failed.stderr.contains("no chat matches"),
+        "{}",
+        failed.stderr
+    );
+    let after = json_of(hotend(&["--data-dir", data, "settings", "show", "--json"]));
+    assert_eq!(after, saved);
+}
+
+#[test]
 fn chat_streams_the_agents_text_and_tool_activity() {
     if !ready("chat_streams_the_agents_text_and_tool_activity") {
         return;

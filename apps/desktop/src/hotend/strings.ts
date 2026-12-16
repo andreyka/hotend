@@ -620,7 +620,7 @@ export const S = {
     again: "Review again",
     running: "Reviewing the design… this can take a minute or two.",
     off: "The reviewer is off. You can turn it on in Settings, AI model.",
-    offered: (model: string) => `A second look by ${model}. It costs a few cents on your key each time.`,
+    offered: (model: string) => `A second look by ${model}. The reviewer receives design text and model images. Cloud providers may charge for each review.`,
     ask: "Ask the assistant about these doubts",
     preview: "This message goes to the assistant when you send it:",
     send: "Send",

@@ -55,6 +55,17 @@ enum Waited {
 }
 
 impl Core {
+    /// Local vision reviewers use the same keyless loopback route as local designers.
+    pub(super) async fn review_key_ready(
+        &self,
+        kind: crate::egress::ProviderKind,
+    ) -> Result<bool, CoreError> {
+        if kind.rule().auth == crate::egress::providers::Auth::None {
+            return Ok(true);
+        }
+        self.provider_key_status(kind).await
+    }
+
     /// `reviews_off`: turns design reviews off, by hand and automatic alike, and records that
     /// the person did.
     pub async fn reviews_off(&self) -> Result<Settings, CoreError> {
@@ -113,7 +124,9 @@ impl Core {
         let asked = review::maker_asked(&entries, built.created_at_ms);
         let printed = self.inner.modeler.printed_of(project_id, version, result);
         let files = self.inner.modeler.files_of(project_id, version);
-        let text = review::input_text(result, proven, &printed, &asked, files.as_ref());
+        let samples = review::sampled_settings(&self.inner.store, project_id, version).ok()?;
+        let text =
+            review::input_with_sweep(result, proven, &printed, &asked, files.as_ref(), &samples);
         review::shown(
             &stored,
             &review::input_hash(project_id, version, result, &text),
@@ -176,8 +189,7 @@ impl Core {
             }
             (None, Some(provider)) => {
                 return Err(CoreError::InvalidInput(format!(
-                    "design reviews need a model that takes pictures; {} is not offered: choose \
-                     another model for the reviewer in the settings",
+                    "choose an image-capable model explicitly in reviewer settings for {}",
                     review::provider_name(provider.kind)
                 )));
             }
@@ -194,7 +206,7 @@ impl Core {
         review::ceiling(&started, now).map_err(CoreError::InvalidInput)?;
         // The reviewer may have a provider of its own, whose key is another one than the
         // designer's: asked for before anything is drawn or sent.
-        if !self.provider_key_status(provider.kind).await? {
+        if !self.review_key_ready(provider.kind).await? {
             return Err(CoreError::NotConfigured(format!(
                 "there is no key for {}, the reviewer's AI provider: add it in the settings first",
                 review::provider_name(provider.kind)
@@ -216,7 +228,9 @@ impl Core {
         if files.data["could_not_run"] == true {
             return Err(CoreError::InvalidInput("The file comparison was incomplete. Retry the check before reviewing this version.".to_owned()));
         }
-        let mut text = review::input_text(&result, &proven, &printed, &asked, Some(&files));
+        let samples = review::sampled_settings(&inner.store, &project_id, version)?;
+        let mut text =
+            review::input_with_sweep(&result, &proven, &printed, &asked, Some(&files), &samples);
         // The hash is of the version's own input: the review belongs to the version.
         let hash = review::input_hash(&project_id, version, &result, &text);
         text.push_str(&review::earlier_text(earlier, result.use_brief.as_deref()));

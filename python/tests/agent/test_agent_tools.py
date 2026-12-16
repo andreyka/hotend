@@ -334,3 +334,37 @@ def test_finish_helper_orders_the_result_after_the_events() -> None:
             assert core.violations == []
 
     asyncio.run(scenario())
+
+
+def test_progress_guidance_reserves_the_finish_without_repeating_it():
+    from hotend_agent.design_policy import Progress
+
+    state = Progress()
+    state.limit = 9
+    state.requests = 2
+    state.attempted("read_docs")
+    assert "first working version" in state.reminder("read_docs")
+    assert not state.reminder("read_docs")
+    state.attempted("unknown_future_tool")
+    assert not state.only_lookups
+    state.requests = 7
+    assert "2 model request" in state.reminder("measure")
+    assert not state.reminder("list_kinds")
+
+
+def test_thread_timeout_gives_bounded_advice_without_scheduling_a_repair():
+    from hotend_agent.repair import RepairGate
+
+    def hint(request, code, reason):
+        gate = RepairGate(request)
+        note = gate.observe("write_model_code", {"code": code}, False, reason, reason)
+        assert gate.failure is None
+        return note
+
+    twist = "Solid.extrude_linear_with_rotation(...)  # private design"
+    timeout = "error (timeout): the build was stopped"
+    advice = hint("Make a screw", twist, timeout)
+    assert advice and "helix" in advice and "private design" not in advice
+    assert not hint("Make a screw. No retries.", twist, timeout)
+    assert not hint("Make a screw", "Cylinder(...)", timeout)
+    assert not hint("Make a screw", twist, "error (invalid_arguments): missing parameter")

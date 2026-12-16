@@ -74,12 +74,29 @@ pub struct EgressLimits {
     pub max_total_request_bytes: u64,
     /// Response body bytes of a run.
     pub max_response_bytes: u64,
-    /// Ceiling on `max_tokens` / `max_output_tokens` of a request.
+    /// Hard upper bound for any model. The model-specific grant may be smaller.
     pub max_output_tokens: u64,
     /// Largest response chunk handed to the agent.
     pub chunk_bytes: usize,
     /// Time allowed for one request, including its streamed response.
     pub request_timeout: Duration,
+}
+
+const NEON_OUTPUT_TOKENS: u64 = 65_536;
+const STANDARD_OUTPUT_TOKENS: u64 = 32_000;
+
+impl EgressLimits {
+    /// Use the same trusted model for the grant and for outbound validation.
+    /// https://aistudio.google.com/docs/long-decode
+    fn output_ceiling(&self, rule: &ProviderRule, model: &str) -> u64 {
+        let per_request = if rule.name == ProviderKind::Google.as_str() && model == providers::NEON
+        {
+            NEON_OUTPUT_TOKENS
+        } else {
+            STANDARD_OUTPUT_TOKENS
+        };
+        self.max_output_tokens.min(per_request)
+    }
 }
 
 impl Default for EgressLimits {
@@ -89,7 +106,7 @@ impl Default for EgressLimits {
             max_request_bytes: 8 * 1024 * 1024,
             max_total_request_bytes: 128 * 1024 * 1024,
             max_response_bytes: 256 * 1024 * 1024,
-            max_output_tokens: 32_000,
+            max_output_tokens: NEON_OUTPUT_TOKENS,
             chunk_bytes: 16 * 1024,
             request_timeout: Duration::from_secs(600),
         }
@@ -434,7 +451,7 @@ impl Egress {
         Ok(RunGrant {
             token,
             base_url: rule.sdk_base_url,
-            max_output_tokens: self.limits.max_output_tokens,
+            max_output_tokens: self.limits.output_ceiling(rule, model),
         })
     }
 
@@ -974,7 +991,7 @@ impl Egress {
         if (limits.web_results
             || !limits.denied_sources.is_empty()
             || !limits.denied_types.is_empty())
-            && let Some(reason) = ["messages", "system"]
+            && let Some(reason) = ["messages", "system", "input"]
                 .iter()
                 .filter_map(|field| object.get(*field))
                 .find_map(|value| research::check_blocks(value, &limits, 0))
@@ -1068,6 +1085,11 @@ impl Egress {
         if let (Some(written), Some(object)) = (tools_out, json.as_object_mut()) {
             object.insert("tools".to_owned(), Value::Array(written));
         }
+        // The SDK replays local history. Enforce the same opt-out for both OpenAI
+        // endpoints even if the agent omits the field or asks to retain a turn.
+        if rule.name == ProviderKind::Openai.as_str() {
+            json["store"] = Value::Bool(false);
+        }
         // The person's effort level: written by the egress, never taken from the agent,
         // and only into a request that generates. An `output_config.effort` the agent
         // wrote is removed from every request first, so a request for which Hotend
@@ -1100,7 +1122,7 @@ impl Egress {
         }
 
         let max_tokens = if route.generates {
-            Some(self.check_token_ceiling(rule, &json)?)
+            Some(self.check_token_ceiling(rule, model, &json)?)
         } else {
             None
         };
@@ -1116,8 +1138,13 @@ impl Egress {
 
     /// Enforces the ceiling on the output tokens a generating request may ask for and
     /// returns the value it asks for (0 when the provider needs none and none is given).
-    fn check_token_ceiling(&self, rule: &ProviderRule, json: &Value) -> Result<u64, EgressError> {
-        let ceiling = self.limits.max_output_tokens;
+    fn check_token_ceiling(
+        &self,
+        rule: &ProviderRule,
+        model: &str,
+        json: &Value,
+    ) -> Result<u64, EgressError> {
+        let ceiling = self.limits.output_ceiling(rule, model);
         let mut largest = None;
         for field in rule.token_fields {
             let mut value = Some(json);

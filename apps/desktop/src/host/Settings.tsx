@@ -25,7 +25,7 @@ import {
   type SlicerInstallation,
 } from "@/lib/core";
 import { cn } from "@/lib/utils";
-import { MAX_ROUNDS, reviewerOf, withReviewer, withReviews, withRounds } from "@/host/reviewer";
+import { MAX_ROUNDS, reviewerOf, reviewReceiver, withReviewer, withReviews, withRounds } from "@/host/reviewer";
 import { AmsList, LinkedAms } from "@/hotend/Ams";
 import { ApiErrorCard, ErrorCard, PathText, SimTag, StatusIcon } from "@/hotend/bits";
 import { useHotend } from "@/hotend/context";
@@ -37,7 +37,7 @@ import { handoffFolderOf, windowsForm, withHandoffFolder } from "@/hotend/handof
 
 import { useCore, useHost, useHostStore, usePending } from "./core-context";
 import { PrinterLanSection, ResearchSection } from "./pending-sections";
-import { AiSection, EffortRow, firstModel, healthCounts, HealthRows, MaterialSelect, PlateSelect, REVIEWER_KINDS, Row, SpoolSelect } from "./sections";
+import { AiSection, EffortRow, firstModel, healthCounts, HealthRows, MaterialSelect, PlateSelect, Row, SpoolSelect } from "./sections";
 import { pictureConsents } from "./store";
 import { H } from "./strings";
 import { useTheme, type ThemeChoice } from "./theme";
@@ -217,12 +217,15 @@ export function DesignReviews() {
   const change = useHost((state) => state.change);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<ProviderSettings | null>(null);
+  const refresh = useHost((state) => state.refresh);
   if (settings === null) return null;
-  const { on, withdrawn, provider, fixRounds, about } = reviewerOf(settings);
+  const review = reviewerOf(settings);
+  const { on, withdrawn, provider, fixRounds, about } = review;
   const designer = settings.provider;
   const own = draft ?? provider;
-  // Another model starts from the designer's provider, or the first one that can review.
-  const first = REVIEWER_KINDS.find((kind) => kind === designer?.kind) ?? "anthropic";
+  // Disclose the saved destination, even while a different model is being typed.
+  const receiver = reviewReceiver(review, designer);
+  const first = designer?.kind ?? "ollama";
   const choose = (next: ProviderSettings | null) => {
     // A provider without a model cannot be saved: it waits for one.
     if (next !== null && next.model.trim() === "") {
@@ -230,14 +233,16 @@ export function DesignReviews() {
       return;
     }
     setDraft(null);
-    void change((stored) => ({ review: withReviewer(stored, next) }));
+    if (provider === null && next === null) return;
+    void change((stored) => ({ review: withReviewer(stored, next) })).then((saved) => {
+      if (saved) void refresh();
+    });
   };
-  const receiver = provider ?? designer;
   return (
     <div className={cn(CARD, "mt-6 space-y-3")} data-testid="design-reviews">
       <p className="t-ui-strong">{H.reviews.title}</p>
       <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="design-reviews-state">
-        {on ? H.reviews.on : withdrawn ? H.reviews.withdrawn : H.reviews.off}
+        {on ? (receiver ? H.reviews.on : H.reviews.waiting) : withdrawn ? H.reviews.withdrawn : H.reviews.off}
       </p>
       <Button
         variant="outline"
@@ -246,6 +251,7 @@ export function DesignReviews() {
         data-testid="design-reviews-switch"
         onClick={() => {
           setBusy(true);
+          setDraft(null);
           void change((stored) => ({ review: withReviews(stored, !on) })).finally(() => setBusy(false));
         }}
       >
@@ -262,21 +268,28 @@ export function DesignReviews() {
                 choose(which === "same" ? null : { kind: first, model: firstModel(first, true) });
               }}
               segments={[
-                { value: "same", label: H.reviews.same },
+                { value: "same", label: first === "ollama" ? H.reviews.noDefault : H.reviews.same },
                 { value: "another", label: H.reviews.another },
               ]}
             />
           </Row>
           {own !== null ? (
-            <AiSection value={own} onChange={choose} scripted={false} kinds={REVIEWER_KINDS} testId="reviewer-model" reviewer />
+            <AiSection value={own} onChange={choose} scripted={false} testId="reviewer-model" reviewer />
           ) : designer?.kind === "ollama" ? (
             <p className="t-ui max-w-[68ch]" data-testid="reviewer-local">
               {H.reviews.localDesigner}
             </p>
           ) : null}
-          {receiver !== null && receiver.kind !== "ollama" ? (
+          {draft !== null ? (
+            <div role="status" className="t-caption max-w-[68ch] space-y-1 text-app-warn" data-testid="reviewer-draft">
+              <p>{H.reviews.localDraft}</p>
+              {draft.kind === "ollama" && receiver?.kind !== "ollama" ? <p>{H.reviews.localReceives}</p> : null}
+              {receiver ? <p>{H.reviews.stillActive(H.providers[receiver.kind], receiver.model)}</p> : null}
+            </div>
+          ) : null}
+          {receiver ? (
             <p className="t-ui max-w-[68ch] text-app-text-2" data-testid="reviewer-receives">
-              {H.reviews.receives(H.providers[receiver.kind])}
+              {receiver.kind === "ollama" ? H.reviews.localReceives : H.reviews.receives(H.providers[receiver.kind])}
             </p>
           ) : null}
           <Row label={H.reviews.rounds}>
@@ -294,8 +307,11 @@ export function DesignReviews() {
           </Row>
           <div className="t-caption max-w-[68ch] space-y-1 text-app-text-2" data-testid="reviewer-about">
             <p>{fixRounds === 0 ? H.reviews.roundsNone : H.reviews.roundsNote(fixRounds)}</p>
-            <p>{H.reviews.spends}</p>
-            {about.map((line) => (
+            {receiver && receiver.kind !== "ollama" ? <p>{H.reviews.spends}</p> : null}
+            {receiver?.kind === "ollama" && designer && designer.kind !== "ollama" && fixRounds > 0 ? (
+              <p>{H.reviews.designerCost(H.providers[designer.kind])}</p>
+            ) : null}
+            {receiver && about.map((line) => (
               <p key={line}>{line}</p>
             ))}
           </div>

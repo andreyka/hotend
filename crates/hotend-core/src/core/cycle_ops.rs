@@ -352,7 +352,7 @@ impl Core {
         // has already ended for the maker.
         let key = match inner.modeler.settings() {
             Ok(settings) => match review::reviewer(&settings) {
-                Some(reviewer) => self.provider_key_status(reviewer.kind).await,
+                Some(reviewer) => self.review_key_ready(reviewer.kind).await,
                 None => Ok(false),
             },
             Err(error) => Err(error.into()),

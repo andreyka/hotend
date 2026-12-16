@@ -45,7 +45,7 @@ BUILD_LIMIT_S = 60.0
 # The gateway shows at most this much of one recipe entry (render.rs, docs_report; the
 # index's MAX_RECIPE_DOC_CHARS): a recipe's USE answers its kind's card and does not fit the
 # 1,500 of an API entry.
-SHOWN_CHARS = 3300
+SHOWN_CHARS = 5400
 # The checks a print of the product asks for (the engine tests' ASKED_CHECKS).
 PRODUCT_CHECKS = {"enabled": True, "min_wall": 0.8, "verify_determinism": False,
                   "orientation": "prepared", "contract": True, "undeclared_joints": True}
@@ -78,6 +78,8 @@ QUESTIONS = {
     "device_stand": "phone stand",
     "spacer_washer": "spacer for a screw",
     "threaded_pair": "threaded pair",
+    "bevel_pair": "right angle bevel gears",
+    "spur_train": "spur gear train with an idler",
     "tube_clip": "clip for a tube",
     "device_case": "phone case that grips the phone",
 }
@@ -102,7 +104,7 @@ JOINTS = {
 SINGLE = {"vented_wall": "vent_grid", "port_opening": "port_cutout", "device_case": "spring_lip"}
 # The recipes that take a gap from ctx.fit.clearance without a card: fit_pairs says so.
 UNVERIFIED = {"keyhole_hanger", "magnet_pocket", "cable_slot", "knob_d_shaft", "wall_bracket",
-              "spacer_washer", "threaded_pair", "tube_clip", "drawer_organiser", "label_recess"}
+              "spacer_washer", "spur_train", "threaded_pair", "tube_clip", "drawer_organiser", "label_recess"}
 # Builds beyond the defaults: the fillet recipe's default radius is refused on purpose, so
 # its fallback runs; with a radius the rim takes, the first fillet does.
 EXTRA = {"fillet_taken": ("fillet_refused", {"radius": 0.5}, "PLA"),
@@ -224,6 +226,14 @@ def test_the_recipe_builds_in_the_worker_and_no_check_fails(built, name, family)
         rules = [c for c in result["checks"] if c["id"] == "design_laws"]
         assert [c["data"]["law"] for c in rules] == ["open_length", "clear_width", "usable_depth"]
         assert all(c["status"] == "pass" and c["data"]["range"] == "holds" for c in rules)
+    if name in {"bevel_pair", "spur_train"}:
+        (travel,) = [c for c in result["checks"] if c["id"] == "motion"]
+        data = travel["data"]
+        assert travel["status"] == "pass" and not data["continuous"]
+        assert data["poses_checked"] == (5 if name == "bevel_pair" else 7)
+        assert sorted(r["teeth"] for r in data["profiles"].values()) == (
+            [12, 16] if name == "bevel_pair" else [14, 22])
+        assert min(data["links"][0]["locked_overlap_mm3"]) > 0.001
     if name == "motion_gate":
         (travel,) = [c for c in result["checks"] if c["id"] == "motion"]
         assert travel["status"] == "pass"
@@ -678,6 +688,35 @@ def facts_teardrop_hole(parts, p, r):
     assert inside(parts["block"], 0, 0, apex + 0.3)
 
 
+@pytest.mark.parametrize("name", ["spur_train", "bevel_pair", "threaded_pair"])
+def test_named_mechanism_examples_are_available_in_one_lookup(index, name):
+    hit, = docs.search(index, name.replace("_", " "), 1)
+    assert hit["name"] == f"hotend_fit.recipes.{name}"
+    code = (RECIPES / f"{name}.py").read_text()
+    assert hit["doc"].endswith(code[code.index("from build123d"):].strip() + "\n")
+    if name == "threaded_pair":
+        assert docs.search(index, "hotend_fit.threads.threaded_pair", 1)[0]["kind"] == "function"
+
+
+def facts_spur_train(parts, p, r):
+    fit, = r.issued
+    for part, x in (("driver", 0), ("driven", 27)):
+        solid = parts[part]
+        assert solid.bounding_box().size.Z == pytest.approx(p.face, abs=1e-5)
+        assert not inside(solid, x + 2 + fit.hole_delta - 0.05, 0, 3)
+        assert inside(solid, x + 2 + fit.hole_delta + 0.05, 0, 3)
+        assert not inside(solid, x - 3 - fit.hole_delta + 0.05, 0, 3)
+
+
+def facts_bevel_pair(parts, p, r):
+    a, b = parts["pinion"], parts["wheel"]
+    assert a.bounding_box().max.Z == pytest.approx(16, abs=1e-5)
+    assert b.bounding_box().max.X == pytest.approx(12, abs=1e-5)
+    for radius, material in ((p.bore / 2 - 0.1, False), (p.bore / 2 + 0.1, True)):
+        assert inside(a, 0, radius, 13.76) == material
+        assert inside(b, 10.32, radius, 0) == material
+
+
 def facts_threaded_pair(parts, p, r):
     from build123d import Pos
 
@@ -977,6 +1016,12 @@ def test_divider_rules_and_dynamic_check_guard_widened_sliders(tmp_path):
         assert error.value.type == kind
 
 
+def test_tooth_selection_is_discoverable_as_an_api(index):
+    hit, = docs.search(index, "spur options", 1)
+    assert hit["name"] == "hotend_fit.gearing.spur_options"
+    assert "min_module" in hit["signature"] and "spur train" in hit["doc"]
+
+
 def test_api_questions_are_not_answered_with_recipes(index):
     for query in ("extrude a sketch", "Box align", "Location rotation"):
         assert not [hit for hit in docs.search(index, query, 5) if hit["kind"] == "recipe"]
@@ -997,6 +1042,8 @@ WARNS: dict[str, list[tuple[str, str, str]]] = {
                      ("reference_fit", "provenance", "")],
     "keyhole_hanger": [LOOSE], "label_recess": [LOOSE], "magnet_pocket": [LOOSE],
     "motion_gate": [],
+    "spur_train": [("fit_pairs", "undeclared", ""), LOOSE],
+    "bevel_pair": [("fit_pairs", "undeclared", "")],
     "spacer_washer": [LOOSE], "threaded_pair": [LOOSE], "tube_clip": [LOOSE],
     "wall_bracket": [LOOSE, ("overhangs", "", "bracket")],
     "fillet_refused": [("small_features", "", "tray")],

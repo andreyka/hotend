@@ -4,6 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Gemini 4 Neon uses a 65,536-token single-response budget including thinking.
+pub const NEON: &str = "gemini-4-neon";
+
 /// A model provider the agent can be pointed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -365,7 +368,18 @@ static OPENAI: ProviderRule = ProviderRule {
     env_vars: &["OPENAI_API_KEY"],
     pass_headers: &[],
     feature_headers: &[],
-    body: OPENAI_STYLE_BODY,
+    // Neither a designer nor an independent reviewer may reach into a
+    // different conversation by naming objects retained by the provider.
+    body: BodyRule {
+        denied_fields: &[
+            "web_search_options",
+            "prompt",
+            "previous_response_id",
+            "conversation",
+        ],
+        denied_block_types: &["item_reference"],
+        ..OPENAI_STYLE_BODY
+    },
     token_fields: &[
         &["max_output_tokens"],
         &["max_completion_tokens"],

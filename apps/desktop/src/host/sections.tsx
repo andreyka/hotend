@@ -21,8 +21,6 @@ import { healthRows, keysInFile, noKeychain, type HealthStatus } from "./health"
 import { H } from "./strings";
 
 const KINDS: ProviderKind[] = ["anthropic", "openai", "google", "openrouter", "ollama"];
-/** The providers whose models can review: a review needs a model that takes pictures. */
-export const REVIEWER_KINDS: ProviderKind[] = KINDS.filter((kind) => kind !== "ollama");
 const PROVIDERS = providerData.providers as Record<ProviderKind, { models: string[]; link: string }>;
 const EFFORT_MODELS = providerData.anthropic_effort as Record<string, string[]>;
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
@@ -315,7 +313,6 @@ export function AiSection({
   scripted,
   onStored,
   onKeySaved,
-  kinds = KINDS,
   testId = "ai-section",
   reviewer = false,
 }: {
@@ -327,8 +324,6 @@ export function AiSection({
   onKeySaved?: () => void;
   /** The bridge's written conversation stands in for a model. */
   scripted: boolean;
-  /** The providers to choose from: all, or those the reviewer can use. */
-  kinds?: ProviderKind[];
   testId?: string;
   /** The choice of the reviewer's model: with the models offered to it alone. */
   reviewer?: boolean;
@@ -340,6 +335,7 @@ export function AiSection({
     setFollowed(value.model);
     setModel(value.model);
   }
+  const localReviewer = reviewer && value.kind === "ollama";
   const onlyReviewer = (reviewer ? REVIEWER_ONLY[value.kind] : undefined) ?? [];
   const suggestions = [...onlyReviewer, ...PROVIDERS[value.kind].models];
   const commit = (text: string) => {
@@ -356,7 +352,7 @@ export function AiSection({
           onChange={(kind) => {
             if (kind !== value.kind) onChange({ kind, model: firstModel(kind, reviewer) });
           }}
-          segments={kinds.map((kind) => ({ value: kind, label: H.providers[kind] }))}
+          segments={KINDS.map((kind) => ({ value: kind, label: H.providers[kind] }))}
         />
       </Row>
       <Row label={H.ai.model}>
@@ -367,7 +363,8 @@ export function AiSection({
             autoComplete="off"
             maxLength={200}
             aria-label={H.ai.model}
-            placeholder={value.kind === "ollama" ? H.ai.ollamaPlaceholder : H.ai.modelPlaceholder}
+            aria-describedby={localReviewer ? `${testId}-vision` : undefined}
+            placeholder={localReviewer ? H.reviews.visionPlaceholder : value.kind === "ollama" ? H.ai.ollamaPlaceholder : H.ai.modelPlaceholder}
             data-testid="model-field"
             className={cn("t-mono", suggestions.length > 0 && "pr-9")}
             onChange={(event) => {
@@ -419,7 +416,9 @@ export function AiSection({
       </Row>
       {value.kind === "ollama" ? (
         <Row label="">
-          <p className="t-ui text-app-text-2">{scripted && value.model === "scripted" ? H.ai.scripted : H.ai.ollama}</p>
+          <p id={localReviewer ? `${testId}-vision` : undefined} className="t-ui text-app-text-2">
+            {localReviewer ? H.reviews.vision : scripted && value.model === "scripted" ? H.ai.scripted : H.ai.ollama}
+          </p>
         </Row>
       ) : (
         <Row label={H.ai.key} top>

@@ -67,7 +67,14 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
              ollama> --model <id> (they are remembered for the next message)",
         ));
     };
-    core.settings_set(settings).await?;
+    // A scripted run temporarily replaces the provider and message limits.
+    // Finish all fallible setup before installing those temporary settings.
+    let replay_settings = if args.script.is_some() {
+        Some(settings)
+    } else {
+        core.settings_set(settings).await?;
+        None
+    };
     require_key(&backend, provider.kind).await?;
 
     let (project, created) = app::find_or_create_project(&core, &args.project).await?;
@@ -113,6 +120,9 @@ pub async fn run(args: ChatArgs, data_dir: Option<PathBuf>) -> Result<(), CliErr
         eprintln!(
             "Desktop review requested, up to {rounds} corrections. Your configured reviewer may receive design context and charge for requests."
         );
+    }
+    if let Some(replay) = replay_settings {
+        core.settings_set(replay).await?;
     }
     let outcome = stream(
         &core,

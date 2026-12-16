@@ -22,8 +22,10 @@ PROVIDER_KINDS = ("anthropic", "openai", "google", "openrouter", "ollama")
 PLACEHOLDER_KEY = "held-by-hotend-core"
 
 #: Output tokens asked for per request when the run names no limit. The core refuses a
-#: request without a limit and one above its ceiling (32 000 by default).
+#: request without a limit or one above the model-specific grant.
 DEFAULT_MAX_OUTPUT_TOKENS = 16_000
+STANDARD_OUTPUT_CEILING = 32_000
+NEON_OUTPUT_CEILING = 65_536
 
 #: Seconds without a byte from the core before a model request counts as dead. The core's own
 #: limit for a whole request is 600.
@@ -48,11 +50,34 @@ def build_model(kind: str, model_name: str, base_url: str, client: httpx2.AsyncC
         return AnthropicModel(model_name, provider=AnthropicProvider(
             api_key=PLACEHOLDER_KEY, base_url=base_url, http_client=client))
     if kind == "openai":
-        from pydantic_ai.models.openai import OpenAIResponsesModel
+        from contextlib import asynccontextmanager
+
+        from openai import AsyncOpenAI
+        from pydantic_ai.exceptions import ModelConnectionError
+        from pydantic_ai.models.openai import (
+            OpenAIResponsesModel,
+            OpenAIResponsesModelSettings,
+        )
         from pydantic_ai.providers.openai import OpenAIProvider
 
-        return OpenAIResponsesModel(model_name, provider=OpenAIProvider(
-            api_key=PLACEHOLDER_KEY, base_url=base_url, http_client=client))
+        class HotendResponsesModel(OpenAIResponsesModel):
+            @asynccontextmanager
+            async def request_stream(self, *args: Any, **kwargs: Any):
+                async with super().request_stream(*args, **kwargs) as stream:
+                    yield stream
+                    # A clean HTTP EOF can arrive after a complete tool call or
+                    # review JSON but before the terminal Responses API event.
+                    if not stream.cancelled and stream.finish_reason in (None, "error"):
+                        raise ModelConnectionError(
+                            self.model_name, "The OpenAI response did not finish.", phase="read")
+
+        # Hotend accounts for every request. An invisible SDK retry could spend
+        # more than the one request reserved for a review. History is local.
+        sdk = AsyncOpenAI(api_key=PLACEHOLDER_KEY, base_url=base_url, http_client=client,
+                          max_retries=0)
+        return HotendResponsesModel(
+            model_name, provider=OpenAIProvider(openai_client=sdk),
+            settings=OpenAIResponsesModelSettings(openai_store=False))
     if kind == "google":
         from pydantic_ai.models.google import GoogleModel
         from pydantic_ai.providers.google import GoogleProvider
@@ -74,11 +99,15 @@ def build_model(kind: str, model_name: str, base_url: str, client: httpx2.AsyncC
     raise UnknownProvider(f"unknown provider kind {kind!r}; expected one of {PROVIDER_KINDS}")
 
 
-def model_settings(max_output_tokens: Any = None) -> ModelSettings:
+def model_settings(max_output_tokens: Any = None, *, provider: Any = None) -> ModelSettings:
     """Settings sent with every request: always an output-token limit."""
     limit = DEFAULT_MAX_OUTPUT_TOKENS
     if isinstance(max_output_tokens, int) and not isinstance(max_output_tokens, bool):
-        limit = max(256, min(max_output_tokens, 32_000))
+        # Mirror the core grant without raising smaller budgets (including review).
+        neon = (isinstance(provider, dict) and provider.get("kind") == "google"
+                and provider.get("model") == "gemini-4-neon")
+        ceiling = NEON_OUTPUT_CEILING if neon else STANDARD_OUTPUT_CEILING
+        limit = min(max_output_tokens, ceiling) if max_output_tokens > 0 else 256
     return ModelSettings(max_tokens=limit)
 
 

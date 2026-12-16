@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import math
 
-from hotend_fit.mechanism import Spur
+from hotend_fit.mechanism import Bevel, Shaft, Spur, joint_gain
 
 from .intersect import OVERLAP_TOLERANCE_MM3
 
+_SHAFT_EPS_MM = 1e-5  # Same geometric resolution as the declared shaft line.
+
 
 def check_links(mechanism, shapes, data, overlap):
-    """Check tooth patterns in the common plane, then probe for lost drive.
+    """Check tooth patterns at the declared pitch sections, then probe for lost drive.
 
     With the follower held still, try rotating the driver one third of a
     tooth pitch either way. A positive volume at both probes is evidence
@@ -18,7 +20,7 @@ def check_links(mechanism, shapes, data, overlap):
     """
     from build123d import Axis
 
-    from .gear_profile import gear_profile
+    from .gear_profile import bevel_taper, gear_profile, section_bore
 
     reports = data["links"] = []
     profiles = data["profiles"] = {}
@@ -27,17 +29,31 @@ def check_links(mechanism, shapes, data, overlap):
         a, b = mechanism.joints[driver], mechanism.joints[follower]
         report = {"kind": link.kind, "parts": [driver, follower]}
         reports.append(report)
-        if not isinstance(link, Spur):
+        report["speed_ratio"] = joint_gain(link, a, b)
+        if isinstance(link, Shaft):
             # The joint declaration checks a common line. Attachment is assumed.
             continue
-        report["center_mm"] = math.dist(a.origin, b.origin)
-        report["speed_ratio"] = -link.teeth[0] / link.teeth[1]
-        for name, joint, count in zip((driver, follower), (a, b), link.teeth, strict=True):
+        if isinstance(link, Spur):
+            report["center_mm"] = math.dist(a.origin, b.origin)
+        else:
+            along = math.sumprod([y - x for x, y in zip(a.origin, b.origin, strict=True)],
+                                 a.direction)
+            report["apex_mm"] = [x + along * u for x, u in zip(a.origin, a.direction, strict=True)]
+        report["section_module_mm"] = link.module_mm
+        for i, (name, joint, count) in enumerate(zip((driver, follower), (a, b), link.teeth, strict=True)):
             if name not in profiles:
                 profile = gear_profile(shapes[name], joint.origin, joint.axis, count, link.module_mm)
                 profiles[name] = profile
                 if not profile["ok"]:
                     return f"Check gear '{name}'. {profile['reason']}"
+            if isinstance(link, Bevel):
+                # Check each mesh separately. One gear can have multiple mates.
+                outward = [x - y for x, y in zip(joint.origin, report["apex_mm"], strict=True)]
+                taper = bevel_taper(shapes[name], joint.origin, outward, count,
+                                    link.teeth[1 - i], link.module_mm)
+                report.setdefault("taper", {})[name] = taper
+                if not taper["ok"]:
+                    return f"Check bevel gear '{name}'. {taper['reason']}"
 
         angle = 120.0 / link.teeth[0]
         report["locked_probe_degrees"] = angle
@@ -50,6 +66,32 @@ def check_links(mechanism, shapes, data, overlap):
             return (f"Could not confirm engagement of '{driver}' with '{follower}' at the start. "
                     f"With '{follower}' fixed, a {angle:g} degree probe left no measurable "
                     "overlap in at least one direction. Check separation, tooth depth and phase.")
+    # Only gear origins are known to lie in a working section. Measure
+    # both sides after collecting profiles, regardless of link order.
+    for report in reports:
+        if report["kind"] != "shaft" or not all(name in profiles for name in report["parts"]):
+            continue
+        for name in report["parts"]:
+            joint = mechanism.joints[name]
+            bore = section_bore(shapes[name], joint.origin, joint.axis, profiles[name]["pitch_radius_mm"])
+            if bore is not None:
+                report.setdefault("section_bores", {})[name] = bore
+    # Links may arrive in any order. Report every terminal output in the
+    # declared axis frames, including sign changes across shared shafts.
+    incoming = {r["parts"][1]: r for r in reports}
+    inputs = {r["parts"][0] for r in reports}
+    outputs = data["transmissions"] = []
+    for end in sorted(incoming.keys() - inputs):
+        start, gain, stages = end, 1.0, 0
+        while start in incoming:
+            edge = incoming[start]
+            gain *= edge["speed_ratio"]
+            stages += edge["kind"] != "shaft"
+            start = edge["parts"][0]
+        if stages:
+            outputs.append({"driver": start, "output": end, "stages": stages,
+                            "ratio": gain, "input_axis": list(mechanism.joints[start].direction),
+                            "output_axis": list(mechanism.joints[end].direction)})
     return None
 
 
@@ -81,16 +123,33 @@ def sample_gaps(mechanism, placed, data, step):
 
 
 def findings(data):
+    fit_notes = []
     notes = []
+    for train in data.get("transmissions", ()):
+        if train["stages"] > 1:
+            axis = ", ".join(f"{x:g}" for x in train["output_axis"])
+            notes.append(f"{train['driver']} to {train['output']} nominal ratio "
+                         f"{train['ratio']:.5g}x about ({axis}).")
     for link in data.get("links", ()):
         a, b = link["parts"]
-        if link["kind"] == "spur":
-            notes.append(f"{a} to {b} nominal ratio {link['speed_ratio']:.5g}x on aligned axes. "
+        if link["kind"] in ("spur", "bevel"):
+            notes.append(f"{a} to {b} nominal ratio {link['speed_ratio']:.5g}x on declared axes. "
                          "Pitch profiles and initial engagement probes passed.")
         else:
             notes.append(f"{a} and {b} share a declared axis. Coupling is assumed.")
+            bores = link.get("section_bores", {})
+            for name, bore in bores.items():
+                if bore["offset_mm"] > _SHAFT_EPS_MM:
+                    fit_notes.append(f"The round bore in {name} is {bore['offset_mm']:.5g} mm off "
+                                     "the declared shaft axis. Check centering.")
+            if a in bores and b in bores:
+                da, db = bores[a]["diameter_mm"], bores[b]["diameter_mm"]
+                if abs(da - db) > _SHAFT_EPS_MM:
+                    fit_notes.append(f"Round bore diameters differ at the working sections "
+                                     f"({a} {da:.8g} mm, {b} {db:.8g} mm). "
+                                     "Check the shaft step, bushings or bore sizes.")
     for gap in data.get("interfaces", ()):
         a, b = gap["parts"]
         notes.append(f"{a} to {b} nearest gap sampled at "
                      f"{gap['min_mm']:.5g} to {gap['max_mm']:.5g} mm.")
-    return " ".join(notes)
+    return " ".join(fit_notes + notes)

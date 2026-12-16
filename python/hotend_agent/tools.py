@@ -23,6 +23,7 @@ from typing import Any
 from pydantic_ai import BinaryContent, RunContext, Tool
 
 from .channel import Channel, RpcError
+from .design_policy import Progress
 from .portability import SourceTarget
 from .repair import BUILD_TOOLS, RepairGate
 
@@ -184,6 +185,7 @@ class ToolProxy:
         self._look = look
         self._repair = repair
         self._can_render = False
+        self.progress = Progress()
         self.calls = 0
         #: How many times this run showed the standard views.
         self.views_shown = 0
@@ -258,6 +260,7 @@ class ToolProxy:
 
     async def _call(self, name: str, args: dict[str, Any], tool_call_id: str | None,
                     auto: bool = False) -> ToolResult:
+        self.progress.attempted(name)
         self.calls += 1
         start: dict[str, Any] = {"type": "tool_start", "name": name, "tool_call_id": tool_call_id}
         if auto:
@@ -289,6 +292,10 @@ class ToolProxy:
         if self._repair and (hint := self._repair.observe(name, args, ok, end["summary"], text)):
             content = f"{content}\n{hint}" if isinstance(content, str) else [*content, hint]
         self._emit(end)
+        if not auto and (note := self.progress.reminder(name)):
+            if isinstance(content, str):
+                return content + "\n" + note
+            return [*content, note]
         return content
 
     def tools(self, specs: Any) -> list[Tool[None]]:
@@ -317,6 +324,7 @@ class ToolProxy:
 
     def _function(self, name: str) -> Callable[..., Any]:
         async def proxy(ctx: RunContext[None], **args: Any) -> ToolResult:
+            self.progress.requests = ctx.usage.requests
             return await self.call(name, args, ctx.tool_call_id)
 
         proxy.__name__ = name

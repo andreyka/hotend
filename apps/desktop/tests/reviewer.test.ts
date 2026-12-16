@@ -1,7 +1,7 @@
 // The reviewer's settings as the window reads and writes them.
 import { describe, expect, it } from "vitest";
 
-import { reviewerOf, withReviewer, withReviews, withRounds } from "@/host/reviewer";
+import { reviewerOf, reviewReceiver, withReviewer, withReviews, withRounds } from "@/host/reviewer";
 import type { Settings, Value } from "@/lib/core";
 
 const settings = (review: Value) => ({ review }) as unknown as Settings;
@@ -18,6 +18,16 @@ describe("the reviewer's settings", () => {
     expect(reviewerOf(settings({ automatic: null, withdrawn: true }))).toMatchObject({ on: false, withdrawn: true });
     expect(reviewerOf(settings({ automatic: false, withdrawn: false }))).toMatchObject({ on: false, withdrawn: false });
     expect(reviewerOf(settings({ automatic: true, withdrawn: true }))).toMatchObject({ on: true, withdrawn: false });
+  });
+
+  it("never substitutes a cloud reviewer for a local or incomplete choice", () => {
+    const local = { kind: "ollama", model: "local-vision" } as const;
+    const cloud = { kind: "google", model: "cloud" } as const;
+    expect(reviewReceiver(reviewerOf(settings({})), local)).toBeNull();
+    expect(reviewReceiver(reviewerOf(settings({ provider: local })), cloud)).toEqual(local);
+    expect(reviewReceiver(reviewerOf(settings({ provider: local, automatic: false })), cloud)).toBeNull();
+    expect(reviewReceiver(reviewerOf(settings({ provider: { kind: "ollama", model: "   " } })), cloud)).toBeNull();
+    expect(reviewReceiver(reviewerOf(settings({ provider: { kind: "ollama" } })), cloud)).toBeNull();
   });
 
   it("are switched without losing the rest", () => {

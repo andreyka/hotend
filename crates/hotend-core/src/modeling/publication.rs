@@ -21,6 +21,7 @@ pub(super) struct Publication<'a> {
     pub origin: &'a str,
     pub parent: Option<u32>,
     pub edit: Option<turn::Edit<'a>>,
+    pub corrections: Option<turn::Corrections>,
     pub built_for: BuiltFor,
     pub requested_views: Vec<String>,
     pub job: FinishedJob,
@@ -41,6 +42,7 @@ impl Modeler {
             origin,
             parent,
             edit,
+            corrections,
             built_for,
             requested_views,
             job,
@@ -48,7 +50,10 @@ impl Modeler {
         } = input;
         let versions = self.data.versions_dir(project_id)?;
         let code_owned = code.to_owned();
-        let design_record = turn::record(&job.result, parent, scope.run_id.as_deref(), edit);
+        let mut design_record = turn::record(&job.result, parent, scope.run_id.as_deref(), edit);
+        if let Some(changes) = corrections.filter(|c| !c.is_empty()) {
+            design_record["maker_corrections"] = json!(changes);
+        }
         let kept_verdict = printability.clone();
         let staged = stage_checked(scope, &versions, move |dir| {
             stage_version(

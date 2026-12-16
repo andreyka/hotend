@@ -1,6 +1,6 @@
 """Printable custom screw profiles on the Z axis. All lengths are in millimetres.
 
-The section is a symmetric trapezoid in an axial plane. Its radius is linear in
+The axial trapezoid may have unequal flanks. Its radius is linear in
 axial phase on either flank. The same law in polar coordinates, twisted through
 one revolution per lead, builds a continuous helical boundary without joining
 separate turns. A loose or sliding fit supplies separate hole and peg offsets.
@@ -31,6 +31,12 @@ class ThreadSpec:
     major is the outside diameter, depth is radial and crest is an axial
     width. angle is the included flank angle in degrees. pitch is the
     spacing between adjacent crests. A turn advances starts * pitch.
+
+    For a buttress profile omit angle and supply flank_runs=(rise, fall).
+    Both are axial lengths in mm, walking along +Z from root to crest and
+    from crest to root. Changing hand preserves which flank is steeper.
+    Example: ThreadSpec(16, 3, 9, 1.1, 0.6, starts=2, flank_runs=(1.2, 0.35)).
+    With explicit runs the default angle is unused.
     """
 
     major: float
@@ -41,6 +47,7 @@ class ThreadSpec:
     angle: float = 60.0
     starts: int = 1
     hand: Literal["right", "left"] = "right"
+    flank_runs: tuple[float, float] | None = None
 
     def __post_init__(self) -> None:
         for key in ("major", "pitch", "length", "depth", "crest", "angle"):
@@ -51,8 +58,15 @@ class ThreadSpec:
             raise ValueError("Choose right or left hand")
         if not math.isfinite(self.lead):
             raise ValueError("Thread lead must be finite")
+        if self.flank_runs is not None:
+            if self.angle != 60.0:
+                raise ValueError("Specify flank_runs or a custom angle, never both")
+            if not isinstance(self.flank_runs, tuple) or len(self.flank_runs) != 2:
+                raise ValueError("flank_runs requires two axial lengths (rise, fall)")
+            for run in self.flank_runs:
+                _positive("Flank run", run)
         if self.angle >= 180 or self.root_width >= self.pitch:
-            raise ValueError("Flanks overlap. Reduce depth, crest width or included angle")
+            raise ValueError("Flanks overlap. Reduce crest width, flank runs or included angle")
         if self.minor <= 0:
             raise ValueError("Thread depth leaves no core")
         if self.length < self.pitch or self.length > 12 * self.lead:
@@ -64,9 +78,17 @@ class ThreadSpec:
         return self.major - 2 * self.depth
 
     @property
+    def axial_runs(self) -> tuple[float, float]:
+        """Axial distances from root to crest and crest to root, along +Z."""
+        if self.flank_runs is not None:
+            return self.flank_runs
+        run = self.depth * math.tan(math.radians(self.angle / 2))
+        return run, run
+
+    @property
     def root_width(self) -> float:
         """Axial tooth width where the flanks meet the root."""
-        return self.crest + 2 * self.depth * math.tan(math.radians(self.angle / 2))
+        return self.crest + sum(self.axial_runs)
 
     @property
     def lead(self) -> float:
@@ -90,9 +112,14 @@ def threaded_rod(spec: ThreadSpec) -> Solid:
     radius = spec.major / 2
     span = 360 / spec.starts
     top = 360 * spec.crest / spec.lead
-    flank = 180 * (spec.root_width - spec.crest) / spec.lead
+    # For a right-hand helix, increasing the polar angle traverses the
+    # axial section backwards. Swap flank spans when reversing the twist.
+    rise, fall = spec.axial_runs
+    if spec.hand == "left":
+        rise, fall = fall, rise
+    down, up = 360 * rise / spec.lead, 360 * fall / spec.lead
 
-    def ramp(start: float, r: float, rise: float) -> Edge:
+    def ramp(start: float, r: float, rise: float, flank: float) -> Edge:
         # Interpolate the Archimedean flank in the XY plane. Even a long
         # flank has at least one interpolation point per 5 degrees.
         steps = max(12, math.ceil(flank / 5))
@@ -108,9 +135,9 @@ def threaded_rod(spec: ThreadSpec) -> Solid:
         a, b = i * span, (i + 1) * span
         edges.extend([
             Edge.make_circle(radius, start_angle=a, end_angle=a + top),
-            ramp(a + top, radius, -spec.depth),
-            Edge.make_circle(spec.minor / 2, start_angle=a + top + flank, end_angle=b - flank),
-            ramp(b - flank, spec.minor / 2, spec.depth),
+            ramp(a + top, radius, -spec.depth, down),
+            Edge.make_circle(spec.minor / 2, start_angle=a + top + down, end_angle=b - up),
+            ramp(b - up, spec.minor / 2, spec.depth, up),
         ])
     section = Rot(0, 0, -top / 2) * Wire(edges)
     twist = 360 * spec.length / spec.travel(360)
@@ -138,11 +165,21 @@ def _dimensions(spec: ThreadSpec, fit: Clearance, wall: float) -> tuple[float, f
     return male, bore, bore + wall
 
 
-def threaded_pair(spec: ThreadSpec, fit: Clearance, *, wall: float = 3.0) -> dict[str, Solid]:
+def _relief(spec: ThreadSpec, flank_relief: float) -> None:
+    if (type(flank_relief) not in (int, float) or not math.isfinite(flank_relief)
+            or flank_relief < 0 or spec.root_width + 2 * flank_relief >= spec.pitch):
+        raise ValueError("Use nonnegative axial flank relief leaving a positive female crest width")
+
+
+def threaded_pair(spec: ThreadSpec, fit: Clearance, *, wall: float = 3.0,
+                  flank_relief: float = 0.0) -> dict[str, Solid]:
     """Build a male rod and matching internally threaded sleeve in their engaged pose.
 
     Supply ctx.fit.clearance("loose", spec.major) or a slide fit. The minimum
     wall outside the female root is wall. Keep both print axes vertical.
+    Optional flank_relief (mm per side) widens the internal groove axially
+    while preserving pitch and radial engagement. It adds axial play. Use
+    the same value with check_pair. Compare separation before printing.
     For the complete starter model, ask read_docs for "threaded pair".
 
     from hotend_fit.threads import ThreadSpec, threaded_pair, check_pair
@@ -154,17 +191,17 @@ def threaded_pair(spec: ThreadSpec, fit: Clearance, *, wall: float = 3.0) -> dic
     from build123d import Solid
 
     male, bore, outside = _dimensions(spec, fit, wall)
+    _relief(spec, flank_relief)
     rod = threaded_rod(replace(spec, major=2 * male))
-    tool = threaded_rod(replace(spec, major=2 * bore))
+    tool = threaded_rod(replace(spec, major=2 * bore, crest=spec.crest + 2 * flank_relief))
     sleeve = Solid.make_cylinder(outside, spec.length).cut(tool)
     if sleeve is None or not sleeve.is_valid or len(sleeve.solids()) != 1 or sleeve.volume <= 0:
         raise ValueError("Thread relief did not leave a single valid sleeve")
     return {"rod": rod, "sleeve": sleeve.solids()[0]}
 
 
-
 def check_pair(parts: dict[str, Solid], spec: ThreadSpec, fit: Clearance,
-               *, wall: float = 3.0) -> dict[str, float]:
+               *, wall: float = 3.0, flank_relief: float = 0.0) -> dict[str, float]:
     """Measure a bare rod and sleeve in the engaged pose against the intended spec.
 
     Probe the actual B-reps at roots, crests and both flanks of every start.
@@ -174,6 +211,7 @@ def check_pair(parts: dict[str, Solid], spec: ThreadSpec, fit: Clearance,
     from build123d import Axis
 
     male, bore, outside = _dimensions(spec, fit, wall)
+    _relief(spec, flank_relief)
     tol = 0.01  # mm, for kernel approximation and STEP round trips
     for name in ("rod", "sleeve"):
         part = parts.get(name)
@@ -189,20 +227,29 @@ def check_pair(parts: dict[str, Solid], spec: ThreadSpec, fit: Clearance,
         return sorted(r for r in radii if r > 0)
 
     # Choose axial positions first. At each height the centre of crest k
-    # turns by one revolution per lead. A flank at depth f*d has moved
-    # crest/2 + f*d*tan(angle/2) along the axis from this centre.
+    # turns by one revolution per lead. The root land is centred between
+    # the current falling flank and the next rising one, possibly off p/2.
     p = spec.pitch
-    slope = math.tan(math.radians(spec.angle / 2))
-    probes = [(0.0, 0.0), (p / 2, spec.depth)]
-    for sign in (-1, 1):
-        for depth in (spec.depth / 4, 3 * spec.depth / 4):
-            probes.append((sign * (spec.crest / 2 + depth * slope), depth))
+    rise, fall = spec.axial_runs
+    # Each row gives phase, male depth and female depth. With relief,
+    # probe both sets of flanks even if their slopes no longer overlap.
+    probes = [(0.0, 0.0, 0.0), ((p + fall - rise) / 2, spec.depth, spec.depth)]
+    for sign, run in ((-1, rise), (1, fall)):
+        for fraction in (0.25, 0.75):
+            offset = fraction * run
+            phase = spec.crest / 2 + offset
+            depth = fraction * spec.depth
+            inner = max(0, (offset - flank_relief) / run) * spec.depth
+            probes.append((sign * phase, depth, inner))
+            if flank_relief:
+                outer = min(1, (offset + flank_relief) / run) * spec.depth
+                probes.append((sign * (phase + flank_relief), outer, depth))
     gaps, errors = [], []
     rod_crests, sleeve_crests = [], []
     rod, sleeve = parts["rod"], parts["sleeve"]
     direction = 1 if spec.hand == "right" else -1
     for k in range(spec.starts):
-        for i, (phase, depth) in enumerate(probes):
+        for i, (phase, depth, female_depth) in enumerate(probes):
             z = spec.length * (i + 0.37) / len(probes)
             theta = math.tau * (k + direction * (z - phase) / p) / spec.starts
             axis = Axis((0, 0, z), (math.cos(theta), math.sin(theta), 0))
@@ -210,13 +257,14 @@ def check_pair(parts: dict[str, Solid], spec: ThreadSpec, fit: Clearance,
             if len(a) != 1 or len(b) != 2:
                 raise ValueError(f"Unexpected radial crossings at z={z:g}")
             gap = b[0] - a[0]
-            error = max(abs(a[0] - (male - depth)), abs(b[0] - (bore - depth)),
+            target = fit.gap + depth - female_depth
+            error = max(abs(a[0] - (male - depth)), abs(b[0] - (bore - female_depth)),
                         abs(b[1] - outside))
-            if not (0 < gap and abs(gap - fit.gap) <= tol and error <= tol):
+            if not (0 < gap and abs(gap - target) <= tol and error <= tol):
                 raise ValueError(f"Thread profile or clearance mismatch at z={z:g} on start {k + 1}")
             if depth == 0:
                 rod_crests.append(a[0])
-            elif depth == spec.depth:
+            elif female_depth == spec.depth:
                 sleeve_crests.append(b[0])
             gaps.append(gap)
             errors.append(error)

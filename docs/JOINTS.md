@@ -89,7 +89,7 @@ Three checks answer different questions.
    of a pitch in each direction. It requires interference above 0.001 mm³
    in both probes. An isolated gear fails this check. See `data.links`.
    These diagnostic probes are outside the requested path and cost two
-   additional pair comparisons per spur link.
+   additional pair comparisons per gear link.
 3. **Does coordinated travel jam?** The existing solid collision check runs
    on all moving pairs, including other moving stages and static obstacles.
    Use at least four intervals per pitch travelled. Start with a full pitch.
@@ -98,7 +98,108 @@ Three checks answer different questions.
 These are geometric screens. They cannot prove that the contact is on the
 intended flank, that the tooth form is conjugate, or that torque transfers
 under load. Check separately for wear, backlash, shaft fastening and printer
-variation. Bevel, worm and internal gear trains need independent checks.
+variation. Worm and internal gear trains need independent checks.
+
+## Does tooth contact drive the output?
+
+Hotend runs a separate, unloaded contact simulation after a geared path clears
+the geometry checks. Add `"rpm": 120` beside `joints` in `mechanism` for a
+120 rpm input. The optional speed is a magnitude from 1 to 10,000 rpm. Input
+travel sets its sign. Omit it to try an explicitly assumed 60 rpm.
+
+Only the input runs at the requested speed. Other shafts start at rest.
+Each rotor uses the measured volume moment about its axis, assuming equal
+density. Gears on a shared shaft turn together. For two input revolutions,
+the solver samples the actual tooth outlines, projects away overlap with
+inelastic contact impulses, and applies mild drag (2 per second). It measures
+output speed and stalls over the second revolution. It repeats the run with
+half the time step. Nominal ratios set the sampling budget and comparison
+targets. They do not drive the followers.
+
+For each mesh the engine keeps one resolved contact pose from the measured
+turn, chosen at the largest attempted penetration. It holds the follower
+fixed and moves the driver back and forward by 1% of a tooth pitch. The
+actual solids should clear on one side and overlap by more than 0.001 mm³
+on the other. These two extra comparisons per mesh count against the existing
+path budget. Insufficient budget or an unconfirmed contact is inconclusive.
+This spot check cannot prove continuous 3D engagement.
+
+Inspect `motion.data.physics`. A `mismatch` warns about an output over 10%
+off its nominal signed speed or a shaft spending over 10%
+of the measured turn below 5% of target speed. An `inconclusive` result also
+warns. The impulse counts cover the second turn only. Examples of inconclusive
+results include a mesh coasting without contact at the nominal speed,
+unresolved profiles, overlap over 1% of the module,
+speed changing by over 5% of nominal between runs, multiple drives, more than
+three meshes, a step of a quarter pitch or more, a joint limit preventing
+two turns or a fine run requiring over 4,096 steps. Check spacing, phase,
+shaft directions and tooth profiles. Geometry failures still block the build.
+
+A `consistent` result covers only this fixed-axis approximation. The model
+uses one radial section per gear and projects bevel sections from the apex.
+It assumes a perfectly regulated motor and rigid shafts. Only the original
+travel check tests clearance against the rest of the assembly.
+The contact model omits end effects,
+fastener slip, friction at tooth faces, deformation, manufacturing tolerances
+and external load. Inspect the assembled model and test a prototype before
+relying on sustained speed or torque.
+
+## Choose a gear example
+
+The designer can fetch these working scripts by their short names with
+`read_docs`. No input file or solver setup is needed.
+
+| Ask for | Use it for | What to change |
+| --- | --- | --- |
+| [Spur train](../python/hotend_fit/recipes/spur_train.py) | Parallel shafts, including an idler | Shaft centres, tooth counts, bore fit and flat location |
+| [Bevel pair](../python/hotend_fit/recipes/bevel_pair.py) | Two shafts that meet at a right angle | Pitch apex, two signed directions, bore and tooth counts |
+| [Threaded pair](../python/hotend_fit/recipes/threaded_pair.py) | Screws, including asymmetric and multi-start profiles | Diameter, pitch, starts, flank shape and measured fit |
+
+When the maker gives shaft locations and a speed target, the designer
+can start with `hotend_fit.gearing.spur_options`. Ask `read_docs` for
+`spur options`. For example, `spur_options([(0, 0), (30, 0), (70, 0)], 0.6)`
+finds 12, 12 and 20 teeth at a common module of 2.5 mm. Those values
+predict 36 rpm from a 60 rpm input. The function lists usable candidates
+in order of decreasing module and keeps finer teeth only when they improve
+the ratio. It searches 12 to 160 teeth per gear. The default minimum
+module is 1 mm and the default relative speed error limit is 2%. These
+are starting choices. Use `root_radius` to reserve a hub around the bore.
+If the list is empty, explain which assumptions can change and preserve
+the maker's specified shaft positions and rotation direction.
+
+For an idler, choose one common module. Every adjacent pair must give
+the same value of `2 * centre_distance / (driver_teeth + follower_teeth)`.
+Each external mesh reverses the sign on parallel aligned axes. The idler
+changes spacing without changing the magnitude of the end-to-end ratio.
+In all examples, adjust the literal `MOTION` path alongside the geometry.
+Bore allowance and tooth backlash are independent. A wider bore does
+not widen the gaps between teeth.
+
+### Check a right-angle pair
+
+Use a `bevel` link with driver, follower, teeth and `module_mm`. The axes
+must intersect at 90 degrees. The recipe builds from the large end of
+the cone. Put the joint origins **inside** the faces at corresponding
+pitch sections. For a face spanning fraction `f` of the cone, the module
+halfway along it is `outer_module * (1 - f / 2)`. Each gear's origin is
+offset from the apex along its shaft by the other gear's pitch radius
+at that section. The default pair has 12 and 16 teeth, outer module 2 mm
+and fraction 0.28. Its section module is 1.72 mm and its centres are
+13.76 and 10.32 mm from the apex.
+
+The checker reads tooth profiles and samples how radii change on both
+sides of each section. This distinguishes a taper from a flat disk with
+a similar outline. It also probes engagement with the follower held
+still. Inspect `data.links` for the apex, taper and overlap volumes.
+Thin or unusually shaped teeth can be inconclusive.
+
+A pair turns oppositely about axes pointing away from the apex. Reversing
+one coordinate axis changes the reported sign. Join coaxial stages with
+a `shaft` link. The motion result lists the net signed ratio and terminal
+axis in `data.transmissions` even if links were supplied out of order.
+It assumes rigid attachment to the shaft. A round bore alone provides no
+such attachment. These checks predict coordinated travel, while a real
+drive can still slip, bind or deform.
 
 ## Verify the assembly sequence
 

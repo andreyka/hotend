@@ -53,7 +53,7 @@ pub const ROLE_NOTE: &str = "review_note";
 pub const ANNOUNCED_KEY: &str = "reviewer_announced";
 /// What the chat says once, when the first cycle of an installation starts.
 pub const ANNOUNCEMENT: &str = "The reviewer is on. It sends your messages, design checks, \
-     measured and estimated dimensions, and model images to its AI provider on your key. Turn it off in Settings.";
+     measured and estimated dimensions, and model images to the selected reviewer. Cloud requests may use your paid key. Turn it off in Settings.";
 
 /// Why no cycle starts after a message that made a version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,7 +83,7 @@ impl Waits {
             }
             Self::Off => "The reviewer is off. You can turn it on in Settings.",
             Self::NoReviewer => {
-                "No review: a local model cannot review. You can choose a reviewer in Settings."
+                "Choose a reviewer that accepts images in Settings. Local models require an explicit selection."
             }
             Self::NoKey => {
                 "No review: there is no key for the reviewer's AI provider. You can add it in \
@@ -407,7 +407,7 @@ pub(crate) fn lost_evidence(
         // stronger replacements) and sliders. Protect only positive functional
         // evidence here. Review corrections also retain the unresolved targets.
         let functional = match old.id.as_str() {
-            "motion" => old.status == CheckStatus::Pass,
+            "motion" => review::measured_travel(old),
             "reference_fit" | "fit_pairs" => {
                 required
                     && (old.status == CheckStatus::Pass
@@ -418,7 +418,15 @@ pub(crate) fn lost_evidence(
                 old.data["met"] == true
                     && (matches!(
                         old.data["requirement_kind"].as_str(),
-                        Some("stability" | "reference_fit" | "fit" | "heat_limit" | "standoff")
+                        Some(
+                            "stability"
+                                | "reference_fit"
+                                | "fit"
+                                | "heat_limit"
+                                | "standoff"
+                                | "d_shaft"
+                                | "thread_pair"
+                        )
                     ) || old.data["requirement_kind"] == "dimension"
                         && old.data["axis"].is_string())
             }
@@ -431,7 +439,11 @@ pub(crate) fn lost_evidence(
             !used[i]
                 && old.id == new.id
                 && old.part == new.part
-                && (old.id != "motion" || same_travel(&old.data, &new.data))
+                && (if old.id == "motion" {
+                    review::measured_travel(new) && same_travel(&old.data, &new.data)
+                } else {
+                    old.status != CheckStatus::Pass || new.status == CheckStatus::Pass
+                })
                 && (old.id != "design_laws"
                     || (old.data["law"] == new.data["law"]
                         && new.data["current_met"] == true
@@ -443,7 +455,6 @@ pub(crate) fn lost_evidence(
                 && (old.id != "contract" || old.data["provenance"] == new.data["provenance"])
                 && (old.data["requirement_kind"] != "stability"
                     || keeps_load_tests(&old.data["stability"], &new.data["stability"]))
-                && (old.status != CheckStatus::Pass || new.status == CheckStatus::Pass)
                 && (old.data["met"] != true || new.data["met"] == true)
                 && !(old.data["met"].is_null() && new.data["met"] == false)
                 && (old.status != CheckStatus::Warn || new.status != CheckStatus::Skipped)
@@ -751,7 +762,10 @@ pub fn about(settings: &Settings) -> Vec<String> {
     };
     let neon =
         reviewer.kind == crate::egress::ProviderKind::Google && reviewer.model == review::NEON;
-    let mut lines: Vec<String> = neon.then(|| review::SEEN.to_owned()).into_iter().collect();
+    let mut lines: Vec<String> = neon
+        .then(|| review::NEON_REVIEW_NOTE.to_owned())
+        .into_iter()
+        .collect();
     lines.push(review::cost_sentence(reviewer.kind, &reviewer.model));
     lines.push(format!(
         "In 24 hours Hotend starts at most {} reviews and {FIX_RUNS_PER_DAY} answers of the \

@@ -1,7 +1,9 @@
 """Knob on a D-shaft: a ribbed knob pushed onto a shaft with a flat (a potentiometer).
 
-Not retained: add a set screw or glue. The bore's gap is `ctx.fit.clearance` "snug", not
-press (no card: reported unverified).
+The snug bore transmits rotation. A set screw or glue can retain the knob axially.
+Use read_docs "d_shaft" to check play and clearance on the finished design.
+Here p.flat is the depth removed, so the requirement's flat is p.shaft / 2 - p.flat.
+Use the midpoint of the open span at z = (p.height - 2) / 2.
 Tags: knob, d shaft, potentiometer, dial
 """
 

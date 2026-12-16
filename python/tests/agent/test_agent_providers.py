@@ -13,6 +13,7 @@ import base64
 import json
 import threading
 import warnings
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -31,6 +32,7 @@ from agent_fake_core import (
     finish,
     in_process,
     run_params,
+    sse,
     text_outcome,
 )
 
@@ -209,9 +211,84 @@ def test_a_tool_loop_runs_through_the_provider_sdk_within_the_egress_rules(kind:
             assert "make a cube" in fourth and "thanks" in fourth
             assert PNG_B64 in fourth
 
+            if kind == "openai":
+                # The actual SDK must replay the complete local call/return pairs,
+                # including rendered views, without a saved provider conversation.
+                for request in core.llm_requests:
+                    body = json.loads(request["body"])
+                    assert body["store"] is False
+                    assert "previous_response_id" not in body and "conversation" not in body
+                items = json.loads(fourth)["input"]
+                calls = [v for v in items if v.get("type") == "function_call"]
+                returns = [v for v in items if v.get("type") == "function_call_output"]
+                assert [c["name"] for c in calls] == ["write_model_code", "render_views"]
+                assert [c["call_id"] for c in calls] == [r["call_id"] for r in returns]
+                assert not any(v.get("type") == "item_reference" for v in items)
+
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("model", "budget", "expected"), [
+    ("gemini-4-neon", 65_536, 65_536),
+    ("gemini-4-neon", 80_000, 65_536),
+    ("gemini-4-neon", 16_000, 16_000),
+    ("gemini-4-neon", 128, 128),
+    ("gemini-4-neon", 32_000, 32_000),
+    ("gemini-4-neon-other", 65_536, 32_000),
+    ("gemini-3-pro", 65_536, 32_000),
+])
+def test_google_output_budget_sent_to_sdk(model: str, budget: int, expected: int) -> None:
+    case = replace(PROVIDERS["google"], model=model)
+    seen: list[dict[str, Any]] = []
+
+    def llm(params: dict[str, Any]) -> LlmReply:
+        seen.append(params)
+        return reply(case, "Hello.")
+
+    async def scenario() -> None:
+        async with in_process(llm=llm) as (core, channel):
+            await run(core, channel, "hi", provider=case.provider,
+                      budget={"max_turns": 3, "max_output_tokens": budget})
+
+    asyncio.run(scenario())
+    request, = seen
+    assert check_egress(case, request) is None
+    assert json.loads(request["body"])["generationConfig"]["maxOutputTokens"] == expected
+
+
+def test_neon_can_write_a_model_after_long_thinking_and_a_lookup() -> None:
+    """Simulate one large reply between a lookup and the final answer."""
+    case = replace(PROVIDERS["google"], model="gemini-4-neon")
+    part = {"functionCall": {"name": "write_model_code", "args": {"code": CODE, "note": "a cube"}}}
+    event = {
+        "candidates": [{"index": 0, "content": {"role": "model", "parts": [part]},
+                        "finishReason": "STOP"}],
+        "modelVersion": case.model,
+        "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 40,
+                          "thoughtsTokenCount": 32_768, "totalTokenCount": 32_908},
+    }
+    replies = iter([reply(case, None, ("list_kinds", {})),
+                    LlmReply(chunks=[sse(event)]), reply(case, "Done.")])
+    limits = []
+
+    def llm(params: dict[str, Any]) -> LlmReply:
+        limits.append(json.loads(params["body"])["generationConfig"]["maxOutputTokens"])
+        return next(replies)
+
+    async def scenario() -> None:
+        async with in_process(tools=tools, llm=llm) as (core, channel):
+            result = await run(core, channel, "make a cube", provider=case.provider,
+                               budget={"max_turns": 4, "max_output_tokens": 65_536}, look=False)
+            assert result["stop_reason"] == "done"
+            assert [name for name, _ in core.tool_calls] == ["list_kinds", "write_model_code"]
+            assert limits == [65_536] * 3
+            assert result["usage"]["requests"] == 3
+            assert result["usage"]["output_tokens"] == 32_768 + 3 * 40
+            assert not core.events_of("answer_cut") and not core.violations
+
+    asyncio.run(scenario())
 
 
 def test_every_provider_request_would_be_refused_without_a_token_limit() -> None:
@@ -326,5 +403,114 @@ def test_bad_run_params_are_refused_before_anything_is_sent() -> None:
                 with pytest.raises(BadRunParams):
                     Session(channel, broken)
             assert core.lines == []
+
+    asyncio.run(scenario())
+
+
+# OpenAI Responses emits whole output items before it confirms the complete response.
+# A syntactically usable item alone does not establish a successful model turn.
+OPENAI = replace(PROVIDERS["openai"], model="gpt-5.1")
+VERDICT = '{"verdict":"nothing_more","findings":[]}'
+
+
+async def openai_review(core: FakeCore, channel: Any) -> dict[str, Any]:
+    from agent_fake_core import TOKEN
+
+    from hotend_agent.review import ReviewSession
+
+    params = {
+        "run_id": "run-1", "provider": OPENAI.provider, "egress_token": TOKEN,
+        "instructions": "Review only the supplied version.", "text": "Inspect the mounting plate.",
+        "max_output_tokens": 8000,
+        "images": [{"name": v, "png_b64": PNG_B64} for v in
+                   ("iso", "front", "top", "section XZ", "section YZ")],
+    }
+    return await finish(core, channel, await ReviewSession(channel, params).run())
+
+
+@pytest.mark.parametrize("mode", ["design", "tool", "review"])
+def test_openai_eof_after_a_complete_item_never_commits_a_turn(mode: str) -> None:
+    def llm(params: dict[str, Any]) -> LlmReply:
+        answer = (reply(OPENAI, None, ("write_model_code", {"code": CODE, "note": "a cube"}))
+                  if mode == "tool" else reply(OPENAI, VERDICT if mode == "review" else "Done."))
+        stream, marker, _ = b"".join(answer.chunks).partition(b"event: response.completed")
+        assert marker
+        return LlmReply(chunks=[stream[:83], stream[83:]])
+
+    async def scenario() -> None:
+        async with in_process(tools=tools, llm=llm) as (core, channel):
+            if mode == "review":
+                result = await openai_review(core, channel)
+                assert "text" not in result
+            else:
+                result = await run(core, channel, "hi", provider=OPENAI.provider, look=False,
+                                   budget={"max_turns": 2})
+                assert result["stop_reason"] == "error"
+                assert not result["history"]
+            assert "cut off" in result["error"]
+            assert len(core.llm_requests) == 1
+            assert not core.tool_calls and not core.violations
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("mode", ["design", "review"])
+def test_openai_rate_limit_does_not_trigger_hidden_requests(mode: str) -> None:
+    def llm(params: dict[str, Any]) -> LlmReply:
+        return error_reply(OPENAI, 429, "rate limited")
+
+    async def scenario() -> None:
+        async with in_process(llm=llm) as (core, channel):
+            if mode == "review":
+                result = await openai_review(core, channel)
+                assert result["status"] == 429
+            else:
+                result = await run(core, channel, "hi", provider=OPENAI.provider)
+                assert result["stop_reason"] == "error"
+            assert "HTTP 429" in result["error"]
+            assert len(core.llm_requests) == 1
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_openai_reviewer_sees_five_views_and_keeps_the_real_finish_reason(cut: bool) -> None:
+    def llm(params: dict[str, Any]) -> LlmReply:
+        assert check_egress(OPENAI, params) is None
+        assert params["path"] == "/v1/responses"
+        body = json.loads(params["body"])
+        assert body["max_output_tokens"] == 8000 and body["stream"]
+        assert not body.get("tools") and "previous_response_id" not in body
+        assert body["model"] == OPENAI.model
+        assert body["store"] is False
+        instructions, goal = body["input"]
+        assert instructions["content"] == "Review only the supplied version."
+        assert goal["role"] == "user"
+        parts = goal["content"]
+        assert [p["text"] for p in parts if p["type"] == "input_text"] == [
+            "Inspect the mounting plate.", "Picture: iso", "Picture: front", "Picture: top",
+            "Picture: section XZ", "Picture: section YZ"]
+        assert [p["image_url"] for p in parts if p["type"] == "input_image"] == [
+            f"data:image/png;base64,{PNG_B64}"] * 5
+        reply_bytes = b"".join(reply(OPENAI, VERDICT).chunks)
+        events = [json.loads(line[6:]) for line in reply_bytes.splitlines()
+                  if line.startswith(b"data: ")]
+        if cut:
+            events[-1]["type"] = "response.incomplete"
+            events[-1]["response"].update(
+                status="incomplete", incomplete_details={"reason": "max_output_tokens"})
+        events[-1]["response"]["usage"]["input_tokens_details"]["cached_tokens"] = 20
+        events[-1]["response"]["usage"]["output_tokens_details"]["reasoning_tokens"] = 15
+        return LlmReply(chunks=[sse(*events, named=True)])
+
+    async def scenario() -> None:
+        async with in_process(llm=llm) as (core, channel):
+            result = await openai_review(core, channel)
+            assert result["finish_reason"] == ("length" if cut else "stop")
+            assert result["text"] == VERDICT
+            assert result["usage"] == {"input_tokens": 100, "cache_read_tokens": 20,
+                                       "cache_write_tokens": 0, "output_tokens": 40}
+            assert len(core.llm_requests) == 1
+            assert not core.tool_calls and not core.violations
 
     asyncio.run(scenario())

@@ -1,0 +1,623 @@
+use super::*;
+
+// Build a compact, engine-shaped model of a measured slider driving a solid.
+fn measured_extent(name: &str, label: &str, mm: f64, parts: &[&str], axis: &str) -> EngineResult {
+    let mut model = tray("dimension", "measured");
+    let mut spec = model.param_specs.remove("width").unwrap();
+    spec.label = label.to_owned();
+    spec.default = mm;
+    model.param_specs.insert(name.to_owned(), spec);
+    model.params = BTreeMap::from([(name.to_owned(), mm)]);
+    let mut row = model.checks.pop().unwrap();
+    for part in parts {
+        row.part = Some((*part).to_owned());
+        row.data = json!({
+            "kind":"requirement","requirement":format!("{part}_{name}"),"requirement_kind":"dimension",
+            "parts":[part],"params":[name],"met":true,"provenance":"measured",
+            "target_sha256":format!("{mm}"),"axis":axis,"value":mm,"value_decimal":mm.to_string(),
+            "tolerance":0.1,"tolerance_decimal":"0.1","actual_decimal":mm.to_string(),
+        });
+        model.checks.push(row.clone());
+    }
+    model
+}
+
+#[test]
+fn a_specific_maker_edit_moves_the_input_and_all_verified_linked_extents_together() {
+    let model = |mm| measured_extent("outer_width", "Outside width", mm, &["box", "lid"], "x");
+    let before = model(90.0);
+    let after = model(100.0);
+    for command in [
+        "Change the width to 120 mm.",
+        "Make it 120mm wide.",
+        "Adjust the outer width to 120 mm.",
+    ] {
+        let turn = DesignTurn::for_maker(command);
+        check(1, &before, &model(120.0), None, Some(&turn)).unwrap();
+    }
+    let text = "Use the width slider to make the box 100 mm wide. The lid should follow. Keep the other sizes.";
+    for msg in [
+        text,
+        "Change the outside width to 100mm.",
+        "Set outer_width to 100 mm",
+        "Make the width 100 mm.",
+        "Set width to 100 mm",
+    ] {
+        let turn = DesignTurn::for_maker(msg);
+        let delta = check(1, &before, &after, None, Some(&turn)).unwrap();
+        let audit = json!(delta);
+        assert_eq!(audit["parameters_mm"]["outer_width"], json!(100.0));
+        assert_eq!(
+            audit["requirements_mm"]["lid_outer_width"]["extent"],
+            json!(100.0)
+        );
+        assert!(check(1, &before, &before, None, Some(&turn)).is_err());
+        let mut stale = after.clone();
+        stale.checks[1] = before.checks[1].clone();
+        assert!(check(1, &before, &stale, None, Some(&turn)).is_err());
+        for (field, value) in [
+            ("actual_decimal", json!("100.11")),
+            ("value_decimal", json!("99.9")),
+            ("axis", json!("z")),
+            ("tolerance_decimal", json!("1.0")),
+            ("parts", json!(["other"])),
+            ("params", json!([])),
+            ("met", json!(false)),
+            ("provenance", json!("guessed")),
+        ] {
+            let mut wrong = after.clone();
+            wrong.checks[0].data[field] = value;
+            assert!(
+                check(1, &before, &wrong, None, Some(&turn)).is_err(),
+                "{field}"
+            );
+        }
+    }
+    for msg in [
+        "Do not make the box 100 mm wide.",
+        "Make the box 100 mm wide?",
+        "If needed, make the box 100 mm wide.",
+        "> Make the box 100 mm wide.",
+        "~~~\nMake the box 100 mm wide.\n~~~",
+        "Example. \"Make the box 100 mm wide.\"",
+        "Make the box 100 mm wide. Make the box 110 mm wide.",
+        "Make the box 100 mm deep.",
+        "Make the tray 100 mm wide.",
+        "Make the box 100 cm wide.",
+        "Keep the existing sizes.",
+    ] {
+        let turn = DesignTurn::for_maker(msg).with_pending(vec![text.to_owned()]);
+        assert!(
+            check(1, &before, &after, None, Some(&turn)).is_err(),
+            "{msg}"
+        );
+    }
+    rejects(&before, &after);
+}
+
+#[test]
+fn an_end_height_correction_cannot_move_the_other_end_or_lower_a_standard() {
+    let model = |mm| {
+        let mut result = measured_extent("high_height", "High end height", mm, &["ramp"], "z");
+        let other = measured_extent("low_height", "Low end height", 2.0, &["ramp"], "z");
+        result.params.extend(other.params);
+        result.param_specs.extend(other.param_specs);
+        result
+    };
+    let turn = DesignTurn::for_maker(
+        "The tall end needs to be 14 mm high instead. Keep the thin end, footprint and straight ramp.",
+    );
+    let before = model(10.0);
+    let mut after = model(14.0);
+    check(1, &before, &after, None, Some(&turn)).unwrap();
+    let ambiguous = DesignTurn::for_maker("Change the height to 14 mm.");
+    assert!(check(1, &before, &after, None, Some(&ambiguous)).is_err());
+    after.params.insert("low_height".into(), 3.0);
+    assert!(check(1, &before, &after, None, Some(&turn)).is_err());
+    let mut standard = model(10.0);
+    standard
+        .param_specs
+        .get_mut("high_height")
+        .unwrap()
+        .provenance = "standard".into();
+    assert!(check(1, &standard, &model(14.0), None, Some(&turn)).is_err());
+}
+
+#[test]
+fn a_radial_clearance_correction_drives_the_diameter_but_cannot_move_the_bore() {
+    let model = |gap: f64| {
+        let mut result = measured_extent(
+            "radial_clearance",
+            "Ring radial clearance",
+            gap,
+            &["ring"],
+            "x",
+        );
+        let shaft = measured_extent("shaft_diameter", "Shaft diameter", 12.0, &["shaft"], "x");
+        result.params.extend(shaft.params);
+        result.param_specs.extend(shaft.param_specs);
+        result.checks[0].data = json!({
+            "kind":"requirement","requirement":"ring_bore","requirement_kind":"through_bore","parts":["ring"],
+            "params":["shaft_diameter","radial_clearance"],"met":true,"provenance":"measured",
+            "target_sha256":format!("{gap}"),"axis":"z","center":[0,0,9],"diameter":12.0+2.0*gap,"length":8,
+            "min_wall":2,"tolerance":0.01,"position_tolerance":0.01,"through":true,"wall_complete":true
+        });
+        result
+    };
+    let turn = DesignTurn::for_maker(
+        "I'd like more room to lift the ring off. Change the radial clearance to 0.6 mm by opening up the ring bore only. Keep the stand and the ring's outside unchanged.",
+    );
+    let old = model(0.3);
+    let new = model(0.6);
+    for command in [
+        "Set the radial clearance to 0.45 mm.",
+        "Adjust the ring radial clearance to 0.45mm.",
+        "Change radial clearance to 0.45 mm by widening the ring bore.",
+    ] {
+        let turn = DesignTurn::for_maker(command);
+        check(1, &old, &model(0.45), None, Some(&turn)).unwrap();
+    }
+    check(1, &old, &new, None, Some(&turn)).unwrap();
+    rejects(&old, &new);
+    for change_data in [
+        json!({"diameter":13.0}),
+        json!({"center":[1,0,9]}),
+        json!({"axis":"x"}),
+        json!({"min_wall":1}),
+        json!({"position_tolerance":0.1}),
+        json!({"length":7}),
+        json!({"wall_complete":false}),
+    ] {
+        assert!(check(1, &old, &change(&new, change_data), None, Some(&turn)).is_err());
+    }
+    let shared = |mut m: EngineResult| {
+        let mut second = m.checks[0].clone();
+        second.part = Some("sleeve".into());
+        second.data["parts"] = json!(["sleeve"]);
+        second.data["requirement"] = json!("sleeve_bore");
+        m.checks.push(second);
+        m
+    };
+    assert!(
+        check(
+            1,
+            &shared(old.clone()),
+            &shared(new.clone()),
+            None,
+            Some(&turn)
+        )
+        .is_err()
+    );
+    let mut unrelated = new;
+    unrelated.params.insert("shaft_diameter".into(), 11.0);
+    assert!(check(1, &old, &unrelated, None, Some(&turn)).is_err());
+}
+
+fn stock(parts: &[&str], minimum: f64, thinnest: f64, linked: bool) -> EngineResult {
+    let mut result = measured_extent("thickness", "Plate thickness", 5.0, parts, "z");
+    for row in &mut result.checks {
+        if !linked {
+            row.data["params"] = json!([]);
+        }
+    }
+    for part in parts {
+        let mut wall = result.checks[0].clone();
+        wall.part = Some((*part).to_owned());
+        wall.data = json!({
+            "kind":"requirement","requirement":format!("{part}_wall"),"requirement_kind":"wall_min",
+            "parts":[part],"params":result.checks[0].data["params"],"met":true,"provenance":"measured",
+            "target_sha256":format!("wall{minimum}"), "value":minimum, "min_wall":minimum,
+            "thinnest":thinnest,"measured":100,"thinnest_at":[9.0,1.0,0.0],
+        });
+        result.checks.push(wall);
+    }
+    result
+}
+
+#[test]
+fn a_local_cut_cannot_lower_a_part_wide_minimum_even_if_the_stock_looks_flat() {
+    for linked in [false, true] {
+        for (msg, parts, mm) in [
+            (
+                "Cut a 1.25 mm deep pocket in the panel.",
+                vec!["panel"],
+                3.75,
+            ),
+            (
+                "Add a circular flat-bottom recess in the top center of both coasters, 55 mm across and 1 mm deep, with straight walls. No other changes.",
+                vec!["coaster_small", "coaster_large"],
+                4.0,
+            ),
+            (
+                "Add a centered 30 by 12 mm label recess, 0.5 mm deep, to the top of the lid. Keep the corners square.",
+                vec!["lid"],
+                4.5,
+            ),
+        ] {
+            let turn = DesignTurn::for_maker(msg);
+            let old = stock(&parts, 5.0, 5.0, linked);
+            // A groove elsewhere or a cut from the wrong side gives the same global minimum.
+            let changed = stock(&parts, mm, mm, linked);
+            let err = check(1, &old, &changed, None, Some(&turn)).unwrap_err();
+            assert!(err.to_string().contains("part-wide minimum"));
+            rejects(&old, &changed);
+            // A shallower cut meeting the actual saved floor needs no permission.
+            let saved = stock(&parts, 2.0, 5.0, linked);
+            let revised = stock(&parts, 2.0, mm, linked);
+            assert!(
+                check(1, &saved, &revised, None, Some(&turn))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_minimum_wall_correction_requires_the_exact_part_value_and_passing_evidence() {
+    let model = |floor, measured| stock(&["top_panel"], floor, measured, true);
+    let old = model(5.0, 5.0);
+    let new = model(3.0, 3.75);
+    let explicit = "Set the minimum wall for the top panel to 3 mm.";
+    for msg in [
+        explicit,
+        "Adjust the minimum wall thickness of top_panel to 3mm.",
+        "Change the top panel minimum wall to 3 mm.",
+    ] {
+        let turn = DesignTurn::for_maker(msg);
+        let delta = check(1, &old, &new, None, Some(&turn)).unwrap();
+        assert_eq!(
+            json!(delta)["requirements_mm"]["top_panel_wall"]["minimum_wall"],
+            json!(3.0)
+        );
+        assert!(check(1, &old, &model(2.99, 3.75), None, Some(&turn)).is_err());
+        assert!(check(1, &old, &model(3.0, 2.9), None, Some(&turn)).is_err());
+        for (field, value) in [
+            ("measured", json!(0)),
+            ("min_wall", json!(2.0)),
+            ("params", json!([])),
+            ("met", json!(false)),
+            ("parts", json!(["base"])),
+            ("provenance", json!("guessed")),
+        ] {
+            let mut changed = new.clone();
+            changed.checks[1].data[field] = value;
+            assert!(
+                check(1, &old, &changed, None, Some(&turn)).is_err(),
+                "{field}"
+            );
+        }
+    }
+    for msg in [
+        "Set the minimum wall for the panel to 3 mm.",
+        "Set the top panel minimum wall to 3 mm?",
+        "Set the minimum wall to 3 mm.",
+        "Do not change the top panel minimum wall to 3 mm.",
+        "Set the minimum wall for the top panel to 3 mm. Set the minimum wall for the top panel to 4 mm.",
+        "> Set the minimum wall for the top panel to 3 mm.",
+        "Keep the other parts unchanged.",
+    ] {
+        let turn = DesignTurn::for_maker(msg).with_pending(vec![explicit.into()]);
+        assert!(check(1, &old, &new, None, Some(&turn)).is_err(), "{msg}");
+    }
+    let turn = DesignTurn::for_maker(explicit);
+    let both = |mm| stock(&["top_panel", "bottom_panel"], mm, mm, true);
+    assert!(check(1, &both(5.0), &both(3.0), None, Some(&turn)).is_err());
+    let mut standard = old.clone();
+    standard.checks[1].data["provenance"] = json!("standard");
+    assert!(check(1, &standard, &new, None, Some(&turn)).is_err());
+    rejects(&old, &new);
+}
+
+#[test]
+fn corrections_preserve_decimal_points_and_reject_conflicting_targets() {
+    let model = |mm| measured_extent("width", "Width", mm, &["plate"], "x");
+    let before = model(10.0);
+    let decimal = DesignTurn::for_maker("Make the plate .5 mm wide.");
+    check(1, &before, &model(0.5), None, Some(&decimal)).unwrap();
+    for message in [
+        "Make the plate .5 mm wide.",
+        "Make the plate -5 mm wide.",
+        "Set width to 5 mm.\nMake it 11 mm wide.",
+    ] {
+        let turn = DesignTurn::for_maker(message);
+        assert!(
+            check(1, &before, &model(5.0), None, Some(&turn)).is_err(),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn an_explicit_height_can_name_an_unlinked_vertical_extent_by_its_saved_feature_or_part() {
+    let model = |part: &str, id: &str, mm: f64, axis: &str| {
+        let mut out = measured_extent("height", "Stock", mm, &[part], axis);
+        out.params.clear();
+        out.param_specs.clear();
+        out.checks[0].data["requirement"] = json!(id);
+        out.checks[0].data["params"] = json!([]);
+        out
+    };
+    for (part, id, request) in [
+        (
+            "wedge",
+            "high_end",
+            "The tall end needs to be 14 mm high instead.",
+        ),
+        ("left_post", "span", "Make the left post 14 mm tall."),
+        ("spacer", "rear_boss", "Set the rear boss height to 14 mm."),
+    ] {
+        let turn = DesignTurn::for_maker(request);
+        let check_edit =
+            |a: &EngineResult, b: &EngineResult| check(1, a, b, None, Some(&turn)).is_ok();
+        let before = model(part, id, 10.0, "z");
+        let after = model(part, id, 14.0, "z");
+        assert!(check_edit(&before, &after), "{request}");
+        assert!(!check_edit(&before, &model(part, id, 15.0, "z")));
+        assert!(!check_edit(
+            &model(part, id, 10.0, "x"),
+            &model(part, id, 14.0, "x")
+        ));
+        assert!(!check_edit(
+            &model(part, id, 10.0, "y"),
+            &model(part, id, 14.0, "y")
+        ));
+        let mut two = before.clone();
+        two.checks
+            .extend(model(part, &format!("{id}_second"), 10.0, "z").checks);
+        let mut both = two.clone();
+        both.checks[0] = after.checks[0].clone();
+        assert!(!check_edit(&two, &both));
+        let mut unverified = after.clone();
+        unverified.checks[0].data["actual_decimal"] = json!("12.5");
+        assert!(!check_edit(&before, &unverified));
+        let mut standard = before.clone();
+        standard.checks[0].data["provenance"] = json!("standard");
+        assert!(!check_edit(&standard, &after));
+        assert!(!check_edit(
+            &model("unrelated", "outer_span", 10.0, "z"),
+            &after
+        ));
+        for message in [
+            "Make it 14 mm tall.",
+            "Set the height to 14 mm.",
+            "Do not change the height to 14 mm.",
+        ] {
+            assert!(
+                check(
+                    1,
+                    &before,
+                    &after,
+                    None,
+                    Some(&DesignTurn::for_maker(message))
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_named_slider_is_scoped_to_the_saved_control_and_all_its_dependents() {
+    let model = |mm| {
+        let mut m = measured_extent(
+            "front_to_back",
+            "Overall depth",
+            mm,
+            &["caddy", "cover"],
+            "y",
+        );
+        let other = measured_extent("inset", "Inset depth", 4.0, &["handle"], "y");
+        m.params.extend(other.params);
+        m.param_specs.extend(other.param_specs);
+        m.checks.extend(other.checks);
+        m
+    };
+    let before = model(68.);
+    let after = model(76.);
+    let command = "Use the depth slider to make the caddy 76 mm deep. Its cover should follow. Keep all other sizes.";
+    let apply = |text: &str, old: &EngineResult, next: &EngineResult| {
+        check(
+            1,
+            old,
+            next,
+            Some("front_to_back"),
+            Some(&DesignTurn::for_maker(text)),
+        )
+    };
+    for text in [
+        command,
+        "Please use the overall depth slider to make the caddy 76mm deep. Keep the handle.",
+        "Use the depth slider to make the caddy 76 mm deep. Do not change anything else.",
+        "Set the overall depth slider to 76 mm.",
+    ] {
+        let audit = json!(apply(text, &before, &after).unwrap());
+        assert_eq!(audit["parameters_mm"], json!({"front_to_back":76.}));
+        assert_eq!(
+            audit["requirements_mm"]["cover_front_to_back"],
+            json!({"extent":76.})
+        );
+    }
+    let mut wrong = after.clone();
+    wrong.checks[1] = before.checks[1].clone();
+    assert!(apply(command, &before, &wrong).is_err());
+    let mut wrong = after.clone();
+    wrong.params.insert("inset".into(), 3.);
+    assert!(apply(command, &before, &wrong).is_err());
+    for text in [
+        "Use the inset depth slider to make the caddy 76 mm deep.",
+        "Use the width slider to make the caddy 76 mm deep.",
+        "Use the depth slider to make the shelf 76 mm deep.",
+        "Use the depth slider to make it 76 mm deep.",
+        "If possible, use the depth slider to make the caddy 76 mm deep.",
+        "Use the depth slider to make the caddy 76 mm deep?",
+        "Do not use the depth slider to make the caddy 76 mm deep.",
+        "For example. Use the depth slider to make the caddy 76 mm deep.",
+        "Use the depth slider to make the caddy 76 mm deep. Cancel that.",
+        "Use the depth slider to make the caddy 76 mm deep. Only if the cover fits.",
+        "Use the depth slider to make the caddy 76 mm deep. Set the depth to 72 mm.",
+    ] {
+        assert!(apply(text, &before, &after).is_err(), "{text}");
+    }
+    let mut no_control = before.clone();
+    no_control.param_specs.clear();
+    no_control.params.clear();
+    no_control.checks[0].data["params"] = json!([]);
+    no_control.checks[0].data["requirement"] = json!("caddy_depth");
+    assert!(Corrections::resolve(&DesignTurn::for_maker(command), &no_control).is_empty());
+}
+
+#[test]
+fn the_saved_maximum_identifies_a_high_end_only_on_the_vertical_axis() {
+    let model = |part: &str, mm: f64, linked: bool| {
+        let mut m = measured_extent("rise", "Rise", mm, &[part], "z");
+        m.checks[0].data["requirement"] = json!(format!("{part}_max_height"));
+        if !linked {
+            m.param_specs.clear();
+            m.params.clear();
+            m.checks[0].data["params"] = json!([]);
+        }
+        m
+    };
+    let text = "The high end needs to be 19 mm high instead. Keep the low end and footprint.";
+    let apply = |msg: &str, old: &EngineResult, new: &EngineResult| {
+        check(1, old, new, None, Some(&DesignTurn::for_maker(msg)))
+    };
+    for linked in [true, false] {
+        let before = model("shoe", 12., linked);
+        let after = model("shoe", 19., linked);
+        apply(text, &before, &after).unwrap();
+        assert!(apply(text, &before, &model("shoe", 18., linked)).is_err());
+        assert!(
+            apply(
+                "The low end needs to be 19 mm high instead.",
+                &before,
+                &after
+            )
+            .is_err()
+        );
+        for msg in [
+            "The high end needs to be at most 19 mm high.",
+            "The high end needs to be 19 mm high or less.",
+            "The high end needs to be under 19 mm high.",
+            "The high end needs to be 19 mm high instead. Only if the base stays stable.",
+        ] {
+            assert!(apply(msg, &before, &after).is_err(), "{msg}");
+        }
+        let limit = |value| {
+            let mut m = model("shoe", value, linked);
+            m.checks[0].data["requirement_kind"] = json!("outer_max");
+            m.checks[0].data["size"] = json!([32, 60, value]);
+            m
+        };
+        assert!(apply(text, &limit(12.), &limit(19.)).is_err());
+        let mut wrong = before.clone();
+        wrong.checks[0].data["axis"] = json!("x");
+        let mut wrong_new = after.clone();
+        wrong_new.checks[0].data["axis"] = json!("x");
+        assert!(apply(text, &wrong, &wrong_new).is_err());
+        let mut ambiguous = before.clone();
+        ambiguous.checks.extend(model("heel", 17., false).checks);
+        let mut revised = after.clone();
+        revised.checks.push(ambiguous.checks[1].clone());
+        assert!(apply(text, &ambiguous, &revised).is_err());
+        apply("Make the shoe high end 19 mm tall.", &ambiguous, &revised).unwrap();
+        let mut no_match = before.clone();
+        no_match.checks[0].data["requirement"] = json!("span");
+        assert!(Corrections::resolve(&DesignTurn::for_maker(text), &no_match).is_empty());
+    }
+}
+
+#[test]
+fn an_explicit_bore_change_uses_only_the_saved_concentric_shaft() {
+    let model = |diameter: f64, linked: bool| {
+        let mut m = measured_extent("bore_dia", "Inner diameter", diameter, &["roller"], "z");
+        m.checks[0].data = json!({
+            "kind":"requirement","requirement":"roller_hole","requirement_kind":"through_bore",
+            "parts":["roller"],"params":["bore_dia"],"met":true,"provenance":"measured",
+            "target_sha256":format!("{diameter}"), "axis":"z", "center":[0,0,6], "measured_center":[0,0,6],
+            "diameter":diameter, "measured_diameter":diameter, "length":12, "through":true,
+            "wall_complete":true, "min_wall":1.5, "tolerance":0.01, "position_tolerance":0.02,
+            "mating_shaft":{"part":"pin", "diameter":8.}
+        });
+        if !linked {
+            m.params.clear();
+            m.param_specs.clear();
+            m.checks[0].data["params"] = json!([]);
+        }
+        for (name, r, inner) in [("roller", 12., diameter / 2.), ("pin", 4., 0.)] {
+            let ends = 2. * std::f64::consts::PI * (r * r - inner * inner);
+            m.parts.push(serde_json::from_value(json!({
+                "name": name, "volume":ends*6., "area":ends+24.*std::f64::consts::PI*(r+inner),
+                "bbox":{"min":[-r,-r,0],"max":[r,r,12]}, "solids":1,"faces":if inner > 0. {4} else {3},
+                "is_valid":true, "is_manifold":true, "color":"#aaaaaa"
+            })).unwrap());
+        }
+        m
+    };
+    let msg = "Change the radial clearance to 0.45 mm by widening the roller bore only. Keep the pin and outer size.";
+    let apply = |text: &str, old: &EngineResult, new: &EngineResult| {
+        check(1, old, new, None, Some(&DesignTurn::for_maker(text)))
+    };
+    for linked in [true, false] {
+        let before = model(8.4, linked);
+        let after = model(8.9, linked);
+        let audit = json!(apply(msg, &before, &after).unwrap());
+        assert_eq!(
+            record(&before, None, None, None)["requirements"][0]["mating_shaft"],
+            json!({"part":"pin","diameter":8.})
+        );
+        assert_eq!(
+            audit["requirements_mm"]["roller_hole"],
+            json!({"bore_diameter":8.9})
+        );
+        assert!(apply(msg, &before, &model(8.45, linked)).is_err());
+        for text in [
+            "Change the radial clearance to 0.45 mm by widening the pin bore.",
+            "Change the diametral clearance to 0.45 mm by widening the roller bore.",
+            "Change the radial clearance to 0.45 mm by widening the roller bore?",
+            "If needed, change the radial clearance to 0.45 mm by widening the roller bore.",
+            "Change the radial clearance to 0.45 mm by decreasing the pin diameter.",
+            "Change the radial clearance to 0.1 mm by widening the roller bore.",
+        ] {
+            assert!(apply(text, &before, &after).is_err(), "{text}");
+        }
+        for bad in [
+            json!({"mating_shaft":null}),
+            json!({"mating_shaft":{"part":"pin","diameter":7.9}}),
+            json!({"mating_shaft":{"part":"roller","diameter":8.}}),
+            json!({"measured_center":[0.001,0,6]}),
+            json!({"measured_diameter":8.7}),
+            json!({"wall_complete":false}),
+        ] {
+            assert!(
+                apply(msg, &change(&before, bad.clone()), &after).is_err(),
+                "{bad}"
+            );
+            assert!(
+                apply(msg, &before, &change(&after, bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
+        for part in 0..2 {
+            let mut changed = after.clone();
+            changed.parts[part].bbox.min[0] -= 1.;
+            assert!(apply(msg, &before, &changed).is_err());
+        }
+        let mut moved = after.clone();
+        moved.checks[0].data["center"] = json!([0.001, 0, 6]);
+        moved.checks[0].data["measured_center"] = json!([0.001, 0, 6]);
+        assert!(apply(msg, &before, &moved).is_err());
+        let mut resized = after.clone();
+        resized.parts[1].volume -= 5.;
+        assert!(apply(msg, &before, &resized).is_err());
+        let duplicate = |mut m: EngineResult| {
+            let mut second = m.checks[0].clone();
+            second.data["requirement"] = json!("other_hole");
+            m.checks.push(second);
+            m
+        };
+        assert!(apply(msg, &duplicate(before.clone()), &duplicate(after.clone())).is_err());
+        rejects(&before, &after);
+    }
+}

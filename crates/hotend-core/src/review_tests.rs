@@ -53,15 +53,20 @@ fn the_instructions_are_pinned() {
         "Accept clearly labeled, plausible estimates",
         "Reserve goal questions for contradictory explicit instructions",
         "At most 8 findings",
+        "Choosing it supplies no physical measurement.",
+        "A single solid contact pose cannot establish sustained transfer.",
         "A purely aesthetic preference is not a defect.",
         "Check that edge rounding preserves working space.",
         "A clear pose cannot establish a clear path",
+        "Investigate a mismatch even when sampled geometry clears.",
+        "A declared limit is not a tested setting.",
+        "never treat missing samples alone as a defect",
     ] {
         assert!(REVIEW_PROMPT.contains(words), "{words}");
     }
 }
 
-const PROMPT_SHA256: &str = "78d4bf879e754e0d1cdaf8c33ec29e22ec40db42d525378508629cbcf30fca2d";
+const PROMPT_SHA256: &str = "2d34527f5c6a60e68d91669867c548d8445978b30a3539fc373d9b2ac1538528";
 
 /// Every kind card Hotend ships is read for its views and look-for lines, and every view it
 /// names is one Hotend can draw; a part of no kind gets the default views and no lines.
@@ -124,6 +129,44 @@ fn the_enclosure_review_lists_the_split_claims() {
     assert!(card_question("holder", "goes_in").is_some());
 }
 
+/// Distinct requirements can describe the same feature. Give the reviewer the
+/// exact IDs that parse_answer accepts, including caveats and assumptions.
+#[test]
+fn reviewer_sees_the_row_ids_even_when_features_repeat() {
+    let result = result();
+    let brief = result.use_brief.as_deref().unwrap();
+    let text = input_text(&result, &[], &[], &[], None);
+    let display = crate::purpose::use_table(brief, &[], &[])
+        .unwrap()
+        .lines()
+        .join("\n");
+    assert!(!display.contains("[row "));
+    for (what, id) in [
+        ("The phone comes out", "comes_out"),
+        ("The lip keeps", "grips"),
+        ("A stiff lip cracks", "caveat:stiff_lip"),
+        ("PLA softens", "caveat:heat_softens"),
+        ("The lip overhangs", "caveat:lip_overhang"),
+    ] {
+        let line = text
+            .lines()
+            .find(|s| s.starts_with(&format!("- \"{what}")))
+            .unwrap();
+        let returned = line
+            .split_once("[row ")
+            .unwrap()
+            .1
+            .strip_suffix(']')
+            .unwrap();
+        let key: String = serde_json::from_str(returned).unwrap();
+        assert_eq!(key, id);
+        let answer = json!({"verdict":"fix","findings":[{"row":key,"kind":"risk","doubt":"Check this row","where":null}]});
+        let read = parse_answer(&answer.to_string(), Some(brief), &views(), 0).unwrap();
+        assert_eq!(read.findings[0].row, id);
+    }
+    assert!(!text.contains("[row \"lip\"]"));
+}
+
 /// The input is what the version is: its use table, the pictures, its card's lines, its
 /// checks and its parameters with the model's words quoted on one line. Nothing else of the
 /// stored result is in it, the scored set's marker least of all.
@@ -135,7 +178,7 @@ fn the_input_is_the_version_alone() {
         text.starts_with("Kind: case. Purpose: \"keeps the phone in\".\n"),
         "{text}"
     );
-    let table = use_table(result.use_brief.as_deref().unwrap(), &[], &[]).unwrap();
+    let table = crate::purpose::use_table(result.use_brief.as_deref().unwrap(), &[], &[]).unwrap();
     for line in table.lines() {
         assert!(text.contains(&line), "{line}");
     }
@@ -149,7 +192,7 @@ fn the_input_is_the_version_alone() {
         "{text}"
     );
     assert!(
-        text.contains("- wall \"Wall 'thick' ness\": 1.6 mm (guessed)\n"),
+        text.contains("- wall \"Wall 'thick' ness\": 1.6 mm (guessed) [active override, script default 2 mm]\n"),
         "{text}"
     );
     assert!(!text.contains(MARKER));
@@ -666,7 +709,7 @@ fn the_doubts_are_shown_quoted_and_counted() {
 #[test]
 fn the_use_line_counts_the_doubts() {
     let brief = contract_brief();
-    let table = use_table(&brief, &[], &[]).unwrap();
+    let table = crate::purpose::use_table(&brief, &[], &[]).unwrap();
     let one = DesignReview::of(
         &record("ok", vec![finding("general", "risk", "x", None)]),
         None,
@@ -845,8 +888,7 @@ fn the_maker_is_heard_in_their_own_words() {
     );
 }
 
-/// The reviewer is the designer's own model until the person chooses another; a local model
-/// cannot be one, and a cloud reviewer may look at a local designer's work.
+/// A local vision reviewer requires an explicit selection, regardless of the designer.
 #[test]
 fn the_reviewer_is_the_designer_until_another_is_chosen() {
     let model = |kind, model: &str| {
@@ -868,10 +910,15 @@ fn the_reviewer_is_the_designer_until_another_is_chosen() {
     settings.review.provider = None;
     assert_eq!(reviewer(&settings), None);
     assert!(settings.validate().is_ok());
-    // A local reviewer is refused, and so is a model's name that is none.
-    settings.review.provider = model(ProviderKind::Ollama, "local");
-    let refused = settings.validate().unwrap_err();
-    assert!(refused.contains("takes pictures"), "{refused}");
+    settings.review.provider = model(ProviderKind::Ollama, "vision");
+    assert!(settings.validate().is_ok());
+    assert_eq!(reviewer(&settings), settings.review.provider.as_ref());
+    settings.provider = model(ProviderKind::Google, "remote");
+    assert_eq!(reviewer(&settings).unwrap().model, "vision");
+    let words = cost_sentence(ProviderKind::Ollama, "vision");
+    assert!(words.contains("Ollama") && !words.contains("paid to"));
+    settings.review.provider = model(ProviderKind::Ollama, "");
+    assert!(settings.validate().is_err());
     settings.review.provider = model(ProviderKind::Google, "");
     let refused = settings.validate().unwrap_err();
     assert!(refused.starts_with("review.provider.model"), "{refused}");
@@ -1162,7 +1209,7 @@ fn a_refused_review_says_what_to_check() {
 fn independent_evidence_distinguishes_a_seated_fit_from_safe_travel() {
     let mut result = result();
     let before = input_text(&result, &[], &[], &[], None);
-    assert!(before.contains("No assembly motion path was sampled."));
+    assert!(before.contains("No separate assembly motion path was sampled."));
     let mut row = result.checks[0].clone();
     row.id = "reference_fit".into();
     row.data = json!({"path_clear":false,"clearance_proven":true,"held":{"bound":{"state":"not_decided"}}});
@@ -1182,6 +1229,440 @@ fn independent_evidence_distinguishes_a_seated_fit_from_safe_travel() {
     assert!(after.contains("translate (0, 0, 45) mm"));
     assert!(after.contains("rotate 90 degrees about axis (0, 1, 0) through (10, 0, 20) mm"));
     assert!(after.contains("- sampled motion:"));
-    assert!(!after.contains("No assembly motion") && !after.contains(MARKER));
+    assert!(!after.contains("No separate assembly motion") && !after.contains(MARKER));
     assert_eq!(evidence_limits(&result).len(), 1);
+}
+
+#[test]
+fn reviewers_get_contact_evidence_on_clear_paths_and_never_the_raw_diagnostic() {
+    let mut saved = result();
+    let mut row = saved.checks[0].clone();
+    row.id = "motion".into();
+    row.status = crate::engine::CheckStatus::Pass;
+    row.message = "Contact simulation (mismatch) on the lid.".into();
+    row.data = json!({"path":"mesh","poses_checked":9,"pairs_checked":9,
+    "mechanism":{"ignored":MARKER},"physics":{
+        "method":"section_contact_v1","status":"mismatch","input_rpm":-120,
+        "input_turns":3.5,"reason":MARKER,"outputs":[{
+            "part":"lid","expected_rpm":60,"simulated_rpm":-5.25,
+            "stalled_fraction":0.3,"relative_error":1.0875,"raw":MARKER
+        }]
+    }});
+    saved.checks.push(row);
+    let text = input_text(&saved, &[], &[], &[], None);
+    assert!(text.contains("9 clear sampled poses"));
+    assert!(text.contains("Contact simulation mismatch at -120.0 rpm input over 3.5 turns."));
+    assert!(text.contains("lid: nominal 60.0 rpm, simulated -5.25 rpm"));
+    assert!(text.contains("relative error 1.0875, stalled fraction 0.3"));
+    assert_eq!(text.matches("Contact simulation (mismatch)").count(), 1);
+    let mut projected = saved.clone();
+    let evidence = &mut projected.checks.last_mut().unwrap().data["physics"];
+    evidence["assumed_speed"] = json!(true);
+    evidence["projected_bevel"] = json!(true);
+    evidence["assumed_coupling"] = json!(true);
+    evidence["solid_contacts"] = json!([{"confirmed":true,"raw":MARKER}]);
+    let limited = input_text(&projected, &[], &[], &[], None);
+    assert!(
+        limited.contains("assumed -120.0 rpm") && limited.contains("Full-rig speed unverified")
+    );
+    assert!(limited.contains("Bevel faces projected") && limited.contains("coupling assumed"));
+    assert!(limited.contains("One solid contact pose") && !limited.contains(MARKER));
+    assert!(!text.contains(MARKER));
+    let mut designer = String::new();
+    crate::gateway::render::check_table(&mut designer, &saved.checks);
+    assert!(designer.contains("Contact simulation (mismatch)"));
+    assert!(!designer.contains(MARKER));
+
+    let mut data = saved.checks.last().unwrap().data["physics"].clone();
+    let mut other = data["outputs"][0].clone();
+    other["part"] = json!("case");
+    other["relative_error"] = json!(0.0);
+    other["simulated_rpm"] = json!(60);
+    other["stalled_fraction"] = json!(0.0);
+    let mut earlier = saved.checks.last().unwrap().clone();
+    earlier.data["physics"]["outputs"] = json!([other]);
+    earlier.data["physics"]["status"] = json!("consistent");
+    earlier.data["path"] = json!("earlier");
+    earlier.message = "Contact simulation (consistent).".into();
+    saved.checks.insert(0, earlier);
+    let packet = input_text(&saved, &[], &[], &[], None);
+    assert!(
+        packet.find("simulation mismatch at").unwrap()
+            < packet.find("simulation consistent at").unwrap()
+    );
+    let mut branched = data.clone();
+    branched["outputs"].as_array_mut().unwrap().insert(0, other);
+    let evidence = evidence::physics_text(&saved, &branched).unwrap();
+    assert!(evidence.find("lid: nominal").unwrap() < evidence.find("case: nominal").unwrap());
+
+    data["status"] = json!("consistent");
+    for (field, value) in [
+        ("part", json!(MARKER)),
+        ("part", json!("absent")),
+        ("stalled_fraction", json!(1.01)),
+        ("relative_error", json!(-1)),
+        ("simulated_rpm", json!(MARKER)),
+    ] {
+        let mut altered = data.clone();
+        altered["outputs"][0][field] = value;
+        assert!(evidence::physics_text(&saved, &altered).is_none());
+    }
+    let duplicate = data["outputs"][0].clone();
+    data["outputs"].as_array_mut().unwrap().push(duplicate);
+    assert!(evidence::physics_text(&saved, &data).is_none());
+    data["status"] = json!("inconclusive");
+    let summary = evidence::physics_text(&saved, &data).unwrap();
+    assert!(summary.contains("inconclusive"));
+    assert!(!summary.contains("rpm") && !summary.contains(MARKER));
+    data["method"] = json!("unknown_method");
+    assert!(evidence::physics_text(&saved, &data).is_none());
+}
+
+#[test]
+fn review_compares_reloaded_stock_and_dimensions_without_assuming_a_block() {
+    let mut r = result();
+    let mut dimension = r.checks[0].clone();
+    dimension.id = "contract".into();
+    dimension.data = json!({"requirement_kind":"dimension","parts":["case"],
+        "axis":"x","value":20,"tolerance":0.1,"note":MARKER});
+    r.checks.push(dimension);
+    let mut row = r.checks[0].clone();
+    row.id = "exported_files".into();
+    row.data = json!({"step":[{"name":"case","size":[21,10,5],"volume":840,
+        "holes":[],"solids":1, "metadata": MARKER}]});
+    let text = input_text(&r, &[], &[], &[], Some(&row));
+    assert!(text.contains("210 mm3 outside the solid (20.0% of its box)"));
+    assert!(text.contains("outside X: STEP 21 mm, declared target 20 +/- 0.1 mm"));
+    assert!(text.contains("Only compare against rectangular stock when the maker describes it."));
+    assert!(!text.contains(MARKER));
+    assert!(REVIEW_PROMPT.contains("Empty bounding-box space alone proves no defect"));
+    row.data["step"][0]["size"] = json!([20.1, 10, 5]);
+    r.checks[1].data["value_decimal"] = json!("19.9996");
+    let text = input_text(&r, &[], &[], &[], Some(&row));
+    assert!(!text.contains("STEP differs"));
+    row.data["step"][0]["size"] = json!([20.101, 10, 5]);
+    assert!(input_text(&r, &[], &[], &[], Some(&row)).contains("STEP differs"));
+    row.data["step"][0]["size"] = json!([0, 12]);
+    let text = input_text(&r, &[], &[], &[], Some(&row));
+    assert!(!text.contains("STEP bounding box") && !text.contains("STEP differs"));
+    assert!(!input_text(&r, &[], &[], &[], None).contains("STEP differs"));
+}
+
+#[test]
+fn reviewer_distinguishes_declared_limits_from_current_and_sampled_values() {
+    let mut saved = result();
+    let original = input_text(&saved, &[], &[], &[], None);
+    assert!(!original.contains("[declared"));
+    assert_eq!(original.matches("[active override").count(), 1);
+    assert!(original.contains("1.6 mm (guessed) [active override, script default 2 mm]"));
+    let wall = saved.param_specs.get_mut("wall").unwrap();
+    wall.min = Some(0.75);
+    wall.max = Some(3.0);
+    saved.param_specs.get_mut("lip").unwrap().min = Some(0.25);
+    let limits = input_text(&saved, &[], &[], &[], None);
+    assert!(limits.contains(
+        "1.6 mm (guessed) [declared min 0.75, max 3] [active override, script default 2 mm]"
+    ));
+    assert!(limits.contains("1.2 mm (measured) [declared min 0.25]"));
+    assert!(!limits.contains("Slider samples on this version"));
+    let lip = saved.param_specs.get_mut("lip").unwrap();
+    lip.min = None;
+    lip.max = Some(2.5);
+    let samples = serde_json::from_value::<Vec<evidence::SampledSetting>>(
+        json!([{"setting":{"wall":1.0},"issue":"built"}]),
+    )
+    .unwrap();
+    let text = input_with_sweep(&saved, &[], &[], &[], None, &samples);
+    assert!(text.contains("1.2 mm (measured) [declared max 2.5]"));
+    assert!(text.contains("1.6 mm (guessed) [declared min 0.75, max 3]"));
+    assert!(text.contains("\"wall\"=1: built"));
+    assert!(!text.contains("\"wall\"=0.75:"));
+    assert!(!text.contains(MARKER));
+    assert!(text.chars().count() <= MAX_INPUT_TEXT);
+}
+
+fn sweep_result(ids: &[&str]) -> EngineResult {
+    let mut saved = result();
+    for id in ids {
+        let mut row = saved.checks[0].clone();
+        row.id = "contract".into();
+        row.status = crate::engine::CheckStatus::Pass;
+        row.data = json!({"kind":"requirement","requirement":id,
+            "requirement_kind":"dimension","met":true});
+        saved.checks.push(row);
+    }
+    saved
+}
+
+#[test]
+fn sweep_failures_are_version_scoped_and_never_forward_model_diagnostics() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("hotend.db")).unwrap();
+    let project = store.create_project("p").unwrap().id;
+    let other = store.create_project("other").unwrap().id;
+    let report: crate::engine::SweepReport = serde_json::from_value(json!({
+        "protocol":0,"builds":4,"truncated":true,"checks":["contract"],
+        "samples":[
+          {"params":{"wall":1.2},"status":"ok","requirements":[
+            {"id":"extent","status":"warn","met":false,"message":MARKER}]},
+          {"params":{"lip":1.0},"status":"check_error","failed":[{"check":"contract","message":MARKER}]},
+          {"params":{"wall":2.0},"status":"not_run","failed":[{"check":"time_limit","message":MARKER}]},
+          {"params":{"wall":99.0},"status":"check_error"},
+          {"params":{"lip":2.0,"wall":1.8},"status":"model_error"}
+        ]
+    })).unwrap();
+    let requested = report
+        .samples
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != 3)
+        .map(|(_, s)| s.params.clone())
+        .collect::<Vec<_>>();
+    let r = sweep_result(&["extent"]);
+    let save = |report: &crate::engine::SweepReport| {
+        record_sweep(&store, &project, 1, "r", &requested, report, &r).unwrap()
+    };
+    let text = || {
+        input_with_sweep(
+            &r,
+            &[],
+            &[],
+            &[],
+            None,
+            &sampled_settings(&store, &project, 1).unwrap(),
+        )
+    };
+    let original = text();
+    save(&report);
+    let now = text();
+    assert_ne!(
+        input_hash(&project, 1, &r, &original),
+        input_hash(&project, 1, &r, &now)
+    );
+    assert!(now.contains("\"wall\"=1.2: contract target unmet"));
+    assert!(now.contains("\"lip\"=1: check failed"));
+    assert!(now.contains("\"lip\"=2, \"wall\"=1.8: build failed"));
+    assert!(!now.contains("\"wall\"=2") && !now.contains("=99") && !now.contains(MARKER));
+    assert!(now.chars().count() <= MAX_INPUT_TEXT);
+    assert!(sampled_settings(&store, &project, 2).unwrap().is_empty());
+    assert!(sampled_settings(&store, &other, 1).unwrap().is_empty());
+    let mut retry = report.clone();
+    retry.samples.truncate(1);
+    retry.samples[0].requirements.clear();
+    save(&retry);
+    assert_eq!(text(), now);
+    let mut retry = report;
+    retry.samples.truncate(1);
+    let target = &mut retry.samples[0].requirements[0];
+    target.met = Some(true);
+    target.status = crate::engine::CheckStatus::Pass;
+    save(&retry);
+    assert!(!text().contains("\"wall\"=1.2: contract target unmet"));
+    assert!(text().contains("\"lip\"=1: check failed"));
+}
+
+#[test]
+fn only_a_complete_passing_sweep_can_clear_an_unmet_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("sweep.db")).unwrap();
+    let project = store.create_project("box").unwrap().id;
+    let saved = sweep_result(&["extent", "depth"]);
+    let observe = |status: &str, requirements: Value| {
+        let report: crate::engine::SweepReport = serde_json::from_value(json!({
+            "protocol":0,"builds":1,"truncated":false,"checks":["contract"],
+            "samples":[{"params":{"wall":2.0},"status":status,"requirements":requirements}]
+        }))
+        .unwrap();
+        let requested = [report.samples[0].params.clone()];
+        record_sweep(&store, &project, 1, "run", &requested, &report, &saved).unwrap();
+        let samples = sampled_settings(&store, &project, 1).unwrap();
+        assert_eq!(samples.len(), 1);
+        assert!(!json!(samples).to_string().contains(MARKER));
+        input_with_sweep(&saved, &[], &[], &[], None, &samples)
+    };
+    let pass = |id: &str| json!({"id":id,"status":"pass","met":true,"message":MARKER});
+    let extent = pass("extent");
+    let depth = pass("depth");
+    let missing = json!([extent]);
+    assert!(observe("ok", missing.clone()).contains("contract incomplete or conditional"));
+    let failed = observe(
+        "check_error",
+        json!([extent,
+        {"id":"depth","status":"fail","met":false,"message":MARKER}]),
+    );
+    assert!(failed.contains("\"wall\"=2: contract target unmet"));
+    for retest in [
+        missing,
+        json!([extent, extent]),
+        json!([extent, pass(MARKER)]),
+        json!([extent, depth, depth]),
+        json!([extent, {"id":"depth","status":"pass","met":true,
+                        "not_checkable":true,"message":MARKER}]),
+    ] {
+        assert_eq!(observe("ok", retest), failed);
+    }
+    for status in ["model_error", "check_error"] {
+        assert_eq!(observe(status, json!([])), failed);
+        assert_eq!(observe("ok", json!([])), failed);
+    }
+    let resolved = observe("ok", json!([depth, extent]));
+    assert!(resolved.contains("\"wall\"=2: built, sampled requirements met"));
+    assert!(!resolved.contains("contract target unmet"));
+}
+
+#[test]
+fn review_keeps_measured_drive_and_thread_results_even_when_checks_pass() {
+    let mut r = result();
+    let mut row = r.checks[0].clone();
+    row.id = "contract".to_owned();
+    row.message = MARKER.to_owned();
+    row.status = crate::engine::CheckStatus::Pass;
+    row.data = json!({"requirement_kind":"d_shaft","requirement":"socket","axis":"x",
+        "min_gap_mm":0.12,"play_negative_deg":1.3,"play_positive_deg":2.1,"note":MARKER});
+    r.checks.push(row.clone());
+    row.data = json!({"requirement_kind":"thread_pair","requirement":"spindle","axis":MARKER,
+        "hand":"left","starts":2,"lead_mm":3.0,"length":6.0,"pitch":1.5,"poses":9,"travel_mm":3,"min_engagement_mm":0.5,
+        "min_gap_mm":MARKER,"rotation_deg":-360});
+    r.checks.push(row);
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(text.contains("d_shaft \"socket\" (Pass): axis=x, min_gap_mm=0.12"));
+    assert!(text.contains("play_negative_deg=1.3, play_positive_deg=2.1"));
+    assert!(text.contains("thread_pair \"spindle\" (Pass): hand=left, starts=2, lead_mm=3"));
+    assert!(text.contains("travel_mm=3, rotation_deg=-360"));
+    assert!(text.contains("min_radial_engagement_mm=0.5"));
+    assert!(text.contains("declared_axial_check_span_mm=6, declared_pitch_mm=1.5"));
+    assert!(!text.contains("min_engagement_mm="));
+    assert!(text.contains("Sampling cannot establish continuous motion"));
+    assert!(!text.contains(MARKER));
+}
+
+/// Large assemblies can have more transforms than the entire review budget.
+#[test]
+fn a_long_assembly_keeps_late_failures_and_independent_evidence() {
+    use crate::engine::CheckStatus;
+    let mut r = result();
+    let mut row = r.checks[0].clone();
+    row.status = CheckStatus::Pass;
+    row.message = "Long successful check. ".repeat(25);
+    let moves: Vec<_> = (0..8)
+        .map(|i| {
+            json!({
+                "part":format!("roller_{i}"),"translate":[10.423,1.72,3.4574],
+                "rotate":{"axis":[0,1,0],"origin":[1.25,5.5,2.59],"degrees":180.03}
+            })
+        })
+        .collect();
+    for i in 0..8 {
+        row.id = "motion".into();
+        row.data = json!({"path":format!("travel_{i}"),"poses_checked":33,
+            "pairs_checked":66,"moves":moves,"mechanism":{"ignored":MARKER}});
+        r.checks.push(row.clone());
+        row.id = "design_laws".into();
+        row.data = json!({});
+        r.checks.push(row.clone());
+        row.id = "contract".into();
+        row.data = json!({"requirement_kind":"thread_pair","requirement":format!("bolt_{i}"),
+            "min_gap_mm":0.2,"poses":12,"max_pose_min_gap_mm":0.3,"starts":2,
+            "travel_mm":40,"rotation_deg":720,"lead_mm":20,"min_engagement_mm":1.25});
+        r.checks.push(row.clone());
+    }
+    row.status = CheckStatus::Fail;
+    row.data["requirement"] = json!("final_thread");
+    row.data["min_gap_mm"] = json!(-0.12);
+    row.message = "Thread flanks interfere.".into();
+    r.checks.push(row.clone());
+    row.id = "motion".into();
+    row.data = json!({"path":"return","poses_checked":8,"continuous":true});
+    row.message = "The slider collides on return.".into();
+    r.checks.push(row);
+    let mut files = bore_row(
+        vec![
+            json!({"diameter":4,"length":8,
+        "center":[3,4,5],"axis":[0,0,1],"through":true});
+            12
+        ],
+        0,
+    );
+    let mut part = files.data["step"][0].clone();
+    for i in 0..19 {
+        part["name"] = json!(format!("roller_{i}"));
+        files.data["step"]
+            .as_array_mut()
+            .unwrap()
+            .push(part.clone());
+    }
+    let asked = vec![format!("\"Drive assembly {}\"", "形".repeat(3960))];
+    let text = input_text(&r, &[], &[], &asked, Some(&files));
+    assert!(text.chars().count() <= MAX_INPUT_TEXT);
+    for expected in [
+        asked[0].as_str(),
+        "thread_pair \"final_thread\" (Fail)",
+        "min_gap_mm=-0.12",
+        "Rigid path \"return\" (Fail): full travel was not verified.",
+        "(5 more motion paths omitted)",
+        "Pictures: iso",
+        FILES_HEADING,
+        "checks: 2 fail",
+        "Thread flanks interfere.",
+        "The slider collides on return.",
+        "center (3, 4, 5)",
+        "Parameters:",
+        "more lines omitted",
+    ] {
+        assert!(text.contains(expected), "missing {expected}");
+    }
+    assert!(!text.contains("Rigid path \"return\": continuous"));
+    assert!(!text.contains(MARKER));
+}
+
+#[test]
+fn successful_and_partial_slider_samples_show_known_part_sizes_without_losing_failures() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("evidence.db")).unwrap();
+    let project = store.create_project("box").unwrap().id;
+    let mut saved = sweep_result(&["extent"]);
+    let spec = saved.param_specs.remove("wall").unwrap();
+    saved.param_specs.insert("width".into(), spec);
+    let report:crate::engine::SweepReport = serde_json::from_value(json!({
+        "protocol":0,"builds":3,"truncated":false,"checks":["contract"],
+        "samples":[
+            {"params":{"width":25.0},"status":"ok","parts":{"case":[25,50,25],"lid":[25,50,3],"unknown_slider_part":[7,8,9]},
+              "requirements":[{"id":"extent","status":"warn","met":null,"not_checkable":true,"message":MARKER}]},
+            {"params":{"width":90.0},"status":"ok","parts":{"case":[90,50,25],"lid":[90,50,3]},
+              "requirements":[{"id":"extent","status":"pass","met":true,"message":MARKER}]},
+            {"params":{"width":220.0},"status":"check_error","failed":[{"check":"fit","message":MARKER}]}
+        ]
+    })).unwrap();
+    let save = |report: &crate::engine::SweepReport| {
+        let requested = report
+            .samples
+            .iter()
+            .map(|s| s.params.clone())
+            .collect::<Vec<_>>();
+        record_sweep(&store, &project, 1, "run", &requested, report, &saved).unwrap()
+    };
+    save(&report);
+    let samples = sampled_settings(&store, &project, 1).unwrap();
+    let text = input_with_sweep(&saved, &[], &[], &[], None, &samples);
+    assert!(text.contains("\"width\"=25: built, contract incomplete or conditional; \"case\" 25 x 50 x 25 mm; \"lid\" 25 x 50 x 3 mm"));
+    assert!(text.contains("\"width\"=90: built, sampled requirements met"));
+    assert!(text.find("\"width\"=220: check failed").unwrap() < text.find("\"width\"=90").unwrap());
+    for untrusted in [MARKER, "unknown_slider_part"] {
+        assert!(!text.contains(untrusted) && !json!(samples).to_string().contains(untrusted));
+    }
+    let mut many = report.clone();
+    many.samples = (100..116)
+        .map(|n| {
+            let mut row = report.samples[1].clone();
+            row.params.insert("width".into(), f64::from(n));
+            row
+        })
+        .collect();
+    save(&many);
+    let current = sampled_settings(&store, &project, 1).unwrap();
+    assert_eq!(current.len(), crate::engine::MAX_SWEEP_SETTINGS);
+    assert!(
+        input_with_sweep(&saved, &[], &[], &[], None, &current)
+            .contains("\"width\"=220: check failed")
+    );
 }

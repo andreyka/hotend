@@ -9,6 +9,10 @@ def inward_cylinder(face):
     A curved wall alone is only a candidate. A slot end has the same surface.
     The caller must check how much of the bore remains and what blocks it.
     """
+    return _cylindrical_face(face, inward=True)
+
+
+def _cylindrical_face(face, *, inward):
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.GeomAbs import GeomAbs_Cylinder
     from OCP.TopAbs import TopAbs_REVERSED
@@ -19,7 +23,38 @@ def inward_cylinder(face):
     cylinder = surface.Cylinder()
     # The normal of a cylinder points away from its axis. A hole reverses it.
     # A left-handed axis system reverses it a second time.
-    inward = face.wrapped.Orientation() == TopAbs_REVERSED
+    concave = face.wrapped.Orientation() == TopAbs_REVERSED
     if not cylinder.Position().Direct():
-        inward = not inward
-    return (surface, cylinder) if inward else None
+        concave = not concave
+    return (surface, cylinder) if concave == inward else None
+
+
+def full_journals(shape):
+    """Complete exterior axial cylinder faces, in assembly coordinates.
+
+    The extrema of the parameter range alone cannot rule out a flat,
+    keyway or cross-hole. Require the entire lateral surface area as well.
+    A split face is inconclusive, which is safe for optional edit evidence.
+    """
+    import math
+
+    if len(shape.solids()) != 1 or not shape.is_valid:
+        return
+    for face in shape.faces():
+        pair = _cylindrical_face(face, inward=False)
+        if pair is None:
+            continue
+        surface, cylinder = pair
+        direction = cylinder.Axis().Direction().Coord()
+        axis = max(range(3), key=lambda i: abs(direction[i]))
+        if any(abs(v) > 1e-10 for i, v in enumerate(direction) if i != axis):
+            continue
+        if not math.isclose(surface.LastUParameter() - surface.FirstUParameter(), math.tau):
+            continue
+        height = surface.LastVParameter() - surface.FirstVParameter()
+        if not math.isclose(face.area, math.tau * cylinder.Radius() * height):
+            continue
+        origin = cylinder.Location().Coord()
+        a, b = (origin[axis] + v * direction[axis] for v in
+                (surface.FirstVParameter(), surface.LastVParameter()))
+        yield axis, origin, 2 * cylinder.Radius(), min(a, b), max(a, b)
