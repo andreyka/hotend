@@ -29,7 +29,7 @@ async function check(browser, [width, height]) {
     await page.goto(origin + '/');
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     assert.equal(await page.locator('h1:visible').count(), 1, 'Expected one visible h1');
-    for (const path of ['/releases/tag/v0.1.2', '/blob/v0.1.2/docs/INSTALL.md']) {
+    for (const path of ['/releases/tag/v0.1.3', '/blob/v0.1.3/docs/INSTALL.md']) {
       assert.ok(await page.locator(`a[href="${repo}${path}"]:visible`).count(), 'Missing visible ' + path);
     }
     await page.keyboard.press('Tab');
