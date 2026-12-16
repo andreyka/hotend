@@ -87,17 +87,40 @@ class _Section:
         return min(radii)
 
 
-def _plug_overlap(shape, req, angle):
+def _plug_overlap(shape, req, angle, extension=0.0):
     from build123d import Plane, Solid
 
     r = req.diameter / 2
     u, v, w = _frame(req.axis, angle)
-    base = tuple(p - req.length * d / 2 for p, d in zip(req.center, w, strict=True))
+    length = req.length + abs(extension)
+    start = min(0.0, extension) - req.length / 2
+    base = tuple(p + start * d for p, d in zip(req.center, w, strict=True))
     corner = tuple(p - r * (x + y) for p, x, y in zip(base, u, v, strict=True))
-    plug = Solid.make_cylinder(r, req.length, Plane(base, x_dir=u, z_dir=w))
-    clip = Solid.make_box(r + req.flat, 2 * r, req.length, Plane(corner, x_dir=u, z_dir=w))
+    plug = Solid.make_cylinder(r, length, Plane(base, x_dir=u, z_dir=w))
+    clip = Solid.make_box(r + req.flat, 2 * r, length, Plane(corner, x_dir=u, z_dir=w))
     shaft, = boolean_solids(plug, clip, common=True)
-    return sum(s.volume for s in boolean_solids(shaft, shape, common=True))
+    volumes = [s.volume for s in boolean_solids(shaft, shape, common=True)]
+    if any(not math.isfinite(v) or v < 0 for v in volumes):
+        raise ValueError("invalid D plug overlap")
+    return math.fsum(volumes)
+
+
+def _entry(section, req, angle, data):
+    """The swept volume for straight entry is the same D plug extended to the outside."""
+    # The bounding-box diagonal plus 1 mm reaches beyond either end of the host.
+    # Keep the flat fixed. A captive insert can fit without an axial entry path.
+    try:
+        positive = _plug_overlap(section.shape, req, angle, section.span) <= 1e-6
+        negative = _plug_overlap(section.shape, req, angle, -section.span) <= 1e-6
+    except Exception:  # noqa: BLE001 - optional CAD evidence cannot change the seated fit
+        return ""
+    data.update(entry_positive_clear=positive, entry_negative_clear=negative)
+    if not positive and not negative:
+        return f". {req.part} blocks straight D-shaft entry from both ends"
+    if positive != negative:
+        side = "+" if positive else "-"
+        return f". Straight D-shaft entry into {req.part} clears only from the {side}{req.axis.upper()} side"
+    return ""
 
 
 def _drive_points(section, angle, radius, flat):
@@ -152,9 +175,10 @@ def d_shaft(env, req):
     data.update(play_negative_deg=play[0], play_positive_deg=play[1])
     ok = (low >= req.min_gap - _EPS and high <= req.max_gap + _EPS
           and max(play) <= req.max_play_deg + 0.002)
+    entry = _entry(section, req, angle, data)
     return ok, (f"sampled D profile gaps {low:.4g}–{high:.4g} mm "
                 f"(target {req.min_gap:g}–{req.max_gap:g}), centered play "
-                f"−{play[0]:.3f}°/+{play[1]:.3f}° (limit {req.max_play_deg:g}° each way)"), data
+                f"−{play[0]:.3f}°/+{play[1]:.3f}° (limit {req.max_play_deg:g}° each way){entry}"), data
 
 
 def _thread_error(rows, starts, step):

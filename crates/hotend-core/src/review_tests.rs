@@ -40,6 +40,7 @@ fn views() -> Vec<String> {
 /// The instructions are one fixed text: a change to them is a change of this test.
 #[test]
 fn the_instructions_are_pinned() {
+    assert!(REVIEW_PROMPT.chars().count() <= 8_000, "worker input limit");
     assert_eq!(
         crate::util::sha256_hex(REVIEW_PROMPT.as_bytes()),
         PROMPT_SHA256,
@@ -61,6 +62,7 @@ fn the_instructions_are_pinned() {
         "Investigate a mismatch even when sampled geometry clears.",
         "A declared limit is not a tested setting.",
         "Missing evidence alone warrants no repair.",
+        "Identify a plausible wrong design that would pass the reported checks.",
         "propose a concrete change that preserves the requested function",
         "never treat missing samples alone as a defect",
     ] {
@@ -68,7 +70,7 @@ fn the_instructions_are_pinned() {
     }
 }
 
-const PROMPT_SHA256: &str = "298478d9cffe7e23f886e6c05b4e677e695ac186d968837ce87a2ae249f73438";
+const PROMPT_SHA256: &str = "cec08a35b552d6e0f2935bd9d6c6426d3fef0f19d6b0fac2a9900ba12afdd5f6";
 
 /// Every kind card Hotend ships is read for its views and look-for lines, and every view it
 /// names is one Hotend can draw; a part of no kind gets the default views and no lines.
@@ -1236,6 +1238,67 @@ fn independent_evidence_distinguishes_a_seated_fit_from_safe_travel() {
 }
 
 #[test]
+fn an_obstacle_beyond_declared_travel_keeps_the_verified_path_and_section_speed() {
+    let mut saved = result();
+    let mut row = saved.checks[0].clone();
+    row.id = "motion".into();
+    row.message = "Check clearance for continuous rotation.".into();
+    row.data = json!({
+        "path":"spin","steps":8,"samples":9,"poses_checked":9,"pairs_per_pose":1,"pairs_checked":9,
+        "physics":{"method":"section_contact_v1","status":"consistent","input_rpm":-120,
+            "input_turns":2,"outputs":[{"part":"lid","expected_rpm":60,"simulated_rpm":59.5,
+                "stalled_fraction":0.0,"relative_error":0.008}],
+            "turn_probe":{"method":"fixed_obstacle_v1","status":"collision","pairs_checked":4,
+                "solid_intersections":2,"parts":["lid","case"],"input_deg":-90,
+                "part_deg":44.5,"volume_mm3":0.025,"raw":MARKER}}
+    });
+    assert!(measured_travel(&row));
+    saved.checks.push(row.clone());
+    let text = input_text(&saved, &[], &[], &[], None);
+    assert!(text.contains("9 clear sampled poses, 9 pair tests"));
+    assert!(text.contains("simulated 59.5 rpm"));
+    let line = "Beyond declared travel at -90 deg input, lid rotated 44.5 deg overlaps fixed case by 0.025 mm3.";
+    assert_eq!(text.matches(line).count(), 1);
+    assert!(!text.contains(MARKER));
+    let mut designer = String::new();
+    crate::gateway::render::check_table(&mut designer, &saved.checks);
+    assert!(designer.contains(line) && !designer.contains(MARKER));
+
+    for field in [
+        "samples",
+        "poses_checked",
+        "pairs_checked",
+        "pairs_per_pose",
+    ] {
+        let mut short = row.clone();
+        short.data[field] = json!(0);
+        assert!(!measured_travel(&short));
+    }
+    for (field, value) in [
+        ("status", json!("sampled")),
+        ("status", json!("incomplete")),
+        ("method", json!("other")),
+        ("parts", json!(["lid", MARKER])),
+        ("parts", json!(["case", "case"])),
+        ("volume_mm3", json!(0.001)),
+        ("part_deg", json!(MARKER)),
+        ("pairs_checked", json!(25)),
+        ("solid_intersections", json!(5)),
+    ] {
+        let mut bad = row.clone();
+        bad.data["physics"]["turn_probe"][field] = value;
+        assert!(!measured_travel(&bad), "{field}");
+        let mut text = String::new();
+        crate::gateway::render::check_table(&mut text, &[bad]);
+        assert!(!text.contains("Solid probe") && !text.contains(MARKER));
+    }
+    saved.checks.last_mut().unwrap().data["physics"]["turn_probe"]["parts"] =
+        json!(["lid", "nonexistent"]);
+    let text = input_text(&saved, &[], &[], &[], None);
+    assert!(!text.contains("nonexistent") && !text.contains("Solid probe"));
+}
+
+#[test]
 fn reviewers_get_contact_evidence_on_clear_paths_and_never_the_raw_diagnostic() {
     let mut saved = result();
     let mut row = saved.checks[0].clone();
@@ -1510,6 +1573,45 @@ fn only_a_complete_passing_sweep_can_clear_an_unmet_target() {
     let resolved = observe("ok", json!([depth, extent]));
     assert!(resolved.contains("\"wall\"=2: built, sampled requirements met"));
     assert!(!resolved.contains("contract target unmet"));
+}
+
+#[test]
+fn seated_fit_keeps_the_nominal_plug_and_reports_entry_evidence_only_when_measured() {
+    let mut r = result();
+    let mut row = r.checks[0].clone();
+    row.id = "contract".to_owned();
+    row.status = crate::engine::CheckStatus::Pass;
+    row.data = json!({"requirement_kind":"d_shaft","requirement":"socket","axis":"x",
+        "parts":["lid"],"center":[5.25,0,-3],"diameter":5.0,"flat":1.9,"length":7,
+        "flat_angle_deg":25,"max_play_deg":9,"min_gap":0.05,"max_gap":0.2,"min_gap_mm":0.12,
+        "entry_negative_clear":false,"entry_positive_clear":true,"note":MARKER});
+    r.checks = vec![row];
+    let text = input_text(&r, &[], &[], &[], None);
+    for fact in [
+        "host=lid",
+        "straight entry through host only from -x blocked / +x clear",
+        "declared_center_mm=[5.25,0,-3]",
+        "declared_plug_diameter_mm=5",
+        "declared_axis_to_flat_mm=1.9",
+        "declared_span_mm=7",
+        "declared_min_gap_mm=0.05",
+        "declared_max_gap_mm=0.2",
+        "declared_max_play_deg=9",
+        "declared_flat_angle_deg=25",
+    ] {
+        assert!(text.contains(fact), "missing {fact}: {text}");
+    }
+    assert!(!text.contains(MARKER));
+    let data = &mut r.checks[0].data;
+    data["entry_positive_clear"] = json!("false");
+    data["parts"] = json!([MARKER]);
+    data["diameter"] = json!(MARKER);
+    data["center"] = json!([0, 0, MARKER]);
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(!text.contains("straight entry"));
+    assert!(!text.contains("declared_center_mm"));
+    assert!(!text.contains("declared_plug_diameter_mm"));
+    assert!(!text.contains(MARKER));
 }
 
 #[test]
@@ -1796,4 +1898,139 @@ fn skipped_fit_detection_has_no_close_face_witness() {
     r.checks[0].status = crate::engine::CheckStatus::Warn;
     r.checks[0].data = json!({"kind":"undeclared","parts":["case","lid"],"gap":0.25});
     assert!(evidence_limits(&r)[0].contains("if they are meant to mate"));
+}
+
+fn local_probe(id: &str, kind: &str, fields: Value) -> CheckResult {
+    let mut data = json!({"kind":"requirement", "requirement":id, "requirement_kind":kind,
+        "parts":["case"],"met":true,"note":MARKER,"question":{"text":MARKER}});
+    data.as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    serde_json::from_value(json!({"id":"contract", "status":"pass", "severity":"error",
+        "message":MARKER, "part":"case", "data":data}))
+    .unwrap()
+}
+
+#[test]
+fn a_world_limit_preserves_sign_and_does_not_masquerade_as_a_length() {
+    let mut r = result();
+    r.checks = vec![local_probe(
+        "datum",
+        "position",
+        json!({"axis":"y","bound":"min",
+        "actual":-40.0, "value":-40.05, "tolerance":0.1}),
+    )];
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(
+        text.contains("y min measured -40 mm, target -40.05 +/- 0.1 mm"),
+        "{text}"
+    );
+    r.checks[0].data["bound"] = json!(MARKER);
+    assert!(!input_text(&r, &[], &[], &[], None).contains(MARKER));
+}
+
+#[test]
+fn position_evidence_resolves_small_tolerances_without_copying_free_text() {
+    let mut r = result();
+    r.checks = vec![local_probe(
+        "datum",
+        "position",
+        json!({"axis":"z","bound":"min","actual":-1.0,"value":-1.0,"tolerance":0.,
+               "actual_decimal":"-1.000011","value_decimal":"-1.00001","tolerance_decimal":"1e-5"}),
+    )];
+    let wanted = "z min measured -1.000011 mm, target -1.00001 +/- 0.00001 mm";
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(text.contains(wanted), "{text}");
+    for value in ["NaN", "inf", "1.5", "0", "-1e-5", MARKER] {
+        r.checks[0].data["tolerance_decimal"] = json!(value);
+        let text = input_text(&r, &[], &[], &[], None);
+        assert!(!text.contains("z min measured") && !text.contains(MARKER));
+    }
+}
+
+#[test]
+fn local_probes_distinguish_tested_space_from_the_requested_opening() {
+    let mut r = result();
+    r.checks = vec![
+        local_probe(
+            "access",
+            "keepout_box",
+            json!({"size":[6,9,3], "center":[12,-40,7], "intrusion_mm3":0}),
+        ),
+        local_probe(
+            "room",
+            "cavity_min",
+            json!({"size":[30,60,6], "center":[99,99,99]}),
+        ),
+        local_probe(
+            "seat",
+            "cylinder_min",
+            json!({"axis":"+z","diameter":11,"depth":2.5,"center":[1,22,4]}),
+        ),
+        local_probe(
+            "mount",
+            "through_bore",
+            json!({"axis":"y","through":true,"wall_complete":true,
+            "measured_center":[10.01,38,6],"measured_diameter":4.48,"diameter":4.5,
+            "min_wall":1.1, "length":4}),
+        ),
+    ];
+    let asked = vec!["\"Leave a 12 mm wide opening in the lid\"".to_owned()];
+    let before = input_text(&r, &[], &[], &asked, None);
+    for expected in [
+        &asked[0][..],
+        "named part only",
+        "\"case\" bounds (-10, -40, 0) to (30, 40, 12)",
+        "\"access\" (Pass): clear box 6 x 9 x 3 centered at (12, -40, 7)",
+        "box 30 x 60 x 6 fits somewhere within bounds. Position and entry untested",
+        "cylinder diameter 11, depth 2.5, floor center (1, 22, 4), entry from +Z",
+        "y through bore measured diameter 4.48, wall >= 1.1 over run 4 centered at (10.01, 38, 6)",
+    ] {
+        assert!(before.contains(expected), "{expected} missing in {before}");
+    }
+    assert!(!before.contains(MARKER) && !before.contains("99, 99, 99"));
+    r.checks[0].data["center"][1] = json!(40);
+    let after = input_text(&r, &[], &[], &asked, None);
+    assert_ne!(
+        input_hash("p", 1, &r, &before),
+        input_hash("p", 1, &r, &after)
+    );
+}
+
+#[test]
+fn local_probes_require_consistent_measurements_and_a_known_host() {
+    let mut r = result();
+    let probe = local_probe(
+        "slot",
+        "keepout_box",
+        json!({"size":[3,4,5], "center":[0,0,1], "intrusion_mm3":0}),
+    );
+    for (key, value) in [
+        ("parts", json!(["lid"])),
+        ("parts", json!(["case", "lid"])),
+        ("center", json!([1, 2, MARKER])),
+        ("size", json!([1, 0, 3])),
+        ("requirement", json!(MARKER)),
+        ("not_checkable", json!(true)),
+        ("could_not_run", json!(true)),
+        ("met", Value::Null),
+        ("intrusion_mm3", json!(3)),
+    ] {
+        r.checks = vec![probe.clone()];
+        r.checks[0].data[key] = value;
+        assert!(probes::text(&r).is_empty(), "{key}");
+    }
+    r.checks = vec![probe.clone()];
+    r.checks[0].part = Some("unknown".into());
+    r.checks[0].data["parts"] = json!(["unknown"]);
+    assert!(probes::text(&r).is_empty());
+    r.checks = vec![probe; 120];
+    let text = probes::text(&r);
+    assert!(text.chars().count() <= 1400);
+    assert!(text.ends_with("more lines omitted)\n"));
+    assert!(
+        text.lines()
+            .filter(|line| line.contains("slot"))
+            .all(|line| line.ends_with("(0, 0, 1)."))
+    );
 }

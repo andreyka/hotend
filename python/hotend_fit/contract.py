@@ -257,6 +257,34 @@ class Dimension(_Requirement):
         return f"{self.name} of '{self.part}' ({self.value:g} mm)"
 
 
+class Position(_Requirement):
+    """Check a signed coordinate of the finished part in the assembled model frame.
+
+    Set kind to `position`, axis to x, y or z and bound to min or max. The lowest
+    or highest coordinate on the whole named part must equal value within tolerance
+    (default 0.1 mm). Zero and negative coordinates are valid. Use `dimension` for
+    the total extent. Neither check locates a feature inside the part.
+    """
+
+    kind: Literal["position"]
+    part: Name
+    axis: Literal["x", "y", "z"]
+    bound: Literal["min", "max"]
+    value: StrictFloat
+    tolerance: StrictFloat = Field(default=0.1, gt=0)
+
+    def parts_named(self) -> tuple[str, ...]:
+        return (self.part,)
+
+    @property
+    def coordinate_label(self) -> str:
+        side = "minimum" if self.bound == "min" else "maximum"
+        return f"{side} {self.axis.upper()} coordinate"
+
+    def subject(self) -> str:
+        return f"the {self.coordinate_label} of '{self.part}' ({self.value:g} mm)"
+
+
 class Fit(_Requirement):
     """Two parts mate through a feature card with a named fit class."""
 
@@ -436,7 +464,9 @@ class DShaft(_RadialFit):
     Positive angles follow the right-hand rule about the positive axis.
     min_gap and max_gap bound the offset of the sampled wall from the nominal
     arc and flat. max_play_deg limits centered free rotation to either side.
-    Exclude chamfers. This checks rigid geometry, without predicting torque.
+    Exclude chamfers. The seated fit is separate from straight entry into this
+    host from either end, which is reported when measurable. Check clearance
+    past other parts separately. This tests rigid geometry, without predicting torque.
 
         {"id":"drive","kind":"d_shaft","part":"gear","center":[0,0,4],
          "axis":"z","diameter":4,"flat":1.5,"length":8,"min_gap":0.02,
@@ -502,8 +532,8 @@ class ThreadPair(_RadialFit):
 
 
 Requirement = Annotated[
-    CavityMin | CylinderMin | ThroughBore | KeepoutBox | OuterMax | WallMin | Dimension | Fit
-    | ReferenceFit | Standoff | HeatLimit | Stability | DShaft | ThreadPair,
+    CavityMin | CylinderMin | ThroughBore | KeepoutBox | OuterMax | WallMin | Dimension | Position
+    | Fit | ReferenceFit | Standoff | HeatLimit | Stability | DShaft | ThreadPair,
     Field(discriminator="kind")
 ]
 

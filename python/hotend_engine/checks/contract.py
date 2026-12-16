@@ -31,6 +31,7 @@ requirement becomes one result with the id `contract` and `data.kind` = `require
   face of a proud feature of a component) after that travel.
 - `dimension`: the total extent on one world axis. A name alone has no measurement location;
   it is reported as not checkable, so nobody reads it as checked.
+- `position`: the lowest or highest signed coordinate on one assembled model axis.
 
 Outcome: `pass` when the requirement is met; `fail` when it is not. A requirement Hotend
 cannot evaluate (a `dimension`, a kind this check has no measurement for, a part without a
@@ -901,6 +902,23 @@ def _dimension(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
                   "so"), {"value": requirement.value, "tolerance": requirement.tolerance}
 
 
+def _position(env: CheckEnv, requirement) -> tuple[bool, str, dict]:
+    box = _part(env, requirement.part).shape.bounding_box(optimal=True)
+    point = box.min if requirement.bound == "min" else box.max
+    actual = float(tuple(point)["xyz".index(requirement.axis)])
+    value, tolerance = requirement.value, requirement.tolerance
+    delta = actual - value
+    if not math.isfinite(delta):
+        raise ValueError("non-finite part coordinate")
+    data = {"axis": requirement.axis, "bound": requirement.bound, "value": value,
+            "tolerance": tolerance, "actual": actual, "error_mm": delta,
+            "value_decimal": str(value), "tolerance_decimal": str(tolerance),
+            "actual_decimal": str(actual)}
+    text = (f"'{requirement.part}' {requirement.coordinate_label} is {actual:.10g} mm, "
+            f"target {value:g} +/- {tolerance:g} mm")
+    return value - tolerance <= actual <= value + tolerance, text, data
+
+
 def _heat_limit(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     """The build's material's heat limit against the hottest the place of use gets; both are
     guesses with their reason (or a published figure with its source), and an assumed place
@@ -1074,7 +1092,8 @@ def _no_measure(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
 _MEASURES = {"keepout_box": _keepout_box, "cavity_min": _cavity_min, "cylinder_min": _cylinder_min,
              "d_shaft": d_shaft, "thread_pair": thread_pair,
              "through_bore": _through_bore, "outer_max": _outer_max, "wall_min": _wall_min,
-             "fit": _fit, "dimension": _dimension, "reference_fit": _reference_fit,
+             "fit": _fit, "dimension": _dimension, "position": _position,
+             "reference_fit": _reference_fit,
              "standoff": _standoff, "heat_limit": _heat_limit, "stability": _stability}
 
 

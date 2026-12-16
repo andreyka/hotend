@@ -137,8 +137,25 @@ shaft directions and tooth profiles. Geometry failures still block the build.
 
 A `consistent` result covers only this fixed-axis approximation. The model
 uses one radial section per gear and projects bevel sections from the apex.
-It assumes a perfectly regulated motor and rigid shafts. Only the original
-travel check tests clearance against the rest of the assembly.
+It assumes a perfectly regulated motor and rigid shafts. Replay needs a
+completed simulation. If a joint limit precludes two full input turns, the
+declared path checks still run, but there is no replay beyond that path.
+A missing probe leaves any additional travel untested. When fixed parts
+are present and budget remains, `motion.data.physics.turn_probe` reports a
+separate spot check beyond the declared rotations. Hotend replays selected
+shaft angles reached in the simulation against stationary solids. It tries
+angles near quarter turns of the input first, then intermediate eighth turns.
+Each shaft is sampled only past its declared travel, within its limits and
+before it finishes its first turn. All paths together get at most 24 extra pair tests within the
+existing budget, including at most six solid intersections.
+
+A `collision` records both parts, signed input and moving-part angles in
+degrees, and overlap in mm³. It warns about continued rotation while
+preserving the original path result. Check for an intentional stop before
+changing the design. A `sampled` result covers only the tested pairs and
+poses. An `incomplete` result means replay could not finish. These probes
+do not check moving pairs, constrain the solver or establish a clear turn.
+
 The contact model omits end effects,
 fastener slip, friction at tooth faces, deformation, manufacturing tolerances
 and external load. Inspect the assembled model and test a prototype before

@@ -424,6 +424,7 @@ pub(crate) fn lost_evidence(
                                 | "fit"
                                 | "heat_limit"
                                 | "standoff"
+                                | "position"
                                 | "d_shaft"
                                 | "thread_pair"
                         )

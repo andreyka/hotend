@@ -6,10 +6,11 @@ are still answered):
 - `{"kind": "bbox", "part"?}`            -> `min`, `max`, `size`
 - `{"kind": "volume", "part"?}`          -> `volume` (mm3), `area` (mm2), `center_of_mass`
 - `{"kind": "distance", "a": S, "b": S}` -> `distance` and the closest `point_a`, `point_b`
+- `{"kind": "holes", "part"?, "start"?}` -> one page of round bores on a single part
 - `{"kind": "section", "plane": "XY"|"XZ"|"YZ", "offset": mm, "part"?}`
                                          -> per part cut `area`, `bbox`, number of `regions`
 
-Without `part` a query covers the whole model. A selector S is one of `{"part": name}`,
+Except for `holes`, omitting `part` selects the whole model. A selector S is one of `{"part": name}`,
 `{"part": name, "face": i}`, `{"part": name, "edge": i}` or `{"point": [x, y, z]}`; face and
 edge indices are those of mesh.json. Edges are numbered as the tessellator numbers them
 (`tessellate.mesh_edges`), which counts the degenerate edges build123d's `shape.edges()`
@@ -25,12 +26,15 @@ classified first: a point, face, edge or part that lies inside that part's mater
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from .parts import NamedPart, bbox_json
 from .tessellate import mesh_edges
 
 PLANES = ("XY", "XZ", "YZ")
+# Leave room for the part and paging fields in the gateway's 1500-byte result line.
+HOLES_PER_PAGE = 6
 # Shared volume below this is contact, not overlap (as in the parts_do_not_intersect check).
 OVERLAP_TOLERANCE_MM3 = 1e-3
 
@@ -161,6 +165,32 @@ def _distance(parts: dict[str, NamedPart], query: dict) -> dict:
     return result
 
 
+def _holes(parts: dict[str, NamedPart], query: dict, *, cache: dict[str, list[dict]]) -> dict:
+    """Read one part in isolation. An assembled shaft must not hide its mating hole."""
+    from .readback import holes
+
+    name = query.get("part")
+    if name is None:
+        if len(parts) != 1:
+            raise QueryError("choose one 'part' for holes: " + ", ".join(parts))
+        name = next(iter(parts))
+    part = _part(parts, name)
+    start = query.get("start", 0)
+    if isinstance(start, bool) or not isinstance(start, int) or start < 0:
+        raise QueryError("'start' must be a nonnegative integer")
+    if name not in cache:
+        cache[name] = holes(part.shape)
+    found = cache[name]
+    end = start + HOLES_PER_PAGE
+    fields = ("center", "axis", "diameter", "length", "through")
+    return {
+        "part": name,
+        "holes": [{key: hole[key] for key in fields} for hole in found[start:end]],
+        "more_holes": max(0, len(found) - end),
+        "next_start": end if end < len(found) else None,
+    }
+
+
 def _section(parts: dict[str, NamedPart], query: dict) -> dict:
     from build123d import Plane
 
@@ -169,7 +199,8 @@ def _section(parts: dict[str, NamedPart], query: dict) -> dict:
         raise QueryError(f"'plane' must be one of {', '.join(PLANES)}")
     if isinstance(offset, bool) or not isinstance(offset, (int, float)):
         raise QueryError("'offset' must be a number of millimetres")
-    plane = getattr(Plane, name).offset(float(offset))
+    # Views and measurements both use world coordinates. Plane.XZ points along -Y.
+    plane = getattr(Plane, name).offset(-float(offset) if name == "XZ" else float(offset))
     chosen = [_part(parts, query["part"])] if query.get("part") is not None else parts.values()
     rows, total = [], 0.0
     for part in chosen:
@@ -186,19 +217,19 @@ def _section(parts: dict[str, NamedPart], query: dict) -> dict:
     return {"plane": name, "offset": float(offset), "area": round(total, 6), "parts": rows}
 
 
-_KINDS = {"bbox": _bbox, "volume": _volume, "distance": _distance, "section": _section}
-
-
 def run_queries(parts: list[NamedPart], queries: tuple[dict, ...]) -> list[dict]:
     """Answer each query; results are in the order of the queries."""
     by_name = {part.name: part for part in parts}
+    # Share bore scans across pages in this batch only.
+    kinds = {"bbox": _bbox, "volume": _volume, "distance": _distance, "section": _section,
+             "holes": partial(_holes, cache={})}
     results = []
     for query in queries:
         kind = query.get("kind")
         try:
-            if kind not in _KINDS:
-                raise QueryError(f"unknown kind {kind!r}; choose from {', '.join(_KINDS)}")
-            results.append({"kind": kind, "ok": True, **_KINDS[kind](by_name, query)})
+            if kind not in kinds:
+                raise QueryError(f"unknown kind {kind!r}; choose from {', '.join(kinds)}")
+            results.append({"kind": kind, "ok": True, **kinds[kind](by_name, query)})
         except QueryError as exc:
             results.append({"kind": kind, "ok": False, "error": str(exc)})
         except Exception as exc:  # noqa: BLE001 - OCCT raises unrelated types

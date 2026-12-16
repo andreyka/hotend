@@ -252,6 +252,85 @@ def env_for(shapes: dict, requirements: list[dict], specs: dict | None = None, *
                     tessellate(parts), None, contract=parsed, param_specs=specs or {})
 
 
+@pytest.mark.parametrize(("axis", "bound", "value"), [
+    ("x", "min", -10), ("x", "max", -4), ("y", "min", 0),
+    ("y", "max", 8), ("z", "min", -1), ("z", "max", 3),
+])
+def test_position_measures_the_signed_world_bound_of_the_named_part(axis, bound, value):
+    target = {"id": "datum", "kind": "position", "part": "p", "provenance": "measured",
+              "axis": axis, "bound": bound, "value": value}
+    parts = {"p": Pos(-7, 4, 1) * Box(6, 8, 4), "other": Box(40, 40, 40)}
+    (row,) = run_checks(env_for(parts, [target], only=("contract",)))
+    assert row.status == "pass" and row.data["met"] is True
+    assert row.data["requirement_kind"] == "position"
+    assert (row.data["axis"], row.data["bound"]) == (axis, bound)
+    assert row.data["actual"] == value and row.data["error_mm"] == 0
+    assert row.data["tolerance"] == 0.1
+    side = "minimum" if bound == "min" else "maximum"
+    assert f"{side} {axis.upper()} coordinate" in row.message
+
+
+def test_position_proof_respects_estimated_inputs():
+    from hotend_engine.use_contract import characteristic_state
+    from hotend_fit.contract import UseCharacteristic
+
+    proof = UseCharacteristic(id="place", part="p", feature="base", what="Locate the base",
+                              proof={"requirement": "datum"})
+    target = {"id": "datum", "kind": "position", "part": "p", "axis": "z", "bound": "min",
+              "value": 0, "provenance": "measured", "params": ["height"]}
+    for source, expected in (("measured", "checked"), ("guessed", "on_guess")):
+        specs = {"height": {"default": 4, "provenance": source}}
+        env = env_for({"p": Box(6, 8, 4, align=BOTTOM)}, [target], specs, only=("contract",))
+        (row,) = run_checks(env)
+        assert row.status == ("pass" if source == "measured" else "warn")
+        requirements = {"datum": env.contract.requirements[0]}
+        state, by, _ = characteristic_state(proof, requirements, [row.to_json()], specs, None)
+        assert (state, by) == (expected, "contract:datum")
+
+
+def test_position_detects_translation_independently_of_extent_and_target_hash():
+    position = {"id": "datum", "kind": "position", "part": "p", "provenance": "measured",
+                "axis": "x", "bound": "min", "value": -3, "tolerance": 0.125}
+    width = {"id": "span", "kind": "dimension", "part": "p", "name": "width",
+             "value": 6, "axis": "x", "provenance": "measured"}
+
+    def check(dx, **change):
+        parts = {"p": Pos(dx, 0, 0) * Box(6, 8, 4)}
+        return run_checks(env_for(parts, [{**position, **change}, width], only=("contract",)))
+
+    edge, span = check(0.125)
+    moved, same_span = check(0.1250001)
+    assert edge.status == span.status == same_span.status == "pass"
+    assert moved.status == "fail" and moved.data["met"] is False
+    assert float(moved.data["actual_decimal"]) > -2.875
+    assert edge.data["target_sha256"] == moved.data["target_sha256"]
+    for change in ({"axis": "y"}, {"bound": "max"}):
+        wrong, _ = check(0, **change)
+        assert wrong.status == "fail"
+        assert wrong.data["target_sha256"] != edge.data["target_sha256"]
+
+    # Legacy extent and name-only targets keep their original identity across upgrades.
+    assert span.data["target_sha256"] == (
+        "ee2625924fc9d2b606c111729f2aab5f30b527277746168f5d0b5e04bf34179d")
+    del width["axis"]
+    _, unlocated = check(0)
+    assert unlocated.status == "skipped" and unlocated.data["met"] is None
+    assert unlocated.data["target_sha256"] == (
+        "2e20abd52024f297eefbc26f612fdf49460fe6f509e4c0c3c6ba2fb124738234")
+
+
+@pytest.mark.parametrize("change", [
+    {"axis": "w"}, {"bound": "center"}, {"value": True}, {"value": float("inf")},
+    {"tolerance": 0}, {"tolerance": -1}, {"part": "missing"}, {"axis": None},
+    {"bound": None}, {"kind": "dimension", "name": "width"},
+])
+def test_invalid_position_and_bound_on_dimension_are_rejected(change):
+    target = {"id": "datum", "kind": "position", "part": "p", "provenance": "measured",
+              "axis": "x", "bound": "max", "value": 8, **change}
+    with pytest.raises(ValueError):
+        parse_contract({"name": "Test", "parts": ["p"], "requirements": [target]})
+
+
 def test_the_cavity_is_the_free_space_a_cuboid_goes_into():
     cup = Box(44, 34, 20, align=BOTTOM) - Pos(0, 0, 2) * Box(40, 30, 20, align=BOTTOM)
     post = Pos(15, 10, 2) * Box(6, 6, 18, align=BOTTOM)  # a boss in one corner

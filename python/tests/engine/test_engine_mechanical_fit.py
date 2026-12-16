@@ -70,7 +70,46 @@ def test_real_socket_with_rotated_flat_and_offset_center(tmp_path, axis, rotatio
     assert row.data["play_negative_deg"] == pytest.approx(expected, abs=0.003)
     assert row.data["min_gap_mm"] == row.data["max_gap_mm"] == 0.12
     assert row.data["plug_overlap_mm3"] == 0
+    assert row.data["entry_positive_clear"] is True
+    assert row.data["entry_negative_clear"] is True
     assert row.data["flat"] == 1.5 and row.data["flat_angle_deg"] == 37
+
+
+@pytest.mark.parametrize(("positive", "negative", "evidence"), [
+    (True, False, "only from the +Y side"),
+    (False, True, "only from the -Y side"),
+    (False, False, "blocks straight D-shaft entry from both ends"),
+])
+def test_entry_into_rotated_socket_is_separate_from_seated_fit(tmp_path, positive, negative, evidence):
+    shape = hub()
+    if not positive:
+        shape += Pos(0, 0, 4.5) * Cylinder(5, 1)
+    if not negative:
+        shape += Pos(0, 0, -4.5) * Cylinder(5, 1)
+    shape = Pos(2, 3, 5) * Rot(-90, 0, 0) * Rot(0, 0, 37) * shape
+    target = {**DRIVE, "center": [2, 3, 5], "axis": "y", "flat_angle_deg": 37}
+    row = check(target, hub=saved(shape, tmp_path / "capped.brep"))
+    assert row.status == "pass" and row.data["plug_overlap_mm3"] == 0, row.message
+    assert row.data["entry_positive_clear"] is positive
+    assert row.data["entry_negative_clear"] is negative
+    assert evidence in row.message
+
+
+def test_unresolved_entry_does_not_change_seated_fit(monkeypatch):
+    from hotend_engine.checks import mechanical_fit
+
+    overlap = mechanical_fit._plug_overlap
+
+    def unresolved(shape, req, angle, extension=0.0):
+        if extension < 0:
+            raise RuntimeError("incomplete solid boolean")
+        return overlap(shape, req, angle, extension)
+
+    monkeypatch.setattr(mechanical_fit, "_plug_overlap", unresolved)
+    row = check(DRIVE, hub=hub())
+    assert row.status == "pass", row.message
+    assert "entry_positive_clear" not in row.data and "entry_negative_clear" not in row.data
+    assert "entry" not in row.message
 
 
 def test_drives_need_positive_clearance_and_a_stop_in_both_directions():

@@ -504,6 +504,12 @@ pub(crate) fn target_summary(row: &CheckResult) -> String {
             a["max_gap"]
         ),
         "wall_min" => format!(" {} mm", a["value"]),
+        "position" if a["value"].is_number() && a["tolerance"].is_number() => {
+            format!(
+                " {} {} coordinate {} +/-{} mm",
+                a["bound"], a["axis"], a["value"], a["tolerance"]
+            )
+        }
         // A named dimension is a target only. Older versions lack both fields.
         "dimension" if a["value"].is_number() && a["tolerance"].is_number() => {
             if let Some(axis) = a["axis"].as_str() {
@@ -596,6 +602,7 @@ fn check(
                         | "cylinder_min"
                         | "keepout_box"
                         | "through_bore"
+                        | "position"
                         | "d_shaft"
                         | "thread_pair"
                 )
@@ -1090,6 +1097,7 @@ pub(super) fn record(
                 "value",
                 "tolerance",
                 "position_tolerance",
+                "bound",
                 "min_wall",
                 "flat",
                 "flat_angle_deg",

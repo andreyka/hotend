@@ -550,12 +550,24 @@ Other ops, each on a fresh process that loads `model.brep` and `model.parts.json
 by a build with `outputs.brep`) from the job folder; the core copies the two files in:
 - `measure`: `{"op": "measure", "queries": [{"kind": "bbox", "part": "lid"}, {"kind": "distance",
   "a": {...}, "b": {...}}, {"kind": "volume"}, {"kind": "section", "plane": "XZ", "offset": 0}]}`.
-  `part` is optional (default: the whole model). A distance selector is `{"part": name}`,
+  Except for `holes`, omitting `part` selects the whole model. A distance selector is `{"part": name}`,
   `{"part": name, "face": i}`, `{"part": name, "edge": i}` (indices as in mesh.json) or
   `{"point": [x, y, z]}`. Result: `results`, one object per query in order, each with `kind`,
   `ok` and either its values (`bbox`: `min`, `max`, `size`; `volume`: `volume`, `area`,
   `center_of_mass`; `distance`: `distance`, `point_a`, `point_b`; `section`: `area` and per part
   `area`, `regions`, `bbox`) or `error` when `ok` is false.
+  The section offset for both `measure` and `views` is a world coordinate in millimetres.
+  XY uses Z, XZ uses Y, and YZ uses X.
+  A `{"kind": "holes", "part": "lid", "start": 0}` query scans the stored solid of one part
+  in isolation with the round-bore detector used for STEP readback. Only a single-part model
+  can omit `part`. Each result has `part`, up to six `holes`, `more_holes` (remaining count)
+  and `next_start` (the next zero-based index or null). `start` defaults to zero.
+  Each bore has its straight run's midpoint `center` in world XYZ, unit `axis`, `diameter`,
+  `length` and `through` (the full radius clears the part along that axis). The axis direction
+  does not identify an entry side. Length can span a wider cavity separating two
+  coaxial bearing surfaces. Use a through_bore requirement with wall checks to verify
+  continuous support over the required interval. This detector uses cylindrical walls and cannot rule out
+  openings of other shapes.
   An edge index is mesh.json's (section 3.4), which also numbers degenerate edges (the pole of a
   sphere, the tip of a cone, the corner patches of a filleted box); selecting one of those is
   answered with `ok: false` and an error that says it is a point, not a curve. A `distance`
@@ -2722,9 +2734,29 @@ A pocket request leaves the minimum wall for the entire part in force. Only a
 direct request such as `Set the minimum wall for the lid to 2.5 mm.` can revise
 that floor. A sampled wall alone cannot establish the location of a pocket.
 
+A `position` requirement measures a signed world coordinate on one part in its
+assembled pose. Specify `part`, `axis` (x, y or z), `bound` (min or max), `value`
+and an optional positive `tolerance` in mm (default 0.1). For example,
+`{"id":"base","kind":"position","part":"tray","axis":"z","bound":"min","value":-2,"provenance":"measured"}`
+checks the bottom at Z = -2 mm. A translation preserves an outside dimension
+but changes both coordinates on its axis. A coordinate cannot satisfy a locked
+extent or locate an internal feature. Use `measure` with `holes` or a section
+to inspect those features.
+To update a measured coordinate on a later turn, explicitly set the single
+linked measured millimetre parameter, e.g. `Set base_z to -3 mm`. Its old
+value must match the old target. Preserve the part, axis, bound, links and
+tolerance. A general request to resize a part does not move a locked datum.
+
 For a D-shaped drive, `d_shaft` tests the full-length nominal shaft for interference
-and samples profile clearance and centered free rotation in both directions. For
-a bolt and nut, `thread_pair` takes the external part first and checks thread
+and samples profile clearance and centered free rotation in both directions.
+Where resolved, the worker also reports `entry_negative_clear` and
+`entry_positive_clear` for straight insertion from each side of the named host.
+It sweeps the nominal plug along the axis at the specified flat angle. An absent
+value means unknown. These flags concern the host alone. A captive insert can
+pass the seated fit check even when entry is blocked from both ends. Check
+access past other parts in the assembly separately.
+
+For a bolt and nut, `thread_pair` takes the external part first and checks thread
 starts, hand, lead, engagement and radial clearance during sampled screw travel.
 Use corresponding working-span centers and exclude lead-ins and runouts. Samples
 can miss localized defects. Printer tolerance, material deformation, torque and

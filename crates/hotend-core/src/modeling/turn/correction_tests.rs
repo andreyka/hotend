@@ -96,6 +96,47 @@ fn a_specific_maker_edit_moves_the_input_and_all_verified_linked_extents_togethe
 }
 
 #[test]
+fn only_a_named_measured_input_can_move_its_linked_signed_coordinate() {
+    let model = |mm| {
+        let mut result = measured_extent("base_z", "Base height", mm, &["tray"], "z");
+        result.checks[0].data["requirement_kind"] = json!("position");
+        result.checks[0].data["bound"] = json!("min");
+        result.checks[0].data["actual"] = json!(mm);
+        result
+    };
+    let before = model(-2.0);
+    let after = model(-3.0);
+    let turn = DesignTurn::for_maker("Set base_z to -3 mm");
+    let changes = check(1, &before, &after, None, Some(&turn)).unwrap();
+    assert_eq!(
+        json!(changes)["requirements_mm"]["tray_base_z"]["position"],
+        json!(-3.0)
+    );
+    rejects(&before, &after);
+    for fields in [
+        json!({"bound":"max"}),
+        json!({"axis":"y"}),
+        json!({"parts":["lid"]}),
+        json!({"params":["base_z","offset"]}),
+        json!({"requirement_kind":"dimension"}),
+        json!({"tolerance":0.2,"tolerance_decimal":"0.2"}),
+        json!({"tolerance_decimal":"0.1000001"}),
+        json!({"actual_decimal":"-3.11"}),
+        json!({"value_decimal":"-3.1"}),
+        json!({"met":false}),
+        json!({"provenance":"guessed"}),
+    ] {
+        let wrong = change(&after, fields.clone());
+        assert!(
+            check(1, &before, &wrong, None, Some(&turn)).is_err(),
+            "{fields}"
+        );
+    }
+    let inferred = DesignTurn::for_maker("Make the base height 3 mm.");
+    assert!(check(1, &before, &model(3.0), None, Some(&inferred)).is_err());
+}
+
+#[test]
 fn an_end_height_correction_cannot_move_the_other_end_or_lower_a_standard() {
     let model = |mm| {
         let mut result = measured_extent("high_height", "High end height", mm, &["ramp"], "z");

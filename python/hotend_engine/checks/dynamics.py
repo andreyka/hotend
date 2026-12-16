@@ -90,7 +90,7 @@ def _ripple_deg(angles):
     return math.degrees(max(error) - min(error))
 
 
-def _integrate(meshes, inverse, rpm, steps, outputs, witnesses=None):
+def _integrate(meshes, inverse, rpm, steps, outputs, witnesses=None, poses=None):
     dt = 60 * _TURNS / (abs(rpm) * steps)
     spin = rpm * math.tau / 60
     drag = math.exp(-_DRAG * dt)
@@ -110,6 +110,9 @@ def _integrate(meshes, inverse, rpm, steps, outputs, witnesses=None):
     # _MAX_MESHES driven shafts and _MAX_STEPS / 2 + 1 observed poses.
     tracks = {i: [] for _, i, _, _ in outputs}
     driven_teeth = {pair.j: pair.teeth[1] for pair in meshes}
+    # Keep actual resolved angles near eighth-turn intervals for optional
+    # fixed-obstacle probes. Neither followers nor contact forces are changed.
+    sample_steps = {round(k * steps / 16) for k in range(1, 17)} if poses is not None else ()
     for step in range(steps):
         if step == steps // 2:
             initial = q.copy()
@@ -154,6 +157,8 @@ def _integrate(meshes, inverse, rpm, steps, outputs, witnesses=None):
                 moved = True
             if not moved:
                 break
+        if step + 1 in sample_steps:
+            poses.append(q.copy())
         if witnesses is not None:
             # Save the resolved pose at the largest attempted penetration.
             for idx, depth in active.items():
@@ -206,7 +211,7 @@ def _solid_contacts(mechanism, shapes, travels, witnesses, overlap):
     return rows
 
 
-def simulate(mechanism, shapes, data, *, overlap=None):
+def simulate(mechanism, shapes, data, *, overlap=None, turn_poses=None):
     """Screen two input turns, measuring free outputs over the second turn."""
     base = {"method": "section_contact_v1", "status": "inconclusive", "input_turns": _TURNS,
             "drag_per_s": _DRAG, "outputs": []}
@@ -238,7 +243,8 @@ def simulate(mechanism, shapes, data, *, overlap=None):
         targets = [(t["output"], *shafts[t["output"]], t["ratio"] * rpm) for t in transfers]
         coarse, earlier, error = _integrate(meshes, inverse, rpm, steps // 2, targets)
         witnesses = {}
-        values, counts, residual = _integrate(meshes, inverse, rpm, steps, targets, witnesses)
+        poses = [] if turn_poses is not None else None
+        values, counts, residual = _integrate(meshes, inverse, rpm, steps, targets, witnesses, poses)
         base.update(steps=steps, contact_impulses=counts, coarse_contact_impulses=earlier,
                     max_residual_modules=max(error, residual))
         if max(error, residual) > 0.01:
@@ -265,6 +271,12 @@ def simulate(mechanism, shapes, data, *, overlap=None):
             if not all(p["confirmed"] for p in probes):
                 raise _Unresolved("The full solids did not confirm the simulated contact. "
                                   "Check flank shape, phase and face alignment.")
+        if poses:
+            # Prioritize quarter turns, then the intervening angles.
+            for q in poses[1::2] + poses[::2]:
+                turn_poses.append((math.degrees(q[0]), {
+                    name: sign * math.degrees(q[i]) for name, (i, sign) in shafts.items()
+                }))
         base["outputs"] = values
         base["status"] = "mismatch" if "reason" in base else "consistent"
     except _Unresolved as problem:

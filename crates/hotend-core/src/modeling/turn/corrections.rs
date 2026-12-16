@@ -198,6 +198,7 @@ pub(in crate::modeling) struct Corrections {
 #[serde(rename_all = "snake_case")]
 enum Target {
     Extent(f64),
+    Position(f64),
     BoreDiameter(f64),
     MinimumWall(f64),
 }
@@ -315,7 +316,7 @@ impl Corrections {
         for old in requirements(before).filter(|r| verified(r)) {
             if let Some(id) = old.data["requirement"].as_str()
                 && !matches!(maker.directives.get(id), Some(Directive::Extent { .. }))
-                && let Some(target) = edits.dependent(before, old)
+                && let Some(target) = edits.dependent(maker, before, old)
             {
                 edits.requirements_mm.insert(id.to_owned(), target);
             }
@@ -474,7 +475,12 @@ impl Corrections {
         Some(())
     }
 
-    fn dependent(&self, before: &EngineResult, old: &CheckResult) -> Option<Target> {
+    fn dependent(
+        &self,
+        maker: &DesignTurn,
+        before: &EngineResult,
+        old: &CheckResult,
+    ) -> Option<Target> {
         let a = &old.data;
         let name = unique(links(old).filter(|key| self.parameters_mm.contains_key(*key)))?;
         let current = *before.params.get(name)?;
@@ -489,6 +495,19 @@ impl Corrections {
                     && decimal(a, "value_decimal") == Some(current) =>
             {
                 Some(Target::Extent(value))
+            }
+            // A size inferred from prose must never move a datum. The maker must
+            // name the sole measured input that already equals this coordinate.
+            "position"
+                if matches!(
+                    maker.directives.get(name),
+                    Some(Directive::Set { .. } | Directive::Lock { .. })
+                ) && a["params"].as_array()?.len() == 1
+                    && matches!(a["axis"].as_str(), Some("x" | "y" | "z"))
+                    && matches!(a["bound"].as_str(), Some("min" | "max"))
+                    && decimal(a, "value_decimal") == Some(current) =>
+            {
+                Some(Target::Position(value))
             }
             "through_bore" if name.ends_with("radial_clearance") => {
                 clearance::linked_target(before, old, name, current, value)
@@ -558,11 +577,13 @@ impl Corrections {
                 return false;
             }
             match target {
-                Target::Extent(value) => {
+                Target::Extent(value) | Target::Position(value) => {
                     let Some(tol) = decimal(a, "tolerance_decimal") else {
                         return false;
                     };
-                    decimal(b, "value_decimal") == Some(*value)
+                    (!matches!(target, Target::Position(_))
+                        || (tol > 0.0 && a["bound"] == b["bound"]))
+                        && decimal(b, "value_decimal") == Some(*value)
                         && decimal(b, "tolerance_decimal") == Some(tol)
                         && decimal(b, "actual_decimal")
                             .is_some_and(|v| (*value - tol..=*value + tol).contains(&v))
@@ -592,6 +613,7 @@ impl Corrections {
         });
         let (field, value) = match target {
             Target::Extent(v) => ("extent", v),
+            Target::Position(v) => ("coordinate", v),
             Target::BoreDiameter(v) => ("bore diameter", v),
             Target::MinimumWall(v) => ("part-wide minimum wall", v),
         };

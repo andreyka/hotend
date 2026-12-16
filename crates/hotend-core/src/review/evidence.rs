@@ -417,6 +417,53 @@ pub(super) fn priority(status: CheckStatus) -> u8 {
     }
 }
 
+/// State the nominal plug separately from measurements on the socket.
+/// A seated fit does not imply it can slide in from either side.
+fn socket_evidence(measures: &mut Vec<String>, d: &Value, result: &EngineResult) {
+    if let Some([host]) = d["parts"].as_array().map(Vec::as_slice)
+        && let Some(name) = host.as_str()
+        && crate::util::is_model_name(name)
+        && result.parts.iter().any(|p| p.name == name)
+    {
+        measures.push(format!("host={name}"));
+    }
+    if let (Some(axis @ ("x" | "y" | "z")), Some(neg), Some(pos)) = (
+        d["axis"].as_str(),
+        d["entry_negative_clear"].as_bool(),
+        d["entry_positive_clear"].as_bool(),
+    ) {
+        let state = |free| if free { "clear" } else { "blocked" };
+        measures.push(format!(
+            "straight entry through host only from -{axis} {} / +{axis} {}",
+            state(neg),
+            state(pos)
+        ));
+    }
+    if let Some([x, y, z]) = d["center"].as_array().map(Vec::as_slice)
+        && let (Some(x), Some(y), Some(z)) = (x.as_f64(), y.as_f64(), z.as_f64())
+    {
+        measures.push(format!(
+            "declared_center_mm=[{},{},{}]",
+            compact(x),
+            compact(y),
+            compact(z)
+        ));
+    }
+    for (key, label) in [
+        ("diameter", "plug_diameter_mm"),
+        ("flat", "axis_to_flat_mm"),
+        ("flat_angle_deg", "flat_angle_deg"),
+        ("length", "span_mm"),
+        ("min_gap", "min_gap_mm"),
+        ("max_gap", "max_gap_mm"),
+        ("max_play_deg", "max_play_deg"),
+    ] {
+        if let Some(value) = d[key].as_f64() {
+            measures.push(format!("declared_{label}={}", compact(value)));
+        }
+    }
+}
+
 /// Successful checks normally collapse to a count. Keep the measured geometry
 /// for mating features, regardless of verdict, without quoting script messages.
 pub(super) fn mechanical_text(out: &mut String, result: &EngineResult) {
@@ -468,7 +515,9 @@ pub(super) fn mechanical_text(out: &mut String, result: &EngineResult) {
                 measures.push(format!("{key}={value}"));
             }
         }
-        if kind == "thread_pair" {
+        if kind == "d_shaft" {
+            socket_evidence(&mut measures, d, result);
+        } else {
             // The sampled crest overlap is radial. The axial window is selected
             // by the designer and says nothing about regions outside that span.
             for (key, label) in [

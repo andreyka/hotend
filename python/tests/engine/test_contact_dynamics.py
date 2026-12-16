@@ -198,3 +198,81 @@ def test_equal_mean_rates_can_have_distinct_departures_from_uniform_travel():
     # A uniform speed, even a complete stall, has no ripple.
     assert ripple([0, 0, 0]) == 0
     assert ripple([0, 35, 70, 105]) == pytest.approx(0)
+
+
+def _with_crank(shapes, stop, limits=None):
+    from build123d import Box
+
+    spec = deepcopy(MOTION)
+    mechanism = spec["paths"][0]["mechanism"]
+    mechanism["joints"]["crank"] = {"kind": "revolute", "origin": [0, 0, 10],
+                                     "axis": [0, 0, -1], "limits": limits}
+    mechanism["links"].append({"kind": "shaft", "driver": "driver", "follower": "crank"})
+    scene = {**shapes, "crank": Pos(7, 0, 10) * Box(16, 2, 2), "stop": stop}
+    return scene, parse_motion(spec)
+
+
+def test_short_drive_can_clear_while_continued_rotation_hits_a_fixed_stop(example):
+    from build123d import Box
+
+    shapes, _, data = example
+    assert "turn_probe" not in data["physics"]  # no stationary obstacle
+    scene, path = _with_crank(shapes, Pos(0, 12, 10) * Box(2, 2, 2))
+    row = run(scene, path)
+    assert row.status == "warn" and row.severity == "warning", row.message
+    assert "Beyond declared travel" in row.message and "collision" not in row.data
+    d = row.to_json()["data"]
+    assert d["poses_checked"] == d["samples"]
+    assert d["pairs_checked"] == d["samples"] * d["pairs_per_pose"]
+    assert d["physics"]["status"] == "consistent"
+    probe = d["physics"]["turn_probe"]
+    assert probe["status"] == "collision" and probe["parts"] == ["crank", "stop"]
+    assert probe["input_deg"] == pytest.approx(90)
+    assert probe["part_deg"] == pytest.approx(-90)  # opposite local shaft axis
+    assert probe["volume_mm3"] == pytest.approx(8)
+
+
+def test_solid_clearance_and_shared_budget_for_extra_turns(example, monkeypatch):
+    from build123d import Cylinder
+
+    from hotend_engine.checks import motion
+
+    shapes, _, _ = example
+    # The surrounding ring overlaps every arm box, but never the solid arm.
+    scene, path = _with_crank(shapes, Pos(0, 0, 10) * (Cylinder(20, 2) - Cylinder(17, 4)))
+    reserved = (path.paths[0].steps + 1) * 6 + 4  # six pairs and four gear probes
+    monkeypatch.setattr(motion, "MAX_PAIR_TESTS", reserved + 1)
+    row = run(scene, path)
+    assert row.status == "pass", row.message
+    probe = row.data["physics"]["turn_probe"]
+    assert probe["status"] == "sampled"
+    assert probe["pairs_checked"] == probe["solid_intersections"] == 1
+    monkeypatch.setattr(motion, "MAX_PAIR_TESTS", reserved)
+    row = run(scene, path)
+    assert row.status == "pass" and "turn_probe" not in row.data["physics"]
+
+
+def test_optional_turn_replay_respects_limits_and_redacts_errors(example, monkeypatch):
+    from build123d import Box
+
+    from hotend_engine.checks import motion
+
+    shapes, _, _ = example
+    scene, path = _with_crank(shapes, Pos(0, 12, 10) * Box(2, 2, 2))
+    boxes = {"stop": scene["stop"].bounding_box()}
+    budget = {"pairs": 4, "solids": 1}
+
+    def faulty(*args):
+        raise RuntimeError("private CAD diagnostic")
+
+    monkeypatch.setattr(motion, "_overlap", faulty)
+    poses = [(90, {"crank": -90})]
+    _, restricted = _with_crank(shapes, scene["stop"], limits=(-30, 0))
+    limited = motion._turn_probe(restricted.paths[0], scene, boxes, poses, ["stop"], budget)
+    assert limited["pairs_checked"] == 0
+    result = motion._turn_probe(path.paths[0], scene, boxes, poses, ["stop"], budget)
+    assert result["status"] == "incomplete"
+    assert "private" not in str(result) and "parts" not in result
+    assert budget == {"pairs": 3, "solids": 0}
+    second = motion._turn_probe(path.paths[0], scene, boxes, poses, ["stop"], budget)
+    assert second["pairs_checked"] == 0

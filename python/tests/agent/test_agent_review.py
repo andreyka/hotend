@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import threading
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -82,6 +83,22 @@ async def review(llm: Any, **overrides: Any) -> tuple[dict[str, Any], Any]:
     async with in_process(llm=llm) as (core, channel):
         result = await ReviewSession(channel, params(**overrides)).run()
         return result, core
+
+
+def test_core_reviewer_prompt_fits_the_real_worker_and_reaches_the_provider():
+    """Use the shipping prompt, not the short stand-in used for transport tests."""
+    prompt = Path(__file__).resolve().parents[3] / "crates/hotend-core/src/review_prompt.txt"
+    instructions = prompt.read_text(encoding="utf-8")
+    requests = []
+
+    def respond(request: dict[str, Any]) -> LlmReply:
+        requests.append(request)
+        return answer(ANSWER, "end_turn")
+
+    result, _ = asyncio.run(review(respond, instructions=instructions))
+    assert result["text"] == ANSWER and len(requests) == 1
+    system = json.loads(requests[0]["body"])["system"]
+    assert system in (instructions, [{"type": "text", "text": instructions}])
 
 
 def test_one_request_carries_the_instructions_the_text_and_the_pictures_and_nothing_else():

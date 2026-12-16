@@ -7,7 +7,7 @@
 //! - The input is built from the stored version alone ([`input_text`], [`views_for`]): the
 //!   pictures of the views its kind's card names (the default set for kind other) and two
 //!   sections through its centre, the maker's own words, its use table, the look-for lines of
-//!   its card, the sizes and bore positions measured in its exported files, its check table,
+//!   its card, the sizes and bore positions measured in its exported files, its local clearance probes and check table,
 //!   its parameters, reported results at sampled settings of this version and the
 //!   measurements still open to the maker. No
 //!   other chat text, note, source, path, project name or print history is in it. A later round
@@ -27,7 +27,9 @@
 
 mod evidence;
 mod interfaces;
+mod probes;
 pub(crate) use evidence::{record_sweep, sampled_settings};
+pub(crate) use interfaces::turn_collision;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -382,10 +384,10 @@ pub(crate) fn measured_travel(row: &CheckResult) -> bool {
     row.status == CheckStatus::Warn
         && row.severity == CheckSeverity::Warning
         && physics["method"] == "section_contact_v1"
-        && matches!(
+        && (matches!(
             physics["status"].as_str(),
             Some("mismatch" | "inconclusive")
-        )
+        ) || (physics["status"] == "consistent" && turn_collision(physics).is_some()))
         && samples > 1
         && path["samples"] == samples
         && path["poses_checked"] == samples
@@ -413,7 +415,8 @@ fn independent_evidence(out: &mut String, result: &EngineResult) {
             Some("inconclusive") => 1,
             _ => 2,
         };
-        (evidence::priority(row.status), contact)
+        let collision = turn_collision(&row.data["physics"]).is_some_and(|hit| hit.known(result));
+        (evidence::priority(row.status), !collision, contact)
     });
     let mut details = String::new();
     for row in paths.iter().take(4) {
@@ -435,6 +438,9 @@ fn independent_evidence(out: &mut String, result: &EngineResult) {
             details.push_str(&format!("Declared motion {id}:\n"));
         }
         if let Some(physics) = path.get("physics") {
+            if let Some(hit) = turn_collision(physics).filter(|h| h.known(result)) {
+                out.push_str(&format!("Solid probe {id}. {}\n", hit.line()));
+            }
             // Keep physics next to the path, ahead of the full transform list.
             // The check table already carries the engine's short summary.
             if let Some(text) = evidence::physics_text(result, physics) {
@@ -608,12 +614,21 @@ pub(crate) fn input_with_sweep(
         bore_positions(&mut bores, row);
     }
     // The files have a block of their own, so their row is not told twice.
-    let checks: Vec<CheckResult> = result
+    let mut checks: Vec<CheckResult> = result
         .checks
         .iter()
         .filter(|check| check.id != crate::modeling::readback::CHECK_ID)
         .cloned()
         .collect();
+    // The reviewer gets the probe alongside its path above, only for saved
+    // parts. Avoid replaying the designer's copy in the generic check table.
+    for row in &mut checks {
+        if row.id == "motion"
+            && let Some(physics) = row.data.get_mut("physics").and_then(Value::as_object_mut)
+        {
+            physics.remove("turn_probe");
+        }
+    }
     let mut verdicts = String::new();
     crate::gateway::render::check_table(&mut verdicts, &checks);
     let mut params = String::new();
@@ -656,6 +671,7 @@ pub(crate) fn input_with_sweep(
         (pictures, 320),
         (measured, 1_050),
         (verdicts, 1_500),
+        (probes::text(result), 480),
         (bores, 450),
         (params, 350),
     ];

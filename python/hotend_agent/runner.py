@@ -390,8 +390,7 @@ class Session:
         self._tool_specs = available_tools(params.get("tools"), target)
         if self._clock and self._repair:
             self._user_text += "\n\n" + design_brief(
-                self._max_turns, seconds, target, allow_estimates=self._repair.allow_estimates,
-                request=message["text"])
+                self._max_turns, seconds, target, allow_estimates=self._repair.allow_estimates)
         self._lookups: list[ModelMessage] = []
 
         self._cancel = CancellationToken()

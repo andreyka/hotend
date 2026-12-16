@@ -334,14 +334,18 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             description: "Exact measurements on the current version. Each query has a `kind`: \
                 bbox {part?}, volume {part?}, distance {a, b} where a and b are {part}, \
                 {part, face}, {part, edge} or {point: [x, y, z]}, or section {plane, offset, \
-                part?}. Lengths are millimetres.",
+                part?}. Section offsets are world Z for XY, Y for XZ, X for YZ. \
+                holes {part, start?} lists six round bores per page in one part alone, with \
+                center, axis, diameter, length and through clearance. Length can span wider \
+                cavities. Verify continuous support separately. Use next_start as start \
+                for more. Lengths are millimetres.",
             input_schema: object(
                 json!({
                     "queries": {
                         "type": "array", "minItems": 1, "maxItems": 32,
                         "items": {
                             "type": "object",
-                            "properties": {"kind": {"enum": ["bbox", "volume", "distance", "section"]}},
+                            "properties": {"kind": {"enum": ["bbox", "volume", "distance", "section", "holes"]}},
                             "required": ["kind"],
                             "maxProperties": 8
                         }

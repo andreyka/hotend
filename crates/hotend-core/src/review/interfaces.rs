@@ -19,6 +19,68 @@ fn parts<'a>(result: &EngineResult, row: &'a Value) -> Option<(&'a str, &'a str)
     pair(result, a.as_str()?, b.as_str()?)
 }
 
+/// A solid replay beyond the declared path. Keep it separate from both the
+/// rigid-path counts and the section simulation's speed estimate.
+pub(crate) struct TurnCollision<'a> {
+    moving: &'a str,
+    fixed: &'a str,
+    input: f64,
+    angle: f64,
+    volume: f64,
+}
+
+pub(crate) fn turn_collision(physics: &Value) -> Option<TurnCollision<'_>> {
+    let probe = &physics["turn_probe"];
+    if physics["method"] != "section_contact_v1"
+        || probe["method"] != "fixed_obstacle_v1"
+        || probe["status"] != "collision"
+    {
+        return None;
+    }
+    let [a, b] = probe["parts"].as_array()?.as_slice() else {
+        return None;
+    };
+    let (moving, fixed) = (a.as_str()?, b.as_str()?);
+    let pairs = probe["pairs_checked"].as_u64()?;
+    let solids = probe["solid_intersections"].as_u64()?;
+    let volume = probe["volume_mm3"].as_f64()?;
+    // Match the independent replay limits in checks/motion.py.
+    if moving == fixed
+        || !crate::util::is_model_name(moving)
+        || !crate::util::is_model_name(fixed)
+        || !(1..=24).contains(&pairs)
+        || !(1..=6).contains(&solids)
+        || solids > pairs
+        || volume <= 0.001
+    {
+        return None;
+    }
+    Some(TurnCollision {
+        moving,
+        fixed,
+        input: probe["input_deg"].as_f64()?,
+        angle: probe["part_deg"].as_f64()?,
+        volume,
+    })
+}
+
+impl TurnCollision<'_> {
+    pub(super) fn known(&self, result: &EngineResult) -> bool {
+        pair(result, self.moving, self.fixed).is_some()
+    }
+
+    pub(crate) fn line(&self) -> String {
+        format!(
+            "Beyond declared travel at {} deg input, {} rotated {} deg overlaps fixed {} by {} mm3.",
+            compact(self.input),
+            self.moving,
+            compact(self.angle),
+            self.fixed,
+            compact(self.volume),
+        )
+    }
+}
+
 /// A through bore alone establishes no mating diameter. The worker supplies
 /// a mate only for a single coaxial journal covering the entire checked run.
 fn journal(result: &EngineResult, row: &CheckResult) -> Option<String> {

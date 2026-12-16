@@ -26,7 +26,7 @@ from hotend_fit.fit import FIT_CLASSES
 
 OFFERED = {spec["name"] for spec in TOOL_SPECS}
 REQUIREMENTS = (contract.CavityMin, contract.CylinderMin, contract.KeepoutBox, contract.ThroughBore,
-                contract.OuterMax, contract.WallMin, contract.Dimension, contract.Fit,
+                contract.OuterMax, contract.WallMin, contract.Dimension, contract.Position, contract.Fit,
                 contract.Stability)
 CONTRACT_KINDS = {typing.get_args(model.model_fields["kind"].annotation)[0]
                   for model in REQUIREMENTS}
@@ -217,7 +217,7 @@ def test_the_script_convention_matches_the_engine() -> None:
 
 def test_the_contract_and_print_declarations_match_the_fit_library() -> None:
     assert CONTRACT_KINDS == {"cavity_min", "cylinder_min", "keepout_box", "outer_max", "through_bore",
-                              "wall_min", "dimension", "fit", "stability"}
+                              "wall_min", "dimension", "position", "fit", "stability"}
     for kind in CONTRACT_KINDS:
         assert named(kind), kind
     for key in ("id", "kind", "provenance", "params", "note", "part", "size", "value", "card",

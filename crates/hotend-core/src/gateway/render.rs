@@ -128,8 +128,15 @@ fn parts(out: &mut String, parts: &[PartSummary]) {
         if !part.is_manifold {
             out.push_str(", NOT WATERTIGHT");
         }
-        let z = (num(part.bbox.min[2]), num(part.bbox.max[2]));
-        let _ = writeln!(out, ", z {}..{}", z.0, z.1);
+        for (index, axis) in ["x", "y", "z"].iter().enumerate() {
+            let _ = write!(
+                out,
+                ", {axis} {}..{}",
+                num(part.bbox.min[index]),
+                num(part.bbox.max[index])
+            );
+        }
+        out.push('\n');
     }
 }
 
@@ -209,12 +216,19 @@ pub fn check_table(out: &mut String, checks: &[CheckResult]) {
     }
     // A bare pass for sampled travel is easy to mistake for proof of continuous motion.
     for check in checks.iter().filter(|c| {
-        matches!(c.id.as_str(), "motion" | "design_laws") && c.status == CheckStatus::Pass
+        c.status == CheckStatus::Pass
+            && (matches!(c.id.as_str(), "motion" | "design_laws")
+                || (c.id == "contract"
+                    && c.data["requirement_kind"] == "d_shaft"
+                    && (c.data["entry_negative_clear"] == false
+                        || c.data["entry_positive_clear"] == false)))
     }) {
         let _ = writeln!(
             out,
             "- {}: {}",
-            if check.id == "design_laws" {
+            if check.id == "contract" {
+                "seated D-shaft fit"
+            } else if check.id == "design_laws" {
                 "dimension rule"
             } else if check.data["continuous"] == true {
                 "continuous translation"
@@ -319,7 +333,7 @@ const MAY_FIT: u8 = 2;
 
 /// The kinds of requirement a fit or a given size depends on (`dimension` may be a mounting
 /// pattern).
-const FIT_REQUIREMENTS: [&str; 11] = [
+const FIT_REQUIREMENTS: [&str; 12] = [
     "keepout_box",
     "through_bore",
     "d_shaft",
@@ -331,15 +345,19 @@ const FIT_REQUIREMENTS: [&str; 11] = [
     "outer_max",
     "standoff",
     "dimension",
+    "position",
 ];
 
 /// Uncertainties for the designer to disclose (requirements that rest on a guess, what is not
 /// verified about a device): one line per question in the order of [`question_rank`]. At
-/// most [`MAX_SHOWN_QUESTIONS`] lines and `room` bytes; what does not fit is counted in a
+/// most [`MAX_SHOWN_QUESTIONS`] lines fit the available space. The rest are counted in a
 /// last line, with how many of them a fit may depend on.
 /// A question a person's own report of a print answers in full (`proven`) ends with
 /// [`PROVEN_QUESTION`] instead of being asked.
-fn questions(result: &EngineResult, room: usize, proven: &BTreeSet<String>) -> String {
+fn questions(result: &EngineResult, body_len: usize, proven: &BTreeSet<String>) -> String {
+    let room = MAX_RESULT_TEXT
+        .saturating_sub(body_len)
+        .clamp(MIN_QUESTIONS_TEXT, MAX_QUESTIONS_TEXT);
     let mut out = String::new();
     let Some(questions) = result.questions.as_ref().filter(|q| !q.is_empty()) else {
         return out;
@@ -393,19 +411,20 @@ fn questions(result: &EngineResult, room: usize, proven: &BTreeSet<String>) -> S
     out
 }
 
-/// The end of a build's or check run's result: the questions stay whole, and what comes
-/// before them (the check table, failures first) is cut when the text is too long. A long
-/// body makes the list of questions shorter, to [`MIN_QUESTIONS_TEXT`] at least.
-fn with_questions(body: &str, result: &EngineResult, proven: &BTreeSet<String>) -> String {
-    let room = MAX_RESULT_TEXT
-        .saturating_sub(body.len())
-        .clamp(MIN_QUESTIONS_TEXT, MAX_QUESTIONS_TEXT);
-    let questions = questions(result, room, proven);
-    let mut out = truncate(body, MAX_RESULT_TEXT.saturating_sub(questions.len()));
+/// Keep the questions whole, including when the body needs a truncation marker.
+fn with_questions(body: &str, questions: &str) -> String {
+    let room = MAX_RESULT_TEXT.saturating_sub(questions.len());
+    let separator = !questions.is_empty() && !body.ends_with('\n');
+    let mut out = if body.len() + usize::from(separator) > room {
+        // truncate adds its marker after the requested number of bytes.
+        truncate(body, room.saturating_sub("… [truncated]\n".len()))
+    } else {
+        body.to_owned()
+    };
     if !questions.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
-    out.push_str(&questions);
+    out.push_str(questions);
     out
 }
 
@@ -536,12 +555,15 @@ pub fn build_report_with(
     if result.status == EngineStatus::CheckError {
         out.push_str("an error-severity check failed: fix it before this version is printed\n");
     }
+    let before_params = out.len();
     params(&mut out, &result.params, &result.param_specs);
     let after_params = out.len();
     parts(&mut out, &result.parts);
+    let after_parts = out.len();
+    let mut checks = String::new();
     if result.status != EngineStatus::ModelError {
-        measured_coverage(&mut out, result);
-        check_table(&mut out, &result.checks);
+        measured_coverage(&mut checks, result);
+        check_table(&mut checks, &result.checks);
         // What the product is for, as the script declared it, after the contract's rows.
         let _ = writeln!(
             out,
@@ -561,16 +583,23 @@ pub fn build_report_with(
         out.push_str(&block);
     }
     stdout(&mut out, result);
-    // Reserve all the original space for checks and open questions. This
-    // optional hint must never cause a question or a warning to disappear.
-    let mut text = with_questions(&out, result, proven);
-    if !result.params.is_empty() && text.starts_with(&out) {
-        let sources = input_sources(result);
-        if text.len() + sources.len() <= MAX_RESULT_TEXT {
-            text.insert_str(after_params, &sources);
+    // Keep the usual order when everything fits. On large builds, put the
+    // failure-first table ahead of parameters and parts before cutting the body.
+    let questions = questions(result, out.len() + checks.len(), proven);
+    let total = out.len() + checks.len() + questions.len();
+    if total > MAX_RESULT_TEXT {
+        out.insert_str(before_params, &checks);
+    } else {
+        out.insert_str(after_parts, &checks);
+        // Optional sources must never displace a question or a warning.
+        if !result.params.is_empty() {
+            let sources = input_sources(result);
+            if total + sources.len() <= MAX_RESULT_TEXT {
+                out.insert_str(after_params, &sources);
+            }
         }
     }
-    text
+    with_questions(&out, &questions)
 }
 
 /// The result of `run_checks`.
@@ -609,7 +638,7 @@ pub fn checks_report_with(
         }
     }
     stdout(&mut out, result);
-    with_questions(&out, result, proven)
+    with_questions(&out, &questions(result, out.len(), proven))
 }
 
 /// The result of `measure`: one line of JSON per query, in order.
@@ -1841,6 +1870,55 @@ mod tests {
     }
 
     #[test]
+    fn a_large_assembly_keeps_the_failed_check_and_whole_questions() {
+        let parts: Vec<_> = (0..64)
+            .map(|n| {
+                json!({"name": format!("guide_carriage_support_plate_{n:02}"),
+                    "bbox": {"min": [-321.375, -478.875, -212.625],
+                             "max": [-218.25, -356.25, -107.25]},
+                    "volume": 241352.0, "area": 81234.0, "mass_estimate_g": 299.276,
+                    "solids": 1, "faces": 1242, "is_valid": true, "is_manifold": true,
+                    "color": "#808080"})
+            })
+            .collect();
+        let question = "Is the mounting hole spacing measured between the bolt centers?";
+        let questions: Vec<_> = (0..16)
+            .map(|n| {
+                json!({"requirement": format!("rail_{n:02}"), "text": question,
+                            "guessed_params": []})
+            })
+            .collect();
+        let mut report = BuildReport {
+            version: None,
+            printability: None,
+            verdict_rows: Vec::new(),
+            print_rows: None,
+            result: result(json!({
+                "protocol": 0, "op": "build", "status": "check_error", "error": null,
+                "parts": parts, "questions": questions,
+                "checks": [{"id": "min_wall", "status": "fail", "severity": "error",
+                    "part": "guide_carriage_support_plate_00", "data": {},
+                    "message": "Wall is 0.6 mm, below the 1.2 mm minimum."}]
+            })),
+        };
+        let text = build_report(&report, None);
+        assert!(text.len() <= MAX_RESULT_TEXT);
+        assert!(text.contains("[truncated]"));
+        assert!(text.contains("checks: 1 fail"));
+        assert!(text.contains(
+            "- FAIL min_wall [guide_carriage_support_plate_00]: Wall is 0.6 mm, below the 1.2 mm minimum.\n"
+        ));
+        assert_eq!(text.matches(question).count(), 16);
+        assert!(text.ends_with(&format!("- [rail_15] {question}\n")));
+
+        // A small assembly retains the usual order and the full part summary.
+        report.result.parts.truncate(1);
+        let small = build_report(&report, None);
+        assert!(small.contains("z -212.625..-107.25\nchecks: 1 fail"));
+        assert!(!small.contains("[truncated]"));
+    }
+
+    #[test]
     fn the_check_table_lists_failures_first_and_passes_once() {
         let check = |id: &str, status: &str, part: Value| {
             json!({"id": id, "status": status, "severity": "error", "message": format!("{id} msg"),
@@ -2112,6 +2190,26 @@ mod tests {
             !text.lines().any(|line| line.starts_with("2. wall=9")),
             "{text}"
         );
+    }
+
+    #[test]
+    fn restricted_axial_entry_survives_a_passing_contract_summary() {
+        let result = result(json!({"protocol": 0, "op": "build", "status": "ok",
+        "error": null, "checks": [
+            {"id": "contract", "status": "pass", "severity": "error",
+             "message":"Hub blocks straight D-shaft entry from both ends",
+             "part":"hub", "data":{"requirement_kind":"d_shaft","entry_negative_clear":false,
+             "entry_positive_clear":false}},
+            {"id":"contract","status":"pass","severity":"error","message":"ordinary pass",
+             "part":"sleeve","data":{"requirement_kind":"d_shaft","entry_negative_clear":true,
+             "entry_positive_clear":true}}
+        ]}));
+        let text = checks_report(&result, 3);
+        assert!(
+            text.contains("seated D-shaft fit: Hub blocks straight"),
+            "{text}"
+        );
+        assert!(!text.contains("ordinary pass"));
     }
 
     /// A requirement that cannot be checked and rests on a guess comes as a `warn` row with
@@ -2393,7 +2491,7 @@ mod tests {
             "optional fit checks (1). Disclose estimates and continue without waiting for answers.\n\
              - [holds_it] how wide?\n"
         ));
-        assert!(text.contains("[truncated]") && text.len() <= MAX_RESULT_TEXT + 40);
+        assert!(text.contains("[truncated]") && text.len() <= MAX_RESULT_TEXT);
         // Both long: the check table keeps most of the text, the failure at its head too.
         let mut checks = checks;
         checks.push(
@@ -2409,7 +2507,7 @@ mod tests {
         assert!(text.contains("- FAIL min_wall: too thin"), "{text}");
         assert!(from > 8_500, "the check table got {from} bytes");
         assert!((5..16).contains(&text[from..].matches("\n- [").count()));
-        assert!(text.len() <= MAX_RESULT_TEXT + 40 && text.contains(" more, not listed here ("));
+        assert!(text.len() <= MAX_RESULT_TEXT && text.contains(" more, not listed here ("));
     }
 
     #[test]

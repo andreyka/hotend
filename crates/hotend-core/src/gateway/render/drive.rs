@@ -66,6 +66,9 @@ pub(super) fn append(out: &mut String, data: &Value) {
         let _ = writeln!(out, "{row}");
     }
     let physics = &data["physics"];
+    if let Some(hit) = crate::review::turn_collision(physics) {
+        let _ = writeln!(out, "  Solid probe. {}", hit.line());
+    }
     if matches!(physics["status"].as_str(), Some("consistent" | "mismatch")) {
         for row in physics["outputs"]
             .as_array()

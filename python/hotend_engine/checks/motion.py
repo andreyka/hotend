@@ -17,6 +17,10 @@ from .translation import coverage, outside_assembly
 
 # Across all paths together, including broad-phase rejections and both endpoints.
 MAX_PAIR_TESTS = 512
+# Shared by the entire motion request, after reserving every declared pair
+# test and both solid contact probes per gear mesh.
+_MAX_TURN_PAIRS = 24
+_MAX_TURN_INTERSECTIONS = 6
 
 
 def _pose(shape, move, fraction: float):
@@ -64,7 +68,53 @@ def _collision(data, a, b, fraction, volume, step=None):
     )
 
 
-def _path_result(path, shapes, boxes, pairs, *, probe_budget=True) -> CheckResult:
+def _turn_probe(path, shapes, boxes, poses, fixed, budget):
+    """Look beyond short declared rotations, without changing path coverage."""
+    from build123d import Axis
+
+    result = {"method": "fixed_obstacle_v1", "status": "sampled",
+              "pairs_checked": 0, "solid_intersections": 0}
+    # Give separate cranks and arms priority over the gears themselves.
+    gears = {name for link in path.mechanism.links if link.kind != "shaft"
+             for name in (link.driver, link.follower)}
+    moves = sorted(path.moves, key=lambda move: move.part in gears)
+    try:
+        for input_deg, angles in poses:
+            for move in moves:
+                a = move.part
+                if a not in angles:
+                    continue
+                angle = angles[a]
+                declared = move.rotate.degrees
+                limits = path.mechanism.joints[a].limits
+                if (angle * declared <= 0 or not abs(declared) < abs(angle) < 360 - 1e-6
+                        or (limits and not limits[0] <= angle <= limits[1])):
+                    continue
+                if not budget["pairs"] or not budget["solids"]:
+                    return result
+                axis = Axis(move.rotate.origin, move.rotate.axis)
+                placed = shapes[a].rotate(axis, angle)
+                bounds = _bounds(placed)
+                for b in fixed:
+                    if not budget["pairs"] or not budget["solids"]:
+                        return result
+                    budget["pairs"] -= 1
+                    result["pairs_checked"] += 1
+                    if not _boxes_overlap(bounds, boxes[b]):
+                        continue
+                    budget["solids"] -= 1
+                    result["solid_intersections"] += 1
+                    volume = _overlap(placed, shapes[b])
+                    if volume > OVERLAP_TOLERANCE_MM3:
+                        result.update(status="collision", parts=[a, b], input_deg=input_deg,
+                                      part_deg=angle, volume_mm3=volume)
+                        return result
+    except Exception:  # noqa: BLE001 - optional CAD replay cannot fail the declared travel
+        result["status"] = "incomplete"
+    return result
+
+
+def _path_result(path, shapes, boxes, pairs, *, probe_budget=True, turn_budget=None) -> CheckResult:
     proofs, witness = coverage(path, shapes, pairs, OVERLAP_TOLERANCE_MM3)
     data = {
         **proofs, "path": path.id,
@@ -148,11 +198,26 @@ def _path_result(path, shapes, boxes, pairs, *, probe_budget=True) -> CheckResul
         from .dynamics import summary as physics_summary
 
         if probe_budget:
-            data["physics"] = simulate(mechanism, shapes, data, overlap=_overlap)
+            fixed = [name for name in shapes if name not in moves]
+            extra = fixed and turn_budget and all(turn_budget.values())
+            poses = [] if extra else None
+            data["physics"] = simulate(mechanism, shapes, data, overlap=_overlap, turn_poses=poses)
+            if poses:
+                probe = _turn_probe(path, shapes, boxes, poses, fixed, turn_budget)
+                if probe["pairs_checked"] or probe["status"] == "incomplete":
+                    data["physics"]["turn_probe"] = probe
         else:
             data["physics"] = {"method": "section_contact_v1", "status": "inconclusive",
                                "reason": "No remaining pair budget for 3D contact probes."}
         message = f"{physics_summary(data['physics'])} {message}"
+        probe = data["physics"].get("turn_probe", {})
+        if probe.get("status") == "collision":
+            a, b = probe["parts"]
+            message = (f"Beyond declared travel on '{path.id}', continued rotation would overlap "
+                       f"'{a}' and fixed '{b}' by {probe['volume_mm3']:.5g} mm³ at "
+                       f"{probe['input_deg']:.5g}° input. Check room if continuous drive is needed. "
+                       + message)
+            return CheckResult("motion", WARN, WARNING, message, data=data)
         if data["physics"]["status"] != "consistent":
             return CheckResult("motion", WARN, WARNING, message, data=data)
     return CheckResult("motion", PASS, ERROR, message, data=data)
@@ -207,6 +272,8 @@ def check_motion(env: CheckEnv) -> list[CheckResult]:
     boxes = {name: _bounds(shape) for name, shape in shapes.items()}
     rows = []
     remaining = shapes.copy()
+    turn_budget = {"pairs": min(_MAX_TURN_PAIRS, max(0, MAX_PAIR_TESTS - total - probes)),
+                   "solids": _MAX_TURN_INTERSECTIONS}
     for path in env.motion.paths:
         # Only earlier successful removals change the scene, and only for
         # later removals. Ordinary motion always tests the complete assembly.
@@ -214,7 +281,8 @@ def check_motion(env: CheckEnv) -> list[CheckResult]:
         scene = remaining if stage else shapes
         moving = {move.part for move in path.moves}
         pairs = [(a, b) for a, b in combinations(scene, 2) if a in moving or b in moving]
-        row = _path_result(path, scene, boxes, pairs, probe_budget=total + probes <= MAX_PAIR_TESTS)
+        row = _path_result(path, scene, boxes, pairs, probe_budget=total + probes <= MAX_PAIR_TESTS,
+                           turn_budget=turn_budget)
         rows.append(row)
         if stage:
             if row.status != PASS:

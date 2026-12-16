@@ -37,11 +37,30 @@ fn rejects(old: &EngineResult, new: &EngineResult) {
 }
 
 #[test]
+fn a_position_pins_the_side_and_frame_in_addition_to_the_value() {
+    let old = change(
+        &tray("position", "measured"),
+        json!({"axis":"x","bound":"min","value":-9,"tolerance":0.1}),
+    );
+    assert!(validate(4, &old, &old, None).is_ok());
+    for field in [
+        json!({"bound":"max"}),
+        json!({"axis":"y"}),
+        json!({"requirement_kind":"dimension"}),
+    ] {
+        let replacement = change(&old, field);
+        let replacement = change(&replacement, json!({"target_sha256":"different"}));
+        assert!(validate(4, &old, &replacement, None).is_err());
+    }
+}
+
+#[test]
 fn a_new_brief_can_use_estimates_without_overwriting_a_working_path_with_a_known_collision() {
     let brief = DesignTurn::for_maker("Widen the cable exit a little");
     for kind in [
         "keepout_box",
         "through_bore",
+        "position",
         "d_shaft",
         "thread_pair",
         "cavity_min",

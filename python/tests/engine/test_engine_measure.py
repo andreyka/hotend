@@ -4,10 +4,11 @@ test_engine_worker_ops.py)."""
 from __future__ import annotations
 
 import base64
+import json
 
 import numpy as np
 import pytest
-from build123d import Align, Box, Cone, Pos, Sphere, fillet
+from build123d import Align, Box, Cone, Cylinder, Pos, Sphere, fillet
 
 from hotend_engine.measure import run_queries
 from hotend_engine.parts import NamedPart
@@ -125,3 +126,68 @@ def test_distances_outside_the_material_are_unchanged():
     assert to_face["distance"] == pytest.approx(15.0) and "inside" not in to_face
     two_points = distance([block], {"point": [0, 0, 0]}, {"point": [3, 4, 0]})
     assert two_points["distance"] == pytest.approx(5.0) and "inside" not in two_points
+
+
+@pytest.mark.parametrize(("plane", "index"), [("XY", 2), ("XZ", 1), ("YZ", 0)])
+@pytest.mark.parametrize("offset", [-7, 7])
+def test_section_offsets_are_world_coordinates(plane, index, offset):
+    center = [0, 0, 0]
+    center[index] = offset
+    block = part(Pos(*center) * Box(4, 4, 4))
+    query = {"kind": "section", "plane": plane, "offset": offset}
+    cut, missed = run_queries([block], (query, {**query, "offset": -offset}))
+    assert cut["ok"] and cut["area"] == pytest.approx(16)
+    assert cut["parts"][0]["bbox"]["min"][index] == pytest.approx(offset)
+    assert missed["ok"] and missed["area"] == 0
+
+
+def test_holes_are_measured_in_one_part_even_when_assembled():
+    plate = Box(40, 20, 10) - Pos(9, 3, 0) * Cylinder(2, 12)
+    plate -= Pos(-9, 3, 5) * Cylinder(3, 8)
+    pin = Pos(9, 3, 0) * Cylinder(1.9, 12)
+    query = {"kind": "holes"}
+    missing, measured, solid = run_queries(
+        [part(plate, "plate"), part(pin, "pin")],
+        (query, {**query, "part": "plate"}, {**query, "part": "pin"}),
+    )
+    assert not missing["ok"] and "part" in missing["error"]
+    assert measured["ok"] and measured["part"] == "plate"
+    assert measured["holes"] == [
+        {"center": [9, 3, 0], "axis": [0, 0, 1], "diameter": 4, "length": 10, "through": True},
+        {"center": [-9, 3, 3], "axis": [0, 0, 1], "diameter": 6, "length": 4, "through": False},
+    ]
+    assert solid["ok"] and solid["holes"] == []
+
+
+def test_hole_pages_are_bounded_and_share_a_scan_only_within_one_request(monkeypatch):
+    from hotend_engine import readback
+
+    original = readback.holes
+    scans = []
+
+    def scan(shape):
+        scans.append(shape)
+        return original(shape)
+
+    monkeypatch.setattr(readback, "holes", scan)
+    shape = Box(40, 10, 6)
+    for x in range(-15, 16, 5):
+        shape -= Pos(x, 0, 0) * Cylinder(1, 10)
+    query = {"kind": "holes"}
+    start, end = run_queries([part(shape)], (query, {**query, "start": 6}))
+    assert start["ok"] and len(json.dumps(start)) < 1500
+    assert start["more_holes"] == 1 and start["next_start"] == 6
+    assert end["ok"] and end["more_holes"] == 0 and end["next_start"] is None
+    assert [h["center"][0] for h in start["holes"] + end["holes"]] == list(range(-15, 16, 5))
+    assert len(scans) == 1
+    (empty,) = run_queries([part(Box(5, 5, 5))], (query,))
+    assert len(scans) == 2 and empty["holes"] == []
+
+
+@pytest.mark.parametrize("start", [-1, 1.2, True, "0"])
+def test_bad_hole_start_does_not_break_other_queries(start):
+    bad, good = run_queries([part(Box(1, 2, 3))], (
+        {"kind": "holes", "start": start}, {"kind": "bbox"},
+    ))
+    assert not bad["ok"] and "start" in bad["error"]
+    assert good["ok"] and good["size"] == [1, 2, 3]
