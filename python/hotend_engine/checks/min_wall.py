@@ -23,6 +23,8 @@ from .base import ERROR, FAIL, PASS, SKIPPED, WARN, CheckEnv, CheckResult, round
 TARGET_SAMPLES = 6000
 MAX_SAMPLES = 120_000
 MAX_PER_TRIANGLE = 48
+# For simple meshes one full ray is cheaper than multiple short ones.
+ADAPTIVE_MIN_TRIANGLES = 4096
 # The two sides of a wall face away from each other within this angle.
 OPPOSING_COS = -0.866
 # A thin region smaller than this is reported as a warning, not a failure.
@@ -58,6 +60,36 @@ def _sample_points(tri: np.ndarray, areas: np.ndarray) -> tuple[np.ndarray, np.n
     return points, index, weights
 
 
+def _ray_lengths(triangles: int, reach: float, limit: float, outside: float) -> tuple[float, ...]:
+    """Bound the cost of finding the first exit on dense meshes.
+
+    Manifold returns *all* crossings of a segment. Search locally first, then
+    double the range, always finishing at the original full diagonal if needed.
+    The shortest probe covers at least twice the wall target.
+    """
+    if triangles < ADAPTIVE_MIN_TRIANGLES:
+        return (reach,)
+    short = (reach / divisor for divisor in (32, 16, 8, 4, 2))
+    return tuple(length for length in short if length >= 2 * limit + outside) + (reach,)
+
+
+def _wall_thickness(solid, point: np.ndarray, normal: np.ndarray, outside: float,
+                    lengths: tuple[float, ...]) -> float:
+    origin = point + normal * outside
+    start = tuple(origin)
+    for length in lengths:
+        # Restart at the same exterior point, so no skin can fall between probes.
+        for hit in solid.ray_cast(start, tuple(origin - normal * length)):
+            position = np.asarray(hit.position)
+            if float(np.dot(normal, hit.normal)) <= OPPOSING_COS:
+                return max(0.0, float(np.dot(point - position, normal)))
+            if float(np.linalg.norm(position - origin)) > 2.0 * outside:
+                # A sloping exit ends the search too. A later wall across a gap
+                # cannot establish a thickness at this sample.
+                return np.nan
+    return np.nan
+
+
 def min_wall(env: CheckEnv, part: NamedPart) -> CheckResult:
     limit = env.options.min_wall
     mesh = env.mesh(part)
@@ -81,19 +113,10 @@ def min_wall(env: CheckEnv, part: NamedPart) -> CheckResult:
     span = float(np.linalg.norm(np.ptp(mesh.vertices, axis=0)))
     reach = span * 1.05 + 1.0
     outside = span * START_OUTSIDE
-    thickness = np.full(len(points), np.nan)
+    lengths = _ray_lengths(len(tri), reach, limit, outside)
+    thickness = np.empty(len(points))
     for i in range(len(points)):
-        inward = -normals[index[i]]
-        origin = points[i] - inward * outside
-        for hit in solid.ray_cast(tuple(origin), tuple(origin + inward * reach)):
-            position = np.asarray(hit.position)
-            if float(np.dot(normals[index[i]], hit.normal)) <= OPPOSING_COS:
-                # Where the ray leaves the material: the other side of the wall.
-                thickness[i] = max(0.0, float(np.dot(position - points[i], inward)))
-                break
-            if float(np.linalg.norm(position - origin)) <= 2.0 * outside:
-                continue  # the surface the sample lies on
-            break
+        thickness[i] = _wall_thickness(solid, points[i], normals[index[i]], outside, lengths)
     measured = ~np.isnan(thickness)
     if not measured.any():
         return CheckResult(

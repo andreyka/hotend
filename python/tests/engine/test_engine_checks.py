@@ -7,7 +7,9 @@ reason when it could not be.
 from __future__ import annotations
 
 import math
+from importlib import import_module
 
+import numpy as np
 import pytest
 from build123d import (
     Align,
@@ -29,6 +31,7 @@ from build123d import (
     fillet,
 )
 from conftest import X2D_CONTEXT
+from manifold3d import Manifold
 from OCP.TopoDS import TopoDS
 
 from hotend_engine import checks, prepare
@@ -36,7 +39,7 @@ from hotend_engine.checks import CHECK_IDS, CheckEnv, has_blocking_failure, run_
 from hotend_engine.checks.build_volume import fits_build_volume
 from hotend_engine.checks.fit_pairs import fit_pairs
 from hotend_engine.checks.intersect import parts_do_not_intersect
-from hotend_engine.checks.min_wall import min_wall
+from hotend_engine.checks.min_wall import _ray_lengths, _wall_thickness, min_wall
 from hotend_engine.checks.orientation import bed_contact, overhangs
 from hotend_engine.checks.small_features import small_features
 from hotend_engine.checks.solid import manifold, single_solid_per_part, valid_solid
@@ -328,6 +331,56 @@ def test_min_wall_on_a_solid_block_and_a_sphere():
     assert one(min_wall, Box(20, 30, 40)).data["thinnest"] == pytest.approx(20, abs=0.01)
     ball = one(min_wall, Sphere(10))
     assert ball.status == "pass" and ball.data["thinnest"] == pytest.approx(20, abs=0.2)
+
+
+def test_adaptive_wall_keeps_all_samples_and_the_full_ray_result(monkeypatch):
+    wall = import_module("hotend_engine.checks.min_wall")
+    env = make_env({"p": cup(0.35)})
+    full = min_wall(env, env.parts[0])
+    assert full.status == "fail"
+    assert _ray_lengths(12, 64.0, 0.8, 1e-4) == (64.0,)  # single cast for simple solids
+    monkeypatch.setattr(wall, "ADAPTIVE_MIN_TRIANGLES", 1)
+    assert min_wall(env, env.parts[0]) == full
+
+
+@pytest.mark.parametrize("depth", [0.00002, 2.0 - 1e-4, 2.0, 3.99, 55.0])
+def test_adaptive_wall_never_jumps_a_skin_or_gap(depth):
+    # The exit can lie right on, or just beyond, the end of the first probe.
+    solid = (Manifold.cube((4, 4, depth))
+             + Manifold.cube((4, 4, 1)).translate((0, 0, depth + 0.01)))
+    point, normal = np.array([1.1, 2.0, 0.0]), np.array([0, 0, -1.0])
+    lengths = _ray_lengths(10000, 64.0, 0.8, 1e-4)
+    assert lengths[0] == 2 and lengths[-1] == 64
+    casts = []
+
+    class Track:
+        def ray_cast(self, start, end):
+            casts.append((start, end))
+            return solid.ray_cast(start, end)
+
+    assert _wall_thickness(Track(), point, normal, 1e-4, lengths) == pytest.approx(depth)
+    assert len({start for start, _ in casts}) == 1
+    if depth < 1e-4:
+        assert len(casts) == 1
+    if depth == 55.0:
+        assert len(casts) == len(lengths)
+
+
+def test_adaptive_wall_stops_at_grazing_exit_before_next_solid():
+    wedge = Manifold.cube((4, 4, 6)).trim_by_plane((10, 0, -1), 0)
+    solid = wedge + Manifold.cube((4, 4, 1)).translate((0, 0, 7))
+    point, normal = np.array([0.37, 2.04, 0.0]), np.array([0, 0, -1.0])
+    lengths = _ray_lengths(10000, 64.0, 0.8, 1e-4)
+    assert math.isnan(_wall_thickness(solid, point, normal, 1e-4, lengths))
+
+
+def test_adaptive_wall_reaches_the_far_end_along_an_oblique_normal():
+    solid = Manifold.cube((4, 4, 55)).rotate((0, 37, 0))
+    angle = math.radians(37)
+    point = np.array([math.cos(angle), 2.0, -math.sin(angle)])
+    normal = np.array([-math.sin(angle), 0.0, -math.cos(angle)])
+    lengths = _ray_lengths(10000, 64.0, 0.8, 1e-4)
+    assert _wall_thickness(solid, point, normal, 1e-4, lengths) == pytest.approx(55.0)
 
 
 def test_min_wall_is_skipped_when_it_cannot_sample():
