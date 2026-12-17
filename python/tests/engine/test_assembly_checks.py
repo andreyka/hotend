@@ -5,12 +5,13 @@ import math
 import pytest
 from build123d import Box, Cylinder, Plane, Pos, Rot
 from conftest import build_request, prepare_job, run_worker
+from pydantic import ValidationError
+
 from hotend_engine.checks import CheckEnv, run_checks
 from hotend_engine.context import BuildContext
 from hotend_engine.parts import NamedPart
 from hotend_engine.request import CheckOptions
 from hotend_fit.contract import parse_assembly
-from pydantic import ValidationError
 
 
 def check(pin, bush, **targets):
@@ -79,7 +80,7 @@ def test_unavailable_measurement_is_not_contact(monkeypatch):
 
 @pytest.mark.parametrize("fields", [
     {"pin_at": [0, 0]}, {"gap_mm": True}, {"gap_mm": -1}, {"min_engagement_mm": 5},
-    {"gap_mm": 1, "tolerance_mm": math.inf}, {"tolerance_mm": 0.1},
+    {"gap_mm": 1, "tolerance_mm": math.inf}, {"tolerance_mm": 0.1}, {"seat_at": [0, 0, 2]},
 ])
 def test_no_implicit_or_unsound_targets(fields):
     with pytest.raises(ValidationError):
@@ -120,3 +121,12 @@ def test_local_gap_can_differ_from_the_nearest_distance():
     original = row.to_json()["data"]["target_sha256"]
     changed = check(lid, plate, gap_mm=0.20001, seat_at=[0, 0, 1])
     assert changed.to_json()["data"]["target_sha256"] != original
+
+
+def test_seat_measures_along_the_base_normal_in_world_coordinates():
+    frame = Plane(origin=(5, 6, 7), x_dir=(0, 0, 1), z_dir=(3, -4, 0)).location
+    base = frame * Pos(0, 0, -2) * Box(20, 20, 4)
+    lid = frame * Pos(0, 0, 1.5) * Box(16, 16, 2)
+    tilted = frame * Pos(0, 0, 0.5) * Rot(0, 1, 0) * Pos(0, 0, 1) * Box(16, 16, 2)
+    assert check(lid, base, gap_mm=0.5, seat_at=[5, 6, 7]).status == "pass"
+    assert check(tilted, base, gap_mm=0.5, seat_at=[5, 6, 7]).status == "fail"
