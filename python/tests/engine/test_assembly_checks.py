@@ -81,6 +81,9 @@ def test_unavailable_measurement_is_not_contact(monkeypatch):
 
 
 @pytest.mark.parametrize("fields", [
+    {"radial_gap_mm": 0.25}, {"pin_at": [0, 0, 0], "radial_gap_mm": -0.1},
+    {"pin_at": [0, 0, 0], "radial_gap_mm": True},
+    {"pin_at": [0, 0, 0], "radial_gap_mm": math.nan},
     {"pin_at": [0, 0]}, {"gap_mm": True}, {"gap_mm": -1}, {"min_engagement_mm": 5},
     {"gap_mm": 1, "tolerance_mm": math.inf}, {"tolerance_mm": 0.1}, {"seat_at": [0, 0, 2]},
 ])
@@ -195,3 +198,61 @@ def test_strict_seat_tolerance_does_not_hide_a_thin_spacer():
     assert check(lid, base, gap_mm=0, **targets).status == "fail"
     row = check(lid, base, gap_mm=gap, spacer=spacer, **targets)
     assert row.status == "fail" and row.data["blocking_part"] == "spacer"
+
+
+def test_shouldered_pin_contact_and_radial_gap_are_independent():
+    pin = Cylinder(3, 12) + Pos(0, 0, -5.5) * Cylinder(5, 1)
+    goals = {"pin_at": [0, 0, 0], "min_engagement_mm": 6, "gap_mm": 0}
+    before = check(pin, socket(), **goals)
+    assert before.status == "pass"
+    legacy = "738f1cb9d17c917be9551403c77fb9c67d1522dcdbf5bce55f2effe2d08b5617"
+    assert before.data["target_sha256"] == legacy
+    correct = check(pin, socket(), radial_gap_mm=0.25, **goals)
+    assert correct.status == "pass" and correct.data["gap_mm"] == pytest.approx(0)
+    assert correct.data["radial_gap_mm"] == pytest.approx(0.25)
+    assert correct.data["placement_sha256"] == legacy
+    assert correct.data["target_sha256"] != legacy
+    for target in (0, 0.2, 0.5):
+        row = check(pin, socket(), radial_gap_mm=target, **goals)
+        assert row.status == "fail" and "minimum radial gap is 0.25" in row.message
+        assert row.data["expected_radial_gap_mm"] == target
+        assert row.data["target_sha256"] != correct.data["target_sha256"]
+        assert row.data["placement_sha256"] == legacy
+
+
+def test_radial_gap_accounts_for_offset_in_assembled_coordinates():
+    frame = Plane(origin=(4, 7, 8), x_dir=(1, -1, 0), z_dir=(1, 1, 1)).location
+    pin = frame * Pos(0.008, 0, 0) * Rot(180, 0, 0) * Cylinder(3, 8)
+    def gap(target):
+        return check(pin, frame * socket(), pin_at=[4, 7, 8], radial_gap_mm=target)
+    assert gap(0.252).status == "pass"
+    row = gap(0.253)
+    assert row.status == "fail"
+    assert row.data["radial_gap_mm"] == pytest.approx(0.242)
+    assert check(Cylinder(3.25, 8), socket(), pin_at=[0, 0, 0], radial_gap_mm=0).status == "pass"
+
+
+def test_worker_rechecks_radial_play_after_a_slider_edit(tmp_path):
+    source = """
+from build123d import Box, Cylinder, Pos
+PARAMS = {"diameter": {"default": 6, "min": 5, "max": 6.4, "provenance": "style"}}
+ASSEMBLY = {"stem": {"mate": "collar", "gap_mm": 0, "seat_at": [5,0,0],
+                     "pin_at": [0,0,3], "radial_gap_mm": 0.2, "min_engagement_mm": 5}}
+def build(p, ctx):
+    collar = Pos(0,0,3) * Box(18,18,6) - Cylinder(3.2,16)
+    stem = Pos(0,0,-2) * Box(20,20,4) + Pos(0,0,2.5) * Cylinder(p.diameter/2,5)
+    return {"stem": stem, "collar": collar}
+"""
+    digests = set()
+    for diameter, expected in ((6, "pass"), (5.6, "fail")):
+        job = prepare_job(tmp_path / expected, build_request(params={"diameter": diameter}))
+        (job / "model.py").write_text(source)
+        build = run_worker(job)
+        row, = [r for r in build.checks("fit_pairs") if r["data"].get("kind") == "assembly"]
+        assert row["status"] == expected
+        assert row["data"]["gap_mm"] == pytest.approx(0)
+        assert row["data"]["radial_gap_mm"] == pytest.approx(3.2 - diameter/2)
+        digests.add(row["data"]["target_sha256"])
+        if expected == "fail":
+            assert build.result["status"] == "check_error" and "minimum radial gap" in row["message"]
+    assert len(digests) == 1

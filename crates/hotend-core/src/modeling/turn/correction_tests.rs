@@ -982,3 +982,40 @@ fn a_widening_command_requires_one_measured_mate_and_preserves_seating() {
     assert!(apply(cmd, &failed).is_err());
     assert!(apply(cmd, &model(8.65)).is_err());
 }
+
+#[test]
+fn clearance_edits_update_only_the_matching_journal_target() {
+    let model = |diameter: f64| {
+        let mut m = roller(diameter, false);
+        let mut join = m.checks[0].clone();
+        join.id = "fit_pairs".into();
+        join.part = None;
+        join.data = json!({"kind":"assembly","parts":["pin","roller"],
+            "target_sha256":format!("gap-{diameter}"),"placement_sha256":"same placement",
+            "expected_radial_gap_mm": (diameter-8.)/2., "pin_at":[0,0,6],
+            "bore_diameter_mm":diameter, "pin_diameter_mm":8., "tolerance_mm":0.01});
+        m.checks.push(join);
+        m
+    };
+    let before = model(8.4);
+    let after = model(8.9);
+    let edit = DesignTurn::for_maker("Enlarge the roller bore for 0.45 mm radial clearance.");
+    let apply = |a: &EngineResult, b: &EngineResult| check(1, a, b, None, Some(&edit));
+    apply(&before, &after).unwrap();
+    for (key, value) in [
+        ("expected_radial_gap_mm", json!(0.44)),
+        ("placement_sha256", json!("moved")),
+        ("pin_at", json!([0, 0, 13])),
+        ("pin_at", json!([3, 0, 6])),
+        ("bore_diameter_mm", json!(9.)),
+        ("pin_diameter_mm", json!(7.)),
+        ("parts", json!(["other", "roller"])),
+    ] {
+        let mut revised = after.clone();
+        revised.checks[1].data[key] = value;
+        assert!(apply(&before, &revised).is_err(), "{key}");
+    }
+    let mut off = before.clone();
+    off.checks[1].data["pin_at"] = json!([0, 0, -1]);
+    assert!(apply(&off, &after).is_err());
+}

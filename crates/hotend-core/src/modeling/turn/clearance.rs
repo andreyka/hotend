@@ -178,6 +178,58 @@ impl Corrections {
     }
 }
 
+/// A gap correction may update a second declaration of that same gap.
+/// Tie the station to the measured through bore, so two coaxial features
+/// on the same pair of parts cannot silently exchange targets.
+fn same_journal(bore: &CheckResult, mate: &CheckResult) -> Option<f64> {
+    let d = &bore.data;
+    let m = &mate.data;
+    let shaft = &d["mating_shaft"];
+    let axis = ["x", "y", "z"].iter().position(|k| d["axis"] == *k)?;
+    let center = d["center"].as_array()?;
+    let point = m["pin_at"].as_array()?;
+    let diameter = d["diameter"].as_f64()?;
+    let pin = shaft["diameter"].as_f64()?;
+    if m["parts"][0].as_str()? != shaft["part"].as_str()?
+        || m["parts"][1].as_str()? != bore.part.as_deref()?
+        || !equal(m["pin_diameter_mm"].as_f64()?, pin)
+        || !equal(m["bore_diameter_mm"].as_f64()?, diameter)
+        || center.len() != 3
+        || point.len() != 3
+    {
+        return None;
+    }
+    for (i, (a, b)) in center.iter().zip(point).enumerate() {
+        let delta = (a.as_f64()? - b.as_f64()?).abs();
+        if i == axis {
+            if delta >= d["length"].as_f64()? / 2. {
+                return None;
+            }
+        } else if delta > m["tolerance_mm"].as_f64()? + 1e-6 {
+            return None;
+        }
+    }
+    Some((diameter - pin) / 2.)
+}
+
+fn updated_gap(
+    old: &CheckResult,
+    next: &CheckResult,
+    from: &CheckResult,
+    to: &CheckResult,
+) -> bool {
+    let (a, b) = (&from.data, &to.data);
+    a["expected_radial_gap_mm"].is_number()
+        && a["placement_sha256"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty())
+        && a["placement_sha256"] == b["placement_sha256"]
+        && same_journal(old, from).is_some()
+        && same_journal(next, to)
+            .zip(b["expected_radial_gap_mm"].as_f64())
+            .is_some_and(|(gap, target)| equal(gap, target))
+}
+
 pub(super) fn preserved(
     before: &EngineResult,
     old: &CheckResult,
@@ -203,7 +255,8 @@ pub(super) fn preserved(
                 && c.data["kind"] == "assembly"
                 && c.data["parts"] == target.data["parts"]
                 && target.data["target_sha256"].is_string()
-                && c.data["target_sha256"] == target.data["target_sha256"]
+                && (c.data["target_sha256"] == target.data["target_sha256"]
+                    || updated_gap(old, next, target, c))
         }) {
             return false;
         }

@@ -366,6 +366,11 @@ Rules the engine enforces:
       checks a straight round pin in a bore. Pick a point on the common axis strictly inside
       the engaged span. Both walls must be complete, unambiguous cylinders with parallel
       axes. The radial clearance must be nonnegative. The engagement minimum is optional.
+      With `pin_at`, add `radial_gap_mm` to check a fixed per-side gap. Hotend measures
+      half the diameter difference minus the axis offset at the overlapping walls. This
+      check is independent of `gap_mm`. A shoulder can sit flush while a pin has radial
+      play. Include both targets if both matter. Preserve the specified CAD dimensions.
+      Resolve unspecified print allowances separately. A gap alone cannot certify printed fit.
     - `tolerance_mm` defaults to 0.01 mm (positive, at most 1 mm) for the gap and axis
       offsets. It does not reduce the engagement minimum. Omit targets without a fixed datum.
       No extra maker inputs are needed. These measurements cover the assembled pose only.

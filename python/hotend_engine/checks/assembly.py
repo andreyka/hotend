@@ -66,6 +66,11 @@ def _pin(mate, pins, bores, data):
         return f"pin and bore axes are offset by {offset:.4g} mm"
     if clearance < -_EPS:
         return f"the pin exceeds the available radius by {-clearance:.4g} mm"
+    if (mate.radial_gap_mm is not None
+            and abs(clearance - mate.radial_gap_mm) > mate.tolerance_mm + 1e-9):
+        return (f"minimum radial gap is {clearance:.4g} mm, expected {mate.radial_gap_mm:g} "
+                f"+/- {mate.tolerance_mm:g} mm (pin diameter {2 * pin.radius:g} mm, "
+                f"bore diameter {2 * bore.radius:g} mm, axis offset {offset:.4g} mm)")
     if length + _EPS < (mate.min_engagement_mm or 0):
         return f"only {length:.4g} mm engages, below {mate.min_engagement_mm:g} mm"
     return None
@@ -171,6 +176,10 @@ def _gap(mate, name, shapes, data):
     return True, f"{label} {gap:.4g} mm"
 
 
+def _digest(targets):
+    return hashlib.sha256(json.dumps(targets, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
 def check_mates(env: CheckEnv) -> list[CheckResult]:
     shapes = {p.name: p.shape for p in env.parts}
     walls = {}
@@ -187,10 +196,17 @@ def check_mates(env: CheckEnv) -> list[CheckResult]:
         if mate.gap_mm is None and mate.pin_at is None:
             continue
         targets = mate.model_dump(exclude={"note", "mate"})
-        key = json.dumps(targets, sort_keys=True, allow_nan=False).encode()
+        # Keep the existing digest for saved designs without a radial target.
+        radial = targets.pop("radial_gap_mm")
         data = {"kind": "assembly", "parts": [name, other], "tolerance_mm": mate.tolerance_mm,
                 "expected_gap_mm": mate.gap_mm, "seat_at": mate.seat_at,
-                "target_sha256": hashlib.sha256(key).hexdigest()}
+                "target_sha256": _digest(targets)}
+        if radial is not None:
+            # A requested clearance edit may change this one value while
+            # preserving the station, seat, tolerance and engagement.
+            data["placement_sha256"] = data["target_sha256"]
+            data["expected_radial_gap_mm"] = radial
+            data["target_sha256"] = _digest({**targets, "radial_gap_mm": radial})
         notes, errors = [], []
         try:
             if mate.gap_mm is not None:
@@ -201,8 +217,10 @@ def check_mates(env: CheckEnv) -> list[CheckResult]:
                 if problem:
                     errors.append(problem)
                 else:
+                    target = ("" if radial is None else
+                              f" (target {radial:g} +/- {mate.tolerance_mm:g} mm)")
                     notes.append(f"pin engagement {data['engagement_mm']:.4g} mm, "
-                                 f"radial gap {data['radial_gap_mm']:.4g} mm")
+                                 f"radial gap {data['radial_gap_mm']:.4g} mm{target}")
         except Exception as exc:  # noqa: BLE001 - unrelated OCCT exception types
             data.update(could_not_run=True, exception=type(exc).__name__)
             errors.append("the assembled position could not be measured")

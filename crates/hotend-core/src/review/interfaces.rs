@@ -355,6 +355,9 @@ fn mate_line(result: &EngineResult, row: &CheckResult) -> Option<String> {
             compact(tolerance)
         ));
     }
+    if !d["expected_radial_gap_mm"].is_null() && d["pin_at"].is_null() {
+        return None;
+    }
     if !d["pin_at"].is_null() {
         let station = super::xyz(&d["pin_at"])?;
         let pin = d["pin_diameter_mm"].as_f64()?;
@@ -387,6 +390,22 @@ fn mate_line(result: &EngineResult, row: &CheckResult) -> Option<String> {
             compact(offset),
             compact(length)
         ));
+        if !d["expected_radial_gap_mm"].is_null() {
+            let target = d["expected_radial_gap_mm"].as_f64()?;
+            let actual = d["radial_gap_mm"].as_f64()?;
+            if target < 0.
+                || (actual - ((bore - pin) / 2. - offset)).abs() > 1e-6
+                || (actual - target).abs() > tolerance + 1e-9
+            {
+                return None;
+            }
+            values.push(format!(
+                "minimum radial gap {} (target {} +/- {})",
+                compact(actual),
+                compact(target),
+                compact(tolerance)
+            ));
+        }
     }
     (!values.is_empty()).then(|| {
         format!(

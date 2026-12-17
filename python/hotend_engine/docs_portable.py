@@ -4,10 +4,10 @@ helper for a model script. Keep each entry below the gateway's 1500-byte cut.
 
 GUIDES = {
     "assembly": """Place mating parts from shared datums in build123d.
-Use named, separate solids. Cut in local coordinates. Give each mating Plane
-a seat origin, Z axis and perpendicular X clocking mark. Use the same positive
-axis on both sides. Offset the target along its own axis for a standoff.
-Map a part's local seat to its world target without moving the base:
+Place one named solid per part. Cut locally. Give each mating Plane a seat
+origin, common +Z axis and perpendicular X mark. From a fixed face, sum
+signed lengths and gaps. Centre each span [a,b] at (a+b)/2 along its axis.
+Translate the target along its own Z for a standoff.
 
     from build123d import Box, Cylinder, Plane, Pos
 
@@ -23,14 +23,13 @@ Map a part's local seat to its world target without moving the base:
         return {"shaft": seat(shaft, Plane.XY, frame),
                 "bush": seat(bush, Plane.XY, frame)}
 
-Standalone helper. Gap is radial. For fixed targets in Hotend use a top-level
+Standalone helper. Gap is per side. For fixed targets use a top-level
 literal e.g. ASSEMBLY = {"shaft": {"mate": "bush", "pin_at": [2, 5, 7],
-"min_engagement_mm": 10}}. Point on shared axis inside both full cylindrical
-walls. gap_mm checks nearest distance. Add seat_at (a point inside a flat
-face of the mate) to check opposing faces there instead, e.g. gap_mm 0 for
-contact.
-Default tolerance_mm 0.01. Omit guessed targets. Check insertion, clocking,
-retention and motion separately.""",
+"radial_gap_mm": 0.2, "min_engagement_mm": 10}}. Use a world point on both
+axes inside the overlap of full cylinders. radial_gap_mm checks minimum
+radial space. gap_mm checks nearest distance. Add seat_at inside a flat
+face of the mate for a local gap (0 for contact). Default tolerance_mm
+0.01. Omit guessed targets. Check access, motion and retention separately.""",
     "profile": """Control a curved silhouette with a dimensioned section. Specify
 the largest diameter, axial length, bore diameter and radial crown. At both
 ends the outer diameter must be diameter - 2*crown. Use 0 < crown < length/2

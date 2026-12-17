@@ -2336,12 +2336,19 @@ fn checked_mates_identify_the_tested_station_and_targets() {
     ));
     assert!(!msg.contains(MARKER));
     r.checks[0].data["seat_at"] = Value::Null;
+    r.checks[0].data["radial_gap_mm"] = json!(0.299);
+    r.checks[0].data["expected_radial_gap_mm"] = json!(0.3);
     assert!(interfaces::text(&r).contains("nearest gap 0.196"));
+    assert!(interfaces::text(&r).contains("minimum radial gap 0.299 (target 0.3 +/- 0.01)"));
     for (key, value) in [
         ("could_not_run", json!(true)),
         ("min_engagement_mm", json!(2.)),
         ("min_engagement_mm", json!(-0.01)),
         ("bore_diameter_mm", json!(3.201)),
+        ("bore_diameter_mm", json!(3.9)),
+        ("radial_gap_mm", json!(0.305)),
+        ("expected_radial_gap_mm", json!(0.32)),
+        ("pin_at", Value::Null),
     ] {
         let mut invalid = r.clone();
         invalid.checks[0].data[key] = value;

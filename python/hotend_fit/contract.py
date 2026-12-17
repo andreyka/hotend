@@ -685,6 +685,7 @@ class Mate(_Strict):
     gap_mm: Annotated[StrictFloat, Field(ge=0, le=100_000)] | None = None
     seat_at: _MotionVector | None = None
     pin_at: _MotionVector | None = None
+    radial_gap_mm: Annotated[StrictFloat, Field(ge=0, le=100_000)] | None = None
     min_engagement_mm: Annotated[StrictFloat, Field(gt=0, le=100_000)] | None = None
     tolerance_mm: Annotated[StrictFloat, Field(gt=0, le=1)] = 0.01
 
@@ -692,6 +693,8 @@ class Mate(_Strict):
     def _targets(self) -> Mate:
         if self.seat_at is not None and self.gap_mm is None:
             raise ValueError("seat_at needs gap_mm (zero for contact)")
+        if self.radial_gap_mm is not None and self.pin_at is None:
+            raise ValueError("radial_gap_mm needs pin_at inside the engaged span")
         if self.min_engagement_mm is not None and self.pin_at is None:
             raise ValueError("min_engagement_mm needs pin_at inside the engaged span")
         if "tolerance_mm" in self.model_fields_set and self.gap_mm is None and self.pin_at is None:
