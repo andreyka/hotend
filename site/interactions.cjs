@@ -105,6 +105,9 @@ const digest = 'fc0246e300965594a91f3229d2ee6969baa0236ed39c5dd8877ff0d3ed53d787
       await p.waitForSelector('#copy:has-text("Copied")');
       assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),digest);
       assert.equal(await p.getAttribute('.installer','href'),'https://github.com/andreyka/hotend/releases/download/v0.1.4/Hotend-Setup-0.1.4.exe');
+      assert.equal(await p.getAttribute('.checksum-link','href'),'https://github.com/andreyka/hotend/releases/download/v0.1.4/SHA256SUMS');
+      assert.equal(await p.locator('.file span').first().textContent(),'Hotend-Setup-0.1.4.exe');
+      assert.match(await p.locator('.package p').textContent(),/380 MB installer is unsigned/);
       for (const file of ['bearing-mount.step','bearing.py']){
         const [download]=await Promise.all([p.waitForEvent('download'),p.click('.downloads a[download][href$="'+file+'"]')]);
         assert.equal(download.suggestedFilename(),file);
@@ -119,6 +122,7 @@ const digest = 'fc0246e300965594a91f3229d2ee6969baa0236ed39c5dd8877ff0d3ed53d787
     const off=await browser.newPage({javaScriptEnabled:false,viewport:{width:360,height:782}});
     await off.goto(origin);
     assert(await off.isVisible('.installer'));
+    assert(await off.isVisible('.checksum-link'));
     assert(await off.isVisible('nav'));
     assert(!await off.isVisible('.exhibit .orbit'));
     await off.close();

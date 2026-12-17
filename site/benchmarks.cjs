@@ -20,6 +20,13 @@ const base = new URL('/benchmarks/', process.argv[2]);
     const manifest = await (await get('baseline-step/index.json')).json();
     const comparison = await (await get('comparison.json')).json();
     const {cad_bench: study, benchcad_samples: sample} = comparison;
+    const pairedFile = 'cad-bench-2026-12-17.json';
+    const paired = await (await get(pairedFile)).json();
+    const [control,candidate] = paired.builds;
+    assert.deepEqual(paired.builds.map(b=>b.mean.toFixed(4)),['0.7118','0.7296']);
+    assert.deepEqual(paired.builds.map(b=>b.runs.map(r=>r.score.toFixed(4))),
+      [['0.7137','0.7100'],['0.7471','0.7122']]);
+    assert.equal(Math.round(paired.largest_task_contribution/(candidate.mean-control.mean)*100),72);
     const latest = await (await get('latest.json')).json();
     const files = await (await get('latest-step/index.json')).json();
     const {internal, cad_bench:cad} = latest;
@@ -55,19 +62,37 @@ const base = new URL('/benchmarks/', process.argv[2]);
       await page.setViewportSize({width,height:860});
       await page.goto(base.href);
       assert.equal(await page.locator('#release time').getAttribute('datetime'),latest.date);
-      assert.equal(await page.locator('#results time').getAttribute('datetime'),comparison.date);
-      assert.equal(await page.locator('.control-score strong').textContent(),study.builds[0].mean.toFixed(4)+' / 1');
-      assert.equal(await page.locator('#benchcad strong').textContent(),sample.mean.toFixed(4));
-      assert.equal(await page.locator('.run-matrix tbody tr').count(),3);
+      assert.equal(await page.locator('#results time').getAttribute('datetime'),paired.date);
+      assert.equal(await page.locator('header a[download]').getAttribute('href'),pairedFile);
+      assert.equal(await page.locator('#results .intro-line a').getAttribute('href'),'/#release');
+      assert.equal(await page.locator('#results a[download]').getAttribute('href'),pairedFile);
+      assert.equal(await page.locator('#results .control-score strong').textContent(),candidate.mean.toFixed(4)+' / 1');
+      assert.equal(await page.locator('#results tbody tr').count(),2);
+      for (const [i,b] of paired.builds.entries()) {
+        const tr = page.locator('#results tbody tr').nth(i);
+        assert.deepEqual(await tr.locator('td').allTextContents(),
+          [i===0?'26/34':'30/34',...b.runs.map(x=>x.score.toFixed(4)),b.mean.toFixed(4)]);
+        assert.equal(await tr.locator('a').getAttribute('href'),'https://github.com/andreyka/hotend/commit/'+b.commit);
+      }
+      assert.match(await page.locator('#results .control-score p').textContent(),/0[.]0178.*72%/);
+      await page.locator('#paired-method summary').click();
+      assert.ok(await page.locator('#paired-method p').first().isVisible());
+      assert.match(await page.locator('#paired-method').textContent(),/no separate CAD-bench score/);
+      assert.equal(await page.locator('#december-15 time').getAttribute('datetime'),comparison.date);
+      assert.equal(await page.locator('#december-15 .control-score strong').textContent(),study.builds[0].mean.toFixed(4)+' / 1');
+      assert.equal(await page.locator('#benchcad-samples strong').textContent(),sample.mean.toFixed(4));
+      assert.match(await page.locator('#benchcad').textContent(),/77[/]81 STEP files/);
+      assert.match(await page.locator('#benchcad').textContent(),/2[/]11 briefs/);
+      assert.equal(await page.locator('#december-15 .run-matrix tbody tr').count(),3);
       for (const [i,b] of study.builds.entries()) {
-        const tr = page.locator('.run-matrix tbody tr').nth(i);
+        const tr = page.locator('#december-15 .run-matrix tbody tr').nth(i);
         assert.deepEqual(await tr.locator('td').allTextContents(),
           [...b.runs.map(x=>x.score),b.mean].map(x=>x.toFixed(4)));
         assert.equal(await tr.locator('a').getAttribute('href'),'https://github.com/andreyka/hotend/commit/'+b.commit);
       }
       await page.locator('#comparison-method summary').click();
       assert.ok(await page.locator('#comparison-method p').first().isVisible());
-      assert.equal(await page.locator('#results a[download]').getAttribute('href'),'comparison.json');
+      assert.equal(await page.locator('#december-15 a[download]').getAttribute('href'),'comparison.json');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       assert.deepEqual(await page.locator('.headline-score').allTextContents(),[
         internal.cases.filter(c=>c.passed).length+' / 11',cad.benchmark_score.toFixed(3)+' / 1'
@@ -135,6 +160,6 @@ const base = new URL('/benchmarks/', process.argv[2]);
       assert.match(await page.locator('body').innerText(),/427[.]52/);
     }
     assert.deepEqual(errors,[]);
-    console.log('28 current results,',files.length,'current exports, 11 archived exports and viewers verified on phone and desktop.');
+    console.log('Paired CAD-bench scores, 28 release results,',files.length,'release exports, 11 archived exports and viewers verified on phone and desktop.');
   } finally { await browser.close() }
 })().catch(error=>{console.error(error);process.exitCode=1});

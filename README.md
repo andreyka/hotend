@@ -92,17 +92,24 @@ does not add fasteners, verify joint strength or start a print.
 
 ## Benchmarks
 
-The [December 15 comparison](https://hotend.dev/benchmarks/#results) covers three
-development builds with three full CAD-bench runs each. The .8 control averaged
-**0.7304**. The .7 and .9 builds averaged 0.7300 and 0.7115. All 153 submissions
-built and received automatic review. No build led in every round. We used
-supervised ChatGPT sessions with local Hotend tools and locked every submission
-before grading. The earlier release used a different model and test setup.
+The [December 17 comparison](https://hotend.dev/benchmarks/#results) tested two
+development builds on the same 17 public CAD-bench tasks, twice per build.
+The candidate ([2057bc6](https://github.com/andreyka/hotend/commit/2057bc6beddae4641f67288b532b1c7beca887a7))
+averaged **0.7296** and the control
+([6dfdb71](https://github.com/andreyka/hotend/commit/6dfdb71b03d436654981057952f358c337454433)) averaged **0.7118**.
+First-attempt CAD passes rose from 26/34 to 30/34. Each build earned full credit
+on 18/34 submissions. One task accounted for 72% of the gain. We used supervised
+ChatGPT sessions, automatic review and the upstream scorer. The v0.1.4 installer
+includes later changes and has no separate CAD-bench score.
 
-[Download the comparison](https://hotend.dev/benchmarks/comparison.json) or
-[inspect the source snapshots](https://hotend.dev/benchmarks/#results).
-The separate [BenchCAD 2.1 sample check](https://hotend.dev/benchmarks/#benchcad)
-averaged 0.5743 across nine bundled examples. Neither Core nor Public was run.
+[Download the paired results](https://hotend.dev/benchmarks/cad-bench-2026-12-17.json)
+or [compare earlier runs](https://hotend.dev/benchmarks/#history), including the
+December 15 control mean of 0.7304.
+
+In [separate checks](https://hotend.dev/benchmarks/#benchcad), 77/81 CADGenBench
+STEP files passed validation. We did not measure target geometry accuracy.
+We also exercised all 100 BenchCAD Public cases locally. The earlier BenchCAD
+2.1 sample check averaged 0.5743 across nine examples. We have no Core score.
 The [BenchCAD Harbor adapter](benchmarks/benchcad/README.md) supports separate
 Public and Core workflows. The [CADGenBench runner](benchmarks/cadgenbench/README.md)
 prepares 49 drawing tasks and 32 STEP edits. Both include scripted integration

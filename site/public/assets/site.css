@@ -142,6 +142,9 @@ details a{text-decoration:underline;text-underline-offset:3px;color:var(--ink)}
 .get:before{inset:0 -12% 0 40%;mask-image:linear-gradient(90deg,transparent,#0006);z-index:-1}
 .install{grid-template-columns:46% 48%;padding-block:clamp(72px,7.4vw,120px)}
 .install h2{margin-bottom:24px}
+.install .new-in-release{margin-bottom:16px;max-width:44ch;color:var(--ink)}
+.checksum-link{display:inline-block;font-size:15px;font-weight:600;margin-top:12px;text-decoration:underline;text-underline-offset:4px}
+.checksum-link:hover{color:#a43209}
 .resources{gap:26px;font-weight:600;margin-top:24px}
 .package{background:white;box-shadow:0 4px 15px #14171908;border:1px solid #d7dbd8;border-radius:14px;padding:clamp(24px,2.3vw,36px)}
 .installer .icon:last-child{margin-left:auto}

@@ -275,32 +275,116 @@ const compareRows = builds.map(b => `<tr>
 <th scope="row"><a href="${hotend}/commit/${b.commit}">${labels.get(b.prompt_revision)} .${b.prompt_revision.split('.').at(-1)}</a></th>
 ${b.runs.map((r,i) => `<td data-round="Run ${i+1}">${score4(r.score)}</td>`).join('')}
 <td data-round="Mean">${score4(b.mean)}</td></tr>`).join('\n');
+// The December 17 pairs and December 15 comparison are separate experiments.
+// Keep the newer aggregate file free of prompts, files and task-level results.
+const pairedFile = 'cad-bench-2026-12-17.json';
+const paired = JSON.parse(read(pairedFile));
+const [baseline, candidate] = paired.builds;
+const allRuns = paired.builds.flatMap(b => b.runs);
+const attempts = sum(candidate.runs, 'submitted');
+const delta = candidate.mean - baseline.mean;
+const concentration = Math.round(100 * paired.largest_task_contribution / delta);
+const {earlier_fresh_runs: earlier, local_checks: local} = paired;
+const commitLink = sha => `<a href="${hotend}/commit/${sha}">${sha.slice(0,7)}</a>`;
+const shaRE = /^[a-f0-9]{40}$/;
+assert.equal(pairedFile, `cad-bench-${paired.date}.json`);
+assert.equal(paired.revision, study.revision);
+assert.equal(paired.metric, study.metric);
+assert.equal(paired.automatic_review, true);
+assert.equal(paired.official_submission, false);
+assert.deepEqual(paired.builds.map(b => b.role), ['Control','Candidate']);
+assert.notEqual(baseline.commit, candidate.commit);
+for (const b of paired.builds) {
+  assert.match(b.commit,shaRE);
+  assert.deepEqual(b.runs.map(r => r.round), ['A','B']);
+  for (const r of b.runs) {
+    assert.deepEqual(Object.keys(r.tiers).sort(),Object.keys(weights).sort());
+    assert.ok(Object.values(r.tiers).every(numeric));
+    const score = Object.entries(weights).reduce((s,[tier,w]) => s+w*r.tiers[tier]/10,0);
+    assert.ok(numeric(r.score) && Math.abs(r.score-score)<1e-12);
+    for (const key of ['submitted','built','reviewed']) assert.equal(r[key],study.tasks);
+    for (const n of [r.full_credit,r.first_cad,r.first_all_checks,r.revision_requests])
+      assert.ok(Number.isInteger(n) && n>=0 && n<=r.submitted);
+    assert.ok(r.first_all_checks<=r.first_cad);
+  }
+  assert.ok(Math.abs(b.mean-mean(b.runs.map(r=>r.score)))<1e-12);
+}
+assert.equal(sum(baseline.runs,'full_credit'),sum(candidate.runs,'full_credit'));
+assert.equal(sum(allRuns,'revision_requests'),1);
+assert.ok(delta>0 && concentration===72);
+for (const sha of [earlier.tree,earlier.commit,local.commit]) assert.match(sha,shaRE);
+assert.equal(earlier.commit,local.commit);
+assert.equal(earlier.scores.length,2);
+assert.ok([...earlier.scores,earlier.single_score].every(numeric));
+assert.equal(local.benchcad.core_score,null);
+for (const [n,total] of [[local.cadgenbench.valid_step,local.cadgenbench.total],
+                         [local.internal.passed,local.internal.total]]) {
+  assert.ok(Number.isInteger(n) && n>=0 && Number.isInteger(total) && n<=total);
+}
+const pairRows = paired.builds.map(b => `<tr>
+<th scope="row"><a href="${hotend}/commit/${b.commit}">${b.role} <span>${b.commit.slice(0,7)}</span></a></th>
+<td data-round="First pass">${sum(b.runs,'first_cad')}/${attempts}</td>
+${b.runs.map(r=>`<td data-round="Run ${r.round}">${score4(r.score)}</td>`).join('')}
+<td data-round="Mean">${score4(b.mean)}</td></tr>`).join('\n');
 const content = `<section class="run-intro" id="results" aria-labelledby="headline">
-<div class="stamp"><i></i> Supervised ChatGPT runs &nbsp; / &nbsp; <time datetime="${comparison.date}">15 Dec 2026</time></div>
+<div class="stamp"><i></i> Supervised ChatGPT runs &nbsp; / &nbsp; <time datetime="${paired.date}">17 Dec 2026</time></div>
 <div class="intro-line"><h1 id="headline">CAD benchmarks<span>.</span></h1>
-<p>We tested three Hotend builds on the same 17 public CAD-bench tasks. Each build ran three times with automatic review on.</p></div>
+<p>We tested two development builds twice on the same ${study.tasks} tasks with automatic review. The <a href="/#release">0.1.4 installer</a> includes later changes.</p></div>
 <div class="comparison">
-<div class="control-score"><h2>CAD-bench control</h2>
+<div class="control-score"><h2>CAD-bench candidate</h2>
+<strong>${score4(candidate.mean)}<small> / 1</small></strong>
+<p>The two-run average was ${score4(delta)} higher than the control. One task accounted for ${concentration}% of that gain.</p></div>
+<div class="rounds"><table class="run-matrix">
+<caption class="sr">First CAD passes and final weighted CAD-bench scores for both pairs. Build links open the tested source.</caption>
+<thead><tr><th scope="col">Build</th><th scope="col">First pass</th><th scope="col">Run A</th><th scope="col">Run B</th><th scope="col">Mean</th></tr></thead>
+<tbody>${pairRows}</tbody></table>
+<p>&ldquo;First pass&rdquo; counts models that cleared Hotend&rsquo;s CAD checks on the first try. For each build, all ${attempts} programs ran and ${sum(candidate.runs,'full_credit')} earned full credit.</p></div>
+</div>
+<div class="rowend"><a href="${pairedFile}" download>Download the paired scores (JSON) ↓</a><a href="#history">Compare earlier runs ↓</a></div>
+<details class="explain" id="paired-method"><summary>How we scored ${sum(allRuns,'submitted')} submissions</summary>
+<p>Each run used two ChatGPT design agents and a separate reviewer through Hotend&rsquo;s local tools. We matched task order within each pair, then changed task order and reversed which build ran first in pair B. We locked all submissions before grading. We corrected one truncated response during transfer and kept that attempt in the results.</p>
+<p>The <a href="${upstream}/dataset/metric.py">CAD-bench metric</a> weights the average score for each difficulty group by 10%, 20%, 30% and 40%, from easiest to hardest. The table shows the two final scores and their mean. The candidate led by ${score4(candidate.runs[0].score-baseline.runs[0].score)} in A and ${score4(candidate.runs[1].score-baseline.runs[1].score)} in B.</p>
+<p>A saved model can pass the CAD checks even when it fails a printer check. Requiring the printer checks too gives ${sum(baseline.runs,'first_all_checks')}/${attempts} for the control and ${sum(candidate.runs,'first_all_checks')}/${attempts} for the candidate. All ${sum(allRuns,'reviewed')} submissions received a review. The reviewer requested one correction.</p>
+<p>The team had seen the public suite before. Four tasks had appeared in development tests. These local runs repeat the same tasks, so the difference may change on another run. They do not measure physical print quality. The 0.1.4 release has no separate CAD-bench score.</p></details>
+</section>
+<section class="run-intro history" id="history" aria-labelledby="history-title">
+<div class="stamp">Previous experiments</div>
+<h2 id="history-title">Earlier CAD-bench runs</h2>
+<p class="lede">A separate pair of runs on source tree <code>${earlier.tree.slice(0,7)}</code> averaged <strong>${score4(mean(earlier.scores))}</strong> (${earlier.scores.map(score4).join(' and ')}). Build ${commitLink(earlier.commit)} scored ${score4(earlier.single_score)} in a single run. We keep these results separate because the builds changed.</p>
+<div id="december-15"><div class="stamp"><time datetime="${comparison.date}">15 Dec 2026</time> &nbsp; / &nbsp; Three builds, three runs each</div>
+<div class="comparison">
+<div class="control-score"><h3>December 15 control</h3>
 <strong>${score4(control.mean)}<small> / 1</small></strong>
-<p>Mean score for build .8. Its three scores ranged from ${score4(Math.min(...control.runs.map(r => r.score)))} to ${score4(Math.max(...control.runs.map(r => r.score)))}.</p></div>
+<p>Build .8 scored between ${score4(Math.min(...control.runs.map(r => r.score)))} and ${score4(Math.max(...control.runs.map(r => r.score)))}.</p></div>
 <div class="rounds"><table class="run-matrix">
 <caption class="sr">CAD-bench scores by Hotend build, with links to the source for each build</caption>
 <thead><tr><th scope="col">Build</th><th scope="col">Run 1</th><th scope="col">Run 2</th><th scope="col">Run 3</th><th scope="col">Mean</th></tr></thead>
 <tbody>${compareRows}</tbody></table>
 <p>Build .8 had the narrowest range. Its average was ${score4(Math.abs(control.mean-builds[1].mean))} above .7. No build won all three rounds.</p></div>
 </div>
-<div class="rowend"><a href="comparison.json" download>Download all nine scores (JSON) ↓</a><a href="#release">See the 0.1.2 release tests and models ↓</a></div>
+<div class="rowend"><a href="comparison.json" download>Download the nine earlier scores (JSON) ↓</a><a href="#release">See the 0.1.2 release tests and models ↓</a></div>
 <details class="explain" id="comparison-method"><summary>What we learned from ${total} reviews</summary>
 <p>All ${total} submissions built and received a review. Of the ${partial} that scored below full credit, ${clear} had no reviewer finding. The reviewer checks the maker&rsquo;s request. The verifier assigns partial credit using its own criteria. A score deduction alone does not prove a missed defect.</p>
 <p>Each run used a fresh ChatGPT designer through Hotend&rsquo;s local tools. A separate reviewer handled each group of runs. Each task had one conversation, including any repairs. We locked all submissions before running the <a href="${upstream}/dataset/metric.py">upstream weighted metric</a>. No paid model API was used.</p>
 <p>Build labels use the last digit of the December 15 prompt revision. Each links to the full source snapshot. We added .7 after the first pair started, before any grading, and matched its task orders to .8. Build .9 ran in a different order. The shared tasks and reviewers limit what three runs can tell us about a consistent advantage.</p>
 <p>Four tasks appeared in our development tests. The JSON file also reports scores excluding those four. The team had already evaluated the other 13, so that breakdown is diagnostic only.</p></details>
-<div class="sample-note" id="benchcad"><h2>BenchCAD 2.1 samples</h2>
-<p>Build .7 averaged <strong>${score4(sample.mean)}</strong> on the <a href="https://github.com/BenchCAD-org/benchcad-2-main/tree/${sample.revision}/examples">nine bundled examples</a> using the official case scorer. Our adapter accepted more images than the desktop app allows. Hotend saved ${sample.saved_step} STEP models and reviewed ${sample.reviewed} projects. Two circuit examples use an older scoring method. We did not run the Core or Public sets. This sample mean is separate from CAD-bench.</p></div>
+</div>
+</section>
+<section class="run-intro diagnostics" id="benchcad" aria-labelledby="diagnostics-title">
+<div class="stamp">Separate evaluations</div>
+<h2 id="diagnostics-title">Beyond CAD-bench</h2>
+<div class="sample-note"><h3>CADGenBench</h3>
+<p><strong>${local.cadgenbench.valid_step}/${local.cadgenbench.total} STEP files</strong> passed the <a href="https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data">CADGenBench</a> validity check. We used recorded designs with build ${commitLink(local.commit)}. This checks file integrity. We could not measure how closely the models matched the target geometry.</p></div>
+<div class="sample-note"><h3>Hotend workflows</h3>
+<p><strong>${local.internal.passed}/${local.internal.total} briefs</strong> passed every required check when we replayed recorded conversations on the same build using a simulated slicer. The most common failures were incorrect shapes and lost dimensions or constraints.</p></div>
+<div class="sample-note"><h3>BenchCAD</h3>
+<p>We ran all ${local.benchcad.public_cases_checked} <a href="https://huggingface.co/datasets/BenchCAD/benchcad-2.0-public">BenchCAD Public</a> cases locally to test the integration. Official scoring requires the separate Core set. We have no Core score.</p></div>
+<div class="sample-note" id="benchcad-samples"><h3>BenchCAD 2.1 samples</h3>
+<p>In the December 15 experiment, build .7 averaged <strong>${score4(sample.mean)}</strong> on the <a href="https://github.com/BenchCAD-org/benchcad-2-main/tree/${sample.revision}/examples">nine bundled examples</a>. The adapter accepted more images than the desktop app allows. Hotend saved ${sample.saved_step} STEP models and reviewed ${sample.reviewed} projects. Two circuit examples use an older scoring method.</p></div>
 </section>
 <section class="release-tests" id="release" aria-labelledby="release-title">
 <div class="stamp">Hotend 0.1.2 &nbsp; / &nbsp; <time datetime="${date}">${fmtDate}</time></div>
-<div class="intro-line"><h2 id="release-title">Release tests</h2>
+<div class="intro-line"><h2 id="release-title">0.1.2 release tests</h2>
 <p>We ran each task once with Claude Fable 5.2, automatic review and up to three fixes per message. The model and test setup differ from the supervised runs above.</p></div>
 <div class="run-pair">
 <a href="#workflow" class="suite">
@@ -376,5 +460,6 @@ function render(file, section) {
 render('index.html', content);
 render('models/index.html', library('internal', internal, 'Hotend workflow') + '\n' +
        library('cad_bench', cad, 'CAD-bench'));
+console.log(`Verified ${paired.date} paired CAD-bench. Control ${score4(baseline.mean)}, candidate ${score4(candidate.mean)}. ${sum(allRuns,"submitted")} submissions.`);
 console.log(`Verified ${comparison.date} comparison. ${trials.length} runs, ${total} submissions. Control ${score4(control.mean)}.`);
 console.log(`Verified ${date} results. Workflow ${workflows}/11. CAD-bench ${shown(cad.benchmark_score)}/1.`);

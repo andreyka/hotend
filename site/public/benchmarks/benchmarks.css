@@ -142,7 +142,7 @@ table,tbody,th,td{display:block;width:100%}thead{display:none}table{margin-top:2
 /* Supervised comparison. Keep the release runs and their gallery separate. */
 .comparison{display:grid;grid-template-columns:minmax(300px,1fr) 2fr;gap:clamp(24px,3vw,48px);align-items:center}
 .control-score{border-radius:14px;padding:clamp(22px,2.4vw,36px);background:#1b2122;color:white}
-.control-score h2{font:580 clamp(20px,1.7vw,26px)/1.18 var(--display);letter-spacing:-.035em;margin:0}
+.control-score :is(h2,h3){font:580 clamp(20px,1.7vw,26px)/1.18 var(--display);letter-spacing:-.035em;margin:0}
 .control-score strong{display:block;font:720 clamp(56px,5.3vw,80px)/1.06 var(--display);letter-spacing:-.06em;margin:19px 0 10px;white-space:nowrap}
 .control-score small{font-size:.5em;color:#ff895c;font-weight:510;letter-spacing:-.03em}
 .control-score p,.rounds p{font-size:clamp(16px,1.2vw,18px);line-height:1.45;text-wrap:pretty}
@@ -165,7 +165,7 @@ table,tbody,th,td{display:block;width:100%}thead{display:none}table{margin-top:2
 .run-intro .explain[open] summary::after{content:"−"}
 .run-intro .explain p{margin:0 0 18px;max-width:85ch}
 .sample-note{display:grid;grid-template-columns:1fr 2fr;gap:clamp(20px,3vw,48px);padding:32px 0 20px}
-.sample-note h2{font:620 clamp(22px,2vw,30px)/1.18 var(--display);letter-spacing:-.04em;margin:0}
+.sample-note :is(h2,h3){font:620 clamp(22px,2vw,30px)/1.18 var(--display);letter-spacing:-.04em;margin:0}
 .sample-note p{color:#404849;line-height:1.58}
 .sample-note a,.run-intro .explain a{text-decoration:underline;text-underline-offset:3px}
 .release-tests{padding-top:clamp(40px,4vw,64px)}
@@ -194,4 +194,18 @@ table,tbody,th,td{display:block;width:100%}thead{display:none}table{margin-top:2
   .sample-note{grid-template-columns:1fr;gap:10px;padding:26px 0 15px}
   .sample-note p,.run-intro .explain{font-size:16px}
   .rounds p{margin-top:15px}
+}
+
+/* Link run pairs to their exact source, keeping older experiments distinct. */
+.run-matrix th a span{margin-left:6px;font:400 13px var(--mono);color:#555f61}
+.run-intro :is(#history-title,#diagnostics-title){font:680 clamp(31px,3.8vw,55px)/1.07 var(--display);letter-spacing:-.05em;margin:12px 0 22px}
+.history .lede{max-width:76ch;margin-bottom:34px}
+.intro-line p a{text-decoration:underline;text-underline-offset:3px}
+.history .lede code{display:inline;padding:0;font:500 .88em var(--mono)}
+#december-15>.stamp{margin-bottom:16px}
+.diagnostics .sample-note{border-top:1px solid var(--hair);padding-block:21px}
+@media(max-width:760px){
+  .run-matrix th a span{display:inline}
+  .run-intro .explain{padding-inline:14px}
+  .run-intro .explain summary{gap:12px}
 }

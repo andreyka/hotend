@@ -17,6 +17,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory public
 export NODE_PATH="$PWD/../apps/desktop/node_modules"
 node check.cjs http://127.0.0.1:8080
 node interactions.cjs http://127.0.0.1:8080
+node benchmarks.cjs http://127.0.0.1:8080
 ```
 
 Use `python3 edge.py https://hotend.dev/` after publishing to compare the deployed
@@ -43,12 +44,20 @@ blender --background --python studio/render.py -- section 1800
 
 ## Benchmark results
 
-The [results page](public/benchmarks/index.html) starts with the December 15
-[supervised comparison](public/benchmarks/comparison.json). Its per-run aggregates
-contain no case descriptions, model files or private logs. Source links identify
-the complete builds. Run the renderer after changing the data. It checks coverage
-and recomputes each mean from the three unrounded CAD-bench scores. The separate
-BenchCAD sample mean does not contribute to these scores.
+The [results page](public/benchmarks/index.html) leads with the December 17
+[paired CAD-bench runs](public/benchmarks/cad-bench-2026-12-17.json).
+The renderer checks the difficulty weights, the two means, coverage and
+the difference between a first CAD pass and a pass including printer checks.
+Retain the original [December 15 comparison](public/benchmarks/comparison.json)
+and its source links. These experiments ran on development builds.
+
+To update the paired section, use aggregate scores with full revision hashes.
+Exclude prompts, solutions, individual task data and private logs. For BenchCAD
+Public include only diagnostic coverage, never a leaderboard score. Keep the
+CADGenBench file validation count separate from shape accuracy.
+Update the metadata and JSON link outside the generated section, then run
+`node render-benchmarks.cjs` and `node render-benchmarks.cjs --check`.
+Run all three browser checks against the preview.
 
 The [December 14 release section](public/benchmarks/index.html#release) shows two measures for
 0.1.2. The internal suite counts 11 workflows using [scorer v3](https://github.com/andreyka/hotend/blob/v0.1.2/python/hotend_agent/EVALS.md).

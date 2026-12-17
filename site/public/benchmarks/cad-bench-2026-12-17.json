@@ -1,0 +1,125 @@
+{
+  "date": "2026-12-17",
+  "benchmark": "CAD-bench",
+  "revision": "f1084c3d345f859ba48a4bd9d5c95bccca7dcb46",
+  "metric": "benchmark_score",
+  "harbor": "0.19.0",
+  "automatic_review": true,
+  "official_submission": false,
+  "method": "Supervised ChatGPT sessions using the Hotend conversation bridge. Each pair repeated the same 17 public tasks in matched order. The order of builds and tasks changed for pair B. Each run used two design agents and a separate reviewer. Submissions were locked before grading. Four tasks had appeared in development tests. The team had seen the suite before.",
+  "first_cad": "First write saved without a CAD failure. Printer-only failures count as CAD passes.",
+  "builds": [
+    {
+      "role": "Control",
+      "commit": "6dfdb71b03d436654981057952f358c337454433",
+      "prompt_revision": "2026-12-16.2",
+      "mean": 0.7118337950071423,
+      "runs": [
+        {
+          "round": "A",
+          "score": 0.7136599160952418,
+          "tiers": {
+            "easy": 1.0,
+            "medium": 0.9678284924848075,
+            "hard": 0.892012669124727,
+            "insane": 0.3812260421521555
+          },
+          "submitted": 17,
+          "built": 17,
+          "reviewed": 17,
+          "full_credit": 9,
+          "first_cad": 12,
+          "first_all_checks": 11,
+          "revision_requests": 0
+        },
+        {
+          "round": "B",
+          "score": 0.7100076739190426,
+          "tiers": {
+            "easy": 1.0,
+            "medium": 0.9678284924848075,
+            "hard": 0.8954444264412932,
+            "insane": 0.369521618724233
+          },
+          "submitted": 17,
+          "built": 17,
+          "reviewed": 17,
+          "full_credit": 9,
+          "first_cad": 14,
+          "first_all_checks": 13,
+          "revision_requests": 0
+        }
+      ]
+    },
+    {
+      "role": "Candidate",
+      "commit": "2057bc6beddae4641f67288b532b1c7beca887a7",
+      "prompt_revision": "2026-12-17.1",
+      "mean": 0.7296356824018164,
+      "runs": [
+        {
+          "round": "A",
+          "score": 0.7470926464601433,
+          "tiers": {
+            "easy": 1.0,
+            "medium": 0.9678284924848075,
+            "hard": 0.9108786181713945,
+            "insane": 0.45065840627940845
+          },
+          "submitted": 17,
+          "built": 17,
+          "reviewed": 17,
+          "full_credit": 9,
+          "first_cad": 15,
+          "first_all_checks": 14,
+          "revision_requests": 1
+        },
+        {
+          "round": "B",
+          "score": 0.7121787183434897,
+          "tiers": {
+            "easy": 1.0,
+            "medium": 0.9678284924848075,
+            "hard": 0.895441218222417,
+            "insane": 0.37495163594950764
+          },
+          "submitted": 17,
+          "built": 17,
+          "reviewed": 17,
+          "full_credit": 9,
+          "first_cad": 15,
+          "first_all_checks": 15,
+          "revision_requests": 0
+        }
+      ]
+    }
+  ],
+  "largest_task_contribution": 0.012856435838639664,
+  "earlier_fresh_runs": {
+    "commit": "dec6e43faef788c309f6a17f62f0ec12d0de0f3f",
+    "single_score": 0.7678357280658538,
+    "tree": "e6b581340d3f61f507463748ed41f1701d8ce4f9",
+    "scores": [
+      0.7069812131116284,
+      0.7676793873524532
+    ]
+  },
+  "local_checks": {
+    "commit": "dec6e43faef788c309f6a17f62f0ec12d0de0f3f",
+    "cadgenbench": {
+      "valid_step": 77,
+      "total": 81,
+      "scope": "File validation on recorded designs. No target geometry scores."
+    },
+    "internal": {
+      "passed": 2,
+      "total": 11,
+      "scope": "Replayed workflows with a simulated slicer."
+    },
+    "benchcad": {
+      "public_cases_checked": 100,
+      "core_score": null,
+      "scope": "Local diagnostics only. No leaderboard submission."
+    }
+  }
+}
