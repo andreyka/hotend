@@ -5,6 +5,7 @@ const COMMAND_NAMES: &[&str] = &[
     "projects_list",
     "project_create",
     "project_import_step",
+    "project_split_for_print",
     "project_get",
     "chat_create",
     "chat_rename",

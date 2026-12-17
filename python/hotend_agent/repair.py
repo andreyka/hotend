@@ -1,6 +1,6 @@
 """Decide whether a final answer needs one more opportunity to repair a failed write.
 
-Only the gateway's leading status of a mutating tool matters. Never promote a model script,
+Only the gateway's leading header of a mutating tool matters. Never promote a model script,
 an exception, a fetched document or a quoted measurement into instructions for the AI.
 """
 
@@ -10,6 +10,18 @@ import hashlib
 import json
 import re
 from typing import Any
+
+# Only the gateway writes these first three lines. A marker in a later
+# diagnostic, script output or quoted report cannot change the repair policy.
+_SAVED_CHECK_HEADER = r"status: check_error\nversion: [0-9]{1,10} created and now current"
+_SAVED_CHECK = re.compile(_SAVED_CHECK_HEADER + r"(?:\n|$)")
+_PRINT_ONLY = re.compile(_SAVED_CHECK_HEADER + r"\nfailures: print_only(?:\n|$)")
+
+
+def print_blocked(text: str) -> bool:
+    """A saved model with only printer failures can still be inspected."""
+    return _PRINT_ONLY.match(text) is not None
+
 
 # The exact diagnostics, including the offending part and measured dimensions, are already
 # in the tool result. Keep the retry feedback fixed, even for a hostile script.
@@ -143,6 +155,7 @@ class RepairGate:
     def __init__(self, request: str) -> None:
         self.failure: str | None = None
         self.checked_version: str | None = None
+        self.print_blocked = False
         # Sizing guidance also applies on the first pass. Neither a retry limit
         # nor a restriction on manufacturing is an objection to estimated sizes.
         brief = request.split("\n[", 1)[0]
@@ -187,6 +200,8 @@ class RepairGate:
 
     def denied(self, name: str, args: dict[str, Any]) -> str | None:
         """Only permit one more design write. Other mutations must wait until it passes."""
+        if self.print_blocked and name in _PRINT_TOOLS:
+            return "Printer checks block this version. Report the limit and preserve requested geometry."
         if self._active and self._no_print and name in _PRINT_TOOLS:
             return "Keep this repair to the design. Do not slice or propose a print."
         if self._estimated and name in _MUTATIONS and (
@@ -240,6 +255,11 @@ class RepairGate:
         self._attempted = self._active
         self._edited = True
         self._built = ok and status == "status: ok"
+        # The printer hold belongs to the saved version. An unsuccessful
+        # attempt that published nothing can still require a design repair.
+        printer_only = ok and print_blocked(text)
+        if self._built or (ok and _SAVED_CHECK.match(text)):
+            self.print_blocked = printer_only
         # Superseded by a newer write. Infrastructure and argument errors must not
         # schedule a retry, and neither can warnings or an exploratory sweep.
         if self._built:
@@ -249,7 +269,7 @@ class RepairGate:
             saved = re.match(r"status: ok\nversion: ([0-9]{1,10}) created and now current(?:\n|$)", text)
             self.checked_version = saved[1] if saved else None
         elif ok and status == "status: check_error":
-            self.failure = _CHECK
+            self.failure = None if printer_only else _CHECK
         elif ok and status == "status: model_error":
             self.failure = _MODEL
         elif not ok and status.startswith("error (design_conflict):"):

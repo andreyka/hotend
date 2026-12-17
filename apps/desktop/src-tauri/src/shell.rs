@@ -174,6 +174,15 @@ impl Shell {
         ))
     }
 
+    /// Only the saved project and version identify the input. The core owns both copies.
+    pub async fn project_split_for_print(
+        &self,
+        project_id: String,
+        version: u32,
+    ) -> Outcome<Project> {
+        Ok(Box::pin(self.core()?.project_split_for_print(&project_id, version)).await?)
+    }
+
     /// A project with the conversation and line of chat `chat_id`. Changes nothing: the
     /// window's shown chat is its own state.
     pub async fn project_get(&self, project_id: String, chat_id: String) -> Outcome<ProjectDetail> {

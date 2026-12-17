@@ -42,6 +42,23 @@ a feature tree, assembly constraints, colors or part names. Opening a file needs
 no model key. A later AI request can send derived dimensions, images and model
 code to your chosen provider. Check critical interfaces before printing.
 
+### Check the design before preparing a print
+
+**CAD checks** cover the solids, dimensions, fits and motion that Hotend can measure.
+**Printer checks** cover reach, wall thickness for the fitted nozzle, fine features,
+bed contact and overhangs. A requested wall thickness remains a design requirement.
+A model that exceeds the bed size can still be reviewed at its original scale.
+A failed printer limit still blocks slicing and print proposals.
+
+When size is the only failed check on a single solid, choose **Create split copy**
+in Design or Prepare. The command line equivalent is
+`hotend project split-for-print PROJECT --version 1`. Hotend checks a fresh STEP
+export and tries two to eight equal sections along one axis. It checks the assembled
+shape against the source and verifies the exported pieces before opening a separate
+project. A failed attempt leaves the master unchanged. The pieces have flat mating
+faces. Choose a joining method and test the seams before relying on them. Hotend
+does not add fasteners, verify joint strength or start a print.
+
 ## What makes it different
 
 - **Editable solids.** Keep the script and slider settings in your project. Export STEP
@@ -241,8 +258,10 @@ run on one PC so far. Updating to a later release and uninstalling have not been
   contract's rows and the sizes Hotend measured in the exported files, and returns doubts. The
   designer answers them, by a correction or by a reason, and the reviewer looks again, for at
   most 3 rounds (0 to 5 in Settings). What is still in doubt, and what only you can decide, is
-  told to you in the chat. Automatic review waits for successful file comparison and no
-  failed checks. Hotend restores the earlier version if a correction fails a new check,
+  told to you in the chat. With picture permission, a reviewer using the same provider
+  can see up to two reference images already sent in that chat. Older permissions cover
+  chat only. Automatic review requires successful file comparison and no blocking design
+  errors. Hotend restores the earlier version if a correction fails a new design check,
   drops a declared requirement or changes protected dimensions. Both versions stay in
   history. Reviewer comments never establish a verified fit or approve a print. The reviewer is on until you turn it off in
   Settings, where you can also choose another model for it; a local model (Ollama) cannot

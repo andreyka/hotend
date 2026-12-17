@@ -183,6 +183,14 @@ enum ProjectCommand {
         #[arg(long, default_value = "Imported STEP")]
         name: String,
     },
+    /// Create a separate copy of an oversized single solid with flat seams.
+    SplitForPrint {
+        /// Master project ID, prefix or name.
+        project: String,
+        /// Saved version to split. The master remains unchanged.
+        #[arg(long)]
+        version: u32,
+    },
     /// List the projects, most recently changed first.
     List {
         #[arg(long)]

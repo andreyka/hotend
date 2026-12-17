@@ -82,6 +82,29 @@ class BuildContext:
                              "ctx.source_step().")
         return fresh_shape(self._source_brep)
 
+    def split_for_print(
+        self, *, planning_nozzle: tuple[float, float, float, float] | None = None,
+    ) -> dict[str, Any]:
+        """Opt-in planar cuts of one oversized starting STEP, in its original frame.
+
+        Use in a separate manufacturing project. Parts touch at flat seams.
+        No joint, assembly clearance or structural performance is implied.
+        """
+        from .subdivision import split_for_print
+
+        if planning_nozzle is None:
+            return split_for_print(self)
+        # Freeze the planning inputs only. Worker checks and plate layout still
+        # run independently with the actual current printer and nozzle.
+        from dataclasses import replace
+
+        from .request import Nozzle, Reach
+
+        x, y, z, diameter = planning_nozzle
+        nozzle = Nozzle(id=0, role="main", diameter=diameter,
+                        reach=Reach(x=(0.0, x), y=(0.0, y), z=(0.0, z)))
+        return split_for_print(replace(self, printer=Printer(id="plan", nozzles=(nozzle,))))
+
     def component(self, component_id: str) -> Any:
         """A bought device by id (`ctx.component("sample_phone")`): its body as a reference,
         its features with keep-out volumes, every number with provenance. See

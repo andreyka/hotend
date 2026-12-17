@@ -179,7 +179,6 @@ impl Slicing {
         relaid: bool,
         known: &mut SliceAuditFacts,
     ) -> Result<SliceOutcome, SliceFailure> {
-        let backend = self.slice_backend()?;
         let version = self
             .modeler
             .store()
@@ -187,6 +186,7 @@ impl Slicing {
             .map_err(ModelingError::from)?;
         known.version = Some(version.number);
         printable(&version)?;
+        let backend = self.slice_backend()?;
         let settings = self.modeler.settings().map_err(ModelingError::from)?;
         let result = self
             .modeler

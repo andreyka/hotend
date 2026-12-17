@@ -113,7 +113,7 @@ def fits_build_volume(env: CheckEnv, part: NamedPart) -> CheckResult:
         return CheckResult(
             "fits_build_volume", FAIL, ERROR,
             f"The part is {size_text}: " + "; ".join(too_big(r) for r in rows)
-            + ". Make it smaller or split it into pieces.",
+            + ". Check printer reach and orientation for this part at its requested size.",
             part.name, data,
         )
     if len(fitting) < len(rows):

@@ -8,7 +8,7 @@ import type { CheckResult, EngineResult, ProjectDetail, Version } from "@/lib/co
 import { countsText, proofOf, readable, statusLine, verdictKind } from "@/hotend/proof";
 import { percentOf, sizesOf, snapped, stepOf } from "@/hotend/sizes";
 import { S } from "@/hotend/strings";
-import { designVerdict, type VerdictInput } from "@/hotend/verdict";
+import { designVerdict, prepareVerdict, printVerdict, stageMarks, type VerdictInput } from "@/hotend/verdict";
 import { railDots } from "@/hotend/VersionRail";
 import { diffVersions, dotName, markerLines, versionLabel } from "@/hotend/versions";
 
@@ -47,13 +47,14 @@ describe("the Proof list", () => {
     expect(proof.groups.map((group) => countsText(group.counts))).toEqual([
       "2 pass · 2 estimates · 1 note",
       "3 pass · 1 note",
-      "5 pass · 1 note",
+      "1 pass",
+      "4 pass · 1 note",
     ]);
     expect(proof.toMeasure).toBe(3);
     expect(proof.notes).toBe(3);
     // In the order they are asked about: the power strip's room first, then the cable slot.
     expect(proof.guessedLabels).toEqual(["Inside width", "Inside depth", "Cable slot"]);
-    expect(proof.groups.map((group) => group.id)).toEqual(["must", "fit", "prints"]);
+    expect(proof.groups.map((group) => group.id)).toEqual(["must", "fit", "geometry", "prints"]);
   });
 
   it("shows the exported files as one scoped line, and a failed export check as a problem", () => {
@@ -63,7 +64,7 @@ describe("the Proof list", () => {
     });
     const before = proofOf(v2.result);
     const good = proofOf(row("pass", "The STEP and 3MF files were read back and match the design: all 2 parts, sizes, volume and holes."));
-    const line = good.groups.find((group) => group.id === "prints")?.lines.find((entry) => entry.key === "exported_files");
+    const line = good.groups.find((group) => group.id === "geometry")?.lines.find((entry) => entry.key === "exported_files");
     expect(line).toMatchObject({ status: "pass", title: "STEP and 3MF export checks passed" });
     expect(good.counts).toEqual({ ...before.counts, pass: before.counts.pass + 1 });
 
@@ -131,7 +132,8 @@ describe("the Proof list", () => {
     expect(lines.filter((line) => line.status === "fail").map((line) => line.key)).toEqual(["contract:walls_print"]);
     expect(lines.some((line) => line.key === "min_wall")).toBe(false);
     const wall = lines.find((line) => line.key === "contract:walls_print");
-    expect(wall?.summary).toBe("A wall of the box is 0.6 mm thick. This printer needs 0.8 mm.");
+    expect(wall?.summary).toBe("A wall of the box is 0.6 mm thick. The design calls for at least 0.8 mm.");
+    expect(proof).toMatchObject({ design: "failed", printer: "failed", sharedWall: true, printerOnlyBlock: false });
     expect(wall?.spot).toEqual({ part: "box", at: [-9.1902, 31, 32.8061], label: "0.6 mm" });
     expect(proof.blocking).toBe(1);
     // A thin wall nothing in the contract speaks of keeps its own line under "How it prints".
@@ -169,6 +171,74 @@ describe("the Proof list", () => {
     expect(both.firstProblem?.status).toBe("fail");
     expect(statusLine(both).text).toBe("2 problems");
     expect(proofOf(undefined).shown).toBe(0);
+  });
+});
+
+describe("CAD and printer results", () => {
+  // Complete per-part evidence, without the fixture's open estimates and warnings.
+  const complete: EngineResult = {
+    ...v2.result, param_specs: {}, questions: [],
+    checks: (v2.result.checks ?? []).filter((row) => row.status !== "warn" || row.id === "overhangs")
+      .map((row) => row.id === "overhangs" ? { ...row, status: "pass" } : row),
+  };
+  const change = (id: string, status: CheckResult["status"], data?: CheckResult["data"]): EngineResult => ({
+    ...complete, status: status === "fail" ? "check_error" : "ok",
+    checks: complete.checks?.map((row) => row.id === id && row.part === "box" ? { ...row, status, data: data ?? row.data } : row),
+  });
+
+  it("reports saved checks independently, including unresolved estimates and ordinary warnings", () => {
+    expect(proofOf(complete)).toMatchObject({ design: "passed", printer: "passed" });
+    expect(proofOf(v2.result)).toMatchObject({ design: "unverified", printer: "review" });
+    expect(proofOf(undefined)).toMatchObject({ design: "unverified", printer: "unverified" });
+    expect(proofOf({ ...complete, status: "timeout" })).toMatchObject({ design: "unverified", printer: "unverified" });
+    expect(proofOf({ ...complete, checks: complete.checks?.filter((row) => row.id !== "manifold" || row.part !== "lid") }))
+      .toMatchObject({ design: "unverified", printer: "passed" });
+    expect(proofOf(change("bed_contact", "skipped"))).toMatchObject({ design: "passed", printer: "unverified" });
+    expect(proofOf(change("min_wall", "fail", { could_not_run: true })))
+      .toMatchObject({ design: "passed", printer: "unverified", blocking: 1 });
+  });
+
+  it.each(["min_wall", "fits_build_volume", "bed_contact", "overhangs", "small_features"])(
+    "keeps the CAD result for review but blocks Prepare and Print on %s", (id) => {
+      const result = change(id, "fail");
+      const proof = proofOf(result);
+      expect(proof).toMatchObject({ design: "passed", printer: "failed", printerOnlyBlock: true, blocking: 1 });
+      expect(proof.firstProblem?.group).toBe("prints");
+      expect(statusLine(proof).text).toBe(S.card.printBlocked);
+      const input = {
+        project: detail, results: { 2: result }, look: null, run: null, rebuild: null, jobs: [], slice: null, now: 0,
+      } as unknown as VerdictInput;
+      expect(stageMarks(input)).toMatchObject({ design: "done", prepare: "problem" });
+      expect(designVerdict(input)?.sentence).toContain(S.card.printBlocked);
+      for (const verdict of [prepareVerdict(input), printVerdict(input)]) {
+        expect(verdict).toMatchObject({
+          icon: "problem", sentence: S.verdict.printerBlock, primary: { action: { do: "go", stage: "design" } },
+        });
+      }
+    },
+  );
+
+  it("distinguishes partial nozzle reach from a printer-size failure", () => {
+    const proof = proofOf(change("fits_build_volume", "warn", {
+      nozzles: [{ nozzle_id: 0, fits: true }, { nozzle_id: 1, fits: false }],
+    }));
+    expect(proof).toMatchObject({ design: "passed", printer: "review", blocking: 0 });
+    expect(proof.firstNote).toMatchObject({ key: "fits_build_volume", title: "Fits with some nozzles only" });
+  });
+
+  it("treats explicit minimum walls and future checks as design evidence", () => {
+    const failed: CheckResult = {
+      id: "contract", status: "fail", part: "box", severity: "error", message: "A wall is below the design minimum.",
+      data: { requirement: "shell", requirement_kind: "wall_min", thinnest: 1, value: 1.5, met: false },
+    };
+    for (const row of [failed, { ...failed, id: "new_design_test" }]) {
+      const proof = proofOf({ ...complete, checks: [...(complete.checks ?? []), row] });
+      expect(proof).toMatchObject({ design: "failed", printer: "passed", printerOnlyBlock: false, blocking: 1 });
+      expect(proof.firstProblem?.group).not.toBe("prints");
+    }
+    const different = change("min_wall", "fail", { min_wall: 1.2, thinnest: 1 });
+    expect(proofOf({ ...different, checks: [...(different.checks ?? []), failed] }))
+      .toMatchObject({ design: "failed", printer: "failed", sharedWall: false, problems: 2 });
   });
 });
 
@@ -243,7 +313,9 @@ describe("incomplete checks", () => {
         row("fit_pairs", "skipped", null), row("parameter_ranges", "skipped", null)),
       parts: v2.result.parts?.slice(0, 1),
     };
-    expect(statusLine(proofOf(single))).toEqual({ kind: "ready", text: S.card.ready });
+    expect(proofOf(single).incomplete).toEqual([]);
+    // Only a single printer check ran. The skipped placeholders do not prove the model.
+    expect(statusLine(proofOf(single))).toEqual({ kind: "notes", text: S.proof.incomplete });
     const unresolved = proofOf(result(good,
       row("fit_pairs", "skipped", null, { declared: 1 }),
       row("contract", "skipped", "box", { requirement: "room", requirement_kind: "cavity_min", not_checkable: true }),

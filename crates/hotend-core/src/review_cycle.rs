@@ -59,7 +59,7 @@ pub const ANNOUNCEMENT: &str = "The reviewer is on. It sends your messages, desi
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Waits {
-    /// A check of Hotend's own fails.
+    /// A design check failed or could not be completed.
     FailedChecks,
     /// The exported STEP and 3MF files differ from the design.
     FailedFiles,
@@ -76,7 +76,7 @@ impl Waits {
     pub fn line(self) -> &'static str {
         match self {
             Self::FailedChecks => {
-                "The reviewer waits until Hotend's own checks pass on this version."
+                "The reviewer needs a built model with no blocking design errors."
             }
             Self::FailedFiles => {
                 "The reviewer waits until Hotend can verify the exported STEP and 3MF files. Check the file comparison and try again."
@@ -310,16 +310,16 @@ fn same_words(a: &str, b: &str) -> bool {
     words(a) == words(b)
 }
 
-/// The first check that fails in `after` and did not fail in `before`, by its id and part.
+/// The first blocking design check that fails in `after` and did not fail in `before`, by its id and part.
 pub fn worse<'a>(before: &[CheckResult], after: &'a [CheckResult]) -> Option<&'a CheckResult> {
     let failed_before = |check: &CheckResult| {
-        before.iter().any(|old| {
-            old.status == CheckStatus::Fail && old.id == check.id && old.part == check.part
-        })
+        before
+            .iter()
+            .any(|old| old.blocks_design() && old.id == check.id && old.part == check.part)
     };
     after
         .iter()
-        .find(|check| check.status == CheckStatus::Fail && !failed_before(check))
+        .find(|check| check.blocks_design() && !failed_before(check))
 }
 
 // More samples are useful only if every original pose is still covered.
@@ -369,6 +369,9 @@ pub(crate) fn regression(before: &EngineResult, after: &EngineResult) -> Option<
     if let Some(check) = worse(&before.checks, &after.checks) {
         return lost(&check.id, &check.message);
     }
+    if !after.design_eligible() {
+        return lost("design", "Hotend could not verify the corrected design.");
+    }
     if let Some(reason) = crate::modeling::changed_reference(before, after) {
         return lost("reference_fit", &reason);
     }
@@ -393,13 +396,11 @@ pub(crate) fn lost_evidence(
         let important = matches!(
             old.id.as_str(),
             "fit_pairs"
-                | "min_wall"
                 | "exported_files"
                 | "reference_fit"
                 | "valid_solid"
                 | "manifold"
                 | "single_solid_per_part"
-                | "fits_build_volume"
                 | "parts_do_not_intersect"
                 | "motion"
         );

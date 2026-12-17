@@ -25,7 +25,7 @@ from pydantic_ai import BinaryContent, RunContext, Tool
 from .channel import Channel, RpcError
 from .design_policy import Progress
 from .portability import SourceTarget
-from .repair import BUILD_TOOLS, RepairGate
+from .repair import BUILD_TOOLS, RepairGate, print_blocked
 
 log = logging.getLogger("hotend_agent.tools")
 
@@ -97,8 +97,8 @@ def to_model_content(outcome: Any) -> tuple[bool, ToolResult, int]:
 
 
 #: Look review: the views Hotend renders after every build (`write_model_code`,
-#: `edit_features` or `set_parameter`) whose status is `ok`, and the text that comes with them. The text never changes, so it costs the prompt cache
-#: nothing; `LOOKED_AT` is what the model's answer must then contain.
+#: `edit_features` or `set_parameter`) that is OK or blocked only by printer checks.
+#: The fixed text is cacheable. `LOOKED_AT` is what the model's answer must then contain.
 STANDARD_VIEWS = ("iso", "front", "top")
 VIEWS_HEADER = (
     "Hotend's standard views of this version (iso, front, top) follow. Compare them with the "
@@ -166,7 +166,7 @@ class RunClock:
 class ToolProxy:
     """Sends tool calls of one run to the core and reports them as `agent.event`s.
 
-    With `look`, a build (`write_model_code`, `edit_features` or `set_parameter`) whose status is `ok` is
+    With `look`, a build that is OK or blocked only by printer checks is
     followed by one `render_views` call of Hotend's own for `STANDARD_VIEWS`, and its pictures
     are added to the end of that tool's result: new content at the end of the conversation, so
     nothing sent before changes. The call carries `auto: true` in its `tool.call` params: the
@@ -245,7 +245,7 @@ class ToolProxy:
             return content
         text = content if isinstance(content, str) else next(
             (part for part in content if isinstance(part, str)), "")
-        if not _STATUS_OK.match(summary_line(text)):
+        if not (_STATUS_OK.match(summary_line(text)) or print_blocked(text)):
             return content
         views = await self._call("render_views", {"views": list(STANDARD_VIEWS)},
                                  f"{tool_call_id}-views" if tool_call_id else None, auto=True)

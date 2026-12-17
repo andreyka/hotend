@@ -7,7 +7,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::{BASE64, ContentItem, Gateway, ModelingError, RunSession, ToolOutcome};
-use crate::engine::{CheckResult, CheckStatus, EngineResult, EngineStatus};
+use crate::engine::{CheckResult, CheckStatus, EngineResult};
 use crate::purpose::quoted_to;
 use crate::util::truncate;
 
@@ -106,9 +106,7 @@ pub(super) fn assess(result: &EngineResult, conflict: bool) -> Assessment<'_> {
     });
     let excluded = if conflict {
         Some("conflicts with the saved design")
-    } else if result.status != EngineStatus::Ok
-        || result.checks.iter().any(|c| c.status == CheckStatus::Fail)
-    {
+    } else if !result.design_eligible() {
         Some("build or check failed")
     } else if result.parts.is_empty()
         || result
@@ -143,7 +141,7 @@ pub(super) fn assess(result: &EngineResult, conflict: bool) -> Assessment<'_> {
             + result
                 .checks
                 .iter()
-                .filter(|c| c.status == CheckStatus::Warn)
+                .filter(|c| !c.is_print_check() && c.status == CheckStatus::Warn)
                 .count(),
     }
 }
@@ -157,14 +155,14 @@ fn preference(a: &Assessment<'_>, b: &Assessment<'_>) -> &'static str {
     }
     match (a.excluded, b.excluded) {
         (Some(_), Some(_)) => "Neither candidate qualifies. Fix the reported problems first.",
-        (Some(_), None) => "Only B cleared the measured checks.",
-        (None, Some(_)) => "Only A cleared the measured checks.",
+        (Some(_), None) => "Only B cleared the CAD checks.",
+        (None, Some(_)) => "Only A cleared the CAD checks.",
         (None, None) => {
             let risks = |v: &Assessment<'_>| (v.questions, v.unresolved, v.warnings);
             match risks(a).cmp(&risks(b)) {
                 std::cmp::Ordering::Less => "A has fewer open issues.",
                 std::cmp::Ordering::Greater => "B has fewer open issues.",
-                std::cmp::Ordering::Equal => "Tied on measured checks and open issues.",
+                std::cmp::Ordering::Equal => "Tied on CAD checks and open design issues.",
             }
         }
     }
@@ -185,6 +183,7 @@ fn report(
         score.unresolved,
         score.warnings
     );
+    super::render::assessment_counts(&mut text, &result.checks);
     if let Some(reason) = conflict {
         let _ = writeln!(text, "Constraint conflict: {}", quoted_to(reason, 450));
     }
@@ -204,7 +203,13 @@ fn report(
                 || (is_requirement(row) && row.data["met"] != true)
         })
         .collect();
-    issues.sort_by_key(|c| (c.status != CheckStatus::Fail, !is_requirement(c)));
+    issues.sort_by_key(|c| {
+        (
+            c.is_print_check(),
+            c.status != CheckStatus::Fail,
+            !is_requirement(c),
+        )
+    });
     for issue in issues.into_iter().take(5) {
         let _ = writeln!(text, "- {}: {}", issue.id, quoted_to(&issue.message, 220));
     }

@@ -14,6 +14,8 @@ export const commands = {
 	project_create: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<Project>("project_create", { name }, options),
 	/**  Choose a STEP model in a native picker and create a project. Null on cancel. */
 	project_import_step: (options?: InvokeOptions) => __TAURI_INVOKE<Project | null>("project_import_step", undefined, options),
+	/**  Split an oversized solid from a saved version into a separate project for print review. */
+	project_split_for_print: (projectId: string, version: number, options?: InvokeOptions) => __TAURI_INVOKE<Project>("project_split_for_print", { projectId, version }, options),
 	/**
 	 *  A project with its versions, its chats, and the conversation and line of one chat.
 	 *  Changes nothing.
@@ -2721,7 +2723,7 @@ export type Version = {
 	number: number,
 	created_at_ms: number,
 	parent: number | null,
-	/**  Includes `import_step` for a saved copy of a STEP source and `set_parameter` for one changed size. */
+	/**  Includes `import_step` for STEP, `print_variant` for a split copy and `set_parameter` for one changed size. */
 	origin: string,
 	note: string,
 	status: VersionStatus,

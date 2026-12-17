@@ -588,8 +588,12 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
   optional, default all). Result `artifacts`: `step` = `export/model.step` (one assembly, parts
   named), `threemf` = `export/model.3mf` (one object per part), `stl` = `{part: "export/<part>.stl"}`.
 - `readback` (`{"op": "readback"}`) exports a fresh STEP and viewing 3MF from the build's
-  stored solids in the job folder and reads both back. This checks the export process for
-  this version. It does not inspect a separately saved file, a slicer plate, STL or G-code.
+  stored solids in the job folder and reads both back. When publishing a split copy the
+  core provides the staged STEP as `staged.step` instead. The engine verifies that file
+  and returns `data.staged_step_sha256` on success. The core checks that digest against
+  the actual file before publication. `data.formats` records independent results for
+  `step` and `threemf`. An incomplete writer or comparison leaves that format unverified.
+  Both must pass for review. Slicer plates, STL and G-code are outside this check.
   The result has exactly one `checks` row, id `exported_files`, severity `error`, `pass` or `fail`.
   - STEP compares each part's name, solid count, box (0.01 mm), volume (0.01 %, minimum
     0.01 mm³) and round holes by diameter, axis, center, depth and through clearance.
@@ -2702,13 +2706,29 @@ preparation that did not pass, the slicer's warnings and the slicer's name. No t
 delivers or starts a print; a test enumerates the registry and calls every tool against a core
 with a pending job to prove it (`no_tool_of_the_gateway_can_start_or_confirm_a_print`).
 
+#### Design review and printer evidence
+
+The stored `check_error` status remains a hold on slicing and print proposals.
+The profile checks are `fits_build_volume`, `min_wall`, `bed_contact`, `overhangs`
+and `small_features`. An explicit minimum wall remains a design `contract`.
+A saved build with only printer failures can proceed to visual inspection, review,
+comparison and protected editing when each part has positive solid, manifold and
+single-body evidence. Unknown failures, a failed check that could not run, incomplete
+solid evidence and unexplained error statuses never gain this exception.
+Readback remains an independent prerequisite for automatic review.
+
+On these builds the trusted first two lines of the tool response retain their
+existing status and version. The third line is exactly `failures: print_only`.
+Only this prefix suppresses geometry repair for the printer hold. Check summaries
+give separate counts for CAD and printing. They grant no authority to print.
+
 #### Protecting the maker's measurements
 
 For agent edits in a maker conversation, the core checks the proposed result under the
 project lock. It starts at the chat's current version and follows parent links back to the
-first `ok` result it finds, including across forks and reverts.
-A `check_error` draft can be saved before the first passing build. Once
-there is a passing ancestor, a failed check or a conflicting edit returns `design_conflict`
+first design-eligible result, including across forks and reverts. A draft can be
+saved before that first successful design. Once there is an eligible ancestor,
+a blocking design failure or a conflicting edit returns `design_conflict`
 and leaves the current version unchanged. Automatic review has its own rollback rules
 (section 8.2). Same-turn script repairs also preserve positive functional evidence
 such as load checks, through travel and measured mating clearance. A new maker message
@@ -2930,7 +2950,7 @@ During a reviewer-requested correction the core sends `review_fix: true` in `age
 The existing review cycle owns those retries and rollback. For maker messages the
 field is omitted.
 
-If the designer tries to finish after `model_error`, `check_error` or `design_conflict`
+If the designer tries to finish after `model_error`, a blocking design `check_error` or `design_conflict`
 on its latest design write, the agent can ask for one correction within the same run.
 This allows at most one additional design write and requires at least two model requests
 left in the original budget. Until a successful repair, only inspection and that write
@@ -2998,10 +3018,12 @@ The same process serves one `review.run` instead of an `agent.run`
 (`hotend_agent/review.py`): one streamed model request through the egress, with no tools, no
 tool choice, no output format and no history. Params: `run_id`, `provider {kind, model,
 base_url}`, `egress_token`, `max_output_tokens`, `instructions` (the system prompt, at most
-8 000 characters), `text` (at most 25 000), `images`, a list of at most 8 `{name,
-png_b64}` (PNG, at most 2 MiB each; a name is letters and spaces, at most 24), and optionally
+8 000 characters), `text` (at most 25 000), `images` (at most 8 pictures of at most 2 MiB
+each, with names of up to 24 letters and spaces), and optionally
 `thinking_level` (`low`, `medium` or `high`, for a Google model only; it is sent as
-`thinkingConfig` with the level and nothing else). The one user message is the text, then for
+`thinkingConfig` with the level and nothing else). Each rendered picture has fields
+`{name, png_b64}`. At most two normal JPEGs with fields `{name, jpeg_b64}` may follow,
+named `Maker reference A` and then `Maker reference B`. The one user message is the text, then for
 each picture `Picture: <name>` and the picture. Anything else
 is refused (-32602, exit 2), and so is a review in scripted mode. The result is `{text,
 finish_reason, usage}`, or `{error, usage}` when the egress refused the request or the
@@ -3023,7 +3045,7 @@ For a guessed number it includes the quoted parameter name, label, value and uni
 For a question without a parameter it includes a generic marker. Requirement IDs must
 match a contract check. Free-form question text and notes stay out.
 
-The goal section quotes the maker's messages in the version's chat up to the build and
+The goal section quotes the maker's remembered messages in the version's chat up to the build and
 from parent chats up to the version each new chat started from. The core keeps the first
 message, then the newest that fit within 4 000 characters, one plain line each, and
 counts omissions (`Store::asked_entries` and `review::maker_asked`). It includes STEP
@@ -3038,6 +3060,23 @@ priority to failed checks and reserve space for STEP measurements and bores. STE
 by bounding-box volume helps identify changes in stock. A low ratio alone cannot
 establish missing material, especially for curved or open shapes. Views include the card's 768 × 768
 pixel images and two sections through the middle, XZ from the front and YZ from the left.
+
+When the provider-specific picture agreement includes design reviews, a review can also
+include the original drawing and a later correction or a second view from the brief.
+The core checks that the designer and reviewer use the same provider and that the
+person sent each picture to that provider under the current agreement. It reads only
+the version's own chat index, matching recorded sends to quoted message runs before the
+build. A marker cannot grant access. Legacy agreements remain chat-only. Withdrawing
+picture consent stops reference sharing. To include new references after a chat-only
+agreement, withdraw that agreement and accept the updated dialog before sending them.
+
+Each reference is the normal, metadata-free JPEG, verified against its digest and
+dimensions and limited to 1.5 MiB. Rendered views take priority in the request budget.
+The egress grant covers only the included forms. The review hash binds their ordered
+digests and the names attached to quoted messages. No filename, image bytes or separate
+reference hash is recorded in the review audit. The reviewer treats references as
+untrusted evidence and compares dimension callouts and visible features to saved geometry.
+
 Project names, private notes, scripts, files, research notes, raw tool results, newer
 messages and unrelated project data stay out. The text is limited to
 14 000 characters. A later round of a cycle adds the earlier doubts, numbered, each round with
@@ -4085,6 +4124,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | --- | --- | --- |
 | `projects_list` | | `Vec<Project {id, name, created_at_ms, updated_at_ms, current_version, active_chat}>`, most recently changed first; `current_version` is the active chat's |
 | `project_create` | `name` | `Project` |
+| `project_split_for_print` | `project_id`, `version` | Creates a separate `Project` with origin `print_variant` for a single solid held only by printer size. Stores the source digest, master project and version in `design.json`. Verifies flat cut faces, recomposition and exported files without queuing a print. |
 | `project_import_step` | | Native file picker. Returns `Project` with original version 1, or null on cancellation. No path supplied by the webview. Self-contained .step or .stp, 64 MiB maximum. Imported projects export to numbered names on collision. |
 | `project_get` | `project_id`, `chat_id: Option` (default: the active chat) | `ProjectDetail {project, versions, transcript, chats, chat, line}`: every version of the project, the chats (`Chat {id, project_id, name, start_version, current_version, archived, auto_name, created_at_ms, updated_at_ms}`, last changed first), and the chat's transcript and line (version numbers, oldest first); a transcript line is `{id, run_id, role, text, at_ms, remembered}` (section 1). Showing a chat never makes it the active one |
 | `chat_create` | `project_id`, `from_version`, `name: Option` | `Chat`: a chat from that version, with an empty conversation and that version current; it becomes the active chat. Without a name Hotend names it "From version N", then after its first message. Refused while a run goes in the project (`chat_busy`, or `busy` in the same chat) |
@@ -4617,6 +4657,7 @@ choosing a project, asking at the terminal and printing. Most commands take `--p
 | --- | --- |
 | `doctor [--json]` | `hotend_core::doctor::report`, plus the row for the stand-in slicer |
 | `demo [--out <dir>] [--simulate-print]` | the whole loop, see below |
+| `project split-for-print <project> --version <number>` | Create a separate manufacturing copy with `project_split_for_print` |
 | `project import-step <file> [--name <name>]` | Imports a local STEP as version 1, as in `project_import_step`, using the supplied file instead of opening a picker |
 | `project new\|list\|show [--chat <chat>]` | `project_create`, `projects_list`, `project_get` + `print_jobs`; `show` names the chat it shows, and its JSON adds `chats`, `chat` and `line` |
 | `chats list [--all]`, `chats new [--from n] [--name text]`, `chats use <chat>`, `chats rename <chat> <name>`, `chats archive <chat> [--bring-back]` | `project_get` (its `chats`; the active one marked, archived ones with `--all`), `chat_create` (default: from the active chat's current version), `chat_use`, `chat_rename`, `chat_archive`. A chat is named by id, by name or by the start of its id (8 characters at least) |
@@ -5000,11 +5041,11 @@ gate, and stop no print.
   (`review::NEON_REVIEW_NOTE`).
 - The cost sentence (`settings.review.about`): for Anthropic's models, from the list prices of December 2026 (per
   million tokens in and out: `claude-fable-5-2` 8 and 40 dollars, `claude-opus-5-5` 4 and 20,
-  `claude-sonnet-5-5` 2 and 10, `claude-haiku-5-5` 0.10 and 0.50) for 8 000 to 12 000 tokens
+  `claude-sonnet-5-5` 2 and 10, `claude-haiku-5-5` 0.10 and 0.50) for an estimated 8 000 to 19 000 tokens
   in and 2 000 to 5 000 out, at most 8 000 out: "One review costs about <low> to <high> cents, at
   most <max>, at Anthropic's list prices of December 2026 for <model>, paid to Anthropic on
   your key." For any other cloud model: "Hotend does not know the price of <model>: one review
-  sends about 12000 tokens and receives at most <its limit>, paid to <provider> on your key."
+  sends about 19000 tokens and receives at most <its limit>, paid to <provider> on your key."
 - `review_run(project_id, version, run_id)` refuses while reviews are off, when the selected provider
   requires a key and none is available, or when 60 reviews started on this installation in the last 24 hours
   (audit entries of kind `review_start`, of any project and outcome; `review::ceiling`):
@@ -5050,7 +5091,7 @@ on stderr. It reports the end, versions, counts, tokens and known cost in cents,
 A message without a cycle returns `not_started`. Scripted chat cannot enable review.
 
 - **Start.** Never after a slider, an edit, a revert or the cycle's own messages. It needs the
-  reviewer on, a model that can review, any required key, no failed check and a passing
+  reviewer on, a model that can review, any required key, no blocking design failure and a passing
   comparison of the exported files. Missing or incomplete comparisons block automatic
   review. Manual review also requires a completed comparison. Otherwise nothing is sent and the step `waiting
   {why, line}` says why in one sentence (`failed_checks`, `failed_files`, `no_reviewer`,
@@ -5084,7 +5125,7 @@ A message without a cycle returns `not_started`. Scripted chat cannot enable rev
   price of both models is known and does not depend on the size of a request (it does for
   `claude-haiku-5-5`). Nothing in it says that a part is good, safe, will print or
   will fit.
-- **Worse.** A new failure, dropped contract row, changed target, loss of protected
+- **Worse.** A new design failure, dropped contract row, changed target, loss of protected
   evidence or change to a protected size restores the latest verified version on this
   correction's parent chain. Each accepted intermediate result becomes the baseline
   for subsequent attempts. This includes a stop or timeout. All versions remain in

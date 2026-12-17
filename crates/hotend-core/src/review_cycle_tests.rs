@@ -79,19 +79,19 @@ fn doubts_go_to_the_designer_once_and_questions_to_the_maker() {
 #[test]
 fn a_version_is_worse_when_a_check_fails_that_did_not() {
     let before = [
-        check("min_wall", Some("lid"), "fail"),
+        check("manifold", Some("lid"), "fail"),
         check("overhangs", None, "warn"),
     ];
     assert_eq!(worse(&before, &before), None);
     assert_eq!(worse(&before, &[]), None);
     assert_eq!(
-        worse(&before, &[check("min_wall", Some("box"), "fail")]).map(|c| c.id.as_str()),
-        Some("min_wall"),
+        worse(&before, &[check("manifold", Some("box"), "fail")]).map(|c| c.id.as_str()),
+        Some("manifold"),
         "the same check of another part"
     );
     assert_eq!(
         worse(&before, &[check("overhangs", None, "fail")]).map(|c| c.id.as_str()),
-        Some("overhangs")
+        None
     );
     assert!(fails(&before));
     assert!(!fails(&before[1..]));
@@ -157,7 +157,6 @@ fn corrections_keep_targets_passes_and_saved_dimensions() {
         "manifold",
         "valid_solid",
         "single_solid_per_part",
-        "fits_build_volume",
         "parts_do_not_intersect",
         "motion",
     ] {
@@ -587,4 +586,52 @@ fn later_edits_preserve_measured_socket_and_thread_evidence() {
         after.checks[0].data["target_sha256"] = json!("b");
         assert!(lost_evidence(&before, &after, false).is_some());
     }
+}
+
+#[test]
+fn printer_failure_exception_requires_positive_geometry_and_intact_contract() {
+    let mut baseline: EngineResult = serde_json::from_value(json!({
+        "protocol": 0, "op":"build", "status":"ok",
+        "parts":[{"name":"tray", "volume":42.0,"area":10.0,"solids":1,"faces":6,
+                  "is_valid":true,"is_manifold":true,"color":"#aabbcc",
+                  "bbox":{"min":[0,0,0],"max":[600,12,2]}}]
+    }))
+    .unwrap();
+    for id in [
+        "valid_solid",
+        "single_solid_per_part",
+        "manifold",
+        "fits_build_volume",
+        "min_wall",
+    ] {
+        baseline.checks.push(check(id, Some("tray"), "pass"));
+    }
+    let mut candidate = baseline.clone();
+    candidate.status = crate::engine::EngineStatus::CheckError;
+    assert!(!candidate.design_eligible(), "unexplained error");
+    candidate.checks[3].status = CheckStatus::Fail;
+    candidate.checks[4].status = CheckStatus::Fail;
+    assert!(candidate.design_eligible());
+    assert!(regression(&baseline, &candidate).is_none());
+    for id in [
+        "contract",
+        "motion",
+        "preserved_part",
+        "exported_files",
+        "future_check",
+    ] {
+        let mut broken = candidate.clone();
+        broken.checks.push(check(id, Some("tray"), "fail"));
+        assert!(!broken.design_eligible());
+        assert!(regression(&candidate, &broken).is_some());
+    }
+    let mut missing = candidate.clone();
+    missing.checks.remove(0);
+    assert!(!missing.design_eligible());
+    let mut malformed = candidate.clone();
+    malformed.parts[0].is_manifold = false;
+    assert!(!malformed.design_eligible());
+    candidate.checks[3].data = json!({"could_not_run":true});
+    assert!(!candidate.design_eligible());
+    assert!(regression(&baseline, &candidate).is_some());
 }

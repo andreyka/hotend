@@ -267,13 +267,11 @@ impl From<&CoreError> for ApiError {
             CoreError::Slice(inner) => Self::Slicer {
                 code: truncate(inner.code(), 64),
                 next_step: match inner {
-                    SliceFailure::FailedChecks { .. } => "Run the checks, fix what they \
-                                                          report and build a new version."
+                    SliceFailure::FailedChecks { .. } => "Check the CAD and printer results. Preserve the requested dimensions when resolving a printer limit."
                         .to_owned(),
                     SliceFailure::NoSlice { .. } => "Slice the version first.".to_owned(),
                     SliceFailure::NoPlate { plates: 0, .. } => {
-                        "Make the part smaller, split it, or choose a printer it fits; then \
-                         build a new version."
+                        "Check orientation, choose a compatible printer or create a separate split copy."
                             .to_owned()
                     }
                     SliceFailure::NoPlate { .. } => "Prepare the version again and pick a \

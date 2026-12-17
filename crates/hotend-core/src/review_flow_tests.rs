@@ -8,7 +8,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use base64::Engine as _;
 use serde_json::{Value, json};
+
+use crate::attachments::{self, Detail};
 
 use crate::agent::{AgentCommand, AgentLimits};
 use crate::core::{Core, CoreConfig, CoreError};
@@ -118,6 +121,33 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
         .id;
     let store = core.store_for_tests();
     let said = crate::util::new_id();
+    core.attachment_consent(ProviderKind::Anthropic, true)
+        .await
+        .unwrap();
+    let data = crate::paths::DataDir::resolve(Some(core.data_dir())).unwrap();
+    let keep = |seed| {
+        attachments::keep(
+            &data,
+            &project,
+            &project,
+            attachments::tests::redrawn(seed),
+            String::new(),
+            format!("{MARKER}.jpg"),
+        )
+        .unwrap()
+        .0
+    };
+    let picture = keep(41);
+    let pending = keep(42);
+    attachments::mark_sent_for(
+        &data,
+        &project,
+        &project,
+        &said,
+        &[(picture.sha256.clone(), Detail::Fine)],
+        Some(ProviderKind::Anthropic),
+    )
+    .unwrap();
     store
         .append_chat_transcript(&project, &project, &said, "user", ASKED)
         .unwrap();
@@ -233,6 +263,7 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
     let (views, _) = review::card_review("case");
     let mut names: Vec<String> = views.iter().map(|v| format!("Picture: {v}")).collect();
     names.extend(SECTIONS.iter().map(|s| format!("Picture: {s}")));
+    names.push("Picture: Maker reference A".to_owned());
     assert_eq!(
         &texts[1..],
         names.iter().map(String::as_str).collect::<Vec<_>>()
@@ -250,12 +281,35 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
     );
     assert!(texts[0].contains("What it must do"), "{}", texts[0]);
     assert!(
-        texts[0].contains(&format!("{}\n- \"{ASKED}\"\n", review::ASKED_HEADING)),
+        texts[0].contains(&format!(
+            "{}\n- \"{ASKED}\" [Maker reference A]\n",
+            review::ASKED_HEADING
+        )),
         "{}",
         texts[0]
     );
     let images = content.iter().filter(|b| b["type"] == "image").count();
-    assert_eq!(images, views.len() + 2);
+    assert_eq!(images, views.len() + 3);
+    let jpeg = &content.last().unwrap()["source"];
+    assert_eq!(jpeg["media_type"], "image/jpeg");
+    let b64 = base64::engine::general_purpose::STANDARD;
+    assert_eq!(
+        jpeg["data"],
+        b64.encode(attachments::tests::redrawn(41).normal.bytes)
+    );
+    assert!(!sent.contains(&b64.encode(attachments::tests::redrawn(42).normal.bytes)));
+    for private in [
+        &picture.sha256,
+        &picture.fine_sha256,
+        &pending.sha256,
+        &said,
+    ] {
+        assert!(!sent.contains(private));
+    }
+    let record = review::stored(store, &project, version).unwrap().unwrap();
+    let audit = serde_json::to_string(&record).unwrap();
+    assert!(!audit.contains(MARKER) && !audit.contains(&picture.sha256));
+    assert!(!audit.contains(jpeg["data"].as_str().unwrap()));
 
     // Kept, and shown while the input is the version's as built now.
     let detail = core.version_get(&project, version).await.unwrap();
@@ -263,6 +317,16 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
         .design_review_of(&project, version, &detail.result, &[])
         .expect("the review is shown");
     assert_eq!(shown.findings, design.findings);
+
+    // Withdrawal invalidates the stored review. Later requests contain
+    // only rendered PNGs, even if this version still has the original chat.
+    core.attachment_consent(ProviderKind::Anthropic, false)
+        .await
+        .unwrap();
+    assert!(
+        core.design_review_of(&project, version, &detail.result, &[])
+            .is_none()
+    );
 
     // A refusal and a cut answer keep no doubts; the newest review is the one shown.
     upstream.queue(answer(None, "refusal"));
@@ -283,6 +347,10 @@ async fn a_review_sends_the_version_alone_and_keeps_the_doubts_it_can_read() {
         .design_review_of(&project, version, &detail.result, &[])
         .unwrap();
     assert_eq!(shown.outcome, "cut");
+    for seen in &upstream.seen()[1..] {
+        let body = String::from_utf8_lossy(&seen.body);
+        assert!(!body.contains("image/jpeg") && !body.contains("Maker reference A"));
+    }
 
     // Turned off again: nothing more is sent.
     core.reviews_off().await.unwrap();

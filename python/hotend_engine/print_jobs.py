@@ -419,8 +419,8 @@ def run_prepare(request, job_dir: Path, timings: dict, result: dict) -> dict:
         if missing:
             checks.append(CheckResult(
                 "plate_fit", FAIL, ERROR,
-                f"'{part.name}' cannot be placed: {missing[0]['reason']}. Make it smaller, "
-                "split it, or give it to a nozzle with more reach.",
+                f"'{part.name}' cannot be placed: {missing[0]['reason']}. "
+                "Check the orientation or choose a nozzle with more reach.",
                 part.name, data,
             ))
         else:

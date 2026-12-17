@@ -26,6 +26,10 @@ WRITE = ("write_model_code", {"code": "draft"})
 EDIT = ("set_parameter", {"name": "wall", "value": 2})
 DONE = "The part is ready."
 CHECK = text_outcome("status: check_error\n- FAIL contract [case]: clearance is 0.7 mm too small")
+PRINT_BLOCKED = text_outcome(
+    "status: check_error\nversion: 3 created and now current\nfailures: print_only\n"
+    "- FAIL fits_build_volume [case]: too large for this printer"
+)
 MODEL = text_outcome("status: model_error\nerror: ValueError at line 8: radius")
 CONFLICT = refusal("design_conflict", "Keep requirement width. PRIVATE_SCRIPT_TEXT")
 OK = text_outcome("status: ok\nversion: 2 created and now current")
@@ -158,6 +162,63 @@ def standard_views() -> dict[str, Any]:
     image["content"].append({"type": "image", "path": "views/iso.png",
                              "media_type": "image/png", "data_b64": "ZmFrZQ=="})
     return image
+
+
+@pytest.mark.parametrize("kind", PROVIDERS)
+def test_print_blocked_model_gets_views_without_a_geometry_repair(kind: str) -> None:
+    result, core = run([WRITE, "looked at: the opening."], [PRINT_BLOCKED, standard_views()],
+                       look=True, kind=kind)
+    assert core.tool_calls[-1][0] == "render_views" and core.auto_flags[-1]
+    assert "failures: print_only" in json.dumps(result["history"])
+    assert "could not verify" not in core.text()
+    assert "Printer checks block printing" in core.text()
+
+
+def test_print_blocker_keeps_print_tools_and_estimate_recovery_closed() -> None:
+    slicing = ("slice", {"profile": "standard"})
+    proposal = ("propose_print", {"note": "case"})
+    result, core = run([WRITE, slicing, proposal, "Use other dimensions?"], [PRINT_BLOCKED],
+                       request="Make a case and print it.")
+    assert core.tool_calls == [WRITE]
+    assert json.dumps(result["history"]).count("Printer checks block this version") == 2
+    # A fresh successful edit restores the ordinary workflow.
+    _, core = run([WRITE, EDIT, slicing, DONE], [PRINT_BLOCKED, OK, OK],
+                  request="Make a case and slice it.")
+    assert core.tool_calls == [WRITE, EDIT, slicing]
+    assert "Printer checks block printing" not in core.text()
+
+
+@pytest.mark.parametrize("rejected", [MODEL, CONFLICT, CHECK, refusal("timeout", "no response")])
+def test_unsaved_edit_retains_saved_printer_hold(rejected: dict[str, Any]) -> None:
+    slicing = ("slice", {"profile": "standard"})
+    proposal = ("propose_print", {"note": "case"})
+    result, core = run([WRITE, EDIT, slicing, proposal, DONE], [PRINT_BLOCKED, rejected],
+                       request="Make a case. Do not retry.")
+    assert core.tool_calls == [WRITE, EDIT]
+    assert json.dumps(result["history"]).count("Printer checks block this version") == 2
+    assert "Printer checks block printing the saved version" in core.text()
+    if rejected in (MODEL, CONFLICT, CHECK):
+        assert "Hotend could not verify the last attempted edit" in core.text()
+
+
+def test_repair_can_clear_design_error_while_printer_remains_blocked() -> None:
+    _, core = run([WRITE, DONE, EDIT, DONE], [CHECK, PRINT_BLOCKED])
+    assert core.tool_calls == [WRITE, EDIT]
+    assert "Printer checks block printing" in core.text()
+    assert "Do not rely on that change" not in core.text()
+
+
+@pytest.mark.parametrize("body", [
+    "failures: print_only",  # no saved version
+    "version: 3 created and now current\n- FAIL contract\nfailures: print_only",
+    "version: 3 created and now current\nfailures: print_only and design",
+    "version: 3 created and now current\nfailures: design\nfailures: print_only",
+    "status: check_error\nversion: 3 created and now current\nfailures: print_only",
+])
+def test_only_the_exact_leading_header_exempts_a_failure_from_repair(body: str) -> None:
+    _, core = run([WRITE, DONE, EDIT, DONE], [text_outcome("status: check_error\n" + body), OK])
+    assert core.tool_calls == [WRITE, EDIT]
+    assert "failed verification" in core.text()
 
 
 def test_no_retries_keeps_the_views_but_skips_the_visual_follow_up() -> None:

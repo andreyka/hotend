@@ -1,7 +1,7 @@
 """Split into two printed parts: a bar too long for the bed, printed as two halves that are
 joined by two pegs (peg_hole card, slide fit) and glued.
 
-Use when a part does not fit the printer. Each card's `at` puts its frame on the cut face
+Use only for a requested split design. Each card's `at` puts its frame on the cut face
 with +Z (rotated to +X) pointing into the half that carries the peg. Each half prints
 standing on its outer end (PRINT), the cut face up, so pegs and holes are upright.
 Tags: split, two parts, join, pegs, too big

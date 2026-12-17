@@ -26,6 +26,7 @@ pub(crate) struct SampledSetting {
 enum SampleOutcome {
     Build,
     Check,
+    Printer,
     Target,
     Partial,
     Built,
@@ -83,6 +84,7 @@ pub(crate) fn record_sweep(
         let outcome = match sample.status.as_str() {
             "model_error" => SampleOutcome::Build,
             "check_error" | "ok" if unmet => SampleOutcome::Target,
+            "check_error" if sample.only_print_findings() => SampleOutcome::Printer,
             "check_error" => SampleOutcome::Check,
             "ok" if !sample.failed.is_empty() => SampleOutcome::Check,
             "ok" if sample.requirements.is_empty() => SampleOutcome::Built,
@@ -105,6 +107,13 @@ pub(crate) fn record_sweep(
         };
         // A failed build or check cannot supersede an unmet target. Otherwise
         // a later build with no contract results could clear it indirectly.
+        if outcome == SampleOutcome::Printer
+            && observations
+                .iter()
+                .any(|row| row.setting == *setting && row.outcome.failed())
+        {
+            continue;
+        }
         if !matches!(outcome, SampleOutcome::Met | SampleOutcome::Target)
             && observations
                 .iter()
@@ -177,6 +186,7 @@ pub(super) fn sweep_text(out: &mut String, result: &EngineResult, samples: &[Sam
         let description = match observation.outcome {
             SampleOutcome::Build => "build failed",
             SampleOutcome::Check => "check failed",
+            SampleOutcome::Printer => "only printer checks reported failure, CAD unverified",
             SampleOutcome::Target => "contract target unmet",
             SampleOutcome::Partial => "built, contract incomplete or conditional",
             SampleOutcome::Built => "built, no contract results",

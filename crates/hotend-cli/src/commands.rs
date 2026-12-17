@@ -85,6 +85,14 @@ pub async fn project(command: ProjectCommand, data_dir: Option<PathBuf>) -> Resu
                 project.id
             );
         }
+        ProjectCommand::SplitForPrint { project, version } => {
+            let master = app::find_project(&core, Some(&project)).await?;
+            let copy = core.project_split_for_print(&master.id, version).await?;
+            println!("created project {}  {}", copy.id, render::clean(&copy.name));
+            println!(
+                "The master is unchanged. The pieces have flat seams. Check joining and strength before printing."
+            );
+        }
         ProjectCommand::List { json } => {
             let projects = core.projects_list().await?;
             if json {
@@ -260,6 +268,12 @@ pub async fn build(args: BuildArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
     match &outcome.version {
         Some(version) => {
             let detail = core.version_get(&project.id, version.number).await?;
+            if detail.result.is_split_candidate() {
+                println!(
+                    "To try a separate copy, run hotend project split-for-print {} --version {}",
+                    project.id, version.number
+                );
+            }
             println!("folder: {}", detail.dir.display());
         }
         None => return Err(CliError::Reported),

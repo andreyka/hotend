@@ -255,15 +255,33 @@ sequenceDiagram
    message, an edit, a revert or a restore in a chat makes it the active one. A run's events carry its chat, and the window shows the stream in that chat only.
    The command line acts in the active chat unless `--chat` names another.
 7. **The reviewer.** After a message of the person that made a new version, and when Hotend's
-   own checks pass and the exported files match the design, the core runs a cycle
+   design checks permit review and the exported files match, the core runs a cycle
    (`review_cycle.rs`, `core/cycle_ops.rs`): one request with no tools to the reviewer's model
    with pictures and sections of the version, the use contract's rows, the measured sizes and
    the person's own messages; its doubts then go to the designer in a run without web research
    and without a tool that slices or proposes a print; and the reviewer looks at what came of
    it, for at most the rounds the person allows. The answer is read strictly as a short list of
    doubts; they change no check, row or gate. The core, not a model, decides when it ends, and
-   does not keep a version in which a check fails that did not fail before. At most 60 reviews
+   rolls back a correction that introduces a design failure. At most 60 reviews
    and 45 answers start in 24 hours on one installation.
+
+## Design and manufacturing decisions
+
+One build produces two groups of evidence. `engine/assessment.rs` applies a narrow
+exception for printer limits to design operations. For a `check_error` version
+it requires positive per-part evidence. The stored status still governs slicing
+and print proposals. The reviewer can inspect an oversized design and suggest
+a dimension correction even when the corrected model stays too large. The same
+policy protects design requirements and saved inputs on later edits.
+
+The user can request a manufacturing copy on a specific oversized revision.
+`modeling/source_step.rs` exports the frozen geometry and binds the verified STEP
+digest to a new project. `hotend_engine/subdivision.py` uses planar B-rep cuts,
+checks overlaps and mating faces, then fuses the pieces and compares both volume
+differences with the original. The saved script fixes the reach and nozzle diameter
+used to plan the cuts. Independent checks always use the actual current settings.
+The core verifies the resulting files before publishing the project. No print
+permission, calibration claim or review of the parent transfers to the copy.
 
 ## From a part to a print
 

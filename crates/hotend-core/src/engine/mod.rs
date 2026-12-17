@@ -5,6 +5,7 @@
 //! are rejected) and [`EngineResult::sanitize`] bounds every name, string and count before
 //! anything else in the core looks at it.
 
+mod assessment;
 mod request;
 mod result;
 #[cfg(test)]

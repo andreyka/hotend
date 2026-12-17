@@ -1,4 +1,4 @@
-// PROOF (DESIGN_SPEC 5.2): one line per kind of check, in three groups, failing lines
+// PROOF (DESIGN_SPEC 5.2): one line per kind of check, grouped by scope, failing lines
 // first. Only the first problem is open. An open line says what it found in one sentence
 // of the window's; the engine's own sentences are behind "Details".
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -17,11 +17,12 @@ import { quantityWords } from "../calibration";
 import { chatLock, currentOf } from "../chats";
 import { useHotend } from "../context";
 import { partWords } from "../format";
-import { proofOf, readable, type ProofCounts, type ProofGroup, type ProofLine } from "../proof";
+import { proofOf, readable, type CheckOutcome, type ProofCounts, type ProofGroup, type ProofLine } from "../proof";
 import { versionOf } from "../store";
 import { S } from "../strings";
 import { useStudioUi } from "../ui";
 import { RuleDetails } from "./RuleDetails";
+import { SplitCopy } from "./SplitCopy";
 
 /** "1 problem · 10 pass · 3 notes": the problems first and in the colour of a problem. */
 export function Counts({ counts, className, short = false }: { counts: ProofCounts; className?: string; short?: boolean }) {
@@ -316,6 +317,20 @@ function VerdictRows({ shown }: { shown: PrintRows | null | undefined }) {
   );
 }
 
+const OUTCOME_ICON = { passed: "ok", failed: "problem", unverified: "question", review: "note" } as const;
+
+function CheckSummary({ scope, outcome, busy }: { scope: "design" | "printer"; outcome: CheckOutcome; busy: boolean }) {
+  return (
+    <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-2" data-testid={`proof-${scope}`}>
+      <dt className="t-ui font-medium text-app-text">{S.proof.scopes[scope]}</dt>
+      <dd className="t-ui flex items-center gap-1.5 text-app-text-2">
+        <StatusIcon kind={busy ? "busy" : OUTCOME_ICON[outcome]} />
+        {busy ? S.proof.status.busy : S.proof.outcomes[outcome]}
+      </dd>
+    </div>
+  );
+}
+
 export function Proof({
   result,
   rows,
@@ -346,6 +361,18 @@ export function Proof({
       >
         {S.proof.title}
       </SectionLabel>
+      <div aria-live="polite" aria-atomic="true" className="border-b border-app-line pb-2">
+        <dl>
+          <CheckSummary scope="design" outcome={proof.design} busy={busy} />
+          <CheckSummary scope="printer" outcome={proof.printer} busy={busy} />
+        </dl>
+        {!busy ? (
+          <p className="t-caption pt-1 text-app-text-2">
+            {proof.printerOnlyBlock ? S.proof.reviewModel : proof.sharedWall ? S.proof.sharedWall : S.proof.scopeHint}
+          </p>
+        ) : null}
+      </div>
+      <SplitCopy />
       {proof.groups.map((group) =>
         group.id === "must" && !proof.hasContract ? (
           <div key={group.id} className="pb-2" data-testid="no-contract">

@@ -3,6 +3,8 @@
 import type { ProviderKind } from "@/lib/core";
 import type { SecretStoreKind } from "@/lib/core/pending";
 
+const reviewReferences = "With your permission, a reviewer at the same provider can also see up to two pictures you sent in this chat.";
+
 export const H = {
   app: "Hotend",
   back: "Back",
@@ -255,12 +257,12 @@ export const H = {
     same: "Same model as the designer",
     another: "Another model",
     receives: (provider: string) =>
-      `The reviewer's provider, ${provider}, receives your messages, design checks, measured and estimated dimensions, and model images.`,
+      `The reviewer's provider, ${provider}, receives your messages, design checks, measured and estimated dimensions, and model images. ${reviewReferences}`,
     noDefault: "No reviewer",
     localDesigner: "Ollama designers do not review by default. Select “Another model” and enter its ID, even if you use the same model for both tasks.",
     visionPlaceholder: "Installed vision model ID",
     vision: "Choose an installed Ollama model that accepts image input. If a local review fails, Hotend will not switch to a cloud reviewer.",
-    localReceives: "For reviews, Hotend sends your messages, design text, checks, dimensions and model images to your configured local Ollama server.",
+    localReceives: `For reviews, Hotend sends your messages, design text, checks, dimensions and model images to your configured local Ollama server. ${reviewReferences}`,
     localDraft: "Enter a model ID and press Enter to save this choice.",
     stillActive: (provider: string, model: string) => `Until you save, reviews still go to ${provider} (${model}).`,
     designerCost: (provider: string) => `The designer still uses your ${provider} key for any replies and fixes.`,
@@ -270,7 +272,7 @@ export const H = {
     roundsNone: "0 is report only: the reviewer looks once and tells you its doubts. Nothing is changed.",
     spends: "It runs by itself and spends on your key.",
     firstStart:
-      "The reviewer is on. A second AI checks each new design. The same provider receives your messages, design checks, measured and estimated dimensions, and model images. It runs by itself and spends on your key, at most 60 reviews and 45 answers in 24 hours. You can change it or turn it off in Settings.",
+      `The reviewer is on. A second AI checks each new design. The same provider receives your messages, design checks, measured and estimated dimensions, and model images. ${reviewReferences} It runs by itself and spends on your key, at most 60 reviews and 45 answers in 24 hours. You can change it or turn it off in Settings.`,
     withdrawn: "Off, because you turned design reviews off earlier.",
     turnOn: "Turn on the reviewer",
     turnOff: "Turn off the reviewer",

@@ -263,6 +263,48 @@ async fn the_typescript_types_describe_what_the_core_sends() {
     Box::pin(typescript_types_walk()).await;
 }
 
+/// The window only selects a saved version. It cannot substitute a path or start a job.
+async fn split_copy(c: &Checker<'_>) {
+    let source = c
+        .ok::<w::Project>("project_create", json!({"name": "Wide panel"}))
+        .await;
+    let id = source["id"].as_str().unwrap();
+    let code =
+        "from build123d import *\nPARAMS = {}\ndef build(p, ctx):\n    return Box(380, 40, 8)\n";
+    let built = c
+        .ok::<w::BuildReport>(
+            "model_build",
+            json!({"projectId": id, "chatId": id, "code": code, "params": {}, "note": "Panel"}),
+        )
+        .await;
+    assert_eq!(built["version"]["number"], 1, "{built}");
+    let command = "project_split_for_print";
+    let extra = json!({"projectId": id, "version": 1, "path": "/other.step"});
+    assert!(matches!(
+        Box::pin(ipc::dispatch(c.shell, command, extra)).await,
+        Err(DispatchError::BadArguments { .. })
+    ));
+    let copy = c
+        .ok::<w::Project>(command, json!({"projectId": id, "version": 1}))
+        .await;
+    assert_ne!(copy["id"], id);
+    assert_eq!(copy["current_version"], 1);
+    let variant = c
+        .ok::<w::VersionDetail>("version_get", json!({"projectId": copy["id"], "number": 1}))
+        .await;
+    assert_eq!(variant["version"]["origin"], "print_variant");
+    let original = c
+        .ok::<Vec<w::Version>>("versions_list", json!({"projectId": id}))
+        .await;
+    assert_eq!(original, json!([built["version"]]));
+    for project in [source, copy] {
+        let jobs = c
+            .ok::<Vec<w::PrintJob>>("print_jobs", json!({"projectId": project["id"]}))
+            .await;
+        assert_eq!(jobs, json!([]));
+    }
+}
+
 async fn typescript_types_walk() {
     let data = tempfile::tempdir().unwrap();
     let exports = tempfile::tempdir().unwrap();
@@ -285,6 +327,8 @@ async fn typescript_types_walk() {
         shell: &shell,
         checked: Mutex::default(),
     };
+
+    split_copy(&c).await;
 
     // Every event the core reports from here on, as the shell forwards it.
     let events = Arc::new(Mutex::new(Vec::<CoreEvent>::new()));
@@ -1306,6 +1350,11 @@ async fn a_call_without_its_chat_or_version_is_refused() {
     let formats = arg(vec![w::ExportFormat::Step]);
     let calls = [
         ("project_get", "chatId", json!({"projectId": p})),
+        (
+            "project_split_for_print",
+            "version",
+            json!({"projectId": p}),
+        ),
         (
             "message_send",
             "chatId",

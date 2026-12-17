@@ -122,9 +122,21 @@ pub struct PictureSettings {
 pub struct PictureConsent {
     pub provider: ProviderKind,
     pub at_ms: i64,
+    /// Older dialogs named chat messages only. Those agreements stay valid
+    /// for chat but never extend to a separate review request.
+    #[serde(default)]
+    pub review_references: bool,
 }
 
 impl PictureSettings {
+    /// A fresh, provider-specific agreement covering design reviews.
+    pub(crate) fn review_since(&self, provider: ProviderKind) -> Option<i64> {
+        self.consents
+            .iter()
+            .find(|c| c.provider == provider && c.review_references)
+            .map(|c| c.at_ms)
+    }
+
     /// Whether the person agreed that pictures go to `provider`.
     pub fn consented(&self, provider: ProviderKind) -> bool {
         self.consents.iter().any(|c| c.provider == provider)
@@ -897,15 +909,18 @@ mod tests {
             vec![
                 PictureConsent {
                     provider: ProviderKind::Anthropic,
-                    at_ms: 5
+                    at_ms: 5,
+                    review_references: false,
                 },
                 PictureConsent {
                     provider: ProviderKind::Google,
-                    at_ms: 6
+                    at_ms: 6,
+                    review_references: false,
                 }
             ]
         );
         assert!(read.pictures.consented(ProviderKind::Anthropic));
+        assert_eq!(read.pictures.review_since(ProviderKind::Anthropic), None);
         assert!(!read.pictures.consented(ProviderKind::Openai));
     }
 

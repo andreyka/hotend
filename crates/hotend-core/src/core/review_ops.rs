@@ -7,8 +7,9 @@ use serde_json::{Value, json};
 
 use super::{Core, CoreError, Inner};
 use crate::agent::{CancelHandle, ReviewAnswer, ReviewInput, RunRequest};
-use crate::egress::Effort;
+use crate::egress::{Effort, PictureGrant};
 use crate::engine::{EngineResult, Section, SectionPlane};
+use crate::review::references;
 use crate::review::{
     self, DesignReview, REVIEW_PROMPT, REVIEW_VIEW_PX, ReviewOffer, ReviewRecord, SECTIONS,
 };
@@ -42,8 +43,6 @@ impl<'a> ListedReview<'a> {
 impl Drop for ListedReview<'_> {
     fn drop(&mut self) {
         self.inner.reviews().remove(&self.run_id);
-        // Its grant ends too when the caller went away half-way (a no-op once ended).
-        self.inner.egress.end_run(&self.run_id);
     }
 }
 
@@ -121,7 +120,17 @@ impl Core {
             .flatten()?;
         let built = self.inner.store.version(project_id, version).ok()?;
         let entries = self.inner.store.asked_entries(project_id, version).ok()?;
-        let asked = review::maker_asked(&entries, built.created_at_ms);
+        let mut goal = review::maker_goal(&entries, built.created_at_ms);
+        let chat_id = self.inner.store.version_chat(project_id, version).ok()?;
+        let settings = self.inner.modeler.settings().ok()?;
+        let refs = references::load(
+            &self.inner.data,
+            project_id,
+            &chat_id,
+            &settings,
+            &mut goal,
+            references::Budget::stored(&stored.views),
+        );
         let printed = self.inner.modeler.printed_of(project_id, version, result);
         let files = self.inner.modeler.files_of(project_id, version);
         let samples = review::sampled_settings(&self.inner.store, project_id, version).ok()?;
@@ -130,14 +139,14 @@ impl Core {
             result,
             proven,
             &printed,
-            &asked,
+            &goal.lines,
             files.as_ref(),
             &samples,
             source.as_deref(),
         );
         review::shown(
             &stored,
-            &review::input_hash(project_id, version, result, &text),
+            &refs.hash(review::input_hash(project_id, version, result, &text)),
         )
         .then(|| DesignReview::of(&stored, result.use_brief.as_deref()))
     }
@@ -225,7 +234,7 @@ impl Core {
         let result = detail.result;
         let (_, proven) = inner.modeler.guesses_of(&project_id, version, &result);
         let entries = inner.store.asked_entries(&project_id, version)?;
-        let asked = review::maker_asked(&entries, detail.version.created_at_ms);
+        let mut goal = review::maker_goal(&entries, detail.version.created_at_ms);
         let printed = inner.modeler.printed_of(&project_id, version, &result);
         // The files are read back first, so that what the reviewer is told of them is what is
         // kept. An incomplete comparison must be retried before sending a paid review.
@@ -238,19 +247,7 @@ impl Core {
         }
         let samples = review::sampled_settings(&inner.store, &project_id, version)?;
         let source = inner.modeler.step_summary(&project_id)?;
-        let mut text = review::input_for_project(
-            &result,
-            &proven,
-            &printed,
-            &asked,
-            Some(&files),
-            &samples,
-            source.as_deref(),
-        );
-        // The hash is of the version's own input: the review belongs to the version.
-        let hash = review::input_hash(&project_id, version, &result, &text);
-        text.push_str(&review::earlier_text(earlier, result.use_brief.as_deref()));
-        let (views, _) = review::views_for(&result);
+        let (mut views, _) = review::views_for(&result);
 
         // Held for the whole review, in the reviewed version's chat: no message runs in this
         // project meanwhile, and the active chat does not change.
@@ -291,6 +288,7 @@ impl Core {
             images.extend(cut.into_iter().map(|cut| (name.to_owned(), cut.png)));
         }
 
+        let known = crate::attachments::project_known(&inner.data, &project_id)?;
         let run_id = run_id.to_owned();
         let grant = inner
             .egress
@@ -303,7 +301,47 @@ impl Core {
                 Some(Effort::Medium),
             )
             .await?;
-        let budget = cycle_budget.unwrap_or_else(|| crate::egress::MessageBudget::new(&settings));
+        let access = super::turn::RunAccess::new(&inner.egress, &run_id);
+
+        // Rendering and credential lookup can be slow. Recheck both the
+        // destination and photo agreement after the last await before launch.
+        let current = inner.modeler.settings()?;
+        if !current.review.on() || review::reviewer(&current) != Some(&provider) {
+            return Err(CoreError::InvalidInput(
+                "Review settings changed. Start the review again.".to_owned(),
+            ));
+        }
+        let refs = references::load(
+            &inner.data,
+            &project_id,
+            &chat_id,
+            &current,
+            &mut goal,
+            references::Budget::remaining(inner.egress.max_request_bytes(), &images),
+        );
+        let mut text = review::input_for_project(
+            &result,
+            &proven,
+            &printed,
+            &goal.lines,
+            Some(&files),
+            &samples,
+            source.as_deref(),
+        );
+        // Earlier rounds belong to the cycle, not to the version's own input.
+        let hash = refs.hash(review::input_hash(&project_id, version, &result, &text));
+        text.push_str(&review::earlier_text(earlier, result.use_brief.as_deref()));
+        let pictures = PictureGrant {
+            known,
+            granted: refs.digests.into_iter().collect(),
+        };
+        views.extend(refs.images.iter().map(|(name, _)| name.clone()));
+        images.extend(refs.images);
+
+        if !inner.egress.grant_pictures(&run_id, pictures) {
+            return Err(crate::egress::EgressError::NotAuthorised.into());
+        }
+        let budget = cycle_budget.unwrap_or_else(|| crate::egress::MessageBudget::new(&current));
         inner.egress.bind_budget(&run_id, budget.clone())?;
         let (max_tokens, thinking_level) = review::limits_of(provider.kind, &provider.model);
         let request = RunRequest {
@@ -332,13 +370,7 @@ impl Core {
             pictures: crate::agent::RunPictures::default(),
             fix: false,
         };
-        let run = match inner.supervisor.start_review(request) {
-            Ok(run) => run,
-            Err(error) => {
-                inner.egress.end_run(&run_id);
-                return Err(error.into());
-            }
-        };
+        let run = inner.supervisor.start_review(request)?;
         // Counted against the ceiling from here on, whatever the review's outcome.
         let _ = inner.store.audit(NewAudit {
             kind: review::START_KIND,
@@ -366,7 +398,7 @@ impl Core {
                 Waited::TimedOut
             }
         };
-        let totals = inner.egress.end_run(&run_id);
+        let totals = access.finish();
         drop(listed);
         drop(reservation);
         let answer: ReviewAnswer = match waited {

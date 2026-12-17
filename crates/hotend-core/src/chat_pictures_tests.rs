@@ -461,6 +461,10 @@ fn the_agreement_names_the_provider_and_holds_for_pdf_pages() {
         assert!(body.contains(&format!("{name} handles them under its own terms")));
         assert!(body.contains("pages of PDF files you attach with their text"));
         assert!(body.contains("at most 12"));
+        assert!(body.contains("including automatic reviews"));
+        assert!(body.contains(&format!(
+            "up to two pictures you send in that chat to the reviewer at {name}"
+        )));
         assert!(body.contains("withdraw this in the settings"));
         assert!(!body.contains("on this computer"));
     }

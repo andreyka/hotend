@@ -21,6 +21,9 @@ pytestmark = pytest.mark.timeout(120)
 
 PNG = bytes.fromhex("89504e470d0a1a0a") + b"\x01" * 200
 PNG_B64 = base64.b64encode(PNG).decode()
+JPEG_B64 = base64.b64encode(b"\xff\xd8\xff" + b"a" * 100).decode()
+VIEW = {"name": "iso", "png_b64": PNG_B64}
+REFERENCE = {"name": "Maker reference A", "jpeg_b64": JPEG_B64}
 INSTRUCTIONS = "You review a 3D-printable part for doubt only."
 TEXT = "Kind: case.\nPictures: iso, top; section XZ and section YZ through the centre.\n"
 ANSWER = '{"findings": [{"row": "general", "kind": "risk", "doubt": "It sags", "where": "iso"}]}'
@@ -133,6 +136,22 @@ def test_one_request_carries_the_instructions_the_text_and_the_pictures_and_noth
     images = [block["source"] for block in message["content"] if block["type"] == "image"]
     assert images == [{"type": "base64", "media_type": "image/png", "data": PNG_B64}] * 2
     assert core.events == [] and core.tool_calls == [] and core.violations == []
+
+
+def test_maker_reference_is_a_jpeg_in_the_same_tool_free_request():
+    images = [VIEW, REFERENCE, dict(REFERENCE, name="Maker reference B")]
+    _, core = asyncio.run(review(lambda _: answer(ANSWER, "end_turn"), images=images))
+    [request] = core.llm_requests
+    body = json.loads(request["body"])
+    [message] = body["messages"]
+    assert "tools" not in body
+    content = message["content"]
+    assert [block["text"] for block in content if block["type"] == "text"] == [
+        TEXT, "Picture: iso", "Picture: Maker reference A", "Picture: Maker reference B"]
+    assert [block["source"] for block in content if block["type"] == "image"] == [
+        {"type": "base64", "media_type": "image/png", "data": PNG_B64},
+        {"type": "base64", "media_type": "image/jpeg", "data": JPEG_B64},
+        {"type": "base64", "media_type": "image/jpeg", "data": JPEG_B64}]
 
 
 @pytest.mark.parametrize(("stop", "finish"), [("refusal", "content_filter"),
@@ -304,6 +323,13 @@ def test_cancel_ends_the_review():
     {"text": None},
     {"text": "x" * (MAX_TEXT_CHARS + 1)},
     {"images": []},
+    {"images": [REFERENCE]},
+    {"images": [VIEW, REFERENCE, REFERENCE]},
+    {"images": [VIEW, REFERENCE, VIEW]},
+    {"images": [VIEW, dict(REFERENCE, name="front")]},
+    {"images": [VIEW, dict(REFERENCE, jpeg_b64=PNG_B64)]},
+    {"images": [VIEW, dict(REFERENCE, path="/tmp/photo.jpg")]},
+    {"images": [VIEW, dict(REFERENCE, name="Maker reference B")]},
     {"images": [{"name": "iso", "png_b64": PNG_B64}] * (MAX_IMAGES + 1)},
     {"images": [{"name": "iso", "png_b64": base64.b64encode(b"GIF89a").decode()}]},
     {"images": [{"name": "iso", "png_b64": "not base64!"}]},

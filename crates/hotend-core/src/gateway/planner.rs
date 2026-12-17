@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 
 use super::{Gateway, ModelingError, RunSession, ToolOutcome, compare, render};
-use crate::engine::EngineStatus;
 use crate::modeling::planner::Study;
 use crate::purpose::quoted_to;
 use crate::util::truncate;
@@ -96,7 +95,7 @@ impl Gateway {
             } else {
                 r.status.as_str()
             });
-            if t.conflict.is_some() || r.status != EngineStatus::Ok {
+            if t.conflict.is_some() || !r.design_eligible() {
                 text.push_str("No verified candidate from these trials. A failed probe does not rule out other geometries.\n");
             } else if sizes_only {
                 text.push_str("Arithmetic only. Geometry, assembly and saved design compatibility require a complete build.\n");
@@ -127,6 +126,7 @@ impl Gateway {
                     let _ = writeln!(text, "Warning: {}", quoted_to(warning, 240));
                 }
             }
+            render::assessment_counts(&mut text, &r.checks);
             render::check_table(&mut text, &r.checks);
         }
         Ok(ToolOutcome::text(truncate(&text, 12000)))

@@ -373,9 +373,12 @@ def check_3mf(parts: list[NamedPart], path: Path) -> dict:
     return {"parts": rows, "differences": said}
 
 
-def _checked_file(check: Callable, kind: str, parts: list[NamedPart], path: Path) -> dict:
-    """A kernel failure leaves this file unverified. Still check the other file."""
+def _checked_file(check: Callable, kind: str, parts: list[NamedPart], path: Path,
+                  writer: Callable | None = None) -> dict:
+    """A writer or kernel failure leaves this file unverified. Still check the other file."""
     try:
+        if writer is not None:
+            writer(parts, path)
         return check(parts, path)
     except Exception as exc:  # noqa: BLE001 - OCCT failures have no common exception type
         return {"parts": [], "differences": [f"{kind}: geometry could not be checked"],
@@ -394,13 +397,19 @@ def _sentence(parts: list[NamedPart], said: list[str], incomplete: bool) -> str:
 
 
 def read_back(parts: list[NamedPart], job_dir: Path) -> CheckResult:
-    """Write both files, read them back and compare them with `parts`: one row."""
+    """For a split copy check the actual staged STEP. Always check the fresh 3MF."""
     folder = job_dir / FOLDER
     folder.mkdir(exist_ok=True)
-    step, mesh = folder / "model.step", folder / "model.3mf"
-    write_step(parts, step)
-    write_3mf(parts, mesh)
-    return judge(parts, step, mesh)
+    staged = job_dir / "staged.step"
+    saved = staged.is_file()
+    step = staged if saved else folder / "model.step"
+    files = {"step": _checked_file(check_step, "STEP", parts, step, None if saved else write_step),
+             "threemf": _checked_file(check_3mf, "3MF", parts, folder / "model.3mf", write_3mf)}
+    row = _summary(parts, files)
+    if saved and row.status == PASS:
+        with step.open("rb") as stream:
+            row.data["staged_step_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return row
 
 
 def check_export(parts: list[NamedPart], folder: Path, artifacts: dict) -> CheckResult | None:
@@ -431,9 +440,15 @@ def judge(parts: list[NamedPart], step: Path, mesh: Path) -> CheckResult:
     """The row for a STEP and a 3MF file that claim to hold `parts`."""
     files = {"step": _checked_file(check_step, "STEP", parts, step),
              "threemf": _checked_file(check_3mf, "3MF", parts, mesh)}
+    return _summary(parts, files)
+
+
+def _summary(parts: list[NamedPart], files: dict[str, dict]) -> CheckResult:
     said = [line for file in files.values() for line in file["differences"]]
     errors = [file["exception"] for file in files.values() if "exception" in file]
     data = {
+        "formats": {key: "unverified" if "exception" in report else
+                    FAIL if report["differences"] else PASS for key, report in files.items()},
         "step": files["step"]["parts"],
         "threemf": files["threemf"]["parts"],
         "differences": said[:MAX_DIFFERENCES],
@@ -441,5 +456,9 @@ def judge(parts: list[NamedPart], step: Path, mesh: Path) -> CheckResult:
     }
     if errors:
         data.update(could_not_run=True, exception="\n".join(errors))
-    return CheckResult(CHECK_ID, FAIL if said else PASS, ERROR,
-                       _sentence(parts, said, bool(errors)), None, data)
+    message = _sentence(parts, said, bool(errors))
+    if said:
+        for key, label in (("step", "STEP"), ("threemf", "3MF")):
+            if data["formats"][key] == PASS:
+                message += f" The {label} matches the design."
+    return CheckResult(CHECK_ID, FAIL if said else PASS, ERROR, message, None, data)

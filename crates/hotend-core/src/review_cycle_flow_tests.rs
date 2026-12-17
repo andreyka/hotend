@@ -40,6 +40,12 @@ fn plate(height: &str) -> String {
     crate::purpose::with_test_use(&PLATE.replace("HEIGHT", height))
 }
 
+/// Use an actual design failure in rollback tests. A thin but correct plate
+/// is a printer constraint and must now reach review.
+fn overlapping_plate() -> String {
+    plate("4").replace("return {", r#"return {"intrusion": Box(5, 5, 5), "#)
+}
+
 /// The line every answer after new pictures must have; without it the agent asks for it.
 const LOOKED: &str = "Looked at: the plate in the three views, as meant.";
 
@@ -446,10 +452,10 @@ async fn a_worse_version_is_dropped_and_a_repeated_doubt_goes_to_the_maker() {
     else {
         return;
     };
-    // The designer's answer makes a plate thinner than any wall may be: its check fails.
+    // The correction introduces unintended overlap between two parts.
     designs(&fx.upstream, "toolu_1", &plate("4"), "A plate.");
     reviews(&fx.upstream, &[("risk", "Too heavy", None)]);
-    designs(&fx.upstream, "toolu_2", &plate("0.1"), "Lighter.");
+    designs(&fx.upstream, "toolu_2", &overlapping_plate(), "Two parts.");
     fx.maker_says("a plate").await;
     let summary = fx.end().await;
     assert_eq!(summary.end, "worse", "{summary:?}");
@@ -746,8 +752,8 @@ async fn no_cycle_starts_where_none_can_help() {
     let Some(mut fx) = fixture("no_cycle_for_failed_checks", |_| {}).await else {
         return;
     };
-    designs(&fx.upstream, "toolu_3", &plate("0.1"), "Thin.");
-    let run = fx.maker_says("Thin plate. One attempt only.").await;
+    designs(&fx.upstream, "toolu_3", &overlapping_plate(), "Two parts.");
+    let run = fx.maker_says("Two separate parts. One attempt only.").await;
     assert_eq!(why(fx.step().await), Waits::FailedChecks);
     assert_eq!(
         why(run.review_result().await.unwrap().unwrap()),
@@ -764,10 +770,15 @@ async fn no_cycle_starts_where_none_can_help() {
 
 /// A script that makes a plate, and no word after it.
 fn builds(call: &str, height: &str) -> Reply {
+    let code = if height == "overlap" {
+        overlapping_plate()
+    } else {
+        plate(height)
+    };
     answer(
         &[
             json!({"type": "tool_use", "id": call, "name": "write_model_code",
-                     "input": {"code": plate(height), "note": "n"}}),
+                     "input": {"code": code, "note": "n"}}),
         ],
         "tool_use",
     )
@@ -795,7 +806,7 @@ async fn a_stop_keeps_a_good_version_and_not_a_worse_one() {
     };
     let mut told = Vec::new();
     for (ask, first, then, (from, made, left)) in
-        [("a", "4", "0.1", (1, 2, 1)), ("b", "5", "6", (3, 4, 4))]
+        [("a", "4", "overlap", (1, 2, 1)), ("b", "5", "6", (3, 4, 4))]
     {
         let before = fx.upstream.seen().len();
         designs(
@@ -892,7 +903,8 @@ async fn a_stop_does_not_wait_for_what_hangs() {
             "A plate.",
         );
         reviews(&fx.upstream, &[("risk", &format!("Doubt {ask}"), None)]);
-        fx.upstream.queue(builds(&format!("toolu_{ask}2"), "0.1"));
+        fx.upstream
+            .queue(builds(&format!("toolu_{ask}2"), "overlap"));
         fx.upstream.queue_stall_after_replies();
         // The run is let go of after the wait: without that the project would stay taken.
         fx.core.hold_run_end_for_tests(ask == "a");
@@ -1112,7 +1124,7 @@ async fn an_answer_cut_at_its_length_ends_the_cycle_and_says_so() {
         (
             "words after a worse one",
             vec![cut_words(&half)],
-            Some("0.1"),
+            Some("overlap"),
             6,
         ),
     ];
@@ -1138,7 +1150,7 @@ async fn an_answer_cut_at_its_length_ends_the_cycle_and_says_so() {
         let sent = fx.requests().len();
         let versions = fx.store().list_versions(&fx.project).unwrap().len();
         match built {
-            Some("0.1") => {
+            Some("overlap") => {
                 assert_eq!(summary.end, "worse", "{case}: {summary:?}");
                 assert_eq!((fx.current(), versions), (1, 2), "{case}");
             }
@@ -1388,4 +1400,57 @@ async fn automatic_review_shares_the_designers_message_limit() {
     assert_eq!(summary.end, "review_failed", "{summary:?}");
     assert!(summary.sentence.contains("message budget"), "{summary:?}");
     assert_eq!(fx.current(), 1);
+}
+
+/// A valid master CAD model stays at its requested scale. A profile hold
+/// must allow a reviewer to inspect and correct it, but never grant a slice.
+#[tokio::test]
+async fn printer_limits_allow_design_review_and_still_block_slicing() {
+    let Some(mut fx) = fixture("printer_limits_allow_design_review", |_| {}).await else {
+        return;
+    };
+    designs(&fx.upstream, "toolu_plate", &plate("0.3"), "Thin plate.");
+    reviews(
+        &fx.upstream,
+        &[("missing", "Restore the specified length.", None)],
+    );
+    let large = plate("0.3").replace("Box(40,", "Box(600,");
+    designs(&fx.upstream, "toolu_length", &large, "Length restored.");
+    reviews(&fx.upstream, &[]);
+    fx.maker_says("Draw a 600 by 30 by 0.3 mm plate. Keep its scale.")
+        .await;
+    let summary = fx.end().await;
+    assert_eq!(
+        (summary.end.as_str(), summary.reviews, summary.fixes),
+        ("nothing_more", 2, 1),
+        "{summary:?}"
+    );
+    assert_eq!(fx.current(), 2);
+    let version = fx.core.version_get(&fx.project, 2).await.unwrap();
+    assert_eq!(
+        version.result.status,
+        crate::engine::EngineStatus::CheckError
+    );
+    assert!(version.result.design_eligible());
+    let part = &version.result.parts[0];
+    assert!((part.bbox.max[0] - part.bbox.min[0] - 600.0).abs() < 0.001);
+    for id in ["fits_build_volume", "min_wall"] {
+        assert!(
+            version
+                .result
+                .checks
+                .iter()
+                .any(|c| c.id == id && c.status == crate::engine::CheckStatus::Fail)
+        );
+    }
+    let err = fx
+        .core
+        .slice_run(&fx.project, None, "0.20mm", None, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, crate::core::CoreError::Slice(e) if e.code() == "failed_checks"));
+    assert!(fx.core.print_jobs(&fx.project).await.unwrap().is_empty());
+    // A later change of equipment or layout must never rewrite the master.
+    let first = fx.core.version_get(&fx.project, 1).await.unwrap();
+    assert!((first.result.parts[0].volume - 40.0 * 30.0 * 0.3).abs() < 0.001);
 }

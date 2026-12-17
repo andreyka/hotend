@@ -955,7 +955,10 @@ async fn gateway_policy_slicing_and_print_proposals() {
     let thin = common::with_use(&common::model("broken_thin_wall.py"));
     let built = call(&session, "write_model_code", json!({"code": thin})).await;
     assert!(
-        built.text_content().starts_with("status: check_error"),
+        built.text_content().starts_with(
+            "status: check_error\nversion: 1 created and now current\nfailures: print_only\n"
+        ) && built.text_content().contains("CAD checks: ")
+            && built.text_content().contains("Printer checks: "),
         "{built:?}"
     );
     for (name, args) in [

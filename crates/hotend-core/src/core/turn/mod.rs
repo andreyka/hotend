@@ -25,14 +25,14 @@ use record::Record;
 
 /// Revoke access on every exit, including a failure to write the transcript
 /// or cancellation before the spawned task has run.
-struct RunAccess {
+pub(super) struct RunAccess {
     egress: Arc<Egress>,
     run_id: String,
     closed: bool,
 }
 
 impl RunAccess {
-    fn new(egress: &Arc<Egress>, run_id: &str) -> Self {
+    pub(super) fn new(egress: &Arc<Egress>, run_id: &str) -> Self {
         Self {
             egress: Arc::clone(egress),
             run_id: run_id.to_owned(),
@@ -40,7 +40,7 @@ impl RunAccess {
         }
     }
 
-    fn finish(mut self) -> RunTotals {
+    pub(super) fn finish(mut self) -> RunTotals {
         self.closed = true;
         self.egress.end_run(&self.run_id)
     }
@@ -255,12 +255,16 @@ impl Core {
         // written nothing is sent. A run that then fails to start leaves them recorded as
         // sent: the person pressed Send with them.
         if !pictures.sends.is_empty()
-            && let Err(error) = crate::attachments::mark_sent(
+            && let Err(error) = crate::attachments::mark_sent_for(
                 &inner.data,
                 &project.id,
                 &chat.id,
                 &run_id,
                 &pictures.sends,
+                settings
+                    .pictures
+                    .review_since(provider.kind)
+                    .map(|_| provider.kind),
             )
         {
             not_started();

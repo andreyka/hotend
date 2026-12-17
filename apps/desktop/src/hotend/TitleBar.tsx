@@ -40,7 +40,7 @@ export function StageSwitch({ projectId, stage }: { projectId: string; stage: St
   const input = useVerdictInput();
   const marks = stageMarks(input);
   const current = currentOf(input.project);
-  const problems = current === null ? 0 : proofOf(input.results[current]).problems;
+  const problems = current === null ? 0 : proofOf(input.results[current]).designProblems;
   const words = (name: Stage): string => {
     const mark = marks[name];
     if (mark === "none") return S.stages[name];

@@ -36,7 +36,7 @@ import { handoffDetail, handoffOf } from "../handoff";
 import { proofOf, reviewChecks } from "../proof";
 import { ACTIVE_JOB, currentSlice, slicedPlate, type DeliveryKind } from "../store";
 import { S } from "../strings";
-import { shownJob, standInSlice } from "../verdict";
+import { blockingMessage, shownJob, standInSlice } from "../verdict";
 import { FollowedStatus } from "./PrinterStatus";
 import { type PictureActions, PrintReport, ReportPictures } from "./PrintReport";
 import { ProjectHandOver } from "./ProjectHandOver";
@@ -1242,10 +1242,10 @@ export function PrintPanel() {
   if (!currentSlice(input)) {
     // The same sentence as the verdict bar: what is missing, in the order it is missing.
     const current = currentOf(input.project);
-    const blocking = current === null ? 0 : proofOf(input.results[current]).blocking;
+    const proof = current === null ? null : proofOf(input.results[current]);
     return (
       <p className="t-ui pt-1 text-app-text-2" data-testid="print-empty">
-        {current === null ? S.verdict.nothingToPrint : blocking > 0 ? S.verdict.fixFirst(blocking) : S.verdict.sliceFirst}
+        {!proof ? S.verdict.nothingToPrint : proof.blocking > 0 ? blockingMessage(proof) : S.verdict.sliceFirst}
       </p>
     );
   }

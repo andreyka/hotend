@@ -99,7 +99,7 @@ impl Modeler {
         let version =
             self.store
                 .publish(&self.data, project_id, chat_id, staging.path(), new, true)?;
-        if version.status == VersionStatus::Ok
+        if staged.design_eligible()
             && let Some(edit) = edit
         {
             edit.design.remember(version.number);

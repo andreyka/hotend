@@ -94,7 +94,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .rev()
         .find(|line| line.run_id == run_id && line.role == "assistant" && line.remembered)
         .map(|line| &line.text);
-    let summary = json!({"project":project,"initial_version":original,"version":detail.chat.current_version,"text":answer,
+    // Diagnostics only. Never award benchmark credit for internal checks,
+    // a plausible design, a completed review, or a machine-specific hold.
+    let assessment = if let Some(number) = detail.chat.current_version {
+        let saved = core.version_get(&project, number).await?;
+        let failures = |printer: bool| {
+            saved
+                .result
+                .checks
+                .iter()
+                .filter(|row| {
+                    row.is_print_check() == printer
+                        && row.status == hotend_core::engine::CheckStatus::Fail
+                })
+                .map(|row| &row.id)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let files = saved
+            .result
+            .checks
+            .iter()
+            .find(|c| c.id == "exported_files");
+        json!({"version":number, "design_eligible": saved.result.design_eligible(),
+               "file_comparison": files.map(|c| &c.data["formats"]),
+               "design_failures": failures(false), "printer_failures": failures(true),
+               "worker_status": saved.result.status.as_str()})
+    } else {
+        serde_json::Value::Null
+    };
+    let summary = json!({"assessment":assessment, "project":project,"initial_version":original,"version":detail.chat.current_version,"text":answer,
                        "run_id":run_id,"transcript":detail.transcript,"audit":audit,
                        "events":events,"usage":usage,"review":review,"attachments":chosen.len()});
     fs::write("result.json", serde_json::to_vec(&summary)?)?;

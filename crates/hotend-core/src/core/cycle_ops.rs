@@ -189,7 +189,7 @@ impl Inner {
             Some(Waits::Off)
         } else if review::reviewer(&settings).is_none() {
             Some(Waits::NoReviewer)
-        } else if cycle::fails(&detail.result.checks) {
+        } else if !detail.result.design_eligible() {
             Some(Waits::FailedChecks)
         } else {
             None
@@ -721,7 +721,7 @@ impl Core {
             let mut candidate = detail.result;
             // Always finish the head's file check, even when another check
             // already failed. Broken intermediate drafts need no read-back.
-            if number == current || !cycle::fails(&candidate.checks) {
+            if number == current || candidate.design_eligible() {
                 let files = tokio::select! {
                     biased;
                     row = self.files_row(&new.project_id, number) => row,

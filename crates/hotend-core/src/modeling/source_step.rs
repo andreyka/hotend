@@ -5,6 +5,7 @@ use super::{
     BuildRequest, BuiltFor, CheckOptions, EngineContext, EngineRequest, EngineStatus, JobFile,
     JobFiles, JobScope, Modeler, ModelingError, publication, sha256_hex, turn,
 };
+use crate::engine::{CheckResult, CheckStatus, EngineResult};
 use crate::import::read_capped;
 use crate::store::{NewVersion, Project, VersionStatus};
 use std::io::Read;
@@ -14,6 +15,12 @@ use std::sync::Arc;
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const SOURCE: &str = "source.step";
 const SIGNATURE: &str = "# Hotend STEP SHA-256 ";
+const SPLIT_SEED: &str = r#"PARAMS = {}
+
+def build(p, ctx):
+    return ctx.split_for_print(planning_nozzle=PLAN)
+"#;
+
 const SEED: &str = r#"PARAMS = {}
 
 def build(p, ctx):
@@ -101,6 +108,57 @@ fn verified_source(root: &Path, dir: &Path, hash: &str) -> Result<Arc<Vec<u8>>, 
     Ok(Arc::new(bytes))
 }
 
+struct SplitSource<'a> {
+    master: &'a Project,
+    version: u32,
+    digest: &'a str,
+}
+
+/// A dual-nozzle reach warning is acceptable only when the main nozzle
+/// is positively identified as fitting. The warning stays on the copy.
+fn main_fits(row: &CheckResult, main: i64) -> bool {
+    matches!(row.status, CheckStatus::Pass | CheckStatus::Warn)
+        && row.data["could_not_run"] != true
+        && row.data["nozzles"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|n| n["nozzle_id"].as_i64() == Some(main) && n["fits"] == true)
+        })
+}
+
+fn verified_pieces(result: &EngineResult, main: i64) -> bool {
+    result.status == EngineStatus::Ok
+        && result.design_eligible()
+        && (2..=8).contains(&result.parts.len())
+        && result.checks.iter().any(|c| {
+            c.id == "parts_do_not_intersect"
+                && c.part.is_none()
+                && c.status == CheckStatus::Pass
+                && c.data["could_not_run"] != true
+        })
+        && result.parts.iter().all(|part| {
+            let measured = |id: &str| {
+                result.checks.iter().find(|c| {
+                    c.id == id
+                        && c.part.as_ref() == Some(&part.name)
+                        && c.data["could_not_run"] != true
+                })
+            };
+            part.is_valid
+                && part.is_manifold
+                && part.solids == 1
+                && part.volume > 0.0
+                && [
+                    "valid_solid",
+                    "manifold",
+                    "single_solid_per_part",
+                    "min_wall",
+                ]
+                .iter()
+                .all(|id| measured(id).is_some_and(|c| c.status == CheckStatus::Pass))
+                && measured("fits_build_volume").is_some_and(|c| main_fits(c, main))
+        })
+}
+
 impl Modeler {
     /// Run only a fixed import script. No model or network is needed to open
     /// the part. Only a complete, checked set of artifacts can create a project.
@@ -109,14 +167,80 @@ impl Modeler {
         project: Project,
         path: &Path,
     ) -> Result<Project, ModelingError> {
+        self.build_source(project, path, None).await
+    }
+
+    /// Only an explicitly selected, oversized master can create a split copy.
+    /// Re-export the frozen B-rep and verify that STEP, rather than running
+    /// user code again or trusting a possibly stale model.step file.
+    pub(crate) async fn split_for_print(
+        &self,
+        draft: Project,
+        master: &Project,
+        number: u32,
+    ) -> Result<Project, ModelingError> {
+        let detail = self.version_detail(&master.id, number)?;
+        let result = &detail.result;
+        if !result.is_split_candidate()
+            || self
+                .files_of(&master.id, number)
+                .is_some_and(|c| c.status != CheckStatus::Pass)
+        {
+            return Err(invalid(
+                "Split a single solid only when printer size is its sole failed check.",
+            ));
+        }
+        let scope = JobScope::default();
+        let temp = tempfile::tempdir_in(self.data.jobs_dir())
+            .map_err(|_| invalid("Could not stage the manufacturing copy."))?;
+        let files = self
+            .export(
+                &scope,
+                &master.id,
+                Some(number),
+                vec![crate::engine::ExportFormat::Step],
+                None,
+                temp.path(),
+            )
+            .await?;
+        let [file] = files.as_slice() else {
+            return Err(invalid("Could not verify the master STEP."));
+        };
+        let origin = SplitSource {
+            master,
+            version: number,
+            digest: &file.sha256,
+        };
+        Box::pin(self.build_source(draft, &file.path, Some(origin))).await
+    }
+
+    async fn build_source(
+        &self,
+        project: Project,
+        path: &Path,
+        split: Option<SplitSource<'_>>,
+    ) -> Result<Project, ModelingError> {
         let path = path.to_owned();
-        let (source, code) = tokio::task::spawn_blocking(move || {
+        let (source, hash) = tokio::task::spawn_blocking(move || {
             let bytes = picked(&path)?;
-            let code = format!("{SIGNATURE}{}\n{SEED}", sha256_hex(&bytes));
-            Ok::<_, ModelingError>((Arc::new(bytes), code))
+            let hash = sha256_hex(&bytes);
+            Ok::<_, ModelingError>((Arc::new(bytes), hash))
         })
         .await
         .map_err(|_| invalid("STEP file selection was interrupted."))??;
+        let is_split = split.is_some();
+        let (seed, origin, note) = if let Some(source) = &split {
+            if source.digest != hash {
+                return Err(invalid("The master STEP changed while preparing the copy."));
+            }
+            let note = format!(
+                "Split copy from {} v{}. Flat seams only. Verify joining and strength before use.",
+                source.master.name, source.version
+            );
+            (SPLIT_SEED, "print_variant", note)
+        } else {
+            (SEED, "import_step", "Original STEP".to_owned())
+        };
         let settings = self.settings()?;
         let calibration = self
             .data
@@ -124,13 +248,36 @@ impl Modeler {
             .join("calibration")
             .join(format!("{}.json", settings.printer_id));
         let built_for = BuiltFor::of(&settings, &calibration);
-        let (context, mut files) = self.context()?;
+        let (context, mut files) = self.context_for(&settings);
+        let nozzle = context.printer.as_ref().and_then(|p| {
+            p.nozzles
+                .iter()
+                .find(|n| n.role == "main")
+                .or_else(|| p.nozzles.first())
+        });
+        let main = nozzle.map(|n| n.id);
+        // Freeze the planning inputs in the saved script. A later profile
+        // may reject the plates, but cannot move seams during a rebuild.
+        let mut code = format!("{SIGNATURE}{hash}\n{seed}");
+        if is_split {
+            let (n, r) = nozzle
+                .and_then(|n| n.reach.as_ref().map(|r| (n, r)))
+                .ok_or_else(|| invalid("Choose a printer with a known build volume."))?;
+            let plan = (
+                r.x[1] - r.x[0],
+                r.y[1] - r.y[0],
+                r.z[1] - r.z[0],
+                n.diameter,
+            );
+            code = code.replace("planning_nozzle=PLAN", &format!("planning_nozzle={plan:?}"));
+        }
         files.push(("model.py", JobFile::Bytes(code.as_bytes().to_vec())));
         files.push((SOURCE, JobFile::StepSource(source.clone())));
         let request = EngineRequest::Build(BuildRequest {
             model_path: "model.py".into(),
             context,
             checks: CheckOptions {
+                verify_determinism: is_split,
                 min_wall: crate::profiles::wall_limit(&settings),
                 ..CheckOptions::product()
             },
@@ -138,6 +285,11 @@ impl Modeler {
         });
         let scope = JobScope::default();
         let job = self.jobs.run(&scope, &request, files).await?;
+        if is_split && main.is_none_or(|id| !verified_pieces(&job.result, id)) {
+            return Err(invalid(
+                "No verified straight split fits this printer. The original is unchanged. Try another printer or design a custom joint.",
+            ));
+        }
         let status = match job.result.status {
             EngineStatus::Ok => VersionStatus::Ok,
             EngineStatus::CheckError => VersionStatus::CheckError,
@@ -167,11 +319,17 @@ impl Modeler {
                 return Err(invalid("The engine failed during STEP import."));
             }
         };
-        let record = turn::record(&job.result, None, None, None);
+        let mut record = turn::record(&job.result, None, None, None);
+        if let Some(parent) = split {
+            record["manufacturing_copy"] = serde_json::json!({
+                "kind": "planar_split", "master_project": parent.master.id, "master_version": parent.version,
+                "step_sha256": parent.digest, "joint_strength": "unverified"
+            });
+        }
         let first = NewVersion {
             parent: None,
-            origin: "import_step".into(),
-            note: "Original STEP".into(),
+            origin: origin.into(),
+            note,
             code_sha256: sha256_hex(code.as_bytes()),
             status,
             params: job.result.params.clone(),
@@ -184,6 +342,21 @@ impl Modeler {
             Ok(())
         })
         .await?;
+        if is_split {
+            let row = self.verify_files(&scope, staged.path(), true).await?;
+            let step = staged.path().join("model.step");
+            let digest = tokio::task::spawn_blocking(move || picked(&step).map(|b| sha256_hex(&b)))
+                .await
+                .map_err(|_| invalid("Split file verification was interrupted."))??;
+            if row.status != CheckStatus::Pass
+                || row.data["could_not_run"] == true
+                || row.data["staged_step_sha256"].as_str() != Some(&digest)
+            {
+                return Err(invalid(
+                    "The split files did not pass verification. The original is unchanged.",
+                ));
+            }
+        }
         Ok(self
             .store
             .publish_import(&self.data, project, staged.path(), first)?)
@@ -195,7 +368,15 @@ impl Modeler {
         &self,
         project_id: &str,
     ) -> Result<(EngineContext, JobFiles), ModelingError> {
-        let (context, mut files) = self.context()?;
+        self.script_context_for(project_id, &self.settings()?).await
+    }
+
+    pub(super) async fn script_context_for(
+        &self,
+        project_id: &str,
+        settings: &crate::settings::Settings,
+    ) -> Result<(EngineContext, JobFiles), ModelingError> {
+        let (context, mut files) = self.context_for(settings);
         if let Some(hash) = self.store.step_seed_hash(project_id)? {
             let root = self.data.root().to_owned();
             let dir = self.data.version_dir(project_id, 1)?;
@@ -212,7 +393,13 @@ impl Modeler {
         if self.store.step_seed_hash(project_id)?.is_none() {
             return Ok(None);
         }
-        let result = self.version_detail(project_id, 1)?.result;
+        let first = self.version_detail(project_id, 1)?;
+        let kind = if first.version.origin == "print_variant" {
+            "Version 1 contains the split pieces. ctx.source_step() is the unsplit master. Preserve seams and verify joining separately."
+        } else {
+            "Version 1 is the original STEP."
+        };
+        let result = first.result;
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
         for part in &result.parts {
@@ -224,7 +411,7 @@ impl Modeler {
         let volume: f64 = result.parts.iter().map(|p| p.volume).sum();
         let xyz = |[x, y, z]: [f64; 3]| format!("({x:.4}, {y:.4}, {z:.4})");
         Ok(Some(format!(
-            "Version 1 is the original STEP. Solid count {}, XYZ min {} and max {} mm, total volume {volume:.4} mm³.",
+            "{kind} Solid count {}, XYZ min {} and max {} mm, total volume {volume:.4} mm³.",
             result
                 .parts
                 .iter()
@@ -267,6 +454,102 @@ mod tests {
             symlink(temp.path(), &link_dir).unwrap();
             assert!(picked(&link_dir.join("private.stp")).is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn split_copy_is_separate_checked_and_preserves_master() {
+        let Some(runtime) = crate::testutil::sandboxed_python("split_copy").await else {
+            return;
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let core = Core::open(CoreConfig {
+            data_dir: Some(temp.path().join("data")),
+            runtime: Some(runtime),
+            secrets: SecretBackend::Custom(Arc::new(MemorySecretStore::default())),
+            ..CoreConfig::default()
+        })
+        .await
+        .unwrap();
+        let original = core.project_create("Panel").await.unwrap().id;
+        let script = r#"from build123d import Box
+PARAMS = {}
+def build(p,ctx):
+    return {"beam": Box(400, 40, 8)}
+"#;
+        let built = core
+            .model_build(&original, None, script, Default::default(), "Master")
+            .await
+            .unwrap();
+        assert!(built.result.design_eligible());
+        assert_eq!(built.result.status, EngineStatus::CheckError);
+        assert!(built.result.is_split_candidate());
+        let report = crate::gateway::render::build_report(&built, None);
+        assert!(report.contains("Create split copy"));
+        assert!(!report.contains("print verdict:"));
+        let mut missing = built.result.clone();
+        for row in &mut missing.checks {
+            if row.id == "fits_build_volume" {
+                row.part = None;
+            }
+        }
+        assert!(!missing.is_split_candidate());
+        let master = core.version_get(&original, 1).await.unwrap();
+        let step = master.dir.join("model.step");
+        let bytes = fs::read(&step).unwrap();
+        let copy = core.project_split_for_print(&original, 1).await.unwrap();
+        assert_ne!(original, copy.id);
+        assert_eq!(fs::read(&step).unwrap(), bytes);
+        assert_eq!(core.versions_list(&original).await.unwrap().len(), 1);
+        assert!(core.project_has_source_step(&copy.id).await.unwrap());
+        let first = core.version_get(&copy.id, 1).await.unwrap();
+        assert_eq!(first.version.origin, "print_variant");
+        let design: serde_json::Value =
+            serde_json::from_slice(&fs::read(first.dir.join("design.json")).unwrap()).unwrap();
+        assert_eq!(design["manufacturing_copy"]["master_project"], original);
+        assert_eq!(design["manufacturing_copy"]["master_version"], 1);
+        assert_eq!(first.version.status, VersionStatus::Ok);
+        assert_eq!(first.result.parts.len(), 2);
+        assert!((first.result.parts.iter().map(|p| p.volume).sum::<f64>() - 128000.0).abs() < 1e-3);
+        assert!(
+            first
+                .result
+                .checks
+                .iter()
+                .any(|c| c.id == "exported_files" && c.status == crate::engine::CheckStatus::Pass)
+        );
+        let row = first
+            .result
+            .checks
+            .iter()
+            .find(|c| c.id == "exported_files")
+            .unwrap();
+        assert_eq!(
+            row.data["staged_step_sha256"],
+            sha256_hex(&fs::read(first.dir.join("model.step")).unwrap())
+        );
+        for id in [
+            "manifold",
+            "valid_solid",
+            "single_solid_per_part",
+            "parts_do_not_intersect",
+        ] {
+            let mut incomplete = first.result.clone();
+            incomplete.checks.retain(|c| c.id != id);
+            assert!(!verified_pieces(&incomplete, 1));
+        }
+        let prep = core
+            .prepare_run(&copy.id, Some(1), Default::default())
+            .await
+            .unwrap();
+        assert!(prep.unplaced.is_empty() && !prep.plates.is_empty());
+        assert!(core.project_split_for_print(&copy.id, 1).await.is_err());
+        let wide = script.replace("400, 40, 8", "620, 620, 20");
+        let _built = core
+            .model_build(&original, None, &wide, Default::default(), "Too wide")
+            .await
+            .unwrap();
+        assert!(core.project_split_for_print(&original, 2).await.is_err());
+        assert_eq!(core.projects_list().await.unwrap().len(), 2);
     }
 
     #[tokio::test]

@@ -501,7 +501,7 @@ class Snapshot:
             self.questions = None
 
 
-CHECK_DATA_KEYS = ("kind", "card", "requirement", "requirement_kind", "provenance", "met", "size",
+CHECK_DATA_KEYS = ("could_not_run", "kind", "card", "requirement", "requirement_kind", "provenance", "met", "size",
                    "reference", "instance", "fit_class", "nominal", "diameter", "depth", "axis",
                    "center", "parts", "target_sha256", "pocket", "placed", "clearance_proven",
                    "path_clear", "body_unverified", "reference_provenance")
@@ -1703,10 +1703,68 @@ def _price(name: str) -> float | None:
         return None
 
 
+def stage_results(shot: Snapshot, verdicts: dict[str, Verdict]) -> dict[str, str]:
+    """Two separate diagnostics for the same revision, independent of the overall score.
+
+    Missing evidence cannot pass. A plate is a layout, never evidence of a
+    successful physical print. Workflow and budget criteria stay in the full score.
+    """
+    from hotend_engine.assessment import PRINT_CHECK_IDS, print_only_failure
+
+    missing = {"cad": "unverified", "print": "unverified"}
+    if (type(shot.version) is not int or shot.version <= 0 or not shot.parts
+            or not all(isinstance(p, str) and p for p in shot.parts)):
+        return missing
+    cad, printer = "pass", "pass"
+    passed_rows = {(r["part"], r["id"]) for r in shot.checks
+                   if isinstance(r.get("part"), str) and r["status"] == "pass"
+                   and not r["data"].get("could_not_run")}
+    if not all((part, check) in passed_rows for part in shot.parts
+               for check in ("valid_solid", "single_solid_per_part", "manifold")):
+        cad = "unverified"
+    if not all((part, check) in passed_rows for part in shot.parts
+               for check in PRINT_CHECK_IDS):
+        printer = "unverified"
+    if shot.status != "ok" and not (
+        shot.status == "check_error" and print_only_failure(shot.checks, shot.parts)
+    ):
+        cad = "unverified"
+    if (not shot.plate or shot.plate.get("version") != shot.version
+            or not verdicts["plate_ok"].passed):
+        printer = "unverified"
+    if shot.plate and shot.plate.get("version") == shot.version and (
+        shot.plate.get("unplaced") or any(r.get("status") == "fail"
+                                          for r in shot.plate.get("checks") or [])
+    ):
+        printer = "fail"
+    for row in shot.checks:
+        if row["id"] in PRINT_CHECK_IDS:
+            if row["status"] == "fail" and not row["data"].get("could_not_run"):
+                printer = "fail"
+            continue
+        if row["data"].get("could_not_run"):
+            if cad != "fail":
+                cad = "unverified"
+        elif row["status"] == "fail" or row["data"].get("met") is False:
+            cad = "fail"
+        elif (cad == "pass" and row["id"] == "contract"
+              and row["data"].get("kind") == "requirement"
+              and (row["data"].get("met") is not True or row["status"] != "pass")):
+            cad = "unverified"
+    if any(verdicts[key].passed is False for key in ("parts", "task_shape")):
+        cad = "fail"
+    if cad == "pass" and not all(verdicts[key].passed for key in (
+        "contract_kept", "joints_verified", "questions_closed"
+    )):
+        cad = "unverified"
+    return {"cad": cad, "print": printer}
+
+
 def report(outcomes: Sequence[Outcome], label: str) -> dict[str, Any]:
     requests = sum(run.requests for o in outcomes for run in o.runs)
     tokens_in = sum(run.input_tokens for o in outcomes for run in o.runs)
     tokens_out = sum(run.output_tokens for o in outcomes for run in o.runs)
+    stages = [stage_results(o.final, o.verdicts) for o in outcomes]
     price_in, price_out = _price(PRICE_IN_ENV), _price(PRICE_OUT_ENV)
     cost = None
     if price_in is not None and price_out is not None:
@@ -1716,6 +1774,8 @@ def report(outcomes: Sequence[Outcome], label: str) -> dict[str, Any]:
         "scorer_version": SCORER_VERSION,
         "passed": sum(o.passed for o in outcomes),
         "briefs": len(outcomes),
+        "stages": {key: {state: sum(s[key] == state for s in stages)
+                         for state in ("pass", "fail", "unverified")} for key in ("cad", "print")},
         "simulation": {"slicer": "hotend-fake-slicer", "plate_type": PLATE_TYPE,
                        "nozzle_mm": NOZZLE_MM, "print_confirmation": False},
         "model_requests": requests, "input_tokens": tokens_in, "output_tokens": tokens_out,
@@ -1727,17 +1787,19 @@ def report(outcomes: Sequence[Outcome], label: str) -> dict[str, Any]:
             "not_applicable": sum(o.verdicts[name].passed is None for o in outcomes),
         } for name in CRITERIA},
         "outcomes": [{
-            "brief": o.brief, "level": o.level, "passed": o.passed,
+            "brief": o.brief, "level": o.level, "passed": o.passed, "stages": stage,
             "verdicts": {name: asdict(verdict) for name, verdict in o.verdicts.items()},
             "runs": [asdict(run) for run in o.runs],
             "first": asdict(o.first), "final": asdict(o.final),
-        } for o in outcomes],
+        } for o, stage in zip(outcomes, stages, strict=True)],
     }
 
 
 def print_report(summary: dict[str, Any], out: Path) -> None:
     for outcome in summary["outcomes"]:
         print(f"\n{'PASS' if outcome['passed'] else 'FAIL'}  {outcome['brief']} (level {outcome['level']})")
+        if stages := outcome.get("stages"):
+            print(f"  CAD {stages['cad']} | Printer checks and placement {stages['print']}")
         for name, verdict in outcome["verdicts"].items():
             mark = {True: "ok  ", False: "FAIL", None: "n/a "}[verdict["passed"]]
             print(f"  {mark} {name}: {verdict['why']}")

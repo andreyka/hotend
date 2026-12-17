@@ -792,6 +792,8 @@ class Session:
             # the failure or there was no budget to correct it. Keep the status explicit.
             self._emit_text("text_delta", f"\n\n{self._last_checked()}Hotend could not verify "
                             "the last attempted edit. Do not rely on that change.")
+        if stop_reason == "done" and self._repair and self._repair.print_blocked:
+            self._emit_text("text_delta", "\n\nPrinter checks block printing the saved version.")
         if self._last_usage is not None and stop_reason != "done":
             usage_out = self._last_usage
         else:

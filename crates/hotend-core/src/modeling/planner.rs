@@ -184,7 +184,7 @@ impl Modeler {
                 .result
                 .clone();
             let mut conflict = None;
-            if result.status == EngineStatus::Ok {
+            if result.design_eligible() {
                 if result.params != plan.params || result.param_specs != plan.param_specs {
                     return Err(ModelingError::Invalid(
                         "The build did not reproduce the planned inputs.".into(),

@@ -7,9 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde_json::{Value, json};
 
 use super::{Modeler, ModelingError};
-use crate::engine::{CheckResult, CheckStatus, EngineResult, EngineStatus};
+use crate::engine::{CheckResult, CheckStatus, EngineResult};
 use crate::purpose::{quoted, quoted_to};
-use crate::store::VersionStatus;
 
 /// A version number is enough. The immutable result belongs to the core, and the
 /// modeler reads and advances this number under the project's build lock.
@@ -1016,13 +1015,15 @@ impl Modeler {
         let mut cursor = parent;
         while let Some(n) = cursor {
             let base = self.store.version(project_id, n)?;
-            if base.status == VersionStatus::Ok {
-                let saved = self.version_detail(project_id, n)?;
-                if after.status != EngineStatus::Ok {
+            // A printer hold must not make a saved CAD revision lose its
+            // protected parameters or let the next edit skip its requirements.
+            let saved = self.version_detail(project_id, n)?;
+            if saved.result.design_eligible() {
+                if !after.design_eligible() {
                     let failures = after
                         .checks
                         .iter()
-                        .filter(|r| r.status == CheckStatus::Fail)
+                        .filter(|r| r.blocks_design())
                         .take(3)
                         // A long part name can put the actual cause past the
                         // shorter limit used for a characteristic label.
@@ -1030,7 +1031,7 @@ impl Modeler {
                         .collect::<Vec<_>>()
                         .join(" / ");
                     return Err(ModelingError::DesignConflict(format!(
-                        "No version was saved. Version {n} still passes. Repair these failing checks before replacing it: {failures}"
+                        "No version was saved. Version {n} is unchanged. Repair these failing checks before replacing it: {failures}"
                     )));
                 }
                 let previous_turn = edit.design.baseline().is_none();

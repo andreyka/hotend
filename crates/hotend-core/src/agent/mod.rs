@@ -252,14 +252,23 @@ impl std::fmt::Debug for RunPictures {
     }
 }
 
-/// What a design review sends: the fixed instructions, the input text and named PNG pictures.
-#[derive(Debug, Clone)]
+/// A review's instructions, text, rendered PNGs and optional normal JPEG references.
+#[derive(Clone)]
 pub struct ReviewInput {
     pub instructions: String,
     pub text: String,
     pub images: Vec<(String, Vec<u8>)>,
     /// The thinking level for a model that is told one ([`crate::review::limits_of`]).
     pub thinking_level: Option<&'static str>,
+}
+
+impl std::fmt::Debug for ReviewInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReviewInput")
+            .field("images", &self.images.len())
+            .field("thinking_level", &self.thinking_level)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The result of `review.run`: the answer as it came, or why there is none. The core reads it
@@ -694,7 +703,13 @@ async fn run_loop(
         let images: Vec<Value> = review
             .images
             .iter()
-            .map(|(name, png)| json!({"name": name, "png_b64": BASE64.encode(png)}))
+            .map(|(name, bytes)| {
+                if crate::review::references::NAMES.contains(&name.as_str()) {
+                    json!({"name": name, "jpeg_b64": BASE64.encode(bytes)})
+                } else {
+                    json!({"name": name, "png_b64": BASE64.encode(bytes)})
+                }
+            })
             .collect();
         run_message = json!({
             "jsonrpc": "2.0", "id": 1, "method": "review.run",

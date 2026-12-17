@@ -51,6 +51,8 @@ describe("the design review of the Print review", () => {
     render(<DesignReviewView design={null} offer={{ consented: true, model: "vision:local" }} actions={actions()} />);
     const note = screen.getByText(/vision:local/).textContent;
     expect(note).toContain("design text and model images");
+    expect(note).toContain("With your permission");
+    expect(note).toContain("up to two pictures from this chat");
     expect(note).not.toContain("on your key");
   });
 

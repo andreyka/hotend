@@ -1643,3 +1643,30 @@ def test_stand_stability_requires_measured_load_at_both_infills(key: str, value:
     shot = _stand()
     shot.checks[-1]["data"][key] = value
     assert not evals.task_shape(_brief("phone_stand").expect, shot).passed
+
+
+def test_stage_results_keep_print_limits_and_design_independent() -> None:
+    runs, first, final = _recorded()
+    verdicts = _score()
+    # The original scripted conversation retains its published score.
+    original_score = evals.passed(verdicts)
+    assert evals.stage_results(final, verdicts)["print"] == "pass"
+    assert evals.passed(verdicts) == original_score
+    for row in final.checks:
+        if row["id"] == "contract" and row["data"].get("kind") == "requirement":
+            row["data"]["met"], row["status"] = True, "pass"
+        if row["id"] == "fits_build_volume":
+            row["status"] = "fail"
+    final.status = "check_error"
+    final.plate = None
+    assert evals.stage_results(final, verdicts) == {"cad": "pass", "print": "fail"}
+    final.checks.append({"id": "contract", "status": "fail", "part": "lid",
+                         "data": {"kind": "requirement", "met": False}})
+    assert evals.stage_results(final, verdicts) == {"cad": "fail", "print": "fail"}
+    final.checks = [row for row in final.checks if row["id"] in ("min_wall", "valid_solid")]
+    assert evals.stage_results(final, verdicts) == {"cad": "unverified", "print": "unverified"}
+    outcome = evals.Outcome("trial", 1, runs, first, final, verdicts)
+    report = evals.report([outcome], "offline")
+    assert report["stages"]["cad"]["unverified"] == 1
+    assert report["stages"]["print"]["unverified"] == 1
+    assert report["passed"] == int(original_score)

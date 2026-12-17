@@ -140,6 +140,8 @@ shell_commands! {
     fn project_create(name: String) -> Wire<Project, w::Project>;
     /// Choose a STEP model in a native picker and create a project. Null on cancel.
     fn project_import_step() -> Wire<Option<Project>, Option<w::Project>>;
+    /// Split an oversized solid from a saved version into a separate project for print review.
+    fn project_split_for_print(project_id: String, version: u32) -> Wire<Project, w::Project>;
     /// A project with its versions, its chats, and the conversation and line of one chat.
     /// Changes nothing.
     fn project_get(project_id: String, chat_id: String) -> Wire<ProjectDetail, w::ProjectDetail>;

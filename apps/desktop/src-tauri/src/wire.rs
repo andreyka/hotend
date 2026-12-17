@@ -146,7 +146,7 @@ pub struct Version {
     pub number: u32,
     pub created_at_ms: i64,
     pub parent: Option<u32>,
-    /// Includes `import_step` for a saved copy of a STEP source and `set_parameter` for one changed size.
+    /// Includes `import_step` for STEP, `print_variant` for a split copy and `set_parameter` for one changed size.
     pub origin: String,
     pub note: String,
     pub status: VersionStatus,

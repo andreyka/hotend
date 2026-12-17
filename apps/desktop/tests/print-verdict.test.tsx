@@ -2,7 +2,7 @@
 // and of a slice): its print summary while a slice is current, otherwise its verdict and one
 // row about the slice. The window shows the rows as they come, under the title of their kind,
 // and holds no sentence of either and no rule about which to show.
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MemoryRouter } from "react-router";
@@ -13,7 +13,7 @@ import { HotendProvider, useHotend, useHotendStore } from "@/hotend/context";
 import { Proof } from "@/hotend/inspector/Proof";
 import type { HotendStore } from "@/hotend/store";
 import { S } from "@/hotend/strings";
-import type { CoreClient, PrintRows, ShellEvent, SliceOutcome, VerdictRow } from "@/lib/core";
+import type { CoreClient, EngineResult, PrintRows, ShellEvent, SliceOutcome, VerdictRow } from "@/lib/core";
 
 import { cableBoxClient, PROJECT, settled, v2 } from "./cable-box";
 
@@ -51,13 +51,13 @@ const summary = (rows: VerdictRow[]): PrintRows => ({ kind: "summary", rows });
 
 /** Opens the cable box with version 2's `print_rows` as `rows()` gives them at each
  *  version_get, and draws its Proof. */
-async function open(rows: () => PrintRows | null, answers: Partial<CoreClient> = {}): Promise<HotendStore> {
+async function open(rows: () => PrintRows | null, answers: Partial<CoreClient> = {}, result: EngineResult = v2.result): Promise<HotendStore> {
   let store: HotendStore | null = null;
   function Shown() {
     store = useHotendStore();
     const ready = useHotend((s) => s.project !== null);
     const shown = useHotend((s) => s.printRows[2]);
-    return ready ? <Proof result={v2.result} rows={shown} /> : null;
+    return ready ? <Proof result={result} rows={shown} /> : null;
   }
   const client = cableBoxClient(answers);
   const plain = client.version_get;
@@ -93,6 +93,24 @@ function shownKeys(): (string | null)[] {
 }
 
 describe("the print verdict in the Proof", () => {
+  it("labels both outcomes in words and offers CAD review with printing blocked", async () => {
+    const result: EngineResult = {
+      ...v2.result, status: "check_error", param_specs: {}, questions: [],
+      checks: v2.result.checks?.filter((row) => row.status !== "warn")
+        .map((row) => row.id === "fits_build_volume" ? { ...row, status: "fail" } : row),
+    };
+    await open(() => null, {}, result);
+    const design = within(screen.getByTestId("proof-design"));
+    const printer = within(screen.getByTestId("proof-printer"));
+    expect(design.getByRole("term").textContent).toBe("CAD checks");
+    expect(design.getByRole("definition").textContent).toBe("Passed");
+    expect(printer.getByRole("term").textContent).toBe("Printer checks");
+    expect(printer.getByRole("definition").textContent).toBe("Failed");
+    expect(screen.getByText(S.proof.reviewModel)).toBeTruthy();
+    expect(screen.getByTestId("proof-group-prints").textContent).toContain(S.proof.fits.other);
+    expect(screen.getByTestId("proof-group-geometry").textContent).toContain(S.proof.groups.geometry);
+  });
+
   it("shows the verdict's rows as they come, with the window's status labels", async () => {
     await open(() => verdict([...ROWS, NO_SLICE]));
     expect(screen.getByTestId("proof-verdict-title").textContent).toBe(S.printVerdict.title);

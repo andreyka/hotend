@@ -54,7 +54,7 @@ fn drawn(bytes: Vec<u8>, width: u32, height: u32) -> Drawn {
 }
 
 /// An invented picture drawn again: distinct bytes per `seed`.
-fn redrawn(seed: u8) -> Redrawn {
+pub(crate) fn redrawn(seed: u8) -> Redrawn {
     Redrawn {
         normal: drawn(jpeg_head(96, 72, seed), 96, 72),
         fine: drawn(jpeg_head(160, 120, seed), 160, 120),

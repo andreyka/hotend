@@ -34,13 +34,13 @@ import {
 import { pendingCommands } from "@/lib/core/pending";
 
 import { calibrationState, type CalibrationState } from "./calibration";
-import { currentOf, rememberChat, rememberedChat } from "./chats";
+import { chatLock, currentOf, rememberChat, rememberedChat } from "./chats";
 import { isMessage, type CycleState } from "./cycle";
 import { createPreparationController, currentSlice, emptyPreparation, slicedPlate, testPieceOf, type PreparationState } from "./preparation";
 import type { PrinterLanView } from "./printerLan";
 import { rulesOf, type DimensionRule } from "./formal";
 import { duration, sized, weight } from "./format";
-import { proofOf, statusLine, type VerdictKind } from "./proof";
+import { canSplitForPrint, proofOf, statusLine, type VerdictKind } from "./proof";
 import {
   changesProject,
   liveChatOf,
@@ -197,6 +197,9 @@ export type HotendState = PreparationState & {
   createProject(name: string): Promise<Project | null>;
   /** Show the native picker. The path stays in the shell. */
   importStep(): Promise<Project | null>;
+  /** A single copy request can outlive the inspector that started it. */
+  splitting: boolean;
+  splitForPrint(): Promise<Project | null>;
   /** Builds the bundled example as a new project. Null when it failed. */
   openExample(name: string, code: string, note: string): Promise<Project | null>;
   /** Opens the project on the chat the window last showed in it, if it is still there and
@@ -876,6 +879,7 @@ export function createHotendStore(client: CoreClient): HotendStore {
     return {
       projects: null,
       projectsError: null,
+      splitting: false,
       cards: {},
       printers: null,
       printerLan: null,
@@ -935,6 +939,31 @@ export function createHotendStore(client: CoreClient): HotendStore {
         } catch (thrown) {
           fail(thrown);
           return null;
+        }
+      },
+
+      async splitForPrint() {
+        const state = get();
+        const source = state.project;
+        const version = currentOf(source);
+        if (!source || version === null || state.splitting || state.look !== null || state.rebuild ||
+            state.run?.status === "running" || chatLock(state) || !canSplitForPrint(state.results[version])) return null;
+        const stillHere = () => {
+          const now = get();
+          return isOpen(source.project.id) && now.project?.chat.id === source.chat.id &&
+            currentOf(now.project) === version && now.look === null;
+        };
+        set({ splitting: true, error: null });
+        try {
+          const copy = await client.project_split_for_print(source.project.id, version);
+          set((now) => ({ projects: [copy, ...(now.projects ?? []).filter((project) => project.id !== copy.id)] }));
+          // Navigation during the build leaves the new project on Home.
+          return stillHere() ? copy : null;
+        } catch (thrown) {
+          if (stillHere()) fail(thrown);
+          return null;
+        } finally {
+          set({ splitting: false });
         }
       },
 

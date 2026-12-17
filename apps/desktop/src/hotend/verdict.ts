@@ -182,7 +182,8 @@ export function designVerdict(input: VerdictInput): Verdict | null {
     }
     return {
       icon: "problem",
-      sentence: proof.problems === 1 && first?.verdict ? first.verdict : S.verdict.problem(proof.problems, title),
+      sentence: proof.printerOnlyBlock ? S.verdict.printerProblem(title)
+        : proof.problems === 1 && first?.verdict ? first.verdict : S.verdict.problem(proof.problems, title),
       primary: { label: S.verdict.askFix, action: { do: "ask-fix" } },
       // "Show me" where there is a place to show; a part that is too small has none.
       ...(proof.problems === 1 && first?.verdict ? {} : { quiet: { label: S.verdict.showMe, action: { do: "show-me" } as VerdictAction } }),
@@ -214,9 +215,9 @@ export function designVerdict(input: VerdictInput): Verdict | null {
     }
     return {
       icon: "note",
-      sentence: S.verdict.readyNotes(proof.notes),
+      sentence: proof.notes === 0 ? S.proof.incomplete : S.verdict.readyNotes(proof.notes),
       primary: { label: S.verdict.prepare, action: { do: "go", stage: "prepare" } },
-      quiet: { label: S.verdict.readIt, action: { do: "read-note" } },
+      ...(proof.notes > 0 ? { quiet: { label: S.verdict.readIt, action: { do: "read-note" } as VerdictAction } } : {}),
       about: "note",
     };
   }
@@ -292,6 +293,11 @@ export function measurementAdvice(proof: Proof) {
   };
 }
 
+/** Prepare and Print direct the maker to the same checks in Design. */
+export function blockingMessage(proof: Proof): string {
+  return proof.printerOnlyBlock ? S.verdict.printerBlock : S.verdict.fixFirst(proof.blocking);
+}
+
 export function prepareVerdict(input: VerdictInput): Verdict | null {
   const busy = running(input);
   if (busy) return busy;
@@ -302,7 +308,7 @@ export function prepareVerdict(input: VerdictInput): Verdict | null {
   if (proof.blocking > 0) {
     return {
       icon: "problem",
-      sentence: S.verdict.fixFirst(proof.blocking),
+      sentence: blockingMessage(proof),
       primary: { label: S.verdict.goDesign, action: { do: "go", stage: "design" } },
     };
   }
@@ -404,7 +410,7 @@ export function printVerdict(input: VerdictInput): Verdict | null {
     const { number, proof } = current(input);
     const toDesign = { label: S.verdict.goDesign, action: { do: "go", stage: "design" } as VerdictAction };
     if (number === null) return { icon: "none", sentence: S.verdict.nothingToPrint, primary: toDesign };
-    if (proof.blocking > 0) return { icon: "problem", sentence: S.verdict.fixFirst(proof.blocking), primary: toDesign };
+    if (proof.blocking > 0) return { icon: "problem", sentence: blockingMessage(proof), primary: toDesign };
     return { icon: "none", sentence: S.verdict.sliceFirst, primary: { label: S.verdict.goPrepare, action: { do: "go", stage: "prepare" } } };
   }
   if (input.confirming) return { icon: "busy", sentence: S.verdict.waitingDialog };
@@ -486,13 +492,15 @@ export function stageMarks(input: VerdictInput): Record<Stage, Mark> {
   let design: Mark = "none";
   if (runBusy || input.rebuild) design = "busy";
   else if (number !== null) {
-    const kind = verdictKind(proof, true);
-    design = kind === "problems" ? "problem" : kind === "measure" ? "measure" : kind === "notes" ? "attention" : "done";
+    if (proof.designProblems > 0) design = "problem";
+    else if (proof.toMeasure > 0) design = "measure";
+    else design = proof.design === "passed" ? "done" : "attention";
   }
 
   let prepare: Mark = "none";
   const sliceNow = currentSlice(input);
   if (input.preparing || input.slicing) prepare = "busy";
+  else if (proof.printerOnlyBlock || proof.printer === "failed") prepare = "problem";
   else if ((input.preparation?.unplaced.length ?? 0) > 0 || (input.sliceError && !noSlicer(input))) prepare = "problem";
   else if (input.slice && !sliceNow && input.slice.record.version === number) prepare = "attention";
   // A slice settles the layout, not the measurements. Keep the multi-plate

@@ -25,7 +25,8 @@ import { proofOf, readable, reviewChecks } from "../proof";
 import { currentSlice, previewsEffective, slicedBeforePreviews, slicedPlate } from "../store";
 import { S } from "../strings";
 import { useStudioUi } from "../ui";
-import { prepareAdvice, sliceFailure } from "../verdict";
+import { blockingMessage, prepareAdvice, sliceFailure } from "../verdict";
+import { SplitCopy } from "./SplitCopy";
 
 export type Way = { key: string; turned: string; overhang: number; contact: number; height: number };
 
@@ -472,11 +473,17 @@ export function PreparePanel() {
   if (current === null || !project) return <p className="t-ui pt-1 text-app-text-2">{S.prepare.nothing}</p>;
   const proof = proofOf(result, proven);
   const advice = testPiece ? null : prepareAdvice(proof);
-  if (proof.blocking > 0) return <p className="t-ui pt-1 text-app-text-2">{S.prepare.opens}</p>;
+  if (proof.blocking > 0) return (
+    <>
+      <p className="t-ui pt-1 text-app-text-2">{blockingMessage(proof)}</p>
+      <SplitCopy />
+    </>
+  );
   const label = H.materials.find((entry) => entry.id === material?.id)?.label ?? material?.id ?? "";
 
   return (
     <div className="space-y-4" data-testid="prepare-panel" data-pieces={pieces}>
+      <SplitCopy />
       {prepareError ? <ApiErrorCard error={prepareError} /> : null}
       {advice ? (
         <div className="t-ui flex gap-2 rounded-control border border-app-line p-2" data-testid="prepare-advice">

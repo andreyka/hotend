@@ -116,6 +116,7 @@ export function versionOrigin(
   result?: EngineResult | null,
 ): string {
   if (version.origin === "import_step") return S.marker.imported;
+  if (version.origin === "print_variant") return S.marker.split;
   if (version.origin === "edit_features") return S.marker.featureEdit;
   if (version.origin !== "set_parameter") return S.marker.written;
   const change = sizeChanges(parent, version, result)[0];
@@ -160,7 +161,8 @@ export function markerLines(
 
 /** The accessible name of a dot on the rail. */
 export function dotName(version: Version, result: EngineResult | null | undefined): string {
-  const how = version.origin === "edit_features" ? S.rail.dotFeatureEdit : version.origin === "set_parameter" ? S.rail.dotSize : S.rail.dotWritten;
+  const how = version.origin === "print_variant" ? S.rail.dotSplit
+    : version.origin === "edit_features" ? S.rail.dotFeatureEdit : version.origin === "set_parameter" ? S.rail.dotSize : S.rail.dotWritten;
   const proof = result ? proofOf(result) : null;
   const state = proof && proof.problems > 0 ? `, ${S.rail.dotProblems(proof.problems)}` : "";
   return S.rail.dotName(version.number, how) + state;

@@ -55,7 +55,7 @@ VOCABULARY = (
     | {name for model in REQUIREMENTS for name in model.model_fields}
     | {word for spec in TOOL_SPECS for word in _schema_words(spec["input_schema"])}
     # result statuses, and names of the script convention that are not data of any module
-    | {"ok", "check_error", "model_error", "skipped", "at", "apply_a", "apply_b", "apply_pair", "hole_delta",
+    | {"ok", "check_error", "model_error", "print_only", "skipped", "at", "apply_a", "apply_b", "apply_pair", "hole_delta",
        "peg_delta", "hotend_fit", "bd_warehouse", "w_in"}
     # the shipped components, by id
     | set(list_components())
@@ -262,16 +262,18 @@ def test_the_working_rules_are_all_there() -> None:
         # fits and checks
         "comes from a feature card",
         "Never write a clearance",
-        "Fix what it shows before doing anything else",
-        # look review: the standard views come with an `ok` write, and the answer says what
-        # was checked in them (the runner asks once when it does not)
-        "ends with Hotend's standard views (iso, front, top)",
+        "Repair `model_error` and design failures in `check_error` when allowed.",
+        "A `failures: print_only` header means printing is blocked. Keep checking the saved CAD.",
+        "A printer limit alone never calls for a geometry repair.",
+        "Explicit manufacturing constraints remain design requirements.",
+        "Check stated wall minima with `wall_min`.",
+        # Look review applies to inspectable CAD, even when the printer cannot make it.
+        "Inspect Hotend's standard views (iso, front, top) on `ok` and printer-only failures.",
         "Then write one line beginning `looked at:` that says what you checked",
         "Call `render_views` only if the views leave a doubt",
-        "A build whose status is `ok` ends with Hotend's standard views",
         "A `skipped` check proved nothing",
         "at most about six sliders",
-        "Only for unprotected choices, narrow the declared range where a check fails",
+        "Only narrow unprotected ranges for design failures",
         "Use ctx.thing and its pocket for the whole object in its intended pose.",
         "For a stand check loaded stability too.",
         "Derive simple offsets directly in code.",
@@ -282,10 +284,10 @@ def test_the_working_rules_are_all_there() -> None:
         # the print-preparation summary is read and acted on
         "Read all of its answer",
         "React before you go on",
-        "A part needs support: turn it with `PRINT`, reshape the overhang",
-        "or split the part",
-        "Little of it lies on the bed: add a flat",
-        "A piece did not fit: make it smaller or split it",
+        "Only when requested and only for `ok` versions. Never slice or propose a blocked version.",
+        "Never shrink, split, thicken or otherwise change requested geometry to satisfy a printer.",
+        "For support or bed contact try `PRINT` orientation.",
+        "report design checks and ranges separately from printer limits, warnings and remedies",
         "A changed model needs a new `slice`",
         "A fit gauge or small test piece is optional.",
         "choose a compatible general-purpose profile from the list",

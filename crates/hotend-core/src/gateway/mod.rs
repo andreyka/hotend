@@ -351,9 +351,9 @@ impl RunSession {
     }
 }
 
-/// Whether a build earns the look review: it made a version whose status is `ok`.
+/// A saved design still needs visual inspection when only the printer is unsuitable.
 fn looks_for(report: &BuildReport) -> bool {
-    report.version.is_some() && report.result.status.as_str() == "ok"
+    report.version.is_some() && report.result.design_eligible()
 }
 
 /// The result of a views call: one line naming them, then the pictures.

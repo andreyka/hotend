@@ -383,7 +383,7 @@ pub fn consent_text(provider: crate::egress::ProviderKind) -> (String, String) {
     let mut lines = vec![
         format!(
             "Pictures you attach to a message, and pages of PDF files you attach with their \
-             text, go to {receiver} with that message, and only when you send it."
+             text, first go to {receiver} when you send that message."
         ),
         "What goes is what Hotend drew again: each picture or page as a JPEG of its pixels \
          alone, and a page's text as plain lines. The file's name goes as a cleaned line; \
@@ -392,6 +392,11 @@ pub fn consent_text(provider: crate::egress::ProviderKind) -> (String, String) {
         format!(
             "Pictures and pages of earlier messages of the same chat go again with later \
              messages, at most {MAX_CARRIED}, so that the model still sees them."
+        ),
+        format!(
+            "When design reviews are on, each review, including automatic reviews, can show \
+             up to two pictures you send in that chat to the reviewer at {name}. A reviewer \
+             at another provider gets no pictures from the chat."
         ),
     ];
     if local {

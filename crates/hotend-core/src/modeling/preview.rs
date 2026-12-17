@@ -2,8 +2,8 @@
 //! inputs. The jobs own all files, including the pictures, and remove them on drop.
 
 use super::{
-    BuildRequest, CheckOptions, DesignTurn, EngineRequest, EngineResult, EngineStatus, FinishedJob,
-    JobFile, JobScope, MAX_CODE_BYTES, Modeler, ModelingError, Outputs, PNG_MAGIC, RenderedView,
+    BuildRequest, CheckOptions, DesignTurn, EngineRequest, EngineResult, FinishedJob, JobFile,
+    JobScope, MAX_CODE_BYTES, Modeler, ModelingError, Outputs, PNG_MAGIC, RenderedView,
 };
 
 pub(crate) struct Candidate {
@@ -66,7 +66,7 @@ impl Modeler {
             files.push(("model.py", JobFile::Bytes(code.as_bytes().to_vec())));
             let job = self.jobs.run(scope, &request, files).await?;
             let mut conflict = None;
-            if job.result.status == EngineStatus::Ok {
+            if job.result.design_eligible() {
                 super::features::require_preserved(preserve, &job.result)?;
                 match self.validate_candidate(project_id, chat_id, &job.result, design) {
                     Ok(()) => {}

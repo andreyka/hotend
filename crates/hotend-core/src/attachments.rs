@@ -92,6 +92,9 @@ pub struct Sent {
     /// SHA-256 of the form that went.
     pub form_sha256: String,
     pub at_ms: i64,
+    /// Only a send covered by the review dialog can supply a reference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_provider: Option<crate::egress::ProviderKind>,
 }
 
 fn waiting_by_default() -> bool {
@@ -534,6 +537,19 @@ pub fn mark_sent(
     run_id: &str,
     sends: &[(String, Detail)],
 ) -> Result<(), AttachmentError> {
+    mark_sent_for(data, project_id, chat_id, run_id, sends, None)
+}
+
+/// Bind the send to the agreed provider when the dialog also covered
+/// reviews. A later provider change or a chat marker cannot grant access.
+pub(crate) fn mark_sent_for(
+    data: &DataDir,
+    project_id: &str,
+    chat_id: &str,
+    run_id: &str,
+    sends: &[(String, Detail)],
+    review_provider: Option<crate::egress::ProviderKind>,
+) -> Result<(), AttachmentError> {
     let dir = folder(data, project_id, chat_id)?;
     let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = read_index(&dir)?;
@@ -554,6 +570,7 @@ pub fn mark_sent(
             detail: *detail,
             form_sha256,
             at_ms,
+            review_provider,
         });
     }
     write_index(&dir, &entries)
@@ -672,4 +689,4 @@ pub fn remove(
 
 #[cfg(test)]
 #[path = "attachments_tests.rs"]
-mod tests;
+pub(crate) mod tests;

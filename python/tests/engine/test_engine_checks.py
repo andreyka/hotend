@@ -35,6 +35,7 @@ from manifold3d import Manifold
 from OCP.TopoDS import TopoDS
 
 from hotend_engine import checks, prepare
+from hotend_engine.assessment import PRINT_CHECK_IDS, print_only_failure
 from hotend_engine.checks import CHECK_IDS, CheckEnv, has_blocking_failure, run_checks
 from hotend_engine.checks.build_volume import fits_build_volume
 from hotend_engine.checks.fit_pairs import fit_pairs
@@ -47,6 +48,7 @@ from hotend_engine.context import BuildContext, MissingFit
 from hotend_engine.parts import NamedPart
 from hotend_engine.request import CheckOptions, Context
 from hotend_engine.tessellate import tessellate
+from hotend_fit.contract import parse_contract
 
 BOTTOM = (Align.CENTER, Align.CENTER, Align.MIN)
 MAIN_NOZZLE_ID, AUXILIARY_NOZZLE_ID = 1, 0
@@ -73,6 +75,70 @@ def one(check, shape, **kwargs):
 def open_box():
     """A box with one face missing, forced into a Solid: invalid and not watertight."""
     return Solid(Shell(Box(10, 10, 10).faces()[:5]))
+
+
+@pytest.mark.parametrize("shape, printer_check", [
+    (Box(350, 20, 8), "fits_build_volume"),
+    (Box(35, 20, 0.4), "min_wall"),
+])
+def test_valid_shape_can_fail_only_printer_checks_without_releasing_print_gate(shape, printer_check):
+    results = run_checks(make_env({"plate": shape}))
+    rows = [result.to_json() for result in results]
+    assert has_blocking_failure(results)
+    assert {row["id"] for row in rows if row["status"] == "fail"} == {printer_check}
+    assert print_only_failure(rows, ["plate"])
+    assert print_only_failure([{"id": row["id"], "status": row["status"]} for row in rows])
+
+
+def test_explicit_wall_target_still_fails_design_even_on_a_thin_wall_printer():
+    env = make_env({"plate": Box(35, 20, 0.4)}, min_wall=0.3, contract=True)
+    env.contract = parse_contract({
+        "protocol": 0, "name": "Plate", "parts": ["plate"],
+        "requirements": [{"id": "thickness", "kind": "wall_min", "part": "plate",
+                          "value": 0.5, "provenance": "measured"}],
+    })
+    for limit in (0.3, 0.8):
+        env.options = env.options.model_copy(update={"min_wall": limit})
+        results = run_checks(env)
+        rows = [result.to_json() for result in results]
+        assert has_blocking_failure(results)
+        assert next(r["status"] for r in rows if r["id"] == "min_wall") == (
+            "pass" if limit == 0.3 else "fail")
+        required, = [row for row in rows if row["id"] == "contract"]
+        assert required["status"] == "fail" and required["data"]["requirement_kind"] == "wall_min"
+        assert not print_only_failure(rows)
+
+
+def test_saved_design_requires_solid_evidence_for_every_part():
+    rows = [{"id": "fits_build_volume", "status": "fail", "part": "plate"}]
+    for part in ("plate", "base"):
+        for name in ("valid_solid", "manifold", "single_solid_per_part"):
+            assert not print_only_failure(rows, ["plate", "base"])
+            rows.append({"id": name, "status": "pass", "part": part})
+    assert print_only_failure(rows, ["plate", "base"])
+    assert not print_only_failure(rows, [])
+    assert not print_only_failure(rows, ["plate", "other"])
+    rows[-1]["status"] = "skipped"
+    assert not print_only_failure(rows, ["plate", "base"])
+
+
+def test_unknown_and_broken_checks_never_establish_a_printer_only_failure():
+    assert PRINT_CHECK_IDS == {
+        "fits_build_volume", "min_wall", "overhangs", "bed_contact", "small_features",
+    }
+    assert PRINT_CHECK_IDS <= set(CHECK_IDS)
+    blocked = {"id": "fits_build_volume", "status": "fail"}
+    assert not print_only_failure([])
+    assert not print_only_failure([{"id": "overhangs", "status": "warn"}])
+    for row in [
+        {}, {"id": "min_wall", "status": "unknown"},
+        {"id": "future_check", "status": "fail"},
+        {"id": "valid_solid", "status": "fail"},
+        {"id": "preserved_part", "status": "fail"},
+        {"id": "min_wall", "status": "fail", "data": {"could_not_run": True}},
+        {"id": "overhangs", "status": "warn", "data": {"could_not_run": True}},
+    ]:
+        assert not print_only_failure([blocked, row])
 
 
 # --- valid_solid ---------------------------------------------------------------------

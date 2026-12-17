@@ -54,6 +54,8 @@ MAX_TEXT_CHARS = 25_000
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 _PNG = b"\x89PNG\r\n\x1a\n"
+_JPEG = b"\xff\xd8\xff"
+_REFERENCES = ("Maker reference A", "Maker reference B")
 _NAME = re.compile(r"[A-Za-z][A-Za-z ]{0,23}\Z")
 
 
@@ -66,25 +68,38 @@ def _string(params: dict[str, Any], key: str, limit: int) -> str:
     return value
 
 
-def _images(value: Any) -> list[tuple[str, bytes]]:
+def _images(value: Any) -> list[tuple[str, BinaryContent]]:
     if not isinstance(value, list) or not value:
         raise BadRunParams("`images` must be a non-empty array")
     if len(value) > MAX_IMAGES:
         raise BadRunParams(f"at most {MAX_IMAGES} images")
     out = []
+    references = 0
     for image in value:
-        if not isinstance(image, dict) or set(image) != {"name", "png_b64"}:
-            raise BadRunParams("an image must be {name, png_b64}")
-        name, data = image["name"], image["png_b64"]
+        if not isinstance(image, dict):
+            raise BadRunParams("an image must be an object")
+        name = image.get("name")
         if not isinstance(name, str) or not _NAME.match(name):
             raise BadRunParams("an image name must be a short plain name")
+        if name in _REFERENCES:
+            if not out or _REFERENCES.index(name) != references:
+                raise BadRunParams("references must follow the views in order")
+            references += 1
+            key, magic, media = "jpeg_b64", _JPEG, "image/jpeg"
+        elif references:
+            raise BadRunParams("views must precede references")
+        else:
+            key, magic, media = "png_b64", _PNG, "image/png"
+        if set(image) != {"name", key}:
+            raise BadRunParams(f"image {name!r} must contain only name and {key}")
+        data = image[key]
         try:
-            png = base64.b64decode(data, validate=True) if isinstance(data, str) else b""
+            raw = base64.b64decode(data, validate=True) if isinstance(data, str) else b""
         except (binascii.Error, ValueError):
-            png = b""
-        if not png.startswith(_PNG) or len(png) > MAX_IMAGE_BYTES:
-            raise BadRunParams(f"image {name!r} is not a PNG of at most {MAX_IMAGE_BYTES} bytes")
-        out.append((name, png))
+            raw = b""
+        if not raw.startswith(magic) or len(raw) > MAX_IMAGE_BYTES:
+            raise BadRunParams(f"image {name!r} must be {media} of at most {MAX_IMAGE_BYTES} bytes")
+        out.append((name, BinaryContent(data=raw, media_type=media)))
     return out
 
 
@@ -146,9 +161,9 @@ class ReviewSession:
 
     def _content(self) -> list[Any]:
         content: list[Any] = [self._text]
-        for name, png in self._images:
+        for name, image in self._images:
             content.append(f"Picture: {name}")
-            content.append(BinaryContent(data=png, media_type="image/png"))
+            content.append(image)
         return content
 
     async def run(self) -> dict[str, Any]:

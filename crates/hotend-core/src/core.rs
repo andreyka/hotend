@@ -1048,6 +1048,25 @@ impl Core {
             })
     }
 
+    /// Create a separate, checked manufacturing copy. No model request,
+    /// printing or changes to the source project are made.
+    pub async fn project_split_for_print(
+        &self,
+        project_id: &str,
+        version: u32,
+    ) -> Result<Project, CoreError> {
+        let master = self.inner.store.project(project_id)?;
+        let short: String = master.name.chars().take(80).collect();
+        let draft =
+            Store::draft_project(&format!("{short} · split v{version}")).map_err(invalid_input)?;
+        Box::pin(self.inner.modeler.split_for_print(draft, &master, version))
+            .await
+            .map_err(|e| match e {
+                ModelingError::Invalid(detail) => CoreError::InvalidInput(detail),
+                other => CoreError::Modeling(other),
+            })
+    }
+
     /// All chats of an imported project share its original STEP.
     pub async fn project_has_source_step(&self, project_id: &str) -> Result<bool, CoreError> {
         self.inner.store.project(project_id)?;
@@ -3639,6 +3658,7 @@ impl Core {
                 .push(crate::settings::PictureConsent {
                     provider,
                     at_ms: now_ms(),
+                    review_references: true,
                 });
         }
         self.save_settings(&settings)?;

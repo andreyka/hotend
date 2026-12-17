@@ -96,7 +96,21 @@ impl Modeler {
         if let Some(row) = stored(&dir) {
             return Ok(row);
         }
-        let files = self.geometry_files(project_id, number)?;
+        self.verify_files(scope, &dir, false).await
+    }
+
+    /// Verify a completed version directory, including an unpublished print
+    /// copy. This takes only core-owned paths and runs no designer code.
+    pub(super) async fn verify_files(
+        &self,
+        scope: &JobScope,
+        dir: &Path,
+        staged_step: bool,
+    ) -> Result<CheckResult, ModelingError> {
+        let mut files = super::geometry_inputs(dir);
+        if staged_step {
+            files.push(("staged.step", super::JobFile::Copy(dir.join("model.step"))));
+        }
         let request = EngineRequest::ReadBack(ReadBackRequest::default());
         let job = self.jobs.run(scope, &request, files).await?;
         let mut row = match job.result.checks.as_slice() {
@@ -115,7 +129,7 @@ impl Modeler {
         }
         // A temporary kernel failure is a failed verification for this run, but a
         // later explicit retry must be able to recover without changing the design.
-        keep(&dir, &row).map_err(|source| ModelingError::Io {
+        keep(dir, &row).map_err(|source| ModelingError::Io {
             path: dir.join(FILE),
             source,
         })?;

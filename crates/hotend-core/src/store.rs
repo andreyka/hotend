@@ -832,7 +832,7 @@ impl Store {
             .lock()
             .query_row(
                 "SELECT code_sha256 FROM versions \
-             WHERE project_id = ?1 AND number = 1 AND origin = 'import_step'",
+             WHERE project_id = ?1 AND number = 1 AND origin IN ('import_step', 'print_variant')",
                 [project_id],
                 |row| row.get(0),
             )

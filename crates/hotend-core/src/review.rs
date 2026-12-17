@@ -6,7 +6,8 @@
 //! Guarantees:
 //! - The input is built from the stored version alone ([`input_text`], [`views_for`]): the
 //!   pictures of the views its kind's card names (the default set for kind other) and two
-//!   sections through its centre, the maker's own words, its use table, the look-for lines of
+//!   sections through its centre, the maker's own words and up to two authorised reference
+//!   pictures from those messages in this chat, its use table, the look-for lines of
 //!   its card, the sizes and bore positions measured in its exported files, its local clearance probes and check table,
 //!   its parameters, reported results at sampled settings of this version and the
 //!   measurements still open to the maker. No
@@ -28,6 +29,7 @@
 mod evidence;
 mod interfaces;
 mod probes;
+pub(crate) mod references;
 pub(crate) use evidence::{record_sweep, sampled_settings};
 pub(crate) use interfaces::turn_collision;
 
@@ -73,12 +75,10 @@ pub fn limits_of(provider: ProviderKind, model: &str) -> (u64, Option<&'static s
     }
 }
 
-/// The input tokens a review is priced at: at most six pictures of [`REVIEW_VIEW_PX`] px
-/// (about 790 tokens each by the provider's own count) and the bounded text with the
-/// instructions; typical and most. The most rests on a measured second review of a cycle,
-/// 9,690 tokens in with three earlier doubts and an answer cut at 800 characters, plus the
-/// newest answer's 2,200 more characters and fuller earlier rounds.
-pub const INPUT_TOKENS: [u64; 2] = [8_000, 12_000];
+/// Estimated input range. Allow 12,000 tokens for the text, six rendered
+/// pictures and earlier rounds, plus about 3,500 per normal reference at
+/// 1,568 px square. The egress enforces the actual message budget.
+pub const INPUT_TOKENS: [u64; 2] = [8_000, 19_000];
 /// The output tokens of a typical review, thinking included: low and high.
 pub const OUTPUT_TOKENS: [u64; 2] = [2_000, 5_000];
 /// The side of a picture, in pixels.
@@ -273,43 +273,69 @@ pub const EARLIER_HEADING: &str =
 /// them were left out. Only messages older than the version count, so the input of a
 /// version stays the same as the conversations go on.
 pub fn maker_asked(transcript: &[TranscriptEntry], built_at_ms: i64) -> Vec<String> {
-    let said: Vec<String> = transcript
-        .iter()
-        .filter(|entry| entry.role == "user" && entry.at_ms < built_at_ms)
-        .map(|entry| plain(&entry.text, ASKED_CHARS).replace('"', "'"))
-        .filter(|text| !text.is_empty())
-        .collect();
-    let Some((first, rest)) = said.split_first() else {
-        return Vec::new();
+    maker_goal(transcript, built_at_ms).lines
+}
+
+/// Keep only the run IDs whose messages actually fit the quoted goal. These
+/// IDs stay in the core and never become part of the review text.
+pub(crate) struct MakerGoal<'a> {
+    pub lines: Vec<String>,
+    runs: std::collections::BTreeMap<&'a str, usize>,
+    built_at_ms: i64,
+}
+
+pub(crate) fn maker_goal(transcript: &[TranscriptEntry], built_at_ms: i64) -> MakerGoal<'_> {
+    let mut goal = MakerGoal {
+        lines: vec![],
+        runs: Default::default(),
+        built_at_ms,
     };
+    let said: Vec<_> = transcript
+        .iter()
+        .filter(|entry| entry.role == "user" && entry.remembered && entry.at_ms < built_at_ms)
+        .map(|entry| {
+            (
+                entry.run_id.as_str(),
+                plain(&entry.text, ASKED_CHARS).replace('"', "'"),
+            )
+        })
+        .filter(|(_, text)| !text.is_empty())
+        .collect();
+    let Some(((run, first), rest)) = said.split_first() else {
+        return goal;
+    };
+    goal.runs.insert(run, 0);
     // `plain` may add an ellipsis past its limit, and the quotes take two.
     let line = |text: &str, room: usize| format!("\"{}\"", plain(text, room.saturating_sub(3)));
     let mut room = ASKED_CHARS;
     // Leave room for the latest correction even if the original brief fills the budget.
-    let reserve = rest.last().map_or(0, |text| {
+    let reserve = rest.last().map_or(0, |(_, text)| {
         (text.chars().count() + 3).clamp(40, ASKED_CHARS / 2)
     });
     let first = line(first, room - reserve);
     room = room.saturating_sub(first.chars().count());
     let mut newest = Vec::new();
-    for text in rest.iter().rev() {
+    for (run, text) in rest.iter().rev() {
         if room < 40 {
             break;
         }
         let quoted = line(text, room);
         room = room.saturating_sub(quoted.chars().count());
-        newest.push(quoted);
+        newest.push((*run, quoted));
     }
-    let mut lines = vec![first];
+    goal.lines.push(first);
     let left_out = rest.len() - newest.len();
     if left_out > 0 {
-        lines.push(format!(
+        goal.lines.push(format!(
             "({left_out} message{} between these left out)",
             if left_out == 1 { "" } else { "s" }
         ));
     }
-    lines.extend(newest.into_iter().rev());
-    lines
+    for (run, quoted) in newest.into_iter().rev() {
+        goal.runs.insert(run, goal.lines.len());
+        goal.lines.push(quoted);
+    }
+    goal
 }
 
 /// Facts from the engine independent of the designer's claims or the reviewer's verdict.
@@ -324,7 +350,10 @@ pub(crate) fn evidence_limits(result: &EngineResult) -> Vec<&'static str> {
     }) {
         limits.push("Rigid insertion is obstructed. Flex has not been established. Test entry and removal before relying on retention.");
     }
-    if checks.iter().any(crate::gateway::render::not_checkable) {
+    if checks
+        .iter()
+        .any(|row| !row.is_print_check() && crate::gateway::render::not_checkable(row))
+    {
         limits.push("At least one requested property could not be checked. Identify the missing measurement or test.");
     }
     // A skipped scan uses the same kind when no usable mesh was available.
@@ -634,11 +663,13 @@ pub(crate) fn input_for_project(
         files_text(&mut measured, row);
         bore_positions(&mut bores, row);
     }
+    // Device/process limits belong to print preparation. Keep explicit
+    // maker requirements (contract rows) even when they concern printing.
     // The files have a block of their own, so their row is not told twice.
     let mut checks: Vec<CheckResult> = result
         .checks
         .iter()
-        .filter(|check| check.id != crate::modeling::readback::CHECK_ID)
+        .filter(|check| !check.is_print_check() && check.id != crate::modeling::readback::CHECK_ID)
         .cloned()
         .collect();
     // The reviewer gets the probe alongside its path above, only for saved

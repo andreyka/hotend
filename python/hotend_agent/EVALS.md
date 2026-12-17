@@ -186,3 +186,5 @@ Base chat estimates only. Each brief allows 3 messages x 24 model requests.
 
 Set `HOTEND_EVAL_PRICE_IN` and `HOTEND_EVAL_PRICE_OUT` in USD per million tokens for
 a simple estimate. Provider pricing, caching and review charges can change actual cost.
+
+The `stages` report separates CAD from printer checks and placement. The overall score is unchanged.

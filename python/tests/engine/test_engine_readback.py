@@ -104,6 +104,34 @@ def test_export_with_a_silent_writer_error_offers_no_files(tmp_path, design, mon
     assert "STEP" in result["checks"][0]["message"]
 
 
+def test_staged_step_cannot_be_replaced_by_a_clean_reexport(tmp_path, design):
+    staged = tmp_path / "staged.step"
+    write_step([lid()], staged)
+    bad = read_back(design, tmp_path)
+    assert bad.status == "fail"
+    assert bad.data["formats"] == {"step": "fail", "threemf": "pass"}
+    assert "staged_step_sha256" not in bad.data
+    write_step(design, staged)
+    expected = hashlib.sha256(staged.read_bytes()).hexdigest()
+    good = read_back(design, tmp_path)
+    assert good.status == "pass"
+    assert good.data["staged_step_sha256"] == expected
+
+
+@pytest.mark.parametrize(("writer", "lost"), [("write_3mf", "threemf"), ("write_step", "step")])
+def test_writer_error_preserves_other_file_evidence(tmp_path, design, monkeypatch, writer, lost):
+    def broken(*args):
+        raise RuntimeError("mesh is invalid")
+
+    monkeypatch.setattr(readback, writer, broken)
+    result = read_back(design, tmp_path)
+    assert result.status == "fail" and result.data["could_not_run"] is True
+    assert result.data["formats"] == {"threemf": "pass", "step": "pass", lost: "unverified"}
+    assert result.data["step" if lost == "threemf" else "threemf"]
+    checked = "STEP" if lost == "threemf" else "3MF"
+    assert f"The {checked} matches the design." in result.message
+
+
 def test_good_files_match_and_say_what_they_hold(tmp_path, design):
     result = read_back(design, tmp_path)
     assert result.status == "pass"

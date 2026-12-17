@@ -158,6 +158,35 @@ fn one_line(text: &str) -> String {
         .join(" ")
 }
 
+/// Only observed checks count. Incomplete or skipped measurements never earn a pass.
+pub(super) fn assessment_counts(out: &mut String, checks: &[CheckResult]) {
+    for (print, name) in [(false, "CAD checks"), (true, "Printer checks")] {
+        let mut counts = [0_usize; 4];
+        for row in checks.iter().filter(|c| c.is_print_check() == print) {
+            let idx = if not_checkable(row) || row.data["could_not_run"] == true {
+                3
+            } else {
+                match row.status {
+                    CheckStatus::Fail => 0,
+                    CheckStatus::Warn => 1,
+                    CheckStatus::Pass => 2,
+                    CheckStatus::Skipped => 3,
+                }
+            };
+            counts[idx] += 1;
+        }
+        let [fail, warn, pass, unknown] = counts;
+        if counts == [0; 4] {
+            let _ = writeln!(out, "{name}: none recorded");
+        } else {
+            let _ = writeln!(
+                out,
+                "{name}: {fail} fail, {warn} warn, {pass} pass, {unknown} unverified"
+            );
+        }
+    }
+}
+
 /// The check table: a count line, then every check that did not pass, failures first. A
 /// requirement that cannot be checked has a line and a count of its own, so it is never
 /// read as a check that had nothing to do.
@@ -525,6 +554,14 @@ pub fn build_report_with(
     match &report.version {
         Some(version) => {
             let _ = writeln!(out, "version: {} created and now current", version.number);
+            // The repair gate trusts only this exact prefix, before all model text.
+            if result.status == EngineStatus::CheckError && result.design_eligible() {
+                out.push_str("failures: print_only\n");
+                out.push_str("Keep the requested CAD dimensions. Printing is blocked. Address the printer separately without changing the master design.\n");
+                if result.is_split_candidate() {
+                    out.push_str("Try a larger printer or choose Create split copy in Design to test a separate project with flat seams.\n");
+                }
+            }
         }
         None => {
             let kept = current_before
@@ -552,8 +589,11 @@ pub fn build_report_with(
             );
         }
     }
-    if result.status == EngineStatus::CheckError {
+    if result.status == EngineStatus::CheckError && !result.design_eligible() {
         out.push_str("an error-severity check failed: fix it before this version is printed\n");
+    }
+    if result.status != EngineStatus::ModelError {
+        assessment_counts(&mut out, &result.checks);
     }
     let before_params = out.len();
     params(&mut out, &result.params, &result.param_specs);
@@ -574,11 +614,13 @@ pub fn build_report_with(
             out.push_str(&crate::purpose::contract_block(brief));
         }
     }
-    // The print verdict, from sentence data, at most its own cap.
-    if let Some(block) = report
-        .printability
-        .as_ref()
-        .and_then(crate::modeling::verdict_text::block)
+    // A settings plan can be generated even when the part exceeds reach.
+    // Do not suggest a usable plate or brim when preparation is blocked.
+    if result.status == EngineStatus::Ok
+        && let Some(block) = report
+            .printability
+            .as_ref()
+            .and_then(crate::modeling::verdict_text::block)
     {
         out.push_str(&block);
     }
@@ -633,6 +675,7 @@ pub fn checks_report_with(
         );
     } else {
         check_table(&mut out, &result.checks);
+        assessment_counts(&mut out, &result.checks);
         if let Some(brief) = result.use_brief.as_deref() {
             out.push_str(&crate::purpose::contract_block(brief));
         }
@@ -1151,6 +1194,8 @@ pub fn sweep_report(
             setting_text(&sample.params),
             match sample.status.as_str() {
                 "ok" => "builds and passes the error checks",
+                "check_error" if sample.only_print_findings() =>
+                    "built, only printer checks reported a failure. Keep the design target",
                 "check_error" => "builds, but an error check FAILS",
                 "model_error" => "does NOT build",
                 _ => "not built: the time for this call ran out",

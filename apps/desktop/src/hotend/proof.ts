@@ -4,14 +4,15 @@
 // a line are the engine's own, kept behind "Details". The titles, the grouping and the
 // one sentence a line opens with are the window's, written from the typed numbers of the
 // result and never from the engine's prose.
-import type { CheckResult, CheckStatus, EngineResult, ParamSpec, ProvenGuess, UseBrief, UseNeed, Value } from "@/lib/core";
+import type { CheckResult, CheckStatus, EngineResult, ParamSpec, PartSummary, ProvenGuess, UseBrief, UseNeed, Value } from "@/lib/core";
 
 import { dimensions, partWords, plain, plainLine as oneLine, sized } from "./format";
 import { motionOf, ruleOf, type DimensionRule } from "./formal";
 import { sizesOf } from "./sizes";
 import { S } from "./strings";
 
-export type ProofGroupId = "must" | "rules" | "fit" | "prints";
+export type ProofGroupId = "must" | "rules" | "fit" | "geometry" | "prints";
+export type CheckOutcome = "passed" | "failed" | "unverified" | "review";
 export type ProofIcon = "ok" | "note" | "problem" | "question" | "skipped";
 
 export type ProofEntry = { part: string | null; message: string; status: CheckStatus };
@@ -110,6 +111,12 @@ export type ProofGroup = {
 
 export type Proof = {
   groups: ProofGroup[];
+  /** Saved build evidence only. Neither result authorizes a slice or a print. */
+  design: CheckOutcome;
+  printer: CheckOutcome;
+  designProblems: number;
+  printerOnlyBlock: boolean;
+  sharedWall: boolean;
   passed: number;
   shown: number;
   /**
@@ -225,7 +232,8 @@ function wallSummary(data: Record<string, Value>, part: string): string | null {
   const thinnest = data.thinnest;
   const least = typeof data.value === "number" ? data.value : data.min_wall;
   if (typeof thinnest !== "number" || typeof least !== "number") return null;
-  return S.proof.summary.wallTooThin(part, plain(thinnest, 2), plain(least, 2));
+  const sentence = data.requirement_kind === "wall_min" ? S.proof.summary.wallRequirement : S.proof.summary.wallTooThin;
+  return sentence(part, plain(thinnest, 2), plain(least, 2));
 }
 
 /** The space that is free and the space that is asked for, on the axes that fall short. */
@@ -283,7 +291,7 @@ function iconOf(status: CheckStatus): ProofIcon {
   return status === "pass" ? "ok" : "skipped";
 }
 
-type LineTitles = { pass: string; other: string; incomplete: string };
+type LineTitles = { pass: string; other: string; incomplete: string; warning?: string };
 
 function plainLine(key: string, group: ProofGroupId, results: readonly CheckResult[], titles: LineTitles): ProofLine {
   const status = worst(results);
@@ -291,11 +299,12 @@ function plainLine(key: string, group: ProofGroupId, results: readonly CheckResu
   const measuredFailure = failing.find((r) => !incomplete(r));
   const first = measuredFailure ?? failing[0];
   const unchecked = results.some(incomplete);
+  const finding = status === "warn" ? (titles.warning ?? titles.other) : titles.other;
   const wall = first && first.id === "min_wall" && first.part !== null ? wallSummary(record(first.data), partWords(first.part)) : null;
   return {
     key,
     group,
-    title: status === "pass" ? titles.pass : unchecked && !measuredFailure ? titles.incomplete : titles.other,
+    title: status === "pass" ? titles.pass : unchecked && !measuredFailure ? titles.incomplete : finding,
     incomplete: unchecked,
     status,
     icon: iconOf(status),
@@ -313,23 +322,66 @@ function plainLine(key: string, group: ProofGroupId, results: readonly CheckResu
   };
 }
 
+const SOLIDS = ["valid_solid", "manifold", "single_solid_per_part"];
+
+/** Only offer a copy for one verified solid with a measured build-volume failure.
+ * The core rechecks the saved source and validates the split independently. */
+export function canSplitForPrint(result: EngineResult | undefined): boolean {
+  if (result?.status !== "check_error" || result.error || result.parts?.length !== 1) return false;
+  const [part] = result.parts;
+  if (!part || part.solids !== 1 || !part.is_valid || !part.is_manifold || !(part.volume > 0)) return false;
+  const checks = result.checks ?? [];
+  const failures = checks.filter((row) => row.status === "fail");
+  return failures.some((row) => row.severity === "error") &&
+    failures.every((row) => row.id === "fits_build_volume" && row.part === part.name && !incomplete(row)) &&
+    SOLIDS.every((id) => checks.some((row) => row.id === id && row.part === part.name && row.status === "pass" && !incomplete(row)));
+}
+
+const GEOMETRY_LINES = [
+  { key: "solid", ids: SOLIDS, titles: S.proof.solid },
+  { key: "exported_files", ids: ["exported_files"], titles: S.proof.files },
+];
+
 const PRINT_LINES = [
-  { key: "solid", ids: ["valid_solid", "manifold", "single_solid_per_part"], titles: S.proof.solid },
   { key: "fits_build_volume", ids: ["fits_build_volume"], titles: S.proof.fits },
   { key: "min_wall", ids: ["min_wall"], titles: S.proof.wall },
   { key: "overhangs", ids: ["overhangs"], titles: S.proof.overhangs },
   { key: "bed_contact", ids: ["bed_contact"], titles: S.proof.bed },
-  { key: "exported_files", ids: ["exported_files"], titles: S.proof.files },
   { key: "small_features", ids: ["small_features"], titles: S.proof.small },
 ];
 
+const PRINTER_IDS = PRINT_LINES.flatMap((line) => line.ids);
 const KNOWN = new Set([
-  ...PRINT_LINES.flatMap((line) => line.ids),
+  ...GEOMETRY_LINES.flatMap((line) => line.ids),
+  ...PRINTER_IDS,
   "parts_do_not_intersect",
   "fit_pairs",
   "contract",
-  "parameter_ranges",
 ]);
+
+/** Assess raw rows before folding duplicate wall measurements into one problem.
+ * A crashed check may block preparation, but says nothing about the measured part. */
+function checkOutcome(
+  checks: readonly CheckResult[],
+  parts: readonly PartSummary[],
+  perPart: readonly string[],
+  unresolved: boolean,
+): CheckOutcome {
+  const recorded = new Set<string>();
+  let outcome: CheckOutcome = unresolved || parts.length === 0 ? "unverified" : "passed";
+  for (const row of checks) {
+    const data = record(row.data);
+    if (incomplete(row)) outcome = "unverified";
+    else if (row.status === "fail" || (row.id === "contract" && data.met === false)) return "failed";
+    else if (data.not_checkable === true) outcome = "unverified";
+    else if (row.status === "warn" && outcome === "passed") outcome = "review";
+    if (row.part !== null) recorded.add(`${row.id}:${row.part}`);
+  }
+  for (const part of parts) {
+    if (perPart.some((id) => !recorded.has(`${id}:${part.name}`))) return "unverified";
+  }
+  return outcome;
+}
 
 function contractLine(result: CheckResult, specs: Record<string, ParamSpec>): ProofLine {
   const data = record(result.data);
@@ -736,42 +788,49 @@ function provenLine(line: ProofLine, proven: readonly ProvenGuess[]): ProofLine 
 
 /** The Proof list of one engine result, without the guesses `proven` holds. */
 export function proofOf(result: EngineResult | null | undefined, proven: readonly ProvenGuess[] = []): Proof {
-  const checks = result?.checks ?? [];
+  const parts = result?.parts ?? [];
+  // Discard only placeholders for inapplicable checks. Preserve future check IDs as design evidence.
+  const checks = (result?.checks ?? []).filter((row) => {
+    if (row.status !== "skipped" || record(row.data).could_not_run === true) return true;
+    if (row.id === "contract") return text(record(row.data).requirement) !== "";
+    if (row.id === "parts_do_not_intersect") return parts.length > 1;
+    if (row.id === "fit_pairs") return row.part !== null || Object.keys(record(row.data)).length > 0;
+    return row.id !== "parameter_ranges";
+  });
   const specs = result?.param_specs ?? {};
   const byId = (ids: readonly string[]) => checks.filter((check) => ids.includes(check.id));
 
-  // "Skipped: the model declares no CONTRACT" is the absence of a contract, not a line of it.
-  const contract = byId(["contract"]).filter(
-    (check) => check.status !== "skipped" || text(record(check.data).requirement) !== "",
-  );
+  const contract = byId(["contract"]);
   const must = contract.map((check) => provenLine(contractLine(check, specs), proven));
   const rules: ProofLine[] = [];
 
-  // No second part, no declared fits. The engine emits empty skipped placeholders
-  // in those cases. Unmeasured fits carry data.declared, data.kind or an instance.
-  const collide = byId(["parts_do_not_intersect"]).filter(
-    (check) => check.status !== "skipped" || (result?.parts?.length ?? 0) > 1,
-  );
-  const pairs = byId(["fit_pairs"]).filter(
-    (check) => check.status !== "skipped" || check.part !== null || Object.keys(record(check.data)).length > 0,
-  );
+  const collide = byId(["parts_do_not_intersect"]);
+  const pairs = byId(["fit_pairs"]);
   const fit = [
     ...(collide.length > 0 ? [plainLine("parts_do_not_intersect", "fit", collide, S.proof.collide)] : []),
     ...fitLines(pairs),
   ];
 
-  // A wall the model promised and the printer needs is one measurement: where a
-  // requirement already fails on it, the print check says nothing new.
+  const geometry = GEOMETRY_LINES.flatMap((line) => {
+    const rows = byId(line.ids);
+    return rows.length ? [plainLine(line.key, "geometry", rows, line.titles)] : [];
+  });
+
+  // The same wall and the same threshold are one problem. Keep both scopes visible.
   const told = new Set(
     contract
-      .filter((check) => check.status === "fail" && record(check.data).requirement_kind === "wall_min")
+      .filter((check) => check.status === "fail" && !incomplete(check) && record(check.data).requirement_kind === "wall_min")
       .flatMap((check) => {
         const data = record(check.data);
-        return [...strings(data.parts), ...(check.part === null ? [] : [check.part])].map((part) => `${part}:${String(data.thinnest)}`);
+        return [...strings(data.parts), ...(check.part === null ? [] : [check.part])].map((part) => `${part}:${String(data.thinnest)}:${String(data.value)}`);
       }),
   );
-  const repeats = (check: CheckResult) =>
-    check.id === "min_wall" && check.status === "fail" && told.has(`${check.part ?? ""}:${String(record(check.data).thinnest)}`);
+  const repeats = (check: CheckResult) => {
+    const data = record(check.data);
+    return check.id === "min_wall" && check.status === "fail" && !incomplete(check) &&
+      typeof data.thinnest === "number" && typeof data.min_wall === "number" &&
+      told.has(`${check.part ?? ""}:${String(data.thinnest)}:${String(data.min_wall)}`);
+  };
   const prints = PRINT_LINES.flatMap((line) => {
     const all = byId(line.ids);
     const results = all.filter((check) => !repeats(check));
@@ -811,7 +870,7 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
         }
       }
       const title = firstSentence(readable(check.message));
-      prints.push(plainLine(key, "prints", [check], {
+      geometry.push(plainLine(key, "geometry", [check], {
         pass: title, other: title, incomplete: S.proof.incompleteTitle(cardWords(check.id)),
       }));
     });
@@ -822,6 +881,7 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
     group("must", S.proof.groups.must, must, top),
     group("rules", S.rules.title, rules),
     group("fit", S.proof.groups.fit, fit),
+    group("geometry", S.proof.groups.geometry, geometry),
     group("prints", S.proof.groups.prints, prints),
   ].filter((entry) => entry.id === "must" || entry.shown > 0);
   const lines = groups.flatMap((entry) => entry.lines);
@@ -833,8 +893,17 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
   const notes = lines.filter((line) => line.status === "warn" && line.icon === "note");
   const guesses = guessesOf(result, must, fit.filter(asking)).filter((guess) => !isProven(guess, proven));
 
+  const designProblems = problems.filter((line) => line.group !== "prints").length;
+  const built = result?.status === "ok" || (result?.status === "check_error" && failing.length > 0);
+  const design = checks.filter((row) => !PRINTER_IDS.includes(row.id));
+  const missingCollision = parts.length > 1 && collide.length === 0;
   return {
     groups,
+    design: checkOutcome(design, parts, SOLIDS, !built || missingCollision || guesses.length > 0),
+    printer: checkOutcome(byId(PRINTER_IDS), parts, PRINTER_IDS, !built),
+    designProblems,
+    printerOnlyBlock: designProblems === 0 && failing.length > 0,
+    sharedWall: checks.some(repeats),
     passed: groups.reduce((sum, entry) => sum + entry.passed, 0),
     shown: groups.reduce((sum, entry) => sum + entry.shown, 0),
     counts: { ...countsOf(lines), measure: guesses.length },
@@ -857,7 +926,8 @@ export function reviewChecks(proof: Proof, layout: readonly CheckResult[] = []):
   const notes = new Set(proof.incomplete.map((line) => line.title));
   if (proof.shown === 0) notes.add(S.proof.noChecks);
   for (const check of layout.filter(incomplete)) {
-    const what = PRINT_LINES.find((line) => line.ids.includes(check.id))?.titles.incomplete ?? S.proof.incompleteTitle(cardWords(check.id));
+    const known = [...GEOMETRY_LINES, ...PRINT_LINES].find((line) => line.ids.includes(check.id));
+    const what = known?.titles.incomplete ?? S.proof.incompleteTitle(cardWords(check.id));
     notes.add(what);
   }
   return [...notes];
@@ -870,7 +940,7 @@ export function verdictKind(proof: Proof, hasVersion: boolean): VerdictKind {
   if (!hasVersion) return "none";
   if (proof.problems > 0) return "problems";
   if (proof.toMeasure > 0) return "measure";
-  return proof.shown === 0 || proof.notes > 0 ? "notes" : "ready";
+  return proof.design === "passed" && proof.printer === "passed" ? "ready" : "notes";
 }
 
 /** The status line of a project card and of a first version's marker (4.2). */
@@ -878,12 +948,12 @@ export function statusLine(proof: Proof): { kind: VerdictKind; text: string } {
   const kind = verdictKind(proof, true);
   switch (kind) {
     case "problems":
-      return { kind, text: S.card.problems(proof.problems) };
+      return { kind, text: proof.printerOnlyBlock ? S.card.printBlocked : S.card.problems(proof.problems) };
     case "measure":
       return { kind, text: S.card.toMeasure(proof.toMeasure) };
     case "notes":
       if (proof.shown === 0) return { kind, text: S.proof.noChecks };
-      if (proof.incomplete.length > 0) return { kind, text: S.proof.incomplete };
+      if (proof.incomplete.length > 0 || proof.notes === 0) return { kind, text: S.proof.incomplete };
       return { kind, text: S.card.notes(proof.notes) };
     default:
       return { kind, text: S.card.ready };

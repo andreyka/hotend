@@ -353,6 +353,13 @@ pub struct ExportedFile {
     pub sha256: String,
 }
 
+fn geometry_inputs(dir: &Path) -> JobFiles {
+    ["model.brep", "model.parts.json"]
+        .into_iter()
+        .map(|name| (name, JobFile::Copy(dir.join(name))))
+        .collect()
+}
+
 /// Model operations. Cheap to share behind an `Arc`.
 #[derive(Debug)]
 pub struct Modeler {
@@ -499,14 +506,17 @@ impl Modeler {
     /// Printer, material, calibration and the checked device files for a build, plus the
     /// files to place in the job.
     fn context(&self) -> Result<(EngineContext, JobFiles), ModelingError> {
-        let settings = self.settings()?;
+        Ok(self.context_for(&self.settings()?))
+    }
+
+    fn context_for(&self, settings: &Settings) -> (EngineContext, JobFiles) {
         // Only a validated printer id (a slug) is used to build a path.
         let valid = settings.validate().is_ok();
-        let nozzle_mm = crate::profiles::fitted_nozzle_diameter(&settings);
+        let nozzle_mm = crate::profiles::fitted_nozzle_diameter(settings);
         let mut context = EngineContext {
             printer: crate::profiles::printer_profile(&settings.printer_id)
                 .map(|profile| profile.engine_context(nozzle_mm)),
-            material: Some(settings.material),
+            material: Some(settings.material.clone()),
             calibration_path: None,
             devices_path: None,
         };
@@ -528,7 +538,7 @@ impl Modeler {
             context.devices_path = Some(crate::devices::JOB_FILE.to_owned());
             files.push((crate::devices::JOB_FILE, JobFile::Bytes(bytes)));
         }
-        Ok((context, files))
+        (context, files)
     }
 
     /// The device folder of the data directory, read and checked now
@@ -897,7 +907,7 @@ impl Modeler {
                 .join("calibration")
                 .join(format!("{}.json", settings.printer_id)),
         );
-        let (context, mut files) = self.script_context(project_id).await?;
+        let (context, mut files) = self.script_context_for(project_id, &settings).await?;
         let preserve = base.map_or(&[][..], |b| b.preserve);
         if let Some(b) = base {
             b.stage_inputs(self, project_id, &mut files)?;
@@ -932,7 +942,7 @@ impl Modeler {
         });
         let mut job = self.jobs.run(scope, &request, files).await?;
         if job.result.status == EngineStatus::ModelError
-            || (base.is_some_and(|b| b.targeted) && job.result.status != EngineStatus::Ok)
+            || (base.is_some_and(|b| b.targeted) && !job.result.design_eligible())
         {
             return Ok(BuildReport {
                 version: None,
@@ -1225,10 +1235,7 @@ impl Modeler {
         number: u32,
     ) -> Result<Vec<(&'static str, JobFile)>, ModelingError> {
         let dir = self.data.version_dir(project_id, number)?;
-        Ok(["model.brep", "model.parts.json"]
-            .into_iter()
-            .map(|name| (name, JobFile::Copy(dir.join(name))))
-            .collect())
+        Ok(geometry_inputs(&dir))
     }
 
     /// Whether two versions hold the same geometry: the same stored bodies, byte for byte,
