@@ -1,8 +1,44 @@
 //! A radial gap changes the diameter twice as much. The fixed shaft must
 //! come from the saved design, never from the proposed new diameter.
 use super::{
-    CheckResult, Corrections, EngineResult, Target, links, requirements, terms, unique, verified,
+    CheckResult, Corrections, EngineResult, Request, Target, links, mm, requirements, terms,
+    unique, verified,
 };
+
+impl Request {
+    pub(super) fn widen_bore(line: &str) -> Option<Self> {
+        // The number must specify the resulting radial gap, never an increment
+        // or the hole diameter. Do not extract a command from arbitrary prose.
+        let rest = ["widen ", "enlarge ", "open up "]
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix))?;
+        let (scope, value) = [" for ", " to give ", " to allow "]
+            .iter()
+            .find_map(|sep| rest.split_once(sep))?;
+        let value = value.strip_prefix("me ").unwrap_or(value);
+        let amount = value.strip_suffix(" radial clearance")?;
+        let amount = amount.strip_suffix(" of").unwrap_or(amount);
+        Self::bore(scope, mm(amount.strip_suffix("mm")?)?, true)
+    }
+
+    pub(super) fn bore(scope: &str, mm: f64, widening: bool) -> Option<Self> {
+        let scope = scope.strip_prefix("the ").unwrap_or(scope);
+        let part = match scope {
+            "hole" | "bore" => None,
+            _ => {
+                let part = scope
+                    .strip_suffix(" bore")
+                    .or_else(|| scope.strip_suffix(" hole"))?
+                    .replace(' ', "_");
+                if !crate::modeling::is_model_name(&part) {
+                    return None;
+                }
+                Some(part)
+            }
+        };
+        Some(Self::BoreClearance { part, mm, widening })
+    }
+}
 
 fn equal(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-8
@@ -59,17 +95,29 @@ pub(super) fn linked_target(
     Some(shaft + 2.0 * value)
 }
 
+fn selected_bore<'a>(model: &'a EngineResult, part: Option<&str>) -> Option<&'a CheckResult> {
+    // Count all possible targets before checking provenance or geometry. A
+    // second, unverified hole also makes an unqualified request ambiguous.
+    let row = unique(requirements(model).filter(|r| {
+        r.data["requirement_kind"] == "through_bore"
+            && part.is_none_or(|name| r.part.as_deref() == Some(name))
+    }))?;
+    if part.is_none() {
+        // A nominal diameter from an unassembled reference is insufficient.
+        shaft_diameter(model, row)?;
+    }
+    Some(row)
+}
+
 impl Corrections {
     pub(super) fn bore_clearance(
         &mut self,
         before: &EngineResult,
-        part: &str,
+        part: Option<&str>,
         mm: f64,
         widening: bool,
     ) -> Option<()> {
-        let row = unique(requirements(before).filter(|r| {
-            r.part.as_deref() == Some(part) && r.data["requirement_kind"] == "through_bore"
-        }))?;
+        let row = selected_bore(before, part)?;
         let a = &row.data;
         let id = a["requirement"].as_str()?;
         let old = a["diameter"].as_f64()?;
@@ -114,7 +162,7 @@ impl Corrections {
         } else {
             shaft_diameter(before, row)? + 2.0 * mm
         };
-        if !diameter.is_finite() || (widening && diameter <= old) {
+        if !diameter.is_finite() || (widening && (diameter <= old || equal(diameter, old))) {
             return None;
         }
         if let Some((key, _, gap)) = driver {
@@ -142,6 +190,23 @@ pub(super) fn preserved(
         && (a["mating_shaft"] != b["mating_shaft"] || shaft_diameter(after, next).is_none())
     {
         return false;
+    }
+    // The clearance can change. A seated joint must still meet the original
+    // contact and engagement targets, even if the part envelopes match.
+    for target in before
+        .checks
+        .iter()
+        .filter(|c| c.data["kind"] == "assembly" && c.status == super::CheckStatus::Pass)
+    {
+        if !after.checks.iter().any(|c| {
+            c.status == super::CheckStatus::Pass
+                && c.data["kind"] == "assembly"
+                && c.data["parts"] == target.data["parts"]
+                && target.data["target_sha256"].is_string()
+                && c.data["target_sha256"] == target.data["target_sha256"]
+        }) {
+            return false;
+        }
     }
     // A bore-only correction leaves the host envelope and every other
     // printed piece, including the measured mating part, in place.
@@ -231,9 +296,7 @@ impl Corrections {
         if history.is_empty() || maker.protect_bore_wall {
             return;
         }
-        let Some(row) = unique(requirements(before).filter(|r| {
-            r.part.as_ref() == Some(part) && r.data["requirement_kind"] == "through_bore"
-        })) else {
+        let Some(row) = selected_bore(before, part.as_deref()) else {
             return;
         };
         let a = &row.data;

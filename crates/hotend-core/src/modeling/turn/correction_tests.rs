@@ -915,3 +915,70 @@ fn a_straight_slope_identifies_the_high_end_while_protecting_its_other_dimension
         assert!(apply(&ambiguous, &new).is_err());
     }
 }
+
+#[test]
+fn a_widening_command_requires_one_measured_mate_and_preserves_seating() {
+    let model = |diameter| {
+        let mut m = roller(diameter, false);
+        let mut seat = m.checks[0].clone();
+        seat.id = "fit_pairs".into();
+        seat.part = None;
+        seat.data = json!({"kind":"assembly", "parts":["pin","roller"],
+            "target_sha256":"same_contact", "gap_mm":0., "engagement_mm":12.});
+        m.checks.push(seat);
+        m
+    };
+    let before = model(8.4);
+    let after = model(8.9);
+    let cmd = "Open up the hole to give me 0.45 mm radial clearance. Keep the pin and seat.";
+    let apply = |text: &str, next: &EngineResult| {
+        check(1, &before, next, None, Some(&DesignTurn::for_maker(text)))
+    };
+    for text in [
+        cmd,
+        "Please enlarge the roller bore for 0.45 mm of radial clearance.",
+        "Widen the hole to allow 0.45mm radial clearance.",
+        "Change the radial clearance to 0.45 mm by widening the bore.",
+    ] {
+        apply(text, &after).unwrap();
+    }
+    for text in [
+        "Open up the pin hole for 0.45 mm radial clearance.",
+        "Open up the hole by 0.45 mm.",
+        "Enlarge the hole for 0.45 mm diametral clearance.",
+        "Widen the hole for 0.45 mm radial clearance?",
+        "If needed. Widen the hole for 0.45 mm radial clearance.",
+        "Widen the hole for 0.45 mm radial clearance. Scratch that.",
+        "> Widen the hole for 0.45 mm radial clearance.",
+        "Widen the bore for 0.45 mm radial clearance. Set the height to 6 mm.",
+    ] {
+        assert!(apply(text, &after).is_err(), "{text}");
+    }
+    for text in [
+        "Widen the hole for 0.2 mm radial clearance.",
+        "Widen the hole for 0.15 mm radial clearance.",
+    ] {
+        assert!(Corrections::resolve(&DesignTurn::for_maker(text), &before).is_empty());
+    }
+    let mut two = before.clone();
+    let mut second = two.checks[0].clone();
+    second.part = Some("other".into());
+    second.data["requirement"] = json!("other_bore");
+    second.data["provenance"] = json!("guessed");
+    two.checks.push(second);
+    let turn = DesignTurn::for_maker(cmd);
+    assert!(Corrections::resolve(&turn, &two).is_empty());
+    let mut no_shaft = before.clone();
+    no_shaft.checks[0].data["mating_shaft"] = Value::Null;
+    assert!(Corrections::resolve(&turn, &no_shaft).is_empty());
+    let mut lost = after.clone();
+    lost.checks.pop();
+    assert!(apply(cmd, &lost).is_err());
+    let mut moved = after.clone();
+    moved.checks[1].data["target_sha256"] = json!("another_seat");
+    assert!(apply(cmd, &moved).is_err());
+    let mut failed = after.clone();
+    failed.checks[1].status = CheckStatus::Fail;
+    assert!(apply(cmd, &failed).is_err());
+    assert!(apply(cmd, &model(8.65)).is_err());
+}

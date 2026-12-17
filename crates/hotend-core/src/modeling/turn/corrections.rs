@@ -15,7 +15,7 @@ pub(super) enum Request {
         mm: f64,
     },
     BoreClearance {
-        part: String,
+        part: Option<String>,
         mm: f64,
         widening: bool,
     },
@@ -105,7 +105,7 @@ impl Request {
                 mm: mm(value.strip_suffix("mm")?)?,
             });
         }
-        Self::size(line)
+        Self::widen_bore(line).or_else(|| Self::size(line))
     }
 
     fn size(line: &str) -> Option<Self> {
@@ -144,19 +144,7 @@ impl Request {
                 let (verb, part) = ["opening up ", "enlarging ", "widening ", "changing "]
                     .into_iter()
                     .find_map(|verb| Some((verb, scope.strip_prefix(verb)?)))?;
-                let part = part
-                    .strip_suffix(" bore")
-                    .or_else(|| part.strip_suffix(" hole"))?
-                    .trim_start_matches("the ")
-                    .replace(' ', "_");
-                if !super::super::is_model_name(&part) {
-                    return None;
-                }
-                return Some(Self::BoreClearance {
-                    part,
-                    mm,
-                    widening: verb != "changing ",
-                });
+                return Self::bore(part, mm, verb != "changing ");
             }
             _ => return None,
         };
@@ -319,7 +307,7 @@ impl Corrections {
                     edits.resize(before, terms, *mm, slider.as_deref())
                 }
                 Request::BoreClearance { part, mm, widening } => {
-                    edits.bore_clearance(before, part, *mm, *widening);
+                    edits.bore_clearance(before, part.as_deref(), *mm, *widening);
                 }
                 Request::MinimumWall { part, mm } => {
                     if let Some(row) = unique(requirements(before).filter(|r| {

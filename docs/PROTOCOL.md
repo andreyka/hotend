@@ -1330,6 +1330,12 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   exterior cylinder on a different assembled part. It contains the name
   `part` and the `diameter` in mm. Absence leaves the mate unresolved.
   The bore status does not depend on finding a mate.
+  When the maker asks to widen a hole for a specific final radial clearance,
+  the part name may be omitted if the saved design has just one through-bore
+  requirement and a measured mating shaft. The new diameter is the saved shaft
+  diameter plus twice the requested gap. A change in diameter cannot remove or
+  weaken existing assembly measurements. A diametral value, an increment or a
+  second possible through-bore does not authorize an inferred radial edit.
   A request to widen the radial gap can also update the remaining stock on a plain
   sleeve. Hotend checks the old and new bore, shaft, envelope, wall and annular volume
   and looks for the original outside diameter and clearance in the maker's requests.
