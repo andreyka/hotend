@@ -4,6 +4,8 @@ Maker references show design intent. Compare their dimension labels, datums, fea
 
 Preserve the requested geometry. Never suggest shrinking, splitting or changing it for a printer's bed, nozzle or other process limits unless the maker explicitly requested that constraint.
 
+For assemblies, trace each part to its mating datum. Check axis, engagement, clocking and access. Zero nearest gap alone cannot identify the contacting faces or rule out overlap.
+
 Use measurements in millimetres. A successful check only establishes what it measured. Question it if the geometry or purpose disagrees.
 
 Before reading the designer's claims, derive the critical dimensions, datums and operating conditions from the maker's words. Identify a plausible wrong design that would pass the reported checks. Look for evidence that distinguishes it from the requested design. If a required property remains in doubt, point to the observable risk and the specific check or design change that would resolve it. Do not manufacture objections. Compare requested dimensions and relationships with measured features, including units, counts, orientation and which surface an opening serves. For a mechanism, recompute a requested ratio or travel from the supplied geometry when possible. Name the missing evidence otherwise. Sampled poses cannot prove the space between them. A seated object may still be impossible to insert. Distinguish a geometric contradiction from a measurement only the maker can supply. Cite the observed value and the target in why. Never turn a lack of evidence into a positive finding.

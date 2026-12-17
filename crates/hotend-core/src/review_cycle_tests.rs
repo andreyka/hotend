@@ -702,3 +702,22 @@ fn printer_failure_exception_requires_positive_geometry_and_intact_contract() {
     assert!(!candidate.design_eligible());
     assert!(regression(&baseline, &candidate).is_some());
 }
+
+#[test]
+fn assembly_repairs_preserve_the_same_mate_and_tolerance() {
+    let mut before: EngineResult = serde_json::from_value(json!({
+        "protocol":0, "op":"build", "status":"ok"
+    }))
+    .unwrap();
+    let mut mate = check("fit_pairs", None, "pass");
+    mate.data = json!({"kind":"assembly", "parts":["pin","bush"], "target_sha256":"old"});
+    before.checks.push(mate);
+    let mut after = before.clone();
+    assert!(lost_evidence(&before, &after, true).is_none());
+    after.checks[0].data["target_sha256"] = json!("changed");
+    assert!(lost_evidence(&before, &after, false).is_some());
+    before.checks[0].status = CheckStatus::Fail;
+    assert!(lost_evidence(&before, &after, true).is_some());
+    after.checks.clear();
+    assert!(lost_evidence(&before, &after, true).is_some());
+}

@@ -351,8 +351,23 @@ Rules the engine enforces:
     or inconclusive solve returns a motion warning. The optional `mechanism.rpm`
     defaults to an assumed 60 rpm. These checks do not establish torque or strength.
   - `ASSEMBLY = {"lid": {"mate": "box.rim", "note": "snaps on"}}`: per part, the part it mates
-    with, written `<part>` or `<part>.<feature>` (the feature is a free label). It is validated
-    and otherwise not used by the engine yet.
+    with, written `<part>` or `<part>.<feature>`. Labels and notes alone describe intent.
+    To check a fixed interface on the assembled solids, optionally include any of these targets
+    in that entry. All points use model coordinates in mm. Use the same joint frame for both
+    components, including the axial stop and clocking direction. Use the installed
+    `read_docs "portable assembly"` example to place a local seat on its target plane.
+    - `gap_mm` is the nearest surface distance anywhere on the two parts, including zero for
+      contact. To check a specific seat, add `seat_at`, a point inside a flat face of the
+      named mate. Hotend measures from that face along its outward normal to a parallel,
+      opposing face on the moving part. Avoid edges, seams and holes.
+    - `ASSEMBLY = {"pin": {"mate": "sleeve", "pin_at": [5, 0, 2], "min_engagement_mm": 6}}`
+      checks a straight round pin in a bore. Pick a point on the common axis strictly inside
+      the engaged span. Both walls must be complete, unambiguous cylinders with parallel
+      axes. The radial clearance must be nonnegative. The engagement minimum is optional.
+    - `tolerance_mm` defaults to 0.01 mm (positive, at most 1 mm) for the gap and axis
+      offsets. It does not reduce the engagement minimum. Omit targets without a fixed datum.
+      No extra maker inputs are needed. These measurements cover the assembled pose only.
+      Check collisions, approach, clocking, travel and process tolerances separately.
   - `PRINT = {"lid": {"up": "-z"}}`: per part, the direction of the part as modelled that should
     point up on the bed: `+x`, `-x`, `+y`, `-y`, `+z`, `-z` or a vector `[x, y, z]` (not zero).
     Print preparation uses it unless it cannot print that way (section 3.5).
@@ -1821,13 +1836,13 @@ the `fit_pairs` check reads it after the build and reports `skipped: no declared
 empty. Without hotend_fit installed, any use of `ctx.fit` is a `model_error`.
 Fit classes: `press`, `snug`, `slide`, `loose`, `snap`, `thread_tap`, `thread_free`.
 
-What is enforced. `fit_pairs` verifies the mating faces a feature card made, and nothing else.
+The `fit_pairs` check verifies feature cards and separately measures explicit `ASSEMBLY` targets.
 A card face that does not have the clearance this build's resolver issued for it is a `fail`
 (a card takes no clearance argument, and a card face the script moved, widened or cut afterwards
 fails its pair), and a clearance taken from the resolver without a card is one `warn`
-(section 4.4). A joint the script makes by hand with a typed gap is never verified, in a model
-with or without cards. Unless the request asks, nothing looks for mating surfaces outside the
-declared pairs, so such a build is `ok` without a word (`parts_do_not_intersect` reports it only
+(section 4.4). A hand-made joint has no verified fit class. Its declared geometric gap may
+still be measured. Unless the request asks, nothing looks for mating surfaces outside the
+declared pairs and assembly targets, so such a build is `ok` without a word (`parts_do_not_intersect` reports it only
 when the two parts overlap). With `checks.undeclared_joints` it is reported as a `warn`
 (`data.kind` = `undeclared`, section 4.4): the joint is pointed out, its gap is still not
 checked against anything. "No clearance is ever typed" is therefore a rule of the
@@ -1971,6 +1986,10 @@ with `data.kind: "declaration"`.
 
 All results have the id `fit_pairs`, `part` null, and are told apart by `data.kind`:
 
+- `assembly`, one per explicitly targeted mate. A missing, ambiguous, incomplete or
+  misaligned interface fails that target. The result identifies both parts, a target hash,
+  the measured gap or pin engagement and radial clearance where available. An explicit
+  measurement does not establish a calibrated fit. A label alone produces no measurement.
 - `pair`, one per mating pair. The faces are looked up on the finished parts and the pair is
   measured with the kernel's exact distance between the two faces; the measured clearance is the
   component of the vector between their closest points along the printed face's outward normal

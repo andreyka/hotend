@@ -76,6 +76,7 @@ class CheckEnv:
     _geometry: dict = field(default_factory=dict, repr=False)
     _turned: dict = field(default_factory=dict, repr=False)
     _fit_features: Any = field(default=None, repr=False)
+    assembly: Any = None
 
     # Part bounds and axial cylinders in assembly coordinates, shared by a hole pattern.
     _shaft_bounds: dict = field(default_factory=dict, repr=False)

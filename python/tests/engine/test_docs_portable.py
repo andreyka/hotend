@@ -108,3 +108,14 @@ def test_helical_crest_follows_signed_lead_and_asymmetric_section(index, left):
         for offset, inside in ((1, False), (1.7, True), (2.3, True), (2.6, False)):
             point = (7.4 * math.cos(angle), 7.4 * math.sin(angle), advance + offset)
             assert solid.is_inside(point) == inside
+
+
+def test_assembly_registers_an_offset_component_and_preserves_clocking(index):
+    result = build_example(
+        index, "assembly",
+        '{"pin": seat(Pos(3, 2, 1) * Box(6, 4, 2), '
+        'Plane(origin=(3, 2, 0), x_dir=(0, 1, 0), z_dir=(0, 0, 1)), '
+        'Plane(origin=(-2, 4, 8), x_dir=(0, 0, 1), z_dir=(1, 0, 0)))}')
+    box = result["pin"].bounding_box()
+    assert tuple(box.center()) == pytest.approx((-1, 4, 8))
+    assert tuple(box.size) == pytest.approx((2, 6, 4))

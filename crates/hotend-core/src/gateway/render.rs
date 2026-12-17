@@ -243,6 +243,24 @@ pub fn check_table(out: &mut String, checks: &[CheckResult]) {
             );
         }
     }
+    // Show actual distances to the designer and reviewer. The summary
+    // "fit_pairs" also covers calibrated fits and cannot distinguish them.
+    let mut mates = checks.iter().filter(|check| {
+        check.id == "fit_pairs"
+            && check.status == CheckStatus::Pass
+            && check.data["kind"] == "assembly"
+    });
+    for check in mates.by_ref().take(4) {
+        let _ = writeln!(
+            out,
+            "- assembled pose: {}",
+            crate::research::plain(&check.message, 300)
+        );
+    }
+    let remaining = mates.count();
+    if remaining > 0 {
+        let _ = writeln!(out, "- {remaining} further assembly checks passed.");
+    }
     // A bare pass for sampled travel is easy to mistake for proof of continuous motion.
     for check in checks.iter().filter(|c| {
         c.status == CheckStatus::Pass
@@ -1961,6 +1979,23 @@ mod tests {
         let small = build_report(&report, None);
         assert!(small.contains("z -212.625..-107.25\nchecks: 1 fail"));
         assert!(!small.contains("[truncated]"));
+    }
+
+    #[test]
+    fn assembled_measurements_reach_both_modeling_and_review_in_bounded_rows() {
+        let row = json!({"id":"fit_pairs","status":"pass","severity":"error",
+            "message":"pin engagement 6 mm, radial gap 0.2 mm.\nAnother line.",
+            "part":null,"data":{"kind":"assembly"}});
+        let model = result(json!({"protocol":0,"op":"build","status":"ok",
+            "checks":vec![row;7]}));
+        let mut out = String::new();
+        check_table(&mut out, &model.checks);
+        assert_eq!(
+            out.matches("assembled pose: pin engagement 6 mm").count(),
+            4
+        );
+        assert!(!out.contains("\nAnother line."));
+        assert!(out.contains("3 further assembly checks passed."));
     }
 
     #[test]

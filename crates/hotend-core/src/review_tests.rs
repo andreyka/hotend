@@ -73,7 +73,7 @@ fn the_instructions_are_pinned() {
     }
 }
 
-const PROMPT_SHA256: &str = "5dbf73b019f64f800f8871ec497dffadeed8c7c6e1fa450bdc56459a27e4484f";
+const PROMPT_SHA256: &str = "df461f7f6d91b6e94b06615c62961d549f4be3857eb92a6eae26168b11ef9aba";
 
 /// Every kind card Hotend ships is read for its views and look-for lines, and every view it
 /// names is one Hotend can draw; a part of no kind gets the default views and no lines.

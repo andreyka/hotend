@@ -3,30 +3,34 @@ helper for a model script. Keep each entry below the gateway's 1500-byte cut.
 """
 
 GUIDES = {
-    "assembly": """Place mating parts from one datum in a self-contained build123d
-model. Copy this standalone helper when the export target lacks fit cards.
-Pass dimensions from build(p, ctx).
-The origin is the middle of the bearing span. Local Z follows the shaft and X
-points at a clocking mark perpendicular to it. Apply the frame after local cuts.
+    "assembly": """Place mating parts from shared datums in build123d.
+Use named, separate solids. Cut in local coordinates. Give each mating Plane
+a seat origin, Z axis and perpendicular X clocking mark. Use the same positive
+axis on both sides. Offset the target along its own axis for a standoff.
+Map a part's local seat to its world target without moving the base:
 
-    from build123d import Cylinder, Plane
+    from build123d import Box, Cylinder, Plane, Pos
+
+    def seat(part, local, target):
+        return target.location * local.location.inverse() * part
 
     def journal(center, axis, mark, diameter, span, projection, gap, wall):
-        frame = Plane(origin=center, x_dir=mark, z_dir=axis).location
+        frame = Plane(origin=center, x_dir=mark, z_dir=axis)
         radius = diameter / 2
         bore = radius + gap
         shaft = Cylinder(radius, span + 2 * projection)
         bush = Cylinder(bore + wall, span) - Cylinder(bore, 2 * span)
-        return {"shaft": frame * shaft, "bush": frame * bush}
+        return {"shaft": seat(shaft, Plane.XY, frame),
+                "bush": seat(bush, Plane.XY, frame)}
 
-Cylinder is centered. Both shaft ends project equally. For a running fit, gap
-is radial. Keep any assumed allowance separate from measured diameters. With
-parallel axes and round parts, the minimum space is (smallest bore diameter -
-largest shaft diameter) / 2 - maximum center offset. A nonpositive result
-allows binding. Test insertion and rotation over the full span, then check
-axial retention separately. See "through_bore" and "joint motion".
-
-Other portable helpers cover profile, loft, shaft and thread.""",
+Standalone helper. Gap is radial. For fixed targets in Hotend use a top-level
+literal e.g. ASSEMBLY = {"shaft": {"mate": "bush", "pin_at": [2, 5, 7],
+"min_engagement_mm": 10}}. Point on shared axis inside both full cylindrical
+walls. gap_mm checks nearest distance. Add seat_at (a point inside a flat
+face of the mate) to check opposing faces there instead, e.g. gap_mm 0 for
+contact.
+Default tolerance_mm 0.01. Omit guessed targets. Check insertion, clocking,
+retention and motion separately.""",
     "profile": """Control a curved silhouette with a dimensioned section. Specify
 the largest diameter, axial length, bore diameter and radial crown. At both
 ends the outer diameter must be diameter - 2*crown. Use 0 < crown < length/2

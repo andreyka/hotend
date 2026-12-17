@@ -21,7 +21,7 @@ This module is data and validation only. The engine's `contract` check
 (`hotend_engine.checks.contract`) measures the requirements on the built solids.
 
 Other declarations of a model script are validated here as well, because they name
-the same parts: `ASSEMBLY` (which part mates with which; data only, no check reads it yet),
+the same parts: `ASSEMBLY` (named mates and optional assembled-pose checks),
 `MOTION` (sampled paths of moving parts, checked by `hotend_engine.checks.motion`),
 `PRINT` (the orientation a part prefers on the bed, read by the engine's print preparation)
 and `TEST_PIECES` (regions of a part to print alone first, to try an opening that rests on a
@@ -680,6 +680,23 @@ class Mate(_Strict):
 
     mate: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}(\.[a-z][a-z0-9_]{0,31})?$")
     note: str = Field(default="", max_length=400)
+
+    # Optional checks in assembly coordinates. A label alone is documentation.
+    gap_mm: Annotated[StrictFloat, Field(ge=0, le=100_000)] | None = None
+    seat_at: _MotionVector | None = None
+    pin_at: _MotionVector | None = None
+    min_engagement_mm: Annotated[StrictFloat, Field(gt=0, le=100_000)] | None = None
+    tolerance_mm: Annotated[StrictFloat, Field(gt=0, le=1)] = 0.01
+
+    @model_validator(mode="after")
+    def _targets(self) -> Mate:
+        if self.seat_at is not None and self.gap_mm is None:
+            raise ValueError("seat_at needs gap_mm (zero for contact)")
+        if self.min_engagement_mm is not None and self.pin_at is None:
+            raise ValueError("min_engagement_mm needs pin_at inside the engaged span")
+        if "tolerance_mm" in self.model_fields_set and self.gap_mm is None and self.pin_at is None:
+            raise ValueError("tolerance_mm needs gap_mm or pin_at")
+        return self
 
     @property
     def part(self) -> str:

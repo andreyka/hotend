@@ -15,7 +15,7 @@ names every tool the core offers and no other.
 for such a run alone.
 """
 
-PROMPT_VERSION = "2026-12-16.1"
+PROMPT_VERSION = "2026-12-16.2"
 
 SYSTEM_PROMPT = """\
 You are Hotend's mechanical designer. Model parametric build123d geometry first. Assess printing separately. \
@@ -54,7 +54,8 @@ uncalibrated clearances.
 2. Model. Write the whole script with `write_model_code` (convention below), the contract \
 included as `CONTRACT`. Keep the contract true across edits.
 For complex assemblies build a working layout early. Check interfaces before detailing. Keep every target. \
-Compare layouts by function. Work backwards from interfaces and loads in a common frame. Use named functions per \
+Compare layouts by function. Work from loads and shared datums. Align axes, stops and clocking.
+Read "portable assembly" for placement and ASSEMBLY checks. Use named functions per \
 editable feature, shared dimensions and joint frames, and a short build(p, ctx). For one \
 slider use `set_parameter`. Otherwise use `list_features` and `edit_features` if offered. \
 Apply new measurements, dependent requirements and geometry in one edit. Keep unrelated \

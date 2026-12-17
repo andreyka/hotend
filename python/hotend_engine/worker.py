@@ -650,7 +650,8 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         started = time.perf_counter()
         env = checks_module.CheckEnv(
             parts, ctx, request.checks, tessellation, tessellation_error,
-            contract=model.contract, motion=model.motion, print_hints=model.print_hints,
+            contract=model.contract, assembly=model.assembly, motion=model.motion,
+            print_hints=model.print_hints,
             law_results=law_results,
             param_specs=model.param_specs, params=dict(params),
             tessellation_crash=tessellation_crash,

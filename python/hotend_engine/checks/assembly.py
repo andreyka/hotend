@@ -1,0 +1,183 @@
+"""Measure explicit assembly targets on the worker's solids, before print preparation."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from ..bores import full_cylinders
+from .base import ERROR, FAIL, PASS, CheckEnv, CheckResult
+
+_EPS = 1e-6  # mm, kernel noise
+
+
+@dataclass(frozen=True)
+class _Wall:
+    axis: np.ndarray
+    start: np.ndarray
+    end: np.ndarray
+    radius: float
+
+
+def _walls(shape, inward):
+    """Whole cylindrical walls only. A slot, flat or cross-drill can share the same axis."""
+    for surface, cylinder in full_cylinders(shape, inward=inward):
+        a, b = surface.FirstVParameter(), surface.LastVParameter()
+        radius = cylinder.Radius()
+        origin = np.array(cylinder.Location().Coord())
+        axis = np.array(cylinder.Axis().Direction().Coord())
+        yield _Wall(axis, origin + a * axis, origin + b * axis, radius)
+
+
+def _pick(walls, station, tolerance, label, data):
+    # Require a unique cylinder at the requested station. In particular never choose
+    # the most convenient of multiple coaxial walls on a hollow or nested part.
+    near = []
+    for wall in walls:
+        u = float((station - wall.start) @ wall.axis)
+        v = float((wall.end - station) @ wall.axis)
+        if min(u, v) <= _EPS:
+            continue
+        error = math.dist(station, wall.start + u * wall.axis)
+        if not math.isfinite(error):
+            raise ValueError("non-finite axis position")
+        near.append((error, wall))
+    matches = [w for d, w in near if d <= tolerance + _EPS]
+    if len(matches) == 1:
+        return matches[0], None
+    if matches:
+        return None, f"more than one complete {label} wall matches this point"
+    if near:
+        miss = min(d for d, _ in near)
+        data[f"{label}_offset_mm"] = miss
+        return None, f"the nearest {label} axis misses the specified point by {miss:.4g} mm"
+    return None, f"no complete {label} wall spans the specified point"
+
+
+def _pin(mate, pins, bores, data):
+    station = np.array(mate.pin_at)
+    data.update(pin_at=mate.pin_at, min_engagement_mm=mate.min_engagement_mm)
+    pin, issue = _pick(pins, station, mate.tolerance_mm, "pin", data)
+    if issue:
+        return issue
+    bore, issue = _pick(bores, station, mate.tolerance_mm, "bore", data)
+    if issue:
+        return issue
+    # Parameterization may be reversed. Compare unoriented lines in the bore frame.
+    sine = float(np.linalg.norm(np.cross(bore.axis, pin.axis)))
+    if not math.isfinite(sine):
+        raise ValueError("non-finite axis angle")
+    data["angle_deg"] = math.degrees(math.asin(min(1.0, sine)))
+    if sine > 1e-9:
+        return f"pin and bore axes differ by {data['angle_deg']:.4g} degrees"
+    offsets = [p - bore.start for p in (pin.start, pin.end)]
+    lo, hi = sorted(float(d @ bore.axis) for d in offsets)
+    length = min(hi, math.dist(bore.start, bore.end)) - max(lo, 0.0)
+    offset = max(float(np.linalg.norm(np.cross(d, bore.axis))) for d in offsets)
+    clearance = bore.radius - pin.radius - offset
+    if not all(map(math.isfinite, (length, offset, clearance))):
+        raise ValueError("non-finite engagement")
+    data.update(axis_offset_mm=offset, engagement_mm=length, radial_gap_mm=clearance,
+                pin_diameter_mm=2 * pin.radius, bore_diameter_mm=2 * bore.radius)
+    if offset > mate.tolerance_mm + _EPS:
+        return f"pin and bore axes are offset by {offset:.4g} mm"
+    if clearance < -_EPS:
+        return f"the pin exceeds the available radius by {-clearance:.4g} mm"
+    if length + _EPS < (mate.min_engagement_mm or 0):
+        return f"only {length:.4g} mm engages, below {mate.min_engagement_mm:g} mm"
+    return None
+
+
+def _planar_face(shape, point, tolerance):
+    """Pick one face by its trimmed interior. Holes and sharp edges are not seats."""
+    from build123d import GeomType
+    from OCP.BRepClass import BRepClass_FaceClassifier
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_IN
+
+    found = []
+    for face in shape.faces():
+        if face.geom_type != GeomType.PLANE:
+            continue
+        normal = np.array(tuple(face.normal_at()))
+        offset = float((point - np.array(tuple(face.center()))) @ normal)
+        if abs(offset) > tolerance + _EPS:
+            continue
+        projected = point - offset * normal
+        hit = BRepClass_FaceClassifier(face.wrapped, gp_Pnt(*projected), _EPS)
+        if hit.State() == TopAbs_IN:
+            found.append((normal, projected))
+    return found[0] if len(found) == 1 else None
+
+
+def _gap(mate, moving, base, data):
+    target = mate.gap_mm
+    label = "nearest gap"
+    if mate.seat_at is None:
+        gap = float(moving.distance_to(base))
+        if gap < 0:
+            raise ValueError("negative surface distance")
+    else:
+        label = "seat gap"
+        seat = _planar_face(base, np.array(mate.seat_at), mate.tolerance_mm)
+        if seat is None:
+            return False, "the seat point must lie inside one flat face of the base"
+        normal, point = seat
+        opposite = _planar_face(moving, point + normal * target, mate.tolerance_mm)
+        if opposite is None:
+            return False, f"no unique facing surface at the requested {target:g} mm seat gap"
+        outward, end = opposite
+        if math.dist(outward, -normal) > 1e-8:
+            return False, "the two seat faces do not face each other squarely"
+        gap = float((end - point) @ normal)
+    if not math.isfinite(gap):
+        raise ValueError("invalid surface distance")
+    data["gap_mm"] = gap
+    if gap < -_EPS or abs(gap - target) > mate.tolerance_mm + _EPS:
+        return False, f"{label} is {gap:.4g} mm, expected {target:g} mm"
+    return True, f"{label} {gap:.4g} mm"
+
+
+def check_mates(env: CheckEnv) -> list[CheckResult]:
+    shapes = {p.name: p.shape for p in env.parts}
+    walls = {}
+
+    def cylinders(name, inward):
+        key = name, inward
+        if key not in walls:
+            walls[key] = list(_walls(shapes[name], inward))
+        return walls[key]
+
+    results = []
+    for name, mate in env.assembly.mates.items():
+        other = mate.part
+        if mate.gap_mm is None and mate.pin_at is None:
+            continue
+        targets = mate.model_dump(exclude={"note", "mate"})
+        key = json.dumps(targets, sort_keys=True, allow_nan=False).encode()
+        data = {"kind": "assembly", "parts": [name, other], "tolerance_mm": mate.tolerance_mm,
+                "expected_gap_mm": mate.gap_mm, "seat_at": mate.seat_at,
+                "target_sha256": hashlib.sha256(key).hexdigest()}
+        notes, errors = [], []
+        try:
+            if mate.gap_mm is not None:
+                met, message = _gap(mate, shapes[name], shapes[other], data)
+                (notes if met else errors).append(message)
+            if mate.pin_at is not None:
+                problem = _pin(mate, cylinders(name, False), cylinders(other, True), data)
+                if problem:
+                    errors.append(problem)
+                else:
+                    notes.append(f"pin engagement {data['engagement_mm']:.4g} mm, "
+                                 f"radial gap {data['radial_gap_mm']:.4g} mm")
+        except Exception as exc:  # noqa: BLE001 - unrelated OCCT exception types
+            data.update(could_not_run=True, exception=type(exc).__name__)
+            errors.append("the assembled position could not be measured")
+        message = f"'{name}' against '{other}' in the assembled position: " + ", ".join(errors or notes)
+        results.append(CheckResult("fit_pairs", FAIL if errors else PASS, ERROR,
+                                   message + ".", None, data))
+    return results

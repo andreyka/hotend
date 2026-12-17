@@ -6,6 +6,7 @@ during the build; after a build in another process the worker rebuilds them from
 declared data (`FitResolver.restore`). The check then reports, all under the id `fit_pairs`
 and told apart by `data.kind`:
 
+- `assembly`: declared ASSEMBLY gap and pin alignment targets in the assembled pose.
 - `pair`, one per mating pair: measured on the finished solids with the kernel's exact B-rep
   distance and compared with the clearance the resolver handed out. `fail`: the clearance
   differs, a face is missing or incomplete, a half was never applied, or the clearance did
@@ -30,6 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ..context import MissingFit
+from .assembly import check_mates
 from .base import ERROR, FAIL, PASS, SKIPPED, WARN, CheckEnv, CheckResult
 
 
@@ -240,6 +242,8 @@ def _undeclared(env: CheckEnv) -> list[CheckResult]:
 def fit_pairs(env: CheckEnv) -> list[CheckResult]:
     declared = env.ctx.declared_fits
     extra = _not_rebuilt(env) + _taken_without_a_card(env, declared) + _undeclared(env)
+    if env.assembly is not None:
+        extra.extend(check_mates(env))
     if not declared:
         return extra or [
             CheckResult("fit_pairs", SKIPPED, ERROR, "Skipped: no declared fits.")

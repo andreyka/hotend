@@ -409,7 +409,10 @@ pub(crate) fn lost_evidence(
             || (old.id == "reference_fit"
                 && matches!(old.data["kind"].as_str(), Some("pocket" | "component")))
             || (old.id == "fit_pairs"
-                && matches!(old.data["kind"].as_str(), Some("pair" | "joint")));
+                && matches!(
+                    old.data["kind"].as_str(),
+                    Some("pair" | "joint" | "assembly")
+                ));
         let important = matches!(
             old.id.as_str(),
             "fit_pairs"
