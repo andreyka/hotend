@@ -309,6 +309,10 @@ pub enum StopReason {
 pub struct RunOutcome {
     /// The new provider-native history, to be stored and passed to the next run.
     pub history: Vec<Value>,
+    /// The final maker reply, without streamed tool progress, retries or host notices.
+    /// Untrusted model output. Never authorizes an action or proves a check passed.
+    #[serde(default)]
+    pub final_answer: Option<String>,
     pub stop_reason: StopReason,
     #[serde(default)]
     pub usage: Value,

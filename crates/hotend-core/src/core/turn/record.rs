@@ -35,7 +35,7 @@ impl Record {
         scope: &MessageScope,
         totals: RunTotals,
         captured: Captured,
-    ) -> RunEvent {
+    ) -> (RunEvent, Option<String>) {
         let Self {
             provider,
             settings,
@@ -166,14 +166,23 @@ impl Record {
         if !remembered || stored.is_err() {
             let _ = store.mark_run_not_remembered(project_id, id);
         }
+        // A failed, partial, or forgotten run can still appear in the chat.
+        // Only a completed run with stored history can deliver an answer.
+        let mut answer = None;
         let (code, event) = match stored {
-            Ok(outcome) => (
-                format!("{:?}", outcome.stop_reason).to_lowercase(),
-                RunEvent::Finished {
-                    stop_reason: outcome.stop_reason,
-                    error: outcome.error.map(|e| truncate(&e, 2000)),
-                },
-            ),
+            Ok(outcome) => {
+                if remembered && outcome.stop_reason == StopReason::Done && outcome.error.is_none()
+                {
+                    answer = outcome.final_answer;
+                }
+                (
+                    format!("{:?}", outcome.stop_reason).to_lowercase(),
+                    RunEvent::Finished {
+                        stop_reason: outcome.stop_reason,
+                        error: outcome.error.map(|e| truncate(&e, 2000)),
+                    },
+                )
+            }
             Err((code, message)) => (
                 code.clone(),
                 RunEvent::Failed {
@@ -210,7 +219,7 @@ impl Record {
             outcome: code,
             detail: usage,
         });
-        event
+        (event, answer)
     }
 }
 

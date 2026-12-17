@@ -687,6 +687,7 @@ class Session:
         if self._repair:
             agent.output_validator(self._validate_design)
         stop_reason = "done"
+        final_answer: str | None = None
         usage = RunUsage()
         with capture_run_messages() as captured:
             try:
@@ -757,6 +758,12 @@ class Session:
                     cut = cut or ended_cut(messages)
                 if cut:
                     self._emit({"type": "answer_cut"})
+                elif (self._repair and not self._repair.delivery_blocked
+                      and not self._repair.failure and not self._cancel.cancelled
+                      and result.response.finish_reason not in ("content_filter", "error")):
+                    # Keep only the accepted SDK output of this maker turn.
+                    # Text deltas also include progress, retries and UI notices.
+                    final_answer = result.output
             except RunCancelled as error:
                 stop_reason = "cancelled"
                 messages = error.all_messages() or history
@@ -820,6 +827,7 @@ class Session:
                     "source": self._research.source}})
         return {
             "history": dump_history(messages),
+            "final_answer": final_answer,
             "stop_reason": stop_reason,
             "usage": usage_out,
             "shape": shape,

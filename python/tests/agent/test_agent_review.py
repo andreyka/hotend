@@ -249,6 +249,7 @@ def test_a_run_says_when_its_last_answer_was_cut_at_its_length(stop: str, told: 
     assert result["stop_reason"] == "done"
     cut = [event for event in core.events if event.get("type") == "answer_cut"]
     assert cut == ([{"type": "answer_cut"}] if told else [])
+    assert result["final_answer"] == (None if told else "The rim is")
     assert core.violations == []
 
 

@@ -112,6 +112,14 @@ def prepare(work, dest, instruction):
     return kind, prompt, images, len(paths)
 
 
+def submission_text(record):
+    """Old results carry the displayed transcript and no revision binding."""
+    if "answer_version" not in record or record["answer_version"] != record["version"]:
+        return ""
+    text = record["text"]
+    return text if isinstance(text, str) else ""
+
+
 def main():
     work = Path("/work")
     case = Path.cwd()
@@ -132,7 +140,7 @@ def main():
             / str(record["version"])
             / "model.step"
         )
-    submitted = export(work, kind, step, record["text"])
+    submitted = export(work, kind, step, submission_text(record))
     review = (record["review"] or {}).get("summary", {})
     usage = record["usage"] or {}
     metadata = {

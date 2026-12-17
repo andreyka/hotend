@@ -78,6 +78,8 @@ def run(turns: list[Any], outcomes: list[dict[str, Any]], *, kind: str = "anthro
     assert result["stop_reason"] == expected, result
     assert not responses and not answers
     assert len(core.llm_requests) == len(turns)
+    if expected != "done":
+        assert result.get("final_answer") is None
     if not cancel_at:
         assert result["usage"]["requests"] == len(turns)
         assert result["usage"]["tool_calls"] == len(outcomes)
@@ -96,6 +98,7 @@ def test_failed_write_repaired_inside_one_message(kind: str) -> None:
     assert b"0.7 mm too small" in core.llm_requests[2]["body"]
     assert b"failed a required geometry check" in core.llm_requests[2]["body"]
     assert core.text().endswith("Now checked.")
+    assert result["final_answer"] == "Now checked."
     assert "failed verification" in core.text()
     assert "failed a required geometry check" in json.dumps(result["history"])
 
@@ -172,6 +175,22 @@ def test_print_blocked_model_gets_views_without_a_geometry_repair(kind: str) -> 
     assert "failures: print_only" in json.dumps(result["history"])
     assert "could not verify" not in core.text()
     assert "Printer checks block printing" in core.text()
+    assert result["final_answer"] == "looked at: the opening."
+
+
+def test_delivery_preserves_model_text_and_excludes_only_host_notices() -> None:
+    block = '```json\n{"length": 600}\n```'
+    warning = "\n\nPrinter checks block printing the saved version."
+    for answer in (block, block + warning):
+        result, core = run([WRITE, answer], [PRINT_BLOCKED])
+        assert result["final_answer"] == answer
+        assert core.text() == answer + warning
+    # A later model reply supersedes an earlier structured response.
+    result, _ = run([WRITE, block, "Looked at: the edges."],
+                    [PRINT_BLOCKED, standard_views()], look=True)
+    assert result["final_answer"] == "Looked at: the edges."
+    result, _ = run([block], [])
+    assert result["final_answer"] == block
 
 
 def test_print_blocker_keeps_print_tools_and_estimate_recovery_closed() -> None:
@@ -197,6 +216,7 @@ def test_unsaved_edit_retains_saved_printer_hold(rejected: dict[str, Any]) -> No
     assert core.tool_calls == [WRITE, EDIT]
     assert json.dumps(result["history"]).count("Printer checks block this version") == 2
     assert "Printer checks block printing the saved version" in core.text()
+    assert result["final_answer"] is None
     if rejected in (MODEL, CONFLICT, CHECK):
         assert "Hotend could not verify the last attempted edit" in core.text()
 

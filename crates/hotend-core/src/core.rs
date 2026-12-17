@@ -328,18 +328,48 @@ pub struct MessageRun {
     /// a picture chosen in fine detail that went in normal detail. Empty for most messages.
     pub notes: Vec<String>,
     events: broadcast::Receiver<RunEvent>,
-    review: tokio::sync::oneshot::Receiver<Option<crate::review_cycle::Step>>,
+    completion: tokio::sync::oneshot::Receiver<MessageCompletion>,
     done: bool,
 }
 
+/// The maker's original answer and the outcome of any automatic review.
+/// The transcript remains the human-facing record, including all notices.
+#[derive(Debug)]
+pub struct MessageCompletion {
+    pub review: Option<crate::review_cycle::Step>,
+    answer: Option<(Option<u32>, String)>,
+}
+
+impl MessageCompletion {
+    /// Only pair model output with the revision it described. A reply in a
+    /// chat with no saved model is usable only while it still has no model.
+    pub fn answer_for(&self, current_version: Option<u32>) -> Option<&str> {
+        self.answer
+            .as_ref()
+            .and_then(|(version, text)| (*version == current_version).then_some(text.as_str()))
+    }
+
+    /// The revision at the end of the maker's turn, before any reviewer edit.
+    pub fn answer_version(&self) -> Option<u32> {
+        self.answer.as_ref().and_then(|(version, _)| *version)
+    }
+}
+
 impl MessageRun {
+    /// Wait for the maker turn and its review, even if the event stream lagged.
+    pub async fn completion(
+        self,
+    ) -> Result<MessageCompletion, tokio::sync::oneshot::error::RecvError> {
+        self.completion.await
+    }
+
     /// Wait for this message's own automatic review, including any fixes. An immediate
     /// waiting reason is distinct from a message which started no cycle. Unlike a
     /// broadcast subscription this retains the terminal event even for a slow reader.
     pub async fn review_result(
         self,
     ) -> Result<Option<crate::review_cycle::Step>, tokio::sync::oneshot::error::RecvError> {
-        self.review.await
+        Ok(self.completion().await?.review)
     }
 
     /// The next event, or `None` after the final one. Dropping this value does not stop the

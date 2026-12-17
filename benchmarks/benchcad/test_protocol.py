@@ -15,7 +15,7 @@ from unittest.mock import patch
 from artifacts import export
 from run_examples import example_status, example_stub
 from sample_tasks import REVISION, check_checkout
-from worker import contract, image_paths, pictures
+from worker import contract, image_paths, pictures, submission_text
 
 
 class ProtocolTests(unittest.TestCase):
@@ -45,6 +45,15 @@ class ProtocolTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 example_status(row, {**detail, **changes})
+
+    def test_output_requires_the_same_revision_even_when_no_step_is_needed(self):
+        for version in (None, 2):
+            record = {"version": version, "text": '{"instances":[]}'}
+            self.assertEqual(submission_text(record), "")
+            self.assertEqual(submission_text(dict(record, answer_version=1)), "")
+            record["answer_version"] = version
+            self.assertEqual(submission_text(record), record["text"])
+            self.assertEqual(submission_text(dict(record, text=None)), "")
 
     def test_file_contract_only(self):
         for label, kind in (

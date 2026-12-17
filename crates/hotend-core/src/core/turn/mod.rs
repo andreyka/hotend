@@ -12,7 +12,8 @@ use serde_json::json;
 use tokio::sync::broadcast;
 
 use super::{
-    ActiveRun, Core, CoreError, EVENT_BUFFER, MAX_MESSAGE_BYTES, MessageRun, MessageScope, Voice,
+    ActiveRun, Core, CoreError, EVENT_BUFFER, MAX_MESSAGE_BYTES, MessageCompletion, MessageRun,
+    MessageScope, Voice,
 };
 use crate::agent::{RunEvent, RunRequest, StopReason};
 use crate::egress::{Egress, RunTotals};
@@ -188,7 +189,7 @@ impl Core {
         // it there.
         inner.egress.grant_pictures(&run_id, pictures.grant.clone());
         let (sender, receiver) = broadcast::channel(EVENT_BUFFER);
-        let (review_tx, review) = tokio::sync::oneshot::channel();
+        let (completion_tx, completion) = tokio::sync::oneshot::channel();
         let own_events = sender.subscribe();
         let notices = inner.job_notices.subscribe();
         let started_with = history.clone();
@@ -343,7 +344,7 @@ impl Core {
                 std::future::pending::<()>().await;
             }
             let totals = access.finish();
-            let event = record.finish(&store, &weak, &relay, &scope, totals, captured);
+            let (event, answer) = record.finish(&store, &weak, &relay, &scope, totals, captured);
             let Relay {
                 id,
                 project_id,
@@ -351,6 +352,12 @@ impl Core {
                 sender,
                 ..
             } = relay;
+            // Bind before the review can publish a different revision. A storage
+            // error must not masquerade as a reply in a chat without a model.
+            let answer = answer.and_then(|text| {
+                let chat = store.chat(&project_id, &chat_id).ok()?;
+                Some((chat.current_version, text))
+            });
             // A cycle is listed before the run leaves its list: nothing starts in between.
             let done = matches!(
                 &event,
@@ -372,11 +379,17 @@ impl Core {
                     Some(Ok(cycle)) => {
                         let completion = Core { inner }.run_cycle(cycle);
                         drop(tokio::spawn(async move {
-                            let _ = review_tx.send(Some(completion.await));
+                            let _ = completion_tx.send(MessageCompletion {
+                                review: Some(completion.await),
+                                answer,
+                            });
                         }));
                     }
                     immediate => {
-                        let _ = review_tx.send(immediate.and_then(Result::err));
+                        let _ = completion_tx.send(MessageCompletion {
+                            review: immediate.and_then(Result::err),
+                            answer,
+                        });
                         if voice == Voice::Maker {
                             inner.read_back_chat(&project_id, &chat_id);
                         }
@@ -399,7 +412,7 @@ impl Core {
             run_id,
             chat_id: chat.id,
             notes,
-            review,
+            completion,
             events: receiver,
             done: false,
         })

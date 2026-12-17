@@ -82,7 +82,9 @@ def write_script(folder: Path, script: dict[str, Any]) -> str:
 def result_of(agent: AgentProcess, timeout: float = 60) -> dict[str, Any]:
     message = agent.core.result(timeout)
     assert "result" in message, message
-    assert set(message["result"]) <= {"history", "stop_reason", "usage", "error", "shape"}
+    assert set(message["result"]) <= {
+        "history", "stop_reason", "usage", "error", "shape", "final_answer",
+    }
     assert isinstance(message["result"]["history"], list)
     return message["result"]
 

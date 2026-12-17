@@ -156,6 +156,9 @@ class RepairGate:
         self.failure: str | None = None
         self.checked_version: str | None = None
         self.print_blocked = False
+        # Whether a final answer may describe the current design. A print
+        # hold may outlive a later rejected edit, so it cannot decide this.
+        self.delivery_blocked = False
         # Sizing guidance also applies on the first pass. Neither a retry limit
         # nor a restriction on manufacturing is an objection to estimated sizes.
         brief = request.split("\n[", 1)[0]
@@ -200,6 +203,10 @@ class RepairGate:
 
     def denied(self, name: str, args: dict[str, Any]) -> str | None:
         """Only permit one more design write. Other mutations must wait until it passes."""
+        if name in BUILD_TOOLS:
+            # Before any local skip, timeout, or gateway refusal. Only the
+            # corresponding accepted write can clear this flag.
+            self.delivery_blocked = True
         if self.print_blocked and name in _PRINT_TOOLS:
             return "Printer checks block this version. Report the limit and preserve requested geometry."
         if self._active and self._no_print and name in _PRINT_TOOLS:
@@ -268,7 +275,9 @@ class RepairGate:
             # Model output later in the report cannot supply a version.
             saved = re.match(r"status: ok\nversion: ([0-9]{1,10}) created and now current(?:\n|$)", text)
             self.checked_version = saved[1] if saved else None
+            self.delivery_blocked = saved is None
         elif ok and status == "status: check_error":
+            self.delivery_blocked = not printer_only
             self.failure = None if printer_only else _CHECK
         elif ok and status == "status: model_error":
             self.failure = _MODEL

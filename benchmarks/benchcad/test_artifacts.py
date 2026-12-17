@@ -97,6 +97,18 @@ class TestArtifacts(unittest.TestCase):
         self.assertTrue(export(self.work, "assembly", model(self.step), response))
         self.assertEqual((self.out / "plate.step").read_bytes(), self.step.read_bytes())
 
+    def test_only_the_complete_final_answer_can_supply_placements(self):
+        response = block(json.dumps({"instances": [{"part_id": "plate", "transform": POSE}]}))
+        model(self.step)
+        for text in (
+            None,
+            response + "\nPrinter checks block printing the saved version.",
+            response + "\nThis is obsolete.",
+            response + block("{}"),
+        ):
+            self.no_answer("assembly", self.step, text)
+        self.assertTrue(export(self.work, "assembly", self.step, response))
+
     def test_supplied_only_needs_no_saved_version(self):
         source = self.work / "step_files" / "base.step"
         source.parent.mkdir()

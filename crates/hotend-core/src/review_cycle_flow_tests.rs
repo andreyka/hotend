@@ -1530,6 +1530,52 @@ async fn automatic_review_shares_the_designers_message_limit() {
     assert_eq!(fx.current(), 1);
 }
 
+#[tokio::test]
+async fn final_answer_is_separate_from_print_notices_and_bound_to_the_design() {
+    let Some(mut fx) = fixture("final_answer_with_print_hold", |_| {}).await else {
+        return;
+    };
+    let reply = "```json\n{\"width\":40}\n```";
+    says(&fx.upstream, reply);
+    let first = fx
+        .maker_says("Give me a dimension.")
+        .await
+        .completion()
+        .await
+        .unwrap();
+    assert!(first.review.is_none());
+    assert_eq!(first.answer_for(None), Some(reply));
+    assert_eq!(first.answer_for(Some(1)), None);
+
+    fx.upstream.queue(answer(
+        &[
+            json!({"type": "text", "text": "Checking the plate."}),
+            json!({"type": "tool_use", "id": "toolu_plate", "name": "write_model_code",
+                   "input": {"code": plate("0.3"), "note": "n"}}),
+        ],
+        "tool_use",
+    ));
+    let body = format!("{LOOKED}\n{reply}");
+    says(&fx.upstream, &body);
+    reviews(&fx.upstream, &[]);
+    let run = fx.maker_says("Draw a 40 by 30 by 0.3 mm plate.").await;
+    let id = run.run_id.clone();
+    let result = run.completion().await.unwrap();
+    assert_eq!(fx.end().await.end, "nothing_more");
+    assert_eq!(result.answer_version(), Some(1));
+    assert_eq!(result.answer_for(Some(fx.current())), Some(body.as_str()));
+    assert_eq!(result.answer_for(None), None);
+    assert!(fx.transcript().iter().any(|line| {
+        line.run_id == id
+            && line.role == "assistant"
+            && line.text.contains("Checking the plate.")
+            && line.text.contains(&body)
+            && line
+                .text
+                .ends_with("Printer checks block printing the saved version.")
+    }));
+}
+
 /// A valid master CAD model stays at its requested scale. A profile hold
 /// must allow a reviewer to inspect and correct it, but never grant a slice.
 #[tokio::test]
@@ -1545,9 +1591,14 @@ async fn printer_limits_allow_design_review_and_still_block_slicing() {
     let large = plate("0.3").replace("Box(40,", "Box(600,");
     designs(&fx.upstream, "toolu_length", &large, "Length restored.");
     reviews(&fx.upstream, &[]);
-    fx.maker_says("Draw a 600 by 30 by 0.3 mm plate. Keep its scale.")
+    let run = fx
+        .maker_says("Draw a 600 by 30 by 0.3 mm plate. Keep its scale.")
         .await;
     let summary = fx.end().await;
+    let result = run.completion().await.unwrap();
+    assert_eq!(result.answer_version(), Some(1));
+    // No pairing of the stale 40 mm reply or the correction's prose with the new model.
+    assert_eq!(result.answer_for(Some(fx.current())), None);
     assert_eq!(
         (summary.end.as_str(), summary.reviews, summary.fixes),
         ("nothing_more", 2, 1),

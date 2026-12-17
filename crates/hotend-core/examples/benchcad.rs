@@ -81,19 +81,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         events.push(event);
     }
     let run_id = run.run_id.clone();
-    let review = run.review_result().await?;
+    let completion = run.completion().await?;
     let detail = core.project_get(&project, None).await?;
-    // A review fix replies with a change list. The structured submission
-    // belongs to the original turn, the saved geometry to the active version.
+    // Never parse chat notices or a review change list as model output.
+    // Original placements cannot be paired with a newer reviewed revision.
+    let answer = completion.answer_for(detail.chat.current_version);
     let mut audit = core.audit_log(Some(&project), 1000).await?;
     audit.retain(|a| matches!(a.kind.as_str(), "agent" | "review" | "tool" | "egress"));
     audit.reverse();
-    let answer = detail
-        .transcript
-        .iter()
-        .rev()
-        .find(|line| line.run_id == run_id && line.role == "assistant" && line.remembered)
-        .map(|line| &line.text);
     // Diagnostics only. Never award benchmark credit for internal checks,
     // a plausible design, a completed review, or a machine-specific hold.
     let assessment = if let Some(number) = detail.chat.current_version {
@@ -116,6 +111,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .iter()
             .find(|c| c.id == "exported_files");
         json!({"version":number, "design_eligible": saved.result.design_eligible(),
+               "step_verified": files.is_some_and(|c| c.step_verified()),
                "file_comparison": files.map(|c| &c.data["formats"]),
                "design_failures": failures(false), "printer_failures": failures(true),
                "worker_status": saved.result.status.as_str()})
@@ -124,7 +120,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let summary = json!({"assessment":assessment, "project":project,"initial_version":original,"version":detail.chat.current_version,"text":answer,
                        "run_id":run_id,"transcript":detail.transcript,"audit":audit,
-                       "events":events,"usage":usage,"review":review,"attachments":chosen.len()});
+                       "answer_version":completion.answer_version(),
+                       "events":events,"usage":usage,"review":completion.review,"attachments":chosen.len()});
     fs::write("result.json", serde_json::to_vec(&summary)?)?;
     Ok(())
 }

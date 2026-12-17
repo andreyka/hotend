@@ -2476,6 +2476,13 @@ Core -> agent requests
   stores it without reading it (unless `stop_reason` is `error`, which leaves the stored history
   as it was) and hands it back on the next run of the same project. A project whose history was
   written with one provider kind refuses messages while another kind is selected.
+  Optional `final_answer` is the final SDK text of a completed maker turn. It is absent
+  or null after a cut, cancellation, exhausted budget, or unaccepted edit. The core
+  retains this untrusted text separately for a remembered turn and binds it to the
+  chat's current revision before review. Rust callers use `MessageRun::completion`
+  and `answer_for(current_version)` after review. An unversioned answer only matches
+  an unversioned chat. The streamed transcript still includes retries and Hotend's
+  printer notices. Neither channel grants permission to print.
   `provider.base_url` is the base URL to configure in the provider SDK (for example
   `https://api.openai.com/v1`), so that the paths the SDK builds are the ones the egress table
   allows; no socket is ever opened to it from the agent. `tools[].input_schema` is JSON Schema
