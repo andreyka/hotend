@@ -212,19 +212,31 @@ fn same_journal(bore: &CheckResult, mate: &CheckResult) -> Option<f64> {
     Some((diameter - pin) / 2.)
 }
 
-fn updated_gap(
+fn preserved_mate(
     old: &CheckResult,
     next: &CheckResult,
     from: &CheckResult,
     to: &CheckResult,
 ) -> bool {
     let (a, b) = (&from.data, &to.data);
-    a["expected_radial_gap_mm"].is_number()
-        && a["placement_sha256"]
-            .as_str()
-            .is_some_and(|v| !v.is_empty())
-        && a["placement_sha256"] == b["placement_sha256"]
-        && same_journal(old, from).is_some()
+    let Some(original) = a["target_sha256"].as_str().filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let unchanged = b["target_sha256"] == original;
+    let had_gap = a["expected_radial_gap_mm"].is_number();
+    // Unrelated seats and journals still need their complete original targets.
+    // For the edited bore, even a sub-tolerance change must carry the new value.
+    if (!had_gap && unchanged) || same_journal(old, from).is_none() {
+        return unchanged;
+    }
+    let placement = match (a.get("expected_radial_gap_mm"), a.get("placement_sha256")) {
+        // Older builds hashed the entire placement before radial targets existed.
+        (None, None) => original,
+        (Some(_), Some(hash)) if had_gap => hash.as_str().unwrap_or_default(),
+        _ => return false,
+    };
+    !placement.is_empty()
+        && b["placement_sha256"] == placement
         && same_journal(next, to)
             .zip(b["expected_radial_gap_mm"].as_f64())
             .is_some_and(|(gap, target)| equal(gap, target))
@@ -254,9 +266,7 @@ pub(super) fn preserved(
             c.status == super::CheckStatus::Pass
                 && c.data["kind"] == "assembly"
                 && c.data["parts"] == target.data["parts"]
-                && target.data["target_sha256"].is_string()
-                && (c.data["target_sha256"] == target.data["target_sha256"]
-                    || updated_gap(old, next, target, c))
+                && preserved_mate(old, next, target, c)
         }) {
             return false;
         }

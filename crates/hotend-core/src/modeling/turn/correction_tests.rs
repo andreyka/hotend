@@ -1002,6 +1002,31 @@ fn clearance_edits_update_only_the_matching_journal_target() {
     let edit = DesignTurn::for_maker("Enlarge the roller bore for 0.45 mm radial clearance.");
     let apply = |a: &EngineResult, b: &EngineResult| check(1, a, b, None, Some(&edit));
     apply(&before, &after).unwrap();
+    // Even an adjustment smaller than the allowed manufacturing tolerance
+    // must leave the requested target on the saved model.
+    let small = DesignTurn::for_maker("Enlarge the roller bore for 0.205 mm radial clearance.");
+    let mut subtle = model(8.41);
+    check(1, &before, &subtle, None, Some(&small)).unwrap();
+    for key in ["target_sha256", "expected_radial_gap_mm"] {
+        subtle.checks[1].data[key] = before.checks[1].data[key].clone();
+    }
+    assert!(check(1, &before, &subtle, None, Some(&small)).is_err());
+
+    // An older saved mate has no radial target. Its digest covers all
+    // the same placement fields as a new mate without the radial field.
+    let mut legacy = before.clone();
+    let data = legacy.checks[1].data.as_object_mut().unwrap();
+    data.remove("expected_radial_gap_mm");
+    let placement = data.remove("placement_sha256").unwrap();
+    data.insert("target_sha256".into(), placement);
+    apply(&legacy, &after).unwrap();
+    let mut missing = before.clone();
+    missing.checks[1]
+        .data
+        .as_object_mut()
+        .unwrap()
+        .remove("placement_sha256");
+    assert!(apply(&missing, &after).is_err());
     for (key, value) in [
         ("expected_radial_gap_mm", json!(0.44)),
         ("placement_sha256", json!("moved")),
@@ -1013,6 +1038,7 @@ fn clearance_edits_update_only_the_matching_journal_target() {
     ] {
         let mut revised = after.clone();
         revised.checks[1].data[key] = value;
+        assert!(apply(&legacy, &revised).is_err(), "legacy {key}");
         assert!(apply(&before, &revised).is_err(), "{key}");
     }
     let mut off = before.clone();
