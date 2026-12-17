@@ -939,11 +939,13 @@ the exact surface by more than 0.01 mm, whatever its radius (a round hole comes 
 0.005 mm tight per side at the middle of a facet).
 
 Viewing and plate 3MF exports use the same triangle generator. It tries a fresh mesh
-once if a face is missing, a triangle is flat or a solid is open. On large parts with
-curved patches, the generator can use the chord budget directly to limit excessive
-sampling along short edges. Two faces may share a node only on matching samples
-of the same CAD edge when repairing an open seam. The maximum movement for that
-repair is 0.00001 mm. Every CAD face must retain at least one triangle. For offset
+once if a face is missing, a triangle is flat or a solid is open. For extruded spline
+profiles and large parts with curved patches, the generator uses absolute chord
+tolerances to limit excessive sampling along short edges. The normal angular
+limit still applies and miniature parts retain their tighter linear tolerance.
+Two faces may share a node only on matching samples of the same CAD edge when
+repairing an open seam. The maximum movement for that repair is 0.00001 mm.
+Every CAD face must retain at least one triangle. For offset
 parts, the viewer file can use local coordinates with a build-item translation to
 avoid loss of precision. A collapsed triangle at file precision still stops export.
 

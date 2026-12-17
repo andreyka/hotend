@@ -157,3 +157,38 @@ def test_large_blended_body_preserves_small_rounds_and_chord_error(tmp_path, mon
     path = tmp_path / "rail.3mf"
     export.write_3mf([part], path)
     assert check_3mf([part], path)["differences"] == []
+
+
+@pytest.mark.parametrize("scale", [1., 0.1])
+def test_extruded_spline_keeps_physical_deflection_and_closed_faces(tmp_path, monkeypatch, scale):
+    from build123d import Face, Line, Spline, Wire, extrude
+
+    # A wavy handle profile, including a miniature with a stricter chord budget.
+    curve = Spline((0, 0), (8, 3), (18, 1), (26, 0))
+    boundary = Wire([curve, Line((26, 0), (26, -6)), Line((26, -6), (0, -6)),
+                     Line((0, -6), (0, 0))])
+    solid = extrude(Face(boundary), amount=10).scale(scale)
+    calls = []
+    original = export._tessellate
+
+    def record(shape, deflection, *, relative):
+        calls.append((deflection, relative))
+        return original(shape, deflection, relative=relative)
+
+    monkeypatch.setattr(export, "_tessellate", record)
+    mesh, indices = export.print_mesh(solid)
+    limit = min(export.MAX_CHORD_ERROR_MM, 26 * scale * export.LINEAR_DEFLECTION / 2)
+    assert len(calls) == 1 and not calls[0][1]
+    assert calls[0][0] == pytest.approx(min(limit, export.MAX_CHORD_ERROR_MM / 2))
+    assert plate3mf.closed_and_oriented(indices)
+    # Check the chord midpoints against the original spline in the sketch plane.
+    # The spline dips below its end point. Exclude only the far straight edge.
+    on_curve = mesh[(mesh[:, 1] > -5 * scale) & (np.abs(mesh[:, 2]) < 1e-6)]
+    points = on_curve[np.argsort(on_curve[:, 0])]
+    assert len(points) > 8
+    for midpoint in (points[:-1] + points[1:]) / (2 * scale):
+        assert scale * curve.distance_to(tuple(midpoint)) <= limit
+    part = NamedPart("handle", solid, "#123456")
+    path = tmp_path / "handle.3mf"
+    export.write_3mf([part], path)
+    assert check_3mf([part], path)["differences"] == []

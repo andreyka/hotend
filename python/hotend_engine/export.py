@@ -52,8 +52,10 @@ WELD_DECIMALS = plate3mf.COORDINATE_DECIMALS
 def linear_deflection_for(shape) -> float:
     """The relative linear deflection that keeps a part's mesh within MAX_CHORD_ERROR_MM of
     its exact surface, never coarser than build123d's default."""
-    box = shape.bounding_box()
-    largest = max(float(c) for c in tuple(box.size))
+    return _relative_deflection(max(shape.bounding_box().size))
+
+
+def _relative_deflection(largest: float) -> float:
     if largest <= 0:
         return LINEAR_DEFLECTION
     return min(LINEAR_DEFLECTION, 2.0 * MAX_CHORD_ERROR_MM / largest)
@@ -143,6 +145,26 @@ def write_3mf(parts: list[NamedPart], path: Path) -> list[str]:
     return [f"3mf: {w.message}" for w in caught]
 
 
+def _needs_absolute_mesh(shape: Any, relative: float) -> bool:
+    from build123d import GeomType
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_CurveType
+
+    ruled = (GeomType.PLANE, GeomType.CYLINDER, GeomType.CONE, GeomType.EXTRUSION)
+    for face in shape.faces():
+        kind = face.geom_type
+        # A swept spline can have many short knot spans even on a small part.
+        # OCCT's relative refinement can consume the whole job on one such face.
+        if kind == GeomType.EXTRUSION:
+            profile = BRepAdaptor_Surface(face.wrapped).BasisCurve().GetType()
+            if profile in (GeomAbs_CurveType.GeomAbs_BSplineCurve,
+                           GeomAbs_CurveType.GeomAbs_BezierCurve):
+                return True
+        if relative < LINEAR_DEFLECTION / 10 and kind not in ruled:
+            return True
+    return False
+
+
 def print_mesh(shape: Any) -> tuple[np.ndarray, np.ndarray]:
     """The triangles both 3MF writers use, in millimetres, counter-clockwise from outside.
 
@@ -150,19 +172,17 @@ def print_mesh(shape: Any) -> tuple[np.ndarray, np.ndarray]:
     OCCT one fresh attempt with a uniform absolute deflection inside the chord budget.
     Never fill a hole or accept a missing face just because the other faces are closed.
     """
-    from build123d import GeomType
-
-    relative = linear_deflection_for(shape)
-    # Long parts force a very small relative deflection even on the short
-    # edges of blends. Refining doubly curved surfaces in both directions
-    # can exhaust the worker before OCCT returns a triangle count. Once
-    # refinement exceeds 10x, use the physical chord budget directly for
-    # these bodies. Keep the same angular bound and all readback checks.
-    ruled = (GeomType.PLANE, GeomType.CYLINDER, GeomType.CONE, GeomType.EXTRUSION)
-    if relative < LINEAR_DEFLECTION / 10 and any(f.geom_type not in ruled for f in shape.faces()):
-        mesh = _tessellate(shape, MAX_CHORD_ERROR_MM / 2, relative=False)
+    largest = max(shape.bounding_box().size)
+    relative = _relative_deflection(largest)
+    if _needs_absolute_mesh(shape, relative):
+        # Limit over-refinement on short edges while keeping the angular
+        # bound and the finer linear budget of miniature parts.
+        limit = min(MAX_CHORD_ERROR_MM, largest * relative / 2)
+        chord = min(MAX_CHORD_ERROR_MM / 2, limit)
+        mesh = _tessellate(shape, chord, relative=False)
         if mesh is None:
-            mesh = _tessellate(shape, MAX_CHORD_ERROR_MM, relative=False)
+            retry = limit if limit > chord else chord / 2
+            mesh = _tessellate(shape, retry, relative=False)
     else:
         mesh = _tessellate(shape, relative, relative=True)
         if mesh is None:
