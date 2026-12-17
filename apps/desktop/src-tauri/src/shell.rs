@@ -55,6 +55,9 @@ use crate::wire::LinkId;
 use hotend_core::review::DesignReview;
 use hotend_core::{Attachment, Chosen, ReportPicture};
 
+/// A fixed prompt. The shell alone handles the path returned by the dialog.
+pub const STEP_TITLE: &str = "Choose a STEP file to copy into a new project";
+
 /// The title of the picker a picture of a print is chosen in.
 pub const PICTURE_TITLE: &str = "Choose a picture of the print";
 
@@ -134,6 +137,41 @@ impl Shell {
 
     pub async fn project_create(&self, name: String) -> Outcome<Project> {
         Ok(self.core()?.project_create(&name).await?)
+    }
+
+    /// Create only after a choice in the native picker. Neither transport can
+    /// supply a file path or turn this selection into a reusable path grant.
+    pub async fn project_import_step(&self) -> Outcome<Option<Project>> {
+        let core = self.core()?;
+        let pickers = Arc::clone(&self.desktop.pickers);
+        let choice = tokio::task::spawn_blocking(move || pickers.pick_step(STEP_TITLE))
+            .await
+            .map_err(|_| ApiError::Internal {
+                message: "Hotend could not open the STEP file picker.".to_owned(),
+                next_step: "Try opening the file again.".to_owned(),
+            })?;
+        let Some(path) = choice else {
+            return Ok(None);
+        };
+        // The project title may show the base name, never the parent directory.
+        let stem = path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let short: String = stem
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(40)
+            .collect();
+        let name = if short.trim().is_empty() {
+            "STEP model"
+        } else {
+            short.trim()
+        };
+        Ok(Some(
+            Box::pin(core.project_create_from_step(name, &path)).await?,
+        ))
     }
 
     /// A project with the conversation and line of chat `chat_id`. Changes nothing: the

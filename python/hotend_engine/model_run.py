@@ -35,6 +35,7 @@ from pathlib import Path
 
 from . import PROTOCOL_VERSION
 from .errors import BadRequest, ModelError
+from .source_step import load_source_step
 
 RECORD_NAME = "model.build.json"
 SCRATCH_NAME = ".model-scratch"
@@ -73,6 +74,19 @@ def _fits(ctx) -> dict | None:
     return declarations() if callable(declarations) else None
 
 
+def _consume_staged_step(job_dir: Path) -> bytes | None:
+    """Only the solid geometry should reach the script. Discard the isolated
+    job's disposable copy, including its STEP header, names and annotations.
+    The core holds the immutable project source outside this sandbox."""
+    snapshot = load_source_step(job_dir)
+    if snapshot is not None:
+        try:
+            (job_dir / "source.step").unlink()
+        except OSError as exc:
+            raise ModelError("SourceStepError", "Could not isolate the starting STEP.") from exc
+    return snapshot
+
+
 def run(job_dir: Path) -> int:
     from .worker import _confine_to, _log, _read_request, _same_geometry
 
@@ -107,7 +121,9 @@ def run(job_dir: Path) -> int:
         timings["import_s"] = round(time.perf_counter() - started, 3)
         limit = request.limits.max_reference_triangles
         # The reference files of the request are read here, before the go.
-        ctx = make_context(request.context, job_dir, max_reference_triangles=limit)
+        source_brep = _consume_staged_step(job_dir)
+        ctx = make_context(request.context, job_dir, max_reference_triangles=limit,
+                           source_brep=source_brep)
 
         # Nothing of the script has run yet. Wait for the worker's go.
         if sys.stdin.buffer.read(1) != b"g":
@@ -121,7 +137,8 @@ def run(job_dir: Path) -> int:
             started = time.perf_counter()
             again = parts_from_build(
                 model, run_build(model, params, make_context(
-                    request.context, job_dir, max_reference_triangles=limit), capture)
+                    request.context, job_dir, max_reference_triangles=limit,
+                    source_brep=source_brep), capture)
             )
             timings["determinism_s"] = round(time.perf_counter() - started, 3)
             difference = _same_geometry(parts, again)
@@ -178,6 +195,7 @@ def run_sweep(job_dir: Path, request) -> int:
         from hotend_fit.components import ComponentError, set_device_file
         from hotend_fit.sampler import sweep
 
+        source_brep = _consume_staged_step(job_dir)
         # The device files are read now, before the go and so before any script code runs;
         # the sampler's resolvers, one per setting, read nothing again.
         try:
@@ -192,7 +210,7 @@ def run_sweep(job_dir: Path, request) -> int:
         started = time.perf_counter()
         now = time.monotonic()
         record["sweep"] = sweep(
-            model_path, context, base=dict(request.params),
+            model_path, context, base=dict(request.params), source_brep=source_brep,
             settings=[dict(setting) for setting in request.settings],
             min_wall=request.min_wall, deadline=now + request.budget_seconds,
             hard_deadline=_STARTED + float(request.limits.wall_seconds) - SWEEP_MARGIN_S,

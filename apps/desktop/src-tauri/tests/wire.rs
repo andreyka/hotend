@@ -304,6 +304,11 @@ async fn typescript_types_walk() {
         .ok::<w::Project>("project_create", json!({"name": "Cable box"}))
         .await;
     let id = project["id"].as_str().unwrap();
+    assert_eq!(
+        c.ok::<Option<w::Project>>("project_import_step", json!({}))
+            .await,
+        Value::Null
+    );
     let settings = c.ok::<w::Settings>("settings_get", json!({})).await;
     let slicers = c
         .ok::<Vec<w::SlicerInstallation>>("slicers_list", json!({}))

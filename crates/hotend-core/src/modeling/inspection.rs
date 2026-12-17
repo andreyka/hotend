@@ -32,7 +32,7 @@ impl Modeler {
     ) -> Result<EngineResult, ModelingError> {
         let code = self.read_code(&current)?;
         let min_wall = crate::profiles::wall_limit(&self.settings()?);
-        let (context, mut files) = self.context()?;
+        let (context, mut files) = self.script_context(&current.project_id).await?;
         files.push(("model.py", JobFile::Bytes(code.into_bytes())));
         let request = EngineRequest::Build(BuildRequest {
             model_path: "model.py".to_owned(),
@@ -82,7 +82,7 @@ impl Modeler {
         }
         let code = self.read_code(&current)?;
         let min_wall = crate::profiles::wall_limit(&self.settings()?);
-        let (context, mut files) = self.context()?;
+        let (context, mut files) = self.script_context(&current.project_id).await?;
         files.push(("model.py", JobFile::Bytes(code.into_bytes())));
         let limits = EngineLimits {
             wall_seconds: SWEEP_WALL_SECONDS,

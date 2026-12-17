@@ -862,8 +862,13 @@ export function Conversation({
   const liveId = run === null || storedOnly ? null : run.runId;
   const liveVersions = useMemo(() => new Set(storedOnly ? [] : run?.marks.map((mark) => mark.version)), [run?.marks, storedOnly]);
   const items = useMemo(() => (detail ? storedItems(detail, liveId, liveVersions) : []), [detail, liveId, liveVersions]);
-  const stage = look ?? currentOf(detail);
-  const empty = detail !== null && detail.versions.length === 0 && detail.transcript.length === 0 && sent === null && run === null;
+  const currentVersion = currentOf(detail);
+  const stage = look ?? currentVersion;
+  const beforeFirstMessage = detail !== null && detail.transcript.length === 0 && sent === null && run === null;
+  const empty = beforeFirstMessage && detail.versions.length === 0;
+  const showStepIntro =
+    beforeFirstMessage && !detail.chat.archived && currentVersion !== null &&
+    versionOf(detail, currentVersion)?.origin === "import_step";
 
   // Stays at the newest line while the maker has not scrolled away from it.
   useLayoutEffect(() => {
@@ -873,7 +878,6 @@ export function Conversation({
 
   const userShown = run !== null && detail?.transcript.some((entry) => entry.run_id === run.runId && isMessage(entry));
   const proposal = run ? proposedPrint(run) : null;
-  const currentVersion = currentOf(detail);
 
   const marker = (version: Version) =>
     detail ? (
@@ -939,6 +943,13 @@ export function Conversation({
                 {suggestion}
               </Button>
             ))}
+          </div>
+        ) : null}
+
+        {showStepIntro ? (
+          <div className="space-y-1" data-testid="step-intro">
+            <p className="t-body text-app-text">{S.talk.importedStep}</p>
+            <p className="t-ui text-app-text-2">{S.talk.importedHint}</p>
           </div>
         ) : null}
 

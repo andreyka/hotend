@@ -115,6 +115,13 @@ impl Pickers for NativePickers {
             .and_then(|path| path.into_path().ok())
     }
 
+    fn pick_step(&self, title: &str) -> Option<PathBuf> {
+        self.dialog(title)
+            .add_filter("STEP models", &["step", "stp", "STEP", "STP"])
+            .blocking_pick_file()
+            .and_then(|path| path.into_path().ok())
+    }
+
     fn pick_picture(&self, title: &str) -> Option<PathBuf> {
         self.dialog(title)
             .add_filter("Pictures", &["jpg", "jpeg", "png", "webp", "gif"])

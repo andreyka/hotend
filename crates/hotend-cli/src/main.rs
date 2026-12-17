@@ -175,6 +175,14 @@ struct DemoArgs {
 enum ProjectCommand {
     /// Create an empty project.
     New { name: String },
+    /// Open a local STEP solid as the original version of a new project.
+    ImportStep {
+        /// The original .step or .stp file stays unchanged.
+        source: PathBuf,
+        /// Optional project name. The source path never becomes the project name.
+        #[arg(long, default_value = "Imported STEP")]
+        name: String,
+    },
     /// List the projects, most recently changed first.
     List {
         #[arg(long)]

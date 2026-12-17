@@ -73,6 +73,18 @@ pub async fn project(command: ProjectCommand, data_dir: Option<PathBuf>) -> Resu
                 render::clean(&project.name)
             );
         }
+        ProjectCommand::ImportStep { source, name } => {
+            let project = core.project_create_from_step(&name, &source).await?;
+            println!(
+                "created project {}  {}",
+                project.id,
+                render::clean(&project.name)
+            );
+            println!(
+                "Imported the original STEP as version 1. Describe your change with hotend chat {}.",
+                project.id
+            );
+        }
         ProjectCommand::List { json } => {
             let projects = core.projects_list().await?;
             if json {

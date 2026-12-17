@@ -195,6 +195,8 @@ export type HotendState = PreparationState & {
   loadProjects(): Promise<void>;
   loadPrinters(): Promise<void>;
   createProject(name: string): Promise<Project | null>;
+  /** Show the native picker. The path stays in the shell. */
+  importStep(): Promise<Project | null>;
   /** Builds the bundled example as a new project. Null when it failed. */
   openExample(name: string, code: string, note: string): Promise<Project | null>;
   /** Opens the project on the chat the window last showed in it, if it is still there and
@@ -918,6 +920,17 @@ export function createHotendStore(client: CoreClient): HotendStore {
         try {
           const project = await client.project_create(name);
           set((state) => ({ projects: [project, ...(state.projects ?? [])] }));
+          return project;
+        } catch (thrown) {
+          fail(thrown);
+          return null;
+        }
+      },
+
+      async importStep() {
+        try {
+          const project = await client.project_import_step();
+          if (project) set((state) => ({ projects: [project, ...(state.projects ?? [])] }));
           return project;
         } catch (thrown) {
           fail(thrown);

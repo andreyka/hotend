@@ -1,6 +1,6 @@
 // Home (DESIGN_SPEC 4.2): the prompt is the page; under it the projects, most recently
 // changed first, each with the picture of its part as it last looked in Design.
-import { ArrowUp, Box, Ellipsis, Search } from "lucide-react";
+import { ArrowUp, Box, Ellipsis, FileInput, Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
@@ -202,6 +202,7 @@ export function Home() {
   const cards = useHotend((state) => state.cards);
   const loadProjects = useHotend((state) => state.loadProjects);
   const createProject = useHotend((state) => state.createProject);
+  const importStep = useHotend((state) => state.importStep);
   const openExample = useHotend((state) => state.openExample);
   const error = useHotend((state) => state.error);
   const dismissError = useHotend((state) => state.dismissError);
@@ -212,7 +213,7 @@ export function Home() {
 
   const [text, setText] = useState("");
   const [needKey, setNeedKey] = useState(false);
-  const [busy, setBusy] = useState<"send" | "example" | null>(null);
+  const [busy, setBusy] = useState<"send" | "example" | "step" | null>(null);
   const [query, setQuery] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
 
@@ -245,6 +246,17 @@ export function Home() {
     const project = await createProject(projectName(message));
     setBusy(null);
     if (project) void navigate(`/hotend/p/${project.id}/design`, { state: { first: message } });
+  };
+
+  const openStep = async () => {
+    if (busy !== null || unhealthy || projectsError) return;
+    setBusy("step");
+    const project = await importStep();
+    // A large model can take time to open. Respect a move to another screen.
+    if (!field.current) return;
+    setBusy(null);
+    // Opening a file never sends a message. Keep any words on Home as a draft.
+    if (project) void navigate(`/hotend/p/${project.id}/design`, { state: { stepDraft: text } });
   };
 
   const example = async () => {
@@ -285,7 +297,7 @@ export function Home() {
               ref={field}
               rows={1}
               value={text}
-              disabled={unhealthy || busy === "send" || projectsError !== null}
+              disabled={unhealthy || busy !== null || projectsError !== null}
               aria-labelledby="home-question"
               placeholder={S.home.placeholder}
               data-testid="home-prompt"
@@ -330,7 +342,7 @@ export function Home() {
               <button
                 key={suggestion}
                 type="button"
-                disabled={unhealthy || projectsError !== null}
+                disabled={unhealthy || busy !== null || projectsError !== null}
                 onClick={() => {
                   setText(suggestion);
                   field.current?.focus();
@@ -340,6 +352,20 @@ export function Home() {
                 {suggestion}
               </button>
             ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-4">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={unhealthy || busy !== null || projectsError !== null}
+              onClick={() => void openStep()}
+              aria-describedby="step-import-hint"
+              aria-busy={busy === "step"}
+            >
+              {busy === "step" ? <Spinner /> : <FileInput strokeWidth={1.5} aria-hidden />}
+              {busy === "step" ? S.home.importingStep : S.home.importStep}
+            </Button>
+            <p className="t-caption text-app-text-2" id="step-import-hint">{S.home.importHint}</p>
           </div>
           {/* One cause is said once: the card under Projects says it when the list failed too. */}
           {error && error.message !== projectsError?.message ? (

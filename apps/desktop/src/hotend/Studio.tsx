@@ -174,17 +174,23 @@ export function Studio() {
     };
   }, [projectId, store]);
 
-  // The message typed on Home is the project's first: sent once the project is open.
-  const first = (location.state as { first?: unknown } | null)?.first;
-  const sentFirst = useRef<string | null>(null);
+  // Consume the Home action once. Opening a solid keeps any text as an unsent draft.
+  const { first, stepDraft } = (location.state as { first?: unknown; stepDraft?: unknown } | null) ?? {};
+  const handledHome = useRef<string | null>(null);
   useEffect(() => {
-    if (!loaded || typeof first !== "string" || sentFirst.current === location.key) return;
-    sentFirst.current = location.key;
+    if (!loaded || handledHome.current === location.key) return;
+    if (typeof stepDraft !== "string" && typeof first !== "string") return;
+    handledHome.current = location.key;
     void navigate(location.pathname + location.search, { replace: true, state: null });
-    void store.getState().sendMessage(first);
-    // The maker was typing on Home: the keyboard stays in the conversation, not on <body>.
-    requestAnimationFrame(() => document.getElementById("hotend-composer")?.focus());
-  }, [loaded, first, location.key, location.pathname, location.search, navigate, store]);
+    if (typeof stepDraft === "string") {
+      const ui = useStudioUi.getState();
+      ui.showColumn("conversation");
+      ui.fillComposer(stepDraft);
+    } else if (typeof first === "string") {
+      void store.getState().sendMessage(first);
+      requestAnimationFrame(() => document.getElementById("hotend-composer")?.focus());
+    }
+  }, [loaded, first, stepDraft, location.key, location.pathname, location.search, navigate, store]);
 
   // `?v=4` while an older version is being looked at: read once, then written.
   // Do not restore an old version over a jump from the current preparation.

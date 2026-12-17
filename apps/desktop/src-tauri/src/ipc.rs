@@ -138,6 +138,8 @@ shell_commands! {
     fn projects_list() -> Wire<Vec<Project>, Vec<w::Project>>;
     /// A new, empty project.
     fn project_create(name: String) -> Wire<Project, w::Project>;
+    /// Choose a STEP model in a native picker and create a project. Null on cancel.
+    fn project_import_step() -> Wire<Option<Project>, Option<w::Project>>;
     /// A project with its versions, its chats, and the conversation and line of one chat.
     /// Changes nothing.
     fn project_get(project_id: String, chat_id: String) -> Wire<ProjectDetail, w::ProjectDetail>;

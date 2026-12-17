@@ -12,6 +12,8 @@ export const commands = {
 	projects_list: (options?: InvokeOptions) => __TAURI_INVOKE<Project[]>("projects_list", undefined, options),
 	/**  A new, empty project. */
 	project_create: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<Project>("project_create", { name }, options),
+	/**  Choose a STEP model in a native picker and create a project. Null on cancel. */
+	project_import_step: (options?: InvokeOptions) => __TAURI_INVOKE<Project | null>("project_import_step", undefined, options),
 	/**
 	 *  A project with its versions, its chats, and the conversation and line of one chat.
 	 *  Changes nothing.
@@ -2719,7 +2721,7 @@ export type Version = {
 	number: number,
 	created_at_ms: number,
 	parent: number | null,
-	/**  `write_model_code` for a written model, `set_parameter` for one changed size. */
+	/**  Includes `import_step` for a saved copy of a STEP source and `set_parameter` for one changed size. */
 	origin: string,
 	note: string,
 	status: VersionStatus,

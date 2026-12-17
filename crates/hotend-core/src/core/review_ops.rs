@@ -125,8 +125,16 @@ impl Core {
         let printed = self.inner.modeler.printed_of(project_id, version, result);
         let files = self.inner.modeler.files_of(project_id, version);
         let samples = review::sampled_settings(&self.inner.store, project_id, version).ok()?;
-        let text =
-            review::input_with_sweep(result, proven, &printed, &asked, files.as_ref(), &samples);
+        let source = self.inner.modeler.step_summary(project_id).ok()?;
+        let text = review::input_for_project(
+            result,
+            proven,
+            &printed,
+            &asked,
+            files.as_ref(),
+            &samples,
+            source.as_deref(),
+        );
         review::shown(
             &stored,
             &review::input_hash(project_id, version, result, &text),
@@ -229,8 +237,16 @@ impl Core {
             return Err(CoreError::InvalidInput("The file comparison was incomplete. Retry the check before reviewing this version.".to_owned()));
         }
         let samples = review::sampled_settings(&inner.store, &project_id, version)?;
-        let mut text =
-            review::input_with_sweep(&result, &proven, &printed, &asked, Some(&files), &samples);
+        let source = inner.modeler.step_summary(&project_id)?;
+        let mut text = review::input_for_project(
+            &result,
+            &proven,
+            &printed,
+            &asked,
+            Some(&files),
+            &samples,
+            source.as_deref(),
+        );
         // The hash is of the version's own input: the review belongs to the version.
         let hash = review::input_hash(&project_id, version, &result, &text);
         text.push_str(&review::earlier_text(earlier, result.use_brief.as_deref()));

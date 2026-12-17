@@ -28,6 +28,20 @@ Start with a description. Sizes and specifications are optional. Hotend can buil
 with adjustable estimates. Actual fit depends on the object, material, printer
 and orientation. A small test piece can help check a critical interface.
 
+### Start from an existing STEP
+
+Choose **Open STEP** or run `hotend project import-step part.step --name "Bracket"`.
+The file opens locally as version 1. Ask for a change such as “Enlarge the
+mounting hole to 6 mm and keep the other holes where they are.” Check the new
+version with **Measure** or revert to the original. Exporting into a folder with
+an existing model uses a numbered filename for these projects.
+
+Use a self-contained .step or .stp file up to 64 MiB containing closed solids.
+Hotend keeps a local copy and preserves the solids' positions. It does not recover
+a feature tree, assembly constraints, colors or part names. Opening a file needs
+no model key. A later AI request can send derived dimensions, images and model
+code to your chosen provider. Check critical interfaces before printing.
+
 ## What makes it different
 
 - **Editable solids.** Keep the script and slider settings in your project. Export STEP
@@ -469,6 +483,7 @@ data directory: `--data-dir`, else `HOTEND_DATA_DIR`, else the platform's data f
 | --- | --- |
 | `hotend doctor [--json]` | Reports the sandbox, the Python environment, an engine self-test and an agent self-test (both run for real in the sandbox; the agent replays a written conversation, no model is asked), whether a sandboxed job can reach the folder of the key file when keys are kept in one, the slicers with the version policy's verdict and the printers each serves, the printer, and the key stores. Exits 1 if a hard requirement is missing and names the fix |
 | `hotend demo [--out <dir>] [--simulate-print]` | The offline end-to-end run on a cable box: describe, contract, code (the first version fails a check), fix, checks, views, mesh, prepare and slice, pending print job, G-code check with the confirmation summary. With `--simulate-print`, and only after you type `yes` at the terminal, the job runs on the simulated printer to its end. Uses its own data directory inside `<dir>` |
+| `hotend project import-step <file> [--name <name>]` | Start a project with an editable local copy of a STEP model |
 | `hotend project new <name>` / `list` / `show [<project>]` | Projects, their versions, print jobs and conversation |
 | `hotend build <model.py> [--param k=v] [--project <p>]` | Builds a model script in the sandbox and stores it as the next version of the project (named after the file by default) |
 | `hotend param set <name> <value>` | Rebuilds the current version with one parameter changed, as a new version |

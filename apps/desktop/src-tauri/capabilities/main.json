@@ -8,6 +8,7 @@
   "permissions": [
     "allow-projects-list",
     "allow-project-create",
+    "allow-project-import-step",
     "allow-project-get",
     "allow-chat-create",
     "allow-chat-rename",

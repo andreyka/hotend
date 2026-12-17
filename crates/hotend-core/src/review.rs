@@ -553,8 +553,29 @@ pub(crate) fn input_with_sweep(
     files: Option<&CheckResult>,
     samples: &[evidence::SampledSetting],
 ) -> String {
+    input_for_project(result, proven, printed, asked, files, samples, None)
+}
+
+/// Keep the original shape's measured baseline in the review and its hash.
+/// Include it before budgeting space for the failure table and other evidence.
+pub(crate) fn input_for_project(
+    result: &EngineResult,
+    proven: &[ProvenGuess],
+    printed: &[crate::outcomes::PrintedRow],
+    asked: &[String],
+    files: Option<&CheckResult>,
+    samples: &[evidence::SampledSetting],
+    original_step: Option<&str>,
+) -> String {
     let (views, look_for) = views_for(result);
     let mut out = String::new();
+    if let Some(source) = original_step {
+        out.push_str(&format!(
+            "Original geometry\n{source} Check for unintended changes beyond the requested edit. \
+             Matching bounds and volume alone cannot establish that all features survived. \
+             The designer can use ctx.source_step() for a local edit.\n"
+        ));
+    }
     if !asked.is_empty() {
         out.push_str(ASKED_HEADING);
         out.push('\n');

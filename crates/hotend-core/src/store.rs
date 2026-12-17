@@ -732,6 +732,15 @@ impl Store {
 
     /// Creates a project with a new id.
     pub fn create_project(&self, name: &str) -> Result<Project, StoreError> {
+        let project = Self::draft_project(name)?;
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        Self::insert_project(&transaction, &project)?;
+        transaction.commit()?;
+        Ok(project)
+    }
+
+    pub(crate) fn draft_project(name: &str) -> Result<Project, StoreError> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > MAX_PROJECT_NAME {
             return Err(StoreError::Invalid(format!(
@@ -747,8 +756,10 @@ impl Store {
             current_version: None,
             active_chat: id,
         };
-        let mut connection = self.lock();
-        let transaction = connection.transaction()?;
+        Ok(project)
+    }
+
+    fn insert_project(transaction: &Connection, project: &Project) -> Result<(), StoreError> {
         transaction.execute(
             "INSERT INTO projects (id, name, created_at_ms, updated_at_ms, active_chat) \
              VALUES (?1, ?2, ?3, ?4, NULL)",
@@ -769,8 +780,63 @@ impl Store {
             "UPDATE projects SET active_chat = id WHERE id = ?1",
             [&project.id],
         )?;
-        transaction.commit()?;
+        Ok(())
+    }
+
+    /// The imported project, its first chat and the preview are one commit.
+    /// A malformed file or interrupted build never leaves a visible empty project.
+    pub(crate) fn publish_import(
+        &self,
+        data: &DataDir,
+        mut project: Project,
+        staging: &Path,
+        first: NewVersion,
+    ) -> Result<Project, StoreError> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::insert_project(&transaction, &project)?;
+        let target = data.project_dir(&project.id)?;
+        let io = |source| StoreError::Io {
+            path: target.clone(),
+            source,
+        };
+        let projects = data.root().join("projects");
+        if !projects.symlink_metadata().map_err(io)?.is_dir() {
+            return Err(StoreError::Invalid(
+                "The projects folder is not a regular directory.".into(),
+            ));
+        }
+        // Claim a fresh directory and refuse any pre-existing path, including a link.
+        std::fs::create_dir(&target).map_err(io)?;
+        let version = Self::publish_in(
+            transaction,
+            data,
+            &project.id,
+            &project.id,
+            staging,
+            first,
+            true,
+        )
+        .inspect_err(|_| {
+            let _ = std::fs::remove_dir(target.join("versions"));
+            let _ = std::fs::remove_dir(&target);
+        })?;
+        project.current_version = Some(version.number);
+        project.updated_at_ms = version.created_at_ms;
         Ok(project)
+    }
+
+    /// Only the immutable first version can establish an imported source.
+    pub(crate) fn step_seed_hash(&self, project_id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT code_sha256 FROM versions \
+             WHERE project_id = ?1 AND number = 1 AND origin = 'import_step'",
+                [project_id],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     /// All projects, most recently changed first.
@@ -832,6 +898,26 @@ impl Store {
     ) -> Result<Version, StoreError> {
         let mut connection = self.lock();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::publish_in(
+            transaction,
+            data,
+            project_id,
+            chat_id,
+            staged,
+            new,
+            require_head,
+        )
+    }
+
+    fn publish_in(
+        transaction: rusqlite::Transaction<'_>,
+        data: &DataDir,
+        project_id: &str,
+        chat_id: &str,
+        staged: &Path,
+        new: NewVersion,
+        require_head: bool,
+    ) -> Result<Version, StoreError> {
         let known: Option<i64> = transaction
             .query_row("SELECT 1 FROM projects WHERE id = ?1", [project_id], |r| {
                 r.get(0)
@@ -1930,6 +2016,20 @@ mod tests {
         assert!(update.unwrap_err().to_string().contains("immutable"));
         let delete = connection.execute("DELETE FROM versions", []);
         assert!(delete.unwrap_err().to_string().contains("immutable"));
+    }
+
+    #[test]
+    fn source_step_publication_failure_rolls_back_the_project_and_its_folder() {
+        let (_tmp, data, store) = fixture();
+        let project = Store::draft_project("Import").unwrap();
+        let target = data.project_dir(&project.id).unwrap();
+        let missing = data.jobs_dir().join("missing-staging");
+        let mut first = new_version("Import");
+        first.origin = "import_step".into();
+        let result = store.publish_import(&data, project, &missing, first);
+        assert!(matches!(result, Err(StoreError::Io { .. })));
+        assert!(store.list_projects().unwrap().is_empty());
+        assert!(!target.exists());
     }
 
     #[test]

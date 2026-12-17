@@ -96,7 +96,7 @@ impl ConfirmationPrompt for ScriptedPrompt {
     }
 }
 
-/// The folder picker of a test: answers with the folder the test set.
+/// Answers a folder or STEP prompt with the path the test set.
 #[derive(Default)]
 struct ScriptedPickers(Mutex<Option<PathBuf>>, Mutex<Vec<String>>);
 
@@ -108,6 +108,11 @@ impl Pickers for ScriptedPickers {
 
     fn pick_file(&self, _title: &str) -> Option<PathBuf> {
         None
+    }
+
+    fn pick_step(&self, title: &str) -> Option<PathBuf> {
+        self.1.lock().unwrap().push(title.to_owned());
+        self.0.lock().unwrap().clone()
     }
 
     fn pick_picture(&self, title: &str) -> Option<PathBuf> {
@@ -520,6 +525,40 @@ async fn only_the_native_prompt_confirms_a_print() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn step_import_is_a_picker_action_and_never_a_webview_path() {
+    let fx = fixture().await;
+    let shell = &fx.shell;
+    let command = "project_import_step";
+    for args in [
+        json!({"path":"/secret.step"}),
+        json!({"title":"Other purpose"}),
+    ] {
+        assert!(matches!(
+            ipc::dispatch(shell, command, args).await,
+            Err(DispatchError::BadArguments { .. })
+        ));
+    }
+    assert!(fx.pickers.1.lock().unwrap().is_empty());
+    assert_eq!(call(shell, command, json!({})).await, Value::Null);
+    assert_eq!(
+        *fx.pickers.1.lock().unwrap(),
+        vec![hotend_desktop::shell::STEP_TITLE]
+    );
+    let local = tempfile::tempdir().unwrap();
+    let path = local.path().join("bracket.step");
+    std::fs::write(&path, "invalid file").unwrap();
+    *fx.pickers.0.lock().unwrap() = Some(path.clone());
+    let failure = refused(shell, command, json!({})).await;
+    assert!(
+        !serde_json::to_string(&failure)
+            .unwrap()
+            .contains(local.path().file_name().unwrap().to_str().unwrap())
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"invalid file");
+    assert!(fx.core.projects_list().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn paths_keys_and_links_are_the_shells_not_the_windows() {
     let fx = fixture().await;
     let shell = &fx.shell;
@@ -561,6 +600,30 @@ async fn paths_keys_and_links_are_the_shells_not_the_windows() {
     let files = call(shell, "export_run", export).await;
     assert_eq!(files.as_array().unwrap().len(), 1, "{files}");
     assert!(std::fs::read_dir(&folder).unwrap().count() >= 1);
+    // Re-open the real export from a private location chosen in the STEP picker.
+    // The window gets a new project and a name, never the path or STEP payload.
+    let private = outside
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("private drawing.STP");
+    std::fs::copy(files[0]["path"].as_str().unwrap(), &private).unwrap();
+    let original = std::fs::read(&private).unwrap();
+    *fx.pickers.0.lock().unwrap() = Some(private.clone());
+    let imported = call(shell, "project_import_step", json!({})).await;
+    assert_ne!(imported["id"], project_id);
+    assert_eq!(imported["name"], "private drawing");
+    assert_eq!(imported["current_version"], 1);
+    assert!(!imported.to_string().contains("ISO-10303-21"));
+    assert!(
+        !imported
+            .to_string()
+            .contains(outside.path().file_name().unwrap().to_str().unwrap())
+    );
+    assert_eq!(std::fs::read(&private).unwrap(), original);
+    *fx.pickers.0.lock().unwrap() = Some(folder.clone());
+
+    // Importing did not grant export access to the source directory.
     for other in [outside.path().to_path_buf(), folder.join("deeper")] {
         let error = refused(
             shell,
@@ -642,6 +705,7 @@ async fn paths_keys_and_links_are_the_shells_not_the_windows() {
         [
             "Choose a folder",
             "Choose a folder",
+            hotend_desktop::shell::STEP_TITLE,
             "Choose a folder for the exported files"
         ]
     );

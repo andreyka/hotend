@@ -115,6 +115,7 @@ export function versionOrigin(
   parent: Version | null | undefined,
   result?: EngineResult | null,
 ): string {
+  if (version.origin === "import_step") return S.marker.imported;
   if (version.origin === "edit_features") return S.marker.featureEdit;
   if (version.origin !== "set_parameter") return S.marker.written;
   const change = sizeChanges(parent, version, result)[0];

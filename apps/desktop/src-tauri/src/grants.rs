@@ -107,6 +107,10 @@ pub trait Pickers: Send + Sync {
     fn pick_picture(&self, _title: &str) -> Option<PathBuf> {
         None
     }
+    /// Select a solid to copy into a new project. This grants the page no path.
+    fn pick_step(&self, _title: &str) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Pickers that never return a choice.

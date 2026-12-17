@@ -135,7 +135,7 @@ impl Modeler {
 
 /// Keep ownership inside the blocking task until it finishes. If the awaiting
 /// future goes away, dropping its result also removes the unpublished files.
-async fn stage_checked<T: Send + 'static>(
+pub(super) async fn stage_checked<T: Send + 'static>(
     scope: &JobScope,
     versions: &Path,
     write: impl FnOnce(&Path) -> Result<T, ModelingError> + Send + 'static,
@@ -176,7 +176,7 @@ async fn stage_checked<T: Send + 'static>(
 /// The reported views must equal the requested views (`requested_views`, the build's
 /// `outputs.views`): a sandboxed job never puts a file nobody asked for into a version.
 /// No view is copied: a version keeps none, and pictures are rendered on request.
-fn stage_version(
+pub(super) fn stage_version(
     job: &FinishedJob,
     staging: &Path,
     code: &str,

@@ -1030,6 +1030,30 @@ impl Core {
         Ok(self.inner.store.create_project(name)?)
     }
 
+    /// Start a project from a local STEP. The sandbox builds an immutable
+    /// version 1 for preview and measurements before the project is published.
+    pub async fn project_create_from_step(
+        &self,
+        name: &str,
+        path: &Path,
+    ) -> Result<Project, CoreError> {
+        let project = Store::draft_project(name).map_err(invalid_input)?;
+        self.inner
+            .modeler
+            .import_step(project, path)
+            .await
+            .map_err(|error| match error {
+                ModelingError::Invalid(detail) => CoreError::InvalidInput(detail),
+                other => CoreError::Modeling(other),
+            })
+    }
+
+    /// All chats of an imported project share its original STEP.
+    pub async fn project_has_source_step(&self, project_id: &str) -> Result<bool, CoreError> {
+        self.inner.store.project(project_id)?;
+        Ok(self.inner.store.step_seed_hash(project_id)?.is_some())
+    }
+
     /// A project was closed (the window left it). Stops its design review, if one runs (a
     /// review is for the person looking at it), and discards the spare engine, if any: it
     /// holds nothing of a project, but none waits for a project nobody works on. Nothing is
@@ -1447,10 +1471,13 @@ impl Core {
                 detail.result.warnings.join("; ")
             )));
         };
-        let path = detail.dir.join(mesh);
-        tokio::fs::read(&path)
-            .await
-            .map_err(|source| CoreError::Modeling(ModelingError::Io { path, source }))
+        let root = self.data_dir().to_owned();
+        tokio::task::spawn_blocking(move || {
+            crate::modeling::read_version_mesh(&root, &detail.dir, &mesh)
+        })
+        .await
+        .map_err(|_| CoreError::InvalidInput("Reading the model preview was interrupted.".into()))?
+        .map_err(CoreError::Modeling)
     }
 
     /// `versions_list`: the versions of a project, oldest first.

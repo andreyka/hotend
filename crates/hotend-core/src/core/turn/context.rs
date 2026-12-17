@@ -67,6 +67,17 @@ impl Core {
             Some(note) => format!("{user_text}\n\n{note}"),
             None => user_text,
         };
+        let user_text = match inner.modeler.step_summary(&chat.project_id)? {
+            Some(source) => format!(
+                "{user_text}\n\n[Hotend source] {source} In build(p, ctx), ctx.source_step() \
+                 returns a fresh native build123d Solid or Compound in the original frame. \
+                 Use this solid for local edits. Inspect the active code first and keep previous \
+                 edits, unaffected geometry and placements. Keep the existing part names and \
+                 return one named body per solid where possible. The original file stays local. \
+                 Inspect geometry with the model tools."
+            ),
+            None => user_text,
+        };
         // The print results of the chat's current version's line, as the person reported
         // them: given when this chat's history with this provider has not seen them as they
         // are now.

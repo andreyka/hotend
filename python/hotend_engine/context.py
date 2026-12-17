@@ -67,6 +67,21 @@ class BuildContext:
     # The request's reference objects by name (hotend_fit.reference.Reference).
     references: dict = field(default_factory=dict)
 
+    _source_brep: bytes | None = field(default=None, repr=False, compare=False)
+
+    def source_step(self) -> Any:
+        """A fresh build123d Solid or Compound of the project's starting STEP in mm.
+
+        Original placements are preserved. Each call starts again from the same
+        source, including during slider rebuilds and parameter sweeps.
+        """
+        from .source_step import fresh_shape
+
+        if self._source_brep is None:
+            raise ValueError("This project has no starting STEP. Import a solid before using "
+                             "ctx.source_step().")
+        return fresh_shape(self._source_brep)
+
     def component(self, component_id: str) -> Any:
         """A bought device by id (`ctx.component("sample_phone")`): its body as a reference,
         its features with keep-out volumes, every number with provenance. See
@@ -228,7 +243,8 @@ def _one_mesh(chosen: Any, notes: list) -> tuple:
 
 
 def make_context(context: Context, job_dir: Path, *, references: bool = True,
-                 max_reference_triangles: int | None = None) -> BuildContext:
+                 max_reference_triangles: int | None = None,
+                 source_brep: bytes | None = None) -> BuildContext:
     """Build the ctx for one request. A fresh resolver per call, so declared fits never
     leak. `references=False` leaves the request's reference files unread (for an op that
     does not fit anything to them). The job's device files (`context.devices_path`) are
@@ -266,4 +282,4 @@ def make_context(context: Context, job_dir: Path, *, references: bool = True,
                 loaded[spec.name] = load_reference(spec, job_dir, max_reference_triangles)[0]
             fit.references.update(loaded)
     return BuildContext(printer=context.printer, material=context.material, fit=fit,
-                        references=loaded)
+                        references=loaded, _source_brep=source_brep)

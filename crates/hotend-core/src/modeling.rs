@@ -40,6 +40,7 @@ mod preview;
 mod printability;
 mod publication;
 pub(crate) mod readback;
+mod source_step;
 pub mod summary_text;
 pub mod test_pieces;
 mod turn;
@@ -896,7 +897,7 @@ impl Modeler {
                 .join("calibration")
                 .join(format!("{}.json", settings.printer_id)),
         );
-        let (context, mut files) = self.context()?;
+        let (context, mut files) = self.script_context(project_id).await?;
         let preserve = base.map_or(&[][..], |b| b.preserve);
         if let Some(b) = base {
             b.stage_inputs(self, project_id, &mut files)?;
@@ -1283,8 +1284,8 @@ impl Modeler {
     }
 
     /// Exports a version (the active chat's current one when `version` is `None`) into
-    /// `destination`, an existing folder the user chose. Existing files of the same name are
-    /// replaced.
+    /// `destination`, an existing folder the user chose. Imported projects number
+    /// collisions to preserve the original. Other projects replace the old export.
     pub async fn export(
         &self,
         scope: &JobScope,
@@ -1314,6 +1315,13 @@ impl Modeler {
             )));
         }
         let number = self.version_or_active(project_id, version)?;
+        // We deliberately do not store the selected file's path. Even if the
+        // user later moves or renames it, an export must never overwrite it.
+        let existing = if self.store.step_seed_hash(project_id)?.is_some() {
+            export::Existing::Keep
+        } else {
+            export::Existing::Replace
+        };
         let request = EngineRequest::Export(ExportRequest {
             formats: formats.clone(),
             parts: parts.clone(),
@@ -1323,12 +1331,38 @@ impl Modeler {
         let job = self.jobs.run(scope, &request, files).await?;
         let destination = destination.to_path_buf();
         tokio::task::spawn_blocking(move || {
-            export_files(&job, &destination, &formats, parts.as_deref())
+            export_files(&job, &destination, &formats, parts.as_deref(), existing)
         })
         .await
         .map_err(|e| ModelingError::Invalid(format!("the export was interrupted: {e}")))?
         .map_err(ModelingError::Job)
     }
+}
+
+/// The saved result can indicate a preview is available, but cannot choose
+/// what file the window receives. Check the whole path from the data root.
+pub(crate) fn read_version_mesh(
+    root: &Path,
+    dir: &Path,
+    mesh: &str,
+) -> Result<Vec<u8>, ModelingError> {
+    let invalid = || ModelingError::Invalid("This version has an invalid preview path.".into());
+    if mesh != "mesh.json" {
+        return Err(invalid());
+    }
+    let path = dir.join("mesh.json");
+    let relative = path
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .ok_or_else(invalid)?
+        .replace('\\', "/");
+    crate::import::read_capped(root, &relative, MAX_GEOMETRY_BYTES).map_err(|error| {
+        ModelingError::Io {
+            path,
+            source: std::io::Error::other(error),
+        }
+    })
 }
 
 /// Requires that the child reported `expected` for an artefact the core stores under a
@@ -1372,6 +1406,7 @@ fn export_files(
     destination: &Path,
     formats: &[ExportFormat],
     selected: Option<&[String]>,
+    existing: export::Existing,
 ) -> Result<Vec<ExportedFile>, JobError> {
     let artifacts = &job.result.artifacts;
     export::validate(&job.result, formats, selected)?;
@@ -1424,8 +1459,34 @@ fn export_files(
             sha256,
         });
     }
-    export::install(staging, &written)?;
+    export::install(staging, &mut written, existing)?;
     Ok(written)
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn version_mesh_reads_only_the_bounded_preview() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("projects/test/versions/1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let preview = dir.join("mesh.json");
+    let source = dir.join("source.step");
+    std::fs::write(&preview, b"{}").unwrap();
+    std::fs::write(&source, b"private").unwrap();
+    let read = |name| read_version_mesh(root.path(), &dir, name);
+    assert_eq!(read("mesh.json").unwrap(), b"{}");
+    assert!(read("source.step").is_err());
+    std::fs::File::create(&preview)
+        .unwrap()
+        .set_len(MAX_GEOMETRY_BYTES + 1)
+        .unwrap();
+    assert!(read("mesh.json").is_err());
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&preview).unwrap();
+        std::os::unix::fs::symlink(&source, &preview).unwrap();
+        assert!(read("mesh.json").is_err());
+    }
 }
 
 #[cfg(test)]

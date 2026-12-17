@@ -123,7 +123,7 @@ impl Modeler {
         let _guard = lock.lock().await;
         let parent = self.store.chat(project_id, chat_id)?.current_version;
         let saved = self.saved_parameters(project_id, parent)?;
-        let (context, mut files) = self.context()?;
+        let (context, mut files) = self.script_context(project_id).await?;
         let script = ("model.py", JobFile::Bytes(study.code.as_bytes().to_vec()));
         files.push(script.clone());
         let mut trials = Vec::new();

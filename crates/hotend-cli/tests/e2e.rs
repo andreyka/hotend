@@ -1462,6 +1462,66 @@ fn chats_are_started_used_renamed_and_archived() {
 }
 
 #[test]
+fn imported_step_survives_removal_of_original_and_cli_restart() {
+    if !ready("imported_step_survives_removal_of_original_and_cli_restart") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let data = data.to_str().unwrap();
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python/tests/models/box.py");
+    ok(hotend(&[
+        "--data-dir",
+        data,
+        "build",
+        model.to_str().unwrap(),
+    ]));
+    let source = tmp.path().join("private original.stp");
+    let source_path = source.to_str().unwrap();
+    let original = files_below(Path::new(data))
+        .into_iter()
+        .find(|f| f.ends_with("model.step"))
+        .unwrap();
+    std::fs::copy(&original, &source).unwrap();
+    let imported = ok(hotend(&[
+        "--data-dir",
+        data,
+        "project",
+        "import-step",
+        source_path,
+        "--name",
+        "Bracket",
+    ]));
+    assert!(!imported.stdout.contains(source_path));
+    assert_eq!(
+        std::fs::read(&source).unwrap(),
+        std::fs::read(original).unwrap()
+    );
+    std::fs::remove_file(source).unwrap();
+    let edit = tmp.path().join("edit.py");
+    std::fs::write(&edit, "from build123d import Location\nPARAMS = {}\ndef build(p, ctx):\n    return {'edited': ctx.source_step().moved(Location((2,0,0)))}\n").unwrap();
+    ok(hotend(&[
+        "--data-dir",
+        data,
+        "build",
+        edit.to_str().unwrap(),
+        "--project",
+        "Bracket",
+    ]));
+    let shown = ok(hotend(&[
+        "--data-dir",
+        data,
+        "project",
+        "show",
+        "Bracket",
+        "--json",
+    ]));
+    let detail: Value = serde_json::from_str(&shown.stdout).unwrap();
+    assert_eq!(detail["versions"].as_array().unwrap().len(), 2);
+    assert_eq!(detail["project"]["current_version"], 2);
+}
+
+#[test]
 fn a_model_file_is_built_checked_exported_rendered_and_sliced() {
     if !ready("a_model_file_is_built_checked_exported_rendered_and_sliced") {
         return;

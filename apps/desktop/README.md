@@ -4,6 +4,18 @@ The window: a Tauri 2 shell (`src-tauri/`) around a React interface (`src/`). Th
 thin layer over the core's facade (`hotend_core::Core`); the contract is section 8.3 of
 `docs/PROTOCOL.md`, the design is `docs/ux/DESIGN_SPEC.md`.
 
+## Open an existing solid
+
+Choose **Open STEP…** on Home and select a local `.step` or `.stp` file. Hotend
+checks the geometry and saves a copy as version 1 in a new project. You can inspect
+and measure it before asking for a change. Any text you typed on Home stays in the
+composer until you send it. Opening the model needs no AI key.
+
+The native picker keeps the file path in Rust. The development bridge has no file
+picker and returns the same result as cancellation.
+
+## Development
+
 | Where | What |
 | --- | --- |
 | `src-tauri/src/ipc.rs` | The one table of commands: Tauri commands, the TypeScript binding and the bridge's dispatcher are generated from it |

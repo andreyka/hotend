@@ -290,6 +290,14 @@ Rules the engine enforces:
   `ParameterError` that names the parameter.
 - `p` is a dict that also allows `p.width`. `ctx` has `printer`, `material` (the request's
   context objects, attribute access) and `fit` (section 4.2).
+- In a project created with `project_import_step`, `ctx.source_step()` returns a fresh
+  build123d solid or an unfused compound in the original coordinate system, in mm.
+  Each call starts from the geometry of version 1. Preserve earlier edits in the
+  script. The original STEP is stored locally, bound to the first version by SHA-256.
+  A missing or modified source stops the build. The sandbox reads a private job copy
+  before model execution. Independent builds and sweep samples cannot change one
+  another's starting shape. Only closed solids are supported, without the source
+  application's assembly hierarchy, appearance or feature history.
 - `ctx.references` are the real things the request lists (`context.references`, section 3.2),
   by name: `ctx.references["part"]` is a `hotend_fit.reference.Reference` with exact
   measures (`size`, `bbox`, `volume`, `hull_volume`), `hull()`, `section(height)`,
@@ -4077,6 +4085,7 @@ snake_case strings or tagged objects as noted. The types are exported from the c
 | --- | --- | --- |
 | `projects_list` | | `Vec<Project {id, name, created_at_ms, updated_at_ms, current_version, active_chat}>`, most recently changed first; `current_version` is the active chat's |
 | `project_create` | `name` | `Project` |
+| `project_import_step` | | Native file picker. Returns `Project` with original version 1, or null on cancellation. No path supplied by the webview. Self-contained .step or .stp, 64 MiB maximum. Imported projects export to numbered names on collision. |
 | `project_get` | `project_id`, `chat_id: Option` (default: the active chat) | `ProjectDetail {project, versions, transcript, chats, chat, line}`: every version of the project, the chats (`Chat {id, project_id, name, start_version, current_version, archived, auto_name, created_at_ms, updated_at_ms}`, last changed first), and the chat's transcript and line (version numbers, oldest first); a transcript line is `{id, run_id, role, text, at_ms, remembered}` (section 1). Showing a chat never makes it the active one |
 | `chat_create` | `project_id`, `from_version`, `name: Option` | `Chat`: a chat from that version, with an empty conversation and that version current; it becomes the active chat. Without a name Hotend names it "From version N", then after its first message. Refused while a run goes in the project (`chat_busy`, or `busy` in the same chat) |
 | `chat_rename` | `project_id`, `chat_id`, `name` | `Chat`; Hotend no longer names it. Allowed while a run goes |
@@ -4608,6 +4617,7 @@ choosing a project, asking at the terminal and printing. Most commands take `--p
 | --- | --- |
 | `doctor [--json]` | `hotend_core::doctor::report`, plus the row for the stand-in slicer |
 | `demo [--out <dir>] [--simulate-print]` | the whole loop, see below |
+| `project import-step <file> [--name <name>]` | Imports a local STEP as version 1, as in `project_import_step`, using the supplied file instead of opening a picker |
 | `project new\|list\|show [--chat <chat>]` | `project_create`, `projects_list`, `project_get` + `print_jobs`; `show` names the chat it shows, and its JSON adds `chats`, `chat` and `line` |
 | `chats list [--all]`, `chats new [--from n] [--name text]`, `chats use <chat>`, `chats rename <chat> <name>`, `chats archive <chat> [--bring-back]` | `project_get` (its `chats`; the active one marked, archived ones with `--all`), `chat_create` (default: from the active chat's current version), `chat_use`, `chat_rename`, `chat_archive`. A chat is named by id, by name or by the start of its id (8 characters at least) |
 | `build <model.py> [--param name=value]` | `model_build` |

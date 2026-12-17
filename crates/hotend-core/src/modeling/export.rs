@@ -6,7 +6,8 @@ use super::{
 };
 use crate::engine::{CheckSeverity, CheckStatus};
 use std::fs;
-use tempfile::TempDir;
+use std::path::{Path, PathBuf};
+use tempfile::{TempDir, TempPath};
 
 fn malformed(reason: &str) -> JobError {
     JobError::MalformedResult {
@@ -77,33 +78,73 @@ pub(super) fn verify_copy(
     Ok(())
 }
 
-/// Rename within the same filesystem. Keep each old entry (including a symlink,
-/// never its target) until the last rename succeeds. Preserve backups and name
-/// their location if the filesystem refuses a rollback.
-pub(super) fn install(staging: TempDir, files: &[ExportedFile]) -> Result<(), JobError> {
-    let mut backups = Vec::new();
-    for (index, file) in files.iter().enumerate() {
-        let path = &file.path;
-        let backup = staging.path().join(format!("old-{index}"));
-        let replace = || -> std::io::Result<bool> {
-            match fs::symlink_metadata(path) {
-                Ok(meta) if meta.is_file() || meta.is_symlink() => {
-                    fs::rename(path, &backup)?;
-                    Ok(true)
-                }
-                Ok(_) => Err(std::io::Error::other(
-                    "the export destination is not a file",
-                )),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-                Err(error) => Err(error),
-            }
+pub(super) enum Existing {
+    Keep,
+    Replace,
+}
+
+/// Try the actual publication each time, so a file or link appearing between
+/// name selection and publication is never overwritten. Only Hotend-generated
+/// ASCII basenames are numbered. The destination folder can have any name.
+fn install_new(staged: &Path, requested: &Path) -> std::io::Result<PathBuf> {
+    let (stem, extension) = requested
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.rsplit_once('.'))
+        .ok_or_else(|| std::io::Error::other("missing export file extension"))?;
+    let mut source = TempPath::try_from_path(staged)?;
+    for number in 1..=1000 {
+        let target = if number == 1 {
+            requested.to_owned()
+        } else {
+            requested.with_file_name(format!("{stem}-{number}.{extension}"))
         };
-        let result = replace().and_then(|saved| {
-            if saved {
-                backups.push((backup.clone(), path));
+        match source.persist_noclobber(&target) {
+            Ok(()) => return Ok(target),
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                source = error.path;
             }
-            fs::rename(staging.path().join(index.to_string()), path)
-        });
+            Err(error) => return Err(error.error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "No free export name. Choose another folder.",
+    ))
+}
+
+/// Rename within the same filesystem. When replacing, keep each old entry
+/// (including a symlink, never its target) until the last rename succeeds.
+/// Preserve backups and name their location if the filesystem refuses a rollback.
+pub(super) fn install(
+    staging: TempDir,
+    files: &mut [ExportedFile],
+    existing: Existing,
+) -> Result<(), JobError> {
+    let mut backups = Vec::new();
+    for (index, file) in files.iter_mut().enumerate() {
+        let path = file.path.clone();
+        let staged = staging.path().join(index.to_string());
+        let result = match existing {
+            Existing::Keep => install_new(&staged, &path).map(|saved| file.path = saved),
+            Existing::Replace => (|| {
+                match fs::symlink_metadata(&path) {
+                    Ok(meta) if meta.is_file() || meta.is_symlink() => {
+                        let backup = staging.path().join(format!("old-{index}"));
+                        fs::rename(&path, &backup)?;
+                        backups.push((backup, path.clone()));
+                    }
+                    Ok(_) => {
+                        return Err(std::io::Error::other(
+                            "the export destination is not a file",
+                        ));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+                fs::rename(staged, &path)
+            })(),
+        };
         if let Err(source) = result {
             let mut restored = true;
             for (i, old) in files[..index].iter().enumerate().rev() {
@@ -120,10 +161,7 @@ pub(super) fn install(staging: TempDir, files: &[ExportedFile]) -> Result<(), Jo
                     )),
                 });
             }
-            return Err(JobError::Io {
-                path: path.clone(),
-                source,
-            });
+            return Err(JobError::Io { path, source });
         }
     }
     Ok(())
@@ -145,10 +183,67 @@ mod tests {
     }
 
     #[test]
+    fn imported_exports_keep_originals_and_report_the_actual_names() {
+        let dest = tempfile::tempdir().unwrap();
+        let stage = tempfile::tempdir_in(dest.path()).unwrap();
+        let mut files = [
+            file(dest.path(), "model.step"),
+            file(dest.path(), "lid.stl"),
+            file(dest.path(), "model.3mf"),
+        ];
+        files[1].format = ExportFormat::Stl;
+        files[2].format = ExportFormat::ThreeMf;
+        fs::write(&files[0].path, "original").unwrap();
+        fs::write(dest.path().join("model-2.step"), "existing export").unwrap();
+        fs::write(&files[1].path, "old lid").unwrap();
+        for i in 0..3 {
+            fs::write(stage.path().join(i.to_string()), format!("new {i}")).unwrap();
+        }
+        install(stage, &mut files, Existing::Keep).unwrap();
+        assert_eq!(files[0].path, dest.path().join("model-3.step"));
+        assert_eq!(files[1].path, dest.path().join("lid-2.stl"));
+        assert_eq!(files[2].path, dest.path().join("model.3mf"));
+        for (i, file) in files.iter().enumerate() {
+            assert_eq!(fs::read_to_string(&file.path).unwrap(), format!("new {i}"));
+        }
+        assert_eq!(
+            fs::read(dest.path().join("model.step")).unwrap(),
+            b"original"
+        );
+        assert_eq!(
+            fs::read(dest.path().join("model-2.step")).unwrap(),
+            b"existing export"
+        );
+        assert_eq!(fs::read(dest.path().join("lid.stl")).unwrap(), b"old lid");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn imported_export_rollback_keeps_links_and_removes_numbered_siblings() {
+        let dest = tempfile::tempdir().unwrap();
+        let stage = tempfile::tempdir_in(dest.path()).unwrap();
+        let mut files = [
+            file(dest.path(), "model.step"),
+            file(dest.path(), "lid.stl"),
+        ];
+        let other = dest.path().join("original.step");
+        fs::write(&other, "original").unwrap();
+        std::os::unix::fs::symlink(&other, &files[0].path).unwrap();
+        fs::write(stage.path().join("0"), "edited").unwrap();
+        // Missing second staged artifact fails after the first publication.
+        assert!(install(stage, &mut files, Existing::Keep).is_err());
+        assert_eq!(files[0].path, dest.path().join("model-2.step"));
+        assert!(!files[0].path.exists());
+        assert!(dest.path().join("model.step").is_symlink());
+        assert_eq!(fs::read(other).unwrap(), b"original");
+        assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 2);
+    }
+
+    #[test]
     fn failure_on_last_file_restores_prior_files_and_removes_new_entries() {
         let dest = tempfile::tempdir().unwrap();
         let stage = tempfile::tempdir_in(dest.path()).unwrap();
-        let files = [
+        let mut files = [
             file(dest.path(), "model.step"),
             file(dest.path(), "lid.stl"),
             file(dest.path(), "model.3mf"),
@@ -158,7 +253,7 @@ mod tests {
         // Force a late I/O failure after the old mesh has already moved.
         fs::write(stage.path().join("0"), "new step").unwrap();
         fs::write(stage.path().join("1"), "new lid").unwrap();
-        assert!(install(stage, &files).is_err());
+        assert!(install(stage, &mut files, Existing::Replace).is_err());
         assert_eq!(fs::read(&files[0].path).unwrap(), b"old step");
         assert!(!files[1].path.exists());
         assert_eq!(fs::read(&files[2].path).unwrap(), b"old mesh");
@@ -170,12 +265,12 @@ mod tests {
     fn a_symlink_is_replaced_without_writing_through_it() {
         let dest = tempfile::tempdir().unwrap();
         let stage = tempfile::tempdir_in(dest.path()).unwrap();
-        let files = [file(dest.path(), "model.step")];
+        let mut files = [file(dest.path(), "model.step")];
         let other = dest.path().join("prior.step");
         fs::write(&other, "old").unwrap();
         std::os::unix::fs::symlink(&other, &files[0].path).unwrap();
         fs::write(stage.path().join("0"), "new").unwrap();
-        install(stage, &files).unwrap();
+        install(stage, &mut files, Existing::Replace).unwrap();
         assert_eq!(fs::read(&other).unwrap(), b"old");
         assert_eq!(fs::read(&files[0].path).unwrap(), b"new");
         assert!(!files[0].path.is_symlink());

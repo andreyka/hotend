@@ -150,13 +150,15 @@ class _Runner:
     product measures it."""
 
     def __init__(self, model_path: Path, context: dict | None, k: float, min_wall: float,
-                 checks: tuple[str, ...], contract: bool = False) -> None:
+                 checks: tuple[str, ...], contract: bool = False, *,
+                 source_brep: bytes | None = None) -> None:
         from hotend_engine.model import load_model
         from hotend_engine.request import CheckOptions, Context
 
         from .fit import resolver_for
 
         self.model = load_model(Path(model_path))
+        self.source_brep = source_brep
         # The drawing that is printed: never one redrawn for an extreme printer.
         self.raw_context = {**(context or {}), "fit_extreme": "nominal", "fit_k": k}
         self.context = Context.model_validate(self.raw_context)
@@ -198,7 +200,7 @@ class _Runner:
         resolver = resolver_for(self.raw_context)
         resolver.references.update(self.references)
         ctx = BuildContext(self.context.printer, self.context.material, resolver,
-                           dict(self.references))
+                           dict(self.references), _source_brep=self.source_brep)
         try:
             params = merge_params(self.model.param_specs, values)
         except ValueError as exc:
@@ -482,6 +484,7 @@ def sweep(
     min_wall: float = 0.8,
     deadline: float | None = None,
     hard_deadline: float | None = None,
+    source_brep: bytes | None = None,
     clock: Any = None,
 ) -> dict:
     """Build a model script at a few chosen parameter settings and say how each one fares.
@@ -515,7 +518,7 @@ def sweep(
                          f"got {len(settings)}")
     clock = clock or time.monotonic
     runner = _Runner(Path(model_path), context, DEFAULT_K, min_wall, SWEEP_CHECKS,
-                     contract=True)
+                     contract=True, source_brep=source_brep)
     samples = []
     slowest, stopped = 0.0, 0
     for overrides in settings:

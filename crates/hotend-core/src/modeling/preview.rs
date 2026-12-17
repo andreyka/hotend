@@ -36,7 +36,7 @@ impl Modeler {
         let lock = self.project_lock(project_id);
         let _guard = lock.lock().await;
         let parent = self.store.chat(project_id, chat_id)?.current_version;
-        let (context, mut inputs) = self.context()?;
+        let (context, mut inputs) = self.script_context(project_id).await?;
         if let Some(b) = base {
             b.verify(parent)?;
             b.stage_inputs(self, project_id, &mut inputs)?;

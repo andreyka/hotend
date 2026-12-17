@@ -261,6 +261,8 @@ impl JobError {
 pub enum JobFile {
     /// Written from memory.
     Bytes(Vec<u8>),
+    /// An imported solid. Shared by comparison jobs, never retained in a crash report.
+    StepSource(Arc<Vec<u8>>),
     /// Copied from a file the core owns (a version folder or the calibration folder).
     Copy(PathBuf),
 }
@@ -959,6 +961,9 @@ impl JobRunner {
             let target = dir.join(name);
             match file {
                 JobFile::Bytes(bytes) => std::fs::write(&target, bytes).map_err(io(&target))?,
+                JobFile::StepSource(bytes) => {
+                    std::fs::write(&target, &**bytes).map_err(io(&target))?
+                }
                 JobFile::Copy(source) => {
                     let size = std::fs::metadata(source).map_err(io(source))?.len();
                     if size > MAX_INPUT_BYTES {
@@ -1224,6 +1229,7 @@ fn keep_crash(
             }
             let bytes = match file {
                 JobFile::Bytes(bytes) => Some(bytes.clone()),
+                JobFile::StepSource(_) => None,
                 // Files the core owns; read only when small enough to keep.
                 JobFile::Copy(source) => std::fs::metadata(source)
                     .ok()
@@ -1624,6 +1630,20 @@ mod tests {
             model_path: "model.py".into(),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn source_step_stays_out_of_crash_reports() {
+        let files = vec![(
+            "source.step",
+            JobFile::StepSource(Arc::new(b"private".to_vec())),
+        )];
+        let tmp = tempfile::tempdir().unwrap();
+        let crashes = tmp.path().join("crashes");
+        let mut crash = report(&new_id());
+        keep_crash(&crashes, &mut crash, &build(), &files, None);
+        assert_eq!(crash.left_out, ["source.step"]);
+        assert!(!crash.kept.unwrap().join("source.step").exists());
     }
 
     #[test]

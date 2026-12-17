@@ -1446,6 +1446,22 @@ fn reviewer_distinguishes_declared_limits_from_current_and_sampled_values() {
     assert!(text.chars().count() <= MAX_INPUT_TEXT);
 }
 
+#[test]
+fn source_step_review_evidence_is_project_specific_and_changes_the_cache_key() {
+    let saved = result();
+    let original = "Version 1 is the original STEP. Solid count 1, total volume 720.5 mm³.";
+    let plain = input_text(&saved, &[], &[], &[], None);
+    let imported = input_for_project(&saved, &[], &[], &[], None, &[], Some(original));
+    assert!(!plain.contains("ctx.source_step()"));
+    assert!(imported.contains(original));
+    assert!(imported.contains("ctx.source_step()"));
+    assert!(imported.chars().count() <= MAX_INPUT_TEXT);
+    assert_ne!(
+        input_hash("project", 2, &saved, &plain),
+        input_hash("project", 2, &saved, &imported)
+    );
+}
+
 fn sweep_result(ids: &[&str]) -> EngineResult {
     let mut saved = result();
     for id in ids {
