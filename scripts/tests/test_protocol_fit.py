@@ -3,9 +3,9 @@
 The sentences below are in the document, and each is shown on a real build, driven the way
 the core drives the engine (a job folder with request.json, then
 `python -I -m hotend_engine.worker <job-dir>`, then result.json). If the engine starts to
-say something about hand-made joints without being asked, stops warning about them when it is
-asked (`checks.undeclared_joints`), or stops verifying card faces, this fails: change the
-document in the same change.
+report undeclared joints without being asked, stops warning when asked
+(`checks.undeclared_joints`), or stops checking card faces or explicit assembly targets,
+this fails. Change the document in the same change.
 """
 
 from __future__ import annotations
@@ -26,13 +26,14 @@ from result_contract import check_job_result
 PROTOCOL = Path(__file__).resolve().parents[2] / "docs" / "PROTOCOL.md"
 
 # What the document says (compared with runs of white space collapsed).
-VERIFIED = ("`fit_pairs` verifies the mating faces a feature card made, and nothing else.")
+VERIFIED = ("The `fit_pairs` check verifies feature cards and separately measures explicit "
+            "`ASSEMBLY` targets.")
 CARD_FACE_FAILS = ("A card face that does not have the clearance this build's resolver issued "
                    "for it is a `fail`")
-HAND_MADE_NOT_VERIFIED = ("A joint the script makes by hand with a typed gap is never "
-                          "verified, in a model with or without cards.")
+HAND_MADE_NOT_VERIFIED = ("A hand-made joint has no verified fit class. Its declared geometric "
+                          "gap may still be measured.")
 SILENT_UNLESS_ASKED = ("Unless the request asks, nothing looks for mating surfaces outside the "
-                       "declared pairs, so such a build is `ok` without a word")
+                       "declared pairs and assembly targets, so such a build is `ok` without a word")
 WARNED_WHEN_ASKED = ("With `checks.undeclared_joints` it is reported as a `warn` (`data.kind` = "
                      "`undeclared`, section 4.4)")
 # What it said before, and what no check does.
@@ -78,6 +79,8 @@ def build(p, ctx):
 VARIANTS = {
     "card_only": {"hand_made": False, "bored_out": False, "asked": False},
     "card_and_hand_made_joint": {"hand_made": True, "bored_out": False, "asked": False},
+    "assembly_match": {"hand_made": True, "bored_out": False, "asked": False, "target": 0.02},
+    "assembly_mismatch": {"hand_made": True, "bored_out": False, "asked": False, "target": 0.2},
     "card_hole_bored_out": {"hand_made": False, "bored_out": True, "asked": False},
     "card_only_asked": {"hand_made": False, "bored_out": False, "asked": True},
     "card_and_hand_made_joint_asked": {"hand_made": True, "bored_out": False, "asked": True},
@@ -87,6 +90,10 @@ VARIANTS = {
 def _build(job: Path, flags: dict) -> dict:
     job.mkdir()
     script = MODEL.format(hand_made=flags["hand_made"], bored_out=flags["bored_out"])
+    if "target" in flags:
+        # Measure the hand-made pin, away from the card on the opposite side.
+        assembly = {"cover": {"mate": "base", "pin_at": [15, 0, 7], "radial_gap_mm": flags["target"]}}
+        script += f"ASSEMBLY = {assembly!r}"
     (job / "model.py").write_text(script, encoding="utf-8")
     request = {"protocol": 0, "op": "build", "model_path": "model.py", "context": CONTEXT,
                "outputs": {"step": False, "brep": False, "mesh": False, "views": []}}
@@ -103,7 +110,7 @@ def _build(job: Path, flags: dict) -> dict:
 @pytest.fixture(scope="module")
 def builds(tmp_path_factory) -> dict[str, dict]:
     root = tmp_path_factory.mktemp("protocol-fit")
-    with ThreadPoolExecutor(max_workers=len(VARIANTS)) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {name: pool.submit(_build, root / name, flags)
                    for name, flags in VARIANTS.items()}
         return {name: future.result() for name, future in futures.items()}
@@ -146,6 +153,22 @@ def test_a_hand_made_joint_with_a_typed_gap_is_not_detected_unless_asked(builds)
     assert hand_made["status"] == "ok", hand_made["error"]
     assert _joint_checks(hand_made) == _joint_checks(plain)
     assert not any(c["status"] == "fail" for c in hand_made["checks"])
+
+
+@pytest.mark.parametrize("variant,expected", [("assembly_match", "pass"), ("assembly_mismatch", "fail")])
+def test_an_explicit_target_measures_the_hand_made_gap_without_verifying_a_fit_class(
+    builds, variant, expected
+):
+    result = builds[variant]
+    assert result["status"] == ("ok" if expected == "pass" else "check_error"), result["error"]
+    row, = [c for c in result["checks"] if c["data"].get("kind") == "assembly"]
+    assert row["id"] == "fit_pairs" and row["status"] == expected, row
+    assert row["data"]["parts"] == ["cover", "base"]
+    assert row["data"]["expected_radial_gap_mm"] == VARIANTS[variant]["target"]
+    assert row["data"]["radial_gap_mm"] == pytest.approx(0.02)
+    assert "fit_class" not in row["data"]
+    other = [check for check in _joint_checks(result) if check[2] != "assembly"]
+    assert other == _joint_checks(builds["card_and_hand_made_joint"])
 
 
 def test_a_hand_made_joint_is_warned_about_when_the_request_asks(builds):

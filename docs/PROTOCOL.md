@@ -1859,9 +1859,10 @@ nozzle: `hole_offset` 0.08 +/- 0.04, `peg_offset` 0.03 +/- 0.04, `xy_shrink` and
 `fit.clearance(fit_class, nominal, ctx) -> Clearance` is the only source of clearances in a model.
 The engine builds `ctx.fit` with `hotend_fit.fit.resolver_for(context)`, where `context` is the
 request's `context` object as a dict with `calibration_path` made absolute (or null). The resolver
-has `clearance(fit_class, nominal)` and a list `declared_fits` that the feature cards append to;
-the `fit_pairs` check reads it after the build and reports `skipped: no declared fits` when it is
-empty. Without hotend_fit installed, any use of `ctx.fit` is a `model_error`.
+has `clearance(fit_class, nominal)` and a list `declared_fits` that the feature cards append to.
+The `fit_pairs` check reads it after the build. It reports `skipped: no declared fits` only
+when the list is empty and no other result, such as an assembly measurement, applies.
+Without hotend_fit installed, any use of `ctx.fit` is a `model_error`.
 Fit classes: `press`, `snug`, `slide`, `loose`, `snap`, `thread_tap`, `thread_free`.
 
 The `fit_pairs` check verifies feature cards and separately measures explicit `ASSEMBLY` targets.
