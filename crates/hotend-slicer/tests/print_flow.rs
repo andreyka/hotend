@@ -996,10 +996,18 @@ async fn a_layout_in_which_nothing_fits_is_stored_and_says_why() {
         message.contains("nothing could be placed") && message.contains("`slab`"),
         "{message}"
     );
+    // A change of printer must not turn into a request to resize the design.
+    let next = refused["next_step"].as_str().unwrap();
     assert!(
-        refused["next_step"].as_str().unwrap().contains("smaller"),
+        next.contains("compatible printer") && next.contains("separate split copy"),
         "{refused}"
     );
+    assert!(!next.contains("smaller"), "{refused}");
+    let original = built.version.unwrap();
+    let after = core.project_get(&project.id, None).await.unwrap();
+    assert_eq!(after.project.current_version, Some(original.number));
+    assert_eq!(after.versions, [original]);
+    assert!(core.slice_get(&project.id, None).await.unwrap().is_none());
 }
 
 #[tokio::test]
