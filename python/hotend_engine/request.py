@@ -150,6 +150,8 @@ class CheckOptions(_Strict):
     # A write by the assistant: USE must be the use contract with at least one
     # characteristic, and everything the kind's card requires (`check_use_required`).
     require_use: bool = False
+    # A bounded measurement of starting solids, independent of printer checks.
+    inventory_bores: bool = False
 
 
 class Limits(_Open):

@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 
 from . import plate3mf
+from .mesh_nodes import has_flat_facets, shared_nodes, weld
 from .parts import NamedPart
 
 STEP_TIMESTAMP = "1970-01-01T00:00:00"
@@ -44,8 +45,7 @@ MAX_CHORD_ERROR_MM = 0.01
 LINEAR_DEFLECTION = 0.001
 ANGULAR_DEFLECTION = 0.1
 # The kernel repeats a vertex on every face that meets at it. Vertices that agree to this
-# many decimals of a millimetre are one vertex of a plate mesh (the same rounding the
-# viewing 3MF gets from build123d's Mesher), which makes the mesh one closed surface.
+# many decimals of a millimetre share an index in both kinds of 3MF file.
 WELD_DECIMALS = plate3mf.COORDINATE_DECIMALS
 
 
@@ -77,22 +77,65 @@ def write_step(parts: list[NamedPart], path: Path) -> None:
     path.write_bytes(buffer.getvalue())
 
 
+def _view_coordinates(vertices: np.ndarray, triangles: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """A translated part can lose a small feature in single precision. If needed, store
+    coordinates relative to a nearby integer origin and position it with the build item.
+    Only shorten coordinates. Never change the triangles to compensate for lost precision.
+    """
+    def usable(local: np.ndarray) -> bool:
+        # lib3mf stores float32 and prints six decimals with a float32 multiplication.
+        decimal = np.trunc(local * 1e6).astype(np.float64) / 1e6
+        return not (has_flat_facets(local, triangles) or has_flat_facets(decimal, triangles))
+
+    local = vertices.astype(np.float32)
+    if usable(local):
+        return local, np.zeros(3)
+    # For each axis, use the whole millimetre nearest the occupied interval on the
+    # origin side. Leave axes spanning zero alone to avoid magnifying rounding errors.
+    origin = np.trunc(np.clip(np.zeros(3), vertices.min(axis=0), vertices.max(axis=0)))
+    local = (vertices - origin).astype(np.float32)
+    if not np.any(origin) or not usable(local):
+        raise RuntimeError("3mf mesh has a zero area triangle at file precision")
+    return local, origin
+
+
+def _add_mesh(mesher: Any, part: NamedPart) -> None:
+    """Use exactly the plate tessellation, retaining lib3mf's geometry checks and colours."""
+    import lib3mf
+    from build123d import Color
+
+    vertices, triangles = print_mesh(part.shape)
+    vertices, origin = _view_coordinates(vertices, triangles)
+    mesh = mesher.model.AddMeshObject()
+    mesh.SetGeometry(
+        (lib3mf.Position * len(vertices)).from_buffer_copy(vertices),
+        (lib3mf.Triangle * len(triangles)).from_buffer_copy(triangles.astype(np.uint32)),
+    )
+    mesh.SetType(lib3mf.ObjectType.Model)
+    mesh.SetName(part.name)
+    colour = Color(part.color)
+    materials = mesher.model.AddBaseMaterialGroup()
+    index = materials.AddMaterial(str(colour), mesher.wrapper.FloatRGBAToColor(*tuple(colour)))
+    mesh.SetObjectLevelProperty(materials.GetResourceID(), index)
+    if not mesh.IsValid() or not mesh.IsManifoldAndOriented():
+        raise RuntimeError(f"3mf mesh of '{part.name}' is invalid")
+    mesher.model.AddBuildItem(mesh, mesher.wrapper.GetTranslationTransform(*origin))
+
+
 def write_3mf(parts: list[NamedPart], path: Path) -> list[str]:
     """Write one 3MF holding every part with its colour, for viewing. Returns the mesher's
     warnings as text. A file for the slicer is written by `write_plate_3mf` instead."""
     from build123d import Mesher
 
-    mesher = Mesher()
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        for part in parts:
-            mesher.add_shape(
-                _labelled(part), linear_deflection_for(part.shape), ANGULAR_DEFLECTION
-            )
     # lib3mf can leave LC_ALL set to C. The worker may still need to read
     # model code, dimensions and part labels in its original encoding.
     previous = locale.setlocale(locale.LC_ALL)
     try:
+        mesher = Mesher()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for part in parts:
+                _add_mesh(mesher, part)
         mesher.write(path)
     finally:
         if locale.setlocale(locale.LC_ALL) != previous:
@@ -101,15 +144,39 @@ def write_3mf(parts: list[NamedPart], path: Path) -> list[str]:
 
 
 def print_mesh(shape: Any) -> tuple[np.ndarray, np.ndarray]:
-    """The triangles a shape is printed from, at the printing tolerances: (vertices, an
-    (n, 3) array in millimetres; triangles, an (m, 3) array of vertex indices,
-    counter-clockwise seen from outside).
+    """The triangles both 3MF writers use, in millimetres, counter-clockwise from outside.
 
-    These are the triangles `write_3mf` gives the same shape: the same mesher settings, the
-    same merging of the vertices the faces share, and triangles that collapse to a line are
-    dropped. A face the kernel could not mesh is left out, which `write_plate_3mf` reports
-    as a surface that is not closed.
+    Relative meshing can miss a face on a solid with very different edge lengths. Give
+    OCCT one fresh attempt with a uniform absolute deflection inside the chord budget.
+    Never fill a hole or accept a missing face just because the other faces are closed.
     """
+    from build123d import GeomType
+
+    relative = linear_deflection_for(shape)
+    # Long parts force a very small relative deflection even on the short
+    # edges of blends. Refining doubly curved surfaces in both directions
+    # can exhaust the worker before OCCT returns a triangle count. Once
+    # refinement exceeds 10x, use the physical chord budget directly for
+    # these bodies. Keep the same angular bound and all readback checks.
+    ruled = (GeomType.PLANE, GeomType.CYLINDER, GeomType.CONE, GeomType.EXTRUSION)
+    if relative < LINEAR_DEFLECTION / 10 and any(f.geom_type not in ruled for f in shape.faces()):
+        mesh = _tessellate(shape, MAX_CHORD_ERROR_MM / 2, relative=False)
+        if mesh is None:
+            mesh = _tessellate(shape, MAX_CHORD_ERROR_MM, relative=False)
+    else:
+        mesh = _tessellate(shape, relative, relative=True)
+        if mesh is None:
+            mesh = _tessellate(shape, MAX_CHORD_ERROR_MM / 10, relative=False)
+    if mesh is None:
+        raise plate3mf.PlateFileError(
+            "the mesher could not form a closed surface without missing or flat triangles"
+        )
+    return mesh
+
+
+def _tessellate(
+    shape: Any, deflection: float, *, relative: bool
+) -> tuple[np.ndarray, np.ndarray] | None:
     from OCP.BRep import BRep_Tool
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.TopAbs import TopAbs_REVERSED
@@ -118,15 +185,17 @@ def print_mesh(shape: Any) -> tuple[np.ndarray, np.ndarray]:
     # The mesher keeps its triangles on the shape. A deep copy starts without any, so a
     # coarser mesh the viewer left behind is not reused and the caller's shape stays as it was.
     meshed = copy.deepcopy(shape)
-    BRepMesh_IncrementalMesh(meshed.wrapped, linear_deflection_for(shape), True,
-                             ANGULAR_DEFLECTION, True)
+    BRepMesh_IncrementalMesh(meshed.wrapped, deflection, relative, ANGULAR_DEFLECTION, True)
     location = TopLoc_Location()
     points: list[tuple[float, float, float]] = []
     corners: list[tuple[int, int, int]] = []
-    for face in meshed.faces():
+    face_starts: list[int] = []
+    surfaces = meshed.faces()
+    for face in surfaces:
         triangulation = BRep_Tool.Triangulation_s(face.wrapped, location)
-        if triangulation is None:
-            continue
+        if triangulation is None or not triangulation.NbTriangles():
+            return None
+        face_starts.append(len(corners))
         placement = location.Transformation()
         offset = len(points) - 1  # the kernel counts nodes from 1
         for index in range(1, triangulation.NbNodes() + 1):
@@ -139,19 +208,22 @@ def print_mesh(shape: Any) -> tuple[np.ndarray, np.ndarray]:
             corners.append((triangle.Value(a) + offset, triangle.Value(b) + offset,
                             triangle.Value(c) + offset))
     if not points or not corners:
-        return np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64)
-    # Adding 0.0 turns a minus zero into zero, so both are one vertex.
-    rounded = np.round(np.asarray(points, dtype=np.float64), WELD_DECIMALS) + 0.0
-    unique, first, inverse = np.unique(rounded, axis=0, return_index=True,
-                                       return_inverse=True)
-    # Vertices in the order they were first seen, not sorted by coordinate.
-    order = np.argsort(first, kind="stable")
-    rank = np.empty(len(order), dtype=np.int64)
-    rank[order] = np.arange(len(order))
-    triangles = rank[inverse.ravel()][np.asarray(corners, dtype=np.int64)]
-    distinct = ((triangles[:, 0] != triangles[:, 1]) & (triangles[:, 1] != triangles[:, 2])
-                & (triangles[:, 2] != triangles[:, 0]))
-    return unique[order], triangles[distinct]
+        return None
+    nodes = np.asarray(points, dtype=np.float64)
+    faces = np.asarray(corners, dtype=np.int64)
+    del points, corners
+    mesh = weld(nodes, faces, face_starts, WELD_DECIMALS)
+    if mesh is None:
+        return None
+    # A standalone sheet can still be exported to a plate with its open-surface warning.
+    if not plate3mf.closed_and_oriented(mesh[1]) and meshed.solids():
+        aligned = shared_nodes(surfaces, nodes)
+        if aligned is None:
+            return None
+        mesh = weld(aligned, faces, face_starts, WELD_DECIMALS)
+        if mesh is None or not plate3mf.closed_and_oriented(mesh[1]):
+            return None
+    return None if has_flat_facets(*mesh) else mesh
 
 
 def write_plate_3mf(pieces: Sequence[tuple[str, Any]], path: Path) -> list[str]:

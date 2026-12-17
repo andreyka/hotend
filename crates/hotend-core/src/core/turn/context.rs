@@ -74,7 +74,12 @@ impl Core {
                  Use this solid for local edits. Inspect the active code first and keep previous \
                  edits, unaffected geometry and placements. Keep the existing part names and \
                  return one named body per solid where possible. The original file stays local. \
-                 Inspect geometry with the model tools."
+                 Use measure with kind holes to locate current bores. Check both the \
+                 bore axis and the direction of spacing. For a straight bore with flat ends use \
+                 ctx.resize_bore(solid, center=(x,y,z), axis=(i,j,k), diameter=old, new_diameter=d) \
+                 on one solid, using its measured wall midpoint and diameter in mm. It returns \
+                 the edited solid. Verify the requested change and nearby features. If the \
+                 input already matches or contradicts the request, explain the measurement."
             ),
             None => user_text,
         };

@@ -14,6 +14,14 @@
       "top": "model.step"
     }
   },
+  "bore_inventory": [
+    {
+      "anything": [
+        1,
+        "two"
+      ]
+    }
+  ],
   "changes": [
     {
       "after": 1.5,

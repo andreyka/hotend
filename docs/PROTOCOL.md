@@ -298,6 +298,16 @@ Rules the engine enforces:
   before model execution. Independent builds and sweep samples cannot change one
   another's starting shape. Only closed solids are supported, without the source
   application's assembly hierarchy, appearance or feature history.
+- `ctx.resize_bore(solid, center=(x, y, z), axis=(i, j, k), diameter=old, new_diameter=d)`
+  returns one edited build123d Solid. Select a single body and use the current wall
+  midpoint, direction and diameter from `measure` with kind `holes`. The midpoint is
+  distinct from the entry point. This changes only a continuous cylindrical span
+  between flat faces. It supports through bores, flat-bottomed pockets and individual
+  counterbore steps. It checks the new wall, both lands and the expected volume
+  change. Separate coaxial spans of the same diameter need an explicit edit.
+  Interrupted, tapered, ambiguous, already matching or unsupported spans
+  raise an error. Preserve previous edits and other solids in the returned model.
+  Recheck the requested dimensions, nearby features and any mating parts separately.
 - `ctx.references` are the real things the request lists (`context.references`, section 3.2),
   by name: `ctx.references["part"]` is a `hotend_fit.reference.Reference` with exact
   measures (`size`, `bbox`, `volume`, `hull_volume`), `hull()`, `section(height)`,
@@ -525,8 +535,7 @@ process and the worker read the file before any script code runs; the worker ver
 own copy. `outputs.ghosts` (default true) shows placed references in mesh.json and the views
 (section 3.4).
 
-Three more options of `checks`, all off by default so that a request that does not name them
-gets the results it always got:
+These additional `checks` options preserve existing behavior when omitted.
 - `orientation`: `as_modelled` (default) or `prepared`. With `prepared`, `overhangs` and
   `bed_contact` judge every part in the orientation print preparation chooses for it (section
   3.5, with the model's `PRINT` and the main nozzle's reach), and `data.orientation` holds
@@ -539,6 +548,12 @@ gets the results it always got:
   and add `questions` to the result. `checks.only` may name `contract` instead.
 - `undeclared_joints`: look for joints made without a feature card (`fit_pairs` results with
   `data.kind` = `undeclared`, section 4.4).
+- `inventory_bores` enables a partial `bore_inventory` on the initial STEP import.
+  Each entry has the generated part name, the first page of measured `holes` and
+  `more_holes`. Up to eight single-solid parts and 800 faces are scanned in total.
+  Failed measurements and empty pages are omitted. Missing entries give no evidence
+  about a part's holes. The original measurements are shared with the designer and
+  reviewer. Use `measure` for other parts, further pages and the current version.
 - `require_use`: the build is of a script the assistant just wrote. Its `USE` must be the use
   contract with at least one characteristic, and a kind with a card must declare all the
   card requires (section 4.1, "The use contract"); otherwise a `model_error` of type
@@ -600,7 +615,9 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
     A through hole must clear its full radius along its axis across the part. Two coaxial
     pockets separated by material are measured separately. After these checks
     pass, the kernel subtracts the solid models in both directions to detect displaced material
-    even when the volumes agree. A pass requires both cuts to leave no solid.
+    even when the volumes agree. The cuts share one non-destructive intersection.
+    A pass requires two valid results with no solid remaining. An invalid remainder
+    leaves the comparison unverified and blocks handoff.
   - The viewing 3MF must use millimetres and contain one uniquely named mesh per part.
     It checks the box and volume within meshing tolerances, rejects zero-area facets and
     checks that every edge occurs once in each direction. The indexed triangles and vertex
@@ -892,6 +909,15 @@ and `turned` are those of the part as modelled) and, with `prepared`, `orientati
 `export/model.3mf` and `export/<part>.stl` are meshed so that no curve of a part deviates from
 the exact surface by more than 0.01 mm, whatever its radius (a round hole comes out at most
 0.005 mm tight per side at the middle of a facet).
+
+Viewing and plate 3MF exports use the same triangle generator. It tries a fresh mesh
+once if a face is missing, a triangle is flat or a solid is open. On large parts with
+curved patches, the generator can use the chord budget directly to limit excessive
+sampling along short edges. Two faces may share a node only on matching samples
+of the same CAD edge when repairing an open seam. The maximum movement for that
+repair is 0.00001 mm. Every CAD face must retain at least one triangle. For offset
+parts, the viewer file can use local coordinates with a build-item translation to
+avoid loss of precision. A collapsed triangle at file precision still stops export.
 
 ### 3.4 mesh.json
 
@@ -5108,6 +5134,14 @@ A message without a cycle returns `not_started`. Scripted chat cannot enable rev
   `gateway::tools::FIX_TOOLS`: none that slices, proposes a print or uses the network. A
   question about what the maker wants (kind `goal`) is never in it: it goes to the maker. A
   doubt raised again after the designer answered it goes to the maker too.
+- **Repeated corrections.** After checking a correction for regressions, Hotend stops
+  with `same_shape` if the stored bodies and part names match a version already reviewed
+  in this cycle byte for byte, and the reviewer, model and review input still match.
+  The comparison ignores the version number and earlier conversation between the
+  reviewer and designer. It includes the maker's goal, eligible references and current
+  evidence. A return to an earlier design after an intervening change brings its
+  unresolved doubts back into the summary. The skipped review creates no review record
+  or usage charge. New messages and manual reviews never reuse the cycle's results.
 - **End**, with a code and one sentence: `nothing_more`, `ask_maker`, `report_only` (no rounds
   allowed), `explained` (the designer changed nothing and said why), `same_shape`, `same_doubt`,
   `round_limit`, `worse`, `stopped`, `closed`, `changed` (the maker changed the design

@@ -106,6 +106,8 @@ pub enum End {
     Explained,
     /// The designer made a version of the same shape.
     SameShape,
+    /// A correction returned to an earlier reviewed shape and evidence in this cycle.
+    Returned(u32),
     /// The reviewer raised only doubts again that the designer had answered.
     SameDoubt,
     /// All rounds the maker allows were used.
@@ -152,7 +154,7 @@ impl End {
             Self::AskMaker => "ask_maker",
             Self::ReportOnly => "report_only",
             Self::Explained => "explained",
-            Self::SameShape => "same_shape",
+            Self::SameShape | Self::Returned(_) => "same_shape",
             Self::SameDoubt => "same_doubt",
             Self::RoundLimit(_) => "round_limit",
             Self::Worse { .. } => "worse",
@@ -184,6 +186,9 @@ impl End {
             Self::SameShape => "The designer's new version has the same shape, so the reviewer \
                                 stopped."
                 .to_owned(),
+            Self::Returned(version) => format!(
+                "The correction returned to the shape and evidence of version {version}, so the reviewer stopped without another request."
+            ),
             Self::SameDoubt => {
                 "The reviewer raised the same doubt again. You decide about it.".to_owned()
             }
@@ -484,6 +489,14 @@ pub(crate) fn lost_evidence(
                 })
         });
         let Some(i) = matched else {
+            // Hotend runs export verification outside the model. A missing
+            // report gives no evidence that the designer removed a check.
+            if old.id == crate::modeling::readback::CHECK_ID {
+                return lost(
+                    &old.id,
+                    "Hotend could not confirm that the corrected STEP and 3MF files match the design.",
+                );
+            }
             let name = old.data["requirement"]
                 .as_str()
                 .or_else(|| old.data["law"].as_str())

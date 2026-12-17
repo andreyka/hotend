@@ -37,7 +37,7 @@ from hotend_engine.parts import (
     select_parts,
     summarize,
 )
-from hotend_engine.render import VIEWS, render_view
+from hotend_engine.render import VIEWS, _fmt, render_view
 from hotend_engine.request import Material
 from hotend_engine.tessellate import tessellate
 
@@ -325,6 +325,14 @@ def _is_colour(pixels: np.ndarray, colour: str) -> np.ndarray:
     scale = pixels.max(axis=2, keepdims=True) / rgb.max()
     return (np.abs(pixels - rgb * scale).max(axis=2) < 30) & (pixels.max(axis=2) > 60) & (
         np.ptp(pixels, axis=2) > 40)
+
+
+@pytest.mark.parametrize(("size", "expected"), [
+    (0.35, "0.35"), (0.025, "0.025"), (0.0001, "<0.001"), (15.0, "15.0"),
+    (2.540000001, "2.54"), (1200, "1200"), (1000.05, "1000.05"),
+])
+def test_view_dimensions_keep_thin_wall_and_clearance_precision(size, expected):
+    assert _fmt(size) == expected
 
 
 def test_every_view_renders_deterministically(tessellation):

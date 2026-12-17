@@ -253,7 +253,12 @@ def _hex_rgb(color: str) -> tuple[int, int, int]:
 
 
 def _fmt(value: float) -> str:
-    return f"{value:.1f}" if value < 1000 else f"{value:.0f}"
+    # Preserve small features down to a micron without displaying floating
+    # point noise on integer dimensions. Never label a thin part as zero.
+    if 0 < value < 0.001:
+        return "<0.001"
+    text = f"{value:.3f}".rstrip("0").rstrip(".")
+    return text + ".0" if "." not in text and value < 1000 else text
 
 
 def render_view(

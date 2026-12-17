@@ -112,6 +112,11 @@ fn corrections_keep_targets_passes_and_saved_dimensions() {
         check("fit_pairs", None, "pass"),
     ];
     assert_eq!(regression(&baseline, &baseline), None);
+    let mut unverified = baseline.clone();
+    unverified.checks.retain(|c| c.id != "exported_files");
+    let (id, message) = regression(&baseline, &unverified).unwrap();
+    assert_eq!(id, "exported_files");
+    assert!(message.contains("could not confirm") && message.contains("STEP and 3MF"));
     for i in 0..baseline.checks.len() {
         let mut changed = baseline.clone();
         changed.checks.remove(i);

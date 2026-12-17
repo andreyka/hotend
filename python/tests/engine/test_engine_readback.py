@@ -224,6 +224,101 @@ def test_equal_volume_shifted_slot_is_found_in_each_file(tmp_path, changed):
     assert row(left, step, mesh).data["differences"] == expected
 
 
+@pytest.mark.parametrize("extra_in_file", [False, True])
+def test_even_a_one_sided_step_difference_below_the_volume_tolerance_is_found(
+        tmp_path, extra_in_file):
+    full = Box(20, 20, 10)
+    # A small square recess changes neither the outer box nor the round holes.
+    recessed = full - Pos(3, 2, 5) * Box(0.1, 0.1, 0.2)
+    assert 0 < full.volume - recessed.volume < 0.01
+    design, saved = (recessed, full) if extra_in_file else (full, recessed)
+    path = tmp_path / "a.step"
+    write_step([part("plate", saved)], path)
+    report = readback.check_step([part("plate", design)], path)
+    assert report["differences"] == [
+        "STEP: 'plate' has material in different places than the design"]
+
+
+def test_matching_step_cuts_share_one_non_destructive_intersection(tmp_path, monkeypatch):
+    from OCP import BOPAlgo
+
+    intersections, cuts = [], []
+
+    class Intersections(BOPAlgo.BOPAlgo_PaveFiller):
+        def Perform(self):
+            assert self.NonDestructive()
+            intersections.append(self)
+            super().Perform()
+
+    class Cut(BOPAlgo.BOPAlgo_BOP):
+        def PerformWithFiller(self, filler):
+            cuts.append((self.Operation(), filler))
+            super().PerformWithFiller(filler)
+
+    monkeypatch.setattr(BOPAlgo, "BOPAlgo_PaveFiller", Intersections)
+    monkeypatch.setattr(BOPAlgo, "BOPAlgo_BOP", Cut)
+    result = read_back([plate()], tmp_path)
+    assert result.status == "pass"
+    (shared,) = intersections
+    assert cuts == [(BOPAlgo.BOPAlgo_CUT, shared), (BOPAlgo.BOPAlgo_CUT21, shared)]
+
+
+@pytest.mark.parametrize("failure", ["intersection", "reverse_cut", "null", "shell", "solid"])
+def test_failed_or_invalid_step_boolean_leaves_the_file_unverified(tmp_path, monkeypatch, failure):
+    from OCP import BOPAlgo
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Shape, TopoDS_Shell, TopoDS_Solid
+
+    class Intersections(BOPAlgo.BOPAlgo_PaveFiller):
+        def HasErrors(self):
+            return failure == "intersection" or super().HasErrors()
+
+    class Cut(BOPAlgo.BOPAlgo_BOP):
+        def HasErrors(self):
+            if failure == "reverse_cut" and self.Operation() == BOPAlgo.BOPAlgo_CUT21:
+                return True
+            return super().HasErrors()
+
+        def Shape(self):
+            if failure == "null":
+                return TopoDS_Shape()
+            if failure in ("shell", "solid"):
+                builder, shell = BRep_Builder(), TopoDS_Shell()
+                builder.MakeShell(shell)
+                if failure == "shell":
+                    return shell
+                solid = TopoDS_Solid()
+                builder.MakeSolid(solid)
+                builder.Add(solid, shell)
+                return solid
+            return super().Shape()
+
+    monkeypatch.setattr(BOPAlgo, "BOPAlgo_PaveFiller", Intersections)
+    monkeypatch.setattr(BOPAlgo, "BOPAlgo_BOP", Cut)
+    result = read_back([plate()], tmp_path)
+    assert result.status == "fail"
+    assert result.data["could_not_run"] is True
+    assert result.data["formats"] == {"step": "unverified", "threemf": "pass"}
+    assert result.data["differences"] == ["STEP: geometry could not be checked"]
+
+
+def test_a_proven_step_difference_does_not_depend_on_the_other_cut(tmp_path, monkeypatch):
+    from OCP import BOPAlgo
+
+    class Cut(BOPAlgo.BOPAlgo_BOP):
+        def PerformWithFiller(self, filler):
+            assert self.Operation() == BOPAlgo.BOPAlgo_CUT
+            super().PerformWithFiller(filler)
+
+    monkeypatch.setattr(BOPAlgo, "BOPAlgo_BOP", Cut)
+    design = [part("plate", Box(20, 20, 10))]
+    changed = [part("plate", Box(20, 20, 10) - Pos(3, 2, 5) * Box(0.1, 0.1, 0.2))]
+    step, mesh = files(tmp_path, design)
+    write_step(changed, step)
+    result = row(design, step, mesh)
+    assert result.data["formats"] == {"step": "fail", "threemf": "pass"}
+
+
 def test_blind_and_through_bores_cannot_trade_places(tmp_path):
     def drilled(x):
         plate = Box(20, 20, 10) - Pos(x, 0, 0) * Cylinder(2, 10)

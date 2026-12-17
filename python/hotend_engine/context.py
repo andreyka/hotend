@@ -82,6 +82,19 @@ class BuildContext:
                              "ctx.source_step().")
         return fresh_shape(self._source_brep)
 
+    @staticmethod
+    def resize_bore(solid: Any, *, center: tuple[float, float, float],
+                    axis: tuple[float, float, float], diameter: float, new_diameter: float) -> Any:
+        """Resize one complete straight bore in a Solid. Dimensions are in mm.
+
+        Pick the midpoint of the cylindrical wall, its axis and its current
+        diameter from measure(kind="holes"). Retain the returned Solid.
+        """
+        from .bore_edit import resize_bore
+
+        return resize_bore(solid, center=center, axis=axis, diameter=diameter,
+                           new_diameter=new_diameter)
+
     def split_for_print(
         self, *, planning_nozzle: tuple[float, float, float, float] | None = None,
     ) -> dict[str, Any]:

@@ -582,7 +582,12 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
         except ModelError as exc:
             result["status"], result["error"] = "model_error", exc.to_json()
             return result
-    result["parts"] = [summarize(part, request.context.material) for part in parts]
+    summaries = [summarize(part, request.context.material) for part in parts]
+    result["parts"] = summaries
+    if request.checks.inventory_bores:
+        from .measure import bore_inventory
+
+        result["bore_inventory"] = bore_inventory(parts, summaries)
     # Present only when the request lists references or the model used a component, so a
     # build without them answers exactly as before.
     references, components = _references_report(ctx)

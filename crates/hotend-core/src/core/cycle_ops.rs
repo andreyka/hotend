@@ -402,20 +402,27 @@ impl Core {
         // Doubts about the version the chat has are still open; those the designer answered in
         // a version nobody looked at since are told apart, and so are those about a version the
         // maker changed since.
-        if summary.to == state.reviewed {
+        let evidence = if summary.to == state.reviewed {
             summary.open = lines;
-            if let Some(detail) = reviewed {
-                summary.open.extend(
-                    review::evidence_limits(&detail.result)
-                        .into_iter()
-                        .map(|line| format!("Hotend check: {line}")),
-                );
-            }
+            reviewed.as_ref().map(|detail| &detail.result)
         } else {
-            if matches!(end, End::Changed) || self.touched(&new) {
-                summary.before_change = Some(state.reviewed);
-            }
             summary.answered = lines;
+            if matches!(end, End::Changed) || self.touched(&new) {
+                summary.open.clear();
+                summary.before_change = Some(state.reviewed);
+                None
+            } else if matches!(end, End::Returned(_)) {
+                Some(&state.baseline)
+            } else {
+                None
+            }
+        };
+        if let Some(result) = evidence {
+            summary.open.extend(
+                review::evidence_limits(result)
+                    .into_iter()
+                    .map(|line| format!("Hotend check: {line}")),
+            );
         }
         summary.questions = state.questions.iter().map(cycle::question_line).collect();
         summary.cents = inner
@@ -515,6 +522,8 @@ impl Core {
                 .min(crate::settings::MAX_FIX_ROUNDS),
             Err(_) => 0,
         };
+        // Only successful reviews that triggered a correction, at most MAX_FIX_ROUNDS.
+        let mut previous = Vec::new();
         let mut round = 1;
         loop {
             // ---- the reviewer looks -------------------------------------------------------
@@ -647,8 +656,21 @@ impl Core {
             if let Some(end) = self.keep_or_drop(new, state, current, deadline).await {
                 return end;
             }
-            if inner.modeler.same_shape(&new.project_id, before, current) {
-                return End::SameShape;
+            previous.push(record);
+            if let Some(old) = self.repeated_review(&new.project_id, current, &previous) {
+                if old.version == before {
+                    return End::SameShape;
+                }
+                // A → B → A. Keep B's answered doubts distinct from A's
+                // still-open ones. Questions have already gone to the maker.
+                let brief = state.baseline.use_brief.as_deref();
+                state.summary.open = old
+                    .findings
+                    .iter()
+                    .filter(|finding| !finding.is_goal())
+                    .map(|finding| review::finding_line(finding, brief))
+                    .collect();
+                return End::Returned(old.version);
             }
             state.earlier.push(EarlierRound {
                 findings: fix,

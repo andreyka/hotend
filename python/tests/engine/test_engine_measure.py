@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from build123d import Align, Box, Cone, Cylinder, Pos, Sphere, fillet
 
-from hotend_engine.measure import run_queries
+from hotend_engine.measure import bore_inventory, run_queries
 from hotend_engine.parts import NamedPart
 from hotend_engine.tessellate import _transform, mesh_edges, tessellate
 
@@ -157,6 +157,34 @@ def test_holes_are_measured_in_one_part_even_when_assembled():
         {"center": [-9, 3, 3], "axis": [0, 0, 1], "diameter": 6, "length": 4, "through": False},
     ]
     assert solid["ok"] and solid["holes"] == []
+
+
+def test_initial_inventory_bounds_work_and_omits_failed_scans(monkeypatch):
+    from hotend_engine import readback
+
+    plate = Box(20, 20, 4) - Pos(5, -2, 0) * Cylinder(2, 6)
+    parts = [part(plate, str(i)) for i in range(12)]
+    summaries = [{"name": p.name, "faces": 7, "solids": 1} for p in parts]
+    summaries[0]["faces"] = 801
+    summaries[1]["solids"] = 2
+    original = readback.holes
+    calls = []
+
+    def scan(shape):
+        calls.append(shape)
+        if len(calls) == 1:
+            raise RuntimeError("inconclusive")
+        return original(shape)
+
+    monkeypatch.setattr(readback, "holes", scan)
+    result = bore_inventory(parts, summaries)
+    assert len(calls) == 8
+    assert [r["name"] for r in result] == [str(i) for i in range(3, 10)]
+    assert result[0]["holes"][0]["center"] == [5, -2, 0]
+    assert result[0]["more_holes"] == 0
+    summaries[2]["faces"] = 799
+    result = bore_inventory(parts, summaries)
+    assert [r["name"] for r in result] == ["2"]
 
 
 def test_hole_pages_are_bounded_and_share_a_scan_only_within_one_request(monkeypatch):

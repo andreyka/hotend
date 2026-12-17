@@ -264,7 +264,7 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Which checks a build runs. The three options the engine has off by default are left out
+/// Which checks a build runs. The options the engine has off by default are left out
 /// of the request when they are off, so such a request is the same as before they existed.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CheckOptions {
@@ -286,6 +286,9 @@ pub struct CheckOptions {
     /// one characteristic and everything its kind's card requires.
     #[serde(skip_serializing_if = "is_false")]
     pub require_use: bool,
+    /// Include a bounded measurement of bores in an imported starting solid.
+    #[serde(skip_serializing_if = "is_false")]
+    pub inventory_bores: bool,
 }
 
 impl Default for CheckOptions {
@@ -300,6 +303,7 @@ impl Default for CheckOptions {
             contract: false,
             undeclared_joints: false,
             require_use: false,
+            inventory_bores: false,
         }
     }
 }

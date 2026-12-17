@@ -217,6 +217,25 @@ def _section(parts: dict[str, NamedPart], query: dict) -> dict:
     return {"plane": name, "offset": float(offset), "area": round(total, 6), "parts": rows}
 
 
+def bore_inventory(parts: list[NamedPart], summaries: list[dict]) -> list[dict]:
+    """Preview the first page of holes in each of a few imported solids.
+
+    Bound automatic work on large assemblies. The interactive measure tool
+    can inspect other bodies and later pages. Failed scans are inconclusive.
+    """
+    queries = []
+    budget = 800
+    for summary in summaries:
+        if summary["solids"] != 1 or summary["faces"] > budget:
+            continue
+        queries.append({"kind": "holes", "part": summary["name"]})
+        budget -= summary["faces"]
+        if len(queries) == 8:
+            break
+    return [{"name": row["part"], "holes": row["holes"], "more_holes": row["more_holes"]}
+            for row in run_queries(parts, tuple(queries)) if row["ok"] and row["holes"]]
+
+
 def run_queries(parts: list[NamedPart], queries: tuple[dict, ...]) -> list[dict]:
     """Answer each query; results are in the order of the queries."""
     by_name = {part.name: part for part in parts}

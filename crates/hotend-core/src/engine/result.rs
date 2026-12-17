@@ -766,6 +766,9 @@ pub struct EngineResult {
     pub param_specs: BTreeMap<String, ParamSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartSummary>,
+    /// Optional measurements from the imported B-rep, independent of export checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bore_inventory: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<CheckResult>,
     // build, export, views
@@ -1103,6 +1106,9 @@ impl EngineResult {
             return invalid("an STL artefact names an invalid part");
         }
 
+        if self.bore_inventory.len() > 8 || self.bore_inventory.iter().any(|r| !r.is_object()) {
+            return invalid("bore inventory is out of bounds");
+        }
         if self.results.len() > MAX_RESULTS || self.results.iter().any(|r| !r.is_object()) {
             return invalid("measure results are out of bounds");
         }

@@ -118,18 +118,91 @@ impl Core {
         let stored = review::stored(&self.inner.store, project_id, version)
             .ok()
             .flatten()?;
+        let settings = self.inner.modeler.settings().ok()?;
+        let (text, refs) = self.saved_review_input(
+            project_id,
+            version,
+            result,
+            proven,
+            &settings,
+            references::Budget::stored(&stored.views),
+        )?;
+        review::shown(
+            &stored,
+            &refs.hash(review::input_hash(project_id, version, result, &text)),
+        )
+        .then(|| DesignReview::of(&stored, result.use_brief.as_deref()))
+    }
+
+    /// Detect a correction that returned to a design this cycle already reviewed.
+    /// The geometry must match byte for byte *and* the reviewer's evidence must match.
+    /// A new maker message or a manual review never consults this history.
+    pub(super) fn repeated_review<'a>(
+        &self,
+        project_id: &str,
+        version: u32,
+        previous: &'a [ReviewRecord],
+    ) -> Option<&'a ReviewRecord> {
+        let settings = self.inner.modeler.settings().ok()?;
+        let provider = review::reviewer(&settings).filter(|_| settings.review.on())?;
+        let detail = self
+            .inner
+            .modeler
+            .version_detail(project_id, version)
+            .ok()?;
+        if detail.files.as_ref()?.status != crate::engine::CheckStatus::Pass {
+            return None;
+        }
+        let (text, refs) = self.saved_review_input(
+            project_id,
+            version,
+            &detail.result,
+            &detail.proven,
+            &settings,
+            // Check every eligible reference. If a previous request left one out
+            // for lack of room, err on the side of a fresh review.
+            references::Budget::remaining(usize::MAX, &[]),
+        )?;
+        previous.iter().rev().find(|old| {
+            if old.outcome != "ok"
+                || old.dropped != 0
+                || old.provider != provider.kind.as_str()
+                || old.model != provider.model
+            {
+                return false;
+            }
+            // Normalize only the version number for this comparison. The stored
+            // hash and the display of a review remain bound to its actual version.
+            let hash = review::input_hash(project_id, old.version, &detail.result, &text);
+            review::shown(old, &refs.hash(hash))
+                && self
+                    .inner
+                    .modeler
+                    .same_shape(project_id, old.version, version)
+        })
+    }
+
+    /// Rebuild the version's own review input, without any earlier rounds.
+    fn saved_review_input(
+        &self,
+        project_id: &str,
+        version: u32,
+        result: &EngineResult,
+        proven: &[crate::outcomes::ProvenGuess],
+        settings: &Settings,
+        budget: references::Budget,
+    ) -> Option<(String, references::References)> {
         let built = self.inner.store.version(project_id, version).ok()?;
         let entries = self.inner.store.asked_entries(project_id, version).ok()?;
         let mut goal = review::maker_goal(&entries, built.created_at_ms);
         let chat_id = self.inner.store.version_chat(project_id, version).ok()?;
-        let settings = self.inner.modeler.settings().ok()?;
         let refs = references::load(
             &self.inner.data,
             project_id,
             &chat_id,
-            &settings,
+            settings,
             &mut goal,
-            references::Budget::stored(&stored.views),
+            budget,
         );
         let printed = self.inner.modeler.printed_of(project_id, version, result);
         let files = self.inner.modeler.files_of(project_id, version);
@@ -144,11 +217,7 @@ impl Core {
             &samples,
             source.as_deref(),
         );
-        review::shown(
-            &stored,
-            &refs.hash(review::input_hash(project_id, version, result, &text)),
-        )
-        .then(|| DesignReview::of(&stored, result.use_brief.as_deref()))
+        Some((text, refs))
     }
 
     /// `review_run`: a design review of version `version` of a project (the one the print job

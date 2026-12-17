@@ -661,7 +661,9 @@ pub(crate) fn input_for_project(
     let mut bores = String::new();
     if let Some(row) = files {
         files_text(&mut measured, row);
-        bore_positions(&mut bores, row);
+        if let Some(parts) = row.data["step"].as_array() {
+            bore_positions(&mut bores, parts);
+        }
     }
     // Device/process limits belong to print preparation. Keep explicit
     // maker requirements (contract rows) even when they concern printing.
@@ -800,15 +802,10 @@ fn xyz(vector: &Value) -> Option<String> {
 
 /// Keep each bore in its measured position. Earlier files only have the closest
 /// point on an infinite axis (`at`), which cannot locate a blind bore along it.
-fn bore_positions(out: &mut String, row: &CheckResult) {
+pub(crate) fn bore_positions(out: &mut String, parts: &[Value]) {
     let mut shown = 0;
     let mut total = 0_u64;
-    for part in row.data["step"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(FILE_PARTS)
-    {
+    for part in parts.iter().take(FILE_PARTS) {
         let holes = part["holes"]
             .as_array()
             .map(Vec::as_slice)

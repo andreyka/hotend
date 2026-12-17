@@ -278,6 +278,7 @@ impl Modeler {
             context,
             checks: CheckOptions {
                 verify_determinism: is_split,
+                inventory_bores: !is_split,
                 min_wall: crate::profiles::wall_limit(&settings),
                 ..CheckOptions::product()
             },
@@ -410,7 +411,7 @@ impl Modeler {
         }
         let volume: f64 = result.parts.iter().map(|p| p.volume).sum();
         let xyz = |[x, y, z]: [f64; 3]| format!("({x:.4}, {y:.4}, {z:.4})");
-        Ok(Some(format!(
+        let mut summary = format!(
             "{kind} Solid count {}, XYZ min {} and max {} mm, total volume {volume:.4} mm³.",
             result
                 .parts
@@ -419,7 +420,20 @@ impl Modeler {
                 .sum::<u64>(),
             xyz(min),
             xyz(max)
-        )))
+        );
+        // A print variant's first version is the split model, not the master.
+        if first.version.origin == "import_step" {
+            let mut spans = String::new();
+            crate::review::bore_positions(&mut spans, &result.bore_inventory);
+            if !spans.is_empty() {
+                summary.push_str("\nOriginal ");
+                summary.push_str(spans.trim_end());
+                summary.push_str(
+                    "\nThis list can be partial. Measure the active part before editing.",
+                );
+            }
+        }
+        Ok(Some(summary))
     }
 }
 
@@ -503,6 +517,7 @@ def build(p,ctx):
         assert!(core.project_has_source_step(&copy.id).await.unwrap());
         let first = core.version_get(&copy.id, 1).await.unwrap();
         assert_eq!(first.version.origin, "print_variant");
+        assert!(first.result.bore_inventory.is_empty());
         let design: serde_json::Value =
             serde_json::from_slice(&fs::read(first.dir.join("design.json")).unwrap()).unwrap();
         assert_eq!(design["manufacturing_copy"]["master_project"], original);
@@ -567,10 +582,11 @@ def build(p,ctx):
         .await
         .unwrap();
         let original = core.project_create("Assembly fixture").await.unwrap().id;
-        let model = r#"from build123d import Box, Pos
+        let model = r#"from build123d import Box, Cylinder, Pos
 PARAMS = {}
 def build(p,ctx):
-    return {"beam": Box(900, 10, 10), "post": Pos(600, 0, 0) * Box(258, 5, 5)}
+    beam = Box(900, 10, 10) - Pos(-111.5, 0, 0) * Cylinder(2, 12)
+    return {"beam": beam, "post": Pos(600, 0, 0) * Box(258, 5, 5)}
 "#;
         let built = core
             .model_build(&original, None, model, Default::default(), "Assembly")
@@ -591,7 +607,14 @@ def build(p,ctx):
         assert_eq!(first.result.parts.len(), 2);
         assert_eq!(first.result.parts[0].name, "source_1");
         assert_eq!(first.result.parts[1].name, "source_2");
-        assert!((first.result.parts.iter().map(|p| p.volume).sum::<f64>() - 96450.).abs() < 1e-4);
+        let volume = 96450. - 40. * std::f64::consts::PI;
+        assert!((first.result.parts.iter().map(|p| p.volume).sum::<f64>() - volume).abs() < 1e-4);
+        let mut text = String::new();
+        crate::review::bore_positions(&mut text, &first.result.bore_inventory);
+        assert!(
+            text.contains("diameter 4 through, center (-111.5, 0, 0), axis (0, 0, 1), length 10"),
+            "{text}"
+        );
         // The 258 mm post fits the main nozzle only when turned upright.
         // The shorter auxiliary reach still warrants a warning.
         // Import and a later check of the same source must agree on its orientation.

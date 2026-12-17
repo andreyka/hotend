@@ -544,6 +544,134 @@ async fn rounds_words_and_the_same_shape_end_a_cycle() {
 }
 
 #[tokio::test]
+async fn a_correction_loop_keeps_the_original_doubts_without_a_third_review() {
+    let Some(mut fx) = fixture("a_correction_loop", |_| {}).await else {
+        return;
+    };
+    designs(&fx.upstream, "toolu_1", &plate("4"), "A plate.");
+    reviews(
+        &fx.upstream,
+        &[
+            ("risk", "Too thin", None),
+            ("goal", "What is the load?", None),
+        ],
+    );
+    designs(&fx.upstream, "toolu_2", &plate("5"), "Thicker.");
+    reviews(&fx.upstream, &[("risk", "Too heavy", None)]);
+    designs(
+        &fx.upstream,
+        "toolu_3",
+        &format!("# revised\n{}", plate("4")),
+        "Lighter.",
+    );
+    fx.maker_says("a plate").await;
+    let summary = fx.end().await;
+    assert_eq!(summary.end, "same_shape", "{summary:?}");
+    assert!(summary.sentence.contains("version 1"));
+    assert_eq!((summary.to, fx.current()), (3, 3));
+    assert_eq!((summary.reviews, summary.fixes, summary.found), (2, 2, 2));
+    assert_eq!((summary.input_tokens, summary.output_tokens), (6_000, 600));
+    assert_eq!(summary.open.len(), 1);
+    assert!(summary.open[0].contains("Too thin"));
+    assert_eq!(summary.answered.len(), 1);
+    assert!(summary.answered[0].contains("Too heavy"));
+    assert_eq!(summary.questions, ["\"What is the load?\""]);
+    assert_eq!(fx.requests().len(), 8);
+    assert!(
+        crate::review::stored(&fx.store(), &fx.project, 3)
+            .unwrap()
+            .is_none()
+    );
+    let starts = fx
+        .store()
+        .audit_times(crate::review::START_KIND, 0)
+        .unwrap();
+    assert_eq!(starts.len(), 2);
+
+    // A manual review of exactly this version is always a real request.
+    reviews(&fx.upstream, &[]);
+    fx.core
+        .review_run(&fx.project, 3, &crate::util::new_id())
+        .await
+        .unwrap();
+    assert_eq!(fx.requests().len(), 9);
+    assert!(
+        crate::review::stored(&fx.store(), &fx.project, 3)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn changing_the_slider_range_needs_review_even_with_the_same_shape() {
+    let Some(mut fx) = fixture("same_shape_new_evidence", |_| {}).await else {
+        return;
+    };
+    designs(&fx.upstream, "toolu_1", &plate("4"), "A plate.");
+    reviews(
+        &fx.upstream,
+        &[("risk", "Maximum height is too high", None)],
+    );
+    let narrower = plate("4").replace("60.0", "40.0");
+    designs(&fx.upstream, "toolu_2", &narrower, "Limited the range.");
+    reviews(&fx.upstream, &[]);
+    fx.maker_says("a plate").await;
+    let summary = fx.end().await;
+    assert_eq!(summary.end, "nothing_more", "{summary:?}");
+    assert_eq!((summary.reviews, summary.fixes), (2, 1));
+    let sent = fx.requests();
+    assert_eq!(sent.len(), 6);
+    assert!(sent[2].to_string().contains("max 60]"));
+    assert!(sent[5].to_string().contains("max 40]"));
+
+    // Even the same output gets a first review in the next maker message.
+    designs(
+        &fx.upstream,
+        "toolu_3",
+        &format!("# again\n{narrower}"),
+        "Again.",
+    );
+    reviews(&fx.upstream, &[]);
+    fx.maker_says("rebuild the same design").await;
+    assert_eq!(fx.end().await.reviews, 1);
+    assert_eq!(fx.requests().len(), 9);
+}
+
+/// Moving an off-centre square opening changes neither the extents and volume
+/// nor the round bore measurements. The reviewer's text alone cannot detect it.
+#[tokio::test]
+async fn identical_review_text_never_hides_a_different_body() {
+    let Some(mut fx) = fixture("identical_review_text", |_| {}).await else {
+        return;
+    };
+    let slot = |x: i32| {
+        plate("4").replace(
+            "Align.MIN))}",
+            &format!("Align.MIN)) - Pos({x}, 0, 2) * Box(5, 5, 10)}}"),
+        )
+    };
+    designs(&fx.upstream, "toolu_1", &slot(-8), "A slotted plate.");
+    reviews(
+        &fx.upstream,
+        &[("risk", "The opening is on the wrong side", None)],
+    );
+    designs(&fx.upstream, "toolu_2", &slot(8), "Moved the opening.");
+    reviews(&fx.upstream, &[]);
+    fx.maker_says("a plate with a square opening").await;
+    let summary = fx.end().await;
+    assert_eq!(summary.end, "nothing_more", "{summary:?}");
+    assert_eq!((summary.reviews, summary.fixes), (2, 1));
+    let sent = fx.requests();
+    let input = |i: usize| {
+        sent[i]["messages"][0]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+    };
+    let (second, _) = input(5).split_once(crate::review::EARLIER_HEADING).unwrap();
+    assert_eq!(input(2).trim(), second.trim());
+}
+
+#[tokio::test]
 async fn the_maker_stops_a_cycle_and_changes_end_it() {
     let Some(mut fx) = fixture("the_maker_stops_a_cycle_and_changes_end_it", |_| {}).await else {
         return;

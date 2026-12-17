@@ -257,25 +257,40 @@ def _mesh_volume(vertices: np.ndarray, triangles: np.ndarray) -> float:
 
 
 def _has_extra_material(body: Any, other: Any) -> bool:
-    """A shifted slot can preserve the box, volume and every round hole. Subtract the
-    other solid without allowing OCCT to modify the inputs. An unsuccessful cut supplies
-    no evidence of equality."""
-    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
-    from OCP.collections import List_TopoDS_Shape
+    """Check for material in either solid outside the other, even a shifted slot that
+    preserves the box, volume and holes. Both exact cuts use the same intersections,
+    which can be expensive to find on coincident curved faces."""
+    from OCP.BOPAlgo import BOPAlgo_BOP, BOPAlgo_CUT, BOPAlgo_CUT21, BOPAlgo_PaveFiller
+    from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.TopAbs import TopAbs_SOLID
     from OCP.TopExp import TopExp_Explorer
 
-    left, right = List_TopoDS_Shape(), List_TopoDS_Shape()
-    left.Append(body.wrapped)
-    right.Append(other.wrapped)
-    cut = BRepAlgoAPI_Cut()
-    cut.SetNonDestructive(True)
-    cut.SetArguments(left)
-    cut.SetTools(right)
-    cut.Build()
-    if not cut.IsDone() or cut.Shape().IsNull():
-        raise ReferenceFileError("could not subtract solids")
-    return TopExp_Explorer(cut.Shape(), TopAbs_SOLID).More()
+    intersections = BOPAlgo_PaveFiller()
+    intersections.SetNonDestructive(True)
+    intersections.AddArgument(body.wrapped)
+    intersections.AddArgument(other.wrapped)
+    intersections.Perform()
+    if intersections.HasErrors():
+        raise ReferenceFileError("could not intersect solids")
+
+    # CUT subtracts the tool from the argument, CUT21 the argument from the tool.
+    for operation in (BOPAlgo_CUT, BOPAlgo_CUT21):
+        cut = BOPAlgo_BOP()
+        cut.AddArgument(body.wrapped)
+        cut.AddTool(other.wrapped)
+        cut.SetOperation(operation)
+        cut.SetToFillHistory(False)
+        cut.PerformWithFiller(intersections)
+        if cut.HasErrors():
+            raise ReferenceFileError("could not subtract solids")
+        # OCCT can report success but return a broken shell when it cannot
+        # orient coincident faces. That leaves the comparison unverified.
+        remainder = cut.Shape()
+        if remainder.IsNull() or not BRepCheck_Analyzer(remainder).IsValid():
+            raise ReferenceFileError("subtracting solids produced an invalid result")
+        if TopExp_Explorer(remainder, TopAbs_SOLID).More():
+            return True
+    return False
 
 
 def check_step(parts: list[NamedPart], path: Path) -> dict:
@@ -309,7 +324,7 @@ def check_step(parts: list[NamedPart], path: Path) -> dict:
             continue
         if not shape.is_valid:
             said.append(f"{what} is not a valid solid model")
-        elif _has_extra_material(part.shape, shape) or _has_extra_material(shape, part.shape):
+        elif _has_extra_material(part.shape, shape):
             said.append(f"{what} has material in different places than the design")
     return {"parts": rows, "differences": said}
 
