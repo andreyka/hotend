@@ -575,43 +575,140 @@ fn the_saved_maximum_identifies_a_high_end_only_on_the_vertical_axis() {
     }
 }
 
-#[test]
-fn an_explicit_bore_change_uses_only_the_saved_concentric_shaft() {
-    let model = |diameter: f64, linked: bool| {
-        let mut m = measured_extent("bore_dia", "Inner diameter", diameter, &["roller"], "z");
-        m.checks[0].data = json!({
-            "kind":"requirement","requirement":"roller_hole","requirement_kind":"through_bore",
-            "parts":["roller"],"params":["bore_dia"],"met":true,"provenance":"measured",
-            "target_sha256":format!("{diameter}"), "axis":"z", "center":[0,0,6], "measured_center":[0,0,6],
-            "diameter":diameter, "measured_diameter":diameter, "length":12, "through":true,
-            "wall_complete":true, "min_wall":1.5, "tolerance":0.01, "position_tolerance":0.02,
-            "mating_shaft":{"part":"pin", "diameter":8.}
-        });
-        if !linked {
-            m.params.clear();
-            m.param_specs.clear();
-            m.checks[0].data["params"] = json!([]);
-        }
-        for (name, r, inner) in [("roller", 12., diameter / 2.), ("pin", 4., 0.)] {
-            let ends = 2. * std::f64::consts::PI * (r * r - inner * inner);
-            m.parts.push(serde_json::from_value(json!({
+fn roller(diameter: f64, linked: bool) -> EngineResult {
+    let mut m = measured_extent("bore_dia", "Inner diameter", diameter, &["roller"], "z");
+    m.checks[0].data = json!({
+        "kind":"requirement","requirement":"roller_hole","requirement_kind":"through_bore",
+        "parts":["roller"],"params":["bore_dia"],"met":true,"provenance":"measured",
+        "target_sha256":format!("{diameter}"), "axis":"z", "center":[0,0,6], "measured_center":[0,0,6],
+        "diameter":diameter, "measured_diameter":diameter, "length":12, "through":true,
+        "wall_complete":true, "min_wall":1.5, "tolerance":0.01, "position_tolerance":0.02,
+        "mating_shaft":{"part":"pin", "diameter":8.}
+    });
+    if !linked {
+        m.params.clear();
+        m.param_specs.clear();
+        m.checks[0].data["params"] = json!([]);
+    }
+    for (name, r, inner) in [("roller", 12., diameter / 2.), ("pin", 4., 0.)] {
+        let ends = 2. * std::f64::consts::PI * (r * r - inner * inner);
+        m.parts.push(serde_json::from_value(json!({
                 "name": name, "volume":ends*6., "area":ends+24.*std::f64::consts::PI*(r+inner),
                 "bbox":{"min":[-r,-r,0],"max":[r,r,12]}, "solids":1,"faces":if inner > 0. {4} else {3},
                 "is_valid":true, "is_manifold":true, "color":"#aaaaaa"
             })).unwrap());
-        }
-        m
-    };
+    }
+    m
+}
+
+#[test]
+fn a_bore_edit_only_recomputes_the_full_radial_stock_on_a_plain_sleeve() {
     let msg = "Change the radial clearance to 0.45 mm by widening the roller bore only. Keep the pin and outer size.";
     let apply = |text: &str, old: &EngineResult, new: &EngineResult| {
         check(1, old, new, None, Some(&DesignTurn::for_maker(text)))
     };
     for linked in [true, false] {
-        let before = model(8.4, linked);
-        let after = model(8.9, linked);
+        let before = roller(8.4, linked);
+        // The measured bore consumes the entire declared radial stock only
+        // on a plain sleeve. A separately specified floor still wins.
+        let sleeve = |diameter| {
+            change(
+                &roller(diameter, linked),
+                json!({"min_wall":(24. - diameter) / 2.}),
+            )
+        };
+        let source = "A roller of 24 mm outside diameter with 0.2 mm radial clearance.";
+        let initial = sleeve(8.4);
+        let revised = sleeve(8.9);
+        let edit = |message: &str, history: &[&str], old: &EngineResult, new: &EngineResult| {
+            check_with_history(
+                1,
+                old,
+                new,
+                None,
+                Some(&DesignTurn::for_maker(message)),
+                history,
+            )
+        };
+        let apply_wall = |a: &EngineResult, b: &EngineResult| edit(msg, &[source], a, b);
+        let audit = json!(apply_wall(&initial, &revised).unwrap());
+        assert_eq!(audit["derived_bore_walls_mm"]["roller_hole"], json!(7.55));
+        assert!(apply(msg, &initial, &revised).is_err()); // missing maker history
+        for other in [
+            "Keep a 7.8 mm wall.",
+            "Minimum rim 7.7 mm.",
+            "Leave 7.8 mm.",
+            "Use at least 7.6 mm of material.",
+        ] {
+            assert!(
+                edit(msg, &[source, other], &initial, &revised).is_err(),
+                "{other}"
+            );
+        }
+        assert!(
+            edit(
+                &format!("{msg} Keep the wall."),
+                &[source],
+                &initial,
+                &revised
+            )
+            .is_err()
+        );
+        for source in [
+            "Use a 24 mm diameter.",
+            "Use 0.2 mm radial clearance.",
+            "Use a 26 mm outside diameter with 0.2 mm radial clearance.",
+            "Use a 24 mm long pin. Use 26 mm OD with 0.2 mm radial clearance.",
+        ] {
+            assert!(edit(msg, &[source], &initial, &revised).is_err());
+        }
+        for old in [&initial, &before] {
+            assert!(apply_wall(old, &change(&revised, json!({"min_wall":7.54}))).is_err());
+            let mut lip = old.clone();
+            lip.parts[0].faces += 2;
+            lip.parts[0].volume += 5.;
+            assert!(apply_wall(&lip, &revised).is_err());
+            let mut short_run = revised.clone();
+            short_run.parts[0].bbox.max[2] += 2.;
+            let mut short_old = old.clone();
+            short_old.parts[0].bbox.max[2] += 2.;
+            assert!(apply_wall(&short_old, &short_run).is_err());
+        }
+        assert!(apply_wall(&before, &revised).is_err()); // old 1.5 mm was independent
+        let independent = |mut model: EngineResult| {
+            let spec = measured_extent("rim", "Rim", 7.8, &["roller"], "x");
+            model.params.extend(spec.params);
+            model.param_specs.extend(spec.param_specs);
+            model.checks[0].data["params"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("rim"));
+            model
+        };
+        assert!(apply_wall(&independent(initial.clone()), &independent(revised.clone())).is_err());
+        let mut reduced = revised.clone();
+        reduced.parts[0].volume -= 1.;
+        assert!(apply_wall(&initial, &reduced).is_err());
+        let mut unrelated = initial.clone();
+        unrelated
+            .checks
+            .extend(measured_extent("width", "Width", 20., &["holder"], "x").checks);
+        assert!(apply_wall(&unrelated, &revised).is_err());
+    }
+}
+
+#[test]
+fn an_explicit_bore_change_uses_only_the_saved_concentric_shaft() {
+    let msg = "Change the radial clearance to 0.45 mm by widening the roller bore only. Keep the pin and outer size.";
+    let apply = |text: &str, old: &EngineResult, new: &EngineResult| {
+        check(1, old, new, None, Some(&DesignTurn::for_maker(text)))
+    };
+    for linked in [true, false] {
+        let before = roller(8.4, linked);
+        let after = roller(8.9, linked);
         if linked {
             let case = |diameter| {
-                let mut m = model(diameter, true);
+                let mut m = roller(diameter, true);
                 m.checks[0].data["mating_shaft"]["diameter"] = json!(6.1);
                 m.parts[1].bbox.min[0] = -3.05;
                 m.parts[1].bbox.max[0] = 3.05;
@@ -635,7 +732,7 @@ fn an_explicit_bore_change_uses_only_the_saved_concentric_shaft() {
             audit["requirements_mm"]["roller_hole"],
             json!({"bore_diameter":8.9})
         );
-        assert!(apply(msg, &before, &model(8.45, linked)).is_err());
+        assert!(apply(msg, &before, &roller(8.45, linked)).is_err());
         for text in [
             "Change the radial clearance to 0.45 mm by widening the pin bore.",
             "Change the diametral clearance to 0.45 mm by widening the roller bore.",
@@ -757,4 +854,64 @@ fn a_direct_control_can_prove_its_scope_with_a_unique_measured_span() {
     before.parts[0].bbox.max[0] = 57.;
     after.parts[0].bbox.max[0] = 57.;
     assert!(adjust(&before, &after).is_err());
+}
+
+#[test]
+fn a_straight_slope_identifies_the_high_end_while_protecting_its_other_dimensions() {
+    let model = |mm, linked: bool| {
+        let mut part = measured_extent("rise", "Rise", mm, &["shim"], "z");
+        let data = &mut part.checks[0].data;
+        data["requirement"] = json!("span");
+        data["sloped_top"] = json!({"axis":"y","high":"min","base":7.0,"low":9.25,
+            "x":[3,16],"y":[-25,15]});
+        if !linked {
+            part.param_specs.clear();
+            part.params.clear();
+            data["params"] = json!([]);
+        }
+        part
+    };
+    let request = DesignTurn::for_maker("Make the higher end 17 mm tall.");
+    let apply = |a: &EngineResult, b: &EngineResult| check(2, a, b, None, Some(&request));
+    for linked in [false, true] {
+        let old = model(9., linked);
+        let new = model(17., linked);
+        apply(&old, &new).unwrap();
+        for text in [
+            "Make the taller end 17mm.",
+            "The high end needs to be 17 mm instead.",
+        ] {
+            check(2, &old, &new, None, Some(&DesignTurn::for_maker(text))).unwrap();
+        }
+        assert!(
+            check(
+                2,
+                &old,
+                &new,
+                None,
+                Some(&DesignTurn::for_maker("Set the upper end to 17 mm."))
+            )
+            .is_err()
+        );
+        rejects(&old, &new);
+        assert!(apply(&old, &model(18., linked)).is_err());
+        let absent = json!({"sloped_top":null});
+        assert!(apply(&change(&old, absent.clone()), &new).is_err());
+        assert!(apply(&old, &change(&new, absent)).is_err());
+        for (key, value) in [
+            ("low", json!(10.)),
+            ("axis", json!("x")),
+            ("high", json!("max")),
+            ("base", json!(6.)),
+            ("x", json!([3, 17])),
+            ("y", json!([-24, 16])),
+        ] {
+            let mut changed = new.clone();
+            changed.checks[0].data["sloped_top"][key] = value;
+            assert!(apply(&old, &changed).is_err(), "{key}");
+        }
+        let mut ambiguous = old.clone();
+        ambiguous.checks.extend(model(11., false).checks);
+        assert!(apply(&ambiguous, &new).is_err());
+    }
 }

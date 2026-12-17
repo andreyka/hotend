@@ -156,3 +156,148 @@ pub(super) fn preserved(
             })
         })
 }
+
+/// A successful through-bore check proves the entire requested annulus
+/// contains material. The envelope and measured volume must also show that
+/// this is the *whole* solid. A boss, internal lip, or shorter straight run
+/// is not a plain sleeve, and cannot justify changing a wall guarantee.
+pub(super) fn full_wall(model: &EngineResult, row: &CheckResult) -> Option<f64> {
+    let host = row.part.as_deref()?;
+    let part = unique(model.parts.iter().filter(|p| p.name == host))?;
+    let a = &row.data;
+    let axis = ["x", "y", "z"].iter().position(|k| a["axis"] == *k)?;
+    let length = a["length"].as_f64()?;
+    let inner = a["diameter"].as_f64()? / 2.;
+    let wall = a["min_wall"].as_f64()?;
+    let outer = inner + wall;
+    let volume = std::f64::consts::PI * (outer * outer - inner * inner) * length;
+    if part.solids != 1
+        || !part.is_valid
+        || !part.is_manifold
+        || part.faces != 4
+        || length <= 0.
+        || wall <= 0.
+        || shaft_diameter(model, row).is_none()
+        || (part.volume - volume).abs() > 1e-6
+    {
+        return None;
+    }
+    for i in 0..3 {
+        let half = if i == axis { length / 2. } else { outer };
+        let center = a["center"][i].as_f64()?;
+        if !equal(part.bbox.min[i], center - half) || !equal(part.bbox.max[i], center + half) {
+            return None;
+        }
+    }
+    Some(wall)
+}
+
+impl Corrections {
+    pub(in crate::modeling::turn) fn wall_mentioned(text: &str) -> bool {
+        let text = text.to_ascii_lowercase();
+        text.split(|c: char| !c.is_ascii_alphabetic()).any(|word| {
+            matches!(
+                word,
+                "wall" | "walls" | "web" | "rim" | "minimum" | "min" | "stock"
+            )
+        }) || [
+            "at least",
+            "no thinner",
+            "no less than",
+            "not less than",
+            "never below",
+            "no less material",
+            "do not thin",
+            "radial thickness",
+            "keep the thickness",
+        ]
+        .iter()
+        .any(|phrase| text.contains(phrase))
+            || text.contains(['≥', '≤', '<', '>'])
+    }
+
+    /// Recover a dependent radial thickness only when the maker supplied
+    /// the outside diameter and radial clearance, and no independent wall.
+    /// Prior messages cannot select an edit, part, or requested value.
+    pub(in crate::modeling::turn) fn derive_bore_wall(
+        &mut self,
+        maker: &super::DesignTurn,
+        before: &EngineResult,
+        history: &[&str],
+    ) {
+        let [super::Request::BoreClearance { part, .. }] = maker.requests.as_slice() else {
+            return;
+        };
+        if history.is_empty() || maker.protect_bore_wall {
+            return;
+        }
+        let Some(row) = unique(requirements(before).filter(|r| {
+            r.part.as_ref() == Some(part) && r.data["requirement_kind"] == "through_bore"
+        })) else {
+            return;
+        };
+        let a = &row.data;
+        let (Some(id), Some(old), Some(shaft), Some(wall)) = (
+            a["requirement"].as_str(),
+            a["diameter"].as_f64(),
+            shaft_diameter(before, row),
+            full_wall(before, row),
+        ) else {
+            return;
+        };
+        let Some(Target::BoreDiameter(new)) = self.requirements_mm.get(id) else {
+            return;
+        };
+        // A separately controlled wall or a device reference is a source
+        // in its own right even when it matches the entire radial stock.
+        if !a["reference"].is_null()
+            || links(row).any(|key| {
+                before.param_specs.get(key).is_none_or(|spec| {
+                    Self::wall_mentioned(key)
+                        || Self::wall_mentioned(&spec.label)
+                        || equal(
+                            before.params.get(key).copied().unwrap_or(spec.default),
+                            wall,
+                        )
+                })
+            })
+        {
+            return;
+        }
+        let outside = old + 2. * wall;
+        let gap = (old - shaft) / 2.;
+        let derived = (outside - new) / 2.;
+        if derived <= 0. || *new <= old {
+            return;
+        }
+        let mut known_outer = false;
+        let mut known_gap = false;
+        let contains_number = |text: &str, size| {
+            text.split(|c: char| !c.is_ascii_digit() && c != '.')
+                .filter_map(|n| n.trim_end_matches('.').parse::<f64>().ok())
+                .any(|n| equal(n, size))
+        };
+        for message in history {
+            let text = message.to_ascii_lowercase();
+            if Self::wall_mentioned(&text) || contains_number(&text, wall) {
+                return;
+            }
+            // Bind each quantity to its own size phrase, not an unrelated
+            // number in another part of a long design brief.
+            for fragment in text.split([',', ';', '\n']).flat_map(|s| s.split(". ")) {
+                if !fragment.contains("mm") {
+                    continue;
+                }
+                let words = terms(fragment);
+                let has_mm = |size| contains_number(fragment, size);
+                known_outer |= has_mm(outside)
+                    && (words.iter().any(|s| s == "outer") || words.iter().any(|s| s == "od"));
+                known_gap |= has_mm(gap)
+                    && (fragment.contains("radial clearance") || fragment.contains("radial gap"));
+            }
+        }
+        if known_outer && known_gap {
+            self.derived_bore_walls_mm.insert(id.to_owned(), derived);
+        }
+    }
+}

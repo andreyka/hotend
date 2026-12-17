@@ -880,7 +880,8 @@ def _standoff_in_region(requirement, solid, direction: np.ndarray, face_level: f
 
 def _dimension(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     if requirement.axis is not None:
-        size = tuple(_part(env, requirement.part).shape.bounding_box(optimal=True).size)
+        shape = _part(env, requirement.part).shape
+        size = tuple(shape.bounding_box(optimal=True).size)
         actual = float(size["xyz".index(requirement.axis)])
         delta = actual - requirement.value
         if not np.isfinite(delta):
@@ -892,6 +893,16 @@ def _dimension(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
                 "value_decimal": str(requirement.value),
                 "tolerance_decimal": str(requirement.tolerance),
                 "actual_decimal": str(actual)}
+        if requirement.axis == "z":
+            from .edit_geometry import sloped_top
+
+            try:
+                slope = sloped_top(shape)
+            except (RuntimeError, ValueError, ArithmeticError):
+                # Missing edit evidence must never change an extent check.
+                slope = None
+            if slope:
+                data["sloped_top"] = slope
         return (requirement.value - requirement.tolerance <= actual <= requirement.value + requirement.tolerance,
                 (f"'{requirement.part}' outside {requirement.axis.upper()} measures {actual:.10g} mm, "
                  f"target {requirement.value:g} +/- {requirement.tolerance:g} mm"), data)

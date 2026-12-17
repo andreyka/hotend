@@ -30,6 +30,9 @@ fn terms(text: &str) -> Vec<String> {
         .replace("tall end", "upper end")
         .replace("high end", "upper end")
         .replace("high side", "upper end")
+        .replace("tall side", "upper end")
+        .replace("higher end", "upper end")
+        .replace("taller end", "upper end")
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty() && *s != "the")
         .map(|s| {
@@ -131,7 +134,7 @@ impl Request {
         };
         let (value, suffix) = number.split_once("mm")?;
         let mm = mm(value)?;
-        let suffix = suffix.trim().trim_end_matches(" instead");
+        let suffix = suffix.trim_end().trim_end_matches(" instead").trim();
         let qualifier = match suffix {
             "" | "wide" | "deep" | "long" | "high" | "tall" | "thick" | "in diameter" => {
                 suffix.trim_start_matches("in ")
@@ -170,7 +173,18 @@ impl Request {
     }
 
     fn named_size(name: &str, mm: f64, slider: Option<Vec<String>>) -> Option<Self> {
-        let terms = terms(&name.replace(" of ", " "));
+        let mut terms = terms(&name.replace(" of ", " "));
+        // "Make the taller end 12 mm" already names height. An unqualified
+        // "upper end" may instead mean a coordinate, so leave it ambiguous.
+        if !terms.iter().any(|t| is_measure(t))
+            && terms.iter().any(|t| t == "upper")
+            && terms.iter().any(|t| t == "end")
+            && name
+                .split_whitespace()
+                .any(|t| matches!(t, "tall" | "taller" | "high" | "higher"))
+        {
+            terms.push("height".to_owned());
+        }
         let measure = terms.iter().find(|word| is_measure(word))?;
         let conflicting = |word: &String| is_measure(word) && word != measure;
         if terms.iter().any(conflicting)
@@ -188,10 +202,14 @@ impl Request {
 pub(in crate::modeling) struct Corrections {
     parameters_mm: BTreeMap<String, f64>,
     requirements_mm: BTreeMap<String, Target>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    derived_bore_walls_mm: BTreeMap<String, f64>,
     #[serde(skip)]
     maker_turn: bool,
     #[serde(skip)]
     derived_diameter: Option<String>,
+    #[serde(skip)]
+    high_end: bool,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -250,10 +268,13 @@ fn matches_extent(row: &CheckResult, selector: &[String]) -> bool {
         if a["axis"] != "z" {
             return false;
         }
-        // A saved maximum height (or max Z) explicitly describes the
-        // upper end. A Z extent alone says nothing about which end it is.
+        // The saved geometry can identify the high end even when the
+        // measurement has an arbitrary name. Never infer it from Z alone.
         let named = |word: &str| names.iter().any(|t| t == word);
-        if has("upper") && has("end") && named("max") && (named("height") || named("z")) {
+        if has("upper")
+            && has("end")
+            && ((named("max") && (named("height") || named("z"))) || a["sloped_top"].is_object())
+        {
             names.extend(["upper".to_owned(), "end".to_owned()]);
         }
         names.push("height".to_owned());
@@ -336,6 +357,7 @@ impl Corrections {
         let high_end = ["upper", "end", "height"]
             .iter()
             .all(|word| selector.iter().any(|t| t == word));
+        self.high_end = high_end;
         if high_end
             && requirements(before)
                 .filter(|row| matches_extent(row, selector))
@@ -578,6 +600,14 @@ impl Corrections {
             }
             match target {
                 Target::Extent(value) | Target::Position(value) => {
+                    // The witness excludes the upper height. All other
+                    // coordinates and the direction of rise must survive.
+                    if self.high_end
+                        && a["sloped_top"].is_object()
+                        && a["sloped_top"] != b["sloped_top"]
+                    {
+                        return false;
+                    }
                     let Some(tol) = decimal(a, "tolerance_decimal") else {
                         return false;
                     };
@@ -589,19 +619,18 @@ impl Corrections {
                             .is_some_and(|v| (*value - tol..=*value + tol).contains(&v))
                 }
                 Target::BoreDiameter(d) => {
-                    [
-                        "length",
-                        "center",
-                        "measured_center",
-                        "min_wall",
-                        "position_tolerance",
-                    ]
-                    .iter()
-                    .all(|key| a[*key] == b[*key])
+                    ["length", "center", "measured_center", "position_tolerance"]
+                        .iter()
+                        .all(|key| a[*key] == b[*key])
                         && b["diameter"].as_f64().is_some_and(|v| (v - d).abs() < 1e-8)
                         && b["through"] == true
                         && b["wall_complete"] == true
                         && clearance::preserved(before, old, after, next)
+                        && match self.derived_bore_walls_mm.get(id) {
+                            Some(wall) => clearance::full_wall(after, next)
+                                .is_some_and(|actual| (actual - wall).abs() < 1e-8),
+                            None => a["min_wall"] == b["min_wall"],
+                        }
                 }
                 Target::MinimumWall(w) => {
                     b["min_wall"] == b["value"]

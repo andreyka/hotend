@@ -505,3 +505,32 @@ def test_a_requirement_that_cannot_be_checked_is_reported_with_its_reason(monkey
     assert holds.data["reason"] == "Hotend has no measurement for a requirement of kind " \
         "`cavity_min`"
     assert not has_blocking_failure([opening, seat, holds])
+
+
+def test_high_end_witness_requires_a_single_straight_slope_and_retains_the_base():
+    from build123d import Plane, Polygon, extrude
+
+    def profile(points):
+        return Pos(3, -5, 7) * extrude(Plane.YZ * Polygon(*points, align=None), amount=13)
+
+    def witness(shape):
+        target = {"id": "span", "kind": "dimension", "part": "shim", "name": "stock",
+                  "value": 9, "axis": "z", "provenance": "measured"}
+        row, = run_checks(env_for({"shim": shape}, [target], only=("contract",)))
+        assert row.status == "pass"
+        return row.data.get("sloped_top")
+
+    for low in (0, 2.25):
+        points = [(-20, 0), (20, 0)] + ([(20, low)] if low else []) + [(-20, 9)]
+        assert witness(profile(points)) == {
+            "axis": "y", "high": "min", "base": 7, "low": 7 + low,
+            "x": [3, 16], "y": [-25, 15],
+        }
+    for points in [
+        [(-20, 0), (20, 0), (20, 9), (-20, 9)],  # flat
+        [(-20, 0), (20, 0), (20, 3), (0, 3), (0, 9), (-20, 9)],  # step
+        [(-20, 0), (20, 0), (20, 3), (-17, 9)],  # inclined side
+        [(-20, 0), (20, 0), (20, 3), (4, 6), (-20, 9)],  # kinked
+        [(-20, 0), (20, 0), (10, 9), (-15, 9)],  # tapered sides
+    ]:
+        assert witness(profile(points)) is None

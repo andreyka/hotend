@@ -18,6 +18,7 @@ pub(crate) struct DesignTurn {
     pub(crate) export_target: Option<String>,
     directives: BTreeMap<String, Directive>,
     requests: Vec<corrections::Request>,
+    protect_bore_wall: bool,
     law_edits: BTreeMap<String, LawEdit>,
 }
 
@@ -62,7 +63,10 @@ impl DesignTurn {
     }
 
     pub(crate) fn for_maker(message: &str) -> Self {
-        let mut turn = Self::default();
+        let mut turn = Self {
+            protect_bore_wall: Corrections::wall_mentioned(message),
+            ..Self::default()
+        };
         // Explicit locks are line-based. Corrections need an affirmative edit,
         // a measured value and an unambiguous target on the saved version.
         let mut fence = None;
@@ -542,14 +546,26 @@ mod corrections;
 pub(super) use corrections::Corrections;
 mod rules;
 
-/// Only on the first successful write of a new maker turn can previously
-/// guessed dimensions be resolved or an explicitly named correction take effect.
+#[cfg(test)]
 fn check(
     version: u32,
     before: &EngineResult,
     after: &EngineResult,
     parameter: Option<&str>,
     maker: Option<&DesignTurn>,
+) -> Result<Corrections, ModelingError> {
+    check_with_history(version, before, after, parameter, maker, &[])
+}
+
+/// Only on the first successful write of a new maker turn can previously
+/// guessed dimensions be resolved or an explicitly named correction take effect.
+fn check_with_history(
+    version: u32,
+    before: &EngineResult,
+    after: &EngineResult,
+    parameter: Option<&str>,
+    maker: Option<&DesignTurn>,
+    history: &[&str],
 ) -> Result<Corrections, ModelingError> {
     let conflict = |reason: String| {
         ModelingError::DesignConflict(format!(
@@ -576,6 +592,9 @@ fn check(
     let mut corrections = maker
         .map(|m| Corrections::resolve(m, before))
         .unwrap_or_default();
+    if let Some(turn) = maker {
+        corrections.derive_bore_wall(turn, before, history);
+    }
     if let (Some(turn), Some(key)) = (maker, parameter) {
         corrections.direct_slider(turn, before, after, key);
     }
@@ -1034,13 +1053,30 @@ impl Modeler {
                         "No version was saved. Version {n} is unchanged. Repair these failing checks before replacing it: {failures}"
                     )));
                 }
-                let previous_turn = edit.design.baseline().is_none();
-                return check(
+                let maker = edit.design.baseline().is_none().then_some(edit.design);
+                // Only a current, explicit bore edit can need provenance for a
+                // calculated wall. Follow the saved revision across chat forks.
+                let entries = if maker.is_some_and(|turn| {
+                    matches!(
+                        turn.requests.as_slice(),
+                        [corrections::Request::BoreClearance { .. }]
+                    )
+                }) {
+                    self.store.asked_entries(project_id, n)?
+                } else {
+                    Vec::new()
+                };
+                let history = entries
+                    .iter()
+                    .map(|line| line.text.as_str())
+                    .collect::<Vec<_>>();
+                return check_with_history(
                     n,
                     &saved.result,
                     after,
                     edit.parameter,
-                    previous_turn.then_some(edit.design),
+                    maker,
+                    &history,
                 );
             }
             if base.parent.is_some_and(|v| v >= n) {
@@ -1092,6 +1128,7 @@ pub(super) fn record(
                 "center",
                 "diameter",
                 "mating_shaft",
+                "sloped_top",
                 "depth",
                 "axis",
                 "length",

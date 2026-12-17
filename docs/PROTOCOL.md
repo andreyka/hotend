@@ -1311,6 +1311,16 @@ The engine reads `CONTRACT` from the script and validates it before the script r
   exterior cylinder on a different assembled part. It contains the name
   `part` and the `diameter` in mm. Absence leaves the mate unresolved.
   The bore status does not depend on finding a mate.
+  A request to widen the radial gap can also update the remaining stock on a plain
+  sleeve. Hotend checks the old and new bore, shaft, envelope, wall and annular volume
+  and looks for the original outside diameter and clearance in the maker's requests.
+  An independent minimum wall, linked wall control or ambiguous geometry prevents
+  this inference. No clearance change is inferred from reviewer suggestions.
+- For a straight ramp, an explicit high-end edit can update a Z extent whose name
+  alone would not identify that end. The worker records `data.sloped_top` from the
+  actual planar faces and vertices. The slope direction, low end, base plane and
+  footprint must be preserved. Older versions without this evidence need a fresh
+  build for geometry-based identification.
 - A maker edit may enlarge a checked `keepout_box` without dropping the prior clearance
   check. The old and new checks must pass on the same part with unchanged bounds and
   centre. Every axis must keep or increase its original length. Review corrections still

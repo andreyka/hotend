@@ -295,3 +295,26 @@ def test_clearance_witness_does_not_credit_partial_offset_or_ambiguous_surfaces(
     ]:
         row = assembly_bore(plate(), *(Pos(8, 0, 0) * shape for shape in shapes))
         assert "mating_shaft" not in row
+
+
+def test_full_radial_wall_check_rejects_an_internal_lip_and_taper():
+    from build123d import Cone
+
+    pin = Cylinder(1.9, 10)
+    shell = Cylinder(7, 6)
+    sleeve = shell - Cylinder(2.25, 8)
+    revised = shell - Cylinder(2.6, 8)
+    for part, diameter in [(sleeve, 4.5), (revised, 5.2)]:
+        data = assembly_bore(part, pin, center=[0, 0, 0], diameter=diameter,
+                             min_wall=7 - diameter / 2)
+        assert data["through"] and data["wall_complete"]
+        assert data["mating_shaft"] == {"part": "rotor", "diameter": 3.8}
+
+    # A narrow internal retaining lip can still clear the shaft while
+    # obstructing the intended radial gap. An end taper loses stock.
+    lip = revised + Pos(0, 0, -1.8) * (Cylinder(3, .15) - Cylinder(2.1, .3))
+    tapered = revised - Pos(0, 0, 2.5) * Cone(2.6, 3.2, 1)
+    for part, key in [(lip, "through"), (tapered, "wall_complete")]:
+        row = check(part, center=[0, 0, 0], diameter=5.2, min_wall=4.4)
+        assert row.status == "fail" and row.data[key] is False, row.message
+        assert "mating_shaft" not in row.data
