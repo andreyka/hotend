@@ -266,6 +266,136 @@ fn motion(result: &EngineResult, path: &Value, important: &mut String, more: &mu
     }
 }
 
+fn coordinates(value: &Value) -> Option<[f64; 3]> {
+    let [x, y, z] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    Some([x.as_f64()?, y.as_f64()?, z.as_f64()?])
+}
+
+/// Surface geometry read directly from the worker's solids. Never use these
+/// observations as a proof of fit, part identity or an insertion path.
+fn cylinder_line(result: &EngineResult, row: &Value) -> Option<String> {
+    let (name, host) = parts(result, row)?;
+    let axis = coordinates(&row["axis"])?;
+    let centre = coordinates(&row["center"])?;
+    let outer = row["outer_mm"].as_f64()?;
+    let bore = row["bore_mm"].as_f64()?;
+    let offset = row["axis_offset_mm"].as_f64()?;
+    let overlap = row["overlap_mm"].as_f64()?;
+    let gap = (bore - outer) / 2. - offset;
+    if outer <= 0.
+        || bore <= 0.
+        || offset < 0.
+        || overlap <= 0.
+        || gap < -1e-6
+        || (axis.iter().map(|x| x * x).sum::<f64>() - 1.).abs() > 1e-6
+    {
+        return None;
+    }
+    let xyz = |v: [f64; 3]| v.map(compact).join(", ");
+    Some(format!(
+        "- {name} OD {} in {host} bore {}, axis offset {}, minimum radial gap {}, axial overlap {}, bore midpoint of overlap ({}), axis ({}).\n",
+        compact(outer),
+        compact(bore),
+        compact(offset),
+        compact(gap.max(0.)),
+        compact(overlap),
+        xyz(centre),
+        xyz(axis)
+    ))
+}
+
+pub(crate) fn cylinder_text(result: &EngineResult) -> String {
+    let rows: String = result
+        .cylindrical_interfaces
+        .iter()
+        .take(12)
+        .filter_map(|row| cylinder_line(result, row))
+        .collect();
+    if rows.is_empty() {
+        return rows;
+    }
+    format!(
+        "Measured parallel cylinders (XYZ mm). Compare diameters, offsets and overlap with the request. Local walls alone cannot establish a clear path, calibrated fit or intervening hardware.\n{}",
+        bounded_lines(rows, 950)
+    )
+}
+
+fn mate_line(result: &EngineResult, row: &CheckResult) -> Option<String> {
+    let d = &row.data;
+    if row.id != "fit_pairs"
+        || d["kind"] != "assembly"
+        || row.status != CheckStatus::Pass
+        || d["could_not_run"] == true
+    {
+        return None;
+    }
+    let (part, host) = parts(result, d)?;
+    let tolerance = d["tolerance_mm"].as_f64()?;
+    if !(0. < tolerance && tolerance <= 1.) {
+        return None;
+    }
+    let mut values = Vec::new();
+    if !d["expected_gap_mm"].is_null() {
+        let label = if d["seat_at"].is_null() {
+            "nearest gap".to_owned()
+        } else {
+            format!("seat gap at {}", super::xyz(&d["seat_at"])?)
+        };
+        let target = d["expected_gap_mm"].as_f64()?;
+        let measured = d["gap_mm"].as_f64()?;
+        if target < 0. || measured < -1e-6 || (measured - target).abs() > tolerance + 1e-6 {
+            return None;
+        }
+        values.push(format!(
+            "{label} {} (target {} +/- {})",
+            compact(measured),
+            compact(target),
+            compact(tolerance)
+        ));
+    }
+    if !d["pin_at"].is_null() {
+        let station = super::xyz(&d["pin_at"])?;
+        let pin = d["pin_diameter_mm"].as_f64()?;
+        let bore = d["bore_diameter_mm"].as_f64()?;
+        let offset = d["axis_offset_mm"].as_f64()?;
+        let length = d["engagement_mm"].as_f64()?;
+        if pin <= 0.
+            || bore <= 0.
+            || (bore - pin) / 2. - offset < -1e-6
+            || offset < 0.
+            || offset > tolerance + 1e-6
+            || length <= 0.
+        {
+            return None;
+        }
+        let min = match &d["min_engagement_mm"] {
+            Value::Null => String::new(),
+            v => {
+                let minimum = v.as_f64()?;
+                if minimum <= 0. || length + 1e-6 < minimum {
+                    return None;
+                }
+                format!(" (minimum {})", compact(minimum))
+            }
+        };
+        values.push(format!(
+            "pin {} in bore {} at {station}, axis offset {}, engagement {}{min}",
+            compact(pin),
+            compact(bore),
+            compact(offset),
+            compact(length)
+        ));
+    }
+    (!values.is_empty()).then(|| {
+        format!(
+            "- {part} to {host}, declared check in mm: {}.\n",
+            values.join(", ")
+        )
+    })
+}
+
 pub(super) fn text(result: &EngineResult) -> String {
     if result.parts.len() < 2 {
         return String::new();
@@ -274,6 +404,14 @@ pub(super) fn text(result: &EngineResult) -> String {
     let mut more = String::new();
     for row in result.checks.iter().filter(|r| r.id == "motion").take(4) {
         motion(result, &row.data, &mut rows, &mut more);
+    }
+    for line in result
+        .checks
+        .iter()
+        .filter_map(|r| mate_line(result, r))
+        .take(6)
+    {
+        rows.push_str(&line);
     }
     if let Some(line) = separation(result) {
         rows.push_str(&line);

@@ -140,3 +140,33 @@ pub(super) fn text(result: &EngineResult) -> String {
         bounded_lines(rows, 1_200)
     )
 }
+
+/// Preserve the world location of parts even if the script omitted a probe.
+/// Bounding-box centres describe placement, not centres of mass or hole axes.
+pub(super) fn placements(result: &EngineResult) -> String {
+    if result.parts.len() < 2 {
+        return String::new();
+    }
+    let mut rows = String::new();
+    for part in &result.parts {
+        let b = &part.bbox;
+        if !part.is_valid || !is_model_name(&part.name) || (0..3).any(|i| b.min[i] >= b.max[i]) {
+            continue;
+        }
+        let midpoint: [f64; 3] = std::array::from_fn(|i| b.min[i] / 2. + b.max[i] / 2.);
+        rows.push_str(&format!(
+            "- {} box centre ({}), min ({}), max ({}).\n",
+            quoted(&part.name),
+            midpoint.map(compact).join(", "),
+            b.min.map(compact).join(", "),
+            b.max.map(compact).join(", ")
+        ));
+    }
+    if rows.is_empty() {
+        return rows;
+    }
+    format!(
+        "Installed part bounds (XYZ mm). Box centres are not feature axes.\n{}",
+        bounded_lines(rows, 860)
+    )
+}

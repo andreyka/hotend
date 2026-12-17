@@ -2213,3 +2213,138 @@ fn review_references_are_bound_to_the_quoted_goal_chat_provider_and_consent() {
     assert_eq!(after.digests, [last]);
     assert_ne!(after.hash("version".into()), hash);
 }
+
+#[test]
+fn maker_dimensions_preserve_inches_and_quoted_labels() {
+    assert_eq!(
+        maker_words(r#"Make 2 "A" markings, 1/2" wide."#),
+        "Make 2 'A' markings, 1/2″ wide."
+    );
+    let message = TranscriptEntry {
+        id: 1,
+        run_id: "first".into(),
+        role: "user".into(),
+        text: "Label \"Part 2\".\nUse 5' 3\" by 1/2\" stock, 2.25 \" wide.".into(),
+        at_ms: 10,
+        remembered: true,
+    };
+    let asked = maker_asked(&[message], 11);
+    assert_eq!(
+        asked,
+        ["\"Label 'Part 2'. Use 5' 3″ by 1/2″ stock, 2.25 ″ wide.\""]
+    );
+}
+
+#[test]
+fn long_maker_messages_keep_the_brief_and_final_correction() {
+    let entry = |id: i64, name: &str, text: String| TranscriptEntry {
+        id,
+        run_id: name.into(),
+        role: "user".into(),
+        text,
+        at_ms: id,
+        remembered: true,
+    };
+    let transcript = [
+        entry(
+            1,
+            "first",
+            format!(
+                "Start with a case. {} Keep the top open.",
+                "絵".repeat(5_000)
+            ),
+        ),
+        entry(
+            2,
+            "latest",
+            format!("Correction. {} \nUse 3/4\" instead.", "ü".repeat(6_000)),
+        ),
+    ];
+    let goal = maker_goal(&transcript, 3);
+    assert_eq!(goal.runs["first"], 0);
+    assert_eq!(goal.runs["latest"], 1);
+    assert!(goal.lines[0].starts_with("\"Start with a case. "));
+    assert!(goal.lines[0].ends_with(" Keep the top open.\""));
+    assert!(goal.lines[1].starts_with("\"Correction. "));
+    assert!(goal.lines[1].ends_with(" Use 3/4″ instead.\""));
+    assert!(goal.lines.iter().map(|s| s.chars().count()).sum::<usize>() <= ASKED_CHARS);
+    for line in &goal.lines {
+        assert_eq!(line.lines().count(), 1);
+        assert_eq!(line.matches('"').count(), 2);
+        assert!(line.contains(" […] "));
+    }
+}
+
+#[test]
+fn maker_message_cuts_never_change_a_dimension() {
+    let words = maker_words("Use -123.456mm anywhere except here. Final size 17/32\" wide.");
+    // Both cuts are inside a dimension, including the fraction in the tail.
+    assert_eq!(maker_line(&words, 27), "\"Use […] wide.\"");
+}
+
+#[test]
+fn installed_geometry_reaches_review_without_a_designer_contract() {
+    let mut r = result();
+    r.use_brief = None;
+    r.checks.clear();
+    r.parts[1].bbox.min = [-2., -8., 12.];
+    r.parts[1].bbox.max = [12., 12., 14.];
+    let observation = json!({"parts":["case","lid"],"axis":[0,0,-1],"center":[5,2,13],
+        "outer_mm":6,"bore_mm":6.6,"overlap_mm":1.75,"axis_offset_mm":0.2,"note":MARKER});
+    r.cylindrical_interfaces = vec![observation.clone()];
+    let text = input_text(&r, &[], &[], &[], None);
+    assert!(text.contains(
+        "case OD 6 in lid bore 6.6, axis offset 0.2, minimum radial gap 0.1, axial overlap 1.75"
+    ));
+    assert!(text.contains("\"lid\" box centre (5, 2, 13), min (-2, -8, 12), max (12, 12, 14)"));
+    assert!(!text.contains(MARKER));
+    assert!(text.contains("Local walls alone"));
+    assert!(crate::gateway::render::checks_report(&r, 2).contains("minimum radial gap 0.1"));
+    for (key, value) in [
+        ("parts", json!(["case", "unknown"])),
+        ("parts", json!(["lid", "lid"])),
+        ("center", json!([0, MARKER, 0])),
+        ("axis", json!([1, 0, 1])),
+        ("overlap_mm", json!(0)),
+        ("axis_offset_mm", json!(0.45)),
+        ("outer_mm", json!(7)),
+    ] {
+        r.cylindrical_interfaces[0] = observation.clone();
+        r.cylindrical_interfaces[0][key] = value;
+        assert!(cylinder_text(&r).is_empty(), "{key}");
+    }
+    r.cylindrical_interfaces = vec![observation; 12];
+    let rows = cylinder_text(&r);
+    assert!(rows.contains("lines omitted") && rows.chars().count() < 1200);
+}
+
+#[test]
+fn checked_mates_identify_the_tested_station_and_targets() {
+    let mut r = result();
+    let row = &mut r.checks[0];
+    row.id = "fit_pairs".to_owned();
+    row.status = crate::engine::CheckStatus::Pass;
+    row.message = "local measurement".into();
+    row.data = json!({"kind":"assembly","parts":["case","lid"],"expected_gap_mm":0.2,
+        "gap_mm":0.196,"seat_at":[3,-1,12],"tolerance_mm":0.01,"pin_at":[8,-4,13],
+        "min_engagement_mm":1.5,"engagement_mm":1.75,"pin_diameter_mm":3.2,
+        "bore_diameter_mm":3.8,"axis_offset_mm":0.001,"note":MARKER});
+    let msg = input_text(&r, &[], &[], &[], None);
+    assert!(msg.contains("seat gap at (3, -1, 12) 0.196 (target 0.2 +/- 0.01)"));
+    assert!(msg.contains(
+        "pin 3.2 in bore 3.8 at (8, -4, 13), axis offset 0.001, engagement 1.75 (minimum 1.5)"
+    ));
+    assert!(!msg.contains(MARKER));
+    r.checks[0].data["seat_at"] = Value::Null;
+    assert!(interfaces::text(&r).contains("nearest gap 0.196"));
+    for (key, value) in [
+        ("could_not_run", json!(true)),
+        ("min_engagement_mm", json!(2.)),
+        ("min_engagement_mm", json!(-0.01)),
+        ("bore_diameter_mm", json!(3.201)),
+    ] {
+        let mut invalid = r.clone();
+        invalid.checks[0].data[key] = value;
+        assert!(!interfaces::text(&invalid).contains("nearest gap"));
+    }
+}

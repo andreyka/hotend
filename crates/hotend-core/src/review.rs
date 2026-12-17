@@ -31,7 +31,7 @@ mod interfaces;
 mod probes;
 pub(crate) mod references;
 pub(crate) use evidence::{record_sweep, sampled_settings};
-pub(crate) use interfaces::turn_collision;
+pub(crate) use interfaces::{cylinder_text, turn_collision};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -284,6 +284,65 @@ pub(crate) struct MakerGoal<'a> {
     built_at_ms: i64,
 }
 
+/// Keep a single pair of delimiters. A straight inch mark must not become
+/// a foot mark. Distinguish it from the closing quote in e.g. label "Part 2".
+fn maker_words(text: &str) -> String {
+    let text = plain(text, usize::MAX);
+    let mut in_quotes = false;
+    let mut after_number = false;
+    let mut spaced = false;
+    let mut visible = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        // In '2 "A" labels' the space precedes a quoted word. In '2 " wide'
+        // the token stands alone. Neither should change the next dimension.
+        let label = spaced && chars.peek().is_some_and(|ch| ch.is_alphanumeric());
+        visible.push(match c {
+            '"' if after_number && !in_quotes && !label => '″',
+            '"' => {
+                in_quotes = !in_quotes;
+                '\''
+            }
+            _ => c,
+        });
+        spaced = c == ' ';
+        if !spaced {
+            after_number = c.is_numeric();
+        }
+    }
+    visible
+}
+
+/// Keep the opening brief and the last correction. When a cut falls inside
+/// a token containing digits, omit the entire token on that side of the cut.
+fn maker_line(text: &str, room: usize) -> String {
+    const OMITTED: &str = " […] ";
+    if text.chars().count() + 2 <= room {
+        return format!("\"{text}\"");
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let half = (room - 2 - OMITTED.chars().count()) / 2;
+    let split = |at: usize| {
+        if chars[at] != ' ' && chars[at - 1] != ' ' {
+            let start = chars[..at]
+                .iter()
+                .rposition(|&c| c == ' ')
+                .map_or(0, |i| i + 1);
+            let end = chars[at..]
+                .iter()
+                .position(|&c| c == ' ')
+                .map_or(chars.len(), |i| at + i);
+            if chars[start..end].iter().any(|c| c.is_numeric()) {
+                return (start, end);
+            }
+        }
+        (at, at)
+    };
+    let head: String = chars[..split(half).0].iter().collect();
+    let tail: String = chars[split(chars.len() - half).1..].iter().collect();
+    format!("\"{}{OMITTED}{}\"", head.trim_end(), tail.trim_start())
+}
+
 pub(crate) fn maker_goal(transcript: &[TranscriptEntry], built_at_ms: i64) -> MakerGoal<'_> {
     let mut goal = MakerGoal {
         lines: vec![],
@@ -293,33 +352,26 @@ pub(crate) fn maker_goal(transcript: &[TranscriptEntry], built_at_ms: i64) -> Ma
     let said: Vec<_> = transcript
         .iter()
         .filter(|entry| entry.role == "user" && entry.remembered && entry.at_ms < built_at_ms)
-        .map(|entry| {
-            (
-                entry.run_id.as_str(),
-                plain(&entry.text, ASKED_CHARS).replace('"', "'"),
-            )
-        })
+        .map(|entry| (entry.run_id.as_str(), maker_words(&entry.text)))
         .filter(|(_, text)| !text.is_empty())
         .collect();
     let Some(((run, first), rest)) = said.split_first() else {
         return goal;
     };
     goal.runs.insert(run, 0);
-    // `plain` may add an ellipsis past its limit, and the quotes take two.
-    let line = |text: &str, room: usize| format!("\"{}\"", plain(text, room.saturating_sub(3)));
     let mut room = ASKED_CHARS;
     // Leave room for the latest correction even if the original brief fills the budget.
     let reserve = rest.last().map_or(0, |(_, text)| {
         (text.chars().count() + 3).clamp(40, ASKED_CHARS / 2)
     });
-    let first = line(first, room - reserve);
+    let first = maker_line(first, room - reserve);
     room = room.saturating_sub(first.chars().count());
     let mut newest = Vec::new();
     for (run, text) in rest.iter().rev() {
         if room < 40 {
             break;
         }
-        let quoted = line(text, room);
+        let quoted = maker_line(text, room);
         room = room.saturating_sub(quoted.chars().count());
         newest.push((*run, quoted));
     }
@@ -720,11 +772,13 @@ pub(crate) fn input_for_project(
     let blocks = [
         (motion, 900),
         (interfaces::text(result), 500),
+        (cylinder_text(result), 390),
         (open, 550),
         (purpose, 450),
         (pictures, 320),
         (measured, 1_050),
         (verdicts, 1_500),
+        (probes::placements(result), 260),
         (probes::text(result), 480),
         (bores, 450),
         (params, 350),

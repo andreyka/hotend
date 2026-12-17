@@ -769,6 +769,9 @@ pub struct EngineResult {
     /// Optional measurements from the imported B-rep, independent of export checks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bore_inventory: Vec<Value>,
+    /// Observed parallel cylinder spans in the installed pose. Never a fit verdict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cylindrical_interfaces: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<CheckResult>,
     // build, export, views
@@ -1108,6 +1111,11 @@ impl EngineResult {
 
         if self.bore_inventory.len() > 8 || self.bore_inventory.iter().any(|r| !r.is_object()) {
             return invalid("bore inventory is out of bounds");
+        }
+        if self.cylindrical_interfaces.len() > 12
+            || self.cylindrical_interfaces.iter().any(|r| !r.is_object())
+        {
+            return invalid("cylindrical interface inventory is out of bounds");
         }
         if self.results.len() > MAX_RESULTS || self.results.iter().any(|r| !r.is_object()) {
             return invalid("measure results are out of bounds");

@@ -5,32 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass
 
 import numpy as np
 
-from ..bores import full_cylinders
+from ..interfaces import span
+from ..interfaces import walls as cylinder_walls
 from .base import ERROR, FAIL, PASS, CheckEnv, CheckResult
 
 _EPS = 1e-6  # mm, kernel noise
-
-
-@dataclass(frozen=True)
-class _Wall:
-    axis: np.ndarray
-    start: np.ndarray
-    end: np.ndarray
-    radius: float
-
-
-def _walls(shape, inward):
-    """Whole cylindrical walls only. A slot, flat or cross-drill can share the same axis."""
-    for surface, cylinder in full_cylinders(shape, inward=inward):
-        a, b = surface.FirstVParameter(), surface.LastVParameter()
-        radius = cylinder.Radius()
-        origin = np.array(cylinder.Location().Coord())
-        axis = np.array(cylinder.Axis().Direction().Coord())
-        yield _Wall(axis, origin + a * axis, origin + b * axis, radius)
 
 
 def _pick(walls, station, tolerance, label, data):
@@ -74,10 +56,7 @@ def _pin(mate, pins, bores, data):
     data["angle_deg"] = math.degrees(math.asin(min(1.0, sine)))
     if sine > 1e-9:
         return f"pin and bore axes differ by {data['angle_deg']:.4g} degrees"
-    offsets = [p - bore.start for p in (pin.start, pin.end)]
-    lo, hi = sorted(float(d @ bore.axis) for d in offsets)
-    length = min(hi, math.dist(bore.start, bore.end)) - max(lo, 0.0)
-    offset = max(float(np.linalg.norm(np.cross(d, bore.axis))) for d in offsets)
+    length, offset, _ = span(pin, bore)
     clearance = bore.radius - pin.radius - offset
     if not all(map(math.isfinite, (length, offset, clearance))):
         raise ValueError("non-finite engagement")
@@ -105,40 +84,90 @@ def _planar_face(shape, point, tolerance):
             continue
         normal = np.array(tuple(face.normal_at()))
         offset = float((point - np.array(tuple(face.center()))) @ normal)
-        if abs(offset) > tolerance + _EPS:
+        if abs(offset) > tolerance:
             continue
         projected = point - offset * normal
         hit = BRepClass_FaceClassifier(face.wrapped, gp_Pnt(*projected), _EPS)
         if hit.State() == TopAbs_IN:
-            found.append((normal, projected))
+            found.append((normal, projected, face.wrapped))
     return found[0] if len(found) == 1 else None
 
 
-def _gap(mate, moving, base, data):
+def _seat_blocker(shapes, point, normal, gap, endpoints):
+    """The open segment between the measured faces must be clear of all solids."""
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+    from OCP.TopAbs import TopAbs_IN, TopAbs_OUT
+
+    line = gp_Lin(gp_Pnt(*point), gp_Dir(*normal))
+    middle = gp_Pnt(*(point + normal * (gap / 2)))
+    for name, shape in shapes.items():
+        probe = IntCurvesFace_ShapeIntersector()
+        probe.Load(shape.wrapped, 1e-7)
+        probe.Perform(line, -_EPS, gap + _EPS)
+        if not probe.IsDone():
+            raise ValueError("incomplete seat intersection")
+        found = False
+        for i in range(1, probe.NbPnt() + 1):
+            distance = probe.WParameter(i)
+            if not math.isfinite(distance):
+                raise ValueError("invalid seat intersection")
+            if name in endpoints and probe.Face(i).IsSame(endpoints[name][0]):
+                if probe.State(i) != TopAbs_IN or abs(distance - endpoints[name][1]) > _EPS:
+                    raise ValueError("inconsistent seat intersection")
+                found = True
+            elif 0 < distance < gap:
+                return name
+        if name in endpoints and not found:
+            raise ValueError("missing seat intersection")
+        # With no interior crossings, a solid can still fill the entire gap.
+        for solid in shape.solids():
+            state = BRepClass3d_SolidClassifier(solid.wrapped, middle, 1e-7).State()
+            if state == TopAbs_IN:
+                return name
+            if state != TopAbs_OUT:
+                raise ValueError("indeterminate seat occupancy")
+    return None
+
+
+def _gap(mate, name, shapes, data):
+    moving, base = shapes[name], shapes[mate.part]
     target = mate.gap_mm
     label = "nearest gap"
     if mate.seat_at is None:
+        noise = _EPS
         gap = float(moving.distance_to(base))
         if gap < 0:
             raise ValueError("negative surface distance")
     else:
         label = "seat gap"
-        seat = _planar_face(base, np.array(mate.seat_at), mate.tolerance_mm)
+        # Planar projections need only floating-point roundoff. A full kernel
+        # tolerance here can hide a thin gap or exceed the declared tolerance.
+        noise = 1e-9
+        tolerance = mate.tolerance_mm + noise
+        seat = _planar_face(base, np.array(mate.seat_at), tolerance)
         if seat is None:
             return False, "the seat point must lie inside one flat face of the base"
-        normal, point = seat
-        opposite = _planar_face(moving, point + normal * target, mate.tolerance_mm)
+        normal, point, base_face = seat
+        opposite = _planar_face(moving, point + normal * target, tolerance)
         if opposite is None:
             return False, f"no unique facing surface at the requested {target:g} mm seat gap"
-        outward, end = opposite
+        outward, end, moving_face = opposite
         if math.dist(outward, -normal) > 1e-8:
             return False, "the two seat faces do not face each other squarely"
         gap = float((end - point) @ normal)
     if not math.isfinite(gap):
         raise ValueError("invalid surface distance")
     data["gap_mm"] = gap
-    if gap < -_EPS or abs(gap - target) > mate.tolerance_mm + _EPS:
+    if gap < -noise or abs(gap - target) > mate.tolerance_mm + noise:
         return False, f"{label} is {gap:.4g} mm, expected {target:g} mm"
+    if mate.seat_at is not None and gap > noise:
+        endpoints = {mate.part: (base_face, 0), name: (moving_face, gap)}
+        blocker = _seat_blocker(shapes, point, normal, gap, endpoints)
+        if blocker is not None:
+            data["blocking_part"] = blocker
+            return False, f"'{blocker}' blocks the {gap:.4g} mm seat gap"
     return True, f"{label} {gap:.4g} mm"
 
 
@@ -149,7 +178,7 @@ def check_mates(env: CheckEnv) -> list[CheckResult]:
     def cylinders(name, inward):
         key = name, inward
         if key not in walls:
-            walls[key] = list(_walls(shapes[name], inward))
+            walls[key] = list(cylinder_walls(shapes[name], inward))
         return walls[key]
 
     results = []
@@ -165,7 +194,7 @@ def check_mates(env: CheckEnv) -> list[CheckResult]:
         notes, errors = [], []
         try:
             if mate.gap_mm is not None:
-                met, message = _gap(mate, shapes[name], shapes[other], data)
+                met, message = _gap(mate, name, shapes, data)
                 (notes if met else errors).append(message)
             if mate.pin_at is not None:
                 problem = _pin(mate, cylinders(name, False), cylinders(other, True), data)

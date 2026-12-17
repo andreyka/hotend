@@ -103,6 +103,14 @@
       ]
     }
   ],
+  "cylindrical_interfaces": [
+    {
+      "anything": [
+        1,
+        "two"
+      ]
+    }
+  ],
   "docs": [
     {
       "doc": "lid",

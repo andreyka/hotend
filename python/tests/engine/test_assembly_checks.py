@@ -14,8 +14,10 @@ from hotend_engine.request import CheckOptions
 from hotend_fit.contract import parse_assembly
 
 
-def check(pin, bush, **targets):
+def check(pin, bush, *, spacer=None, **targets):
     parts = [NamedPart("pin", pin, "#4488ff"), NamedPart("bush", bush, "#aabbcc")]
+    if spacer is not None:
+        parts.append(NamedPart("spacer", spacer, "#dddddd"))
     assembly = parse_assembly({"pin": {"mate": "bush.rim", **targets}})
     options = CheckOptions(only=["fit_pairs"])
     row, = run_checks(CheckEnv(parts, BuildContext(None, None, None), options, assembly=assembly))
@@ -130,3 +132,66 @@ def test_seat_measures_along_the_base_normal_in_world_coordinates():
     tilted = frame * Pos(0, 0, 0.5) * Rot(0, 1, 0) * Pos(0, 0, 1) * Box(16, 16, 2)
     assert check(lid, base, gap_mm=0.5, seat_at=[5, 6, 7]).status == "pass"
     assert check(tilted, base, gap_mm=0.5, seat_at=[5, 6, 7]).status == "fail"
+
+
+@pytest.mark.parametrize("obstruction", ["pin", "bush"])
+def test_seat_cannot_look_past_an_intervening_flange(obstruction):
+    base = Pos(0, 0, -0.5) * Box(8, 8, 1)
+    lid = Pos(0, 0, 4.5) * Box(8, 8, 1)
+    flange = Pos(0, 0, 1.5) * Box(8, 8, 1)
+    if obstruction == "pin":
+        lid += Pos(3.5, 0, 3) * Box(1, 8, 3) + flange
+    else:
+        base += Pos(3.5, 0, 0.5) * Box(1, 8, 2) + flange
+    assert len(base.solids()) == len(lid.solids()) == 1
+    assert base.is_valid and lid.is_valid
+    row = check(lid, base, gap_mm=4, seat_at=[0, 0, 0])
+    assert row.status == "fail" and row.data["blocking_part"] == obstruction
+    if obstruction == "pin":
+        assert check(lid, base, gap_mm=1, seat_at=[0, 0, 0]).status == "pass"
+
+
+def test_oblique_seat_checks_only_the_open_segment_to_the_measured_face():
+    frame = Plane(origin=(4, 7, 8), x_dir=(1, -1, 0), z_dir=(1, 1, 1)).location
+    base = frame * Pos(0, 0, -1) * Box(8, 8, 2)
+    lid = frame * Pos(0, 0, 5) * Box(8, 8, 2)
+    # The measured gap is within tolerance, but extends past the target.
+    targets = {"gap_mm": 3.991, "seat_at": [4, 7, 8], "tolerance_mm": 0.01}
+    shim = frame * Pos(0, 0, 3.997) * Box(1, 1, 0.001)
+    row = check(lid, base, spacer=shim, **targets)
+    assert row.status == "fail" and row.data["blocking_part"] == "spacer"
+    # No interior crossing when a spacer spans the entire gap.
+    full = frame * Pos(0, 0, 2) * Box(2, 2, 4)
+    row = check(lid, base, spacer=full, **targets)
+    assert row.status == "fail" and row.data["blocking_part"] == "spacer"
+    ring = frame * Pos(0, 0, 2) * (Cylinder(2, 4) - Cylinder(1, 5))
+    row = check(lid, base, spacer=ring, **targets)
+    assert row.status == "pass" and row.data["gap_mm"] == pytest.approx(4)
+    assert check(lid, base, gap_mm=4, seat_at=[4, 7, 8], tolerance_mm=1e-8).status == "pass"
+    contact = frame * Pos(0, 0, 1) * Box(8, 8, 2)
+    assert check(contact, base, gap_mm=0, seat_at=[4, 7, 8], tolerance_mm=1e-8).status == "pass"
+
+
+@pytest.mark.parametrize("method, result", [
+    ("IsDone", False), ("NbPnt", 0), ("WParameter", math.nan),
+])
+def test_incomplete_seat_intersection_cannot_prove_clearance(monkeypatch, method, result):
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+
+    base = Pos(0, 0, -1) * Box(8, 8, 2)
+    lid = Pos(0, 0, 5) * Box(8, 8, 2)
+    monkeypatch.setattr(IntCurvesFace_ShapeIntersector, method, lambda *_: result)
+    row = check(lid, base, gap_mm=4, seat_at=[0, 0, 0])
+    assert row.status == "fail" and row.data["could_not_run"]
+
+
+def test_strict_seat_tolerance_does_not_hide_a_thin_spacer():
+    gap = 8e-7
+    base = Pos(0, 0, -1) * Box(8, 8, 2)
+    lid = Pos(0, 0, 1 + gap) * Box(8, 8, 2)
+    spacer = Pos(0, 0, gap / 2) * Box(1, 1, gap)
+    targets = {"seat_at": [0, 0, 0], "tolerance_mm": 1e-8}
+    assert check(lid, base, gap_mm=gap, **targets).status == "pass"
+    assert check(lid, base, gap_mm=0, **targets).status == "fail"
+    row = check(lid, base, gap_mm=gap, spacer=spacer, **targets)
+    assert row.status == "fail" and row.data["blocking_part"] == "spacer"

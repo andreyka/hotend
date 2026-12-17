@@ -36,11 +36,16 @@ def full_cylinders(shape, *, inward):
     keyway or cross-hole. Require the entire lateral surface area as well.
     A split face is inconclusive, which is safe for optional edit evidence.
     """
-    import math
-
     if len(shape.solids()) != 1 or not shape.is_valid:
         return
-    for face in shape.faces():
+    yield from complete_faces(shape.faces(), inward=inward)
+
+
+def complete_faces(faces, *, inward):
+    """Extract complete cylinders from the faces of an already validated solid."""
+    import math
+
+    for face in faces:
         pair = _cylindrical_face(face, inward=inward)
         if pair is None:
             continue

@@ -622,6 +622,7 @@ pub fn build_report_with(
     if result.status != EngineStatus::ModelError {
         measured_coverage(&mut checks, result);
         check_table(&mut checks, &result.checks);
+        checks.push_str(&crate::review::cylinder_text(result));
         // What the product is for, as the script declared it, after the contract's rows.
         let _ = writeln!(
             out,
@@ -694,6 +695,7 @@ pub fn checks_report_with(
     } else {
         check_table(&mut out, &result.checks);
         assessment_counts(&mut out, &result.checks);
+        out.push_str(&crate::review::cylinder_text(result));
         if let Some(brief) = result.use_brief.as_deref() {
             out.push_str(&crate::purpose::contract_block(brief));
         }

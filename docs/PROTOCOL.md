@@ -359,7 +359,9 @@ Rules the engine enforces:
     - `gap_mm` is the nearest surface distance anywhere on the two parts, including zero for
       contact. To check a specific seat, add `seat_at`, a point inside a flat face of the
       named mate. Hotend measures from that face along its outward normal to a parallel,
-      opposing face on the moving part. Avoid edges, seams and holes.
+      opposing face on the moving part. The open segment between those faces must
+      also be free of all modelled solids, including third parts. Avoid edges, seams
+      and holes. A single clear segment does not establish a clear swept volume.
     - `ASSEMBLY = {"pin": {"mate": "sleeve", "pin_at": [5, 0, 2], "min_engagement_mm": 6}}`
       checks a straight round pin in a bore. Pick a point on the common axis strictly inside
       the engaged span. Both walls must be complete, unambiguous cylinders with parallel
@@ -562,7 +564,16 @@ These additional `checks` options preserve existing behavior when omitted.
 - `contract`: measure the model's `CONTRACT` on the solids (check id `contract`, section 4.1)
   and add `questions` to the result. `checks.only` may name `contract` instead.
 - `undeclared_joints`: look for joints made without a feature card (`fit_pairs` results with
-  `data.kind` = `undeclared`, section 4.4).
+  `data.kind` = `undeclared`, section 4.4). In a multi-part build this also enables
+  the optional result field `cylindrical_interfaces`. It lists up to 12 parallel,
+  overlapping outer and bore wall spans on different valid single-solid parts.
+  Each row names the outer part and bore host in `parts`, gives both diameters in
+  `outer_mm` and `bore_mm`, and reports `axis_offset_mm`, `overlap_mm`, the bore
+  `axis` and the `center` of the overlap on the bore axis, in assembled coordinates.
+  The minimum local radial gap is half the diameter difference minus the axis offset.
+  Incomplete cylinders and nonparallel pairs are excluded. The scan skips builds
+  above 4 096 faces or 96 complete walls. Absence of data implies no conclusion.
+  These observations never award a fit or require the maker to supply targets.
 - `inventory_bores` enables a partial `bore_inventory` on the initial STEP import.
   Each entry has the generated part name, the first page of measured `holes` and
   `more_holes`. Up to eight single-solid parts and 800 faces are scanned in total.
@@ -1363,7 +1374,11 @@ The engine reads `CONTRACT` from the script and validates it before the script r
 - `outer_max`: the bounding box is no larger than the size, axis by axis (`data.actual`).
 - `wall_min`: the `min_wall` measurement with the requirement's value.
 - `fit`: a card of the named kind joins the two parts, one of its pairs has the named fit class,
-  and that card's pairs and joint passed `fit_pairs` (`data.cards`).
+  and that card's pairs and joint passed `fit_pairs` (`data.cards`). For `peg_hole` only
+  the radial pair determines the class. Axial relief at the bottom of a blind hole
+  cannot satisfy a request for a loose radial fit. With `through=True` the local wall
+  must fit within the peg length and the full diameter must clear the finished host
+  along the hole axis, including downstream steps and webs.
 - `reference_fit`: the model made at least one pocket for the named reference (with the
   named fit class, when one is given) and every such pocket passed the `reference_fit` check
   (section 4.6): room all round and a clear way in and out (`data.pockets`: `pocket`,
@@ -3131,8 +3146,13 @@ match a contract check. Free-form question text and notes stay out.
 The goal section quotes the maker's remembered messages in the version's chat up to the build and
 from parent chats up to the version each new chat started from. The core keeps the first
 message, then the newest that fit within 4 000 characters, one plain line each, and
-counts omissions (`Store::asked_entries` and `review::maker_asked`). It includes STEP
-and 3MF measurements, up to 12 individual bore spans with available centres, axes and
+counts omissions (`Store::asked_entries` and `review::maker_asked`). When a message
+overflows, both ends are retained with an explicit omission. A straight inch mark
+after a number outside quoted text is rendered as a double prime.
+The reviewer sees the installed bounding boxes of assembly parts even without
+declared local probes. It also sees measured cylindrical spans, plus the station,
+target and actual values of explicit seat and pin checks when available. These
+measurements cover the current pose only. The review includes STEP and 3MF measurements, up to 12 individual bore spans with available centres, axes and
 lengths, check names and outcomes, and parameters. When available, the reviewer
 compares dimension targets to STEP extents, sees sampled drive or thread results
 and sees recent slider results for this version. Failed settings take priority. The

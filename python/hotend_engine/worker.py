@@ -584,6 +584,13 @@ def run_build(request, job_dir: Path, timings: dict) -> dict:
             return result
     summaries = [summarize(part, request.context.material) for part in parts]
     result["parts"] = summaries
+    if (request.checks.enabled and request.checks.undeclared_joints and len(parts) > 1
+            and (request.checks.only is None or "fit_pairs" in request.checks.only)):
+        from .interfaces import cylindrical_interfaces
+
+        interfaces = cylindrical_interfaces(parts, summaries)
+        if interfaces:
+            result["cylindrical_interfaces"] = interfaces
     if request.checks.inventory_bores:
         from .measure import bore_inventory
 
