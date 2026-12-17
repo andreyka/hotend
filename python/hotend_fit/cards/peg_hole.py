@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..fit import Clearance
-from ..verify import CARD, ROUND, Side
+from ..verify import CARD, ROUND, SURFACE_TOLERANCE_MM, Side
 from .base import ABOVE_THE_BED, Card, CardError, Port
 from .rules import round_up
 
@@ -74,11 +74,12 @@ class PegHole(Card):
         self.tip_chamfer = min(MAX_TIP_CHAMFER_MM, TIP_CHAMFER_RATIO * self.diameter)
         self.mouth_bevel = min(MAX_MOUTH_BEVEL_MM, MOUTH_BEVEL_RATIO * self.diameter)
         middle = -self.length / 2
+        # A thin through plate can end before the peg's midpoint. Probe the straight
+        # wall just past its entry bevel, clear of the edge and its modelling tolerance.
+        hole_z = -self.mouth_bevel - 2 * SURFACE_TOLERANCE_MM if through else middle
         self._pair(
             "radial", self.radial,
-            # A through hole is as deep as its host is thick, so only its roundness is
-            # known; a blind hole is the card's own, wall and bottom.
-            Side((self.hole_radius, 0.0, middle), (-1.0, 0.0, 0.0),
+            Side((self.hole_radius, 0.0, hole_z), (-1.0, 0.0, 0.0),
                  made=ROUND if through else CARD),
             Side((self.peg_radius, 0.0, middle), (1.0, 0.0, 0.0), made=CARD),
         )
@@ -136,10 +137,11 @@ class PegHole(Card):
 
         room = Cylinder(self.hole_radius, self.hole_depth,
                         align=(Align.CENTER, Align.CENTER, Align.MAX))
+        note = ("the hole must stay open through the host" if self.through else
+                f"the host needs material around the hole down to {self.hole_depth:.2f} mm")
         return {
             "hole": Port("hole", Location(), (0.0, 0.0, -1.0), room,
-                         "the peg enters along -Z; the host needs material around the hole "
-                         f"down to {self.hole_depth:.2f} mm"),
+                         f"the peg enters along -Z; {note}"),
             "peg": Port("peg", Location(), (0.0, 0.0, -1.0), None,
                         "the peg hangs along -Z from the host's face at z = 0"),
         }

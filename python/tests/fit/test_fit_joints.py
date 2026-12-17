@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from build123d import Align, Box, Cylinder, Pos
+from build123d import Align, Box, Cylinder, Pos, Rot
 from fit_helpers import (
     check_env,
     context,
@@ -22,6 +22,7 @@ from fit_helpers import (
 from hotend_engine.checks import run_checks
 from hotend_engine.checks.intersect import parts_do_not_intersect
 from hotend_fit import cards, fit
+from hotend_fit.contract import parse_contract
 
 BOTTOM = (Align.CENTER, Align.CENTER, Align.MIN)
 
@@ -104,6 +105,78 @@ def test_a_blind_hole_deeper_than_its_plate_fails():
     assert len(messages) == 2  # half the wall is missing, and the hole has no floor
     assert any("% of the mating face of half a exists" in message for message in messages)
     assert any("no part has the mating face of half A" in message for message in messages)
+
+
+@pytest.mark.parametrize("fit_class", ["press", "loose"])
+def test_peg_fit_requirement_uses_radial_class_but_checks_both_pairs(fit_class):
+    r = resolver()
+    base, cover, _ = peg_parts(r, fit_class)
+    env = check_env({"base": base, "cover": cover}, r, mesh=False, only=["contract"])
+    env.contract = parse_contract({
+        "name": "peg fit", "parts": ["base", "cover"],
+        "requirements": [
+            {"id": name, "kind": "fit", "card": "peg_hole", "fit_class": name,
+             "between": ["cover", "base"], "provenance": "calibrated"}
+            for name in ("press", "loose")
+        ],
+    })
+    for row in run_checks(env):
+        if row.data["requirement"] == fit_class:
+            assert row.data["met"] and row.data["cards"][0]["pairs"] == 2
+            assert row.data["question"]  # the matched card used a guessed calibration
+        else:
+            assert row.status == "fail" and row.data["cards"] == []
+            assert row.data["question"] is None
+
+    # Drill away the floor. The radial fit alone must not satisfy a blind-hole contract.
+    opened = base - Cylinder(1, 20)
+    damaged = check_env({"base": opened, "cover": cover}, r, mesh=False, only=["contract"])
+    damaged.contract = env.contract
+    match, = [row for row in run_checks(damaged) if row.data["requirement"] == fit_class]
+    assert not match.data["met"] and match.data["cards"][0]["pairs_failed"] == 1
+
+
+def through_peg_parts(thickness, *, ledge=False):
+    r = resolver()
+    card = cards.peg_hole(6, 6, through=True, ctx=r)
+    frame = Pos(9, -10, 21) * Rot(19, 42, 33)
+    base = Pos(0, 0, -thickness) * Box(30, 30, thickness, align=BOTTOM)
+    # The remote foot extends well beyond the hole and must not count as its depth.
+    base += Pos(12, 0, -10) * Box(4, 8, 10, align=BOTTOM)
+    base, cover = card.apply_pair(frame * base, frame * Box(30, 30, 3, align=BOTTOM), at=frame)
+    if ledge:
+        # A later edit below the cutter still leaves the central 4 mm open.
+        base += frame * Pos(7, 0, -8) * Box(10, 2, 0.3)
+    return {"base": base, "cover": cover}, rebuilt(r, r.declarations())
+
+
+@pytest.mark.parametrize("thickness", [2, 6])
+def test_through_peg_uses_the_local_wall_and_actual_exit(thickness):
+    shapes, r = through_peg_parts(thickness)
+    assert failures(shapes, r) == []
+    joint, = fit_results(shapes, r, "joint")
+    assert joint.data["through_radius_mm"] == pytest.approx(r.cards[0].hole_radius)
+    assert joint.data["through_wall_depth_mm"] == pytest.approx(thickness)
+
+
+@pytest.mark.parametrize("groove", [False, True])
+def test_through_peg_cutter_overshoot_does_not_add_peg_length(groove):
+    shapes, r = through_peg_parts(6.5)
+    if groove:
+        frame = Pos(9, -10, 21) * Rot(19, 42, 33)
+        shapes["base"] -= frame * Pos(0, 0, -1) * Cylinder(4, 0.2)
+    joint, = fit_results(shapes, r, "joint")
+    assert joint.status == "fail" and "deeper than the 6 mm peg" in joint.message
+    assert joint.data["through_wall_depth_mm"] == pytest.approx(6.5)
+
+
+@pytest.mark.parametrize("thickness,ledge,radius", [(10, False, 0), (6, True, 2)])
+def test_through_peg_rejects_a_floor_or_partial_obstruction_beyond_the_cutter(
+        thickness, ledge, radius):
+    shapes, r = through_peg_parts(thickness, ledge=ledge)
+    joint, = fit_results(shapes, r, "joint")
+    assert joint.status == "fail" and "through hole" in joint.message
+    assert joint.data["through_radius_mm"] == pytest.approx(radius, abs=1e-6)
 
 
 def snap_box(r, rib: bool = False, lid_apart: float = 0.0):

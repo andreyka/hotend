@@ -21,8 +21,8 @@ requirement becomes one result with the id `contract` and `data.kind` = `require
   solid supports its footprint and surrounds it through the full depth.
 - `outer_max`: the part's bounding box is no larger than the size, axis by axis.
 - `wall_min`: the `min_wall` measurement of the part with the requirement's value.
-- `fit`: a feature card of the named kind joins the two named parts, one of its pairs has
-  the named fit class, and that card's pairs and joint all passed `fit_pairs`.
+- `fit`: a feature card of the named kind joins the two named parts, the requested class
+  matches a fit pair (the radial pair for a peg), and all its pairs and joint passed `fit_pairs`.
 - `standoff`: how far the named part stands beyond a real thing (a reference or a bought
   component the model placed with a pocket) on one side, with the thing pushed towards
   that side as far as the parts let it go. Measured on the tessellation: rays from the
@@ -548,23 +548,29 @@ def _wall_min(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     return result.status != FAIL, text, data
 
 
-def _fit(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
+def _matching_fits(env: CheckEnv, requirement):
+    """Use the same cards for the verdict and its provenance. A blind peg's
+    axial relief is always loose and says nothing about the fit of the peg in the hole."""
     from .fit_pairs import fit_report
 
+    report = fit_report(env)
+    if report is None:
+        return
+    for joint in report.joints:
+        if joint.card.kind != requirement.card or (
+                {joint.hosts["a"], joint.hosts["b"]} != set(requirement.between)):
+            continue
+        pairs = [m for m in report.measurements if m.pair.owner is joint.card]
+        if any(m.pair.clearance.fit_class == requirement.fit_class
+               and (requirement.card != "peg_hole" or m.pair.name == "radial") for m in pairs):
+            yield joint, pairs
+
+
+def _fit(env: CheckEnv, requirement) -> tuple[bool | None, str, dict]:
     a, b = requirement.between
     what = (f"{requirement.card.replace('_', ' ')} card with a "
             f"{requirement.fit_class.replace('_', ' ')} fit between '{a}' and '{b}'")
-    report = fit_report(env)
-    joints = [] if report is None else [
-        joint for joint in report.joints
-        if joint.card.kind == requirement.card
-        and {joint.hosts["a"], joint.hosts["b"]} == {a, b}
-    ]
-    matching = []
-    for joint in joints:
-        pairs = [m for m in report.measurements if m.pair.owner is joint.card]
-        if any(m.pair.clearance.fit_class == requirement.fit_class for m in pairs):
-            matching.append((joint, pairs))
+    matching = list(_matching_fits(env, requirement))
     if not matching:
         return False, f"the model has no {what}", {"cards": []}
     data = {"cards": [
@@ -1187,18 +1193,8 @@ def _clearance_provenances(env: CheckEnv, requirement) -> set[str]:
                         requirement.fit_class in (None, pocket.fit)):
                     found |= {pocket.clearance.provenance, pocket.clearance.target_provenance}
             return found
-        from .fit_pairs import fit_report
-
-        report = fit_report(env)
-        if report is None:
-            return found
-        for joint in report.joints:
-            if joint.card.kind != requirement.card or (
-                    {joint.hosts["a"], joint.hosts["b"]} != set(requirement.between)):
-                continue
-            pairs = [m.pair for m in report.measurements if m.pair.owner is joint.card]
-            if any(pair.clearance.fit_class == requirement.fit_class for pair in pairs):
-                found |= {pair.clearance.provenance for pair in pairs}
+        for _, pairs in _matching_fits(env, requirement):
+            found.update(m.pair.clearance.provenance for m in pairs)
     except Exception:  # noqa: BLE001 - a fit that cannot be read is reported by its own check
         return found
     return found

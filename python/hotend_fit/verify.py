@@ -669,6 +669,66 @@ def check_joints(
     return reports
 
 
+def _through_wall_depth(host: Any, radius: float) -> float:
+    """Farthest matching bore wall below the mouth, including after a relief groove."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder
+    from OCP.TopAbs import TopAbs_REVERSED
+
+    depth = 0.
+    for face in host.faces():
+        surface = BRepAdaptor_Surface(face.wrapped)
+        if surface.GetType() != GeomAbs_Cylinder:
+            continue
+        cylinder = surface.Cylinder()
+        reversed_face = face.wrapped.Orientation() == TopAbs_REVERSED
+        if reversed_face != cylinder.Position().Direct():
+            continue  # exterior wall
+        x, y, _ = cylinder.Location().Coord()
+        dx, dy, _ = cylinder.Axis().Direction().Coord()
+        if (math.hypot(dx, dy) < 1e-9 and math.hypot(x, y) <= SURFACE_TOLERANCE_MM
+                and abs(cylinder.Radius() - radius) <= SURFACE_TOLERANCE_MM):
+            depth = max(depth, -face.bounding_box().min.Z)
+    return depth
+
+
+def _check_peg_passage(report: JointReport, host: Any, frame: Any) -> None:
+    """Verify the full through diameter on the final hole host in the card's frame.
+
+    The normal keep-out ends at the cutter tip. Extend the axis beyond both ends of
+    the host and measure its minimum distance to material anywhere along that line.
+    A blind floor gives zero. A partial ledge can leave the centre clear but still
+    violate the required radius.
+    """
+    from build123d import Edge
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+
+    local = frame.inverse() * host
+    bounds = local.bounding_box()
+    axis = Edge.make_line((0, 0, bounds.min.Z - 1), (0, 0, bounds.max.Z + 1))
+    extrema = BRepExtrema_DistShapeShape(axis.wrapped, local.wrapped)
+    if not extrema.IsDone() or extrema.NbSolution() < 1:
+        raise RuntimeError("could not measure through-hole clearance")
+    radius = float(extrema.Value())
+    if not math.isfinite(radius) or radius < 0:
+        raise ValueError("invalid through-hole clearance")
+    report.data["through_radius_mm"] = radius
+    # The extra cutter travel prevents a skin, but does not extend the peg.
+    # Do not infer wall depth from the host's box or only its first face.
+    depth = _through_wall_depth(local, report.card.hole_radius)
+    report.data["through_wall_depth_mm"] = depth
+    if depth > report.card.length + SURFACE_TOLERANCE_MM:
+        report.problems.append(
+            f"The through hole on '{report.hosts['a']}' extends {depth:g} mm below its "
+            f"mouth, deeper than the {report.card.length:g} mm peg."
+        )
+    if radius + SURFACE_TOLERANCE_MM < report.card.hole_radius:
+        report.problems.append(
+            f"The through hole in '{report.hosts['a']}' is blocked. Only {2 * radius:.4g} mm "
+            f"of the required {2 * report.card.hole_radius:.4g} mm diameter is clear."
+        )
+
+
 def _check_keep_out(report: JointReport, shapes: dict, frames: dict) -> None:
     card = report.card
     for key, half in (("a", card.half_a), ("b", card.half_b)):
@@ -676,6 +736,8 @@ def _check_keep_out(report: JointReport, shapes: dict, frames: dict) -> None:
         if port.keep_out is None:
             continue
         host = report.hosts[key]
+        if key == "a" and card.kind == "peg_hole" and card.through:
+            _check_peg_passage(report, shapes[host], frames[key])
         room = (frames[key] * port.location) * port.keep_out
         blocked = common_volume(shapes[host], room)
         report.data.setdefault("keep_out", {})[half] = blocked
