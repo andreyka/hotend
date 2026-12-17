@@ -20,8 +20,8 @@ A desktop AI agent for editable solid models, geometry checks and print preparat
 
 You describe the part you want. An AI agent, running on your own API key, writes it as
 parametric [build123d](https://github.com/gumyr/build123d) code. That code runs in a sandbox.
-Checks on the exact geometry decide whether the result is a valid solid that fits your
-printer, with fits taken from your printer's calibration. A vendor slicer turns it into a
+Hotend checks the geometry against design requirements, then assesses printability
+for your printer. You can review a valid design even if it exceeds the printer's limits. A vendor slicer turns it into a
 print job. You, never the AI, confirm the print.
 
 Start with a description. Sizes and specifications are optional. Hotend can build
@@ -380,6 +380,7 @@ downgrades and uninstall still need testing on Windows.
 | v0.1.1 pre-release | Same database schema. Existing camera sharing needs a fresh opt-in. The message budget is capped at 100 requests. New export comparisons ignore old cache entries and recompute on demand. |
 | v0.1.2 pre-release | Existing version history remains readable. New builds record protected measurements in `design.json`. Back up before updating. Older engines cannot build scripts using `through_bore`. |
 | v0.1.3 pre-release | Back up before updating. Earlier builds may not recognize new feature edits, gear recipes or motion checks. Keep the newer version for projects that use them. |
+| v0.1.4 pre-release | Back up before updating. Use this version or newer for imported STEP projects, split copies and assembly checks with radial clearance targets. |
 | Earlier projects | Saved scripts and reports remain in history. Older fit records with a different identity hash may reopen a question. Verify the fit again before relying on it. |
 
 ## Install on Windows
@@ -394,12 +395,12 @@ You need:
   `wsl --install --no-distribution` installs it and `wsl --update` updates it;
 - about 8 GB free on the drive of your user folder, and an internet connection.
 
-Download the [v0.1.3 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.3).
+Download the [v0.1.4 Windows pre-release](https://github.com/andreyka/hotend/releases/tag/v0.1.4).
 The installer is unsigned. Before
 running it, compare the following result with the SHA-256 shown on the release page.
 
 ```powershell
-Get-FileHash .\Hotend-Setup-0.1.3.exe -Algorithm SHA256
+Get-FileHash .\Hotend-Setup-0.1.4.exe -Algorithm SHA256
 ```
 
 What Setup does step by step, how to update and uninstall, where your key is kept, what to do
