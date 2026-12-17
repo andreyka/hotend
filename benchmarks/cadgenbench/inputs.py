@@ -153,22 +153,29 @@ def _measurements(step, budget):
             lines.append(f"Smaller faces omitted: {len(ranked) - index}")
             break
         lines.append(row)
-    return "\n".join(lines)
+    return "\n".join(lines), all(s.is_valid for s in solids)
 
 
 def packet(fixture: Path) -> dict:
     """Build JSON-compatible input with at most four ordered image paths."""
     kind, brief, images = describe(fixture)
     prompt = brief + "\n\n" + SUBMIT
+    valid_source = False
     if kind == "editing":
         prompt += (
             "\nPreserve all unrequested geometry and the starting coordinate frame. "
             "The starting solid is represented by measurements and the attached "
             "isometric, front, top and right views, in that order.\n\n"
         )
-        prompt += _measurements(
+        measurements, valid_source = _measurements(
             fixture / "input.step", PROMPT_BYTES - len(prompt.encode())
         )
+        prompt += measurements
     if len(prompt.encode()) > PROMPT_BYTES:
         raise ValueError("Brief exceeds Hotend's input limit")
-    return {"task_type": kind, "prompt": prompt, "images": list(map(str, images))}
+    return {
+        "task_type": kind,
+        "prompt": prompt,
+        "images": list(map(str, images)),
+        "valid_source": valid_source,
+    }

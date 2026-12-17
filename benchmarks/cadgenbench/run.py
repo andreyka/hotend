@@ -7,11 +7,13 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
+from case import held_for_checks
 from inputs import packet
 from pack import DATA_REVISION, fixtures, preflight
 
@@ -30,7 +32,7 @@ def write(path, data):
         json.dump(data, f, indent=2, allow_nan=False)
 
 
-def prepare(data, dest, model, effort):
+def prepare(data, dest, model, effort, provider="openai", native=False):
     from PIL import Image
 
     digest = hashlib.sha256()
@@ -58,9 +60,17 @@ def prepare(data, dest, model, effort):
             images.append(f"/input/{filename}")
         if not 1 <= len(images) <= 4 or item["task_type"] != tasks[name]:
             raise ValueError("Invalid packet")
+        extra = {"provider": "google"} if provider == "gemini" else {}
+        # Only valid bodies may become an editable seed. For malformed solids
+        # keep the same complete edit request, measurements and views as the
+        # earlier control. Do not repair inputs or drop these cases.
+        if native and tasks[name] == "editing" and item["valid_source"]:
+            shutil.copyfile(data / name / "input.step", case / "source.step")
+            extra["source_step"] = True
         write(
             case / "request.json",
             {
+                **extra,
                 "model": model,
                 "effort": effort,
                 "prompt": item["prompt"],
@@ -116,7 +126,7 @@ def image(repo, bundle, out):
         )
 
 
-def run_case(image_id, out, name, live):
+def run_case(image_id, out, name, live, provider="openai"):
     result = out / "run" / name
     result.mkdir()
     command = [
@@ -142,7 +152,7 @@ def run_case(image_id, out, name, live):
         image_id,
         "live" if live else "stub",
     ]
-    key = os.environ["OPENAI_API_KEY"].encode() if live else b""
+    key = os.environ[provider.upper() + "_API_KEY"].encode() if live else b""
     with (result / "process.log").open("xb") as log:
         subprocess.run(
             command, input=key, stdout=log, stderr=subprocess.STDOUT, check=True
@@ -160,7 +170,7 @@ def run_case(image_id, out, name, live):
     )
 
 
-def dispatch(selected, concurrency, image_id, out, live):
+def dispatch(selected, concurrency, image_id, out, live, provider="openai"):
     # A provider failure or interruption should leave unstarted trials alone.
     names = iter(selected)
     with ThreadPoolExecutor(concurrency) as pool:
@@ -170,7 +180,7 @@ def dispatch(selected, concurrency, image_id, out, live):
                 name = next(names, None)
                 if name is None:
                     break
-                pending.add(pool.submit(run_case, image_id, out, name, live))
+                pending.add(pool.submit(run_case, image_id, out, name, live, provider))
             if not pending:
                 return
             done, pending = wait(pending, return_when=FIRST_COMPLETED)
@@ -205,20 +215,31 @@ def coverage(out, selected, report):
             or not meter["generation_requests"]
         ):
             raise ValueError(f"Incomplete or inconsistent trial: {name}")
+        if request.get("source_step"):
+            if result.get("initial_version") != 1 or (
+                receipt["step_sha256"] and (result["version"] or 0) <= 1
+            ):
+                raise ValueError(f"Unedited starting version submitted: {name}")
+            totals["native_imports"] += 1
+        held = held_for_checks(result, request.get("source_step"))
         if mode == "stub":
+            expected_reviews = 0 if held else 1
             calls = [
                 json.loads(line)
                 for line in (folder / "stub/requests.jsonl").read_text().splitlines()
             ]
             if (
-                meter["upstreams"]["openai"] != "http://127.0.0.1:8000"
+                meter["upstreams"][
+                    "gemini" if request.get("provider") == "google" else "openai"
+                ]
+                != "http://127.0.0.1:8000"
                 or meter["blocked"]
                 or meter["refused"]
                 or len(calls) != meter["generation_requests"]
                 or sum(c["output_tokens"] for c in calls) != meter["output_tokens"]
                 or calls[0]["images"] != len(request["images"])
-                or sum(c["role"] == "reviewer" for c in calls) != 1
-                or review.get("reviews") != 1
+                or sum(c["role"] == "reviewer" for c in calls) != expected_reviews
+                or review.get("reviews", 0) != expected_reviews
                 or (
                     request["effort"]
                     and any(c["effort"] != request["effort"] for c in calls)
@@ -227,6 +248,7 @@ def coverage(out, selected, report):
                 raise ValueError(f"Inconsistent scripted requests: {name}")
         totals.update(
             completed=1,
+            native_review_held_for_checks=int(held),
             attachments=result["attachments"],
             requests=meter["generation_requests"],
             reviews=review.get("reviews", 0),
@@ -242,7 +264,14 @@ def main():
         parser.add_argument("--" + option, type=Path, required=True)
     parser.add_argument("--benchcad", type=Path)
     parser.add_argument("--bundle", type=Path)
-    parser.add_argument("--model", help="OpenAI model ID, required for paid use")
+    parser.add_argument("--provider", choices=("openai", "gemini"), default="openai")
+    parser.add_argument("--model", help="Bare provider model ID, required for paid use")
+    parser.add_argument(
+        "--source-mode",
+        choices=("native", "measurements"),
+        default="native",
+        help="Give the editor the original solid, or use the earlier measurements-only control",
+    )
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
     parser.add_argument("--n-concurrent", type=int, choices=range(1, 9), default=1)
     mode = parser.add_mutually_exclusive_group()
@@ -257,27 +286,56 @@ def main():
     )
     args = parser.parse_args()
     live = args.execute_paid
+    if args.provider == "gemini" and args.effort:
+        parser.error("Omit --effort to preserve Hotend's Gemini thinking settings")
+    key_var = args.provider.upper() + "_API_KEY"
     if live and (
         not args.model
         or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", args.model)
-        or not os.getenv("OPENAI_API_KEY", "").strip()
+        or not os.getenv(key_var, "").strip()
     ):
-        parser.error("Specify an OpenAI model ID and set OPENAI_API_KEY locally")
+        parser.error(f"Specify a model ID and set {key_var} locally")
     active = live or args.simulate or args.smoke
     if active and not (args.bundle and args.bundle.is_file() and args.benchcad):
         parser.error("Execution requires --bundle and --benchcad")
+    native = args.source_mode == "native"
+    if active and native:
+        with tarfile.open(args.bundle, "r:gz") as bundle:
+            if (
+                json.load(bundle.extractfile("version.json")).get("source_step")
+                is not True
+            ):
+                parser.error(
+                    "Native edits need a STEP-capable bundle. Use --source-mode measurements for a control."
+                )
     out = args.out.resolve()
     if out.exists() or out.is_relative_to(args.data.resolve()):
         parser.error("Choose a new private output path outside the data folder")
     os.umask(0o077)
     out.mkdir(parents=True)
-    model = args.model if live else "gpt-6"
-    tasks, n_images = prepare(args.data.resolve(), out / "inputs", model, args.effort)
+    model = (
+        args.model
+        if live
+        else ("gemini-4-neon" if args.provider == "gemini" else "gpt-6")
+    )
+    tasks, n_images = prepare(
+        args.data.resolve(), out / "inputs", model, args.effort, args.provider, native
+    )
     info = {
         "dataset": DATA_REVISION,
+        "provider": args.provider,
+        "source_mode": args.source_mode,
         "files_sha256": FILES_SHA256,
         "prepared": len(tasks),
         "images": n_images,
+        "native_inputs": sum(1 for _ in (out / "inputs").glob("*/source.step")),
+        "measurement_fallbacks": sum(
+            1
+            for name, kind in tasks.items()
+            if native
+            and kind == "editing"
+            and not (out / "inputs" / name / "source.step").is_file()
+        ),
         "tasks": dict(Counter(tasks.values())),
     }
     write(out / "inputs.json", info)
@@ -304,7 +362,7 @@ def main():
             image=image_id,
         ),
     )
-    dispatch(selected, args.n_concurrent, image_id, out, live)
+    dispatch(selected, args.n_concurrent, image_id, out, live, args.provider)
     report = preflight(out / "run", tasks)
     report["coverage"] = coverage(out, selected, report)
     write(out / "preflight.json", report)

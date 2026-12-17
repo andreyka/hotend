@@ -21,7 +21,7 @@ else:
     import run_core
 
 HERE = Path(__file__).resolve().parent
-METER = "http://meter:8080/openai/v1"
+METER = run_core.METERS["openai"]
 
 
 def parse_args(argv=None):
@@ -29,7 +29,9 @@ def parse_args(argv=None):
     for name in ("benchcad", "bundle", "data", "out"):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--cases", help="Optional subset: taskN/caseNNN,...")
-    p.add_argument("--model", help="openai/MODEL (required for --execute-paid)")
+    p.add_argument(
+        "--model", help="openai/MODEL or gemini/MODEL (required for --execute-paid)"
+    )
     p.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
     p.add_argument("--n-concurrent", type=int, default=1)
     mode = p.add_mutually_exclusive_group()
@@ -68,9 +70,14 @@ def parse_args(argv=None):
             args.model,
             "--n-concurrent",
             str(args.n_concurrent),
+            *(["--effort", args.effort] if args.effort else []),
             "--execute-paid" if args.execute_paid else "--dry-run",
         ]
     )
+    args.provider = args.model.split("/", 1)[0]
+    args.base_var = run_core.AGENT["providers"][args.provider][0]
+    args.meter = run_core.METERS[args.provider]
+    args.key_var = run_core.AGENT["keys"][args.provider]
     return args
 
 
@@ -95,7 +102,7 @@ def harbor_command(args):
         "0",
         "-y",
         "--ae",
-        "OPENAI_BASE_URL=" + METER,
+        args.base_var + "=" + args.meter,
     ]
     if args.effort:
         cmd += ["--ak", "reasoning_effort=" + args.effort]
@@ -111,15 +118,14 @@ def agent_environment(args, env):
     if args.simulate:
         return dict(
             env,
-            OPENAI_API_KEY="hotend-offline",
-            OPENAI_BASE_URL=METER,
+            **{args.key_var: "hotend-offline", args.base_var: args.meter},
             STUB_CONTEXT=str(HERE / "stub"),
             STUB_LOG_DIR=str(args.out / "stub"),
             STUB_METER_BUDGET="500000",
         )
     if not args.execute_paid:
         raise SystemExit("Preview cannot launch an agent")
-    return dict(env, OPENAI_BASE_URL=METER, OPENAI_API_KEY=os.environ["OPENAI_API_KEY"])
+    return {**env, args.base_var: args.meter, args.key_var: os.environ[args.key_var]}
 
 
 def check(args, job):
@@ -185,8 +191,12 @@ def check(args, job):
             raise SystemExit("Unexpected verifier identity for Public evaluation")
         meta = read(trial / "agent/accounting.json")
         meter = read(trial / "artifacts/meter/usage.json")
-        upstream = "http://stubapi:8000" if args.simulate else "https://api.openai.com"
-        if meter["upstreams"]["openai"] != upstream or meter["blocked"]:
+        upstream = (
+            "http://stubapi:8000"
+            if args.simulate
+            else run_core.UPSTREAMS[args.provider]
+        )
+        if meter["upstreams"][args.provider] != upstream or meter["blocked"]:
             raise SystemExit("Unexpected Public meter routing")
         if args.simulate and (
             row["status"] != "scored"
@@ -222,7 +232,7 @@ def main():
             return
         names = public.select_cases(public.verify_public(args.data, digest), args.cases)
         print(
-            f"Verified the Public snapshot. Selected {len(names)} trials through {METER}."
+            f"Verified the Public snapshot. Selected {len(names)} trials through {args.meter}."
         )
         return
     if not (args.data / "dataset.json").is_file():

@@ -22,9 +22,16 @@ else:
 
 AGENT = {
     "harbor": ["--agent", "hotend_harbor:HotendAgent"],
-    "providers": {"openai": ["OPENAI_BASE_URL"]},
-    "keys": {"openai": "OPENAI_API_KEY"},
+    "providers": {"openai": ["OPENAI_BASE_URL"], "gemini": ["GOOGLE_GEMINI_BASE_URL"]},
+    "keys": {"openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY"},
     "effort": "reasoning_effort",
+}
+
+
+METERS = {"openai": "http://meter:8080/openai/v1", "gemini": "http://meter:8080/gemini"}
+UPSTREAMS = {
+    "openai": "https://api.openai.com",
+    "gemini": "https://generativelanguage.googleapis.com",
 }
 
 
@@ -32,7 +39,7 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("--benchcad", type=Path, required=True, help="Clean v2.1 checkout")
     p.add_argument("--bundle", type=Path, required=True, help="Hotend .tar.gz bundle")
-    p.add_argument("--model", required=True, help="openai/MODEL")
+    p.add_argument("--model", required=True, help="openai/MODEL or gemini/MODEL")
     p.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"])
     p.add_argument("--jobs-dir", type=Path, required=True)
     p.add_argument(
@@ -46,8 +53,12 @@ def parse_args(argv=None):
         "--execute-paid", action="store_true", help="Start all 100 paid cases"
     )
     args = p.parse_args(argv)
-    if not re.fullmatch(r"openai/[A-Za-z0-9][A-Za-z0-9._-]*", args.model):
-        p.error("Expected openai/MODEL")
+    if not re.fullmatch(r"(?:openai|gemini)/[A-Za-z0-9][A-Za-z0-9._-]*", args.model):
+        p.error("Expected openai/MODEL or gemini/MODEL")
+    provider = args.model.split("/", 1)[0]
+    if provider == "gemini" and args.effort:
+        p.error("Omit --effort to preserve Hotend's native Gemini thinking settings")
+    credential = AGENT["keys"][provider]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.job_name):
         p.error("Expected a simple job name")
     if not 1 <= args.n_concurrent <= 100:
@@ -57,8 +68,8 @@ def parse_args(argv=None):
     args.jobs_dir = args.jobs_dir.resolve()
     if args.jobs_dir.is_relative_to(args.benchcad):
         p.error("Store private job artifacts outside the official checkout")
-    if args.execute_paid and not os.environ.get("OPENAI_API_KEY", "").strip():
-        p.error("--execute-paid requires OPENAI_API_KEY")
+    if args.execute_paid and not os.environ.get(credential, "").strip():
+        p.error(f"--execute-paid requires {credential}")
     if not args.bundle.is_file():
         p.error("Missing --bundle file")
     try:
@@ -120,10 +131,16 @@ def main():
         os.environ["TMPDIR"] = str(cache / "tmp")
     else:
         print("Dry run only. No downloads, model requests, builds or cleanup.")
-        os.environ.pop("OPENAI_API_KEY", None)
+        for key in AGENT["keys"].values():
+            os.environ.pop(key, None)
         os.environ.pop("HF_TOKEN", None)
 
-    for key in ("BENCHCAD_HARBOR", "BENCHCAD_DATA", "OPENAI_BASE_URL"):
+    for key in (
+        "BENCHCAD_HARBOR",
+        "BENCHCAD_DATA",
+        "OPENAI_BASE_URL",
+        "GOOGLE_GEMINI_BASE_URL",
+    ):
         os.environ.pop(key, None)
     os.environ.update(
         BENCHCAD_CACHE=str(cache),

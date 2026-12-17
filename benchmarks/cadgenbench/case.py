@@ -23,16 +23,46 @@ def service(stack, script, **params):
     return process
 
 
+def edited_version(record, native):
+    version = record["version"]
+    if native:
+        if record.get("initial_version") != 1:
+            raise ValueError("The native starting version was not imported")
+        if version is None or version <= 1:
+            return None
+    return version
+
+
+def held_for_checks(record, native):
+    """A saved native body can be valid CAD and still fail the printer checks."""
+    state = record.get("review") or {}
+    return bool(
+        native
+        and state.get("step") == "waiting"
+        and state.get("why") == "failed_checks"
+        and not state.get("summary")
+    )
+
+
 def main():
     os.umask(0o077)
     out = Path("/result")
     stub = sys.argv[1] == "stub"
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         os.chdir(tmp)
+        request = json.loads(Path("/input/request.json").read_text())
         upstream = {}
         if stub:
-            service(stack, "/stub_api.py", STUB_DIR=str(out / "stub"))
-            upstream = {"METER_UPSTREAM_OPENAI": "http://127.0.0.1:8000"}
+            service(
+                stack,
+                "/stub_api.py",
+                STUB_DIR=str(out / "stub"),
+                STUB_TRANSLATE_SOURCE="1" if request.get("source_step") else "0",
+            )
+            upstream = {
+                f"METER_UPSTREAM_{p}": "http://127.0.0.1:8000"
+                for p in ("OPENAI", "GEMINI")
+            }
         meter = service(
             stack,
             "/meter.py",
@@ -53,7 +83,6 @@ def main():
                 sleep(0.1)
         else:
             raise RuntimeError("No local meter")
-        request = json.loads(Path("/input/request.json").read_text())
         Path("request.json").write_text(json.dumps(request))
         # Never set the key on the command line or in any container environment.
         key = b"hotend-offline" if stub else sys.stdin.buffer.read().strip()
@@ -75,7 +104,7 @@ def main():
         )
         record = json.loads(Path("result.json").read_text())
         shutil.copyfile("result.json", out / "result.json")
-        if record["version"] is not None:
+        if edited_version(record, request.get("source_step", False)) is not None:
             step = (
                 Path("data/projects")
                 / record["project"]
@@ -95,12 +124,18 @@ def main():
             sys.exit("Missing usage evidence")
         if stub:
             review = (record["review"] or {}).get("summary", {})
+            held = held_for_checks(record, request.get("source_step"))
             if (
-                review.get("reviews") != 1
-                or review.get("end") != "nothing_more"
+                (
+                    not held
+                    and (
+                        review.get("reviews") != 1
+                        or review.get("end") != "nothing_more"
+                    )
+                )
                 or record["attachments"] != len(request["images"])
                 or meter_usage["output_tokens"]
-                != record["usage"]["output_tokens"] + review["output_tokens"]
+                != record["usage"]["output_tokens"] + review.get("output_tokens", 0)
                 or not (out / "output.step").is_file()
             ):
                 sys.exit("Offline handoff failed")

@@ -73,6 +73,7 @@ class TestInputs(unittest.TestCase):
         self.editing()
         result = inputs.packet(self.fixture)
         self.assertEqual(result["task_type"], "editing")
+        self.assertTrue(result["valid_source"])
         self.assertEqual(
             [Path(p).stem for p in result["images"]], ["iso", "front", "top", "right"]
         )

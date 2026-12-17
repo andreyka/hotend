@@ -166,6 +166,61 @@ class MeterTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return server.server_port
 
+    def test_gemini_stream_and_reviewer_include_thought_tokens(self):
+        root = Path(os.environ["BENCHCAD_REPO"])
+        check_checkout(root)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        directory = Path(tmp.name)
+        with patch.dict(
+            os.environ, {"STUB_DIR": tmp.name, "STUB_OUTPUT_TOKENS": "1000"}, clear=True
+        ):
+            stub = runpy.run_path(str(Path(__file__).parent / "stub/stub_api.py"))
+            port = self.serve(stub["Handler"])
+            os.environ.update(
+                METER_DIR=str(directory / "meter"),
+                METER_BUDGET="2000",
+                METER_UPSTREAM_GEMINI=f"http://127.0.0.1:{port}",
+            )
+            (directory / "meter").mkdir()
+            module = runpy.run_path(
+                str(root / "own_agent/template/environment/meter/meter.py")
+            )
+            meter = self.serve(module["Handler"])
+            for designer, expected in ((True, 200), (False, 200), (True, 400)):
+                body = {"contents": [], "generationConfig": {"maxOutputTokens": 1000}}
+                if designer:
+                    body["tools"] = [
+                        {"functionDeclarations": [{"name": "write_model_code"}]}
+                    ]
+                method = (
+                    "streamGenerateContent?alt=sse" if designer else "generateContent"
+                )
+                conn = http.client.HTTPConnection("127.0.0.1", meter, timeout=10)
+                try:
+                    conn.request(
+                        "POST",
+                        "/gemini/v1beta/models/gemini-4-neon:" + method,
+                        json.dumps(body),
+                        {
+                            "x-goog-api-key": "hotend-offline",
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    with conn.getresponse() as response:
+                        response.read()
+                        self.assertEqual(response.status, expected)
+                finally:
+                    conn.close()
+            usage = json.loads((directory / "meter/usage.json").read_text())
+            self.assertEqual(usage["output_tokens"], 2000)
+            self.assertEqual(usage["usage_unread"], 0)
+            self.assertEqual(usage["refused"], 1)
+            calls = (directory / "requests.jsonl").read_text().splitlines()
+            self.assertEqual(
+                [json.loads(row)["role"] for row in calls], ["designer", "reviewer"]
+            )
+
     def test_reviewer_spends_same_budget_as_designer(self):
         root = Path(os.environ["BENCHCAD_REPO"])
         check_checkout(root)

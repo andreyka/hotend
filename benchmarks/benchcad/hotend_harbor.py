@@ -10,8 +10,8 @@ from pathlib import Path
 
 from harbor.agents.base import BaseAgent
 from hotend_trace import write_trace
+from run_core import AGENT, METERS
 
-METER = "http://meter:8080/openai/v1"
 CASE = "/var/tmp/hotend"
 INSTALL = """set -eu
 mkdir /opt/hotend
@@ -36,10 +36,17 @@ exec setpriv --reuid=61001 --regid=61001 --clear-groups --no-new-privs \
 class HotendAgent(BaseAgent):
     def __init__(self, *args, reasoning_effort=None, **kwargs):
         super().__init__(*args, **kwargs)
-        if self.extra_env.get("OPENAI_BASE_URL") != METER:
+        if not re.fullmatch(
+            r"(openai|gemini)/[A-Za-z0-9][A-Za-z0-9_.-]*", self.model_name or ""
+        ):
+            raise ValueError("Expected a supported provider/model-id")
+        provider = self.model_name.split("/", 1)[0]
+        if self.extra_env.get(AGENT["providers"][provider][0]) != METERS[provider]:
             raise ValueError("The official BenchCAD meter is required")
-        if not re.fullmatch(r"openai/[A-Za-z0-9_.-]+", self.model_name or ""):
-            raise ValueError("Expected openai/model-id")
+        self.provider = "google" if provider == "gemini" else "openai"
+        if provider == "gemini" and reasoning_effort:
+            raise ValueError("Use native Gemini effort")
+        self.key_var = AGENT["keys"][provider]
         if reasoning_effort not in (None, "low", "medium", "high", "xhigh", "max"):
             raise ValueError("Unsupported effort")
         self.effort = reasoning_effort
@@ -73,13 +80,15 @@ class HotendAgent(BaseAgent):
             "model": self.model_name.split("/", 1)[1],
             "effort": self.effort,
         }
+        if self.provider != "openai":
+            data["provider"] = self.provider
         with tempfile.TemporaryDirectory() as tmp:
             trial = Path(tmp) / "trial.json"
             trial.write_text(json.dumps(data))
             await environment.upload_file(trial, f"{CASE}/trial.json")
             key = Path(tmp) / "credential"
             key.touch(mode=0o600)
-            key.write_text(os.environ["OPENAI_API_KEY"])
+            key.write_text(os.environ[self.key_var])
             await environment.upload_file(key, f"{CASE}/credential")
         result = await environment.exec(RUN, timeout_sec=28800)
         self.logs_dir.mkdir(parents=True, exist_ok=True)

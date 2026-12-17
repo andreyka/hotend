@@ -1,4 +1,4 @@
-"""Offline Responses API fixture behind BenchCAD's meter. No provider clients.
+"""Offline Responses and Gemini fixtures behind BenchCAD's meter. No provider clients.
 
 Every example gets the same fixed events. A real Hotend write, then a generic
 answer, exercise the designer. A tool-free call exercises the review parser.
@@ -22,6 +22,20 @@ USE = {"kind": "other", "purpose": "Check a calibration block", "characteristics
 
 def build(p, ctx):
     return {"block": Box(20, 20, 10)}
+"""
+# A native smoke trial translates the supplied solid without changing its
+# topology. Never use the fixture to answer a modeling request or measure quality.
+if os.getenv("STUB_TRANSLATE_SOURCE") == "1":
+    BLOCK = """from build123d import Location
+PARAMS = {}
+USE = {"kind": "other", "purpose": "Check native import and placement", "characteristics": [
+    {"id": "offset", "part": "source", "what": "Translate by one millimetre on X",
+     "feature": "Same solid, offset in X",
+     "proof": {"cannot_check": "Compare the exported solid to the source."}}
+]}
+
+def build(p, ctx):
+    return {"source": ctx.source_step().moved(Location((1, 0, 0)))}
 """
 ANSWER = {
     "instances": [
@@ -61,7 +75,7 @@ def image_count(item):
     if isinstance(item, list):
         return sum(map(image_count, item))
     if isinstance(item, dict):
-        return int(item.get("type") == "input_image") + sum(
+        return int(item.get("type") == "input_image" or "inlineData" in item) + sum(
             map(image_count, item.values())
         )
     return 0
@@ -159,21 +173,71 @@ def reply(body):
     effort = (body.get("reasoning") or {}).get("effort")
     if effort not in (None, "minimal", "none", "low", "medium", "high", "xhigh", "max"):
         effort = "other"
+    record_call(action, effort, body["input"])
+    return "".join(
+        f"event: {ev['type']}\ndata: {json.dumps(dict(ev, sequence_number=i))}\n\n"
+        for i, ev in enumerate(events(action))
+    ).encode()
+
+
+def record_call(action, effort, content):
     record = {
         "role": "reviewer" if action == "review" else "designer",
         "action": action,
         "effort": effort,
-        "images": image_count(body["input"]),
+        "images": image_count(content),
         "output_tokens": OUTPUT_TOKENS,
     }
     # One O_APPEND write per request, even with many trial containers sharing the mount.
     path = Path(os.getenv("STUB_DIR", "/stub")) / "requests.jsonl"
     with path.open("ab", buffering=0) as log:
         log.write((json.dumps(record) + "\n").encode())
-    return "".join(
-        f"event: {ev['type']}\ndata: {json.dumps(dict(ev, sequence_number=i))}\n\n"
-        for i, ev in enumerate(events(action))
-    ).encode()
+
+
+def gemini_reply(body, streaming):
+    contents = body["contents"]
+    answered = any(
+        "functionResponse" in p for msg in contents for p in msg.get("parts", [])
+    )
+    if not body.get("tools"):
+        action = "review"
+        part = {"text": json.dumps(REVIEW)}
+    elif answered:
+        action = "answer"
+        part = {"text": "```json\n" + json.dumps(ANSWER) + "\n```"}
+    else:
+        if not any(
+            tool.get("name") == "write_model_code"
+            for group in body["tools"]
+            for tool in group.get("functionDeclarations", [])
+        ):
+            raise ValueError("missing write tool")
+        action = "save"
+        part = {
+            "functionCall": {
+                "name": "write_model_code",
+                "args": {"code": BLOCK, "note": "Offline block fixture"},
+            }
+        }
+    record_call(action, None, contents)
+    answer = {
+        "candidates": [
+            {
+                "index": 0,
+                "finishReason": "STOP",
+                "content": {"role": "model", "parts": [part]},
+            }
+        ],
+        "modelVersion": "gemini-4-neon",
+        "usageMetadata": {
+            "promptTokenCount": 100,
+            "candidatesTokenCount": OUTPUT_TOKENS - 1,
+            "thoughtsTokenCount": 1,
+            "totalTokenCount": 100 + OUTPUT_TOKENS,
+        },
+    }
+    text = json.dumps(answer)
+    return ("data: " + text + "\n\n" if streaming else text).encode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -181,19 +245,31 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        if self.path != "/v1/responses":
+        google = self.path in (
+            "/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse",
+            "/v1beta/models/gemini-4-neon:generateContent",
+        )
+        streaming = ":generateContent" not in self.path
+        if google:
+            authorized = self.headers.get("x-goog-api-key") == "hotend-offline"
+        elif self.path == "/v1/responses":
+            authorized = self.headers.get("Authorization") == "Bearer hotend-offline"
+        else:
             return self.send_error(404)
-        if self.headers.get("Authorization") != "Bearer hotend-offline":
+        if not authorized:
             return self.send_error(401)
         try:
             size = int(self.headers["Content-Length"])
             if not 0 < size <= 32 << 20:
                 return self.send_error(413)
-            data = reply(json.loads(self.rfile.read(size)))
+            body = json.loads(self.rfile.read(size))
+            data = gemini_reply(body, streaming) if google else reply(body)
         except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
             return self.send_error(400)
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
+        self.send_header(
+            "Content-Type", "text/event-stream" if streaming else "application/json"
+        )
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

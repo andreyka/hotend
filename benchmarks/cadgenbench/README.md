@@ -2,7 +2,7 @@
 
 [CADGenBench](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data) provides 49 drawing-to-solid requests and 32 changes to existing STEP models. Each case gets one fresh Hotend project. We keep the active STEP after automatic review. Missing and invalid outputs count toward the 81 cases.
 
-A scripted check tests transport, review, export and the upstream STEP validity gate. It uses a fixed calibration block on every task. **Only the [CADGenBench Space](https://huggingface.co/spaces/HuggingAI4Engineering/CADGenBench) has the private references needed to grade shape, interfaces and topology.** None of these commands upload an answer or a score.
+A scripted check tests transport, review, export and the upstream STEP validity gate. The fixture translates an imported STEP by 1 mm along X and uses a calibration block for inputs without a native solid. This exercises editing and says nothing about task accuracy. **Only the [CADGenBench Space](https://huggingface.co/spaces/HuggingAI4Engineering/CADGenBench) has the private references needed to grade shape, interfaces and topology.** None of these commands upload an answer or a score.
 
 ## Prepare the inputs and validator
 
@@ -29,8 +29,8 @@ uv pip install --python "$P" build123d==0.12.0 cadquery-ocp-novtk==7.9.3.1.1 \
 The default command checks the pinned file hashes and prepares all inputs locally. It needs no Docker daemon or model key. Use a new output directory each time. The input snapshot is credited to Hugging AI4Engineering and CADGenBench under [ODC-BY](https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data).
 
 - Generation keeps the complete brief and public drawings in order.
-- Editing uses the edit request, four published views and measurements of the supplied STEP in its original coordinates. Hotend reconstructs the solid from that information. It cannot directly modify the source solid through this adapter. The smallest faces may be omitted to keep the entire user request within Hotend's 32 KiB text limit. The prompt records any omissions. The current snapshot needs shorter face lists on 13 of the 32 edits.
-- Each task receives only its own prepared images and prompt. The agent sees no evaluator feedback, reference answers or sample ID. Neither branch selects among generated candidates.
+- Editing uses the edit request, four published views and measurements of the supplied STEP in its original coordinates. By default, `--source-mode native` also supplies a private read-only copy of a valid starting solid to Hotend. An imported version 1 is never submitted as an edit. For a control, `--source-mode measurements` reconstructs from measurements and views alone. Invalid sources keep their place in the run and use the same reconstruction path. The runner records the number of fallbacks in `inputs.json`. The smallest faces may be omitted to keep the entire user request within Hotend's 32 KiB text limit. The prompt records any omissions. The current snapshot needs shorter face lists on 13 of the 32 edits.
+- Each task receives only its own prepared inputs. The raw STEP remains local. The agent sees no evaluator feedback, reference answers or sample ID. Neither branch selects among generated candidates.
 
 ## Verify the workflow offline
 
@@ -44,13 +44,13 @@ Follow [Prepare the runner](../benchcad/README.md#prepare-the-runner) to get the
 
 The smoke check prepares all inputs and exercises one case of each kind. The remaining 79 appear as missing in the validity report. For the full scripted exercise, replace `--smoke` with `--simulate` and change the output directory. Docker may need the network during image builds. Each simulated trial runs with networking disabled and a dummy credential. Its model name is a protocol placeholder.
 
-Read `inputs.json` for dataset counts, `run/run.json` for the bundle hash and mode, and `preflight.json` for local validity and coverage. The coverage counts include delivered images, reviews, metered requests and shortened face lists. A successful trial has a completion record, metered usage and a private trace. A valid STEP proves file integrity and geometry checks only. It says nothing about whether the dimensions or edit match the request.
+Read `inputs.json` for dataset counts, `run/run.json` for the bundle hash and mode, and `preflight.json` for local validity and coverage. The coverage counts include delivered images, reviews, metered requests and shortened face lists. A completed trial has a receipt, metered usage and a private trace. Hotend's automatic review waits when its own checks fail. `native_review_held_for_checks` counts these native cases separately from actual reviewer calls. A valid STEP proves file integrity and geometry checks only. It says nothing about whether the dimensions or edit match the request.
 
 ## Live runs and local archives
 
-Only `--execute-paid` enables inference. This sends the prepared briefs and images to OpenAI and can incur substantial charges. Agree on the model, effort and budget first. The meter counts calls across design, corrections and review. Its 500,000 output tokens per case are a technical allowance. There is no hard dollar limit. Concurrency defaults to one. On infrastructure failure the runner stops scheduling new cases and waits for work in progress.
+Only `--execute-paid` enables inference. This sends the prepared briefs, measurements and images to the selected model provider and can incur substantial charges. Agree on the model, effort and budget first. The meter counts calls across design, corrections and review. Its 500,000 output tokens per case are a technical allowance. There is no hard dollar limit. Concurrency defaults to one. On infrastructure failure the runner stops scheduling new cases and waits for work in progress.
 
-For an authorized run, set `OPENAI_API_KEY` locally. Replace `--smoke` with `--execute-paid --model MODEL_ID` (bare OpenAI model ID), use a fresh path such as `$RUNS/live-01` and keep the model settings fixed across all 81 cases. Keep the raw results private.
+For an authorized run, set `OPENAI_API_KEY` locally. Replace `--smoke` with `--execute-paid --model MODEL_ID` (bare OpenAI model ID), use a fresh path such as `$RUNS/live-01` and keep the model settings fixed across all 81 cases. For Gemini set `GEMINI_API_KEY`, use `--execute-paid --provider gemini --model gemini-4-neon` and omit `--effort`. Use `--smoke --provider gemini` for the local protocol test. Keep the raw results private.
 
 ```bash
 "$P" benchmarks/cadgenbench/pack.py --data "$DATA" \

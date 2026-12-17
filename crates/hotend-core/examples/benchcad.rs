@@ -11,8 +11,11 @@ use std::{fs, path::PathBuf, sync::Arc};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
+    provider: Option<ProviderKind>,
     model: String,
     effort: Option<Effort>,
+    #[serde(default)]
+    source_step: bool,
     prompt: String,
     images: Vec<PathBuf>,
 }
@@ -24,7 +27,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let key = fs::read_to_string("credential")?;
     fs::remove_file("credential")?;
     let keys = Arc::new(MemorySecretStore::default());
-    let kind = ProviderKind::Openai;
+    let kind = request.provider.unwrap_or(ProviderKind::Openai);
+    if !matches!(kind, ProviderKind::Google | ProviderKind::Openai) {
+        return Err("Unsupported benchmark provider".into());
+    }
     keys.set(&provider_key_name(kind), Secret::new(key))?;
     fs::create_dir("data")?;
     let core = Core::open_benchcad(dir.join("data"), keys, request.effort).await?;
@@ -36,7 +42,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     core.settings_set(settings).await?;
     // Consent covers only the mounted dataset inputs of this fresh, opt-in case.
     core.attachment_consent(kind, true).await?;
-    let project = core.project_create("Design").await?.id;
+    // The benchmark may only select the fixed, read-only native input.
+    let initial = if request.source_step {
+        core.project_create_from_step("Design", std::path::Path::new("/input/source.step"))
+            .await?
+    } else {
+        core.project_create("Design").await?
+    };
+    let original = initial.current_version;
+    let project = initial.id;
     let mut chosen = Vec::new();
     for path in request.images {
         chosen = core
@@ -80,7 +94,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .rev()
         .find(|line| line.run_id == run_id && line.role == "assistant" && line.remembered)
         .map(|line| &line.text);
-    let summary = json!({"project":project,"version":detail.chat.current_version,"text":answer,
+    let summary = json!({"project":project,"initial_version":original,"version":detail.chat.current_version,"text":answer,
                        "run_id":run_id,"transcript":detail.transcript,"audit":audit,
                        "events":events,"usage":usage,"review":review,"attachments":chosen.len()});
     fs::write("result.json", serde_json::to_vec(&summary)?)?;

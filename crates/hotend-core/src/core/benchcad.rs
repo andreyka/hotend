@@ -6,9 +6,23 @@ use std::{path::PathBuf, sync::Arc};
 pub(crate) struct Meter(pub Option<Effort>);
 
 impl Meter {
-    pub(crate) fn endpoint(&self) -> Result<reqwest::Url, EgressError> {
-        reqwest::Url::parse("http://meter:8080/openai/v1/responses")
-            .map_err(|_| EgressError::Invalid("invalid meter endpoint"))
+    // Egress has already validated the method, origin, model, action and query.
+    // Preserve only the approved path and query behind a fixed provider prefix.
+    pub(crate) fn endpoint(
+        &self,
+        provider: ProviderKind,
+        original: &reqwest::Url,
+    ) -> Result<reqwest::Url, EgressError> {
+        let prefix = match provider {
+            ProviderKind::Openai if original.path() == "/v1/responses" => "openai",
+            ProviderKind::Google if original.path().starts_with("/v1beta/models/") => "gemini",
+            _ => return Err(EgressError::Invalid("unsupported metered route")),
+        };
+        let mut meter = reqwest::Url::parse("http://meter:8080/")
+            .map_err(|_| EgressError::Invalid("invalid meter endpoint"))?;
+        meter.set_path(&format!("/{prefix}{}", original.path()));
+        meter.set_query(original.query());
+        Ok(meter)
     }
 
     pub(crate) fn prepare(
@@ -17,6 +31,14 @@ impl Meter {
         path: &str,
         body: Vec<u8>,
     ) -> Result<Vec<u8>, EgressError> {
+        if provider == ProviderKind::Google && path.starts_with("/v1beta/models/") {
+            if self.0.is_some() {
+                return Err(EgressError::Invalid(
+                    "Gemini uses Hotend's default thinking settings",
+                ));
+            }
+            return Ok(body);
+        }
         if provider != ProviderKind::Openai || path != "/v1/responses" {
             return Err(EgressError::Invalid(
                 "expected a metered OpenAI Responses request",
@@ -68,12 +90,40 @@ impl Core {
 mod tests {
     use super::*;
     #[test]
+    fn google_preserves_the_stream_and_native_thinking_settings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let api = ProviderKind::Google;
+        let source = reqwest::Url::parse(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse",
+        )?;
+        let body =
+            br#"{"generationConfig":{"thinkingConfig":{"thinkingLevel":"medium"}}}"#.to_vec();
+        assert_eq!(
+            Meter(None).endpoint(api, &source)?.as_str(),
+            "http://meter:8080/gemini/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse"
+        );
+        assert!(Meter(None).endpoint(ProviderKind::Openai, &source).is_err());
+        assert!(
+            Meter(Some(Effort::High))
+                .prepare(api, source.path(), body.clone())
+                .is_err()
+        );
+        assert_eq!(Meter(None).prepare(api, source.path(), body.clone())?, body);
+        Ok(())
+    }
+
+    #[test]
     fn only_responses_with_the_declared_effort() -> Result<(), Box<dyn std::error::Error>> {
         let meter = Meter(Some(Effort::Xhigh));
         let api = ProviderKind::Openai;
         let body = br#"{"store":false,"reasoning":{"summary":"auto"}}"#.to_vec();
         assert_eq!(
-            meter.endpoint()?.as_str(),
+            meter
+                .endpoint(
+                    api,
+                    &reqwest::Url::parse("https://api.openai.com/v1/responses")?
+                )?
+                .as_str(),
             "http://meter:8080/openai/v1/responses"
         );
         assert!(meter.prepare(api, "/v1/files", body.clone()).is_err());

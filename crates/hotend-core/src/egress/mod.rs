@@ -802,7 +802,7 @@ impl Egress {
         // provider checks above still run. No proxy, redirects or fallback provider.
         #[cfg(feature = "benchcad")]
         let (client, url) = if let Some(meter) = &self.meter {
-            (&self.direct, meter.endpoint()?)
+            (&self.direct, meter.endpoint(provider, &url)?)
         } else {
             (client, url)
         };

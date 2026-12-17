@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import run
+from case import edited_version, held_for_checks
 
 
 class RunnerTests(unittest.TestCase):
@@ -150,6 +151,33 @@ class RunnerTests(unittest.TestCase):
                     run.coverage(self.out, [name], report)
         path.write_text("\n".join(map(json.dumps, calls)))
         self.assertEqual(run.coverage(self.out, [name], report)["reviewed"], 1)
+
+    def test_native_input_cannot_count_as_a_completed_edit(self):
+        self.assertIsNone(edited_version({"version": 1, "initial_version": 1}, True))
+        self.assertIsNone(edited_version({"version": None, "initial_version": 1}, True))
+        self.assertEqual(edited_version({"version": 2, "initial_version": 1}, True), 2)
+        self.assertEqual(edited_version({"version": 1}, False), 1)
+        with self.assertRaisesRegex(ValueError, "not imported"):
+            edited_version({"version": 1}, True)
+
+    def test_gemini_never_receives_an_openai_credential(self):
+        with (
+            patch.dict(os.environ, OPENAI_API_KEY="wrong", GEMINI_API_KEY="right"),
+            patch.object(subprocess, "run") as docker,
+        ):
+            run.run_case("test-image", self.out, "5", True, "gemini")
+        self.assertEqual(docker.call_args.kwargs["input"], b"right")
+        self.assertNotIn("right", " ".join(docker.call_args.args[0]))
+
+    def test_only_explicit_native_print_gate_can_explain_a_skipped_stub_review(self):
+        record = {"review": {"step": "waiting", "why": "failed_checks"}}
+        self.assertTrue(held_for_checks(record, True))
+        self.assertFalse(held_for_checks(record, False))
+        self.assertFalse(held_for_checks({}, True))
+        for change in ({"why": "off"}, {"step": "failed"}, {"summary": {"reviews": 1}}):
+            self.assertFalse(
+                held_for_checks({"review": {**record["review"], **change}}, True)
+            )
 
     def test_modified_data_rejected_before_processing(self):
         with self.assertRaisesRegex(ValueError, "unmodified"):

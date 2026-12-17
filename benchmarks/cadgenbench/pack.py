@@ -148,7 +148,7 @@ def preflight(run, tasks):
     }
 
 
-def _live_evidence(folder, expected_sha256):
+def _live_evidence(folder, expected_sha256, provider):
     # The simulation also runs the full engine and writes a real STEP.
     # Require the meter's independent record before publishing those bytes.
     meter = folder / "meter"
@@ -164,7 +164,11 @@ def _live_evidence(folder, expected_sha256):
     upstreams = usage.get("upstreams")
     if (
         not isinstance(upstreams, dict)
-        or upstreams.get("openai") != "https://api.openai.com"
+        or upstreams.get(provider)
+        != {
+            "gemini": "https://generativelanguage.googleapis.com",
+            "openai": "https://api.openai.com",
+        }[provider]
         or type(calls) is not int
         or calls < 1
         or usage.get("usage_unread") != 0
@@ -173,7 +177,13 @@ def _live_evidence(folder, expected_sha256):
 
 
 def package(run, report, meta_path, out):
-    if report["mode"] != "live" or _read(run / "run.json").get("mode") != "live":
+    info = _read(run / "run.json")
+    provider = info.get("provider", "openai")
+    if (
+        provider not in {"openai", "gemini"}
+        or report["mode"] != "live"
+        or info.get("mode") != "live"
+    ):
         raise ValueError("Simulated runs are for offline validation only")
     if len(report["samples"]) != 81 or not all(
         row["attempted"] for row in report["samples"].values()
@@ -195,7 +205,7 @@ def package(run, report, meta_path, out):
                 # Preserve failed attempts in the denominator as empty folders.
                 z.writestr(name + "/", b"")
                 candidate = _candidate(run / name)
-                _live_evidence(run / name, row.get("sha256"))
+                _live_evidence(run / name, row.get("sha256"), provider)
                 if candidate is None and row["status"] == "missing":
                     continue
                 if candidate is None or candidate.name != row.get("file"):

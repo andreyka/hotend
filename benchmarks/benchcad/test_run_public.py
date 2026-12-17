@@ -46,6 +46,8 @@ class PublicRunTests(unittest.TestCase):
     def test_invalid_flags_rejected(self):
         for options in (
             ["--execute-paid"],
+            ["--model", "gemini/gemini-4-neon", "--effort", "high"],
+            ["--model", "gemini/gemini-4-neon", "--execute-paid"],
             ["--execute"],
             ["--dry-run", "--simulate"],
             ["--execute-paid", "--simulate"],
@@ -57,11 +59,27 @@ class PublicRunTests(unittest.TestCase):
             with (
                 self.subTest(options=options),
                 redirect_stderr(io.StringIO()),
-                patch.dict(os.environ, {"OPENAI_API_KEY": ""}),
+                patch.dict(os.environ, {"OPENAI_API_KEY": "", "GEMINI_API_KEY": ""}),
                 self.assertRaises(SystemExit),
             ):
                 runner.parse_args(self.base + options)
         self.assertFalse(self.out.exists())
+
+    def test_gemini_uses_only_dummy_key_and_the_google_meter_in_simulation(self):
+        args = runner.parse_args(
+            self.base + ["--simulate", "--model", "gemini/gemini-4-neon"]
+        )
+        with patch.dict(
+            os.environ, {"GEMINI_API_KEY": "never-use", "OPENAI_API_KEY": "unrelated"}
+        ):
+            env = runner.agent_environment(args, {})
+        self.assertEqual(env["GEMINI_API_KEY"], "hotend-offline")
+        self.assertEqual(env["GOOGLE_GEMINI_BASE_URL"], "http://meter:8080/gemini")
+        self.assertNotIn("OPENAI_API_KEY", env)
+        cmd = runner.harbor_command(args)
+        self.assertIn("GOOGLE_GEMINI_BASE_URL=http://meter:8080/gemini", cmd)
+        self.assertNotIn("--ak", cmd)
+        self.assertNotIn("hotend-offline", cmd)
 
     def test_explicit_stub_and_isolated_key(self):
         args = runner.parse_args(self.base + ["--simulate", "--effort", "high"])
