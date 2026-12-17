@@ -705,8 +705,10 @@ pub fn use_in_chat_text(name: &str, report: &str) -> ConfirmationText {
         picture,
         format!("From: {report}."),
         "It is added to this chat's next message as Hotend drew it when you added it to the \
-         report. It goes to the AI provider only with a message you send, and only if you \
-         agreed that pictures go to it."
+         report. It first goes to your AI provider when you send that message, with your \
+         permission. Later messages and design reviews, including automatic reviews, can \
+         share it again with the same provider. A reviewer at another provider gets no \
+         pictures from this chat."
             .to_owned(),
         "The chat keeps its own copy: removing the picture from the report later leaves it \
          in the chat."
@@ -1546,6 +1548,15 @@ pub fn confirmation_text(project: &str, review: &PrintReview, stand_in: bool) ->
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn report_picture_discloses_review_scope_before_adding_it() {
+        let body = use_in_chat_text("part.jpg", "Test print").body;
+        assert!(body.contains("when you send that message, with your permission"));
+        assert!(body.contains("automatic reviews"));
+        assert!(body.contains("same provider"));
+        assert!(body.contains("another provider gets no pictures"));
+    }
 
     /// A review text in the printer layer's manner, with characters a careless dialog
     /// would change.

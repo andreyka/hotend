@@ -54,6 +54,18 @@ Settings after verifying the selected provider.
 If a step fails, Setup stops with the reason and the last lines it saw. Run Setup again to
 try once more; it goes on from where the distribution is.
 
+## Open a STEP file from Windows
+
+Copy a self-contained `.step` or `.stp` file with closed solids (up to 64 MiB) into
+the hand-off folder you chose in Setup. Choose **Open STEP** in Hotend. With the
+default folder, press **Ctrl+L** in the file picker and enter
+`/mnt/c/Users/<name>/Hotend`, replacing `<name>` with your Windows profile folder name.
+For a custom folder such as `D:\Parts`, use `/mnt/d/Parts`. Select your file and open it.
+
+Hotend saves a local copy as the first project version. Edits leave the Windows
+file unchanged. Opening the file works without an AI key. If you ask the AI to edit
+it, your provider can receive derived measurements, images and code.
+
 ## What it downloads, and from whom
 
 | What | From | Size |

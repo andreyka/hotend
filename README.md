@@ -578,11 +578,13 @@ command could not run.
   exists, its size, dates and permissions and where a link points. Sliced files, exported
   files and other projects are not sent. With Ollama all of this goes to its server on this
   machine (127.0.0.1) instead.
-- Pictures you attach to a message go to the AI provider you chose only after you agree,
-  once for that provider, in the dialog that names it, and then only with a message you
-  send. What goes is the picture as Hotend drew it again, a JPEG of its pixels alone; the
-  file's name goes as a cleaned line. Pictures of earlier messages of the chat go again
-  with later ones (at most twelve). A model Hotend does not know to take pictures gets
+- Pictures first go to your chosen AI provider when you send the message, after you
+  agree once in a dialog naming that provider. Hotend sends a JPEG of the pixels and
+  a cleaned filename. Later messages in the same chat can include up to twelve earlier
+  pictures. Each design review, including automatic reviews, can share up to two pictures
+  from that chat with a reviewer at the same provider. Reviewers at other providers
+  receive no chat pictures. You can withdraw permission in Settings.
+  A model Hotend does not know to take pictures gets
   none: the message is refused and nothing is sent. Hotend knows Claude models, OpenAI's
   GPT-4o, GPT-4.1, GPT-5 and later and its o-series reasoning models (not o1-mini,
   o1-preview or o3-mini), Gemini models, those makers' models through OpenRouter, and asks
