@@ -18,13 +18,13 @@ from build123d import (
     Box,
     Compound,
     Cylinder,
+    Face,
     Pos,
     Rot,
     Solid,
     Sphere,
     fillet,
 )
-
 from hotend_engine import readback
 from hotend_engine.export import write_3mf, write_step
 from hotend_engine.parts import NamedPart, load_parts
@@ -353,6 +353,55 @@ def test_an_incomplete_geometric_comparison_cannot_pass(tmp_path, design, monkey
     assert result.data["threemf" if file == "STEP" else "step"]
 
 
+def test_step_rejects_a_stray_sheet_even_if_solid_and_3mf_match(tmp_path):
+    body = part("body", Box(10, 10, 10))
+    step, mesh = files(tmp_path, [body])
+    # A loose sheet inside the box changes neither volume nor box nor solid count.
+    extra = Compound([body.shape, Face.make_rect(1, 1)])
+    assert extra.is_valid
+    write_step([NamedPart("body", extra, body.color)], step)
+    result = row([body], step, mesh)
+    assert result.data["formats"] == {"step": "fail", "threemf": "pass"}
+    assert "4 open" in result.data["differences"][0]
+    assert not result.data.get("could_not_run")
+    delivery = readback.check_export([body], tmp_path, {"step": step.name})
+    assert delivery.status == "fail" and not delivery.data["could_not_run"]
+    assert "sha256" not in delivery.data
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_step_retries_missing_faces_and_withholds_unconfirmed_exports(
+    tmp_path, monkeypatch, persistent
+):
+    from hotend_engine import export
+
+    design = [plate()]
+    step, mesh = files(tmp_path, design)
+    original = export._tessellate
+    attempts = []
+
+    def incomplete(shape, chord, **options):
+        if options.get("max_triangles"):
+            attempts.append((chord, options["angle"]))
+            if persistent or len(attempts) == 1:
+                return None
+        return original(shape, chord, **options)
+
+    monkeypatch.setattr(export, "_tessellate", incomplete)
+    result = row(design, step, mesh)
+    assert len(set(attempts)) > 1
+    if persistent:
+        assert result.data["formats"] == {"step": "unverified", "threemf": "pass"}
+        assert result.data["could_not_run"]
+        assert "closed surface" in result.message
+        delivery = readback.check_export(design, tmp_path, {"step": step.name})
+        assert delivery.status == "fail" and delivery.data["could_not_run"]
+        assert "sha256" not in delivery.data
+    else:
+        assert result.status == "pass"
+        assert result.data["step"][0]["closed"] is True
+
+
 def test_a_smaller_hole_is_found(tmp_path, design):
     said = wrong(design, [plate(hole=3.0), lid()], tmp_path)
     assert "STEP: 'plate' is missing a 3.40 mm through hole centered at (15.00, 5.00, 5.00) mm" in said
@@ -397,8 +446,9 @@ def test_a_wrong_unit_is_named(tmp_path, design):
 def test_an_open_surface_is_named(tmp_path, design):
     step, mesh = files(tmp_path, design)
     edited(mesh, lambda text: re.sub(r"<triangle\b[^>]*/>", "", text, count=1))
-    said = row(design, step, mesh).data["differences"]
-    assert "3MF: 'plate' is not a closed surface" in said
+    result = row(design, step, mesh)
+    assert result.data["formats"] == {"step": "pass", "threemf": "fail"}
+    assert "3MF: 'plate' is not a closed surface" in result.data["differences"]
 
 
 @pytest.mark.parametrize("replace", [True, False])

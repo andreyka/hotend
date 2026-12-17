@@ -174,8 +174,27 @@ def print_mesh(shape: Any) -> tuple[np.ndarray, np.ndarray]:
     return mesh
 
 
+def confirms_closed_surface(shape: Any) -> bool:
+    """Independently tessellate a reimported solid, without a printer or a 3MF file.
+
+    OCCT can certify a B-rep but omit faces when a client meshes it. Require a
+    complete, consistently oriented surface at one resolution. A tight blend
+    can fail at one setting alone, so try a coarser viewer mesh and a finer
+    absolute one before giving up. Failure is inconclusive about the exact solid.
+    """
+    from .reference_io import DEFAULT_MAX_TRIANGLES
+    from .tessellate import QUALITIES
+
+    for chord, angle in (*QUALITIES[:2], (MAX_CHORD_ERROR_MM, ANGULAR_DEFLECTION)):
+        if _tessellate(shape, chord, relative=False, angle=angle,
+                       max_triangles=DEFAULT_MAX_TRIANGLES) is not None:
+            return True
+    return False
+
+
 def _tessellate(
-    shape: Any, deflection: float, *, relative: bool
+    shape: Any, deflection: float, *, relative: bool, angle: float = ANGULAR_DEFLECTION,
+    max_triangles: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray] | None:
     from OCP.BRep import BRep_Tool
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -185,7 +204,7 @@ def _tessellate(
     # The mesher keeps its triangles on the shape. A deep copy starts without any, so a
     # coarser mesh the viewer left behind is not reused and the caller's shape stays as it was.
     meshed = copy.deepcopy(shape)
-    BRepMesh_IncrementalMesh(meshed.wrapped, deflection, relative, ANGULAR_DEFLECTION, True)
+    BRepMesh_IncrementalMesh(meshed.wrapped, deflection, relative, angle, True)
     location = TopLoc_Location()
     points: list[tuple[float, float, float]] = []
     corners: list[tuple[int, int, int]] = []
@@ -194,6 +213,8 @@ def _tessellate(
     for face in surfaces:
         triangulation = BRep_Tool.Triangulation_s(face.wrapped, location)
         if triangulation is None or not triangulation.NbTriangles():
+            return None
+        if max_triangles is not None and len(corners) + triangulation.NbTriangles() > max_triangles:
             return None
         face_starts.append(len(corners))
         placement = location.Transformation()

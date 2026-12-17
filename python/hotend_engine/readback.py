@@ -6,8 +6,9 @@ the readers it uses for files it does not trust (`reference_io`, and the CAD ker
 STEP reader), measures what they hold and compares that with the built solids.
 
 What is compared, per part:
-- STEP: its name, the number of solids, the box, volume and round holes, then whether either
-  body has material outside the other. A through bore must clear its diameter across the part.
+- STEP: its name, solid count, box, volume, round holes, B-rep validity, closed edges and
+  independent tessellation, then whether either body has material outside the other.
+  A through bore must clear its diameter across the part.
 - 3MF: its name, the box and volume within the mesh tolerance, a closed, consistently oriented
   surface, and the vertices and facets of the design's print mesh. The unit must be mm.
 
@@ -28,8 +29,14 @@ import numpy as np
 
 from .bores import inward_cylinder
 from .checks.base import ERROR, FAIL, PASS, CheckResult
-from .export import linear_deflection_for, print_mesh, write_3mf, write_step
-from .parts import NamedPart, bbox_json
+from .export import (
+    confirms_closed_surface,
+    linear_deflection_for,
+    print_mesh,
+    write_3mf,
+    write_step,
+)
+from .parts import NamedPart, bbox_json, edge_defects
 from .plate3mf import closed_and_oriented
 from .reference_io import MeshPart, ReferenceFileError, read_reference_file
 
@@ -300,6 +307,7 @@ def check_step(parts: list[NamedPart], path: Path) -> dict:
     except ReferenceFileError as exc:
         return {"parts": [], "differences": [f"STEP: {exc}"]}
     said = _names([part.name for part in parts], list(read), "STEP")
+    incomplete = []
     rows = []
     for part in parts:
         shape = read.get(part.name)
@@ -324,9 +332,23 @@ def check_step(parts: list[NamedPart], path: Path) -> dict:
             continue
         if not shape.is_valid:
             said.append(f"{what} is not a valid solid model")
-        elif _has_extra_material(part.shape, shape):
+            continue
+        opened, shared = edge_defects(shape)
+        if opened or shared:
+            said.append(f"{what} has {opened} open and {shared} non-manifold edges")
+            continue
+        # Test the STEP itself. The viewing file is generated separately from
+        # the original design, so even a perfect 3MF cannot establish this.
+        if not confirms_closed_surface(shape):
+            incomplete.append(f"{what} could not be tessellated into a closed surface")
+            continue
+        rows[-1]["closed"] = True
+        if _has_extra_material(part.shape, shape):
             said.append(f"{what} has material in different places than the design")
-    return {"parts": rows, "differences": said}
+    # A definite mismatch in another part still fails the file.
+    if incomplete and not said:
+        return {"parts": rows, "differences": incomplete, "exception": incomplete[0]}
+    return {"parts": rows, "differences": said + incomplete}
 
 
 def _same_mesh(shape: Any, mesh: MeshPart) -> bool:

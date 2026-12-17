@@ -622,8 +622,12 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
   - STEP compares each part's name, solid count, box (0.01 mm), volume (0.01 %, minimum
     0.01 mm³) and round holes by diameter, axis, center, depth and through clearance.
     A through hole must clear its full radius along its axis across the part. Two coaxial
-    pockets separated by material are measured separately. After these checks
-    pass, the kernel subtracts the solid models in both directions to detect displaced material
+    pockets separated by material are measured separately. Each reloaded solid must be
+    valid with no open or non-manifold edges. The worker also tessellates the STEP at
+    bounded resolutions independently of the 3MF. A closed, consistently oriented
+    surface at any one resolution suffices. An inconclusive tessellation with no other
+    mismatch leaves the STEP unverified. Tiny faces may need inspection even on a valid
+    solid. After these checks pass, the kernel subtracts the solid models in both directions to detect displaced material
     even when the volumes agree. The cuts share one non-destructive intersection.
     A pass requires two valid results with no solid remaining. An invalid remainder
     leaves the comparison unverified and blocks handoff.
