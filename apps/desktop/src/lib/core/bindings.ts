@@ -852,6 +852,10 @@ export type EngineResult = {
 	params?: { [key in string]: number },
 	param_specs?: { [key in string]: ParamSpec },
 	parts?: PartSummary[],
+	/**  Optional measurements from the imported B-rep, independent of export checks. */
+	bore_inventory?: Value[],
+	/**  Observed parallel cylinder spans in the installed pose. Never a fit verdict. */
+	cylindrical_interfaces?: Value[],
 	checks?: CheckResult[],
 	artifacts: Artifacts,
 	warnings?: string[],

@@ -746,6 +746,12 @@ pub struct EngineResult {
     pub param_specs: BTreeMap<String, ParamSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartSummary>,
+    /// Optional measurements from the imported B-rep, independent of export checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bore_inventory: Vec<Value>,
+    /// Observed parallel cylinder spans in the installed pose. Never a fit verdict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cylindrical_interfaces: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<CheckResult>,
     pub artifacts: Artifacts,
