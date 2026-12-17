@@ -1582,3 +1582,116 @@ async fn printer_limits_allow_design_review_and_still_block_slicing() {
     let first = fx.core.version_get(&fx.project, 1).await.unwrap();
     assert!((first.result.parts[0].volume - 40.0 * 30.0 * 0.3).abs() < 0.001);
 }
+
+/// A STEP may be valid at an assembly offset beyond the viewing reader's
+/// coordinate range. Both the first review and its correction must work.
+#[tokio::test]
+async fn verified_step_survives_a_viewer_failure_through_two_reviews() {
+    let Some(mut fx) = fixture("verified_step_survives_viewer", |_| {}).await else {
+        return;
+    };
+    let offset = |height| plate(height).replace("Box(40,", "Pos(125000, 0, 0) * Box(40,");
+    designs(&fx.upstream, "toolu_plate", &offset("4"), "Plate.");
+    reviews(
+        &fx.upstream,
+        &[("missing", "Restore the specified height.", None)],
+    );
+    designs(
+        &fx.upstream,
+        "toolu_taller",
+        &offset("6"),
+        "Height restored.",
+    );
+    reviews(&fx.upstream, &[]);
+    fx.maker_says("Make a 40 by 30 by 6 mm plate in the assembly.")
+        .await;
+    let summary = fx.end().await;
+    assert_eq!(
+        (summary.end.as_str(), summary.reviews, summary.fixes),
+        ("nothing_more", 2, 1),
+        "{summary:?}"
+    );
+    assert_eq!(fx.current(), 2);
+    for number in [1, 2] {
+        let version = fx.core.version_get(&fx.project, number).await.unwrap();
+        assert!(version.result.design_eligible());
+        assert!(
+            version
+                .result
+                .checks
+                .iter()
+                .any(|row| row.viewer_only_failure())
+        );
+        assert!(!version.result.is_split_candidate());
+    }
+    let bodies = fx.requests();
+    let reviews: Vec<_> = bodies
+        .iter()
+        .map(Value::to_string)
+        .filter(|body| body.contains("Measured in the verified STEP"))
+        .collect();
+    assert_eq!(reviews.len(), 2);
+    for text in reviews {
+        assert!(text.contains("viewing 3MF"));
+        assert!(!text.contains("a closed surface in the 3MF file"));
+    }
+    assert!(fx.core.print_jobs(&fx.project).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn manual_review_refreshes_incomplete_evidence_and_refuses_mismatched_step() {
+    let Some(mut fx) = fixture("manual_review_requires_step", |_| {}).await else {
+        return;
+    };
+    fx.core
+        .model_build(&fx.project, None, &plate("4"), BTreeMap::new(), "Plate")
+        .await
+        .unwrap();
+    let dir = fx
+        .core
+        .data_dir()
+        .join("projects")
+        .join(&fx.project)
+        .join("versions/1");
+    let mut row = json!({
+        "id":"exported_files", "part":null, "severity":"error", "status":"fail",
+        "message":"Comparison incomplete",
+        "data":{"could_not_run":true,"formats":{"step":"unverified","threemf":"pass"}}
+    });
+    let incomplete = dir.join("readback-v2-incomplete.json");
+    std::fs::write(&incomplete, row.to_string()).unwrap();
+    // A new comparison should run before manual review. It must also
+    // notify the window so its existing proof and export menu refresh.
+    reviews(&fx.upstream, &[]);
+    fx.core
+        .review_run(&fx.project, 1, &crate::util::new_id())
+        .await
+        .unwrap();
+    assert!(
+        std::iter::from_fn(|| fx.events.try_recv().ok())
+            .any(|event| matches!(event, CoreEvent::VersionFiles { version: 1, .. }))
+    );
+    assert_eq!(fx.requests().len(), 1);
+
+    // A completed mismatch must stop a review before sending any request.
+    fx.core
+        .model_build(&fx.project, None, &plate("5"), BTreeMap::new(), "Taller")
+        .await
+        .unwrap();
+    row["data"] = json!({"formats":{"step":"fail","threemf":"pass"}});
+    std::fs::write(
+        dir.with_file_name("2").join("readback-v2.json"),
+        row.to_string(),
+    )
+    .unwrap();
+    let error = fx
+        .core
+        .review_run(&fx.project, 2, &crate::util::new_id())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, CoreError::InvalidInput(ref text) if text.contains("verified STEP")),
+        "{error}"
+    );
+    assert_eq!(fx.requests().len(), 1);
+}

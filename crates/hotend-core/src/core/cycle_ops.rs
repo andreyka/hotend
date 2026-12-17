@@ -26,7 +26,6 @@ use tokio::sync::watch;
 
 use super::{Core, Inner};
 use crate::agent::{RunEvent, StopReason};
-use crate::engine::CheckResult;
 use crate::printing::CoreEvent;
 use crate::review::{self, EarlierRound, Finding};
 use crate::review_cycle::{
@@ -336,12 +335,9 @@ impl Core {
         let files = tokio::select! {
             biased;
             () = stopped(&mut new.stop) => return inner.never_started(&new, listed, &End::Stopped),
-            files = self.files_row(&new.project_id, new.version) => files,
+            files = self.files_for_review(&new.project_id, version, detail.files) => files.ok(),
         };
-        if files
-            .as_ref()
-            .is_none_or(|row| row.status != crate::engine::CheckStatus::Pass)
-        {
+        if files.as_ref().is_none_or(|row| !row.step_verified()) {
             let step = waiting(Waits::FailedFiles);
             drop(listed);
             inner.cycle_step(&new.project_id, &new.chat_id, &new.id, step.clone());
@@ -446,20 +442,6 @@ impl Core {
         inner.cycle_step(&new.project_id, &new.chat_id, &new.id, step.clone());
         inner.read_back_chat(&new.project_id, &new.chat_id);
         step
-    }
-
-    /// The row of a version's exported files, read back now when it is not there yet; a window
-    /// is told of a new one. `None` when the read-back failed, which says nothing about them.
-    async fn files_row(&self, project_id: &str, version: u32) -> Option<CheckResult> {
-        if let Some(row) = self.inner.modeler.files_of(project_id, version) {
-            return Some(row);
-        }
-        let row = self.files_read_back(project_id, version).await.ok()?;
-        let _ = self.inner.events.send(CoreEvent::VersionFiles {
-            project_id: project_id.to_owned(),
-            version,
-        });
-        Some(row)
     }
 
     /// One deadline for all read-backs in a correction, including after a stop.
@@ -746,7 +728,7 @@ impl Core {
             if number == current || candidate.design_eligible() {
                 let files = tokio::select! {
                     biased;
-                    row = self.files_row(&new.project_id, number) => row,
+                    row = self.files_for_review(&new.project_id, number, detail.files) => row.ok(),
                     () = &mut timeout => if number == current { None } else { break },
                 };
                 candidate.checks.extend(files);

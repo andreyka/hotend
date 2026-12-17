@@ -85,6 +85,28 @@ def test_insufficient_file_precision_cannot_leave_a_collapsed_triangle(tmp_path)
     assert not path.exists()
 
 
+def test_viewer_failure_stops_mixed_export_but_standalone_step_is_checked(tmp_path, monkeypatch):
+    from hotend_engine.request import ExportRequest
+    from hotend_engine.worker import run_export
+
+    save_parts([NamedPart("plate", Box(24, 20, 6), "#112233")], tmp_path)
+
+    def unavailable(*args):
+        raise RuntimeError("private kernel details")
+
+    monkeypatch.setattr(export, "write_3mf", unavailable)
+    for formats in [("3mf",), ("step", "3mf", "stl")]:
+        failed = run_export(ExportRequest(op="export", formats=formats), tmp_path, {})
+        assert failed["status"] == "check_error" and failed["artifacts"] == {}
+        row, = failed["checks"]
+        assert row["status"] == "fail" and row["data"]["could_not_run"]
+        assert "STEP alone" in row["message"] and "private kernel details" not in str(failed)
+        assert "sha256" not in row["data"]
+    single = run_export(ExportRequest(op="export", formats=("step",)), tmp_path, {})
+    assert single["status"] == "ok" and set(single["artifacts"]) == {"step"}
+    assert set(single["checks"][0]["data"]["sha256"]) == {"step"}
+
+
 @pytest.mark.parametrize("persistent", [False, True])
 def test_missing_face_gets_one_fresh_attempt_or_no_file(tmp_path, monkeypatch, persistent):
     shape = Box(8, 10, 12)

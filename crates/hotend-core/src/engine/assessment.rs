@@ -30,9 +30,54 @@ impl CheckResult {
         print_id(&self.id)
     }
 
+    /// Whole-version comparison only. A byte-bound export of a subset cannot
+    /// establish anything about the rest of a version.
+    fn version_files(&self) -> bool {
+        self.id == crate::modeling::readback::CHECK_ID
+            && self.part.is_none()
+            && self.severity == CheckSeverity::Error
+            && self.data.is_object()
+            && self.data.get("sha256").is_none()
+    }
+
+    /// Evidence for CAD review only. A pass from before per-format reporting
+    /// covered both files. New rows must agree with the combined verdict.
+    pub fn step_verified(&self) -> bool {
+        if self.status != CheckStatus::Pass {
+            return self.viewer_only_failure();
+        }
+        self.version_files()
+            && self
+                .data
+                .get("could_not_run")
+                .is_none_or(|flag| flag == false)
+            && self
+                .data
+                .get("formats")
+                .is_none_or(|formats| formats["step"] == "pass" && formats["threemf"] == "pass")
+    }
+
+    /// A failed comparison that *explicitly* verified the STEP alone. This
+    /// never clears the 3MF, the combined result, or a manufacturing check.
+    pub fn viewer_only_failure(&self) -> bool {
+        let formats = &self.data["formats"];
+        self.version_files()
+            && self.status == CheckStatus::Fail
+            && formats["step"] == "pass"
+            && match formats["threemf"].as_str() {
+                Some("fail") => self
+                    .data
+                    .get("could_not_run")
+                    .is_none_or(|flag| flag == false),
+                Some("unverified") => self.data["could_not_run"] == true,
+                _ => false,
+            }
+    }
+
     /// A crashed check cannot establish a printer limitation.
     pub(crate) fn blocks_design(&self) -> bool {
         self.status == CheckStatus::Fail
+            && !self.viewer_only_failure()
             && (!self.is_print_check() || self.data["could_not_run"] == true)
     }
 }
@@ -62,12 +107,16 @@ impl EngineResult {
             return false;
         }
         match self.status {
-            EngineStatus::Ok => !self.checks.iter().any(|c| c.status == CheckStatus::Fail),
+            EngineStatus::Ok => !self
+                .checks
+                .iter()
+                .any(|c| c.status == CheckStatus::Fail && !c.viewer_only_failure()),
             EngineStatus::CheckError => {
-                self.checks
-                    .iter()
-                    .any(|c| c.status == CheckStatus::Fail && c.severity == CheckSeverity::Error)
-                    && !self.parts.is_empty()
+                self.checks.iter().any(|c| {
+                    c.is_print_check()
+                        && c.status == CheckStatus::Fail
+                        && c.severity == CheckSeverity::Error
+                }) && !self.parts.is_empty()
                     && self.parts.iter().all(|part| {
                         part.solids == 1
                             && part.is_valid

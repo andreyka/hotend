@@ -20,6 +20,7 @@ import { partWords } from "../format";
 import { proofOf, readable, type CheckOutcome, type ProofCounts, type ProofGroup, type ProofLine } from "../proof";
 import { versionOf } from "../store";
 import { S } from "../strings";
+import { StepExport } from "../TitleBar";
 import { useStudioUi } from "../ui";
 import { RuleDetails } from "./RuleDetails";
 import { SplitCopy } from "./SplitCopy";
@@ -155,7 +156,9 @@ function Line({
           ) : null}
           {failing || line.uncalibrated || ((line.asksMeasurement || line.asksUse === true) && !reading) ? (
             <div className="flex flex-wrap gap-2 pt-1" data-testid="proof-actions">
-              {failing && !reading ? (
+              {line.viewingOnly && !reading ? (
+                <StepExport trigger={<Button size="sm" variant="outline" disabled={busy || running}>{S.project.exportStep}</Button>} />
+              ) : failing && !reading ? (
                 <Tooltip label={askLocked} wrap>
                   <Button
                     variant="outline"

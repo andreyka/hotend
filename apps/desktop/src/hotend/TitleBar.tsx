@@ -18,7 +18,7 @@ import { ApiErrorCard, IconButton, PathText, SimTag, StatusIcon } from "./bits";
 import { currentOf } from "./chats";
 import { liveState } from "./printerLan";
 import { useHotend, useVerdictInput } from "./context";
-import { proofOf } from "./proof";
+import { exportIssueOf, proofOf, type ExportIssue } from "./proof";
 import { S } from "./strings";
 import { stageMarks, type Mark, type Stage } from "./verdict";
 
@@ -73,41 +73,67 @@ export function StageSwitch({ projectId, stage }: { projectId: string; stage: St
 
 const FORMATS: ExportFormat[] = ["step", "3mf", "stl"];
 
-/** Export files…: the formats, then a folder. The trigger is the caller's. */
-export function ExportPopover({
-  project,
-  version,
-  trigger,
-  align = "start",
-}: {
+type ExportProps = {
   project: Pick<Project, "id" | "name">;
   /** The version whose files are exported: the shown chat's current one. */
   version: number;
   trigger: ReactElement;
   align?: "start" | "end";
-}) {
+  stepOnly?: boolean;
+};
+
+/** A direct CAD handoff from the verdict or proof never adds mesh formats. */
+export function StepExport({ trigger }: { trigger: ReactElement }) {
+  const project = useHotend((state) => state.project?.project);
+  const version = useHotend((state) => currentOf(state.project));
+  if (!project || version === null) return null;
+  return <ExportPopover project={project} version={version} trigger={trigger} stepOnly />;
+}
+
+/** Export files…: the formats, then a folder. The trigger is the caller's. */
+export function ExportPopover(props: ExportProps) {
+  const { project, version } = props;
+  const result = useHotend((state) => state.project?.project.id === project.id ? state.results[version] : undefined);
+  const issue = result ? exportIssueOf(result.checks) : undefined;
+  if (props.stepOnly && !issue?.viewingOnly) return null;
+  // Selections and saved file names must never carry over to another version.
+  return <ExportOptions key={`${project.id}:${version}`} {...props} fromProject={issue} />;
+}
+
+function ExportOptions({ project, version, trigger, align = "start", stepOnly, fromProject }: ExportProps & { fromProject?: ExportIssue | null }) {
   const client = useCore();
-  // Only the open project's checks are here (Home has none of the others').
-  const differs = useHotend((state) =>
-    state.project?.project.id === project.id
-      ? state.results[version]?.checks?.find((check) => check.id === "exported_files" && check.status === "fail")
-      : undefined,
-  );
   const [open, setOpen] = useState(false);
-  const [formats, setFormats] = useState<ExportFormat[]>(["step", "3mf"]);
+  const [fromHome, setFromHome] = useState<ExportIssue | null>(null);
+  const [reading, setReading] = useState(false);
+  const issue = fromProject === undefined ? fromHome : fromProject;
+  const [selection, setSelection] = useState<ExportFormat[] | null>(null);
+  const formats: ExportFormat[] = stepOnly ? ["step"] : selection ?? (issue?.viewingOnly ? ["step"] : ["step", "3mf"]);
+  const justStep = formats.length === 1 && formats[0] === "step";
   const [busy, setBusy] = useState(false);
   const [files, setFiles] = useState<{ folder: string; files: ExportedFile[] } | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // Home keeps only a card summary. Read the requested version on demand.
+  // If no report is available the normal menu still verifies the chosen CAD files at export.
+  const toggle = (next: boolean) => {
+    setOpen(next);
+    if (!next || reading || fromProject !== undefined) return;
+    setReading(true);
+    void client.version_get(project.id, version).then(
+      (detail) => setFromHome(exportIssueOf(detail.result.checks)),
+      () => setFromHome(null),
+    ).finally(() => setReading(false));
+  };
+
   const run = async () => {
     setError(null);
     setFiles(null);
     setCopied(false);
+    setBusy(true);
     try {
       const folder = await client.folder_pick(S.project.exportFolderTitle);
       if (folder === null) return;
-      setBusy(true);
       setFiles({ folder, files: await client.export_run(project.id, version, formats, null, folder) });
     } catch (thrown) {
       setError(toApiError(thrown));
@@ -119,9 +145,9 @@ export function ExportPopover({
   return (
     // The keyboard stays in the open popover: Tab walks its controls, Esc closes it and the
     // focus goes back to what opened it.
-    <Popover open={open} onOpenChange={setOpen} modal="trap-focus">
+    <Popover open={open} onOpenChange={toggle} modal="trap-focus">
       <PopoverTrigger render={trigger} />
-      <PopoverContent align={align} className="w-[320px] space-y-3" data-testid="export">
+      <PopoverContent align={align} className="max-h-[var(--available-height)] w-[320px] space-y-3 overflow-y-auto" data-testid="export">
         <div className="flex items-center justify-between gap-2">
           <PopoverTitle className="t-ui-strong">{S.project.exportTitle}</PopoverTitle>
           <PopoverClose
@@ -132,29 +158,41 @@ export function ExportPopover({
             }
           />
         </div>
-        <div className="space-y-1">
-          {FORMATS.map((format) => (
-            <label key={format} className="flex min-h-7 items-center gap-2">
-              <Checkbox
-                checked={formats.includes(format)}
-                onCheckedChange={(checked) => {
-                  setFormats(checked ? [...formats, format] : formats.filter((other) => other !== format));
-                }}
-              />
-              <span className="t-ui">{S.project.formats[format]}</span>
-              <span className="t-caption text-app-text-2">{S.project.formatNotes[format]}</span>
-            </label>
-          ))}
-        </div>
-        {differs ? (
+        {issue?.viewingOnly ? (
+          <div className="space-y-1" data-testid="export-step-status">
+            <p className="t-ui-strong">{S.proof.viewing[issue.viewingOnly]}</p>
+            <p className="t-caption text-app-text-2">{S.proof.stepScope}</p>
+          </div>
+        ) : null}
+        {stepOnly ? null : (
+          <div className="space-y-1">
+            {FORMATS.map((format) => (
+              <label key={format} className="flex min-h-7 items-center gap-2">
+                <Checkbox
+                  disabled={busy || reading}
+                  checked={formats.includes(format)}
+                  onCheckedChange={(checked) => {
+                    setSelection(checked ? [...formats, format] : formats.filter((other) => other !== format));
+                    setFiles(null);
+                    setError(null);
+                  }}
+                />
+                <span className="t-ui">{S.project.formats[format]}</span>
+                <span className="t-caption text-app-text-2">{S.project.formatNotes[format]}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        {issue ? (
           <p className="t-ui flex items-start gap-2" role="note" data-testid="export-differs">
             <StatusIcon kind="problem" className="mt-px" />
-            <span className="min-w-0 break-words">{differs.message}</span>
+            <span className="min-w-0 break-words">{issue.message}</span>
           </p>
         ) : null}
-        <Button variant="outline" size="sm" disabled={busy || formats.length === 0} onClick={() => void run()} data-testid="export-go">
-          {busy ? <Spinner /> : <FileDown strokeWidth={1.5} />}
-          {busy ? S.project.exporting : S.project.exportGo}
+        {justStep ? <p className="t-caption text-app-text-2">{S.project.stepRecheck}</p> : null}
+        <Button variant="outline" size="sm" disabled={busy || reading || formats.length === 0} onClick={() => void run()} data-testid="export-go">
+          {busy || reading ? <Spinner /> : <FileDown strokeWidth={1.5} />}
+          {busy ? S.project.exporting : justStep ? S.project.exportStepGo : S.project.exportGo}
         </Button>
         {error ? <ApiErrorCard error={error} /> : null}
         {files ? (

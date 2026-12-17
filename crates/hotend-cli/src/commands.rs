@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 
-use hotend_core::engine::{EngineStatus, Section};
+use hotend_core::engine::{CheckResult, CheckStatus, EngineStatus, Section};
 use hotend_core::gateway::render as report;
-use hotend_core::modeling::MAX_CODE_BYTES;
-use hotend_core::{ExportFormat, ProviderKind, SecretBackend};
+use hotend_core::modeling::{MAX_CODE_BYTES, ModelingError};
+use hotend_core::{CoreError, ExportFormat, ProviderKind, SecretBackend};
 use serde_json::json;
 
 use crate::app;
@@ -130,11 +130,22 @@ pub async fn project(command: ProjectCommand, data_dir: Option<PathBuf>) -> Resu
                 .project_get(&found.id, chat.as_ref().map(|chat| chat.id.as_str()))
                 .await?;
             let pending = core.print_jobs(&found.id).await?;
+            let current = match detail.chat.current_version {
+                Some(number) => Some(core.version_get(&found.id, number).await?),
+                None => None,
+            };
+            let files = current.as_ref().and_then(|version| {
+                version
+                    .result
+                    .checks
+                    .last()
+                    .filter(|row| row.id == "exported_files")
+            });
             if json {
                 return print_json(&json!({"project": detail.project,
                     "versions": detail.versions, "transcript": detail.transcript,
                     "chats": detail.chats, "chat": detail.chat, "line": detail.line,
-                    "print_jobs": pending}));
+                    "print_jobs": pending, "exported_files": files}));
             }
             println!("project {}  {}", found.id, render::clean(&found.name));
             println!(
@@ -159,12 +170,13 @@ pub async fn project(command: ProjectCommand, data_dir: Option<PathBuf>) -> Resu
                     "{}",
                     render::versions_table(&detail.versions, detail.chat.current_version)
                 );
+                if let (Some(number), Some(row)) = (detail.chat.current_version, files) {
+                    println!("\n{}", file_report(row, number).0);
+                }
                 // What the core gives for the current version: its print summary while a
                 // slice of it is current, otherwise its print verdict and where the slice
                 // stands.
-                if let Some(number) = detail.chat.current_version
-                    && let Some(shown) = core.version_get(&found.id, number).await?.print_rows
-                {
+                if let Some(shown) = current.and_then(|version| version.print_rows) {
                     use hotend_core::modeling::summary_text::PrintRowsKind;
                     println!(
                         "\n{}",
@@ -285,29 +297,80 @@ pub async fn build(args: BuildArgs, data_dir: Option<PathBuf>) -> Result<(), Cli
     }
 }
 
+/// The whole-version readback is separate from checks that rebuild a script.
+/// Only an explicit file export verifies the actual bytes written to a destination.
+fn file_report(row: &CheckResult, version: u32) -> (String, bool) {
+    let formats = &row.data["formats"];
+    let verified = row.step_verified();
+    let passed = row.status == CheckStatus::Pass && verified;
+    let step = if verified {
+        "pass"
+    } else if formats["step"] == "fail" {
+        "fail"
+    } else {
+        "unverified"
+    };
+    let viewer = match formats["threemf"].as_str() {
+        Some("pass") => "pass",
+        Some("fail") => "fail",
+        // Older successful comparisons covered both files.
+        None if passed => "pass",
+        _ => "unverified",
+    };
+    let status = if passed { "pass" } else { "fail" };
+    let mut text = format!(
+        "exported_files (version {version})  {status}\n  STEP  {step}\n  viewing 3MF  {viewer}"
+    );
+    if row.status == CheckStatus::Fail {
+        text.push_str("\n  ");
+        text.push_str(&hotend_core::research::plain(&row.message, 400));
+        if row.viewer_only_failure() {
+            text.push_str(&format!(
+                "\n  For CAD only, export this project with --version {version} --format step. \
+                 Hotend checks the file again."
+            ));
+        }
+    } else if !passed {
+        text.push_str("\n  The recorded file checks are incomplete or inconsistent.");
+    }
+    (text, passed)
+}
+
 pub async fn checks(args: ChecksArgs, data_dir: Option<PathBuf>) -> Result<(), CliError> {
     let core = app::open_core(data_dir, SecretBackend::from_env()).await?;
     let project = app::find_project(&core, args.project.project.as_deref()).await?;
     let chat = app::chat_option(&core, &project.id, args.chat.chat.as_deref()).await?;
-    let only = (!args.only.is_empty()).then_some(args.only);
-    let result = core
-        .checks_run(
-            &project.id,
-            chat.as_ref().map(|chat| chat.id.as_str()),
-            only,
-            false,
-        )
-        .await?;
     let version = chat
         .as_ref()
         .map_or(project.current_version, |chat| chat.current_version)
-        .unwrap_or(0);
+        .ok_or(CoreError::Modeling(ModelingError::NoCurrentVersion))?;
+    let mut only = args.only;
+    let files = only.iter().any(|id| id == "exported_files");
+    only.retain(|id| id != "exported_files");
+    let mut passed = true;
     println!("project {}  {}", project.id, render::clean(&project.name));
-    print!(
-        "{}",
-        render::clean(&report::checks_report(&result, version))
-    );
-    if result.status == EngineStatus::Ok {
+    if !files || !only.is_empty() {
+        let result = core
+            .checks_run(
+                &project.id,
+                chat.as_ref().map(|chat| chat.id.as_str()),
+                (!only.is_empty()).then_some(only),
+                false,
+            )
+            .await?;
+        print!(
+            "{}",
+            render::clean(&report::checks_report(&result, version))
+        );
+        passed = result.status == EngineStatus::Ok;
+    }
+    if files {
+        let row = core.files_read_back(&project.id, version).await?;
+        let (text, both_passed) = file_report(&row, version);
+        println!("{text}");
+        passed &= both_passed;
+    }
+    if passed {
         Ok(())
     } else {
         Err(CliError::Reported)
@@ -351,13 +414,18 @@ pub async fn export(args: ExportArgs, data_dir: Option<PathBuf>) -> Result<(), C
                 file.path.display().to_string(),
                 file.part.clone().unwrap_or_else(|| "(all)".to_owned()),
                 file.bytes.to_string(),
+                match file.format {
+                    ExportFormat::Step | ExportFormat::ThreeMf => "verified",
+                    ExportFormat::Stl => "not checked",
+                }
+                .to_owned(),
                 file.sha256.clone(),
             ]
         })
         .collect();
     print!(
         "{}",
-        table::render(&["file", "part", "bytes", "sha256"], &rows)
+        table::render(&["file", "part", "bytes", "geometry", "sha256"], &rows)
     );
     Ok(())
 }
@@ -681,6 +749,49 @@ pub async fn key(command: KeyCommand, data_dir: Option<PathBuf>) -> Result<(), C
 mod tests {
     use super::*;
     use hotend_core::engine::SectionPlane;
+
+    #[test]
+    fn a_pass_in_one_format_keeps_the_other_failure_visible() -> Result<(), serde_json::Error> {
+        for (step, viewer) in [
+            ("pass", "fail"),
+            ("pass", "unverified"),
+            ("fail", "pass"),
+            ("unverified", "pass"),
+        ] {
+            let row: CheckResult = serde_json::from_value(json!({
+                "id":"exported_files", "status":"fail", "severity":"error", "part":null,
+                "message":"A file failed.", "data":{
+                    "formats":{"step":step, "threemf":viewer},
+                    "could_not_run": step == "unverified" || viewer == "unverified",
+                    "step":[{"name":"body", "solids":1, "volume":120.0, "size":[5,6,4], "holes":[]}],
+                }
+            }))?;
+            let (report, passed) = file_report(&row, 3);
+            assert!(!passed);
+            assert!(report.contains(&format!("STEP  {step}")), "{report}");
+            assert!(
+                report.contains(&format!("viewing 3MF  {viewer}")),
+                "{report}"
+            );
+            assert_eq!(report.contains("--format step"), step == "pass", "{report}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_legacy_pass_covers_both_files_but_a_conflicting_pass_does_not()
+    -> Result<(), serde_json::Error> {
+        let mut row: CheckResult = serde_json::from_value(json!({
+            "id":"exported_files", "status":"pass", "severity":"error", "part":null,
+            "message":"All files match.", "data":{}
+        }))?;
+        let (report, passed) = file_report(&row, 1);
+        assert!(passed && report.contains("STEP  pass") && report.contains("viewing 3MF  pass"));
+        row.data["formats"] = json!({"step":"fail", "threemf":"pass"});
+        let (report, passed) = file_report(&row, 1);
+        assert!(!passed && !report.contains(&row.message) && !report.contains("--format step"));
+        Ok(())
+    }
 
     #[test]
     fn parameters_are_name_equals_number() {

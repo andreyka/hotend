@@ -14,6 +14,8 @@ export type VersionDiff = {
   parts: PartChange[];
   nowPasses: string[];
   nowFails: string[];
+  /** The STEP and viewing outcomes can change while the combined check still fails. */
+  fileChange?: string;
   incomplete: string[];
   /** "Same proof: 10 pass · 3 notes." when no proof line changed state. */
   sameProof: string | null;
@@ -77,14 +79,24 @@ function partChanges(before: readonly PartSummary[], after: readonly PartSummary
   return changes;
 }
 
-function proofChanges(before: Proof, after: Proof): { nowPasses: string[]; nowFails: string[] } {
-  const was = new Map(before.groups.flatMap((group) => group.lines).map((line) => [line.key, standing(line)]));
-  const lines = after.groups.flatMap((group) => group.lines);
-  const changed = lines.filter((line) => was.has(line.key) && was.get(line.key) !== standing(line));
-  return {
-    nowPasses: changed.filter((line) => standing(line) === "pass").map((line) => line.title),
-    nowFails: changed.filter((line) => standing(line) === "problem").map((line) => line.title),
-  };
+type ProofChanges = Pick<VersionDiff, "nowPasses" | "nowFails" | "fileChange">;
+
+function proofChanges(before: Proof, after: Proof): ProofChanges {
+  const was = new Map(before.groups.flatMap((group) => group.lines).map((line) => [line.key, line]));
+  const changes: ProofChanges = { nowPasses: [], nowFails: [] };
+  for (const line of after.groups.flatMap((group) => group.lines)) {
+    const previous = was.get(line.key);
+    if (!previous) continue;
+    const state = standing(line);
+    // A failed combined report alone cannot say whether STEP failed or went unchecked.
+    if (previous.viewingOnly !== line.viewingOnly && state !== "pass") {
+      changes.fileChange = line.viewingOnly ? line.title : S.rail.stepLost;
+    } else if (state !== standing(previous)) {
+      if (state === "pass") changes.nowPasses.push(line.title);
+      if (state === "problem") changes.nowFails.push(line.title);
+    }
+  }
+  return changes;
 }
 
 /** What a version changed against the one before it. */
@@ -99,7 +111,7 @@ export function diffVersions(
   const changes = proofChanges(proofOf(before.result), afterProof);
   // An incomplete check can follow a pass or another note. Never call it unchanged.
   const incomplete = after.result ? reviewChecks(afterProof) : [];
-  const same = changes.nowPasses.length === 0 && changes.nowFails.length === 0 && incomplete.length === 0;
+  const same = !changes.fileChange && changes.nowPasses.length === 0 && changes.nowFails.length === 0 && incomplete.length === 0;
   return {
     sizes: sizeChanges(before.version, after.version, after.result, before.result),
     parts: before.result && after.result ? partChanges(before.result.parts ?? [], after.result.parts ?? []) : [],
@@ -148,6 +160,7 @@ export function markerLines(
   const lines: string[] = [];
   // Keep problems and incomplete checks visible even when many sizes changed.
   if (diff.nowFails.length > 0) lines.push(S.marker.nowFails(diff.nowFails.join(", ")));
+  if (diff.fileChange) lines.push(diff.fileChange);
   if (diff.incomplete.length > 0) lines.push(diff.incomplete.join(", "));
   if (after.version.origin !== "set_parameter") {
     for (const size of diff.sizes) {

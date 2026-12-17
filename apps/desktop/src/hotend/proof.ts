@@ -15,6 +15,10 @@ export type ProofGroupId = "must" | "rules" | "fit" | "geometry" | "prints";
 export type CheckOutcome = "passed" | "failed" | "unverified" | "review";
 export type ProofIcon = "ok" | "note" | "problem" | "question" | "skipped";
 
+/** A failed combined comparison can still verify STEP independently for CAD review. */
+type ViewingIssue = "failed" | "unverified";
+export type ExportIssue = { message: string; viewingOnly: ViewingIssue | null };
+
 export type ProofEntry = { part: string | null; message: string; status: CheckStatus };
 
 export type ProofLine = {
@@ -28,6 +32,8 @@ export type ProofLine = {
   incomplete?: boolean;
   /** Room when seated, but no confirmed way past a holding pocket's rim. */
   checkInsertion?: boolean;
+  /** STEP passed and the failure belongs to the viewing file alone. */
+  viewingOnly?: ViewingIssue;
   /** The engine's equation and range evidence. This is independent of CAD checks. */
   rule?: DimensionRule;
   /** Every guess behind this line is covered by a compatible report. */
@@ -124,8 +130,10 @@ export type Proof = {
    * about them, but what there is to measure is `toMeasure`, the number the verdict bar says.
    */
   counts: ProofCounts;
-  /** What the maker has to get fixed: the engine's failures and the requirements that are not met. */
+  /** All failures and unmet requirements shown in Proof, including the combined file check. */
   problems: number;
+  /** Problems a change to the model might fix. A viewing-only failure stays in Proof. */
+  actionableProblems: number;
   /** The engine's failures alone: these keep a version out of Prepare. Exported files that
    *  differ are not among them: a slice writes and checks a file of its own. */
   blocking: number;
@@ -155,7 +163,15 @@ const RANK: Record<CheckStatus, number> = { fail: 0, warn: 1, pass: 2, skipped: 
 
 /** Inapplicable rows are filtered before grouping. Keep the raw status in Details. */
 function incomplete(check: CheckResult): boolean {
-  return check.status === "skipped" || record(check.data).could_not_run === true;
+  const data = record(check.data);
+  if (check.status === "skipped" || data.could_not_run === true) return true;
+  // A legacy combined pass has no format table. A partial table cannot prove both files.
+  if (check.id === "exported_files" && check.status === "pass") {
+    if (data.sha256 !== undefined || (data.could_not_run !== undefined && data.could_not_run !== false)) return true;
+    const formats = record(data.formats);
+    return data.formats !== undefined && (formats.step !== "pass" || formats.threemf !== "pass");
+  }
+  return false;
 }
 
 function worst(results: readonly CheckResult[]): CheckStatus {
@@ -166,6 +182,22 @@ function worst(results: readonly CheckResult[]): CheckStatus {
 
 function record(value: Value | undefined): Record<string, Value> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+}
+
+/** Match the core's whole-model readback. Never infer a STEP pass from a message,
+ * an unrelated part, or the absence of a reported mismatch. */
+export function exportIssueOf(checks: readonly CheckResult[] = []): ExportIssue | null {
+  const rows = checks.filter((row) => row.id === "exported_files");
+  const failed = rows.find((row) => row.status === "fail");
+  if (!failed) return null;
+  const data = record(failed.data);
+  const formats = record(data.formats);
+  let viewingOnly: ViewingIssue | null = null;
+  if (rows.length === 1 && failed.part === null && failed.severity === "error" && data.sha256 === undefined && formats.step === "pass") {
+    if (formats.threemf === "fail" && (data.could_not_run === undefined || data.could_not_run === false)) viewingOnly = "failed";
+    if (formats.threemf === "unverified" && data.could_not_run === true) viewingOnly = "unverified";
+  }
+  return { message: failed.message, viewingOnly };
 }
 
 function text(value: Value | undefined): string {
@@ -811,9 +843,18 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
     ...fitLines(pairs),
   ];
 
+  const viewingOnly = exportIssueOf(checks)?.viewingOnly;
   const geometry = GEOMETRY_LINES.flatMap((line) => {
     const rows = byId(line.ids);
-    return rows.length ? [plainLine(line.key, "geometry", rows, line.titles)] : [];
+    if (!rows.length) return [];
+    const entry = plainLine(line.key, "geometry", rows, line.titles);
+    // Keep the combined failure and original diagnostic in Proof and version comparisons.
+    if (line.key === "exported_files" && viewingOnly) {
+      entry.viewingOnly = viewingOnly;
+      entry.title = S.proof.viewing[viewingOnly];
+      entry.summary = S.proof.stepScope;
+    }
+    return [entry];
   });
 
   // The same wall and the same threshold are one problem. Keep both scopes visible.
@@ -893,28 +934,31 @@ export function proofOf(result: EngineResult | null | undefined, proven: readonl
   const notes = lines.filter((line) => line.status === "warn" && line.icon === "note");
   const guesses = guessesOf(result, must, fit.filter(asking)).filter((guess) => !isProven(guess, proven));
 
-  const designProblems = problems.filter((line) => line.group !== "prints").length;
-  const built = result?.status === "ok" || (result?.status === "check_error" && failing.length > 0);
-  const design = checks.filter((row) => !PRINTER_IDS.includes(row.id));
+  const actionable = problems.filter((line) => !line.viewingOnly);
+  const designProblems = actionable.filter((line) => line.group !== "prints").length;
+  const blocking = failing.filter((line) => line.key !== "exported_files").length;
+  const built = !result?.error && (result?.status === "ok" || (result?.status === "check_error" && failing.some((line) => !line.viewingOnly)));
+  const design = checks.filter((row) => !PRINTER_IDS.includes(row.id) && !(viewingOnly && row.id === "exported_files"));
   const missingCollision = parts.length > 1 && collide.length === 0;
   return {
     groups,
     design: checkOutcome(design, parts, SOLIDS, !built || missingCollision || guesses.length > 0),
     printer: checkOutcome(byId(PRINTER_IDS), parts, PRINTER_IDS, !built),
     designProblems,
-    printerOnlyBlock: designProblems === 0 && failing.length > 0,
+    printerOnlyBlock: designProblems === 0 && blocking > 0,
     sharedWall: checks.some(repeats),
     passed: groups.reduce((sum, entry) => sum + entry.passed, 0),
     shown: groups.reduce((sum, entry) => sum + entry.shown, 0),
     counts: { ...countsOf(lines), measure: guesses.length },
     problems: problems.length,
-    blocking: failing.filter((line) => line.key !== "exported_files").length,
+    actionableProblems: actionable.length,
+    blocking,
     toMeasure: guesses.length,
     notes: notes.length,
     incomplete: lines.filter((line) => line.incomplete && line.status !== "fail"),
     guessedLabels: guesses.filter((guess) => guess.param !== null).map((guess) => guess.label),
     guesses,
-    firstProblem: problems[0] ?? null,
+    firstProblem: actionable[0] ?? problems[0] ?? null,
     unmet,
     firstNote: notes[0] ?? null,
     hasContract: contract.length > 0,
@@ -938,7 +982,8 @@ export type VerdictKind = "none" | "problems" | "measure" | "notes" | "ready";
 /** Worst first: problems, then numbers to measure, then notes, then ready (5.1). */
 export function verdictKind(proof: Proof, hasVersion: boolean): VerdictKind {
   if (!hasVersion) return "none";
-  if (proof.problems > 0) return "problems";
+  if (proof.actionableProblems > 0) return "problems";
+  if (proof.firstProblem?.viewingOnly) return "notes";
   if (proof.toMeasure > 0) return "measure";
   return proof.design === "passed" && proof.printer === "passed" ? "ready" : "notes";
 }
@@ -948,10 +993,11 @@ export function statusLine(proof: Proof): { kind: VerdictKind; text: string } {
   const kind = verdictKind(proof, true);
   switch (kind) {
     case "problems":
-      return { kind, text: proof.printerOnlyBlock ? S.card.printBlocked : S.card.problems(proof.problems) };
+      return { kind, text: proof.printerOnlyBlock ? S.card.printBlocked : S.card.problems(proof.actionableProblems) };
     case "measure":
       return { kind, text: S.card.toMeasure(proof.toMeasure) };
     case "notes":
+      if (proof.firstProblem?.viewingOnly) return { kind, text: proof.firstProblem.title };
       if (proof.shown === 0) return { kind, text: S.proof.noChecks };
       if (proof.incomplete.length > 0 || proof.notes === 0) return { kind, text: S.proof.incomplete };
       return { kind, text: S.card.notes(proof.notes) };

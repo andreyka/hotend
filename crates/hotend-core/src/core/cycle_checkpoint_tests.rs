@@ -57,7 +57,9 @@ CONTRACT = {{"name": "plate", "parts": ["plate"], "requirements": [
         );
     }
     let mut baseline = core.version_get(&id, 1).await.unwrap().result;
-    baseline.checks.push(core.files_row(&id, 1).await.unwrap());
+    baseline
+        .checks
+        .push(core.files_for_review(&id, 1, None).await.unwrap());
     let mut state = State {
         version: 1,
         baseline,

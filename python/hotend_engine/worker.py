@@ -781,13 +781,28 @@ def run_measure(request, job_dir: Path, timings: dict) -> dict:
 
 
 def run_export(request, job_dir: Path, timings: dict) -> dict:
-    from .export import export_formats
+    from .export import ViewingMeshError, export_formats
     from .parts import load_parts, select_parts
 
     parts = select_parts(load_parts(job_dir), request.parts)
     started = time.perf_counter()
     result = _base_result("export")
-    artifacts, notes = export_formats(parts, request.formats, job_dir)
+    try:
+        artifacts, notes = export_formats(parts, request.formats, job_dir)
+    except ViewingMeshError as exc:
+        from .checks.base import ERROR, FAIL, CheckResult
+        from .readback import CHECK_ID
+
+        # Even if STEP was written in the job folder, it was never checked.
+        # Offer a separate checked export. Do not silently change the format list.
+        message = f"Export stopped. {exc} For CAD only, try exporting STEP alone."
+        row = CheckResult(CHECK_ID, FAIL, ERROR, message, None,
+                          {"could_not_run": True, "differences": [str(exc)]})
+        result["status"] = "check_error"
+        result["checks"] = [row.to_json()]
+        result["artifacts"] = {}
+        timings["export_s"] = round(time.perf_counter() - started, 3)
+        return result
     result["artifacts"], result["warnings"] = artifacts, notes
     if "step" in request.formats or "3mf" in request.formats:
         from .readback import check_export

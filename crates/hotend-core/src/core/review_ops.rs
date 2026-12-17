@@ -150,7 +150,7 @@ impl Core {
             .modeler
             .version_detail(project_id, version)
             .ok()?;
-        if detail.files.as_ref()?.status != crate::engine::CheckStatus::Pass {
+        if !detail.files.as_ref()?.step_verified() {
             return None;
         }
         let (text, refs) = self.saved_review_input(
@@ -205,7 +205,7 @@ impl Core {
             budget,
         );
         let printed = self.inner.modeler.printed_of(project_id, version, result);
-        let files = self.inner.modeler.files_of(project_id, version);
+        let files = self.inner.modeler.review_files_of(project_id, version)?;
         let samples = review::sampled_settings(&self.inner.store, project_id, version).ok()?;
         let source = self.inner.modeler.step_summary(project_id).ok()?;
         let text = review::input_for_project(
@@ -213,7 +213,7 @@ impl Core {
             proven,
             &printed,
             &goal.lines,
-            files.as_ref(),
+            Some(&files),
             &samples,
             source.as_deref(),
         );
@@ -305,14 +305,14 @@ impl Core {
         let entries = inner.store.asked_entries(&project_id, version)?;
         let mut goal = review::maker_goal(&entries, detail.version.created_at_ms);
         let printed = inner.modeler.printed_of(&project_id, version, &result);
-        // The files are read back first, so that what the reviewer is told of them is what is
-        // kept. An incomplete comparison must be retried before sending a paid review.
-        let files = inner
-            .modeler
-            .read_back(&Self::scope(&project_id), &project_id, version)
+        let files = self
+            .files_for_review(&project_id, version, detail.files)
             .await?;
-        if files.data["could_not_run"] == true {
-            return Err(CoreError::InvalidInput("The file comparison was incomplete. Retry the check before reviewing this version.".to_owned()));
+        if !files.step_verified() {
+            return Err(CoreError::InvalidInput(
+                "The reviewer needs a verified STEP. Check the file comparison and retry."
+                    .to_owned(),
+            ));
         }
         let samples = review::sampled_settings(&inner.store, &project_id, version)?;
         let source = inner.modeler.step_summary(&project_id)?;

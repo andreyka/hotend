@@ -17,6 +17,7 @@ export type VerdictIcon = "none" | "busy" | "ok" | "note" | "problem" | "questio
 
 export type VerdictAction =
   | { do: "open-settings" }
+  | { do: "export-step" }
   | { do: "open-example" }
   | { do: "stop" }
   | { do: "look-current" }
@@ -160,7 +161,7 @@ export function designVerdict(input: VerdictInput): Verdict | null {
   const version = versionOf(input.project, number);
   const kind = verdictKind(proof, true);
   if (kind === "problems") {
-    const first = proof.firstProblem;
+    const { firstProblem: first, actionableProblems: count } = proof;
     // A requirement that is not met says what is missing: "will not fit: 114 × 54 mm is free…".
     const title = first?.title ?? "";
     if (version?.origin === "set_parameter" && version.parent !== null) {
@@ -170,10 +171,10 @@ export function designVerdict(input: VerdictInput): Verdict | null {
       // The size is to blame only for a problem it made: one that was there before the
       // change is not undone by undoing it.
       const before = input.results[version.parent];
-      if (changed && spec && before !== undefined && proofOf(before).problems < proof.problems) {
+      if (changed && spec && before !== undefined && proofOf(before).actionableProblems < count) {
         return {
           icon: "problem",
-          sentence: S.verdict.sizeProblem(spec.label, sized(changed[1], spec.unit), proof.problems, title),
+          sentence: S.verdict.sizeProblem(spec.label, sized(changed[1], spec.unit), count, title),
           primary: { label: S.verdict.undo, action: { do: "undo-change" } },
           quiet: { label: S.verdict.askFix, action: { do: "ask-fix" } },
           about: "problem",
@@ -183,10 +184,20 @@ export function designVerdict(input: VerdictInput): Verdict | null {
     return {
       icon: "problem",
       sentence: proof.printerOnlyBlock ? S.verdict.printerProblem(title)
-        : proof.problems === 1 && first?.verdict ? first.verdict : S.verdict.problem(proof.problems, title),
+        : count === 1 && first?.verdict ? first.verdict : S.verdict.problem(count, title),
       primary: { label: S.verdict.askFix, action: { do: "ask-fix" } },
       // "Show me" where there is a place to show; a part that is too small has none.
-      ...(proof.problems === 1 && first?.verdict ? {} : { quiet: { label: S.verdict.showMe, action: { do: "show-me" } as VerdictAction } }),
+      ...(count === 1 && first?.verdict ? {} : { quiet: { label: S.verdict.showMe, action: { do: "show-me" } as VerdictAction } }),
+      about: "problem",
+    };
+  }
+  if (proof.firstProblem?.viewingOnly) {
+    return {
+      icon: "note",
+      sentence: proof.firstProblem.title,
+      primary: { label: S.project.exportStep, action: { do: "export-step" } },
+      quiet: proof.incomplete.length > 0 ? { label: S.verdict.reviewChecks, action: { do: "read-note" } }
+        : proof.toMeasure > 0 ? { label: S.verdict.reviewEstimates, action: { do: "measure" } } : undefined,
       about: "problem",
     };
   }

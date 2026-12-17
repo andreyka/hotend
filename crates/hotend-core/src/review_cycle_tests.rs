@@ -98,6 +98,68 @@ fn a_version_is_worse_when_a_check_fails_that_did_not() {
 }
 
 #[test]
+fn corrections_preserve_verified_step_even_with_an_unavailable_viewer() {
+    let mut full: EngineResult = serde_json::from_value(json!({
+        "protocol":0, "op":"build", "status":"ok"
+    }))
+    .unwrap();
+    full.checks.push(check("exported_files", None, "pass"));
+    assert!(full.checks[0].step_verified()); // older, combined result
+    full.checks[0].data = json!({"formats":{"step":"pass","threemf":"pass"}});
+    let mut partial = full.clone();
+    partial.checks[0].status = CheckStatus::Fail;
+    partial.checks[0].data =
+        json!({"formats":{"step":"pass","threemf":"unverified"},"could_not_run":true});
+    let mut mismatch = partial.clone();
+    mismatch.checks[0].data = json!({"formats":{"step":"pass","threemf":"fail"}});
+    for before in [&full, &partial, &mismatch] {
+        assert!(before.checks[0].step_verified());
+        assert!(before.design_eligible());
+        assert_eq!(fails(&before.checks), before != &full);
+        for after in [&full, &partial, &mismatch] {
+            assert_eq!(regression(before, after), None);
+        }
+        let mut missing = full.clone();
+        missing.checks.clear();
+        assert!(regression(before, &missing).is_some());
+        let mut duplicate = partial.clone();
+        duplicate.checks.extend(full.checks.clone());
+        assert!(regression(before, &duplicate).is_some());
+        for data in [
+            json!({}),
+            json!({"formats":{"step":"unverified","threemf":"pass"},"could_not_run":true}),
+            json!({"formats":{"step":"fail","threemf":"pass"}}),
+            json!({"formats":{"step":"pass","threemf":"unverified"}}),
+            json!({"formats":{"step":"pass","threemf":"fail"},"could_not_run":true}),
+            json!({"formats":{"step":"pass","threemf":"fail"},"could_not_run":null}),
+            json!({"formats":{"step":"pass","threemf":"pass"}}),
+            json!({"formats":{"step":"pass"}}),
+            json!({"formats":{"step":"pass","threemf":"fail"},"sha256":{}}),
+        ] {
+            let mut broken = partial.clone();
+            broken.checks[0].data = data;
+            assert!(!broken.checks[0].step_verified());
+            assert!(regression(before, &broken).is_some());
+        }
+    }
+    let mut malformed = mismatch.clone();
+    malformed.checks[0].status = CheckStatus::Pass;
+    assert!(!malformed.checks[0].step_verified());
+    assert!(regression(&partial, &malformed).is_some());
+    for field in ["part", "severity", "id"] {
+        let mut broken = mismatch.clone();
+        let row = &mut broken.checks[0];
+        match field {
+            "part" => row.part = Some("lid".into()),
+            "severity" => row.severity = crate::engine::CheckSeverity::Warning,
+            _ => row.id = "contract".into(),
+        }
+        assert!(!row.step_verified());
+        assert!(regression(&partial, &broken).is_some());
+    }
+}
+
+#[test]
 fn corrections_keep_targets_passes_and_saved_dimensions() {
     let mut baseline: EngineResult = serde_json::from_value(json!({
         "protocol":0, "op":"build", "status":"ok",
@@ -116,7 +178,7 @@ fn corrections_keep_targets_passes_and_saved_dimensions() {
     unverified.checks.retain(|c| c.id != "exported_files");
     let (id, message) = regression(&baseline, &unverified).unwrap();
     assert_eq!(id, "exported_files");
-    assert!(message.contains("could not confirm") && message.contains("STEP and 3MF"));
+    assert!(message.contains("could not confirm") && message.contains("STEP"));
     for i in 0..baseline.checks.len() {
         let mut changed = baseline.clone();
         changed.checks.remove(i);

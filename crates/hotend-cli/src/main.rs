@@ -70,7 +70,7 @@ enum Command {
     Project(ProjectCommand),
     /// Build a model script in the sandbox and store it as the project's next version.
     Build(BuildArgs),
-    /// Run the checks on the current version.
+    /// Run model checks on the current version. Use --only exported_files to check its files.
     Checks(ChecksArgs),
     /// Export a version as STEP, 3MF or STL.
     Export(ExportArgs),
@@ -247,7 +247,8 @@ struct ChecksArgs {
     project: ProjectArg,
     #[command(flatten)]
     chat: ChatArg,
-    /// Run only these checks (comma separated).
+    /// Run only these checks (comma separated). Add exported_files to check the saved
+    /// geometry against STEP and viewing 3MF. Both formats must pass that check.
     #[arg(long, value_delimiter = ',', value_name = "CHECK")]
     only: Vec<String>,
 }
@@ -264,7 +265,8 @@ enum FormatArg {
 struct ExportArgs {
     #[command(flatten)]
     project: ProjectArg,
-    /// File format; repeat for several.
+    /// File format. Use --format step alone for CAD only. Repeat for several formats.
+    /// The entire export stops if any requested file fails.
     #[arg(long, value_enum, required = true)]
     format: Vec<FormatArg>,
     /// Version to export (default: the current one).

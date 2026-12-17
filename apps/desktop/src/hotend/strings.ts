@@ -90,6 +90,9 @@ export const S = {
     export: "Export files…",
     exportTitle: "Export files",
     exportGo: "Choose a folder and export…",
+    exportStep: "Export STEP…",
+    exportStepGo: "Choose a folder and export STEP…",
+    stepRecheck: "Hotend checks the new STEP file against the model before saving it.",
     exportClose: "Close",
     exporting: "Exporting…",
     exported: (n: number) => `${count(n, "file", "files")} saved.`,
@@ -682,6 +685,11 @@ export const S = {
     overhangs: { pass: "Prints without support", other: "Needs support", incomplete: "Overhang check incomplete" },
     bed: { pass: "Sits flat on the bed", other: "Little contact with the bed", incomplete: "Bed contact check incomplete" },
     small: { pass: "No detail too fine", other: "Detail too fine to print", incomplete: "Small feature check incomplete" },
+    viewing: {
+      failed: "STEP verified · Viewing 3MF failed",
+      unverified: "STEP verified · Viewing 3MF unverified",
+    },
+    stepScope: "STEP matches the saved CAD model. Printing still requires separate checks.",
     files: {
       pass: "STEP and 3MF export checks passed",
       other: "STEP or 3MF export check failed",
@@ -814,6 +822,7 @@ export const S = {
   rail: {
     label: "Versions",
     sameProof: (counts: string) => `Same proof: ${counts}.`,
+    stepLost: "STEP is no longer verified.",
     partSize: (part: string) => `${part} · size`,
     partWeight: (part: string) => `${part} · weight if solid`,
     dotName: (n: number, how: string) => `Version ${n}, ${how}`,

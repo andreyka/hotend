@@ -33,7 +33,7 @@ Every file path a child reports is relative to its job folder; the core rejects 
                                     pictures; kept and tolerated, never needed. A new version
                                     has no views/: pictures are rendered on request from
                                     model.brep (`views_render`, the assistant's look)
-      readback-v2-incomplete.json   first incomplete comparison, display only
+      readback-v2-incomplete.json   latest incomplete comparison, per-format evidence
       readback-v2.json              what reading the exported STEP and 3MF files back found: the
                                     one row of the `readback` op (section 3.2), written once,
                                     after the version; absent until it was done
@@ -602,13 +602,22 @@ by a build with `outputs.brep`) from the job folder; the core copies the two fil
 - `export`: `{"op": "export", "formats": ["3mf", "stl", "step"], "parts": ["lid"]}` (`parts`
   optional, default all). Result `artifacts`: `step` = `export/model.step` (one assembly, parts
   named), `threemf` = `export/model.3mf` (one object per part), `stl` = `{part: "export/<part>.stl"}`.
+  Each requested STEP or viewing 3MF is read back against the selected parts and
+  bound by SHA-256 to the bytes copied. A failed format stops the whole export.
+  A separate STEP-only request does not generate a viewing mesh.
 - `readback` (`{"op": "readback"}`) exports a fresh STEP and viewing 3MF from the build's
   stored solids in the job folder and reads both back. When publishing a split copy the
   core provides the staged STEP as `staged.step` instead. The engine verifies that file
   and returns `data.staged_step_sha256` on success. The core checks that digest against
   the actual file before publication. `data.formats` records independent results for
   `step` and `threemf`. An incomplete writer or comparison leaves that format unverified.
-  Both must pass for review. Slicer plates, STL and G-code are outside this check.
+  CAD review and each automatic correction require a verified STEP. A failed or
+  unverified viewing 3MF stays a failed combined check. The reviewer receives the
+  STEP measurements and an explicit viewing-file limitation. An older combined pass
+  covers both formats. An older failure without format evidence cannot establish STEP.
+  A split manufacturing copy must still pass both checks. Slicer plates, STL and G-code
+  have separate checks. No version comparison authorizes printing or verifies the
+  bytes of a new export.
   The result has exactly one `checks` row, id `exported_files`, severity `error`, `pass` or `fail`.
   - STEP compares each part's name, solid count, box (0.01 mm), volume (0.01 %, minimum
     0.01 mm³) and round holes by diameter, axis, center, depth and through clearance.
@@ -4458,8 +4467,10 @@ that row last in `checks` and the window shows it in Proof.
 An upgrade leaves an older `readback.json` in place and ignores it. The next requested
 check of that version uses the new comparisons. A completed v2 row is reused. A worker
 failure produces no row, and an incomplete check (`data.could_not_run`) returns a failure
-and stores the first diagnostic separately in `readback-v2-incomplete.json` for display.
-It never satisfies a verification request. A later complete result takes precedence.
+and atomically updates `readback-v2-incomplete.json`. A completed comparison always
+takes precedence. Display and review can reuse a verified STEP from an incomplete
+row. An explicit full comparison retries an incomplete row. The CLI command
+`checks --only exported_files` reports each format and succeeds only when both pass.
 A command that does one thing and ends starts none by itself; `Core::files_read_back` asks for
 one.
 

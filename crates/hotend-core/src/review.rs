@@ -747,7 +747,16 @@ fn mm(value: f64) -> String {
 /// What reading the exported files back found, for the input: the row's sentence, then each
 /// part's size, volume, bodies and round holes as they are in the files.
 fn files_text(out: &mut String, row: &CheckResult) {
-    out.push_str(&format!("{FILES_HEADING}\n{}\n", plain(&row.message, 300)));
+    if row.viewer_only_failure() {
+        let state = if row.data["could_not_run"] == true {
+            "could not be verified"
+        } else {
+            "did not match"
+        };
+        out.push_str(&format!("Measured in the verified STEP. The viewing 3MF {state}. Review the CAD using the STEP measurements and independent views. Do not change design dimensions to fix a viewing file or infer print readiness.\n"));
+    } else {
+        out.push_str(&format!("{FILES_HEADING}\n{}\n", plain(&row.message, 300)));
+    }
     let none = Vec::new();
     let parts = row.data["step"].as_array().unwrap_or(&none);
     for part in parts.iter().take(FILE_PARTS) {
@@ -776,7 +785,9 @@ fn files_text(out: &mut String, row: &CheckResult) {
             .unwrap_or(&none)
             .iter()
             .find(|mesh| mesh["name"].as_str() == Some(name));
-        if mesh.is_some_and(|mesh| mesh["closed"].as_bool() == Some(true)) {
+        if !row.viewer_only_failure()
+            && mesh.is_some_and(|mesh| mesh["closed"].as_bool() == Some(true))
+        {
             out.push_str("; a closed surface in the 3MF file");
         }
         out.push('\n');

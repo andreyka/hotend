@@ -218,6 +218,110 @@ describe("CAD and printer results", () => {
     },
   );
 
+  const files: CheckResult = {
+    id: "exported_files", part: null, severity: "error", status: "fail", message: "The viewing file differs.",
+    data: { formats: { step: "pass", threemf: "fail" } },
+  };
+  const withFiles = (result: EngineResult, ...rows: CheckResult[]): EngineResult => ({
+    ...result, checks: [...(result.checks ?? []), ...rows],
+  });
+  const inputOf = (result: EngineResult) => ({
+    project: detail, results: { 2: result }, look: null, run: null, rebuild: null, jobs: [], slice: null, now: 0,
+  } as unknown as VerdictInput);
+
+  it.each(["failed", "unverified"] as const)("keeps verified STEP separate when the viewing 3MF is %s", (issue) => {
+    const data = issue === "failed" ? files.data : { formats: { step: "pass", threemf: "unverified" }, could_not_run: true };
+    const result = withFiles(complete, { ...files, data });
+    const proof = proofOf(result);
+    expect(proof).toMatchObject({
+      design: "passed", printer: "passed", designProblems: 0, problems: 1, printerOnlyBlock: false, blocking: 0,
+      firstProblem: { key: "exported_files", status: "fail", title: S.proof.viewing[issue], entries: [{ message: files.message }] },
+    });
+    expect(statusLine(proof)).toEqual({ kind: "notes", text: S.proof.viewing[issue] });
+    const input = inputOf(result);
+    expect(stageMarks(input)).toMatchObject({ design: "done", prepare: "none", print: "none" });
+    expect(designVerdict(input)).toMatchObject({
+      icon: "note", sentence: S.proof.viewing[issue], primary: { action: { do: "export-step" } },
+    });
+    expect(printVerdict(input)?.sentence).toBe(S.verdict.sliceFirst);
+  });
+
+  it("preserves CAD problems, incomplete checks, estimates and printer blocks alongside a viewing failure", () => {
+    const badSolid = withFiles(change("valid_solid", "fail"), files);
+    expect(proofOf(badSolid)).toMatchObject({ design: "failed", designProblems: 1, problems: 2, blocking: 1 });
+    expect(designVerdict(inputOf(badSolid))?.primary?.action.do).not.toBe("export-step");
+    expect(proofOf(withFiles(change("manifold", "skipped"), files)).design).toBe("unverified");
+    expect(proofOf(withFiles({ ...complete, status: "check_error" }, files)).design).toBe("unverified");
+    expect(proofOf(withFiles(v2.result, files)).design).toBe("unverified");
+    const blocked = withFiles(change("fits_build_volume", "fail"), files);
+    expect(proofOf(blocked)).toMatchObject({
+      design: "passed", printer: "failed", printerOnlyBlock: true, firstProblem: { group: "prints" }, blocking: 1,
+    });
+    const input = inputOf(blocked);
+    expect(stageMarks(input)).toMatchObject({ design: "done", prepare: "problem" });
+    for (const verdict of [prepareVerdict(input), printVerdict(input)]) {
+      expect(verdict).toMatchObject({ icon: "problem", sentence: S.verdict.printerBlock });
+    }
+  });
+
+  it("compares only actionable problems when deciding whether to undo a size edit", () => {
+    const project: ProjectDetail = {
+      ...detail,
+      versions: detail.versions.map((version) => version.number === 2 ? { ...version, origin: "set_parameter" } : version),
+    };
+    const edit = (before: EngineResult, after: EngineResult) => designVerdict({
+      ...inputOf(after), project, results: { 1: before, 2: after },
+    });
+    const small = unmetRoom(v2.result);
+    const both = withFiles(small, files);
+    expect(proofOf(both)).toMatchObject({ problems: 2, actionableProblems: 1 });
+    expect(statusLine(proofOf(both)).text).toBe("1 problem");
+    expect(edit(small, both)).toEqual(edit(small, small));
+    expect(edit(small, both)?.primary?.action.do).toBe("ask-fix");
+    const newProblem = edit(v2.result, small);
+    expect(newProblem?.primary?.action.do).toBe("undo-change");
+    expect(newProblem?.sentence).toContain("gives 1 problem");
+    expect(edit(v2.result, both)).toEqual(newProblem);
+    expect(edit(withFiles(v2.result, files), small)).toEqual(newProblem);
+  });
+
+  it("shows a change in STEP verification even when both combined comparisons fail", () => {
+    const version = (row: CheckResult) => ({ version: v2.version, result: withFiles(complete, row) });
+    const verified = version(files);
+    const badStep = version({ ...files, data: { formats: { step: "fail", threemf: "pass" } } });
+    const unchecked = version({ ...files, data: { formats: { step: "unverified", threemf: "pass" }, could_not_run: true } });
+    for (const other of [badStep, unchecked]) {
+      expect(diffVersions(verified, other)).toMatchObject({ fileChange: S.rail.stepLost, sameProof: null });
+      expect(markerLines(verified, other)).toEqual([S.rail.stepLost]);
+      expect(markerLines(other, verified)).toEqual([S.proof.viewing.failed]);
+    }
+    const unverifiedMesh = version({ ...files, data: { formats: { step: "pass", threemf: "unverified" }, could_not_run: true } });
+    expect(markerLines(verified, unverifiedMesh)).toEqual([S.proof.viewing.unverified]);
+    expect(diffVersions(verified, verified).sameProof).toBeTruthy();
+  });
+
+  it("requires one consistent whole-model report with a positive STEP result", () => {
+    const reports: CheckResult[][] = [
+      [files, files],
+      [{ ...files, part: "lid" }],
+      [{ ...files, severity: "warning" }],
+      [{ ...files, data: {} }],
+      [{ ...files, data: { formats: { step: "pass", threemf: "fail" }, sha256: { step: "subset" } } }],
+      [{ ...files, data: { formats: { step: "pass", threemf: "fail" }, could_not_run: "false" } }],
+      [{ ...files, data: { formats: { threemf: "fail" } } }],
+      [{ ...files, data: { formats: { step: "fail", threemf: "pass" } } }],
+      [{ ...files, data: { formats: { step: "unverified", threemf: "pass" }, could_not_run: true } }],
+      [{ ...files, data: { formats: { step: "pass", threemf: "fail" }, could_not_run: true } }],
+      [{ ...files, data: { formats: { step: "pass", threemf: "unverified" } } }],
+      [{ ...files, status: "pass", data: { formats: { threemf: "pass" } } }],
+    ];
+    for (const rows of reports) {
+      const result = withFiles(complete, ...rows);
+      expect(proofOf(result).design).not.toBe("passed");
+      expect(designVerdict(inputOf(result))?.primary?.action.do).not.toBe("export-step");
+    }
+  });
+
   it("distinguishes partial nozzle reach from a printer-size failure", () => {
     const proof = proofOf(change("fits_build_volume", "warn", {
       nozzles: [{ nozzle_id: 0, fits: true }, { nozzle_id: 1, fits: false }],

@@ -61,7 +61,7 @@ pub const ANNOUNCEMENT: &str = "The reviewer is on. It sends your messages, desi
 pub enum Waits {
     /// A design check failed or could not be completed.
     FailedChecks,
-    /// The exported STEP and 3MF files differ from the design.
+    /// There is no verified STEP for the design.
     FailedFiles,
     /// The person turned the reviewer off.
     Off,
@@ -79,7 +79,7 @@ impl Waits {
                 "The reviewer needs a built model with no blocking design errors."
             }
             Self::FailedFiles => {
-                "The reviewer waits until Hotend can verify the exported STEP and 3MF files. Check the file comparison and try again."
+                "The reviewer needs a STEP that matches the design. Check the STEP comparison and try again."
             }
             Self::Off => "The reviewer is off. You can turn it on in Settings.",
             Self::NoReviewer => {
@@ -392,6 +392,18 @@ pub(crate) fn lost_evidence(
 ) -> Option<(String, String)> {
     let mut used = vec![false; after.checks.len()];
     for old in &before.checks {
+        if review && old.id == crate::modeling::readback::CHECK_ID {
+            // A partial comparison still establishes a STEP baseline. Never
+            // let a later correction drop that evidence or replace it twice.
+            let mut files = after.checks.iter().filter(|row| row.id == old.id);
+            if !files.next().is_some_and(CheckResult::step_verified) || files.next().is_some() {
+                return lost(
+                    &old.id,
+                    "Hotend could not confirm that the corrected STEP matches the design.",
+                );
+            }
+            continue;
+        }
         let required = old.id == "design_laws"
             || (old.id == "contract" && old.data["kind"] == "requirement")
             || (old.id == "reference_fit"
@@ -401,7 +413,6 @@ pub(crate) fn lost_evidence(
         let important = matches!(
             old.id.as_str(),
             "fit_pairs"
-                | "exported_files"
                 | "reference_fit"
                 | "valid_solid"
                 | "manifold"
@@ -489,14 +500,6 @@ pub(crate) fn lost_evidence(
                 })
         });
         let Some(i) = matched else {
-            // Hotend runs export verification outside the model. A missing
-            // report gives no evidence that the designer removed a check.
-            if old.id == crate::modeling::readback::CHECK_ID {
-                return lost(
-                    &old.id,
-                    "Hotend could not confirm that the corrected STEP and 3MF files match the design.",
-                );
-            }
             let name = old.data["requirement"]
                 .as_str()
                 .or_else(|| old.data["law"].as_str())

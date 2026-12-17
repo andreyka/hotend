@@ -253,6 +253,10 @@ def write_stl(part: NamedPart, path: Path) -> None:
         raise RuntimeError(f"the STL writer failed for part {part.name!r}")
 
 
+class ViewingMeshError(RuntimeError):
+    """A requested viewing file could not be produced from the stored geometry."""
+
+
 def export_formats(
     parts: list[NamedPart], formats: tuple[str, ...], job_dir: Path
 ) -> tuple[dict, list[str]]:
@@ -266,7 +270,10 @@ def export_formats(
         write_step(parts, out / "model.step")
         artifacts["step"] = f"{EXPORT_DIR}/model.step"
     if "3mf" in formats:
-        notes += write_3mf(parts, out / "model.3mf")
+        try:
+            notes += write_3mf(parts, out / "model.3mf")
+        except Exception as exc:
+            raise ViewingMeshError("The viewing 3MF could not be written.") from exc
         artifacts["threemf"] = f"{EXPORT_DIR}/model.3mf"
     if "stl" in formats:
         artifacts["stl"] = {}

@@ -48,10 +48,9 @@ impl Inner {
         let task = tokio::spawn(async move {
             match modeler.version_detail(&project, number) {
                 Ok(detail)
-                    if detail
-                        .files
-                        .as_ref()
-                        .is_none_or(|row| row.data["could_not_run"] == true) => {}
+                    if detail.files.as_ref().is_none_or(|row| {
+                        row.data["could_not_run"] == true && !row.viewer_only_failure()
+                    }) => {}
                 _ => return,
             }
             tokio::time::sleep(SETTLE).await;
@@ -75,6 +74,27 @@ impl Inner {
 }
 
 impl Core {
+    /// Review and its corrections can reuse a verified STEP. Retry only
+    /// missing or incomplete STEP evidence and refresh the open version.
+    pub(super) async fn files_for_review(
+        &self,
+        project_id: &str,
+        version: u32,
+        cached: Option<CheckResult>,
+    ) -> Result<CheckResult, CoreError> {
+        if let Some(row) = cached
+            && (row.data["could_not_run"] != true || row.viewer_only_failure())
+        {
+            return Ok(row);
+        }
+        let row = self.files_read_back(project_id, version).await?;
+        let _ = self.inner.events.send(CoreEvent::VersionFiles {
+            project_id: project_id.to_owned(),
+            version,
+        });
+        Ok(row)
+    }
+
     /// Reads the exported files of version `number` back now and returns the row, kept with
     /// the version from then on.
     pub async fn files_read_back(

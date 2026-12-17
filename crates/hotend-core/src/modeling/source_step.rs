@@ -182,9 +182,10 @@ impl Modeler {
         let detail = self.version_detail(&master.id, number)?;
         let result = &detail.result;
         if !result.is_split_candidate()
-            || self
-                .files_of(&master.id, number)
-                .is_some_and(|c| c.status != CheckStatus::Pass)
+            || detail
+                .files
+                .as_ref()
+                .is_some_and(|c| c.status != CheckStatus::Pass || !c.step_verified())
         {
             return Err(invalid(
                 "Split a single solid only when printer size is its sole failed check.",
@@ -350,7 +351,8 @@ impl Modeler {
                 .await
                 .map_err(|_| invalid("Split file verification was interrupted."))??;
             if row.status != CheckStatus::Pass
-                || row.data["could_not_run"] == true
+                || !row.step_verified()
+                || row.data["formats"]["threemf"] != "pass"
                 || row.data["staged_step_sha256"].as_str() != Some(&digest)
             {
                 return Err(invalid(

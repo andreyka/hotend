@@ -4,6 +4,7 @@
 import { Button } from "@/components/ui/button";
 
 import { StatusIcon } from "./bits";
+import { StepExport } from "./TitleBar";
 import type { Verdict, VerdictAction } from "./verdict";
 
 export function VerdictBar({
@@ -49,7 +50,9 @@ export function VerdictBar({
           {verdict.sentence}
         </span>
       )}
-      {verdict.primary ? (
+      {verdict.primary?.action.do === "export-step" ? (
+        <StepExport trigger={<Button size="sm" className="shrink-0 rounded-pill px-3" data-testid="verdict-primary">{verdict.primary.label}</Button>} />
+      ) : verdict.primary ? (
         <Button
           size="sm"
           variant={verdict.primary.calm ? "outline" : "default"}

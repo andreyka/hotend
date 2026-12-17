@@ -1,7 +1,7 @@
 //! The exported files of a version, read back (the engine's `readback` op).
 //!
 //! Guarantees: the row is worked out from the version's own stored geometry, in the sandbox,
-//! without a model request and without the network. It is written once, as `readback-v2.json`
+//! without a model request and without the network. A complete result is written once, as `readback-v2.json`
 //! beside the version, and changes nothing the build stored. Only a row of exactly this op
 //! (id [`CHECK_ID`], passed or failed, of bounded size) is kept or shown.
 
@@ -15,7 +15,7 @@ use crate::jobs::{JobError, JobScope};
 pub(crate) const CHECK_ID: &str = "exported_files";
 /// The file of a version that keeps the row.
 const FILE: &str = "readback-v2.json";
-/// First diagnostic only. Never satisfies a new request. A completed comparison wins.
+/// Latest incomplete diagnostic. Never satisfies a full check. A completed comparison wins.
 const INCOMPLETE: &str = "readback-v2-incomplete.json";
 /// The largest row that is kept or read.
 const MAX_BYTES: u64 = 256 * 1024;
@@ -33,7 +33,7 @@ pub(super) fn stored(dir: &Path) -> Option<CheckResult> {
     read_row(dir, FILE).filter(|row| row.data["could_not_run"] != true)
 }
 
-/// Only the display may fall back to an incomplete comparison.
+/// Display and CAD review can use per-format evidence from an incomplete comparison.
 pub(super) fn displayed(dir: &Path) -> Option<CheckResult> {
     stored(dir).or_else(|| {
         read_row(dir, INCOMPLETE)
@@ -51,8 +51,7 @@ fn read_row(dir: &Path, name: &str) -> Option<CheckResult> {
     acceptable(&row).then_some(row)
 }
 
-/// Keeps `row` beside the version. The file appears whole or not at all, and an existing one
-/// stays. The version's folder is never created here: it may have been deleted meanwhile.
+/// Publish atomically without replacing completed evidence or recreating deleted folders.
 fn keep(dir: &Path, row: &CheckResult) -> std::io::Result<()> {
     use std::io::Write as _;
 
@@ -62,15 +61,18 @@ fn keep(dir: &Path, row: &CheckResult) -> std::io::Result<()> {
     }
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(&bytes)?;
+    if row.data["could_not_run"] == true {
+        // An explicit retry may have recovered STEP or lost that evidence.
+        // Keep display, reviewer input and the replay hash on the same result.
+        return file
+            .persist(dir.join(INCOMPLETE))
+            .map(|_| ())
+            .map_err(|e| e.error);
+    }
     let mut permissions = file.as_file().metadata()?.permissions();
     permissions.set_readonly(true);
     file.as_file().set_permissions(permissions)?;
-    let destination = if row.data["could_not_run"] == true {
-        INCOMPLETE
-    } else {
-        FILE
-    };
-    match file.persist_noclobber(dir.join(destination)) {
+    match file.persist_noclobber(dir.join(FILE)) {
         Ok(_) => Ok(()),
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error.error),
@@ -78,9 +80,10 @@ fn keep(dir: &Path, row: &CheckResult) -> std::io::Result<()> {
 }
 
 impl Modeler {
-    /// The row kept with version `number`, if its files were read back already.
-    pub(crate) fn files_of(&self, project_id: &str, number: u32) -> Option<CheckResult> {
-        stored(&self.data.version_dir(project_id, number).ok()?)
+    /// Review can proceed when only the viewing file was unavailable.
+    pub(crate) fn review_files_of(&self, project_id: &str, number: u32) -> Option<CheckResult> {
+        displayed(&self.data.version_dir(project_id, number).ok()?)
+            .filter(CheckResult::step_verified)
     }
 
     /// What the STEP and 3MF files of version `number` hold against its design: the row kept
@@ -183,7 +186,10 @@ mod tests {
         let mut failure = row(CHECK_ID, CheckStatus::Fail);
         failure.data["could_not_run"] = json!(true);
         keep(dir.path(), &failure).unwrap();
-        assert_eq!(displayed(dir.path()), Some(failure));
+        assert_eq!(displayed(dir.path()), Some(failure.clone()));
+        failure.data["formats"] = json!({"step":"pass","threemf":"unverified"});
+        keep(dir.path(), &failure).unwrap();
+        assert!(displayed(dir.path()).unwrap().viewer_only_failure());
         assert_eq!(stored(dir.path()), None);
         keep(dir.path(), &old).unwrap();
         assert_eq!(displayed(dir.path()), Some(old));

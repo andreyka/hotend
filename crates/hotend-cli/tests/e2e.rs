@@ -1522,6 +1522,68 @@ fn imported_step_survives_removal_of_original_and_cli_restart() {
 }
 
 #[test]
+fn a_viewer_failure_blocks_mixed_exports_but_allows_step_alone() {
+    if !ready("a_viewer_failure_blocks_mixed_exports_but_allows_step_alone") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let out = tmp.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let at = |args: &[&str]| {
+        let mut all = vec!["--data-dir", data.to_str().unwrap()];
+        all.extend_from_slice(args);
+        hotend(&all)
+    };
+    // A valid box far from the origin. The 3MF reader rejects such a large
+    // offset, but STEP represents it exactly.
+    let model = tmp.path().join("far.py");
+    std::fs::write(
+        &model,
+        "from build123d import Box, Pos\nPARAMS = {}\ndef build(p, ctx):\n    return Pos(125000, 0, 3) * Box(24, 20, 6)\n",
+    ).unwrap();
+    ok(at(&["build", model.to_str().unwrap()]));
+    let shown = json_of(at(&["project", "show", "--json"]));
+    assert_eq!(shown["exported_files"], Value::Null);
+    let check = run(at(&["checks", "--only", "valid_solid,exported_files"]));
+    assert_eq!(check.code, 1, "{}", check.stderr);
+    assert!(
+        check.stdout.contains("- pass: valid_solid"),
+        "{}",
+        check.stdout
+    );
+    let shown = ok(at(&["project", "show"]));
+    for report in [&check.stdout, &shown.stdout] {
+        assert!(
+            report.contains("exported_files (version 1)  fail"),
+            "{report}"
+        );
+        assert!(report.contains("STEP  pass"), "{report}");
+        assert!(report.contains("viewing 3MF  fail"), "{report}");
+        assert!(report.contains("--format step"), "{report}");
+    }
+    // A mixed request must fail as a group. Only an explicit STEP request
+    // may succeed, and it must leave the stored failure intact.
+    let folder = out.to_str().unwrap();
+    let mixed = run(at(&[
+        "export", "--format", "step", "--format", "3mf", "--out", folder,
+    ]));
+    assert_eq!(mixed.code, 1, "{}", mixed.stderr);
+    assert!(mixed.stderr.contains("3MF"), "{}", mixed.stderr);
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    let exported = ok(at(&["export", "--format", "step", "--out", folder]));
+    let hash = hotend_core::import::sha256_file(&out.join("model.step")).unwrap();
+    assert!(exported.stdout.contains(&hash), "{}", exported.stdout);
+    assert!(exported.stdout.contains("verified"), "{}", exported.stdout);
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+    let shown = json_of(at(&["project", "show", "--json"]));
+    let row = &shown["exported_files"];
+    assert_eq!(row["status"], "fail");
+    assert_eq!(row["data"]["formats"]["step"], "pass");
+    assert_eq!(row["data"]["formats"]["threemf"], "fail");
+}
+
+#[test]
 fn a_model_file_is_built_checked_exported_rendered_and_sliced() {
     if !ready("a_model_file_is_built_checked_exported_rendered_and_sliced") {
         return;
@@ -1639,6 +1701,30 @@ fn a_model_file_is_built_checked_exported_rendered_and_sliced() {
     ]));
     assert_eq!(unknown.code, 2, "{}", unknown.stderr);
 
+    let checked = ok(hotend(&[
+        "--data-dir",
+        data,
+        "checks",
+        "--only",
+        "exported_files",
+    ]));
+    assert!(
+        checked.stdout.contains("exported_files (version 1)  pass"),
+        "{}",
+        checked.stdout
+    );
+    assert!(checked.stdout.contains("STEP  pass"), "{}", checked.stdout);
+    assert!(
+        checked.stdout.contains("viewing 3MF  pass"),
+        "{}",
+        checked.stdout
+    );
+    assert!(
+        !checked.stdout.contains("valid_solid"),
+        "{}",
+        checked.stdout
+    );
+
     // export: all three formats, each a real file of its kind.
     let exported = ok(hotend(&[
         "--data-dir",
@@ -1665,6 +1751,21 @@ fn a_model_file_is_built_checked_exported_rendered_and_sliced() {
     assert!(stl.len() > 84, "{} bytes of STL", stl.len());
     let sha256 = hotend_core::import::sha256_file(&files.join("model.step")).unwrap();
     assert!(exported.stdout.contains(&sha256), "{}", exported.stdout);
+    assert_eq!(
+        exported
+            .stdout
+            .split_whitespace()
+            .filter(|w| *w == "verified")
+            .count(),
+        2,
+        "{}",
+        exported.stdout
+    );
+    assert!(
+        exported.stdout.contains("not checked"),
+        "{}",
+        exported.stdout
+    );
     let missing = run(hotend(&[
         "--data-dir",
         data,
